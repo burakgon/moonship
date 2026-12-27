@@ -14,6 +14,14 @@ enum StartWords {
         case .connecting: return String(localized: "Connecting… Nothing is sent yet.", bundle: bundle)
         case .off: return String(localized: "Not connected.", bundle: bundle)
         case .older: return String(localized: "\(pc) has an older Moonship.", bundle: bundle)
+        case .left(.computer(let name), folder: true):
+            return String(
+                localized: "The computer \(name) was on is no longer here. Choose another folder.", bundle: bundle)
+        case .left(.computer(let name), folder: false):
+            return String(
+                localized: "The computer \(name) was on is no longer here. Choose another project.", bundle: bundle)
+        case .left(.list(let name), _):
+            return String(localized: "\(name) is no longer on \(pc). Choose another project.", bundle: bundle)
         case .nothingFound: return String(localized: "Nothing found on \(on(pc)) yet.", bundle: bundle)
         case .note(let note): return self.note(note, bundle: bundle)
         case .stillCloning(let name): return String(localized: "\(name) is still being cloned.", bundle: bundle)
@@ -97,7 +105,9 @@ enum StartWords {
             default:
                 String(localized: "A new folder, empty, without Git: no branches, no checkpoints.", bundle: bundle)
             }
-        return makes.map { made + " " + String(localized: "\($0) is made too.", bundle: bundle) } ?? made
+        let around = git ? nil : inside.map { String(localized: "It is inside \($0).", bundle: bundle) }
+        let above = makes.map { String(localized: "\($0) is made too.", bundle: bundle) }
+        return [made, around, above].compactMap { $0 }.joined(separator: " ")
     }
 
     /// "2 commits, 5 changed files and .env stay on workbench."

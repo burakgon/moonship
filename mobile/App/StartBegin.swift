@@ -284,7 +284,13 @@ extension Fleet {
                 now.turning?.tryAgain()
             }
         case .switchTo: switchTo(now)
-        case .changeFolder: panel = .startFrom(.path)
+        case .changeFolder:
+            // Of work in no project the folder itself is chosen, not what it is put in.
+            if now.goals.kind != .none {
+                panel = .startFrom(.path)
+            } else if let host {
+                panel = .startFrom(.folders(host.id, .loose))
+            }
         case .name, .changeName: draft.askKeyboard(name: true)
         case .clone: cloneNamed(now)
         // The button is the menu of them then.
@@ -384,8 +390,9 @@ extension Fleet {
     /// "Clone It to …": the one of that name that another computer has.
     private func cloneTwin(_ now: StartNow) {
         guard let host = now.computer, let twin = now.newTwin, let place = twin.place else { return }
+        // What stays behind is said of any folder, a project's or not.
         let from = StartSource(computer: twin.machine.id, root: twin.root, name: now.goals.new.trimmed)
-        startDraft.choose(.clone(StartClone(place: place, from: twin.listed ? from : nil)), on: host.id)
+        startDraft.choose(.clone(StartClone(place: place, from: from)), on: host.id)
     }
 
     /// An address that was written for a name.

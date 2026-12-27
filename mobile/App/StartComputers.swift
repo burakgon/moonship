@@ -116,18 +116,20 @@ extension StartNow {
 
     /// The folder that what the page stands on is in, as a person reads it.
     var path: String? {
-        switch (goals.kind, goals.other) {
-        case (.new, _) where turning?.neither == true: return nil
+        // What is gone with its computer is in no folder of this one.
+        if case .computer? = vanished { return nil }
+        return switch (goals.kind, goals.other) {
+        case (.new, _) where turning?.neither == true: nil
         case (.new, _):
-            return turnOwn.map { short($0.folder) } ?? newFolder.map { short($0.parent) + "/" + ($0.leaf ?? "…") }
-        case (.none, _): return goals.loose.folder.map(short) ?? places?.home
-        case (.project, .folder(let folder)?): return short(folder.path)
+            turnOwn.map { short($0.folder) } ?? newFolder.map { short($0.parent) + "/" + ($0.leaf ?? "…") }
+        case (.none, _): goals.loose.folder.map(short) ?? places?.home
+        case (.project, .folder(let folder)?): short(folder.path)
         case (.project, .clone(let clone)?):
-            return cloneFolder(of: clone).map { short(FolderPath.join($0.parent, $0.leaf)) }
-        case (.project, .coming(let coming)?): return short(coming.folder)
+            cloneFolder(of: clone).map { short(FolderPath.join($0.parent, $0.leaf)) }
+        case (.project, .coming(let coming)?): short(coming.folder)
         case (.project, .lost(let lost)?):
-            return places.map { short(FolderPath.join($0.usual, FolderPath.name(lost.root))) }
-        case (.project, nil): return source.map { short($0.root) }
+            places.map { short(FolderPath.join($0.usual, FolderPath.name(lost.root))) }
+        case (.project, nil): source.map { short($0.root) }
         }
     }
 }

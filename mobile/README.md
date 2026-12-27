@@ -326,8 +326,12 @@ What you sent stays in sight until the work is ready, then the app goes into
 it; leave the page, and its row in the list says Starting… A start that
 fails gives back everything you wrote, with the reason, and so does a tap on
 its row. Your words go along as you switch between the three ways, projects
-and computers; what you leave unsent waits where it was meant for, also when
-the app was closed. On a computer without tasks the field names the work.
+and computers. A file they name with **@** that is not where they go now is
+named over the field, and an agent that is not on that computer in its own
+place, where you choose another. What you leave unsent waits where it was meant
+for, also when the app was closed, and words for the folder of a computer that
+you took off the list go to no other one. On a computer without tasks the field
+names the work.
 
 ### A conversation becomes a project
 

@@ -1115,6 +1115,7 @@
 "That is too long for a first message. Shorten it, or start it as a chat." = "Bu, ilk mesaj için çok uzun. Kısaltın ya da sohbet olarak başlatın.";
 "%@ is no longer on %@. Choose another project." = "%1$@ artık %2$@ üzerinde değil. Başka bir proje seçin.";
 "The computer %@ was on is no longer here. Choose another project." = "%@ projesinin bulunduğu bilgisayar artık burada değil. Başka bir proje seçin.";
+"The computer %@ was on is no longer here. Choose another folder." = "%@ klasörünün bulunduğu bilgisayar artık burada değil. Başka bir klasör seçin.";
 "The computer did not say whether it started. Look in the list before you send it again." = "Bilgisayar başlayıp başlamadığını söylemedi. Yeniden göndermeden önce listeye bakın.";
 "It did not start: the connection was lost." = "Başlamadı: bağlantı koptu.";
 "Update Moonship on %@ to start its agents with files." = "Ajanları dosyalarla başlatmak için %@ üzerindeki Moonship’i güncelleyin.";
@@ -2573,7 +2574,8 @@
 "A new folder, empty, with Git." = "Yeni klasör, boş, Git’li.";
 "A new folder, empty, with Git, inside %@." = "%@ içinde yeni klasör, boş, Git’li.";
 "A new folder, empty, without Git: no branches, no checkpoints." = "Yeni klasör, boş, Git’siz: dal ve kontrol noktası olmaz.";
-"%@ is made too." = "%@ da oluşturulur.";
+"It is inside %@." = "%@ klasörünün içinde.";
+"%@ is made too." = "%@ klasörü de oluşturulur.";
 "Name it with a letter or a digit." = "Adında bir harf ya da rakam olsun.";
 "That is a repository’s address." = "Bu, bir deponun adresi.";
 "That is an address, not a name." = "Bu bir ad değil, adres.";
@@ -2647,9 +2649,9 @@
 "Private" = "Özel";
 "Public" = "Herkese açık";
 "Nothing found for “%@”." = "“%@” için bir şey bulunamadı.";
+"Looking on GitHub…" = "GitHub’da aranıyor…";
 "Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub." = "Bir deponun adresini yapıştırın. GitHub’a giriş yaptığınızda kendi depolarınız da burada listelenir.";
 "New Project…" = "Yeni Proje…";
-"Looking on GitHub…" = "GitHub’da aranıyor…";
 "New Project “%@”…" = "Yeni Proje: “%@”…";
 "Clone Repository…" = "Depo Klonla…";
 "Clone Repository" = "Depo Klonla";

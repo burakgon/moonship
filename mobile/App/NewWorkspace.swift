@@ -442,10 +442,11 @@ final class StartDraft {
         choose(loose: nil)
     }
 
-    /// Work in no project goes into this folder; nil: the home folder.
-    func choose(loose folder: String?) {
+    /// Work in no project goes into this folder of the computer the page
+    /// stands on; nil: the home folder.
+    func choose(loose folder: String?, on computer: UUID? = nil) {
         acted()
-        goals.loose.folder = folder
+        goals.loose = StartLoose(computer: computer ?? goals.loose.computer, folder: folder)
         fetch()
     }
 
@@ -455,8 +456,19 @@ final class StartDraft {
     /// again. Words no project was known for yet go with the page.
     func turn(to item: ProjectWorkspace?, on computer: UUID) {
         turn { ask in
-            guard ask.goals.other == nil, case .project(computer, let root) = ask.spot else { return false }
-            return item.map { $0.root.utf8.elementsEqual(root.utf8) } ?? true
+            guard ask.goals.kind == .project, ask.host == computer else { return false }
+            let root: String
+            switch (ask.goals.other, ask.spot) {
+            case (nil, .project(_, let its)): root = its
+            // Written while it was still being cloned, or for its folder before
+            // that was a project: for it all the same, once it is there.
+            case (.coming(let coming)?, _):
+                if let item, item.id.word == coming.id { return true }
+                root = coming.folder
+            case (.folder(let folder)?, _): root = folder.path
+            default: return false
+            }
+            return item.map { $0.root.utf8.elementsEqual(root.utf8) } ?? (ask.goals.other == nil)
         }
     }
 
@@ -541,9 +553,17 @@ final class StartDraft {
         quiet = true
         defer { quiet = false }
         switch goals.kind {
-        case .new: if goals.new.computer != computer.id { goals.new.computer = computer.id }
+        case .new:
+            if goals.new.computer != computer.id {
+                goals.new.parent = now.goals.new.parent
+                goals.new.computer = computer.id
+            }
         case .none: if goals.loose.computer != computer.id { goals.loose.computer = computer.id }
-        case .project where goals.other != nil: if self.computer != computer.id { self.computer = computer.id }
+        case .project where goals.other != nil:
+            if self.computer != computer.id {
+                goals.other = now.goals.other
+                self.computer = computer.id
+            }
         case .project:
             guard let source = now.source else { return }
             if self.computer != computer.id || self.source?.root.utf8.elementsEqual(source.root.utf8) != true {
@@ -555,7 +575,7 @@ final class StartDraft {
         // Where nothing was started yet it is the first agent offered, and
         // that can be another one once the plans are read.
         var last = now.last
-        if !last.agents.contains(now.agent) { last.agents.append(now.agent) }
+        if !now.lacks, !last.agents.contains(now.agent) { last.agents.append(now.agent) }
         guard found != last else { return }
         found = last
         keep()
@@ -1330,9 +1350,10 @@ struct StartNow {
     /// computer named before the connection was lost, it no longer knows by
     /// that name. The one it last told of stands while it cannot be asked.
     let source: ProjectWorkspace?
-    /// The project something is written for is no longer on the computer,
-    /// or that computer was taken away.
-    let gone: Bool
+    /// What something is written for is no longer on the computer, or that
+    /// computer was taken away.
+    let vanished: StartScene.Gone?
+    var gone: Bool { vanished != nil }
     /// Which of the three ways it begins, with what each of them has.
     let goals: StartGoals
     /// What the project starts with where nothing is chosen, as the page
@@ -1342,6 +1363,8 @@ struct StartNow {
     /// for a Terminal only.
     let agent: String
     let profile: AgentProfile?
+    /// Who was chosen is not on this computer: nobody starts in their place.
+    let lacks: Bool
 
     init(_ fleet: Fleet, turning: Turning? = nil) {
         self.fleet = fleet
@@ -1352,14 +1375,18 @@ struct StartNow {
         let able = fleet.startComputers.filter { turning == nil || $0.id == turning?.computer }
         // Sent, it is what was sent: what comes next in the field is hidden.
         let sent = draft.sent?.order
-        let goals = sent?.ask.goals ?? draft.goals
-        self.goals = goals
-        let wanted = sent?.computer ?? goals.computer(draft.computer)
+        let told = sent?.ask.goals ?? draft.goals
+        let wanted = sent?.computer ?? told.computer(draft.computer)
         let computer = able.first { $0.id == wanted } ?? able.first { $0 === fleet.current } ?? able.first
         self.computer = computer
+        // The one it was chosen on was taken off this device: here is another.
+        let strange = wanted != nil && computer.map { $0.id != wanted } == true
+        let goals = strange ? told.elsewhere : told
+        self.goals = goals
         guard let computer else {
             source = nil
-            gone = false
+            vanished = nil
+            lacks = false
             last = .init(computer: UUID(), root: nil, agents: [], chat: true, place: nil)
             agent = draft.agent ?? ""
             profile = nil
@@ -1372,7 +1399,12 @@ struct StartNow {
         let chosen = listing && (its || sent != nil || draft.begun) ? sent?.source ?? draft.source : nil
         let listed = chosen.flatMap { !its ? nil : projects.catalog == nil ? $0 : projects.now($0) }
         // Never another one in its place while there are words for it.
-        gone = sent == nil && chosen != nil && listed == nil && draft.begun
+        let gone = sent == nil && chosen != nil && listed == nil && draft.begun
+        // Nor another one's folder in the place of its own.
+        let bound = strange && sent == nil ? goals.bound : nil
+        vanished =
+            bound.map { .computer(of: $0) }
+            ?? (gone ? chosen : nil).map { its ? .list(of: $0.project) : .computer(of: $0.project) }
         // For a conversation none is made up either.
         let first = turning == nil ? projects.start(beside: computer.selected) : nil
         let source = !listing ? nil : listed ?? (gone || sent != nil ? chosen : first)
@@ -1385,13 +1417,19 @@ struct StartNow {
         guard projects.catalog != nil else {
             agent = draft.agent ?? ""
             profile = nil
+            lacks = false
             return
         }
         let profiles = computer.agentProfiles
-        let agent = Self.agent(
-            of: [sent?.agent ?? draft.agent] + last.agents, there: profiles?.map(\.id) ?? computer.installedAgents,
-            offered: profiles?.filter { !$0.hidden && computer.plans[$0.id]?.problem != .signedOut }.map(\.id)
-                ?? computer.installedAgents)
+        let there = profiles?.map(\.id) ?? computer.installedAgents
+        let offered =
+            profiles?.filter { !$0.hidden && computer.plans[$0.id]?.problem != .signedOut }.map(\.id)
+            ?? computer.installedAgents
+        let asked = sent?.agent ?? draft.agent
+        let own = asked.flatMap { Self.account(for: $0, there: there, offered: offered) }
+        lacks = sent == nil && asked != nil && own == nil && !there.isEmpty
+        let agent =
+            own ?? (lacks ? asked : nil) ?? Self.agent(of: last.agents, there: there, offered: offered)
         self.agent = agent
         profile = profiles?.first { $0.id == agent }
     }
@@ -1409,9 +1447,18 @@ struct StartNow {
         last.lazy.compactMap { $0 }.first { $0.isEmpty || there.contains($0) } ?? offered.first ?? there.first ?? ""
     }
 
+    /// The one that was chosen as this computer has it: an account is one
+    /// computer's, elsewhere another of its agent stands for it. nil: that
+    /// agent is not here.
+    static func account(for id: String, there: [String], offered: [String]) -> String? {
+        if id.isEmpty || there.contains(id) { return id }
+        return (offered + there).first { program(of: $0) == program(of: id) }
+    }
+    private static func program(of id: String) -> String { String(id.prefix { $0 != "@" }) }
+
     /// The agent's program: claude, codex…
-    var program: String { profile?.agent ?? agent }
-    var title: String { profile?.title ?? AgentName.title(agent) }
+    var program: String { profile?.agent ?? Self.program(of: agent) }
+    var title: String { profile?.title ?? AgentName.title(program) }
     var canChat: Bool { computer?.canChat(program) == true }
     var chat: Bool { canChat && (draft.chat ?? last.chat) }
 
@@ -1520,18 +1567,10 @@ struct StartNow {
 
     // MARK: Whether it can start
 
-    /// Why it cannot go as it is written: its project is gone, no agent is
-    /// there to take the files, or it is more than one is started with.
+    /// Why it cannot go as it is written: no agent is there to take the files,
+    /// or it is more than one is started with.
     var stays: String? {
-        guard let computer, known else { return nil }
-        if gone, let source {
-            return draft.computer == computer.id
-                ? String(
-                    localized:
-                        "\(source.project) is no longer on \(fleet.computerName(computer)). Choose another project.")
-                : String(
-                    localized: "The computer \(source.project) was on is no longer here. Choose another project.")
-        }
+        guard let computer, known, !gone else { return nil }
         if !draft.files.isEmpty {
             if agent.isEmpty { return String(localized: "Choose an agent for the files to go to.") }
             if !tasks {
@@ -1539,7 +1578,7 @@ struct StartNow {
                     localized: "Update Moonship on \(fleet.computerName(computer)) to start its agents with files.")
             }
         }
-        if draft.long, asks, !chat {
+        if draft.long, asks, !chat, !lacks {
             return canChat
                 ? String(localized: "That is too long for a first message. Shorten it, or start it as a chat.")
                 : String(localized: "That is too long for a first message. Shorten it.")
@@ -1572,6 +1611,7 @@ struct StartNow {
     var order: StartOrder? {
         guard let computer, let source = source ?? awaited else { return nil }
         var ask = draft.ask
+        ask.goals = goals
         switch goals.kind {
         case .project: ask.computer = computer.id
         case .new: ask.goals.new.computer = computer.id

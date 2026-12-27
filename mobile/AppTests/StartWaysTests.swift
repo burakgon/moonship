@@ -502,7 +502,26 @@ import Testing
         await walk.look()
         #expect(walk.now.computer === walk.mac && walk.title == "envelope" && walk.press == "Clone")
         #expect(walk.says == ".env stays on workbench." && draft.goals.new.name == "envelope")
-        // The other way round, where that one has no address.
+        // Also where it is a mere folder there, in no list.
+        walk.far.folders = [
+            #"{"folder":"/home/ada/Developer/kalp","git":true,"origin":"github.com/ada/kalp","agents":[],"last":1}"#
+        ]
+        fleet.choose(kind: .new)
+        draft.write(name: "kalp")
+        await walk.look()
+        #expect(walk.now.scene.says.acts == [.switchTo, .cloneHere])
+        fleet.act(.cloneHere)
+        await walk.look()
+        #expect(walk.title == "kalp" && walk.says == ".env stays on workbench.")
+        // Taken off this device meanwhile it has no name to be said by.
+        fleet.synchronize([walk.mac.profile])
+        #expect(walk.says == "From ada/kalp" && walk.press == "Clone")
+    }
+
+    @Test func oneOfThatNameWithoutAnAddressCanOnlyBeGoneTo() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
         fleet.choose(kind: .new)
         draft.choose(computer: walk.workbench.id)
         draft.write(name: "notes")
@@ -564,6 +583,20 @@ import Testing
         fleet.pressNewWork()
         try await walk.made()
         #expect(walk.says == "Made just now, empty, without Git." && walk.now.source?.holdsGit == false)
+        // In a project it would be a part of that one.
+        walk.computers[0].answers["check"] = { words in
+            #"""
+            {"version":1,"folder":"\#(words[1])","makes":[],"writes":true,
+            "inside":{"root":"/Users/ada/Developer/acme","name":"acme"}}
+            """#
+        }
+        fleet.choose(kind: .new)
+        draft.write(name: "kalem")
+        draft.put(in: "/Users/ada/Developer/acme", leaf: nil)
+        await walk.look()
+        #expect(
+            walk.says == "A new folder, empty, without Git: no branches, no checkpoints. It is inside acme.")
+        #expect(walk.press == "Change the Folder… ?")
     }
 
     @Test func withoutTheAgentItCanStillBeMade() async throws {
@@ -664,6 +697,33 @@ import Testing
         #expect(draft.place == .folder)
     }
 
+    /// A link into a folder of a branch has that folder behind the branch's name: which of
+    /// it is the branch the computer tells, and that one is shown, cloned and gone on from.
+    @Test func aLinkIntoAFolderOfABranchIsAboutThatBranch() async throws {
+        let walk = try await Walk({ $0.near.look = #","branch":"dev""# })
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        try await walk.find("https://github.com/ada/gum/tree/dev/docs")
+        #expect(draft.goals.clone?.place.branch == "dev/docs" && walk.press == "Clone")
+        #expect(
+            walk.places == [
+                Self.half(.folder, String(localized: "On \(BranchWords.on("dev"))"), chosen: true),
+                Self.half(.branch, String(localized: "From \(PlaceWords.from("dev")), in a folder of its own")),
+            ])
+        fleet.pressNewWork()
+        try await walk.made()
+        #expect(walk.near.orders.map(\.order.branch) == ["dev"])
+        let coming = try #require(walk.now.coming)
+        #expect(coming.clone.place.branch == "dev")
+        walk.near.arrives("gum", origin: "github.com/ada/gum")
+        await fleet.follow(coming, on: walk.mac)
+        #expect(walk.title == "gum" && draft.goals.want?.branch == "dev")
+        // Of one that is here already too.
+        try await walk.find("https://github.com/ada/orbit/tree/dev/docs")
+        fleet.pressNewWork()
+        #expect(walk.title == "orbit" && draft.place == .from("dev") && draft.goals.want?.branch == "dev")
+    }
+
     @Test func anotherOneOfTheNameIsNotTakenForIt() async throws {
         let walk = try await Walk({ walk in
             walk.near.byOwner = "/Users/ada/Developer/charm/ledger"
@@ -698,33 +758,6 @@ import Testing
         try await walk.find("https://git.example.com/ada/secret")
         #expect(walk.press == "Try Again ?")
         walk.computers[0].answers["look"] = { _ in #"{"version":1,"state":"silent","why":"","signIn":""}"# }
-    /// A link into a folder of a branch has that folder behind the branch's name: which of
-    /// it is the branch the computer tells, and that one is shown, cloned and gone on from.
-    @Test func aLinkIntoAFolderOfABranchIsAboutThatBranch() async throws {
-        let walk = try await Walk({ $0.near.look = #","branch":"dev""# })
-        defer { walk.close() }
-        let (fleet, draft) = (walk.fleet, walk.draft)
-        try await walk.find("https://github.com/ada/gum/tree/dev/docs")
-        #expect(draft.goals.clone?.place.branch == "dev/docs" && walk.press == "Clone")
-        #expect(
-            walk.places == [
-                Self.half(.folder, String(localized: "On \(BranchWords.on("dev"))"), chosen: true),
-                Self.half(.branch, String(localized: "From \(PlaceWords.from("dev")), in a folder of its own")),
-            ])
-        fleet.pressNewWork()
-        try await walk.made()
-        #expect(walk.near.orders.map(\.order.branch) == ["dev"])
-        let coming = try #require(walk.now.coming)
-        #expect(coming.clone.place.branch == "dev")
-        walk.near.arrives("gum", origin: "github.com/ada/gum")
-        await fleet.follow(coming, on: walk.mac)
-        #expect(walk.title == "gum" && draft.goals.want?.branch == "dev")
-        // Of one that is here already too.
-        try await walk.find("https://github.com/ada/orbit/tree/dev/docs")
-        fleet.pressNewWork()
-        #expect(walk.title == "orbit" && draft.place == .from("dev") && draft.goals.want?.branch == "dev")
-    }
-
         walk.fleet.pressNewWork()
         await walk.look()
         #expect(walk.press == "Clone" && walk.says == "From git.example.com/ada/secret")
@@ -885,6 +918,176 @@ import Testing
         walk.workbench.state = .online
         await walk.look()
         #expect(walk.press == "Create & Start" && draft.words == "Keep this")
+    }
+
+    /// Chosen in the list it comes back by itself: they pressed a project, and
+    /// that is what is meant. Where it asks for something first it waits.
+    @Test func aProjectOfAComputerThatWasDisconnectedConnectsIt() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        walk.workbench.state = .idle
+        let away = try #require(
+            walk.fleet.startFinds(for: walk.mac.id, words: "envelope").rows("envelope", .all).first)
+        walk.fleet.take(away, typed: "envelope")
+        #expect(walk.title == "envelope" && walk.now.computer === walk.workbench)
+        #expect(walk.workbench.state != .idle && walk.fleet.panel == nil)
+        walk.workbench.disconnect()
+        walk.workbench.state = .login
+        walk.fleet.take(away, typed: "envelope")
+        #expect(walk.workbench.state == .login && walk.fleet.panel == nil)
+    }
+
+    // MARK: What is not where it was
+
+    /// A computer is taken off this device. What was for a folder of it goes to
+    /// no other computer that has none of that path, or has another one there.
+    @Test func wordsForAFolderOfAComputerThatLeftGoToNoOther() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        let left = walk.workbench.id
+        fleet.choose(kind: .none)
+        draft.choose(computer: left)
+        draft.choose(loose: "/home/ada/Downloads/papers")
+        draft.words = "Sort them"
+        await walk.look()
+        #expect(walk.place == "workbench ~/Downloads/papers" && walk.press == "Start")
+        fleet.synchronize([walk.mac.profile])
+        await walk.look()
+        #expect(walk.now.computer === walk.mac && draft.words == "Sort them")
+        #expect(walk.says == "The computer papers was on is no longer here. Choose another folder.")
+        #expect(walk.press == "Change the Folder… ?" && walk.place == "MacBook ")
+        #expect(walk.now.halves.count == 2 && walk.now.halves.allSatisfy { !$0.chosen })
+        fleet.pressNewWork()
+        guard case .startFrom(.folders(walk.mac.id, .loose))? = fleet.panel else {
+            Issue.record("No folder was asked for")
+            return
+        }
+        #expect(walk.computers[0].asked("temp").isEmpty && draft.sent == nil)
+        // One chosen here is of this computer.
+        draft.choose(loose: "/Users/ada/Downloads", on: walk.mac.id)
+        #expect(walk.says == "Nothing is added to your projects." && walk.press == "Start")
+
+        // So it is with a folder that is no project yet, and with a clone.
+        let gum = StartClone(place: try #require(RepositoryPlace.pasted("github.com/ada/gum")))
+        for other in [
+            StartOther.folder(StartFolder(path: "/home/ada/Developer/gum")),
+            .coming(StartComing(id: "gum", folder: "/home/ada/Developer/gum", title: "gum", clone: gum)),
+        ] {
+            draft.choose(other, on: left)
+            draft.words = "Read it"
+            await walk.look()
+            #expect(walk.says == "The computer gum was on is no longer here. Choose another project.")
+            #expect(walk.press == "Choose a Project ?" && walk.now.halves.isEmpty && walk.place == "MacBook ")
+            draft.words = ""
+        }
+        #expect(walk.near.orders.isEmpty)
+    }
+
+    /// What can be made on any computer is made on the one that is left, and not
+    /// in the place that was meant on the other.
+    @Test func aPlaceOfAComputerThatLeftIsNoneOfAnother() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        let left = walk.workbench.id
+        fleet.choose(kind: .new)
+        draft.choose(computer: left)
+        draft.write(name: "deniz")
+        draft.put(in: "/home/ada/work", leaf: "deniz")
+        #expect(walk.place == "workbench ~/work/deniz")
+        fleet.synchronize([walk.mac.profile])
+        #expect(walk.place == "MacBook ~/Developer/deniz")
+        await walk.look()
+        #expect(draft.goals.new.computer == walk.mac.id && draft.goals.new.parent == nil && walk.press == "Create")
+        var gum = StartClone(place: try #require(RepositoryPlace.pasted("github.com/ada/gum")))
+        gum.parent = "/home/ada/work"
+        fleet.choose(kind: .project)
+        draft.choose(.clone(gum), on: left)
+        await walk.look()
+        #expect(walk.place == "MacBook ~/Developer/gum" && walk.press == "Clone")
+        fleet.pressNewWork()
+        try await walk.made()
+        #expect(walk.near.orders.map(\.order.folder) == ["/Users/ada/Developer/gum"])
+    }
+
+    /// Nobody starts in the place of the agent that was chosen: the chip says
+    /// that it is not there. An account is one computer's, and its agent stands
+    /// for it elsewhere.
+    @Test func anAgentThatIsNotThereIsNamed() async throws {
+        let walk = try await Walk({ $0.far.agents = ["claude"] })
+        defer { walk.close() }
+        let draft = walk.draft
+        draft.choose(agent: "codex")
+        draft.words = "Look at it"
+        #expect(walk.press == "Start" && !walk.now.lacks && walk.now.title == "Codex")
+        try await walk.on("workbench")
+        #expect(walk.now.lacks && walk.now.agent == "codex" && walk.press == "Choose an Agent… ?")
+        let chip = try #require(StartChoices(walk.now))
+        #expect(chip.agent == String(localized: "\("Codex") is not on \(NameWords.on("workbench"))"))
+        #expect(chip.lacks && chip.program == "codex" && chip.chat == nil && chip.agents)
+        #expect(walk.now.claim(slow: false) == nil)
+        // Long words are not said to be too long for an agent that is not there.
+        draft.words = String(repeating: "a", count: StartOrder.longest + 1)
+        #expect(walk.now.stays == nil)
+        draft.words = "Look at it"
+        draft.choose(agent: "claude@work")
+        #expect(!walk.now.lacks && walk.now.agent == "claude" && walk.press == "Clone & Start")
+        #expect(StartChoices(walk.now)?.agent == "Claude Code")
+        #expect(StartNow.account(for: "claude@home", there: ["codex", "claude@work"], offered: []) == "claude@work")
+        #expect(StartNow.account(for: "pi", there: ["codex", "claude@work"], offered: ["codex"]) == nil)
+    }
+
+    /// Written while the repository was on its way, and the page put away: it
+    /// is in the project's page once that is there, and in that of the clone
+    /// that failed.
+    @Test func whatWasWrittenBesideACloneIsThereWhereverOneComesBack() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        let notes = try #require(walk.mac.projects.group(of: "/Users/ada/Developer/notes")?.primary)
+        func clones(_ words: String) async throws {
+            try await walk.find("https://github.com/ada/gum")
+            fleet.pressNewWork()
+            try await walk.made()
+            #expect(walk.now.coming != nil)
+            draft.words = words
+            // Somebody looks elsewhere, and writes there too.
+            fleet.startWork(on: walk.mac, in: notes)
+            #expect(draft.words.isEmpty && walk.title == "notes")
+            draft.words = "Tidy up"
+        }
+        try await clones("Run the tests")
+        walk.near.fails("gum", "The disk is full.")
+        try await walk.mac.projects.update(on: walk.mac) { try await $0.projects() }
+        let failed = try #require(walk.mac.projects.catalog?.coming.first)
+        fleet.open(failed, on: walk.mac)
+        try await walk.computers[0].until { walk.press == "Clone & Start" }
+        #expect(draft.words == "Run the tests" && walk.title == "gum")
+        #expect(walk.says == "Couldn’t clone it: The disk is full.")
+
+        draft.words = ""
+        fleet.startWork(on: walk.mac, in: notes)
+        #expect(draft.words == "Tidy up")
+        draft.words = ""
+        try await clones("Run them all")
+        walk.near.arrives("gum", origin: "github.com/ada/gum")
+        try await walk.mac.projects.update(on: walk.mac) { try await $0.projects() }
+        let gum = try #require(walk.mac.projects.group(of: "/Users/ada/Developer/gum")?.primary)
+        fleet.startWork(on: walk.mac, in: gum)
+        #expect(draft.words == "Run them all" && walk.title == "gum" && walk.now.goals.other == nil)
+        #expect(walk.press == "Start")
+        // And so what was written for a folder before it was a project.
+        draft.words = ""
+        draft.choose(.folder(StartFolder(path: "/Users/ada/Developer/openzip")), on: walk.mac.id)
+        draft.words = "Pack it"
+        fleet.startWork(on: walk.mac, in: notes)
+        #expect(draft.words == "Tidy up")
+        walk.near.rows.append(Self.row("openzip", root: "/Users/ada/Developer/openzip"))
+        try await walk.mac.projects.update(on: walk.mac) { try await $0.projects() }
+        fleet.startWork(
+            on: walk.mac, in: try #require(walk.mac.projects.group(of: "/Users/ada/Developer/openzip")?.primary))
+        #expect(draft.words == "Pack it" && walk.now.goals.other == nil)
     }
 
     @Test func anOlderMoonshipSaysSoBeforeAnythingIsPressed() async throws {

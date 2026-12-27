@@ -318,12 +318,23 @@ private struct SaidRow: ViewModifier {
 }
 
 extension Fleet {
+    /// A computer that was disconnected is connected as a project of it is
+    /// chosen. Where that asks something of the person first the page says that
+    /// it is away: they pressed a project, and no sign-in.
+    func reach(_ host: Computer) {
+        let first = host.waitsFor ?? host
+        if first.otherAt == nil, !first.forgot { _ = dial(host) }
+    }
+
     /// The page stands on what this row of the list is; `typed`: the address
     /// it was found by.
     func take(_ row: StartFinds.Row, typed: String = "") {
         let host = row.machine.flatMap { id in computers.first { $0.id == id } }
         switch row.what {
-        case .project(let project): if let host { stand(on: project.root, on: host) }
+        case .project(let project):
+            guard let host else { return }
+            stand(on: project.root, on: host)
+            reach(host)
         case .folder(let folder): if let host { stand(on: folder.folder, on: host) }
         case .repository(let place):
             // Onto the computer the page stands on. That it is there already

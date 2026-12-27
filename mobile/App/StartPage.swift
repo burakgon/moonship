@@ -453,7 +453,7 @@ private struct StartRows: View {
     /// The last conversations that rest: of the project, or in the very
     /// folder without one. One open in a tab stands in the list.
     private var recent: [Conversation] {
-        guard let computer = now.computer, computer.resumes else { return [] }
+        guard let computer = now.computer, computer.resumes, !now.gone else { return [] }
         let all = computer.conversations.rows ?? []
         switch now.kind {
         case .new: return []
@@ -1045,17 +1045,25 @@ struct StartChoices: Equatable {
     let left, short: String?
     /// It starts as a chat; nil where the agent can be none.
     let chat: Bool?
+    /// The agent that was chosen is not on this computer, and that is said.
+    let lacks: Bool
 
     @MainActor init?(_ now: StartNow) {
         guard now.known, let computer = now.computer else { return nil }
         self.computer = computer.id
         places = now.halves
-        agent = now.agent.isEmpty ? String(localized: "Terminal Only") : now.title
+        lacks = now.lacks
+        agent =
+            now.agent.isEmpty
+            ? String(localized: "Terminal Only")
+            : lacks
+                ? String(localized: "\(now.title) is not on \(NameWords.on(now.fleet.computerName(computer)))")
+                : now.title
         program = now.agent.isEmpty ? nil : now.program
         agents = computer.hasAgents
         model = now.choice == now.own ? nil : now.model ?? String(localized: "Default")
         (left, short) = (now.left?.words, now.left?.short)
-        chat = now.canChat ? now.chat : nil
+        chat = now.canChat && !lacks ? now.chat : nil
     }
 }
 
@@ -1217,7 +1225,7 @@ private struct StartChips: View {
     }
 
     private func chip(_ choices: StartChoices, model: String? = nil, left: String? = nil) -> some View {
-        FieldChip(words: choices.agent, more: model, left: left, menu: choices.agents) {
+        FieldChip(words: choices.agent, more: model, left: left, menu: choices.agents, asks: choices.lacks) {
             if let program = choices.program {
                 ListMark(program: program, size: 15)
             } else {
@@ -1275,6 +1283,8 @@ private struct FieldChip<Sign: View>: View {
     /// What stands in amber behind it.
     var left: String?
     var menu = true
+    /// It wants another choice: its words are amber.
+    var asks = false
     @ViewBuilder let sign: Sign
 
     var body: some View {
@@ -1282,6 +1292,7 @@ private struct FieldChip<Sign: View>: View {
             sign.accessibilityHidden(true)
             // Cut in the middle, where two accounts of one agent are alike.
             Text(verbatim: words).truncationMode(.middle).minimumScaleFactor(0.7)
+                .foregroundStyle(asks ? AnyShapeStyle(Ink.waitingText) : AnyShapeStyle(.primary))
             Group {
                 if let more { Text(verbatim: more).foregroundStyle(Ink.secondary) }
                 if let left { Text(verbatim: left).foregroundStyle(Ink.waitingText) }

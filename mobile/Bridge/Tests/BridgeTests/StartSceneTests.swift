@@ -61,6 +61,24 @@ private func value(_ json: String) throws -> ChatValue {
         #expect(scene.says.sentence == .gone && scene.says.bad && scene.step == .find)
     }
 
+    @Test func whatIsGoneWithItsComputerIsChosenAnew() {
+        for (goal, folder, step) in [
+            (Scene.Goal.loose(project: nil), true, Scene.Step.changeFolder), (.folder, false, .chooseProject),
+            (.project("orbit", .there(nil)), false, .chooseProject),
+        ] {
+            for line in [Scene.Line.there, .off, .connecting] {
+                var scene = Scene(goal)
+                (scene.words, scene.line, scene.begins) = (true, line, false)
+                scene.gone = .computer(of: "orbit")
+                #expect(scene.says.sentence == .left(.computer(of: "orbit"), folder: folder) && !scene.says.bad)
+                #expect(scene.step == step && scene.places == folder)
+                // One that only left its list is asked for once its computer is there.
+                scene.gone = .list(of: "orbit")
+                #expect((scene.says.sentence == .left(.list(of: "orbit"), folder: folder)) == (line == .there))
+            }
+        }
+    }
+
     @Test func aComputerThatDoesNotAnswerIsConnectedFirstAndNothingIsSent() {
         for goal in [Scene.Goal.project("orbit", .there(nil)), .new(.init("deniz")), .loose(project: nil), .folder] {
             var scene = Scene(goal)
@@ -161,6 +179,9 @@ private func value(_ json: String) throws -> ChatValue {
         plain.installs = false
         #expect(ready(plain, .create) && plain.says.acts.isEmpty)
         #expect(bare.says.sentence == .new(git: false, makes: nil, inside: nil))
+        // In another project it would be a part of that one, and is not made.
+        let part = Self.new("notlar") { ($0.git, $0.inside) = (false, "acme") }
+        #expect(part.says.sentence == .new(git: false, makes: nil, inside: "acme") && part.step == .changeFolder)
         let deep = Self.new("notlar") {
             $0.makes = "~/Developer"
             $0.inside = "acme"

@@ -475,13 +475,14 @@ extension StartNow {
 
     /// In no project: the home folder, and another one, which is asked for.
     private var looseHalves: [StartHalf] {
-        let other = goals.loose.folder
+        // One of a computer that is not here any more is no choice of this one.
+        let other = gone ? nil : goals.loose.folder
         let usual = short(places?.usual ?? "~/Developer")
         return [
             StartHalf(
                 kind: .home, symbol: "house", title: String(localized: "Home Folder"),
-                says: .words(String(localized: "Your own files. Changes can’t be taken back")), chosen: other == nil,
-                alone: false),
+                says: .words(String(localized: "Your own files. Changes can’t be taken back")),
+                chosen: other == nil && !gone, alone: false),
             StartHalf(
                 kind: .other, symbol: "folder",
                 title: other.map { ReviewSource.visible(FolderPath.name($0)) } ?? String(localized: "Another Folder…"),
@@ -634,7 +635,7 @@ private struct HalfRow: View {
     /// Chooses it; pressed once more, a new branch asks from which it starts.
     private func press() {
         if half.kind == .home {
-            fleet.startDraft.choose(loose: nil)
+            fleet.startDraft.choose(loose: nil, on: StartNow(fleet).computer?.id)
         } else if half.kind == .own || half.kind == .fresh {
             fleet.become(half.kind == .own ? fleet.turns?.offered?.folder : nil)
         } else if !half.chosen {
@@ -888,14 +889,14 @@ private struct StartLooseFolders: View {
 
     var body: some View {
         let now = StartNow(fleet)
-        let chosen = now.goals.loose.folder
+        let chosen = now.gone ? nil : now.goals.loose.folder
         let general = now.places?.general ?? []
         // One chosen elsewhere stands among them.
         let all = general + [chosen].compactMap { $0 }.filter { !general.contains($0) }
         Section {
             ForEach(all, id: \.self) { folder in
                 Toggle(
-                    isOn: Binding(get: { folder == chosen }, set: { _ in fleet.startDraft.choose(loose: folder) })
+                    isOn: Binding(get: { folder == chosen }, set: { _ in choose(folder, now) })
                 ) {
                     Label {
                         Text(verbatim: ReviewSource.visible(now.short(folder)))
@@ -912,5 +913,9 @@ private struct StartLooseFolders: View {
                 }
             }
         }
+    }
+
+    private func choose(_ folder: String, _ now: StartNow) {
+        fleet.startDraft.choose(loose: folder, on: now.computer?.id)
     }
 }

@@ -649,7 +649,8 @@ import Testing
         // In the field stands what stood there, for a project that is not here.
         #expect(draft.words == "Draw the square" && draft.again == nil && draft.problem == nil)
         #expect(StartNow(fleet).computer === other && StartNow(fleet).source?.project == "orbit")
-        #expect(StartNow(fleet).gone && StartNow(fleet).stays != nil && !StartNow(fleet).ready)
+        #expect(StartNow(fleet).vanished == .computer(of: "orbit") && !StartNow(fleet).ready)
+        #expect(StartNow(fleet).scene.step == .chooseProject)
         fleet.leaveNewWork()
         fleet.startWorkspace()
         #expect(draft.words == "Draw the square" && StartNow(fleet).gone)
@@ -1724,9 +1725,10 @@ import Testing
         draft.hold(StartNow(fleet))
         let now = StartNow(fleet)
         #expect(now.gone && now.source?.id.word == "notes" && !now.ready)
+        #expect(now.vanished == .list(of: "notes") && now.scene.step == .chooseProject)
         #expect(
-            now.claim(slow: false)
-                == .stays(String(localized: "\("notes") is no longer on \("Studio"). Choose another project.")))
+            now.scene.says.sentence.map { StartWords.sentence($0, on: "Studio") }
+                == String(localized: "\("notes") is no longer on \("Studio"). Choose another project."))
         // With nothing written for it, the page shows the one in front.
         draft.words = ""
         draft.hold(StartNow(fleet))
@@ -2459,7 +2461,7 @@ import Testing
         }
         try await Task.sleep(for: .milliseconds(800))
         ScriptedChat.heard
-        for name in ["new-workspace-kind", "new-workspace-name", "new-workspace-work", "new-workspace-agent"] {
+        for name in ["new-workspace-kind", "new-workspace-name", "new-workspace-folder", "new-workspace-branch", "new-workspace-agent"] {
             let found = ScriptedChat.element(in: window) { ScriptedChat.name(of: $0) == name }
             #expect(found.map { window.bounds.contains($0.accessibilityFrame) } == true, "\(name)")
         }

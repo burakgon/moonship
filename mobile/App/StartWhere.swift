@@ -144,16 +144,11 @@ extension StartNow {
         scene.begins = begins || !known
         scene.words = !draft.empty
         scene.shell = agent.isEmpty
-        scene.terminal = !agent.isEmpty && !chat
+        scene.terminal = !agent.isEmpty && !chat && !lacks
         scene.lacks = lacks
+        scene.gone = vanished
         scene.installs = places?.gitInstall.isEmpty != true
         return scene
-    }
-
-    /// The agent that was chosen for the words is not on this computer.
-    var lacks: Bool {
-        guard known, let computer, let chosen = draft.agent, !chosen.isEmpty else { return false }
-        return !(computer.agentProfiles?.map(\.id) ?? computer.installedAgents).contains(chosen)
     }
 
     var goal: StartScene.Goal {
@@ -169,10 +164,11 @@ extension StartNow {
             let host = fleet.computers.first { $0.id == source.computer }
             // Only a project of that computer's list can be published from here.
             let listed = host?.projects.group(of: source.root) != nil
+            // One taken off this device meanwhile is not connected here, and has no name.
             return .lost(
                 .init(
                     source.name, git: source.git && listed, from: host.map(fleet.computerName) ?? "",
-                    reached: host?.online == true))
+                    reached: host?.online != false))
         case .coming(let coming)?: return .project(coming.title, standing(of: coming))
         case nil: break
         }
@@ -258,10 +254,10 @@ extension StartNow {
         }
         says.empty = look?.state == .empty
         if clone.place.branch != nil || clone.place.pull != nil, let look, look.lacks { says.lacks = look.why }
-        if let from = clone.from {
-            let host = fleet.computers.first { $0.id == from.computer }
-            says.from = host.map(fleet.computerName) ?? ""
-            says.fromReached = host?.online == true
+        // Of a computer that was taken off this device nothing is said.
+        if let from = clone.from, let host = fleet.computers.first(where: { $0.id == from.computer }) {
+            says.from = fleet.computerName(host)
+            says.fromReached = host.online
             says.stays = facts.left[.init(computer: from.computer, what: from.root)] ?? StaysBehind()
         }
         return says

@@ -181,7 +181,7 @@ struct StartFolders: View {
         switch use {
         case .open where fleet.isHome(path, on: host): draft.chooseLoose(on: host.id)
         case .open: fleet.stand(on: path, on: host, git: git)
-        case .loose: draft.choose(loose: fleet.isHome(path, on: host) ? nil : path)
+        case .loose: draft.choose(loose: fleet.isHome(path, on: host) ? nil : path, on: host.id)
         case .parent: draft.put(in: path, leaf: draft.leaf)
         case .there: fleet.stand(on: path, on: host, about: draft.goals.clone.map(StartNow(fleet).about), git: git)
         case .moved:

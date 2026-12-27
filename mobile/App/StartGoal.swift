@@ -118,6 +118,29 @@ struct StartGoals: Codable, Equatable {
         }
     }
 
+    /// The same on another computer than the one they were chosen on: the place
+    /// that a person named there is none here.
+    var elsewhere: StartGoals {
+        var goals = self
+        goals.new.parent = nil
+        if case .clone(var clone)? = goals.other {
+            (clone.parent, clone.leaf) = (nil, nil)
+            goals.other = .clone(clone)
+        }
+        return goals
+    }
+
+    /// The folder of one computer that they are about, by its name: on no other
+    /// one there is that folder.
+    var bound: String? {
+        switch (kind, other) {
+        case (.none, _): loose.folder.map(FolderPath.name)
+        case (.project, .folder(let folder)?): folder.name
+        case (.project, .coming(let coming)?): coming.title
+        default: nil
+        }
+    }
+
     /// The same is chosen: what comes late is an answer to it.
     func same(as other: StartGoals) -> Bool {
         guard kind == other.kind else { return false }

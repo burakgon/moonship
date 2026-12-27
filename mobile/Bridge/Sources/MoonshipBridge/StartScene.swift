@@ -141,7 +141,17 @@ public struct StartScene: Equatable, Sendable {
         public init() {}
     }
 
+    /// What was chosen is not where it was, by its name: while there are words
+    /// for it nothing else is taken in its place.
+    public enum Gone: Equatable, Sendable {
+        /// Its computer is not on this device any more: no other one has it.
+        case computer(of: String)
+        /// It left the list of its computer.
+        case list(of: String)
+    }
+
     public var goal: Goal
+    public var gone: Gone?
     /// The conversation that goes on in it, in place of new work.
     public var turn: Turn?
     public var line = Line.there
@@ -180,6 +190,8 @@ public struct StartScene: Equatable, Sendable {
 
     public enum Sentence: Equatable, Sendable {
         case connecting, off, older
+        /// `folder`: of work in no project.
+        case left(Gone, folder: Bool)
         case nothingFound
         case note(Note)
         case stillCloning(String)
@@ -242,8 +254,11 @@ public struct StartScene: Equatable, Sendable {
     /// of it.
     public var says: Says {
         let chosen = if case .nothing = goal { false } else { true }
+        // Of a computer that is not here any more nothing is awaited.
+        if case .computer? = gone, let another { return another }
         if line == .connecting { return Says(.connecting, step: .connecting) }
         if chosen, line == .off { return Says(.off, bad: true, step: .connect) }
+        if let another { return another }
         if let turn { return says(turn) }
         if needs, !begins { return Says(.older, step: .update) }
         switch goal {
@@ -260,6 +275,12 @@ public struct StartScene: Equatable, Sendable {
         case .loose(nil): return Says(.loose)
         }
     }
+
+    /// Another one is to be chosen in the place of what is gone.
+    private var another: Says? {
+        gone.map { Says(.left($0, folder: loose), step: loose ? .changeFolder : .chooseProject) }
+    }
+    private var loose: Bool { if case .loose = goal { true } else { false } }
 
     /// Only a computer of now can do it.
     private var needs: Bool {
@@ -347,6 +368,13 @@ public struct StartScene: Equatable, Sendable {
         }
         if new.taken { return Says(.taken, new.switches ? [.switchTo] : [], step: .changeName) }
         if let above = new.unwritable { return Says(.unwritable(above), bad: true, step: .changeFolder) }
+        // Without Git it would be a part of the project it is in: its computer
+        // makes none there.
+        if !new.git, new.inside != nil {
+            var says = made
+            says.step = .changeFolder
+            return says
+        }
         if let other = new.elsewhere {
             return Says(.elsewhere(other), new.published ? [.switchTo, .cloneHere] : [.switchTo])
         }
@@ -375,7 +403,8 @@ public struct StartScene: Equatable, Sendable {
     /// Whether there are two places to choose from: a project has its folder
     /// and a new branch, no project the home folder and another.
     public var places: Bool {
-        switch goal {
+        if gone != nil, !loose { return false }
+        return switch goal {
         case .nothing, .new, .lost: false
         // A folder becomes a project as it is.
         case .folder where turn != nil: false
