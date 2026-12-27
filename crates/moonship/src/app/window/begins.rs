@@ -76,6 +76,10 @@ pub(super) struct Making {
     answer: mpsc::Receiver<Result<Begun, String>>,
 }
 
+/// A file that stayed behind, on its way to the chat of a Terminal: by its
+/// path, and what comes of it, or why it does not.
+pub(super) type Brought = (Connection, u32, String, mpsc::Receiver<Result<String, String>>);
+
 /// What a folder is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum For {
@@ -577,6 +581,45 @@ impl Viewer {
     pub(super) fn forget_coming(&mut self, route: Connection, id: String) {
         let _ = std::thread::Builder::new().name("forget-clone".into()).spawn(move || {
             let _ = projects::request(&route, &["coming-done", &id]);
+        });
+    }
+
+    /// The computers that can be asked now, each as an order names it: this
+    /// one by the name its answers are signed with.
+    pub(super) fn near(&self) -> Vec<(String, String)> {
+        let there = |computer: &&worlds::Computer<'_>| computer.link == worlds::Link::There && !computer.older();
+        self.world().0.iter().filter(there).map(|computer| (begin::named(computer.name), computer.called.clone())).collect()
+    }
+
+    /// Fetches a file that stayed behind in the project `root` on the
+    /// computer an order names `from`, for the chat of a Terminal here.
+    pub(super) fn bring_file(&mut self, view: View, terminal: u32, from: &str, root: String, path: String) {
+        let named = self.world().0.iter().find(|computer| begin::named(computer.name) == from).map(|computer| computer.name.to_owned());
+        let route = named.and_then(|name| self.route_of(&name));
+        let (tx, answer) = mpsc::channel();
+        let (waker, of, gone) = (view.waker(), path.clone(), format!("{from} is not connected."));
+        let asked = std::thread::Builder::new().name("bring-file".into()).spawn(move || {
+            let came = route.ok_or(gone).and_then(|route| projects::request(&route, &["left-file", &root, &of]));
+            let came = came.and_then(|body| crate::chat::js::J::parse(&body).as_ref().and_then(|told| told.str("data")).map(str::to_owned).ok_or_else(|| crate::projects::CHECK.to_owned()));
+            if tx.send(came).is_ok() {
+                waker.wake();
+            }
+        });
+        if asked.is_ok() {
+            self.starting.brought.push((self.connection.clone(), terminal, path, answer));
+        }
+    }
+
+    pub(super) fn tend_brought(&mut self) {
+        let talks = &mut self.talks;
+        self.starting.brought.retain(|(route, terminal, path, answer)| {
+            let came = match answer.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Err(mpsc::TryRecvError::Disconnected) => Err(crate::projects::CHECK.to_owned()),
+                Ok(came) => came,
+            };
+            talks.brought(route, *terminal, path, came);
+            false
         });
     }
 

@@ -410,7 +410,7 @@ const BRINGING: Duration = Duration::from_secs(10 * 60);
 fn begun(connection: &Connection, order: &Order, begins: &begin::Begins) -> Result<Made, String> {
     let far = connection.remote();
     let (files, awaits) = if far { (vec![], awaited(connection, order).into_iter().map(|(name, _)| name).collect()) } else { (order.files.iter().map(|path| goes(path)).collect(), vec![]) };
-    let me = crate::sys::host_name().unwrap_or_else(|| "this computer".into());
+    let me = begin::named("local");
     let answer = begin::ask(connection, &begins.key, &begins.what.order(Some(begin::start(order, &files, &awaits, &me))))?;
     match answer.terminal {
         Some(terminal) => Ok(Made { terminal, warning: answer.warning, ..Made::default() }),

@@ -47,7 +47,7 @@ impl Talk {
     /// Don't Send on messages that wait. One about which something is asked
     /// already is asked about no second time.
     pub(super) fn take_out(&mut self, ids: &[String]) {
-        let (since, held) = (Instant::now(), self.conv.state.str("held").is_some());
+        let (since, held) = (Instant::now(), self.conv.held().is_some());
         let queued: Vec<String> = self.queued().into_iter().map(|(id, _)| id).collect();
         // Held, it waits again only where the program knows that it does.
         let waits_again = if held { !self.helper() && self.can("instead") } else { self.helper() || self.can("move") };
@@ -131,7 +131,7 @@ impl Talk {
         let (back, rest): (Vec<Taken>, Vec<Taken>) = std::mem::take(&mut self.taken).into_iter().partition(|taken| taken.since == since && taken.key.is_none());
         self.taken = rest;
         // An older program lets go of all that is held since for it.
-        let lets_go = self.conv.state.str("held").is_some() && !self.can("instead");
+        let lets_go = self.conv.held().is_some() && !self.can("instead");
         let (field, waiting): (Vec<Taken>, Vec<Taken>) = back.into_iter().partition(|taken| taken.into_field || lets_go);
         // Each comes before what stands in the field.
         for Taken { message, .. } in field.into_iter().rev() {

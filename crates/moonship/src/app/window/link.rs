@@ -9,6 +9,7 @@ use crate::app::{
     icons::Icon,
     look,
     renderer::Align,
+    talk::model::Host,
     tasks_page::lines_of,
 };
 
@@ -112,6 +113,10 @@ impl Viewer {
     pub(super) fn tell_chats_of_link(&self) {
         let word = self.lost_word().map(|(says, button)| (if says.ends_with('…') { says } else { says + "." }, button));
         self.talks.away(&self.connection, word.as_ref());
+        if let Some(bar) = &self.bar {
+            let called = if self.world().many() { bar.computer_called(self.connection.name()) } else { String::new() };
+            self.talks.stand_on(&self.connection, &Host { called, home: bar.home_there().unwrap_or_default(), near: self.near() });
+        }
     }
 
     fn link_word(&self) -> Option<Word> {

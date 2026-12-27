@@ -61,10 +61,36 @@ impl Changed {
     }
 }
 
+/// The computer a chat is on: what the window calls it, where there are
+/// several, and its home folder.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Host {
+    pub called: String,
+    pub home: String,
+    /// The computers the window can ask now, each as an order names it and as
+    /// it is called here: what stayed behind on one is brought from there.
+    pub near: Vec<(String, String)>,
+}
+
+impl Host {
+    /// What a computer that an order names is called here: none that cannot
+    /// be asked now.
+    pub fn near(&self, named: &str) -> Option<&str> {
+        self.near.iter().find(|(name, _)| name == named).map(|(_, called)| called.as_str())
+    }
+
+    /// A folder of it as it is read: from the home folder where it is in that.
+    pub fn short(&self, folder: &str) -> String {
+        let tail = folder.strip_prefix(self.home.as_str()).filter(|tail| !self.home.is_empty() && (tail.is_empty() || tail.starts_with('/')));
+        tail.map_or_else(|| folder.to_owned(), |tail| format!("~{tail}"))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Conversation {
     /// The program's hello: who it is, the agent and its folder.
     pub hello: J,
+    pub host: Host,
     pub epoch: String,
     pub n: u64,
     /// Past the first part of the latest connection.
@@ -186,6 +212,28 @@ impl Conversation {
 
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// The folder its agent works in now: another than its program began in
+    /// once the conversation went on elsewhere (0.50).
+    pub fn folder(&self) -> &str {
+        let moved = || self.state.get("moved").and_then(|moved| moved.str("folder"));
+        self.state.str("folder").filter(|folder| !folder.is_empty()).or_else(moved).or_else(|| self.hello.str("folder")).unwrap_or_default()
+    }
+
+    /// Why what waits is held, in the program's sentence: none where a word
+    /// of it says that the folder or the person is waited for, which the chat
+    /// says in lines and cards of its own (0.50).
+    pub fn held(&self) -> Option<&str> {
+        self.state.str("held").filter(|why| !["clone", "trust", "edit", "folder"].contains(why))
+    }
+
+    /// Where it is, as the window knows it.
+    pub fn stands(&mut self, host: Host) {
+        if self.host != host {
+            self.host = host;
+            self.version += 1;
+        }
     }
 
     /// Applies a line the program told; what it changed.

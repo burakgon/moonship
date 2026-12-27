@@ -417,11 +417,18 @@ pub struct Talk {
     pub(super) going: super::going_on::Line,
     /// The notes on the lines of its plans.
     pub(super) plans: super::plan_notes::Plans,
+    /// Whether what the chat's program wants of the files that stayed behind
+    /// is brought from here, where they were ticked, and what of it is on its
+    /// way (0.50).
+    pub(super) brings: bool,
+    pub(super) bringing: Vec<String>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
 /// Terminal.
 pub(super) const TERMINAL: &str = "terminal";
+/// That of a note about a file that was not copied: once more (0.50).
+const COPY_AGAIN: &str = "copy-again";
 
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
@@ -486,6 +493,12 @@ pub enum Want {
     /// person's, an answer or a note, by its item (0.29), where it was one;
     /// first in it the link or the file that lay under the pointer.
     Message(u32, Option<String>, Option<Hit>),
+    /// The conversation of a Terminal back in the folder it was in before it
+    /// turned into a project (0.50).
+    Undo(u32),
+    /// A file that stayed behind in the project `root` on the computer
+    /// `from`, for the chat of a Terminal (0.50).
+    Bring { terminal: u32, from: String, root: String, path: String },
 }
 
 impl Talk {
@@ -599,6 +612,8 @@ impl Talk {
             waker,
             going: Default::default(),
             plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
+            brings: false,
+            bringing: Vec::new(),
             beside: Vec::new(),
             files: None,
             files_coming: None,
@@ -730,9 +745,15 @@ impl Talk {
         self.say(key, request);
     }
 
-    /// `request` with its `key`, for the conversation shown now.
+    /// `request` with its `key`, for the conversation shown now; what the
+    /// agent is told, and what goes to it, for the folder shown now: where it
+    /// works in another by then, the program holds it (0.50).
     pub(super) fn addressed(&self, key: &str, request: J) -> J {
-        let request = request.with("key", key);
+        let mut request = request.with("key", key);
+        let folder = self.conv.folder();
+        if matches!(request.str("do"), Some("send" | "answer" | "now")) && request.get("in").is_none() && !folder.is_empty() {
+            request.set("in", folder);
+        }
         match &self.session {
             Some(session) => request.with("for", session.as_str()),
             None => request,
@@ -773,6 +794,7 @@ impl Talk {
     pub(super) fn hear(&mut self, heard: Vec<Heard>) -> bool {
         let mut changed = Changed::default();
         let mut redraw = false;
+        let mut again = false;
         let changing = self.changing();
         for heard in heard {
             match heard {
@@ -836,6 +858,7 @@ impl Talk {
                         let c = self.conv.apply(&value);
                         if value.flag("ready") {
                             self.left_off.ready();
+                            again = true;
                         }
                         // At work again as it was asked to give way.
                         if value.flag("ready") && !self.holds_nothing() {
@@ -848,6 +871,12 @@ impl Talk {
                     }
                 }
             }
+        }
+        if again {
+            self.change_on();
+        }
+        if changed.state {
+            self.bring_wanted();
         }
         if self.ready.is_none() && self.conv.ready {
             self.ready = Some(self.opened_at.elapsed());
@@ -905,6 +934,7 @@ impl Talk {
             self.cache.thumbs = !self.route.remote();
             let mut built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
             let chip = !self.line_dropped.get() && super::reading::works(&self.conv).iter().any(|work| work.agent);
+            super::arriving::say(&self.conv, &mut built, width);
             super::now::say(&self.conv, &mut built, width, now, chip);
             self.mark_new(&mut built, width);
             let held = super::messages::held(&self.conv, &built);
@@ -981,7 +1011,12 @@ impl Talk {
         let room = frame.height();
         self.place_in(room);
         // What waits stands after the last row, in the feed's room.
-        let height = self.rows(width).height + self.slot_height(width);
+        let waits = self.slot_height(width);
+        self.rows(width);
+        if let Some((_, built)) = &mut self.built {
+            built.stand_apart(room, waits);
+        }
+        let height = self.rows(width).height + waits;
         let start = -self.under_card(frame);
         let end = (height - room).max(start);
         if self.follow {
@@ -1425,6 +1460,12 @@ impl Talk {
                     Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
+                    // What was not copied is brought once more, from here.
+                    Act::Note(id, action) if action == COPY_AGAIN => {
+                        self.brings = true;
+                        self.bringing.clear();
+                        self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
+                    }
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
@@ -1453,6 +1494,8 @@ impl Talk {
                         self.dismiss(&id);
                     }
                     Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
+                    Act::Stop => self.stop(),
+                    Act::Undo => self.wants.push(Want::Undo(self.terminal)),
                     Act::Play(path) => {
                         let path = path.clone();
                         self.play(&path);
@@ -1958,12 +2001,16 @@ impl Talk {
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
                 Body::New => "new",
+                Body::Told(_) => "told",
                 Body::Now { .. } => "now",
                 Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
             let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
+            if let Body::Told(told) = &row.body {
+                told.describe(&row.id, (x, y), scale, out);
+            }
             // The buttons under a message, by their names.
             if let Body::Below(below) = &row.body {
                 let px = |v: f64| (v * scale).round() as i32;
@@ -2105,6 +2152,7 @@ pub fn composer_face(t: &Theme) -> [u8; 3] {
 pub(super) fn laid_of(row: &Row) -> Option<&text::Laid> {
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
+        Body::Told(told) => Some(&told.laid),
         _ => None,
     }
 }
@@ -2115,6 +2163,7 @@ fn text_left(row: &Row) -> f64 {
         Body::Bubble { .. } => 14.,
         Body::Note { tone, .. } if tone != "plain" => 24.,
         Body::Given { .. } => feed::GIVEN_LEFT,
+        Body::Told(_) => feed::TOLD,
         _ => 0.,
     }
 }
@@ -2123,6 +2172,7 @@ pub(super) fn text_top(row: &Row) -> f64 {
     match &row.body {
         Body::Bubble { .. } => 9.,
         Body::Note { .. } | Body::Given { .. } => 4.,
+        Body::Told(_) => super::arriving::TOP,
         _ => 0.,
     }
 }
@@ -2394,6 +2444,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     }
     if matches!(row.body, Body::Foot { .. }) {
         return None;
+    }
+    if let Body::Told(told) = &row.body
+        && let Some(act) = told.at(x, y)
+    {
+        return Some(Hit::Act(act));
     }
     // A file sent with a message opens as Files opens it, where the chat's
     // computer said where it is.
@@ -2872,6 +2927,11 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if let Some(time) = time {
                 p.text(Rect { x: x + px(feed::TOLD + wide + 8.), width: px(took) + 2, ..r }, time, Style::Figure, Align::Start, c.tertiary);
             }
+        }
+        Body::Told(told) => {
+            selected(&told.laid, k, selection, p, t, x + px(feed::TOLD), y + px(super::arriving::TOP), scale);
+            shown += found_in(&told.laid, found, p, t, x + px(feed::TOLD), y + px(super::arriving::TOP), clip, pans);
+            told.paint(p, t, (x, y), frame, hovered);
         }
         // A rule over the whole column, its word in the middle.
         Body::New => {

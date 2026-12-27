@@ -362,7 +362,7 @@ impl Talk {
         if let Some(model) = model.filter(|_| named) {
             lines.push(Line::Pair("Model", model));
         }
-        if let Some(folder) = self.conv.hello.str("folder").filter(|f| !f.is_empty()) {
+        if let Some(folder) = Some(self.conv.folder()).filter(|f| !f.is_empty()) {
             lines.push(Line::Pair("Folder", homely(folder)));
         }
         if let Some(plan) = plan(&self.conv) {

@@ -123,7 +123,7 @@ impl Talk {
         if self.going_shown() {
             of.push(Of::Going);
         }
-        if self.conv.state.str("held").is_some() && !self.queued().is_empty() {
+        if self.conv.held().is_some() && !self.queued().is_empty() {
             of.push(Of::Held);
         }
         if self.lost.is_some() || self.away.is_some() {
@@ -250,7 +250,7 @@ impl Talk {
                     said.push((of, r, words));
                 }
                 Of::Held => {
-                    let why = self.conv.state.str("held").unwrap_or_default();
+                    let why = self.conv.held().unwrap_or_default();
                     let count = self.queued().len();
                     let words = format!("{why} {count} waiting.");
                     let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: &["Clear All", "Resume"], boxed: true };

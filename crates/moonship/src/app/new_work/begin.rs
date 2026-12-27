@@ -43,6 +43,12 @@ pub struct Stays {
     pub private: Vec<(String, u64)>,
 }
 
+/// A computer as an order names it: this one by the name the answers of its
+/// person are signed with, for the clients elsewhere that read it.
+pub fn named(computer: &str) -> String {
+    if computer == "local" { crate::app::talk::signed() } else { computer.to_owned() }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
     /// Without a project, in this folder.
@@ -123,7 +129,7 @@ impl What {
                 order.set("place", place(bring.fresh));
                 if let Some(from) = &bring.from {
                     let private = from.private.iter().map(|(path, size)| J::obj().with("path", path).with("size", *size)).collect::<Vec<_>>();
-                    order.set("from", J::obj().with("computer", &from.computer).with("root", &from.root).with("private", private));
+                    order.set("from", J::obj().with("computer", named(&from.computer)).with("root", &from.root).with("private", private));
                 }
                 order
             }
@@ -255,6 +261,9 @@ pub struct Ordered {
     branch: String,
     pull: Option<u64>,
     fresh: bool,
+    /// The project of another computer that it is, by that one's name and the
+    /// folder there.
+    apart: Option<(String, String)>,
     /// Who was to start, by the word its computer starts it with, and with
     /// which model and effort.
     pub agent: String,
@@ -277,6 +286,7 @@ impl Ordered {
             branch: word(&root, "branch"),
             pull: root.num("pull").map(|pull| pull as u64),
             fresh: word(&root, "place") == "branch",
+            apart: root.get("from").map(|from| (word(from, "computer"), word(from, "root"))),
             agent: word(&start, "agent"),
             model: word(&start, "model"),
             effort: word(&start, "effort"),
@@ -292,6 +302,7 @@ impl Ordered {
                 let Some(mut site) = address::place(&self.address) else { return };
                 (site.branch, site.pull) = (Some(self.branch.clone()).filter(|branch| !branch.is_empty()).or(site.branch), self.pull.or(site.pull));
                 aim.repository_again(computer, Repo { site, typed: String::new() }, &self.folder, self.fresh);
+                aim.apart = self.apart.clone().map(|(from, root)| super::Apart { computer: if from == named("local") { "local".into() } else { from }, root });
                 aim.failed = (!told.why.is_empty()).then(|| super::Failed { why: super::says::failed(&told.why), detail: told.detail.clone() });
             }
             "new" => {
@@ -328,17 +339,17 @@ impl Aim {
             (Kind::NoProject, _) => Some(What::Loose(self.stands_in(world).unwrap_or_else(|| "~".to_owned()))),
             (Kind::New, _) => Some(What::New { folder: self.makes_at(world)?, title: self.name.value.trim().to_owned() }),
             (Kind::Existing, On::Folder(folder)) => Some(What::Add { folder: folder.clone(), fresh: self.fresh }),
-            (Kind::Existing, On::Repository(repo)) => Some(What::Clone(self.brings_it(world, asked, repo, self.makes_at(world)?))),
+            (Kind::Existing, On::Repository(repo)) => Some(What::Clone(self.brings_it(asked, repo, self.makes_at(world)?))),
             // Its clone was begun without words: they go to it now.
             (Kind::Existing, On::Arriving(id)) => {
                 let one = there.arrives(id)?;
-                Some(What::Clone(self.brings_it(world, asked, self.brings.as_ref()?, one.folder.clone())))
+                Some(What::Clone(self.brings_it(asked, self.brings.as_ref()?, one.folder.clone())))
             }
             // What a link was about is not in the project yet: its computer
             // fetches it.
             (Kind::Existing, On::Project(root)) => {
                 let (want, site) = (self.want.as_ref()?, there.site_of(root)?);
-                let mut bring = self.brings_it(world, asked, &Repo { site, typed: String::new() }, root.clone());
+                let mut bring = self.brings_it(asked, &Repo { site, typed: String::new() }, root.clone());
                 (bring.branch, bring.pull, bring.fresh) = (want.branch.clone(), want.pull, true);
                 Some(What::Clone(bring))
             }
@@ -346,9 +357,9 @@ impl Aim {
         }
     }
 
-    fn brings_it(&self, world: &World<'_>, asked: &Asked, repo: &Repo, folder: String) -> Bring {
+    fn brings_it(&self, asked: &Asked, repo: &Repo, folder: String) -> Bring {
         let from = self.apart.as_ref().map(|apart| Stays {
-            computer: world.called(&apart.computer).to_owned(),
+            computer: apart.computer.clone(),
             root: apart.root.clone(),
             private: asked.left(self).map(|left| left.private.clone()).unwrap_or_default(),
         });
@@ -399,7 +410,8 @@ mod tests {
         let of = Apart { computer: "local".into(), root: "/Users/ada/Developer/orbit".into() };
         let asked = Asked { left: Some((of, Left { commits: 2, changed: 5, private: vec![(".env".into(), 812)] })), ..Asked::default() };
         let what = aim.begins(&world, &asked).unwrap();
-        assert_eq!(what.order(None).text(), r#"{"kind":"clone","folder":"/home/ada/Developer/orbit","address":"https://github.com/ada/orbit","place":"folder","from":{"computer":"This Mac","root":"/Users/ada/Developer/orbit","private":[{"path":".env","size":812}]}}"#);
+        let order = what.order(None).text().replace(&named("local"), "MACBOOK");
+        assert_eq!(order, r#"{"kind":"clone","folder":"/home/ada/Developer/orbit","address":"https://github.com/ada/orbit","place":"folder","from":{"computer":"MACBOOK","root":"/Users/ada/Developer/orbit","private":[{"path":".env","size":812}]}}"#);
     }
 
     #[test]

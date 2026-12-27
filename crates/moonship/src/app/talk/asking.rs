@@ -13,7 +13,8 @@ use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
-    look::{Kind, State},
+    look::{Kind, State, check},
+    new_work::world::amid,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
@@ -73,6 +74,10 @@ pub enum Pick {
     Copy(String),
     /// The agent's own program, to sign in in.
     SignIn,
+    /// A file that stayed behind on another computer, to be copied after a
+    /// yes, by its place; and the list of them, opened or shut (0.50).
+    Tick(usize),
+    Ticks,
 }
 
 /// Where a person is in a card of questions: which question, and what was
@@ -132,6 +137,10 @@ pub struct Asking {
     pub folded: bool,
     /// Of what shows a choice, how far it was moved in its box.
     pub moved: super::preview::Moved,
+    /// Which of the files that stayed behind are copied after a yes, by their
+    /// paths, none at first; and whether several of them stand in a list.
+    pub ticked: Vec<String>,
+    pub listed: bool,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -141,6 +150,11 @@ const CODE_MOST: usize = 12;
 const DIFF_TEXT: f64 = 56.;
 pub const CODE_LEAST: usize = 2;
 pub const ROW: f64 = 19.;
+/// A row that is ticked under an approval, the room over the first, and where
+/// its words begin.
+const TICK: f64 = 26.;
+const TICKS_GAP: f64 = 6.;
+const TICK_IN: f64 = 24.;
 
 /// An approval laid out for a column `width` points wide: every word of
 /// it, nothing cut.
@@ -165,6 +179,8 @@ pub struct Approval {
     rows: Vec<Vec<usize>>,
     /// How high each row is: a long answer has more lines.
     tall: Vec<f64>,
+    /// What can be ticked before the answer, or opened to be.
+    ticks: Vec<(Pick, String, bool)>,
 }
 
 /// What an approval of an edit shows: its diff, or the lines it changes.
@@ -200,8 +216,18 @@ impl Approval {
         let place = if folders.is_empty() { one(ask.str("what")) } else { String::new() };
         let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) + counted <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
-        let beside = [beside, count].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("   ");
-        let under = if folders.is_empty() { under } else { folders.iter().map(|folder| text::folder(folder, Style::Message, room)).collect() };
+        let on = ask.str("on").to_owned();
+        let beside = [on, beside, count].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("   ");
+        let mut under = if folders.is_empty() { under } else { folders.iter().map(|folder| text::folder(folder, Style::Message, room)).collect() };
+        // Whose a folder is that it asks about, under that folder.
+        let of = match ask.str("address") {
+            "" if ask.j.flag("made") => "Made in this conversation".to_owned(),
+            "" => String::new(),
+            address => format!("From {}", one(address)),
+        };
+        if !of.is_empty() {
+            under.extend(text::wrap_code(&of, Style::Message, room));
+        }
         let mut changed = vec![];
         let code = if let Some((source, numbered)) = edit_of(ask) {
             let mut path = ask.str("what");
@@ -251,7 +277,15 @@ impl Approval {
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
+        let ticks = ask.j.arr("ticks").iter().filter_map(|tick| {
+            let pick = tick.num("n").map_or(Pick::Ticks, |n| Pick::Tick(n as usize));
+            let room = inner - TICK_IN - if pick == Pick::Ticks { 20. } else { 0. };
+            let (before, path, after) = (tick.str("before").unwrap_or_default(), one(tick.str("path").unwrap_or_default()), tick.str("after").unwrap_or_default());
+            let left = room - text::wide(Style::Entry, before) - text::wide(Style::Entry, after);
+            Some((pick, format!("{before}{}{after}", if path.is_empty() { path } else { text::folder(&path, Style::Entry, left.max(40.)) }), tick.flag("on")))
+        });
+        let ticks = ticks.collect();
+        Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall, ticks }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -280,6 +314,9 @@ impl Approval {
         }
         if !self.why.is_empty() {
             h += 8. + 18. * self.why.len() as f64;
+        }
+        if !self.ticks.is_empty() {
+            h += TICKS_GAP + TICK * self.ticks.len() as f64;
         }
         h + 12. + self.buttons() + 14.
     }
@@ -445,12 +482,75 @@ impl Talk {
             0 => Cow::Borrowed(ask),
             notes => Cow::Owned(super::plan_notes::with_notes(ask, notes)),
         };
+        if of_trust(ask) {
+            self.told_of_trust(&mut shown.to_mut().j);
+        }
         // The others that wait behind it.
         let cards = self.conv.state.arr("asks").len();
         if cards > 1 {
             shown.to_mut().j.set("cards", cards);
         }
         Some(shown)
+    }
+
+    /// What the question whether a folder is trusted says of it here: the
+    /// computer it is on, by its name in this window where there are several,
+    /// and which files that stayed behind elsewhere can be brought to it.
+    fn told_of_trust(&self, ask: &mut J) {
+        let host = &self.conv.host;
+        if ask.arr("folders").is_empty() {
+            let folder = host.short(ask.str("what").unwrap_or_default());
+            let place = if host.called.is_empty() { folder } else { format!("{} · {folder}", host.called) };
+            ask.set("what", place);
+        } else if !host.called.is_empty() {
+            ask.set("on", host.called.as_str());
+        }
+        let Some(from) = ask.str("from").and_then(|from| host.near(from)).map(amid) else { return };
+        let asking = self.asking.as_ref();
+        let behind = behind(ask);
+        let tick = |n: usize, path: &str| {
+            let on = asking.is_some_and(|a| a.ticked.iter().any(|ticked| ticked == path));
+            J::obj().with("n", n).with("path", path).with("on", on)
+        };
+        let after = format!(" here from {from}");
+        let ticks: Vec<J> = match behind.as_slice() {
+            [] => return,
+            [path] => vec![tick(0, path).with("before", "Copy ").with("after", after)],
+            several => {
+                let listed = asking.is_some_and(|a| a.listed);
+                let open = J::obj().with("before", format!("Copy {} files{after}{}", several.len(), if listed { "" } else { "…" })).with("on", listed);
+                std::iter::once(open).chain(several.iter().enumerate().filter(|_| listed).map(|(n, path)| tick(n, path))).collect()
+            }
+        };
+        ask.set("ticks", ticks);
+    }
+
+    /// Brings what the chat's program still wants of the files that were
+    /// ticked, each once: where they were ticked, or tried again.
+    pub(super) fn bring_wanted(&mut self) {
+        let wanted: Vec<String> = self.conv.state.arr("wants").iter().filter_map(|want| want.str("path")).map(str::to_owned).collect();
+        self.bringing.retain(|path| wanted.contains(path));
+        if !self.brings {
+            return;
+        }
+        let ask = self.conv.items.iter().rfind(|item| item.kind == "ask" && of_trust(item) && !item.j.arr("private").is_empty());
+        let Some((from, root)) = ask.map(|ask| (ask.str("from").to_owned(), ask.str("root").to_owned())) else { return };
+        for path in wanted {
+            if !self.bringing.contains(&path) {
+                self.wants.push(Want::Bring { terminal: self.terminal, from: from.clone(), root: root.clone(), path: path.clone() });
+                self.bringing.push(path);
+            }
+        }
+    }
+
+    /// Hands the chat's program a file from another computer, or why it did
+    /// not come.
+    pub(super) fn handed(&mut self, path: &str, came: Result<String, String>) {
+        let request = J::obj().with("do", "bring").with("path", path);
+        self.ask(match came {
+            Ok(data) => request.with("data", data),
+            Err(why) => request.with("failed", why),
+        });
     }
 
     /// How high the card is, uncut, in points; none without one.
@@ -535,6 +635,12 @@ impl Talk {
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !with_notes.is_empty() {
             request.set("words", with_notes);
+        }
+        // What was ticked is copied after a yes alone.
+        let ticked = self.asking.as_ref().map(|a| a.ticked.clone()).filter(|ticked| trust && !ticked.is_empty());
+        if let Some(ticked) = ticked.filter(|_| !self.choices().iter().any(|c| c.0 == choice && c.3)) {
+            request.set("copy", ticked.into_iter().map(J::from).collect::<Vec<_>>());
+            self.brings = true;
         }
         self.answer_sent = Some(Instant::now());
         // Why the one before did not go is over.
@@ -630,6 +736,20 @@ impl Talk {
             Pick::Copy(code) => self.copy(code.clone(), code.clone()),
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
+            }
+            Pick::Ticks => {
+                if let Some(a) = &mut self.asking {
+                    a.listed = !a.listed;
+                }
+            }
+            Pick::Tick(n) => {
+                let path = self.open_ask().and_then(|ask| behind(&ask.j).get(*n).map(|path| (*path).to_owned()));
+                if let (Some(path), Some(a)) = (path, &mut self.asking) {
+                    match a.ticked.iter().position(|ticked| *ticked == path) {
+                        Some(at) => drop(a.ticked.remove(at)),
+                        None => a.ticked.push(path),
+                    }
+                }
             }
         }
     }
@@ -880,6 +1000,26 @@ impl Talk {
                     for (k, words) in a.why.iter().enumerate() {
                         p.text(Rect { x: inner.x, y: at + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Entry, Align::Start, c.secondary);
                     }
+                    at += px(18. * a.why.len() as f64);
+                }
+                if !a.ticks.is_empty() {
+                    at += px(TICKS_GAP);
+                    for (k, (pick, words, on)) in a.ticks.iter().enumerate() {
+                        let row = Rect { x: inner.x, y: at + px(TICK * k as f64), width: px(TICK_IN + text::wide(Style::Entry, words) + if *pick == Pick::Ticks { 20. } else { 6. }).min(inner.width), height: px(TICK) };
+                        let lit = hover.as_ref() == Some(pick);
+                        let words_at = Rect { x: row.x + px(TICK_IN), width: row.width - px(TICK_IN), ..row };
+                        if *pick == Pick::Ticks {
+                            p.sized(Rect { width: px(15.), ..row }, Icon::File, 15., c.secondary);
+                            p.sized(Rect { x: words_at.x + px(text::wide(Style::Entry, words) + 6.), width: px(12.), ..row }, if *on { Icon::Up } else { Icon::Down }, 11., c.tertiary);
+                        } else {
+                            check(p, Rect { y: row.y + (row.height - px(15.)) / 2, width: px(15.), height: px(15.), ..row }, *on, State::hover(lit), t);
+                        }
+                        p.text(words_at, words, Style::Entry, Align::Start, c.label);
+                        let pressed = seen(row);
+                        if pressed.height > 0 {
+                            hits.push((pick.clone(), pressed));
+                        }
+                    }
                 }
                 // The buttons at the foot, side by side: the main one first,
                 // the no last; when they do not go on one row, the main one
@@ -965,6 +1105,9 @@ impl Talk {
             if let Some(goes) = self.approval().map(|approval| approval.goes).filter(|goes| !goes.is_empty()) {
                 let _ = writeln!(out, "talk-goes {} 0 0 0 0 {}", ask.id, goes.join(" "));
             }
+            for (pick, words, on) in self.approval().into_iter().flat_map(|approval| approval.ticks) {
+                let _ = writeln!(out, "talk-tick {} 0 0 0 0 {} {words}", if let Pick::Tick(n) = pick { (n + 1).to_string() } else { "all".to_owned() }, if on { "on" } else { "off" });
+            }
             for choice in choices_of(&ask) {
                 let _ = writeln!(out, "talk-choice {} 0 0 0 0 {}{}", choice.0, said_on(&ask, &choice).0, if choice.2 { " (main)" } else { "" });
             }
@@ -991,6 +1134,8 @@ impl Talk {
                 Pick::Link(to) => format!("link {to}"),
                 Pick::Copy(_) => "copy".into(),
                 Pick::SignIn => "sign-in".into(),
+                Pick::Tick(n) => format!("tick-{}", n + 1),
+                Pick::Ticks => "ticks".into(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
         }
@@ -1001,6 +1146,11 @@ impl Talk {
 /// one line then.
 pub(super) fn folders_of(ask: &super::model::Item) -> impl Iterator<Item = &str> {
     ask.j.arr("folders").iter().filter_map(J::as_str)
+}
+
+/// The files that stayed behind on the computer it names, by their paths.
+fn behind(ask: &J) -> Vec<&str> {
+    ask.arr("private").iter().filter_map(|file| file.str("path")).filter(|path| !path.is_empty()).collect()
 }
 
 /// Whether it asks for trust in the folder, before the agent begins. No
@@ -1331,6 +1481,141 @@ pub(super) mod tests {
             assert!(!then.contains(&first[0]) && then.len() >= first.len(), "{then:?}");
             talk.scroll_card(-9000.);
             assert!(lines(&mut talk).last().unwrap().starts_with("Line 30 "));
+        }
+
+        /// The question whether a folder is trusted, about a project that a
+        /// person brought from another computer of theirs.
+        fn trust(id: &str, private: &[&str]) -> Vec<String> {
+            let private: Vec<String> = private.iter().map(|path| format!(r#"{{"path":"{path}","size":812}}"#)).collect();
+            let card = format!(
+                r#""of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","folder":"/Users/ada/Developer/orbit","address":"github.com/ada/orbit","computer":"MACBOOK","from":"WORKBENCH","root":"/home/ada/orbit","private":[{}],"why":"Claude Code can read, change and run files here.","choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]"#,
+                private.join(",")
+            );
+            tells(id, &card, "open")
+        }
+
+        fn near(called: &str) -> super::super::super::model::Host {
+            super::super::super::model::Host { called: called.into(), home: "/Users/ada".into(), near: vec![("WORKBENCH".into(), "workbench".into())] }
+        }
+
+        fn ticks(talk: &Talk) -> Vec<(String, bool)> {
+            talk.approval().unwrap().ticks.into_iter().map(|(_, words, on)| (words, on)).collect()
+        }
+
+        /// What was asked last, without its key.
+        fn last(talk: &Talk) -> String {
+            let mut request = talk.asked.last().unwrap().1.clone();
+            request.remove("key");
+            request.text()
+        }
+
+        /// A press on a tick once the card has stood there a while.
+        fn tick(talk: &mut Talk, n: usize) {
+            let card = talk.asking.as_mut().unwrap();
+            (card.came, card.since) = (None, None);
+            talk.card_press(&Pick::Tick(n));
+        }
+
+        #[test]
+        fn the_question_of_trust_names_the_computer_the_folder_and_whose_it_is() {
+            let mut talk = chat();
+            hears(&mut talk, &trust("t1", &[]));
+            // Alone among computers it is not named; elsewhere it is.
+            talk.conv.stands(near(""));
+            let card = talk.approval().unwrap();
+            assert_eq!((card.beside.as_str(), card.under.join(" ").as_str(), card.ticks.len()), ("~/Developer/orbit", "From github.com/ada/orbit", 0));
+            talk.conv.stands(near("This Mac"));
+            assert_eq!(talk.approval().unwrap().beside, "This Mac · ~/Developer/orbit");
+            // A folder that its agent made has no address.
+            let made = r#""of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/foto-adlari","made":true,"choices":[]"#;
+            hears(&mut talk, &tells("t2", made, "open"));
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true"#, "answered"));
+            hears(&mut talk, &[r#"{"state":{"asks":["t2"]}}"#.into()]);
+            let card = talk.approval().unwrap();
+            assert_eq!((card.beside.as_str(), card.under.join(" ").as_str()), ("This Mac · ~/foto-adlari", "Made in this conversation"));
+        }
+
+        /// What stayed behind goes along only where it is ticked, which it is
+        /// not at first, and only with a yes; and it is brought from here,
+        /// each file once.
+        #[test]
+        fn what_stayed_behind_goes_along_with_a_yes_where_it_is_ticked() {
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            hears(&mut talk, &trust("t1", &[".env"]));
+            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), false)]);
+            let told = |talk: &Talk| talk.asked.last().unwrap().1.get("copy").map(J::text);
+            // Unticked, nothing is said of it.
+            talk.allow("trust");
+            assert_eq!(told(&talk), None);
+            assert!(!talk.brings);
+
+            // Asked anew it is off again; a no takes nothing along.
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true"#, "answered"));
+            hears(&mut talk, &trust("t2", &[".env"]));
+            tick(&mut talk, 0);
+            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), true)]);
+            talk.allow("deny");
+            assert_eq!(told(&talk), None);
+            hears(&mut talk, &tells("t2", r#""of":"allow","trust":true"#, "answered"));
+            hears(&mut talk, &trust("t3", &[".env"]));
+            assert_eq!(ticks(&talk), [("Copy .env here from workbench".to_owned(), false)]);
+            tick(&mut talk, 0);
+            talk.allow("trust");
+            assert_eq!(told(&talk).as_deref(), Some(r#"[".env"]"#));
+
+            // Its program wants it now: it is fetched where it stayed.
+            hears(&mut talk, &tells("t3", r#""of":"allow","trust":true,"from":"WORKBENCH","root":"/home/ada/orbit","private":[{"path":".env","size":812}]"#, "answered"));
+            talk.wants.clear();
+            hears(&mut talk, &[r#"{"state":{"wants":[{"path":".env"}]}}"#.into(), r#"{"state":{"wants":[{"path":".env"}],"phase":"idle"}}"#.into()]);
+            let wanted: Vec<_> = talk.wants.iter().filter(|want| matches!(want, Want::Bring { .. })).collect();
+            assert!(matches!(wanted.as_slice(), [Want::Bring { terminal: 1, from, root, path }] if (from.as_str(), root.as_str(), path.as_str()) == ("WORKBENCH", "/home/ada/orbit", ".env")), "{wanted:?}");
+            talk.handed(".env", Ok("QT0x".into()));
+            assert_eq!(last(&talk), r#"{"do":"bring","path":".env","data":"QT0x"}"#);
+            talk.handed(".env", Err("workbench is not connected.".into()));
+            assert_eq!(last(&talk), r#"{"do":"bring","path":".env","failed":"workbench is not connected."}"#);
+        }
+
+        /// Where another device ticked it, that one brings it.
+        #[test]
+        fn what_another_device_ticked_is_not_brought_from_here() {
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            hears(&mut talk, &trust("t1", &[".env"]));
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true,"from":"WORKBENCH","root":"/home/ada/orbit","private":[{"path":".env"}]"#, "answered"));
+            hears(&mut talk, &[r#"{"state":{"wants":[{"path":".env"}]}}"#.into()]);
+            assert!(!talk.wants.iter().any(|want| matches!(want, Want::Bring { .. })));
+            // It was not copied, and is tried once more from here.
+            let note = r#"{"set":[{"id":"n1","kind":"note","at":9,"tone":"bad","text":".env was not copied: this repository would commit it.","actions":[{"id":"copy-again","name":"Try Again"},{"id":"copy-without","name":"Go On Without It"}]}]}"#;
+            hears(&mut talk, &[note.into(), r#"{"state":{"wants":[]}}"#.into()]);
+            talk.press(&super::super::super::view::Hit::Act(super::super::super::feed::Act::Note("n1".into(), "copy-again".into())));
+            assert_eq!(last(&talk), r#"{"do":"act","id":"n1","action":"copy-again"}"#);
+            hears(&mut talk, &[r#"{"state":{"wants":[{"path":".env"}]}}"#.into()]);
+            assert!(talk.wants.iter().any(|want| matches!(want, Want::Bring { .. })));
+        }
+
+        /// Several stand behind one row that opens to a tick for each; and
+        /// where the computer they stayed on cannot be asked, none is offered.
+        #[test]
+        fn several_files_that_stayed_behind_open_to_a_tick_each() {
+            let mut talk = chat();
+            talk.conv.stands(near(""));
+            hears(&mut talk, &trust("t1", &[".env", "server/.env.local", "key.pem"]));
+            assert_eq!(ticks(&talk), [("Copy 3 files here from workbench…".to_owned(), false)]);
+            let shut = talk.approval().unwrap().height(0);
+            talk.card_press(&Pick::Ticks);
+            let each = |on: bool| [("Copy 3 files here from workbench".to_owned(), true), (".env".to_owned(), false), ("server/.env.local".to_owned(), on), ("key.pem".to_owned(), false)];
+            assert_eq!(ticks(&talk), each(false));
+            assert_eq!(talk.approval().unwrap().height(0) - shut, 3. * TICK);
+            talk.card_press(&Pick::Tick(1));
+            assert_eq!(ticks(&talk), each(true));
+            talk.allow("trust");
+            assert_eq!(talk.asked.last().unwrap().1.get("copy").map(J::text).as_deref(), Some(r#"["server/.env.local"]"#));
+
+            talk.conv.stands(super::super::super::model::Host { near: Vec::new(), ..near("") });
+            hears(&mut talk, &tells("t1", r#""of":"allow","trust":true"#, "answered"));
+            hears(&mut talk, &trust("t2", &[".env"]));
+            assert!(ticks(&talk).is_empty());
         }
 
         /// A press on a choice answers a question that stands alone, and one

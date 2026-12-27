@@ -2,7 +2,7 @@
 //! work is written on, the folder a new project is in, and those that are
 //! being made while the user goes on.
 use super::*;
-use super::begins::{For, Known, Making, Returning, world};
+use super::begins::{Brought, For, Known, Making, Returning, world};
 use crate::app::{
     folders::{self, Folders},
     new_work::{Aim, Do, On},
@@ -55,6 +55,9 @@ pub(super) struct Starting {
     /// came to nothing.
     pub(super) making: Vec<Making>,
     pub(super) returning: Vec<Returning>,
+    /// The files that stayed behind on their way to the chats that asked for
+    /// them.
+    pub(super) brought: Vec<Brought>,
     /// Start was pressed on what the list has no row for yet.
     waits: bool,
     /// The profile whose sign-in a Return on it opened, signed out then.
@@ -1123,6 +1126,7 @@ impl Viewer {
         self.tend_making(view);
         self.tend_fallen(view);
         self.tend_taken_back(view);
+        self.tend_brought();
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         if let Some(card) = &mut self.starting.card {
             changed |= card.wake(view, &world);

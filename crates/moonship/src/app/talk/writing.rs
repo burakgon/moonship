@@ -7,7 +7,7 @@ use super::asking::CLICK;
 use super::chips::{self, Fill, Parked};
 use super::mentions::{self, Names};
 use super::panel::{self, Panel};
-use super::composer::{Composer, Drag, Editing, File, Kept, Press, Shown};
+use super::composer::{Composer, Dock, Drag, Editing, File, Kept, Press, Shown};
 use super::sending;
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
@@ -36,6 +36,8 @@ const PANEL_GAP: f64 = 8.;
 const TAKEN_EARLY: Duration = Duration::from_secs(1);
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
+/// Said of a waiting message that is not there any more to be changed.
+const GONE: &str = "It went to the agent before it could be edited.";
 /// How long after a press under a message another press there is of the same
 /// double click.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -125,7 +127,7 @@ impl Talk {
         let card = self.card_natural(width, scale);
         // Whether the line stands is decided anew below, from the room.
         self.line_dropped.set(false);
-        let field = self.composer.card_height_with(width, scale, self.own_field());
+        let field = if self.fieldless() { 0. } else { self.composer.card_height_with(width, scale, self.own_field()) };
         let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
         // The line of what goes on, right over the field (0.30), and the
@@ -266,7 +268,7 @@ impl Talk {
     /// opened lately in this window, and those this conversation is about,
     /// as a message named them or the agent read or edited them.
     fn lately(&self) -> Vec<String> {
-        let mut lately = mentions::opened_from(self.route.name(), self.conv.hello.str("folder").unwrap_or_default());
+        let mut lately = mentions::opened_from(self.route.name(), self.conv.folder());
         for item in self.conv.items.iter().rev().take(LOOKED_THROUGH) {
             match item.kind.as_str() {
                 "user" => lately.extend(mentions::named_in(item.str("text")).rev().map(str::to_owned)),
@@ -291,17 +293,25 @@ impl Talk {
     /// Whether Stop stands at the field's end and Esc stops, words written
     /// or none: the agent works, and no card asks with keys of its own (an
     /// approval's Esc is Don't Allow; a question's folds it, and opens one
-    /// that is folded, over a field with its Stop).
+    /// that is folded, over a field with its Stop). A repository on its way
+    /// has its own, in its line.
     pub(super) fn stops(&self) -> bool {
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
-        self.working() && !approval && !self.question_shown()
+        self.working() && !approval && !self.question_shown() && self.conv.state.get("clone").is_none()
+    }
+
+    /// Whether no field stands here: the agent starts in the Terminal itself
+    /// once its folder is there, and only what waits for that is changed
+    /// before (0.50).
+    pub fn fieldless(&self) -> bool {
+        self.conv.state.str("then") == Some("terminal") && self.composer.editing.is_none()
     }
 
     /// Draws what stands at the foot: the composer, the line over it, the
     /// notices, a panel and what the agent asks. Where the caret is, for
     /// the input method.
     pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
-        let fresh = self.conv.ready && self.conv.items.is_empty();
+        let fresh = self.conv.ready && self.conv.items.is_empty() && self.conv.state.get("clone").is_none();
         let empty = self.composer.empty();
         let files_ready = self.composer.files.iter().all(File::ready);
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
@@ -360,7 +370,7 @@ impl Talk {
         };
         let mut heading = None;
         if fresh {
-            let folder = self.conv.hello.str("folder").unwrap_or_default();
+            let folder = self.conv.folder();
             let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let lead = format!("{} in ", self.conv.agent_name());
             let (a, b) = (super::text::wide(crate::app::glyphs::Style::Body, &lead), super::text::wide(crate::app::glyphs::Style::Strong, &name));
@@ -373,7 +383,12 @@ impl Talk {
             heading = Some((line, lead, name, px(a), px(b)));
         }
         let foot = frame.dock.y + frame.dock.height - frame.px(18.);
-        let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
+        let (dock, hits, caret) = if self.fieldless() {
+            heading = None;
+            (Dock { card: Rect { y: foot, height: 0, ..frame.column }, ..Dock::default() }, Vec::new(), None)
+        } else {
+            self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked })
+        };
         self.dock = dock;
         self.dock_hits = hits;
         // Stop where Send was: a second press there right after is not meant
@@ -456,9 +471,11 @@ impl Talk {
         let words = self.composer.text().replace('\n', "⏎");
         let how = |f: &File| f.failed.as_ref().map(|why| format!(" ({why})")).or_else(|| (!f.ready()).then(|| " (on its way)".to_owned())).unwrap_or_default();
         let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.shown(), how(f))).collect();
-        let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
+        if !self.fieldless() {
+            let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
+        }
         // Its caret, where it has the keys.
-        if self.focused {
+        if self.focused && !self.fieldless() {
             let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
         }
         for (n, quote) in self.composer.quotes.iter().enumerate() {
@@ -528,7 +545,7 @@ impl Talk {
                 Press::Other => self.dock.ways[1].unwrap_or_default().to_owned(),
                 Press::Room => self.fullness().unwrap_or_default(),
                 Press::Plus if self.dock.folded => "folded".to_owned(),
-                Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
+                Press::Go => self.conv.held().unwrap_or_default().to_owned(),
                 Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
                 Press::Reach => self.away.as_ref().and_then(|(_, button)| *button).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
@@ -627,10 +644,21 @@ impl Talk {
                 // it is not sent again from the field.
                 if let Some(error) = error {
                     if self.composer.editing.as_ref().is_some_and(|e| e.id.is_none() && e.dropping.as_deref() == Some(key.as_str())) {
-                        self.gone_before_the_change();
+                        self.gone_before_the_change(GONE);
                     } else {
                         self.composer.warning = Some(error);
                     }
+                }
+                true
+            }
+            // That it is being changed was not taken: it had gone, or is
+            // changed elsewhere.
+            "change" => {
+                if let Some(error) = error
+                    && self.composer.editing.as_ref().is_some_and(|e| e.stays().is_some() && e.dropping.as_deref() == Some(key.as_str()))
+                {
+                    let waits = request.str("id").is_some_and(|id| self.queued().iter().any(|(queued, _)| queued == id));
+                    self.gone_before_the_change(if waits { &error } else { GONE });
                 }
                 true
             }
@@ -892,6 +920,9 @@ impl Talk {
         if self.composer.empty() {
             // Emptied while it was being changed: it stays out of the queue.
             if let Some(editing) = self.composer.editing.take() {
+                if let Some(id) = editing.stays() {
+                    self.ask(J::obj().with("do", "drop").with("id", id));
+                }
                 self.allow_again(false);
                 self.composer.take(&editing.before);
                 self.restore_files();
@@ -1182,8 +1213,14 @@ impl Talk {
 
     /// Whether waiting message `id` is the person's to change: what a
     /// Helper's opener sent it is its opener's.
+    /// Nor is one that somebody changes elsewhere.
     pub(super) fn editable(&self, id: &str) -> bool {
-        !self.helper() || self.conv.get(id).is_some_and(|item| crate::chat::sender(&item.j).is_none())
+        self.changed_by(id).is_none() && (!self.helper() || self.conv.get(id).is_some_and(|item| crate::chat::sender(&item.j).is_none()))
+    }
+
+    /// Who changes waiting message `id` in another window or on a phone.
+    pub(super) fn changed_by(&self, id: &str) -> Option<&str> {
+        self.conv.get(id).and_then(|item| item.j.get("changing")?.str("by")).filter(|_| self.composer.changes() != Some(id))
     }
 
     /// The last of those that wait that the person may change.
@@ -1199,15 +1236,17 @@ impl Talk {
     pub fn moves_what_waits(&self, up: bool) -> bool {
         match &self.composer.editing {
             _ if self.question_shown() => false,
-            Some(editing) => editing.id.is_none() && !self.helper(),
+            Some(editing) => (editing.id.is_none() || editing.stays().is_some()) && !self.helper(),
             None => up && self.composer.menu.is_none() && self.composer.empty() && (self.last_editable().is_some() || self.last_unsent().is_some()),
         }
     }
 
-    /// A waiting message goes back into the field to be changed: out of
-    /// the queue, to go back to its place, or changed where it waits by a
-    /// program before 0.29. One a Helper has waiting goes last again, as
-    /// its record takes them in the order they come.
+    /// A waiting message goes back into the field to be changed: it stays
+    /// where it waits, and nothing of the queue goes until it is changed
+    /// (0.50); with an older program out of the queue, to go back to its
+    /// place, or changed where it waits by one before 0.29. One a Helper has
+    /// waiting goes last again, as its record takes them in the order they
+    /// come.
     fn edit_queued(&mut self, id: &str) {
         if !self.editable(id) {
             return;
@@ -1220,7 +1259,17 @@ impl Talk {
         let edits = item.str("access") == "edits";
         let mut message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
         let before = self.composer.draft();
-        if self.can("move") || self.helper() {
+        if self.can("change") && !self.helper() {
+            // It is only now put back.
+            if self.asked_about(id, &["change"]) {
+                return;
+            }
+            let place = self.queued().iter().position(|(q, _)| q == id).unwrap_or(0);
+            self.composer.clear();
+            self.composer.take(&message);
+            self.composer.editing = Some(Editing { id: Some(id.to_owned()), place, before, dropping: None, was: Some(message) });
+            self.change_on();
+        } else if self.can("move") || self.helper() {
             let place = if self.helper() { usize::MAX } else { self.queued().iter().position(|(q, _)| q == id).unwrap_or(0) };
             let key = self.ask(J::obj().with("do", "drop").with("id", id));
             self.allow_again(edits);
@@ -1228,7 +1277,7 @@ impl Talk {
                 message.set("access", "edits");
             }
             // Where it was held, it is held again as it goes back (0.48).
-            if self.conv.state.str("held").is_some() {
+            if self.conv.held().is_some() {
                 message.set("held", true);
             }
             self.composer.clear();
@@ -1242,11 +1291,27 @@ impl Talk {
         self.composer.keep();
     }
 
+    /// Tells the chat's program that the waiting message in the field is
+    /// being changed here: as that begins, and again over a new connection,
+    /// for it ends with the one it was told over.
+    pub(super) fn change_on(&mut self) {
+        let Some(id) = self.composer.changes().map(str::to_owned) else { return };
+        if self.asked_about(&id, &["change", "drop"]) {
+            return;
+        }
+        let key = self.ask(J::obj().with("do", "change").with("id", id).with("by", super::line::signed()));
+        if let Some(editing) = &mut self.composer.editing {
+            editing.dropping = Some(key);
+        }
+    }
+
     /// Esc while a waiting message is changed: it goes back as it was, and
     /// what stood in the field before is there again.
     pub(super) fn put_back(&mut self) {
         let Some(editing) = self.composer.editing.take() else { return };
-        if let (None, Some(was)) = (&editing.id, &editing.was) {
+        if let Some(id) = editing.stays() {
+            self.ask(J::obj().with("do", "change").with("id", id).with("end", true));
+        } else if let (None, Some(was)) = (&editing.id, &editing.was) {
             self.waits_again(was, editing.place, was.flag("held"));
         }
         self.composer.clear();
@@ -1256,9 +1321,10 @@ impl Talk {
     }
 
     /// The waiting message in the field to be changed had gone to the agent
-    /// by then: what stood in the field before is there again. What was
-    /// changed until the answer came stays, before that.
-    fn gone_before_the_change(&mut self) {
+    /// by then, or cannot be changed for another reason, as `why` says: what
+    /// stood in the field before is there again. What was changed until the
+    /// answer came stays, before that.
+    fn gone_before_the_change(&mut self, why: &str) {
         let Some(Editing { before, was, .. }) = self.composer.editing.take() else { return };
         self.allow_again(false);
         let as_it_was = was.is_none_or(|was| {
@@ -1273,7 +1339,7 @@ impl Talk {
         }
         self.restore_files();
         self.composer.keep();
-        self.composer.warning = Some(if as_it_was { "It went to the agent before it could be edited." } else { "It went to the agent before it could be edited. What you wrote is still here." }.into());
+        self.composer.warning = Some(if as_it_was { why.to_owned() } else { format!("{why} What you wrote is still here.") });
     }
 
     /// Whether `text` is one of the agent's own commands: a word it lists
@@ -1331,6 +1397,9 @@ impl Talk {
         if self.card_key(key, scale) {
             self.after_edit();
             return true;
+        }
+        if self.fieldless() && !(key.code == UP && key.modifiers & modifiers::OPTION != 0 && self.moves_what_waits(true)) {
+            return false;
         }
         self.typed = Some(Instant::now());
         let field = self.field_place();
@@ -1418,7 +1487,13 @@ impl Talk {
                 TAB | RIGHT if !shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.takes_proposed() => return true,
                 UP | DOWN if option && !primary && !shift && self.moves_what_waits(key.code == UP) => {
                     let count = self.queued().len();
-                    if let Some(editing) = &mut self.composer.editing {
+                    if let Some(id) = self.composer.changes().map(str::to_owned) {
+                        let at = self.queued().iter().position(|(queued, _)| *queued == id).unwrap_or(0);
+                        let to = if key.code == UP { at.saturating_sub(1) } else { (at + 1).min(count.saturating_sub(1)) };
+                        if to != at && self.can("move") {
+                            self.ask(J::obj().with("do", "move").with("id", id).with("place", to));
+                        }
+                    } else if let Some(editing) = &mut self.composer.editing {
                         editing.place = if key.code == UP { editing.place.saturating_sub(1) } else { (editing.place + 1).min(count) };
                     } else if let Some(id) = self.last_editable() {
                         self.edit_queued(&id);
@@ -1549,7 +1624,7 @@ impl Talk {
         if self.files_at.replace(at) != Some(at) {
             (self.files_due, self.files_failed) = (Some(Instant::now()), 0);
         }
-        let folder = self.conv.hello.str("folder").unwrap_or_default().to_owned();
+        let folder = self.conv.folder().to_owned();
         if self.files_due.is_none_or(|at| Instant::now() < at) || folder.is_empty() {
             return;
         }
@@ -1589,7 +1664,9 @@ impl Talk {
     /// typed for a moment, or at once: every window and phone that shows
     /// the chat has the same draft.
     pub fn say_draft(&mut self, now: bool) {
-        if !self.can("draft") || !self.conv.ready {
+        // The words of a message that waits are no draft of the chat's: it is
+        // there with them for everybody.
+        if !self.can("draft") || !self.conv.ready || self.composer.changes().is_some() {
             return;
         }
         // Nothing is told while what 0.28 left waits to be weighed; once
@@ -2397,7 +2474,7 @@ impl Talk {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::super::asking::tests::heard::chat;
+    use super::super::asking::tests::heard::{chat, hears};
     use super::*;
     use crate::app::as_jpeg::tests::{bitmap, folder};
     use std::os::unix::fs::PermissionsExt;
@@ -2430,5 +2507,113 @@ mod tests {
         assert_eq!(told, [("notes.txt", "text/plain"), ("photo.jpg", "image/jpeg"), ("shut.tiff", "application/octet-stream")].map(|(name, kind)| (name.to_owned(), kind.to_owned())));
         assert_eq!(talk.composer.warning.as_deref(), Some("shut.tiff goes as a file: no JPEG could be made of it."));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    fn waits(talk: &mut Talk) {
+        let one = |id: &str, words: &str| format!(r#"{{"set":[{{"id":"{id}","kind":"user","at":1,"text":"{words}","state":"waiting"}}]}}"#);
+        hears(talk, &[one("w1", "List the open issues"), one("w2", "Then the docs"), r#"{"state":{"can":["change","move","queue"],"held":"clone","queue":["w1","w2"]}}"#.into()]);
+    }
+
+    /// What was asked, without the keys.
+    fn told(talk: &Talk) -> Vec<String> {
+        let said = |request: &J| {
+            let mut request = request.clone();
+            request.remove("key");
+            request.text()
+        };
+        talk.asked.iter().map(|(_, request)| said(request)).collect()
+    }
+
+    /// A message that waits is changed where it waits: it never leaves the
+    /// queue, so that nothing of it is lost should this window go.
+    #[test]
+    fn a_waiting_message_is_changed_where_it_waits() {
+        let mut talk = chat();
+        waits(&mut talk);
+        talk.composer.set("and the tests");
+        talk.edit_queued("w1");
+        assert_eq!((talk.composer.text(), told(&talk)), ("List the open issues", vec![format!(r#"{{"do":"change","id":"w1","by":"{}"}}"#, super::super::line::signed())]));
+        // A second press asks nothing more.
+        talk.change_on();
+        assert_eq!(talk.asked.len(), 1);
+        talk.composer.set("List the open pull requests");
+        assert!(talk.send(false));
+        assert_eq!(told(&talk)[1], r#"{"do":"edit","id":"w1","text":"List the open pull requests","files":[]}"#);
+        // What stood in the field before is there again.
+        assert_eq!((talk.composer.text(), talk.composer.editing.is_none()), ("and the tests", true));
+
+        // Esc puts it back as it was; emptied, it does not go.
+        talk.asked.clear();
+        talk.edit_queued("w2");
+        talk.composer.set("Then nothing");
+        talk.put_back();
+        assert_eq!((told(&talk)[1].as_str(), talk.composer.text()), (r#"{"do":"change","id":"w2","end":true}"#, "and the tests"));
+        // It is only now put back: a press on it begins nothing yet.
+        talk.edit_queued("w2");
+        assert_eq!((talk.asked.len(), talk.composer.editing.is_none()), (2, true));
+        talk.asked.clear();
+        talk.edit_queued("w2");
+        talk.composer.set("");
+        assert!(!talk.send(false));
+        assert_eq!((told(&talk)[1].as_str(), talk.composer.text()), (r#"{"do":"drop","id":"w2"}"#, "and the tests"));
+    }
+
+    /// Its line broke meanwhile: the program is told once more that it is
+    /// being changed, else it would send it.
+    #[test]
+    fn a_message_being_changed_is_said_again_once_its_line_is_back() {
+        let mut talk = chat();
+        waits(&mut talk);
+        talk.edit_queued("w2");
+        talk.composer.set("Then the docs, too");
+        talk.asked.clear();
+        hears(&mut talk, &[r#"{"hello":1,"epoch":"e1","chat":"c"}"#.into(), r#"{"n":9,"ready":true}"#.into()]);
+        assert_eq!(told(&talk), [format!(r#"{{"do":"change","id":"w2","by":"{}"}}"#, super::super::line::signed())]);
+        assert_eq!(talk.composer.text(), "Then the docs, too");
+    }
+
+    /// It had gone by then: the field has what it had, and what was changed
+    /// already is not lost.
+    #[test]
+    fn a_message_that_went_before_it_was_changed_leaves_what_was_written() {
+        for (changed, text) in [(false, "and the tests"), (true, "List the pull requests\n\nand the tests")] {
+            let mut talk = chat();
+            waits(&mut talk);
+            talk.composer.set("and the tests");
+            talk.edit_queued("w1");
+            if changed {
+                talk.composer.set("List the pull requests");
+            }
+            let key = talk.asked[0].0.clone();
+            hears(&mut talk, &[format!(r#"{{"re":"{key}","error":"It has gone already."}}"#)]);
+            assert_eq!((talk.composer.text(), talk.composer.editing.is_none()), (text, true), "{changed}");
+            assert!(talk.composer.warning.as_deref().is_some_and(|why| why.ends_with("What you wrote is still here.") == changed), "{:?}", talk.composer.warning);
+        }
+    }
+
+    /// An agent that starts in its own Terminal has no field here, but for
+    /// what waits as long as it is changed.
+    #[test]
+    fn a_start_in_a_terminal_has_a_field_only_for_what_is_changed() {
+        let mut talk = chat();
+        waits(&mut talk);
+        let high = |talk: &Talk| talk.dock_height(600., 1., 700.);
+        let with = high(&talk);
+        hears(&mut talk, &[r#"{"state":{"then":"terminal"}}"#.into()]);
+        assert!(talk.fieldless() && high(&talk) < with - 60.);
+        talk.edit_queued("w1");
+        assert!(!talk.fieldless() && high(&talk) == with);
+        talk.put_back();
+        assert!(talk.fieldless());
+    }
+
+    /// Each request that depends on the folder says which one the person saw.
+    #[test]
+    fn what_is_sent_says_for_which_folder_it_was_written() {
+        let mut talk = chat();
+        hears(&mut talk, &[r#"{"state":{"folder":"/home/ada/Developer/orbit"}}"#.into()]);
+        talk.composer.set("Fix the login");
+        assert!(talk.send(false));
+        assert_eq!(talk.asked.last().unwrap().1.str("in"), Some("/home/ada/Developer/orbit"));
     }
 }

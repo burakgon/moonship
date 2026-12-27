@@ -6,6 +6,7 @@
 
 pub(crate) mod access;
 mod answers;
+mod arriving;
 mod asking;
 mod asleep;
 mod below;
@@ -27,7 +28,7 @@ mod marking;
 mod messages;
 pub mod markdown;
 pub(crate) mod mentions;
-mod model;
+pub(super) mod model;
 pub(crate) mod named;
 mod notices;
 mod now;
@@ -82,6 +83,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use view::{Frame, Talk};
 pub(crate) use reading::Read;
+pub(crate) use line::signed;
 pub(crate) use view::{Hit, Want};
 pub(crate) use chips::{Fill, Quote};
 pub(crate) use closing::{Written, put_aside, take_back};
@@ -470,7 +472,7 @@ impl Talks {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             if talk.poll() {
                 redraw |= visible;
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..))));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. })));
                 if let Some(open) = &mut talk.panel {
                     open.panel.state(&talk.conv.state);
                     open.panel.follows(&talk.conv);
@@ -1010,6 +1012,7 @@ impl Talks {
             }
             Event::Text(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
             Event::Paste(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } if talk.fieldless() => {}
             Event::Text(text) => {
                 talk.selection = None;
                 talk.insert(text);
@@ -1114,6 +1117,14 @@ impl Talks {
         let talks = self.talks.borrow();
         let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
         talk.conv.items.iter().rev().find(|i| i.kind == "text" && !i.str("text").trim().is_empty()).map(|i| i.str("text").to_owned())
+    }
+
+    /// Hands the chat of `id` a file that stayed behind on another computer,
+    /// or why it did not come.
+    pub fn brought(&mut self, route: &Connection, id: u32, path: &str, came: Result<String, String>) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
+            talk.handed(path, came);
+        }
     }
 
     /// Does what a menu asked of the chat of `id`.
@@ -1242,6 +1253,14 @@ impl Talks {
         self.feet.borrow_mut().clear();
         for talk in self.talks.borrow_mut().iter_mut() {
             talk.away = word.filter(|_| talk.route.same(route)).cloned();
+        }
+    }
+
+    /// Tells each chat on `route` what its computer is called, where there
+    /// are several, and its home folder. Before they are drawn.
+    pub fn stand_on(&self, route: &Connection, host: &model::Host) {
+        for talk in self.talks.borrow_mut().iter_mut().filter(|talk| talk.route.same(route)) {
+            talk.conv.stands(host.clone());
         }
     }
 

@@ -85,20 +85,29 @@ impl Menu {
     }
 }
 
-/// A waiting message taken out of the queue to change in the field.
+/// A waiting message to change in the field: it stays where it waits, and
+/// the chat's program is told of it (0.50), or it is taken out of the queue.
 #[derive(Debug, Clone)]
 pub struct Editing {
     /// Its id where the chat's program changes it where it waits, as before
-    /// 0.29; none where it went back into the field and goes back to its
-    /// place in the queue once sent.
+    /// 0.29 and from 0.50 on; none where it went back into the field and goes
+    /// back to its place in the queue once sent.
     pub id: Option<String>,
     pub place: usize,
     /// What stood in the field before, given back after.
     pub before: J,
-    /// The key of the request that took it out of the queue, until it is
-    /// answered; and the message as it was, which Esc puts back.
+    /// The key of the request that began it, or took it out of the queue; and
+    /// the message as it was, which Esc puts back.
     pub dropping: Option<String>,
     pub was: Option<J>,
+}
+
+impl Editing {
+    /// The message where it stays while it is changed, and nothing of the
+    /// queue goes: no program of before 0.50 is told of that.
+    pub fn stays(&self) -> Option<&str> {
+        self.id.as_deref().filter(|_| self.was.is_some())
+    }
 }
 
 /// A waiting message's card being dragged to another place: its id, and
@@ -415,6 +424,9 @@ impl Composer {
             if let Some(was) = &editing.was {
                 kept.set("was", was.clone());
             }
+            if let Some(id) = editing.stays() {
+                kept.set("id", id);
+            }
             whole.set("editing", kept);
         }
         whole
@@ -455,7 +467,7 @@ impl Composer {
         self.restore = draft.arr("files").iter().filter(|f| f.get("local").is_some()).cloned().collect();
         if let Some(e) = draft.get("editing") {
             let before = e.get("before").cloned().unwrap_or_else(J::obj);
-            self.editing = Some(Editing { id: None, place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
+            self.editing = Some(Editing { id: e.str("id").map(str::to_owned), place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
         }
     }
 
@@ -617,6 +629,11 @@ impl Composer {
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
+    }
+
+    /// The waiting message that is changed here and stays where it waits.
+    pub fn changes(&self) -> Option<&str> {
+        self.editing.as_ref().and_then(Editing::stays)
     }
 
     pub fn clear(&mut self) {

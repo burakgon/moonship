@@ -84,6 +84,7 @@ mod allowing;
 mod phones;
 mod temp;
 mod arriving;
+mod turning;
 mod unfit;
 mod page_split;
 mod project_flags;
@@ -2191,6 +2192,8 @@ impl Viewer {
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 super::talk::Want::Text(path) => self.read_as_text(&path),
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
+                super::talk::Want::Undo(id) => self.turn_back(view, id),
+                super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
             }
         }
     }

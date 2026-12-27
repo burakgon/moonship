@@ -99,7 +99,7 @@ pub struct Goes {
 /// go: each goes back to where the first of the turns that go began, among
 /// those it is told in, as the chat's program does it.
 pub fn goes(conv: &Conversation, message: &Item) -> Vec<Goes> {
-    let here = std::path::Path::new(conv.hello.str("folder").unwrap_or_default());
+    let here = std::path::Path::new(conv.folder());
     // Each by its folder: none is that of the one the chat is in, which has
     // no name in a turn from before the project had another.
     let mut all: Vec<(Option<&str>, Goes)> = Vec::new();

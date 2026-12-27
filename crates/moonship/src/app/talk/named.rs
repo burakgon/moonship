@@ -92,7 +92,7 @@ impl Talk {
 
     /// The chat's folder, with no slash at its end: empty where it tells none.
     pub(super) fn folder(&self) -> &str {
-        self.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/')
+        self.conv.folder().trim_end_matches('/')
     }
 
     /// Where it works, for what tells which files open from here.

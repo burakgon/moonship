@@ -45,6 +45,12 @@ const ACTS_LINE: f64 = 26.;
 const MORE: f64 = 28.;
 /// Between two of the words under a message, in points.
 const ACTS_APART: f64 = 16.;
+/// The line under all of them that says what they wait for, and the room
+/// over it.
+const ENDS: f64 = 24.;
+const ENDS_GAP: f64 = 14.;
+/// Said there while nothing of the queue goes for the one in the field.
+const FOR_IT: &str = "Waits for the one you are changing.";
 /// A quote's chip, and the widest it is.
 const QUOTE: f64 = 44.;
 const QUOTE_WIDEST: f64 = 340.;
@@ -75,6 +81,8 @@ pub struct Slot {
     changed: Option<Instant>,
     /// Those that show more than their first line.
     open: HashSet<String>,
+    /// What a message waits for, and what all of them do, where it is said.
+    whys: Vec<(String, Rect, String)>,
 }
 
 /// One message, by its id, or the place of the one being changed in the
@@ -83,6 +91,8 @@ struct Card {
     id: Option<String>,
     words: String,
     files: (usize, usize),
+    /// Who changes it elsewhere.
+    by: Option<String>,
 }
 
 /// How a message stands: the rows of its words, what stands beside them, and
@@ -184,10 +194,19 @@ impl Talk {
     /// being changed among them, and how many of them show.
     fn slot_cards(&self) -> (Vec<Card>, usize) {
         let files = self.queued_files();
-        let mut cards: Vec<Card> = self.queued().into_iter().enumerate().map(|(n, (id, words))| Card { id: Some(id), words, files: files.get(n).copied().unwrap_or_default() }).collect();
+        let place = || Card { id: None, words: String::new(), files: (0, 0), by: None };
+        let mut cards: Vec<Card> = self
+            .queued()
+            .into_iter()
+            .enumerate()
+            .map(|(n, (id, words))| match self.composer.changes() {
+                Some(changes) if changes == id => place(),
+                _ => Card { by: self.changed_by(&id).map(str::to_owned), id: Some(id), words, files: files.get(n).copied().unwrap_or_default() },
+            })
+            .collect();
         if let Some(editing) = self.composer.editing.as_ref().filter(|e| e.id.is_none()) {
             let at = editing.place.min(cards.len());
-            cards.insert(at, Card { id: None, words: String::new(), files: (0, 0) });
+            cards.insert(at, place());
         }
         let most = if self.composer.queue_open { cards.len() } else { FEW };
         let shown = cards.len().min(most);
@@ -212,7 +231,41 @@ impl Talk {
     /// Whether one that waits can go now: into the turn that runs, or past
     /// a held queue.
     fn can_go_now(&self) -> bool {
-        self.can_move() && (self.working() && self.can_steer() || self.conv.state.str("held").is_some())
+        self.can_move() && (self.working() && self.can_steer() || self.conv.held().is_some())
+    }
+
+    /// Whether nothing of the queue goes any more but for the one in the
+    /// field: its folder is there, and nobody is asked about it.
+    fn waits_for_it(&self) -> bool {
+        self.composer.changes().is_some() && self.conv.state.str("held") == Some("edit")
+    }
+
+    /// What can be done with `card`: nothing with one that somebody changes
+    /// elsewhere.
+    fn acts_of(&self, card: &Card) -> Vec<&'static str> {
+        if card.by.is_some() { Vec::new() } else { self.acts(card.id.as_deref().is_some_and(|id| self.editable(id))) }
+    }
+
+    /// What one waits for, as far as its chat says: a person who changes it
+    /// elsewhere, or files that are still on their way to it.
+    fn waits_why(&self, card: &Card) -> Option<String> {
+        if let Some(by) = &card.by {
+            return Some(format!("Being changed on {by}"));
+        }
+        let item = &self.conv.get(card.id.as_deref()?)?.j;
+        if let Some(why) = item.str("why") {
+            return Some(why.to_owned());
+        }
+        let awaits = item.arr("awaits");
+        let from = awaits.first().and_then(|file| file.str("from")).filter(|from| !from.is_empty());
+        let names: Vec<String> = awaits.iter().filter_map(|file| file.str("name")).map(str::to_owned).collect();
+        (!names.is_empty()).then(|| format!("Waits for {}{}", page::names(&names), from.map_or_else(String::new, |from| format!(" from {from}"))))
+    }
+
+    /// Whether that is said under it wherever it stands: it holds up what
+    /// waits after it.
+    fn holds_up(&self, card: &Card) -> bool {
+        card.by.is_some() || card.id.as_deref().and_then(|id| self.conv.get(id)).is_some_and(|item| !item.j.arr("awaits").is_empty())
     }
 
     /// What can be done with one that waits, in words from the right: one
@@ -238,12 +291,12 @@ impl Talk {
             let Some(id) = card.id.as_deref() else { return BUBBLE };
             // Only one opened is higher than the others: it alone is laid out.
             let shape = self.waiting_open(id).then(|| self.shape(card, widest));
-            let acts = self.acts(self.editable(id));
-            let under = Some(k) == first || shape.as_ref().is_some_and(|shape| shape.acts_under(&acts, width));
+            let acts = self.acts_of(card);
+            let under = Some(k) == first || self.holds_up(card) || shape.as_ref().is_some_and(|shape| shape.acts_under(&acts, width));
             let arrow = shape.as_ref().map_or(0., |shape| shape.arrow(Some(k) == first));
             shape.map_or(BUBBLE, |shape| shape.high()) + if under { ACTS + ACTS_LINE * (act_lines(&acts, width - arrow).len() - 1) as f64 } else { 0. }
         });
-        TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. } + each.sum::<f64>() + shown.saturating_sub(1) as f64 * GAP + if more { MORE } else { 0. }
+        TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. } + each.sum::<f64>() + shown.saturating_sub(1) as f64 * GAP + if more { MORE } else { 0. } + if self.waits_for_it() { ENDS_GAP + ENDS } else { 0. }
     }
 
     fn can_steer(&self) -> bool {
@@ -272,7 +325,7 @@ impl Talk {
             return self.turned.is_some_and(|at| at.elapsed() < TURNED);
         }
         let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id) | Press::Whole(id)) = press else { return false };
-        let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "now"][..] } else { &["drop", "edit"] };
+        let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "change", "now"][..] } else { &["drop", "edit", "change"] };
         self.slot.changed.is_some_and(|at| at.elapsed() < CLICK) || self.asked_about(id, asked)
     }
 
@@ -289,6 +342,9 @@ impl Talk {
         for (id, r) in &self.slot.bubbles {
             let words = queued.iter().find(|(q, _)| q == id).map(|(_, w)| w.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned()).unwrap_or_default();
             let _ = writeln!(out, "talk-waiting {id} {} {} {} {} {words}", r.x, r.y, r.width, r.height);
+        }
+        for (id, r, why) in &self.slot.whys {
+            let _ = writeln!(out, "talk-waiting-why {id} {} {} {} {} {why}", r.x, r.y, r.width, r.height);
         }
     }
 
@@ -404,15 +460,15 @@ impl Talk {
                 p.sized(at, if open { Icon::Up } else { Icon::Down }, ARROW, if hover.as_ref() == Some(&press) { c.label } else { c.tertiary });
                 slot.hits.push((press, Rect { x: at.x - px(8.), width: at.width + px(8. + 14.), y: at.y - px(8.), height: at.height + px(16.) }));
             }
-            let why = self.conv.get(id).and_then(|item| item.j.str("why")).map(str::to_owned);
+            let why = self.waits_why(card);
             let editable = self.editable(id);
             slot.bubbles.push((id.to_owned(), home));
             y += home.height;
             let mut region = home;
             // What can be done with it: under the next to go, always; beside
             // another while the pointer is over it.
-            let acts = self.acts(editable);
-            let under = Some(k) == first || shape.acts_under(&acts, column_w);
+            let acts = self.acts_of(card);
+            let under = Some(k) == first || self.holds_up(card) || shape.acts_under(&acts, column_w);
             let arrow = shape.arrow(Some(k) == first);
             if (under || Some(k) == lit) && dragged.is_none() {
                 // Quiet while it is on its way.
@@ -459,7 +515,9 @@ impl Talk {
                 if let Some(why) = why.filter(|_| under && room > px(60.)) {
                     let why = page::cut(Style::Message, &why, room, scale);
                     let w = px(text::wide(Style::Message, &why));
-                    p.text(Rect { x: at - w, width: w + 2, ..line }, &why, Style::Message, Align::Start, c.tertiary);
+                    let r = Rect { x: at - w, width: w + 2, ..line };
+                    p.text(r, &why, Style::Message, Align::Start, c.tertiary);
+                    slot.whys.push((id.to_owned(), r, why));
                 }
                 if under {
                     y += px(ACTS + ACTS_LINE * (lines.len() - 1) as f64);
@@ -496,6 +554,13 @@ impl Talk {
                 let mw = px(text::wide(Style::Message, &more));
                 p.text(Rect { x: b.x - px(8.) - mw, width: mw + 2, ..line }, &more, Style::Message, Align::Start, c.tertiary);
             }
+        }
+        if self.waits_for_it() {
+            let y = y + if cards.len() > shown || open { px(MORE) } else { 0 } + px(ENDS_GAP);
+            let line = Rect { x: column.x, y, width: column.width, height: px(ENDS) };
+            p.sized(Rect { width: px(15.), ..line }, Icon::Clock, 15., c.tertiary);
+            p.text(Rect { x: line.x + px(super::feed::TOLD), width: line.width - px(super::feed::TOLD), ..line }, FOR_IT, Style::Entry, Align::Start, c.secondary);
+            slot.whys.push(("all".to_owned(), line, FOR_IT.to_owned()));
         }
         // Only what is in sight is pressed.
         let feed = frame.feed;
@@ -561,6 +626,9 @@ fn act_lines(acts: &[&'static str], width: f64) -> Vec<Vec<&'static str>> {
         if let Some(line) = lines.last_mut() {
             line.push(words);
         }
+    }
+    if lines.is_empty() {
+        lines.push(vec![]);
     }
     lines
 }
@@ -674,6 +742,63 @@ pub fn unquoted(words: &str) -> (String, usize) {
     }
     rest.extend(lines);
     (rest.join("\n"), quotes)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod held {
+    use super::super::asking::tests::heard::{chat, hears};
+    use super::*;
+
+    fn waiting(id: &str, more: &str) -> String {
+        format!(r#"{{"set":[{{"id":"{id}","kind":"user","at":1,"text":"Message {id}","state":"waiting"{more}}}]}}"#)
+    }
+
+    /// What waits for its repository can be changed and taken back, and is
+    /// not held up as one that a person holds is: nothing is offered that
+    /// could not go.
+    #[test]
+    fn what_waits_for_its_repository_is_changed_or_taken_back_and_does_not_go_before() {
+        let mut talk = chat();
+        hears(&mut talk, &[waiting("w1", ""), r#"{"state":{"can":["change","move","stop"],"held":"clone","queue":["w1"],"phase":"idle","clone":{"address":"github.com/ada/gum","folder":"/home/ada/gum","percent":4}}}"#.into()]);
+        let (cards, _) = talk.slot_cards();
+        assert_eq!(talk.acts_of(&cards[0]), ["Don’t Send", "Edit"]);
+        assert!(!talk.waits_for_it() && talk.conv.held().is_none());
+        // Held by a person it can go.
+        hears(&mut talk, &[r#"{"state":{"can":["change","move","stop"],"held":"stopped","queue":["w1"],"phase":"idle"}}"#.into()]);
+        assert_eq!(talk.acts_of(&cards[0]), ["Don’t Send", "Edit", "Send Now"]);
+    }
+
+    /// Changed elsewhere it says by whom, and offers nothing that would take
+    /// it out of their hands.
+    #[test]
+    fn a_message_changed_elsewhere_says_where_and_is_left_alone() {
+        let mut talk = chat();
+        hears(&mut talk, &[waiting("w1", r#","changing":{"by":"iPhone"}"#), waiting("w2", r#","awaits":[{"name":"photo.jpg","from":"iPhone"},{"name":"plan.pdf","from":"iPhone"}]"#), r#"{"state":{"can":["change","move"],"held":"edit","queue":["w1","w2"]}}"#.into()]);
+        let (cards, _) = talk.slot_cards();
+        assert_eq!((talk.waits_why(&cards[0]).as_deref(), talk.acts_of(&cards[0]).len(), talk.holds_up(&cards[0])), (Some("Being changed on iPhone"), 0, true));
+        assert!(!talk.editable("w1") && talk.last_editable().as_deref() == Some("w2"));
+        assert_eq!((talk.waits_why(&cards[1]).as_deref(), talk.holds_up(&cards[1])), (Some("Waits for photo.jpg and plan.pdf from iPhone"), true));
+        // The line that the rest waits is for whoever changes it here.
+        assert!(!talk.waits_for_it());
+    }
+
+    /// While one is changed here its place stands among the others, and once
+    /// all else is ready the end says what they wait for.
+    #[test]
+    fn what_waits_for_the_one_that_is_changed_says_so() {
+        let mut talk = chat();
+        hears(&mut talk, &[waiting("w1", ""), waiting("w2", ""), r#"{"state":{"can":["change","move"],"held":"clone","queue":["w1","w2"]}}"#.into()]);
+        talk.dock_press(Press::Edit("w1".into()));
+        assert_eq!((talk.composer.text(), talk.composer.changes()), ("Message w1", Some("w1")));
+        assert_eq!(talk.asked.last().unwrap().1.str("do"), Some("change"));
+        let (cards, _) = talk.slot_cards();
+        assert_eq!(cards.iter().map(|card| card.id.as_deref()).collect::<Vec<_>>(), [None, Some("w2")]);
+        let before = talk.slot_height(600.);
+        assert!(!talk.waits_for_it());
+        hears(&mut talk, &[r#"{"state":{"can":["change","move"],"held":"edit","queue":["w1","w2"]}}"#.into()]);
+        assert!(talk.waits_for_it());
+        assert_eq!(talk.slot_height(600.) - before, ENDS_GAP + ENDS);
+    }
 }
 
 #[cfg(test)]

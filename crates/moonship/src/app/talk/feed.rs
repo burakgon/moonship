@@ -78,6 +78,8 @@ pub enum Body {
     Divider { label: String, sizes: String, running: bool },
     /// Over what was said while nobody looked (`left_off`).
     New,
+    /// What Moonship says of the folder the chat works in (`arriving`).
+    Told(super::arriving::Told),
     /// What the agent does now, and for how long.
     Now {
         text: String,
@@ -582,6 +584,10 @@ pub enum Act {
     Play(String),
     /// An action on a message (`under`): its id and the action's.
     Under(String, String),
+    /// A repository on its way stopped, and what waits for it with it.
+    Stop,
+    /// The conversation back in the folder it was in.
+    Undo,
 }
 
 #[derive(Debug, Clone)]
@@ -792,6 +798,7 @@ fn laid_for(how: Lay) -> (i64, Size) {
 pub fn laid_slot(body: &mut Body) -> Option<&mut Rc<Laid>> {
     match body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } | Body::Given { laid, .. } => Some(laid),
+        Body::Told(told) => Some(&mut told.laid),
         _ => None,
     }
 }
@@ -814,6 +821,9 @@ pub struct Built {
     pub height: f64,
     /// The agent's newest words in them.
     pub newest: Option<String>,
+    /// The room between what is said of how the folder came to be and the
+    /// rest of a short conversation (`arriving`), a part of the height.
+    pub gap: f64,
 }
 
 struct Builder<'a> {
@@ -852,6 +862,7 @@ enum Kind {
     Files,
     Pictures,
     Divider,
+    Told,
 }
 
 /// The agent's newest words, by their item: never folded for being long.
@@ -914,7 +925,7 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     if c.running().is_none() {
         cache.calm.clear();
     }
-    Built { rows, height, newest: newest.map(str::to_owned) }
+    Built { rows, height, newest: newest.map(str::to_owned), gap: 0. }
 }
 
 impl<'a> Builder<'a> {
@@ -924,6 +935,8 @@ impl<'a> Builder<'a> {
         match (last, kind) {
             (_, Below) => 0.,
             (_, Divider) | (Divider, _) => 10.,
+            (Told, Told | Step | Box) => 8.,
+            (_, Told) => 14.,
             (Files, Bubble) => 6.,
             (By, Bubble | Files | By) => 2.,
             (Files, By) => 6.,
@@ -1564,7 +1577,7 @@ impl<'a> Builder<'a> {
                     self.push(item, 9, Kind::Pictures, high, indent, wide, Body::Files { chips }, None);
                 } else if self.cache.thumbs && !item.open() {
                     // The pictures an answer shows, of this computer: as tiles.
-                    let folder = self.c.hello.str("folder").unwrap_or_default();
+                    let folder = self.c.folder();
                     let shown = shown_pictures(item.str("text"), folder);
                     if !shown.is_empty() {
                         let mut chips = Vec::new();
@@ -1675,6 +1688,10 @@ impl<'a> Builder<'a> {
             // over the field is the one card of it, the turn's fold its
             // record.
             "note" if plan_note(item) && self.c.state.get("planStop").is_some() => {}
+            // That its repository was cloned, and what came with it (0.50).
+            "note" if let Some(told) = super::arriving::noted(item, &self.c.host, width) => {
+                self.push(item, 0, Kind::Told, told.high(), 0., width, Body::Told(told), None);
+            }
             // Who sent a message stands close over it, at the right as it
             // is; of a part of Moonship's, that message's own line says it.
             "note" if let Some(of) = item.id.strip_suffix("-task").and_then(|of| self.c.get(of)).filter(|of| of.kind == "user") => {
@@ -2163,6 +2180,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
         Body::New => NEW.to_owned(),
+        Body::Told(told) => told.words(),
         Body::Now { text, time, .. } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),

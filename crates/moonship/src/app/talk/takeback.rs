@@ -376,7 +376,7 @@ impl super::Talks {
         let talk = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?;
         let message = talk.conv.get(item).filter(|message| editable(&talk.conv, message))?;
         let words = message.str("text").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>();
-        let folder = |t: &Talk| t.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned();
+        let folder = |t: &Talk| t.conv.folder().trim_end_matches('/').to_owned();
         let here = folder(talk);
         let turn = turn_after(&talk.conv, message);
         let goes = several::goes(&talk.conv, message);
