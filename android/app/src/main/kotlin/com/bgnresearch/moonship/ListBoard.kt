@@ -283,11 +283,14 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
             val those = block.pieces.filter { it.rows.first().put == put && !(choice.hideEmpty && it.empty) }
             if (those.isEmpty() || put == ListMark.Put.Done && choice.hideDone) null else kind to those.sortedByDescending { maxOf(it.time.wrote, it.time.looked) }
         }
-        val opened = one.open || block.coming != null
+        // The shells of a computer that stands alone without Moonship are all there is, and nothing to be folded.
+        val bare = block.stock.bare && !several
+        val opened = one.open || block.coming != null || bare
         out += heading(block, opened.takeIf { there.isNotEmpty() || away.isNotEmpty() }, there)
         if (!opened) continue
-        out += there.dropLast(one.older).flatMap { it.rows }
-        if (one.older > 0) out += OlderRow(block, one.older)
+        val older = if (bare) 0 else one.older
+        out += there.dropLast(older).flatMap { it.rows }
+        if (older > 0) out += OlderRow(block, older)
         for ((kind, those) in away) {
             val key = "$kind/${block.root}"
             val unfolded = open("${block.stock.id}/$key")
@@ -331,8 +334,8 @@ private fun ListChoice.shows(block: Block, piece: Piece, row: Row, startOfDay: L
 private val Coming.signal get() = when {
     state == Coming.State.Failed -> Signal.Failed
     terminal != null -> Signal.None
-    state == Coming.State.Trust -> Signal.Waiting
-    else -> Signal.Working
+    goes -> Signal.Working
+    else -> Signal.Waiting
 }
 
 private val Coming.line get() = when {

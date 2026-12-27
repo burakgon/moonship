@@ -149,6 +149,7 @@ internal class RealFingerTest {
             }
             return@show { Home(list.fleet) }
         }
+        until("the list") { exists("project-lumen") }
         val before = bounds("project-lumen")
         touch(MotionEvent.ACTION_DOWN, before.center)
         until("its menu") { exists("row-pin") }

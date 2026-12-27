@@ -24,6 +24,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
@@ -210,6 +211,8 @@ internal class ListGalleryTest(private val look: Look) {
             ui.waitForIdle()
             ui.mainClock.advanceTimeBy(3_000)
             ui.waitForIdle()
+            // How far each of them is its computer is asked for.
+            if (name == "coming") ui.waitUntil(5_000) { ui.onAllNodesWithText("43", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
             if (name == "away") for (line in listOf("away-snoozed", "away-done", "away-archived")) {
                 ui.onNodeWithTag(line).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!.let { press -> ui.runOnUiThread { press() } }
                 ui.waitForIdle()
@@ -238,7 +241,8 @@ internal class ListGalleryTest(private val look: Look) {
         val start = window.left + ListSize.words.value * dp
         val end = window.right - (ListSize.outside + ListSize.inside).value * dp
         for (row in rows) {
-            val texts = texts(row.tag)
+            // The letters of a tile are no word of the row.
+            val texts = texts(row.tag).filter { it.second.right > start }
             val first = texts.minByOrNull { it.second.left + it.second.top / 1_000 } ?: continue
             val step = if (row.tag.startsWith("helper-")) ListSize.step.value * dp else 0f
             // The names stand in one column.
@@ -250,10 +254,11 @@ internal class ListGalleryTest(private val look: Look) {
         // The arrow lies over the tile alone, and a sign that leads somewhere over no word.
         for (one in all.filter { it.tag.startsWith("fold-") || it.tag.startsWith("sign-") }) {
             val row = one.tag.substringAfter('-')
-            for ((words, place) in texts("project-$row")) if (one.place.deflate(1f).overlaps(place)) wrong += "$at: ${one.tag} lies on “$words”"
+            for ((words, place) in texts("project-$row").filter { it.second.right > start }) if (one.place.deflate(1f).overlaps(place)) wrong += "$at: ${one.tag} lies on “$words”"
         }
         if (name != "long" && size == PHONE && look.text == "1.0") for (words in ui.cutIn("workspace-list")) if (words !in SAID) wrong += "$at: “$words” is cut"
-        for (words in ui.brokenIn("workspace-list")) wrong += "$at: “$words” ends a line in a word"
+        // One word that is longer than any line there has to go on in the next.
+        for (words in ui.brokenIn("workspace-list")) if (words.any { it == ' ' || it == '-' }) wrong += "$at: “$words” ends a line in a word"
     }
 
     /** The words in the row [tag], and where what is seen of each stands. */

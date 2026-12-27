@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalResources
@@ -347,7 +348,7 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, gone: B
             end = if (sign == null || wants == null) null else ({ SignTo(page, host, sign, wants, "sign-" + block.name) }), mark = { Tile(block, open || page.searching) }) {
             HeadingWords({ RowName(name, 0, if (open) ink.text else ink.muted, {}, if (open) Type.title else ListType.name) },
                 computer?.let { { OnComputer(it, lost = gone) } }, if (branch.isEmpty()) null else ({ Aside(branch) })) {
-                if (pull != null) PullMark(pull)
+                if (pull != null) PullNumber(pull)
                 if (sum != null && sum.count > 1) Count(sum.count)
                 if (sign != null) { if (wants == null) StatusGlyph(Status.of(sign.signal), size = ListSize.sign.grown()) } else row.since?.let { Since(it, page.now) }
             }
@@ -427,10 +428,13 @@ private fun HeadingWords(name: @Composable () -> Unit, computer: (@Composable ()
             fun Placeable.beside(x: Int) = placeRelative(x, if (large) top + called.height + (under - height) / 2 else top + called[FirstBaseline] - this[FirstBaseline])
             beside?.beside(before)
             aside?.beside(used)
-            ends.placeRelative(space.maxWidth - ends.width, if (large) edge + (minOf(called.height, 24.sp.roundToPx()) - ends.height) / 2 else (high - ends.height) / 2)
+            ends.placeRelative(space.maxWidth - ends.width, if (large) top + (called.firstLine - ends.height) / 2 else (high - ends.height) / 2)
         }
     }
 }
+
+/** How high the first line of words is: the others are as far below it as their baselines are apart. */
+private val Placeable.firstLine get() = height - (this[LastBaseline] - this[FirstBaseline])
 
 /** The sign of a shut project, which leads to the one that [wants] the person. */
 @Composable
@@ -469,7 +473,7 @@ private fun WorkWords(name: @Composable () -> Unit, wide: () -> Int = { 0 }, mar
             val top = (high - called.height - (under?.height ?: 0)) / 2
             called.placeRelative(0, top)
             // What stands at the end is of the first line, however many the name has.
-            val first = if (large) ListType.name.lineHeight.roundToPx() else called.height
+            val first = called.firstLine
             var x = space.maxWidth
             for (one in ends().asReversed()) {
                 x -= one.width
@@ -494,7 +498,7 @@ private fun NameAndNews(page: ListPage, host: Computer, name: String, shared: In
         marks = if (!muted && pull == null && unusual == null) null else ({
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ListSize.beside)) {
                 if (muted) Glyph(G.BellOff, tint = ink.quiet, size = 14.dp.grown())
-                if (pull != null) PullMark(pull)
+                if (pull != null) PullNumber(pull)
                 if (unusual != null) AgentMark(unusual, 19.dp.grown(), ink.quiet)
             }
         }),

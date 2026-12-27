@@ -219,11 +219,12 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
     fun entry(ws: WorkspaceInfo, own: Boolean, open: List<Int>, way: Coming?): Entry {
         // What only rings comes after the agents.
         val agents = open.map(tabs::getValue).filter { it.followed }.sortedBy { !it.isAgent }.mapIndexed { at, tab ->
-            val signal = if (stock.lost) Signal.None else tab.signal
+            // For as long as its project is on its way its chat works, also before that says so.
+            val signal = if (stock.lost) Signal.None else tab.signal.takeUnless { it.rests && way?.goes == true } ?: Signal.Working
             val says = if (tab.ended) Said(word = R.string.space_ended) else tab.says
             // One that said nothing is told of by its maker's name, if the row does not say that already.
             val silent = says.bare && (says.isEmpty || says.text == tab.name)
-            Agent(tab.id, tab.maker, tab.name, if (silent) Said(made(tab)?.takeIf { it != tab.name }.orEmpty()) else says, sidebar.since[tab.id], signal, made(tab),
+            Agent(tab.id, tab.maker, tab.name, if (silent) Said(made(tab)?.takeIf { it != tab.name }.orEmpty()) else says, sidebar.since[tab.id] ?: way?.since, signal, made(tab),
                 tells = when {
                     stock.lost -> Said()
                     way != null && !signal.wants -> way.says
@@ -265,6 +266,9 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
 
 /** One on its way as the workspace it will be: its chat works there already. */
 private val Coming.workspace get() = WorkspaceInfo(id, title, folder, title, folder, "", listOfNotNull(terminal.takeIf { state != Coming.State.Failed }))
+
+/** It is fetched right now, or that is being stopped. */
+internal val Coming.goes get() = state == Coming.State.Cloning || state == Coming.State.Stopping
 
 /** What the chat of a project on its way says of that. */
 private val Coming.says get() = when (state) {

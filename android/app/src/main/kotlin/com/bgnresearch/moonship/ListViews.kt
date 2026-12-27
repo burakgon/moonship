@@ -88,18 +88,25 @@ internal fun Computer.request(row: WorkspaceInfo): PullNote? {
     return of(ships.stands(row)) ?: several?.let { PullNote.first(it.all.mapNotNull { one -> of(one.id) }) }
 }
 
-/** A pull request before the sign of its row: its number, in the colour of how it stands. Red where its checks fail or it conflicts with its base, amber
- * while they run, green once they pass. It is told by the row, and opened from its menu. */
+/** The colour of how a pull request stands: red where its checks fail or it conflicts with its base, amber while they run, green once they pass. */
+@Composable
+private fun tint(pull: PullNote) = when {
+    pull.state == "merged" -> if (ink.dark) Color(0xFFBE8FFF) else Color(0xFF7A3FD1)
+    pull.state == "closed" -> ink.quiet
+    pull.conflict || pull.checks == "failing" -> ink.danger
+    pull.checks == "running" -> ink.warning
+    pull.checks == "passing" -> ink.good
+    else -> ink.muted
+}
+
+/** The number of a pull request on the line of its folder in the list. It is told by the row, and opened from its menu. */
+@Composable
+internal fun PullNumber(pull: PullNote) = Text("#${pull.number}", color = tint(pull), style = ListType.line.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)
+
+/** A pull request at the end of a repository's line: its number with the mark of how it stands. */
 @Composable
 internal fun PullMark(pull: PullNote) {
-    val tint = when {
-        pull.state == "merged" -> if (ink.dark) Color(0xFFBE8FFF) else Color(0xFF7A3FD1)
-        pull.state == "closed" -> ink.quiet
-        pull.conflict || pull.checks == "failing" -> ink.danger
-        pull.checks == "running" -> ink.warning
-        pull.checks == "passing" -> ink.good
-        else -> ink.muted
-    }
+    val tint = tint(pull)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         Glyph(if (pull.state == "merged") G.GitMerge else G.GitPullRequest, tint = tint, size = 13.dp.grown())
         Text(pull.number.toString(), color = tint, style = Type.small.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false)

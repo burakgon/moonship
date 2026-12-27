@@ -104,10 +104,10 @@ internal class ToldComputer(val host: Computer) {
     fun wire() {
         val bridge = ToldWire { request, words ->
             val said = words.joinToString(" ")
-            if (words.first() == "coming") """{"state":"cloning","percent":$percent}""" else {
+            if (words.first() == "coming") """{"version":1,"state":"cloning","percent":$percent}""" else {
                 heard += said
                 refuses[words.first()]?.let { throw ToldWire.No(it) }
-                if (request == ToldWire.PROJECTS) "{}" else """{"done":true}"""
+                if (request == ToldWire.PROJECTS) """{"version":1}""" else """{"done":true}"""
             }
         }.bridge()
         bridge.start()

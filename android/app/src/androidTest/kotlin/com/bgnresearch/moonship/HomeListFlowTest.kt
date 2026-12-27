@@ -230,6 +230,13 @@ internal class HomeListFlowTest : Tour() {
 
     @Test fun theListStaysWhereThePersonLooks() {
         scene()
+        val orbit = heading("orbit")
+        val atlas = heading("atlas")
+        // At its top it stays there: a project that comes before the first one is seen.
+        see(orbit)
+        val top = place(orbit).y
+        main { host.perform(Request.pin(host.projects.listing.workspaces.first { it.project == "atlas" }.terminals.first(), true)) }
+        ui.waitUntil(12_000) { exists(atlas) && abs(place(atlas).y - top) <= 1f }
         // Once a search is over the list is where it was.
         val limits = agent("Limits for four routes")
         see(space("Flaky test"))
@@ -253,7 +260,8 @@ internal class HomeListFlowTest : Tour() {
         for (part in listOf("Review of render.rs", words(Signal.Done.label), "Two findings, both in the resize path")) assertTrue("$part in $said", part in said)
         val ages = listOf(words(R.string.ago_now)) + (1..5).map { context.resources.getQuantityString(R.plurals.list_minutes, it, it) }
         assertTrue("since when in $said", ages.any { said.endsWith(it) })
-        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.list_mute, R.string.home_close_tab).map(::words),
+        assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.session_copy_number, R.string.list_mute,
+            R.string.home_close_tab).map(::words),
             config(row)[SemanticsActions.CustomActions].map { it.label })
         // A heading says whether its drawer is open, and one of its actions opens and shuts that.
         val orbit = heading("orbit")
@@ -494,7 +502,7 @@ internal class HomeListFlowTest : Tour() {
     @Test fun aComputerThatIsAwayAndKeepsNothingHereOffersTheWayBack() {
         scene()
         val orbit = heading("orbit")
-        val here = ui.runOnUiThread { host.id }
+        val (here, called) = ui.runOnUiThread<Pair<String, String>> { host.id to host.profile.name }
         main { fleet.app.update(Profile("workbench", Endpoint("192.0.2.1", "guest"), automatic = false), adding = true) }
         waitFor("second computer") { fleet.saved.size == 2 }
         val away = ui.runOnUiThread { fleet.saved.last().id }
@@ -502,7 +510,7 @@ internal class HomeListFlowTest : Tour() {
         // Of the one that is there nothing asks to be connected.
         assertFalse(exists("list-away-$here") || exists("connect-$here"))
         see(orbit)
-        assertFalse(ui.runOnUiThread { host.profile.name } in node(orbit).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
+        assertFalse(called in node(orbit).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
         // One of the two alone: the list is of that.
         main { fleet.listOnly = here }
         gone("list-away-$away")

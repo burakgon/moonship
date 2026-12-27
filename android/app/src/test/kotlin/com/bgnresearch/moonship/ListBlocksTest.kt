@@ -161,6 +161,27 @@ class ListBlocksTest {
         assertEquals(1, listOf(Stock(emptyList(), Sidebar(), emptyMap(), coming = listOf(way), starts = starts.slice(1..1))).count { it is ProjectRow || it is ComingRow })
     }
 
+    @Test fun theChatOfAProjectOnItsWayWorksForAsLongAsThatTakes() {
+        fun signal(state: Coming.State, status: String): Signal {
+            val way = Coming("c1", "c1", "/code/gum", "gum", "github.com/orbit/gum", 1, state, since = 60)
+            val chat = Tab.of(Facts(1, title = "Explain it", program = "claude", app = "claude-code", status = status))
+            return listOf(Stock(emptyList(), Sidebar(listOf(Pane.Terminal(1))), mapOf(1 to chat), coming = listOf(way))).filterIsInstance<AgentRow>().single().signal
+        }
+        assertEquals(Signal.Working, signal(Coming.State.Cloning, "idle"))
+        assertEquals(Signal.Working, signal(Coming.State.Stopping, "working"))
+        // What it asks comes before that, and once the files are there it says for itself how it goes.
+        assertEquals(Signal.Waiting, signal(Coming.State.Cloning, "blocked"))
+        assertEquals(Signal.None, signal(Coming.State.Trust, "idle"))
+    }
+
+    @Test fun theShellsOfAComputerThatStandsAloneAreInNoDrawer() {
+        val shells = Stock(emptyList(), Sidebar(listOf(Pane.Terminal(1), Pane.Terminal(2))), listOf(1, 2).associateWith { Tab(Facts(it, title = "Shell $it"), Signal.None) }, "nas", "nas",
+            alone = "No Project", bare = true).blocks()
+        fun rows(several: Boolean) = listRows(shells, Order().take(now, told(shells, now)), now, several = several).words()
+        assertEquals(listOf("project No Project", "shell Shell 1", "shell Shell 2"), rows(several = false))
+        assertEquals(listOf("project No Project"), rows(several = true))
+    }
+
     @Test fun severalComputersAreOneListAndOneOfThemCanBeShownAlone() {
         val here = stock(listOf(row("orbit", null, listOf(1)), row("notes", null, listOf(2))), wrote = mapOf(1 to 60, 2 to 7200), id = "a", name = "Studio")
         val there = stock(listOf(row("atlas", null, listOf(1))), wrote = mapOf(1 to 600), id = "b", name = "workbench", here = false)
