@@ -567,6 +567,33 @@ internal class HomeListFlowTest : Tour() {
         ui.waitUntil(5_000) { projects() == before }
     }
 
+    @Test fun aPieceOfWorkThatIsPinnedGoesToTheTopOfItsProjectAtOnce() {
+        scene()
+        /** The pieces of work of each project in the order of the list. */
+        fun works(): Map<String, List<String>> {
+            val at = node("workspace-list").fetchSemanticsNode().config[SemanticsProperties.IndexForKey]
+            return ui.runOnUiThread<Map<String, List<String>>> {
+                host.projects.listing.workspaces.map { it to at("${host.id}/w/${it.id}") }.filter { it.second >= 0 }.sortedBy { it.second }.groupBy({ it.first.project }, { "workspace-${it.first.id}" })
+            }
+        }
+        val before = works()
+        val (project, rows) = before.entries.first { it.value.size > 1 }
+        val last = rows.last()
+        fun pick() {
+            see(last)
+            hold(last)
+            wait("row-pin")
+            tap("row-pin")
+            gone("row-pin")
+        }
+        pick()
+        waitFor("a Terminal of it pinned") { host.sidebar.pins.isNotEmpty() }
+        ui.waitUntil(5_000) { works()[project] == listOf(last) + (rows - last) }
+        pick()
+        waitFor("none pinned") { host.sidebar.pins.isEmpty() }
+        ui.waitUntil(5_000) { works() == before }
+    }
+
     @Test fun whatIsTypedInTheSearchIsThereAfterAFold() {
         scene()
         write("workspace-search")

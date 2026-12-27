@@ -58,6 +58,8 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
         val rows: MutableList<String>,
         /** When each row was last written in, as it was told last. */
         val last: MutableMap<String, Long>,
+        /** Those that are pinned, as it was told last. */
+        val pins: MutableSet<String>,
         val older: MutableSet<String>,
     ) {
         /** Nothing goes under the line until the order is made again. */
@@ -129,7 +131,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
         }
         val rows = told.rows.sortedWith(compareBy<Line> { !it.pinned }.thenByDescending { it.time })
         return Drawer(open, told.pinned, told.wrote, rows.mapTo(mutableListOf()) { it.key }, rows.associateTo(HashMap()) { it.key to it.wrote },
-            rows.drop(1).filter { !it.stays && !fresh(it.time, now) }.mapTo(HashSet()) { it.key })
+            rows.filter { it.pinned }.mapTo(HashSet()) { it.key }, rows.drop(1).filter { !it.stays && !fresh(it.time, now) }.mapTo(HashSet()) { it.key })
     }
 
     /** Keeps every place, but for what the person writes in and what was not there before. */
@@ -180,14 +182,23 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     private fun hold(now: Long, drawer: Drawer, told: Told) {
         val by = told.rows.associateBy { it.key }
         fun pins() = drawer.rows.takeWhile { by[it]?.pinned == true }.size
+        fun place(row: Line) {
+            val from = if (row.pinned) 0 else pins()
+            val to = if (row.pinned) pins() else drawer.rows.size
+            val older = drawer.rows.subList(from, to).indexOfFirst { key -> by[key].let { it != null && it.time < row.time } }
+            drawer.rows.add(if (older >= 0) from + older else to, row.key)
+        }
         drawer.rows.retainAll(by.keys)
         for (row in told.rows) {
             val before = drawer.last.put(row.key, row.wrote)
-            if (before == null) {
-                val from = if (row.pinned) 0 else pins()
-                val to = if (row.pinned) pins() else drawer.rows.size
-                val older = drawer.rows.subList(from, to).indexOfFirst { key -> by[key].let { it != null && it.time < row.time } }
-                drawer.rows.add(if (older >= 0) from + older else to, row.key)
+            val turned = if (row.pinned) drawer.pins.add(row.key) else drawer.pins.remove(row.key)
+            if (before != null && turned) {
+                // Pinned or unpinned it is placed as one that was not there.
+                drawer.older -= row.key
+                drawer.rows -= row.key
+                place(row)
+            } else if (before == null) {
+                place(row)
                 if (!row.stays && !fresh(row.time, now) && drawer.rows.first() != row.key) drawer.older += row.key
             } else if (row.key in drawer.older && row.wrote > before) {
                 drawer.older -= row.key
@@ -196,6 +207,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
             } else if (row.stays) drawer.older -= row.key
         }
         drawer.last.keys.retainAll(by.keys)
+        drawer.pins.retainAll(by.keys)
         drawer.older.retainAll(by.keys)
         // Without the row that stood over it the line has all there is.
         if (drawer.rows.isNotEmpty() && drawer.older.size == drawer.rows.size) drawer.older -= drawer.rows.first()

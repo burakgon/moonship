@@ -11,6 +11,34 @@ class OrderCasesTest {
     private val start = 1_000_000_000L
 
     @Test fun theListStandsAsTheCasesSay() {
+        val (cases, lists) = run(File("../../docs/cases/order.txt").readLines())
+        assertTrue("$cases cases, $lists lists", cases >= 25 && lists >= 35)
+    }
+
+    /** Whoever pins a row is at the app, where the order holds: they see it go to the top of its project at once, also from under the line of the older
+     * ones, and back to its time as they unpin it. The window's test has the same case. */
+    @Test fun aRowThatIsPinnedOrUnpinnedMovesAtOnce() {
+        val case = """
+            case|a pin moves a row at once
+            project|a|10m|10m|-
+            row|a|a1|10m|10m|-
+            row|a|a2|20m|20m|-
+            row|a|a3|2d|2d|-
+            row|a|a4|3d|3d|-
+            touch
+            list|a=a1,a2,+2
+            is|a|a4|pin
+            list|a=a4,a1,a2,a3
+            is|a|a2|pin
+            list|a=a2,a4,a1,a3
+            is|a|a4|-
+            list|a=a2,a1,a3,a4
+        """.trimIndent().replace('|', '\t')
+        assertEquals(1 to 4, run(case.lines()))
+    }
+
+    /** Goes through cases in the words of `docs/cases/order.txt`: how many there were, and how many lists they looked at. */
+    private fun run(file: List<String>): Pair<Int, Int> {
         var order = Order()
         var now = start
         var case = ""
@@ -18,7 +46,7 @@ class OrderCasesTest {
         var lists = 0
         val told = mutableListOf<Order.Told>()
         fun ago(word: String) = if (word == "-") 0 else now - span(word)
-        for ((at, text) in File("../../docs/cases/order.txt").readLines().withIndex()) {
+        for ((at, text) in file.withIndex()) {
             if (text.isEmpty() || text.startsWith('#')) continue
             val words = text.split('\t')
             val line = "line ${at + 1} of $case"
@@ -70,7 +98,7 @@ class OrderCasesTest {
                 else -> throw AssertionError("$line: $text")
             }
         }
-        assertTrue("$cases cases, $lists lists", cases >= 25 && lists >= 35)
+        return cases to lists
     }
 
     /** What a hand did to a drawer is there again with the app, and goes once they write there. */
