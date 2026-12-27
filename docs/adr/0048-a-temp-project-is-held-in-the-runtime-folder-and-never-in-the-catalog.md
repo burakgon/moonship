@@ -37,3 +37,28 @@ Until now New Temp Project took the folder of what was in front: of the Terminal
 - **⇧⌘N, the row in Search and the "+" of a computer always open one in the home folder** of the computer they are for, and say so before. One key does the same wherever one is. There is no setting for it.
 - **A folder is chosen where folders are**: New Temp Project Here in Files, and `moonship projects temp`, which takes the folder its shell is in or the one it is given.
 - **So the home is the usual folder of a workspace, and is never read whole.** It holds a person's every file, and macOS asks before a program reads what is in Documents, Desktop, Downloads and others there. Moonship lists the names at its top, and what is in a folder once a person opens it. Where the home is itself a Git repository that does not ignore those folders, only the files Git follows are looked at: new files are neither listed nor put into a stash, and Changes says so.
+
+## Addendum, 2026-12-27 (0.50): it is No Project, and a conversation there comes back
+
+A temp project was made for a shell. Since a chat opens as fast as a shell, people ask an agent something where they stand, in no project: to rename a folder of pictures, to explain a file they were sent. What was said there was gone after a restart, without a word, while every conversation in a project came back. So they had it in a project it had nothing to do with, or in the home folder, which became a project by that: with a page, a name, settings and a place among the work of the day, and with an agent that takes a person's every file for its repository.
+
+**A person reads No Project now, and not "temp project".** It is no kind of project, and what is in it is not for a moment. The record is the one of above, held apart from the catalog, told under `temps`, and an older window or phone shows it as it did. What changes:
+
+- **What an agent has a conversation in comes back after a restart**, with every tab of its row, in its own folder. A row with shells alone does not: a shell without what it printed is an empty prompt, and nobody looks for it. These rows are written behind the layout into the file that Terminals are brought back from, where an earlier version stops reading, and into none of the catalog's.
+- **One row for one folder.** Until now every start made one, "api" and "api 2". They are the tabs of one row now, as in a workspace, and lists show each agent by itself in any case. Where an earlier version left several, the first is all of them, and a name that a person gave another stays on the tab it was given for.
+- **An agent is begun there at once**, with its model, its effort and its first words: `projects temp FOLDER --agent … --task …`.
+- **Where the folder is away, nothing starts in another.** An agent lies asleep and says that its folder is no longer there, until it is woken where the folder is back. A chat opens with what was said, and says it when it is written to. A shell does not come back.
+- **General folders are no project by themselves**: the home folder and those above it, Desktop, Documents and Downloads in it, and the folder that new projects go in. A Terminal opened there without a workspace is without a project. `projects add` of one, by a person, makes it one as before; of the home folder that is noted beside the catalog, since it is what the next line goes by.
+- **A home folder that is saved as a project leaves the catalog** as the Core of this version starts, and goes on without one under the same id, under the name its project had. So its Terminals, its conversations, its settings and its scheduled tasks, which all go by the id or the folder, stay as they were. It stays a project where the person added it with this version, or gave it repositories: neither happens by itself.
+- **An old conversation that goes on saves nothing.** In a folder of no saved project it is without one.
+- **A scheduled task for the home folder runs there without a project**, as it did in it. Where the home folder is a Git repository its runs had a branch each; without a project there is none to branch from, and the task says so.
+
+Two lines of the first decision no longer hold: something of it does come back after a restart, and the phones show it.
+
+### Considered options
+
+- **Saved in the catalog, with a mark**: refused above, and still wrong. An earlier version reads the catalog, would list every one as a project after going back, and each list of now would have to leave them out.
+- **A file of their own for those that come back**: two files that must agree after a power cut. Terminals whose row is missing would save their folder as a project, which is the very thing to avoid.
+- **All of them come back, the shells too**: a list full of empty prompts in folders one looked into once.
+- **Bring back in the home folder what lost its own**, as a saved project's Terminals do: an agent that was asked to sort a drive would find a person's whole home there instead.
+- **This one** (chosen).

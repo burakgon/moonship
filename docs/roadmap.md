@@ -84,8 +84,9 @@ order can change. Tell us in an
   can. Speech is not translated, and no word can be given another spelling.
 - A workspace has one tab for pull requests, and a comment goes on one line,
   not several.
-- Close your temp projects before going back to 0.30: it saves their folders
-  as projects. Going back to 0.30.2 and changing a project’s settings there
+- Close what is open without a project before going back to a version before
+  0.50: once the computer restarts it saves those folders as projects, and 0.30
+  does so at once. Going back to 0.30.2 and changing a project’s settings there
   loses what is pinned, archived and hidden.
 - Notes on lines moved to a new store in 0.31, and an older version no longer
   sees them.

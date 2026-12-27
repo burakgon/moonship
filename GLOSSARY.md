@@ -21,7 +21,7 @@ A phone or tablet whose app is connected with this computer. Its app gives it an
 _Avoid_: device, client, paired key, SSH client
 
 **Project**
-A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own. A project can have several **Repositories**.
+A folder on one computer that a person added, made or opened to work in it. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own. A project can have several **Repositories**. A **general folder** is none by itself, and what is done outside every project has **No Project**.
 
 **Repository** (of a project)
 One of the Git repositories a project has. The project's own is the one its folder is; the others were added by the user, or found in a folder without Git. Each goes by its folder's name, and has its own branch, changes, pull request and **Setup**; the variables and the actions are the project's. An agent started in the project has all of them.
@@ -30,9 +30,13 @@ _Avoid_: repo, subproject, module, root; submodule (Git's own, which comes with 
 **Workspace**
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own; in a project with several **Repositories**, in a folder with a worktree of each, all on a branch of one name. One left out can **join** later. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
-**Temp project**
-A shell in a folder as it is, as a project of its own that is never saved: it has a row at the end of its computer's list for as long as it has a Terminal, and none after. It has what a workspace has: tabs, splits, agents, chats, Files and Changes. Nothing of it is in the saved lists, and its folder is never touched. **Keep as Project** saves it with its Terminals; where its folder is in a saved project, **Keep as Workspace** saves it as a workspace of that project.
-_Avoid_: quick terminal, scratch project, temporary workspace
+**No Project**
+Where work stands that nobody called a project: a question, a script or a shell in a folder as it is. Each computer has one, in the list for as long as something is in it. One folder has one row in it on its computer, with the Terminals begun there as its tabs, and has what a workspace has: splits, agents, chats, Files and Changes. A conversation with an agent comes back after a restart, in its own folder and in no other; a shell alone does not. None of it is in the saved lists, and its folder is never touched. **Keep as Project** saves it with its Terminals; where its folder is in a saved project, **Keep as Workspace** saves it as a workspace of that project.
+_Avoid_: temp project, temporary workspace, quick terminal, scratch project
+
+**General folder**
+A folder for files of every kind: the home folder and those above it, Desktop, Documents and Downloads in it, and the folder that the projects of the computer are in. It is no project because something is opened there, only where a person adds it as one.
+_Avoid_: system folder, root
 
 **Task**
 What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock.

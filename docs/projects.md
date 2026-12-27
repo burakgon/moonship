@@ -15,6 +15,10 @@ front; nothing starts in it before you ask. **+** opens **Add Project** for that
 computer, with three ways side by side: **Folder** adds one that is there, as it
 is; **Clone** brings a repository from its address; **New** makes one.
 
+A command you run in your home folder, Desktop, Documents, Downloads or the
+folder your projects are in adds nothing to the list: it runs [without a
+project](#work-without-a-project).
+
 ```sh
 moonship projects add .
 moonship --on studio projects add '~/work/orbit'
@@ -98,37 +102,51 @@ moonship projects create WORKSPACE_ID "Fix login"
 moonship projects join WORKSPACE_ID REPOSITORY_ID
 ```
 
-## Open a temp project
+## Work without a project
 
-For a shell in a folder you do not want in the list for good, choose
-**File → New Temp Project** (⇧⌘N on Mac, Ctrl+Alt+N on Linux), or hold ⌘
-(Ctrl on Linux) and click the **+** beside the computer in the Sidebar: while
-the key is held, the **+** says what the click will do. Nothing is asked. The
-shell always opens in your home folder, whatever is in front and wherever new
-Terminals start; with another computer in front, in the home folder there. For
-one in another folder, choose **New Temp Project Here** in the folder’s menu
-in Files.
+A question, a script that sorts your downloads or a shell to look at a log needs
+no project. Such work has **No Project**: it is done in a folder as it is, your
+home folder where you choose no other, and nothing is added to your projects.
 
-A temp project is a project of its own at the end of the list, named after
-its folder and marked **Temp**; a second one in the same folder is “api 2”.
+**⇧⌘N** on a Mac or **Ctrl+Alt+N** on Linux opens a shell in your home folder at
+once, whatever is in front and wherever new Terminals start; with another
+computer in front, in the home folder there. So does a click on the **+** beside
+the computer in the Sidebar while you hold ⌘ (Ctrl on Linux). For one in another
+folder, use the menu of that folder in Files.
+
 It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
-Where its folder is inside a Git repository, Changes is the repository’s, and
-Files shows the repository opened at the folder. It is gone from the list
-when its last tab closes, and after the computer restarts. Closing the window or updating Moonship does not end it. Nothing of
-it is saved, and its folder is never changed or deleted.
+What you begin in the same folder is one more tab there. Where the folder is
+inside a Git repository, Changes is the repository’s, and Files shows the
+repository opened at the folder.
 
-To keep one, choose **Keep as Project** in its menu: it is saved with its
-tabs as they are. Where its folder is inside a project you already have, the
-menu says **Keep as Workspace in** that project instead, and it becomes a
-workspace there that shares the project’s folder. **Rename…**, or a second
+- **A conversation with an agent comes back** after the computer restarts, as
+  one in a project does: in its own folder, with the tabs beside it. A shell
+  alone does not: it is gone with its last tab and after a restart. Closing the
+  window or updating Moonship ends neither.
+- **Where the folder is away**, as on a drive that is not connected, the
+  conversation is there and says so, and nothing starts in another folder. Once
+  the folder is back, wake the agent, or write to the chat, and it goes on.
+- **Some folders hold files of every kind**: your home folder, Desktop,
+  Documents and Downloads in it, and the folder your projects are in. None of
+  them becomes a project because you opened something there. If you want one to
+  be a project, add it yourself: `moonship projects add ~`.
+- **Your home folder was a project** where a version before 0.50 saved it by
+  itself. It goes on without one, with its conversations, its settings and its
+  scheduled tasks. One that you gave repositories stays a project.
+
+To make a project of such work, choose **Keep as Project** in its menu: it is
+saved with its tabs as they are. Where its folder is inside a project you already
+have, the menu says **Keep as Workspace in** that project instead, and it becomes
+a workspace there that shares the project’s folder. **Rename…**, or a second
 click on its name, gives it a name of its own; kept as a project of its own
-folder, the project takes that name. A temp project is not offered where saved ones are chosen: not in
-Settings, for a scheduled task, in Clean Up Workspaces or as the place of a
-new workspace.
+folder, the project takes that name. The folder is never changed or deleted. [Why
+it works this
+way](adr/0048-a-temp-project-is-held-in-the-runtime-folder-and-never-in-the-catalog.md).
 
 ```sh
 moonship projects temp
 moonship projects temp ~/Downloads
+moonship projects temp ~/Downloads --agent chat:claude --task "Sort these by month"
 moonship --on studio projects temp '~/work/orbit'
 moonship projects keep ID
 ```
@@ -194,8 +212,8 @@ The card asks three things: what is to be done, who does it, and where.
   branch and a folder of its own, and your files stay as they are. It starts
   from the latest commit of the project’s main branch on your Git server. If
   the server doesn’t answer within three seconds, it starts from the copy on
-  this computer. Without Git, before the first commit and in a temp project
-  there is only the project’s folder, and the line says why. If you opened
+  this computer. Without Git, before the first commit and without a project
+  there is only the folder itself, and the line says why. If you opened
   only a checkout beside the project’s own folder, there is only New Branch
   until you open that folder too.
 - **A new branch’s details.** Once New Branch is chosen, press the branch’s
@@ -218,8 +236,8 @@ words of each project for next time, also once the window is closed, and the
 pictures and files until then.
 
 Started with words, the work has a row of its own in the list, also in the
-project’s own folder. Without words it is a tab of the folder’s row. A temp
-project has one row until it is kept: what starts in it is a tab of it.
+project’s own folder. Without words it is a tab of the folder’s row. Without a
+project it is a tab in that folder, with words or not.
 
 **New Workspace from Here…** in the menu of a row goes on from that branch.
 
@@ -355,8 +373,8 @@ program, **Use Other Ports** gives the workspace another ten and starts the
 action again. A terminal that was open keeps the old ones until you open it
 anew.
 
-The project’s own folder and a temp project have none: 3000 and 5173 stay what
-they are there. Does signing in to your app come back to a fixed address, such
+The project’s own folder has none, nor has work without a project: 3000 and 5173
+stay what they are there. Does signing in to your app come back to a fixed address, such
 as `localhost:3000`? Then set `PORT` to `3000` under **Variables** on the
 project’s page, or take away the tick **Give each workspace ports of its own**
 there. A `PORT` of yours always wins, whether the project, an agent’s profile or
@@ -484,9 +502,10 @@ by you or by the agent, and a press on such a line opens the conversation at
 those words.
 
 - **Return** resumes it in its own folder, in a new tab of the workspace there.
-  A folder that is no project yet becomes one. It
-  comes as a chat where its agent can and **Agents open as** in Settings says
-  **Chat**, else in a terminal with the agent's own command.
+  In a folder that is no project it goes on [without
+  one](#work-without-a-project). It comes as a chat where its agent can and
+  **Agents open as** in Settings says **Chat**, else in a terminal with the
+  agent's own command.
 - **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a
   Terminal**, as far as the agent can.
 - One open in a tab says **Open**, and leads to that tab: nothing starts twice.
@@ -565,7 +584,7 @@ same computer for the whole job.
 
 ```sh
 moonship projects list
-moonship projects temp [FOLDER]
+moonship projects temp [FOLDER] [--agent PROGRAM] [--task TEXT]
 moonship projects keep ID
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
@@ -1004,15 +1023,20 @@ screen of its Terminal with its history, its conversation and how that is
 opened again, readable by you alone. They go once it is awake or its tab
 is closed. The text of no other Terminal is written to the disk.
 
-A temp project is in none of these files. `list` tells of the open ones under
-`temps`, beside `workspaces` and never in it, each with `"temp":true`, with
-`"named":true` once you gave it a name and, where it would be kept as a
-workspace of a saved project, that project’s workspace as `keepIn`;
-`tempProjects` says that the computer has them. The
-Core that follows an update learns of them from `temps` in Moonship’s runtime
-folder, which the system empties when the computer restarts. A computer with
-a Moonship before this one answers that it does not know the command, and the
-window says to update it. The phones do not show temp projects yet.
+Work without a project is in none of these files. `list` tells of it under
+`temps`, beside `workspaces` and never in it, each folder once, with
+`"temp":true`, with `"named":true` once you gave it a name and, where it would be
+kept as a workspace of a saved project, that project’s workspace as `keepIn`;
+`tempProjects` says that the computer has them. Since 0.50 `"general":true` says
+that its folder is one for files of every kind, `"saved":true` that an agent has
+a conversation there, so that it comes back after a restart, and
+`"missing":true` that the folder is away. The Core that follows an update learns
+of them from `temps` in Moonship’s runtime folder, which the system empties when
+the computer restarts. Those that come back then are in Restore’s own file,
+behind the tabs, where an earlier version stops reading.
+`restore.projects.home` holds the id of your home folder’s row where you made it
+a project yourself: without it, one that an earlier version saved leaves the
+projects as the Core starts.
 
 What a person does to the list's rows and to the notifications (0.29) goes to
 the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,

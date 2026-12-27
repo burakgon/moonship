@@ -24,3 +24,15 @@ Phones and tablets have the same list, the same card and the same next step.
 - A new feature has to find its place in one of these five, or make the case for a sixth. A button for something done once a week belongs in the menu bar, where Search finds it.
 - The list says what an agent says. An integration that reports only a Status gives a poorer row than one that reports a message too.
 - A window or phone of before 0.17 goes on working with a new Core. It shows its old parts with what is left for them (ADR-0017).
+
+## Addendum, 2026-12-27 (0.50): a project is what a person made one
+
+The list is for what a person works on, and it had come to hold more. A Terminal opened in the home folder saved that as a project, and an old conversation that was gone on with saved the folder it was once had in. Nobody had asked for either, and each stood in the list, in Settings and wherever a project is chosen.
+
+So a folder is a project because of what a person did for it:
+
+- **They add it, make it anew or clone it**: on the page of new work, with Open Folder, from the Finder or a file manager, or with `moonship projects`.
+- **They open a Terminal in it by its path**, from outside Moonship. A folder for files of every kind, as the home folder or Downloads, is none by that.
+- **They keep as one what was without a project.**
+
+A scheduled task makes none, nor does an old conversation that goes on: where its folder is no project it is without one, in the same list (ADR-0048).
