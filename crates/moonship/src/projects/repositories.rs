@@ -903,7 +903,8 @@ fn of_rows(kept: &Kept, rows: &[(String, String)], folder: &str) -> Of {
     if let Some(work) = kept.work_of(folder) {
         return kept.row(&work.row, if work.start.is_empty() { &work.place } else { &work.start });
     }
-    let own = checkout::folder(Path::new(folder)).to_str().unwrap_or(folder);
+    // One that is saved is meant itself, whatever Git is around it.
+    let own = if row(folder).is_empty() { checkout::folder(Path::new(folder)).to_str().unwrap_or(folder) } else { folder };
     // A repository that is a project itself is of that one.
     let above = match describe(own) {
         Some(_) => kept.around(own).filter(|_| row(own).is_empty()),
@@ -1066,6 +1067,24 @@ pub(super) mod tests {
             std::fs::write(kept.join(file), format!("{text}\n")).unwrap();
         }
         std::fs::write(at.join(".git"), format!("gitdir: {}\n", kept.display())).unwrap();
+    }
+
+    /// A home with its dotfiles in Git is around a project that has none: that
+    /// one stays without, and nothing of the home is counted there.
+    #[test]
+    fn a_saved_folder_without_git_is_not_of_the_repository_around_it() {
+        let dir = scratch("around");
+        repository(&dir);
+        std::fs::create_dir(dir.join("notes")).unwrap();
+        let (home, notes) = (dir.to_str().unwrap(), dir.join("notes").to_str().unwrap().to_owned());
+        let kept = Kept { projects: vec![], works: vec![], later: vec![] };
+        let of = |rows: &[(String, String)]| {
+            let of = of_rows(&kept, rows, &notes);
+            (of.root, of.repositories.len())
+        };
+        assert_eq!(of(&[]), (home.to_owned(), 1));
+        assert_eq!(of(&[(id(1), home.to_owned()), (id(2), notes.clone())]), (notes.clone(), 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

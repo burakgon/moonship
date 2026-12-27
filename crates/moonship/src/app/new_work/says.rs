@@ -178,7 +178,13 @@ impl Aim {
             }
             On::Project(root) if there.gone(root) => Says::bad(GONE).next("Find It…", Do::Find),
             On::Project(_) => Says::plain(self.note),
-            On::Folder(_) => Says::plain(if self.note.is_empty() { "Not in your projects yet." } else { self.note }),
+            On::Folder(_) if !self.note.is_empty() => Says::plain(self.note),
+            On::Folder(folder) => Says::plain(match asked.check(self, folder).and_then(|check| check.adds.as_ref()) {
+                // The work starts in another folder than the one it names.
+                Some((root, name)) if there.row(root).is_some() => format!("It is part of {name}, which is in your projects."),
+                Some((_, name)) => format!("It is part of {name}, and that is what is added."),
+                None => "Not in your projects yet.".to_owned(),
+            }),
             On::Arriving(id) => self.arrives(there, id, asked),
             On::Lost(lost) => self.lost(world, lost),
             On::Repository(repo) => self.repository_says(world, there, repo, asked),

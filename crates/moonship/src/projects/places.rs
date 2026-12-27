@@ -4,7 +4,7 @@
 //! draws a page by it, so that it is answered at once: of a folder its files
 //! are read, and no program is started for it.
 use super::address::{self, place};
-use super::general::everyday;
+use super::general::{General, everyday};
 use super::settings::Store;
 use super::tools::{expand, gh};
 use super::{checkout, resuming};
@@ -84,6 +84,13 @@ impl Listed {
     pub fn row(&self, folder: &Path) -> Option<&Row> {
         let at = |row: &&Row| Path::new(&row.folder) == folder;
         self.rows.iter().find(|row| row.own && at(row)).or_else(|| self.rows.iter().find(at))
+    }
+
+    /// The repository around `folder` that is added with it, in its place:
+    /// none that is for files of all kinds.
+    fn adds<'a>(&self, folder: &'a Path) -> Option<&'a Path> {
+        let own = checkout::nearest(folder).filter(|own| *own != folder)?;
+        General::here(self.projects()).is_none_or(|general| !general.has(own)).then_some(own)
     }
 
     /// Whether the list names `folder` itself.
@@ -217,7 +224,8 @@ fn folders(store: &Store, listed: &Listed, worked: Vec<(String, &'static str, u6
         // As it would be in the list: by its real path, and a folder in a
         // repository by that one.
         let Ok(real) = Path::new(&folder).canonicalize() else { continue };
-        let its = if asks(&real) { None } else { checkout::nearest(&real).and_then(Path::to_str).and_then(checkout::describe) };
+        // One for files of all kinds is around it and no more.
+        let its = if asks(&real) { None } else { checkout::nearest(&real).filter(|own| *own == real || !everyday(own, home) && *own != usual).and_then(Path::to_str).and_then(checkout::describe) };
         let folder = its.map_or(real, |(root, _)| PathBuf::from(root));
         if !may(&folder) {
             continue;
@@ -307,6 +315,9 @@ pub(super) struct Stands {
     pub inside: Option<(String, String)>,
     /// Of a folder that is there, whether nothing is in it.
     pub empty: Option<bool>,
+    /// The repository around it that is a project once it is added, in its
+    /// place: by its folder and its name.
+    pub adds: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,14 +355,15 @@ impl Stands {
             None => Taken::File,
         };
         let writes = if is { folder.is_dir() && crate::sys::writable(&folder) } else { above.is_dir() && crate::sys::writable(above) };
-        let inside = real.ancestors().skip(1).take_while(|above| !home.starts_with(above)).find_map(|above| {
-            let at = above.to_str()?;
-            let row = listed.row(above);
+        let called = |above: &Path| {
             let name = || above.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            (row.is_some() || checkout::nearest(above) == Some(above)).then(|| (at.to_owned(), row.filter(|row| row.own).map_or_else(name, |row| row.project.clone())))
-        });
+            Some((above.to_str()?.to_owned(), listed.row(above).filter(|row| row.own).map_or_else(name, |row| row.project.clone())))
+        };
+        let around = |above: &&Path| listed.row(above).is_some() || checkout::nearest(above) == Some(*above);
+        let inside = real.ancestors().skip(1).take_while(|above| !home.starts_with(above)).find(around).and_then(called);
+        let adds = Some(&real).filter(|_| taken == Taken::Folder).and_then(|real| listed.adds(real)).and_then(called);
         let empty = folder.is_dir().then(|| std::fs::read_dir(&folder).is_ok_and(|entries| entries.flatten().all(|entry| entry.file_name() == ".DS_Store")));
-        Stands { folder, real, taken, makes, writes, inside, empty }
+        Stands { folder, real, taken, makes, writes, inside, empty, adds }
     }
 
     fn json(&self) -> J {
@@ -368,8 +380,10 @@ impl Stands {
         }
         told.set("makes", J::Arr(self.makes.iter().map(|path| J::Str(text(path))).collect()));
         told.set("writes", self.writes);
-        if let Some((root, name)) = &self.inside {
-            told.set("inside", J::obj().with("root", root.as_str()).with("name", name.as_str()));
+        for (key, around) in [("inside", &self.inside), ("adds", &self.adds)] {
+            if let Some((root, name)) = around {
+                told.set(key, J::obj().with("root", root.as_str()).with("name", name.as_str()));
+            }
         }
         if let Some(empty) = self.empty {
             told.set("empty", empty);

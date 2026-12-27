@@ -111,7 +111,13 @@ impl NewWorkspace {
         let mut changed = false;
 
         let there = answers(world, &at);
-        let folder = there.and_then(|_| self.aim.makes_at(world)).map(|folder| (at.clone(), folder));
+        // Of a folder that is there only what has Git itself is known to be the
+        // project it becomes.
+        let added = || match (self.aim.kind, &self.aim.on) {
+            (Kind::Existing, On::Folder(folder)) if self.aim.note.is_empty() && !there?.found(folder).is_some_and(|found| found.git) => Some(folder.clone()),
+            _ => None,
+        };
+        let folder = there.and_then(|_| self.aim.makes_at(world).or_else(added)).map(|folder| (at.clone(), folder));
         if let Some(((at, _), Ok(body))) = tend(&mut self.asks.check, folder, CHECK, waker, |(_, folder)| ask_there(there?, waker, words(&["check", folder])))
             && let Some(check) = Check::read(&body)
         {

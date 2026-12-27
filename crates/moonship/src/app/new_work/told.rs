@@ -178,6 +178,9 @@ pub struct Check {
     pub inside: String,
     /// It is there, with nothing in it.
     pub empty: bool,
+    /// The repository around it that is added in its place, by its folder and
+    /// its name.
+    pub adds: Option<(String, String)>,
 }
 
 impl Check {
@@ -189,7 +192,7 @@ impl Check {
             Some("file") => Taken::File,
             _ => Taken::Nothing,
         };
-        Some(Self { folder: text(&root, "folder")?, taken, makes: all(&root, "makes"), writes: holds(body, &root, "writes"), inside: root.get("inside").map(|inside| words(inside, "name")).unwrap_or_default(), empty: holds(body, &root, "empty") })
+        Some(Self { folder: text(&root, "folder")?, taken, makes: all(&root, "makes"), writes: holds(body, &root, "writes"), inside: root.get("inside").map(|inside| words(inside, "name")).unwrap_or_default(), empty: holds(body, &root, "empty"), adds: root.get("adds").and_then(|adds| Some((text(adds, "root")?, text(adds, "name")?))) })
     }
 }
 

@@ -86,6 +86,20 @@ fn a_computer_tells_where_projects_go_and_the_folders_that_are_none_yet_with_tho
     assert!(without.contains(r#""git":false,"gitInstall":""#) && !cfg!(target_os = "macos") || without.contains("xcode-select --install"), "{without}");
 }
 
+/// A home with its dotfiles in Git is around all of them, and none is that one.
+#[test]
+fn a_folder_in_a_home_with_git_is_told_as_itself() {
+    let host = Host::new();
+    let home = host.0.display().to_string();
+    claude(&host.0);
+    let notes = host.0.join("Work/notes");
+    fs::create_dir_all(&notes).unwrap();
+    repository(&host, "", &[("origin", "https://github.com/ada/dotfiles")]);
+    claude_conversation(&host.0, text(&notes), ONE, "Notes", "Notes", 1_797_000_100_000);
+    let told = host.ok(&["projects", "places"]);
+    assert!(told.ends_with(&format!(r#""folders":[{{"folder":"{home}/Work/notes","git":false,"agents":["claude"],"last":1797000100}}]}}"#)), "{told}");
+}
+
 #[test]
 fn a_new_project_goes_beside_most_of_the_others_unless_the_settings_say_a_folder() {
     let host = Host::new();
@@ -116,6 +130,10 @@ fn what_stands_at_a_folder_is_told_before_anything_is_made_there() {
     fs::write(host.0.join("file"), "").unwrap();
     assert_eq!(check("~/notes"), answer("notes", r#""taken":"folder","makes":[],"writes":true,"empty":false"#));
     assert_eq!(check("~/notes/deep"), answer("notes/deep", r#""taken":"folder","makes":[],"writes":true,"empty":true"#));
+    // A folder of a repository is added as that one.
+    fs::create_dir(orbit.join("src")).unwrap();
+    let around = format!(r#"{{"root":"{home}/Orbit","name":"Orbit"}}"#);
+    assert_eq!(check("~/Orbit/src"), answer("Orbit/src", &format!(r#""taken":"folder","makes":[],"writes":true,"inside":{around},"adds":{around},"empty":true"#)));
     assert_eq!(check("~/file"), answer("file", r#""taken":"file","makes":[],"writes":false"#));
     assert_eq!(check("~/file/in-it"), answer("file/in-it", r#""taken":"","makes":[],"writes":false"#));
     // By its real path, whatever way leads there.

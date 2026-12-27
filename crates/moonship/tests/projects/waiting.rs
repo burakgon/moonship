@@ -644,6 +644,15 @@ fn a_chat_says_before_all_else_what_was_made_for_it_and_nothing_in_a_project_tha
     // Without a project it says where it is.
     let none = integer(&host.ok(&["projects", "temp", orbit.to_str().unwrap(), "--agent", "chat:claude", "--task", "Read it"]), "terminal");
     assert_eq!(says_first(&host, none), ["In ~/Orbit, without a project"]);
+    // The Git of a home that is a project too is not that of a folder in it.
+    fs::create_dir(host.0.join("letters")).unwrap();
+    git(&host.0, &["init", "--quiet", "-b", "main"]);
+    host.ok(&["projects", "add", "~"]);
+    let added = begins(4, format!(r#"{{"kind":"add","folder":"~/letters"{}}}"#, chat("")));
+    drop(trusts(&host, added));
+    // That its files are not kept there, in the Git of a whole home, follows.
+    let said = says_first(&host, added);
+    assert_eq!(said.first().map(String::as_str), Some("Added ~/letters to your projects"), "{said:?}");
 }
 
 /// The same where the chat was there before its place.

@@ -405,9 +405,9 @@ pub(super) fn made_at(core: &mut UnixStream, folder: &str, title: &str, again: b
 
 /// Whether the folder is a project's by now, or in the repository of one.
 fn in_the_list(core: &mut UnixStream, folder: &str) -> bool {
-    let Ok(real) = Path::new(folder).canonicalize() else { return false };
-    let stands = checkout::folder(&real).to_str().and_then(|root| Stands::at(core, root).ok());
-    stands.is_some_and(|stands| matches!(stands.taken, Taken::Project(_)))
+    let project = |stands: &Stands| matches!(stands.taken, Taken::Project(_));
+    let Ok(stands) = Stands::at(core, folder) else { return false };
+    project(&stands) || stands.adds.is_some_and(|(root, _)| Stands::at(core, &root).is_ok_and(|stands| project(&stands)))
 }
 
 /// Adds the folder as a project, or finds the one it is: its id and the
@@ -418,9 +418,9 @@ fn add(core: &mut UnixStream, folder: &str) -> Result<(String, String), String> 
         return Err(format!("{} is not there any more.", tilde(path)));
     }
     let real = path.canonicalize().ok().filter(|real| real.is_dir()).ok_or_else(|| format!("{} is no folder.", tilde(path)))?;
-    // One in a repository is that one's.
-    let root = checkout::folder(&real).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-    let listing = super::exchange(core, false, &["add", &root])?;
+    let listing = super::exchange(core, false, &["add", real.to_str().ok_or("Choose a UTF-8 folder name.")?])?;
+    // The list has it itself now, or the repository that it is in.
+    let root = [&real, checkout::folder(&real)].into_iter().filter_map(Path::to_str).find(|root| making::workspace_of(&listing, root).is_some()).ok_or(super::CHECK)?.to_owned();
     let listing = super::repositories::after_saving(core, &root, listing);
     let id = making::workspace_of(&listing, &root).ok_or(super::CHECK)?;
     Ok((id, root))

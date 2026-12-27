@@ -85,8 +85,7 @@ impl Catalog {
         self.temps.iter().any(|w| w.id == id)
     }
 
-    /// Saves the project `cwd` is in, as whoever adds it asks, or finds it
-    /// saved.
+    /// Saves the project `cwd` is in, or finds it saved.
     pub(super) fn save_folder(&mut self, cwd: &str) -> Result<String, String> {
         self.save_folder_as(None, cwd)
     }
@@ -94,14 +93,35 @@ impl Catalog {
     /// The same, where a row that is made now has the `id` its folder had
     /// while it was on its way here (0.50).
     pub fn save_folder_as(&mut self, id: Option<&str>, cwd: &str) -> Result<String, String> {
-        let (_, own) = real(cwd)?;
-        if let Some(row) = self.row_at(&own) {
+        let (_, own) = self.real(cwd)?;
+        self.save_own(id, &own)
+    }
+
+    /// The same for the folder `cwd` that a person chose. Where the repository
+    /// around it is that of a folder for files of all kinds, as of a home with
+    /// its dotfiles in Git, it is saved itself: nobody named that one.
+    pub(super) fn save_chosen(&mut self, cwd: &str) -> Result<String, String> {
+        let (folder, own) = self.real(cwd)?;
+        let itself = self.is_general(&own);
+        self.save_own(None, if itself { &folder } else { &own })
+    }
+
+    /// The folder `cwd` by its real path, and the one it is of: itself where
+    /// it is saved, whatever Git is around it, else the checkout it is in.
+    fn real(&self, cwd: &str) -> Result<(String, String), String> {
+        let (folder, own) = real(cwd)?;
+        let own = if self.row_at(&folder).is_some() { folder.clone() } else { own };
+        Ok((folder, own))
+    }
+
+    fn save_own(&mut self, id: Option<&str>, own: &str) -> Result<String, String> {
+        if let Some(row) = self.row_at(own) {
             return self.stands(&row).map(|()| row);
         }
-        let root = checkout::project(&own);
+        let root = checkout::project(own);
         match id.filter(|id| valid_id(id) && !self.contains(id)) {
-            Some(id) => self.put(id.to_owned(), &own, "", false, root).map(|()| id.to_owned()),
-            None => self.add(&own, "", false, root),
+            Some(id) => self.put(id.to_owned(), own, "", false, root).map(|()| id.to_owned()),
+            None => self.add(own, "", false, root),
         }
     }
 
@@ -117,8 +137,8 @@ impl Catalog {
     /// there, saved now where there is none yet. A folder for files of all
     /// kinds becomes no project by that.
     pub fn remember(&mut self, cwd: &str) -> Result<String, String> {
-        let (folder, own) = self.reads().and_then(|()| real(cwd))?;
-        if self.row_at(&own).is_none() && self.general().is_some_and(|general| general.has(Path::new(&own))) {
+        let (folder, own) = self.reads().and_then(|()| self.real(cwd))?;
+        if self.row_at(&own).is_none() && self.is_general(&own) {
             return self.temp(&folder);
         }
         self.save_folder(cwd)
@@ -128,7 +148,7 @@ impl Catalog {
     /// there, or one for this worktree of a saved project. Nobody asked for a
     /// project, so that none is saved: it is without one else.
     pub fn at(&mut self, cwd: &str) -> Result<String, String> {
-        let (folder, own) = self.reads().and_then(|()| real(cwd))?;
+        let (folder, own) = self.reads().and_then(|()| self.real(cwd))?;
         let root = checkout::project(&own);
         let known = |root: &String| self.data.workspaces.iter().any(|w| w.folder == *root || self.known(w) == Some(root));
         if self.row_at(&own).is_some() || root.is_some_and(|root| root != own && known(&root)) {
@@ -143,11 +163,11 @@ impl Catalog {
         self.path.as_ref().map(drop).ok_or_else(|| UNREADABLE.into())
     }
 
-    /// The folders for files of all kinds, as far as the Core knows of the
-    /// projects without a look at them.
-    fn general(&self) -> Option<General> {
+    /// Whether `folder` is for files of all kinds, as far as the Core knows of
+    /// the projects without a look at them.
+    fn is_general(&self, folder: &str) -> bool {
         let roots: BTreeSet<&str> = self.data.workspaces.iter().filter_map(|w| self.known(w)).collect();
-        General::here(roots.into_iter().map(Path::new))
+        General::here(roots.into_iter().map(Path::new)).is_some_and(|general| general.has(Path::new(folder)))
     }
 
     /// Row `was` is `now` from here on. The name a person gave it says which
@@ -288,6 +308,7 @@ impl Catalog {
         // Where its project is: the repository it is in, or itself. A work
         // has one row, wherever in it this is.
         let own = checkout::folder(path).to_str().filter(|s| path_ok(s)).ok_or(DIRECTORY)?;
+        let own = if self.is_general(own) { &temp.folder } else { own };
         let work = self.repositories.kept().work_row(own).and_then(|row| self.data.workspaces.iter().find(|w| w.id == row));
         let own = work.map_or(own, |w| w.folder.as_str()).to_owned();
         let basename = Path::new(&own).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();

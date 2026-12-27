@@ -162,6 +162,78 @@ fn a_folder_that_is_there_becomes_a_project_and_the_start_goes_into_it() {
     assert_eq!(host.fails(&["projects", "begin", &key(4), r#"{"kind":"add","folder":"~/gone"}"#]).trim_end(), "moonship: ~/gone is not there any more.");
 }
 
+/// A home whose dotfiles are in Git has a `.git` over all that lies in it, and
+/// so may the folder of one's projects: a folder that a person adds there is a
+/// project itself, as it is, and the one around it is none by that, as nobody
+/// named it. Any other repository is what is added with a folder of it, and
+/// that is said before.
+#[test]
+fn a_folder_is_added_itself_where_only_the_git_of_a_home_is_around_it() {
+    let host = Host::new();
+    let home = host.0.clone();
+    host.install("bin/claude", RECORD);
+    for folder in ["notes", "Documents/letters", "Developer/orbit", "acme/docs", "more"] {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    for folder in ["", "Developer", "acme"] {
+        git(&home.join(folder), &["init", "--quiet", "-b", "main"]);
+    }
+    host.ok(&["projects", "settings", "all", "projects", "~/Developer"]);
+    let adds = |folder: &str| host.ok(&["projects", "check", &format!("~/{folder}")]).split_once(r#""adds":"#).map(|(_, adds)| field(adds, "root").to_owned());
+    let at = |folder: &str| home.join(folder).to_str().unwrap().trim_end_matches('/').to_owned();
+    let add = |n: u32, folder: &str| {
+        let made = host.ok(&["projects", "begin", &key(n), &format!(r#"{{"kind":"add","folder":"~/{folder}","start":{{"agent":"claude","words":"Look"}}}}"#)]);
+        let ready = home.join(format!("{}.ready", integer(&made, "terminal")));
+        until(|| fs::read_to_string(&ready).is_ok_and(|said| said.ends_with('\n')));
+        // The list has it by the folder that its start is in.
+        assert_eq!(fs::read_to_string(ready).unwrap().trim_end(), field(&made, "folder"), "{made}");
+        field(&made, "folder").to_owned()
+    };
+    let is_project = |folder: &str| host.ok(&["projects", "list"]).contains(&format!(r#""folder":"{}""#, at(folder)));
+    for (n, folder) in [(1, "notes"), (2, "Developer/orbit")] {
+        assert_eq!((adds(folder), add(n, folder)), (None, at(folder)));
+        assert!(is_project(folder) && !home.join(folder).join(".git").exists());
+    }
+    assert_eq!((adds("acme/docs"), add(3, "acme/docs")), (Some(at("acme")), at("acme")));
+    assert!(!is_project("") && !is_project("Developer") && !is_project("acme/docs"), "{}", host.ok(&["projects", "list"]));
+    // The home is one where a person says so, and that is no reason either.
+    host.ok(&["projects", "add", "~"]);
+    assert!(is_project(""));
+    assert_eq!(add(4, "Documents/letters"), at("Documents/letters"));
+    host.ok(&["projects", "add", "~/more"]);
+    assert!(is_project("more"));
+}
+
+/// Such a project stays one by itself: what is opened in its folder is its
+/// own, with its variables, and has no branches, which would be the home's.
+#[test]
+fn a_project_without_git_in_a_home_with_it_is_no_part_of_that_one() {
+    let host = Host::new();
+    let home = host.0.clone();
+    let (notes, letters) = (home.join("notes"), home.join("letters"));
+    [&notes, &letters].iter().for_each(|folder| fs::create_dir(folder).unwrap());
+    git(&home, &["init", "--quiet", "-b", "main"]);
+    git(&home, &["commit", "--quiet", "--allow-empty", "-m", "Initial"]);
+    let made = host.ok(&["projects", "begin", &key(1), r#"{"kind":"add","folder":"~/notes"}"#]);
+    host.ok(&["projects", "settings", notes.to_str().unwrap(), "variable", "SHELF=second"]);
+    let script = r#"printf %s "${SHELF-none}" > "$HOME/told.p"; mv "$HOME/told.p" "$HOME/told"; exec cat"#;
+    assert!(host.command(&["open", "--", "/bin/sh", "-c", script]).current_dir(&notes).output().unwrap().status.success());
+    until(|| home.join("told").exists());
+    assert_eq!(fs::read_to_string(home.join("told")).unwrap(), "second");
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.contains(r#""terminals":[1]"#) && list.ends_with(r#""temps":[]}"#), "{list}");
+    let refused = host.fails(&["projects", "create", field(&made, "id"), "Fix"]);
+    assert_eq!(refused.trim_end(), "moonship: New workspaces need a Git checkout. This folder can still open in a terminal.");
+    assert_eq!(said_by_git(&home, &["worktree", "list"]).lines().count(), 1);
+    // One without a project there is kept as itself in the same way.
+    let temp = host.command(&["projects", "temp"]).current_dir(&letters).output().unwrap();
+    let id = field(&String::from_utf8(temp.stdout).unwrap(), "id").to_owned();
+    let kept = host.ok(&["projects", "keep", &id]);
+    let (_, row) = kept.split_once(&format!(r#"{{"id":"{id}""#)).unwrap();
+    assert_eq!(field(row, "folder"), letters.to_str().unwrap(), "{kept}");
+    assert_eq!(kept.matches(r#""folder":"#).count(), 2, "{kept}");
+}
+
 #[test]
 fn new_on_the_command_line_makes_the_same_project() {
     let host = Host::new();

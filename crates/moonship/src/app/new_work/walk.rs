@@ -306,6 +306,21 @@ fn a_name_that_is_taken_leads_to_another_name_and_never_into_the_old_one() {
 }
 
 #[test]
+fn the_page_says_that_a_repository_is_added_in_the_place_of_a_folder_of_it() {
+    let mut page = Page::new();
+    page.does(Do::Folder(HERE.to_owned(), "/Users/ada/acme/docs".into()));
+    assert_eq!((page.tells().as_str(), page.ready("Add")), ("Not in your projects yet.", true));
+    let check = |more: &str| Some((HERE.to_owned(), told::Check::read(&format!(r#"{{"version":1,"folder":"/Users/ada/acme/docs","taken":"folder","writes":true{more}}}"#)).unwrap()));
+    page.asked.check = check(r#","adds":{"root":"/Users/ada/acme","name":"acme"}"#);
+    assert_eq!((page.tells().as_str(), page.ready("Add")), ("It is part of acme, and that is what is added.", true));
+    page.asked.check = check(r#","adds":{"root":"/Users/ada/Developer/orbit","name":"orbit"}"#);
+    assert_eq!(page.tells(), "It is part of orbit, which is in your projects.");
+    // One that is added itself, though something is around it.
+    page.asked.check = check(r#","inside":{"root":"/Users/ada/acme","name":"acme"}"#);
+    assert_eq!(page.tells(), "Not in your projects yet.");
+}
+
+#[test]
 fn one_of_that_name_elsewhere_is_said_and_not_refused() {
     let mut page = Page::new();
     page.does(Do::Kind(Kind::New));

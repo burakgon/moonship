@@ -748,10 +748,16 @@ pub fn value(store: &Store, root: &str, name: &str) -> Result<String, String> {
 pub fn root_of(folder: &str, store: &Store) -> Option<String> {
     let path = Path::new(folder);
     let checkout = super::checkout::folder(path).to_str();
+    let set = || path.ancestors().filter_map(Path::to_str).find(|at| store.projects.contains_key(*at));
+    // One without Git may stand in the repository of a home: what is nearer
+    // is meant.
+    if let Some(own) = set().filter(|set| checkout.is_some_and(|checkout| *set != checkout && Path::new(set).starts_with(checkout))) {
+        return Some(own.to_owned());
+    }
     if let Some(root) = super::repositories::root_of(folder).or_else(|| checkout.and_then(super::repositories::root_of)) {
         return Some(root);
     }
-    path.ancestors().filter_map(Path::to_str).find(|at| store.projects.contains_key(*at)).map(str::to_owned)
+    set().map(str::to_owned)
 }
 
 /// What every Terminal opened in `folder` is given: the variables of the

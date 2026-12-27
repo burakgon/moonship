@@ -213,6 +213,25 @@ fn a_folder_is_a_project_once_the_page_adds_it() {
     assert_eq!((listed(&host), host.ok(&["layout"]).matches("tab ").count()), (before + 1, 1));
 }
 
+/// A folder inside a repository is added as that one: the page asks its
+/// computer and says so before anything is pressed.
+#[test]
+fn a_repository_is_added_in_the_place_of_a_folder_of_it_and_the_page_says_so_first() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    std::fs::create_dir_all(host.0.join("acme/docs")).unwrap();
+    git_at(&host, &host.0.join("acme"), &["init", "-q", "-b", "main"]);
+    let before = listed(&host);
+    // The window's own list of folders takes a repository as it is reached:
+    // this is a folder that Finder or the Dock gives.
+    app.ask(&format!("open-path {}", host.0.join("acme/docs").display()));
+    until(|| page_of(&mut app).as_deref() == Some("docs") && note_of(&mut app) == Some(("plain".into(), "It is part of acme, and that is what is added.".into())));
+    assert!(start_says(&mut app).starts_with("Add") && listed(&host) == before, "{}", app.scene());
+    app.ask(RETURN);
+    until(|| app.row("local.acme").is_some());
+    assert!(listed(&host) == before + 1 && app.row("local.docs").is_none(), "{}", app.scene());
+}
+
 /// A repository is cloned with nothing for an agent to do: the page stays,
 /// says how far it is and stops it. What was stopped left nothing, and the
 /// next press begins anew.

@@ -301,6 +301,10 @@ fn created(mut core: UnixStream, id: &str, title: &str, mut options: Options<'_>
         _ => {}
     }
     let folder = super::saved_place(&mut core, id)?;
+    // Git would take the repository around it, as of a home, for its own.
+    if super::checkout::describe(&folder).is_none() {
+        return Err(Issue::NotRepo.message().into());
+    }
     // Copies that would outlast the wait are refused before anything is
     // made: a workspace never goes on being made after a refusal.
     super::bring::ready(std::path::Path::new(&folder))?;

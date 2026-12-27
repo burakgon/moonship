@@ -669,6 +669,7 @@ impl Snapshot {
                         if own != Path::new(&w.folder) {
                             flags += &format!(r#","checkout":{}"#, quoted(&own.to_string_lossy()));
                         }
+                        let own = if general.as_ref().is_some_and(|general| general.has(own)) { Path::new(&w.folder) } else { own };
                         let work = self.repositories.as_ref().and_then(|kept| kept.work_row(own.to_str()?));
                         let its = |saved: &Workspace| work.map_or_else(|| !saved.additional && Path::new(&saved.folder) == own, |row| saved.id == row);
                         if let Some((project, _)) = self.saved().find(|(saved, _)| its(saved)) {
@@ -1334,7 +1335,7 @@ impl Catalog {
         match args {
             ["list"] => {}
             ["add", folder] => {
-                let row = self.save_folder(&temps::typed(folder)?)?;
+                let row = self.save_chosen(&temps::typed(folder)?)?;
                 self.meant(&row)?;
             }
             ["rename", id, name] => self.rename(id, name)?,

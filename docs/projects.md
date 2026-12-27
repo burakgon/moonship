@@ -18,7 +18,10 @@ Project**, **Name It**, **Sign In There…**.
   (⌘O on a Mac, Ctrl+Shift+L on Linux) asks for one of this computer at once, and
   a folder you open with Moonship from the Finder, the Dock or a file manager
   comes to the same page. An empty one works too. It is no project yet: **Add**
-  makes it one, as it is.
+  makes it one, as it is. A folder inside a repository is added as that
+  repository, and the page says so first. Where that one is your home folder
+  itself, as with dotfiles in Git, the folder is a project of its own, without
+  Git.
 - **A repository on a server.** Paste its address into that list, or write
   `owner/name` for one at GitHub. **Clone Repository…** at the foot shows your
   own. Before anything is made, the computer that clones asks the server: an
@@ -1091,12 +1094,12 @@ moonship projects remove FOLDER [--look | KEY]
   project yet, those that agents worked in first, each as
   `{"folder","git","origin","remotes","agents","last"}`; what is not known of one
   is left out.
-- `check FOLDER` says what stands at a folder that is to be made: `taken` is
-  empty where nothing does, else `folder`, `file`, or `project` with that row’s id
-  in `project`. `makes` are the folders above it that would be made too, `writes`
-  says whether it can be, `inside` the repository or project around it
-  (`{"root","name"}`), and `empty`, of a folder that is there, whether nothing is
-  in it.
+- `check FOLDER` says what stands at a folder that is to be made or added:
+  `taken` is empty where nothing does, else `folder`, `file`, or `project` with
+  that row’s id in `project`. `makes` are the folders above it that would be made
+  too, `writes` says whether it can be, `inside` the repository or project around it
+  (`{"root","name"}`), `adds`, of a folder that is there, the repository around it
+  that is added in its place, and `empty`, whether nothing is in it.
 - `left FOLDER` says what of a project another computer does not get by cloning
   it: `commits` that are on no remote, `changed` files, and `private`, the paths
   and sizes of files such as `.env` that hold a key and that Git leaves out.
@@ -1168,10 +1171,11 @@ moonship projects remove FOLDER [--look | KEY]
   ```
 
   `kind` is `new`, `clone` or `add`, and `folder` exactly the one to make or to
-  add. `title` is a new project’s name, `address`, `branch` and `pull` (a number)
-  are for a clone. `place` says where the start goes: `folder`, or `branch` for a
-  new branch that begins at `branch` or `pull`, else at the default one. `start`
-  is left out where nothing starts. It has `agent` (a profile, one with `chat:`
+  add; of a folder in a repository that one is added, as `check` tells in `adds`.
+  `title` is a new project’s name, `address`, `branch` and `pull` (a number) are
+  for a clone. `place` says where the start goes: `folder`, or `branch` for a new
+  branch that begins at `branch` or `pull`, else at the default one. `start` is
+  left out where nothing starts. It has `agent` (a profile, one with `chat:`
   before it, or `""` for a shell), `words`, `model`, `effort`, `default` (with
   `true` the model and the effort are kept for the account), `name` for the work,
   `files`, up to 20 paths on that computer, and `awaits`, files that are still on
