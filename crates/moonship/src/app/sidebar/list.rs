@@ -317,7 +317,6 @@ impl Entry {
     fn has_row(&self, id: u32) -> bool {
         self.helpers.iter().any(|helper| helper.terminal == id) || self.agents[self.others()].iter().any(|agent| agent.terminal == id)
     }
-
 }
 
 /// A project's heading, as its menu is made from it: its computer, its
@@ -843,8 +842,8 @@ fn hue_of(name: &str) -> usize {
 }
 
 /// A color for each project that stays with its name, the next free one
-/// where two would look the same: in the order they were added, so that one
-/// that is moved keeps its own, and so do the others.
+/// where two would look the same: in the order they were added, so that each
+/// keeps its own wherever it stands in the list.
 fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
     let mut taken = [0usize; HUES];
     let mut found = HashMap::new();
