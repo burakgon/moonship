@@ -261,6 +261,19 @@ impl Viewer {
         matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && self.starting.writing() && !self.card_in_front() && self.puts_away(view, m.x))
     }
 
+    /// While somebody uses the window its list stays as it stands: a key, a
+    /// press, a scroll and the pointer that moves hold it, each for an hour.
+    pub(super) fn hold_list(&mut self, view: View, event: &Event) {
+        let aims = match event {
+            Event::Mouse(m) => m.kind == MouseKind::Down,
+            Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Scroll(_) | Event::Pinch(_) | Event::Drop { .. } | Event::Command(_) => false,
+            _ => return,
+        };
+        if self.bar.as_mut().is_some_and(|bar| bar.touch(aims)) {
+            view.request_frame();
+        }
+    }
+
     /// The list, the strip's buttons and the choice between the panel's
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
@@ -271,14 +284,6 @@ impl Viewer {
         let Event::Mouse(m) = event else { return false };
         let Some(bar) = &mut self.bar else { return false };
         let hit = bar.list_action_at(m.x, m.y).map(Held::List).or_else(|| bar.button_at(m.x, m.y).map(Held::Button));
-        // With its modifier held, the "+" of a computer opens a temp
-        // project: so until the button is let go, whenever the key is.
-        let all = modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT;
-        let temp = m.modifiers & all == Bar::temp_modifier() || m.kind == MouseKind::Up && matches!(self.held, Some(Held::List(Action::Temp(_))));
-        let hit = bar.temp_press(m.x, m.y, temp && m.button == 0).map(Held::List).or(hit);
-        // A second click on a temp project's name opens it in place.
-        let twice = m.kind == MouseKind::Up && m.button == 0 && m.clicks == 2;
-        let named = twice.then(|| bar.temp_name_at(m.x, m.y)).flatten();
         let left = m.button == 0 && !(cfg!(target_os = "macos") && m.modifiers & modifiers::CONTROL != 0);
         match m.kind {
             MouseKind::Moved => {
@@ -339,8 +344,6 @@ impl Viewer {
                         Held::List(action) => self.list_action(view, action),
                         Held::Button(button) => self.use_button(view, button),
                     }
-                } else if let Some(id) = named {
-                    self.rename_workspace(view, id);
                 }
                 true
             }

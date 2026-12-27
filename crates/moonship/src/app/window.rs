@@ -82,6 +82,7 @@ mod network;
 mod allowing;
 mod phones;
 mod temp;
+mod arriving;
 mod unfit;
 mod page_split;
 mod project_flags;
@@ -384,7 +385,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             bar.set_width(width);
         }
     }
-    bar.fold_as_before();
+    bar.drawers_as_before();
     if !remote && let Err(reason) = desktop::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
@@ -598,7 +599,6 @@ fn open(
         over_settings: None,
         told: false,
         upkeep: Default::default(),
-        temp: Default::default(),
         confirmation: None,
         closings: Default::default(),
         floating: Default::default(),
@@ -642,6 +642,7 @@ fn open(
         left_pages: Vec::new(),
         explorer: Default::default(),
         project_actions: Default::default(),
+        arriving: Default::default(),
         files: None,
         editors: Default::default(),
         recent_files: Default::default(),
@@ -1321,8 +1322,6 @@ pub(super) struct Viewer {
     /// The card that asks before a Terminal closes, while it shows; and
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
-    /// The modifier of the "+" that opens a temp project, while it is held.
-    temp: temp::Temp,
     confirmation: Option<confirm::Asked>,
     closings: closing::Closings,
     floating: floating::Floating,
@@ -1400,6 +1399,7 @@ pub(super) struct Viewer {
     left_pages: Vec<setting_card::Left>,
     explorer: explorer::Explorer,
     project_actions: projects::ProjectActions,
+    arriving: arriving::Arriving,
     files: Option<Box<super::files::Files>>,
     editors: documents::Editors,
     recent_files: super::files::Recent,
@@ -1622,7 +1622,7 @@ impl Handler for Viewer {
         if press || matches!(event, Event::Focus(false) | Event::Visible(false) | Event::Close) {
             view.cancel_paste();
         }
-        self.temp_sees(view, &event);
+        self.hold_list(view, &event);
         self.shifted = matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseKind::Down | MouseKind::Up) && m.modifiers & modifiers::SHIFT != 0);
         // Of a press that did nothing, letting go does nothing either.
         self.missed &= !press;
@@ -4191,8 +4191,8 @@ impl Viewer {
 
     fn rename_workspace(&mut self, view: View, id: String) {
         let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.find(&id) else { return };
-        self.renaming = Some(Prompt::new(Named::Workspace(ws.id.clone()), ws.name.clone()));
+        let Some(name) = bar.work_name(&id) else { return };
+        self.renaming = Some(Prompt::new(Named::Workspace(id), name));
         self.leave_pages(view);
         view.request_frame();
     }
@@ -4201,13 +4201,35 @@ impl Viewer {
     fn keep_name(&mut self, view: View) {
         let Some(renaming) = self.renaming.take() else { return };
         match renaming.given() {
-            Some((Named::Tab(id) | Named::Row(id), name)) => {
-                let _ = self.requests.send((Request::Rename { id, name }, None));
+            Some((Named::Tab(id) | Named::Row(id), name)) => self.name_terminal(view, id, name),
+            Some((Named::Workspace(id), name)) => {
+                let kept = self.bar.as_ref().is_some_and(Bar::keeps_names);
+                if let Some(first) = self.bar.as_ref().and_then(|bar| bar.first_agent(&id, kept)).filter(|_| !name.trim().is_empty()) {
+                    let own = if kept { String::new() } else { name.clone() };
+                    let _ = self.requests.send((Request::Rename { id: first, name: own }, None));
+                }
+                self.name_workspace(view, id, name);
             }
-            Some((Named::Workspace(id), name)) => self.name_workspace(view, id, name),
             None => {}
         }
         view.request_frame();
+    }
+
+    /// Gives a Terminal a name, on its tab, in its row or over its chat. The
+    /// first agent of a piece of work and the work have one: it is given to
+    /// the work, which keeps it once the tab is closed.
+    fn name_terminal(&mut self, view: View, id: u32, name: String) {
+        match self.bar.as_ref().filter(|bar| bar.keeps_names()).and_then(|bar| bar.named_with(id)) {
+            Some((workspace, own)) if !name.trim().is_empty() => {
+                if own {
+                    let _ = self.requests.send((Request::Rename { id, name: String::new() }, None));
+                }
+                self.name_workspace(view, workspace, name);
+            }
+            _ => {
+                let _ = self.requests.send((Request::Rename { id, name }, None));
+            }
+        }
     }
 
     /// What Copy copies where text is typed: what is selected in a field of

@@ -253,10 +253,10 @@ impl Viewer {
                     bar.shelf(&computer, &project);
                 }
             }
-            // An archived project's rows, shown or left out (0.31).
-            Action::Archived { computer } => {
+            // The archived projects, shown or left out (0.31).
+            Action::Archived => {
                 if let Some(bar) = &mut self.bar {
-                    bar.show_archived(&computer);
+                    bar.show_archived();
                 }
             }
             Action::Filter => self.filter_menu(view),

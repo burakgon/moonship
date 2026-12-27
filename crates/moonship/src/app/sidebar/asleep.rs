@@ -52,7 +52,7 @@ impl Bar {
         let group = self.list.groups.iter().find(|group| group.name == computer);
         let entry = group.and_then(|group| group.rows.iter().find(|entry| entry.workspace == workspace));
         match entry {
-            Some(entry) if entry.own => self.project_agents(computer, &entry.root),
+            Some(entry) if entry.own && !entry.temp => self.project_agents(computer, &entry.root),
             entry => entry.map(|entry| entry.agents().collect()).unwrap_or_default(),
         }
     }

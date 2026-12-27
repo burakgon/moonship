@@ -42,15 +42,14 @@ impl Viewer {
         let Some(bar) = self.list_named(computer) else { return self.another(computer, &Holds::Everything) };
         // What a list of its own has yet to hear of was led to it.
         let told = match action {
-            Action::Open { workspace, .. } | Action::Work { workspace, .. } | Action::CloseTemp(workspace) => bar.projects.row_of(workspace).is_some(),
-            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } => bar.window_with(*terminal).is_some(),
+            Action::Open { workspace, .. } | Action::Work { workspace, .. } => bar.projects.row_of(workspace).is_some(),
+            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } | Action::Project { terminal: Some(terminal), .. } => bar.window_with(*terminal).is_some(),
             _ => true,
         };
         if !told && !self.main() {
             return None;
         }
         let holds = match action {
-            Action::CloseTemp(workspace) => bar.window_of(workspace),
             action => bar.leads_to(action),
         };
         self.another(computer, holds)
@@ -59,7 +58,7 @@ impl Viewer {
     /// The computer a press in a list is about.
     fn computer_of<'a>(&'a self, action: &'a Action) -> &'a str {
         match action {
-            Action::Open { computer, .. } | Action::Work { computer, .. } | Action::Add { computer, .. } | Action::Agent { computer, .. } | Action::Helper { computer, .. } => computer,
+            Action::Open { computer, .. } | Action::Work { computer, .. } | Action::Project { computer, .. } | Action::Add { computer, .. } | Action::Agent { computer, .. } | Action::Helper { computer, .. } => computer,
             _ => self.connection.name(),
         }
     }

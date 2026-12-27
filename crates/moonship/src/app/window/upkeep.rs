@@ -379,12 +379,13 @@ impl Viewer {
         let name = name.trim().to_owned();
         let Some(bar) = &mut self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter_mut().find(|ws| ws.id == id) else { return };
-        if name.is_empty() || ws.name == name {
+        // The very words it was begun with may be the name they want.
+        if name.is_empty() || ws.name == name && ws.named {
             return;
         }
         ws.name.clone_from(&name);
-        // A temp project a person names has a name to keep from now on.
-        ws.named |= ws.temp;
+        // From now on it goes by that, whatever its conversation is called.
+        ws.named = true;
         bar.lay_out(self.size, self.glyphs.scale);
         self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["rename".into(), id, name], |_| Some(()))));
     }

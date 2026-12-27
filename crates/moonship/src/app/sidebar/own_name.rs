@@ -268,18 +268,18 @@ mod tests {
 
     #[test]
     fn a_projects_own_list_has_the_project_and_nothing_about_more_than_it() {
-        let everything = ["button list-filter ", "button bell ", "button settings ", "button computers ", "button notice ", "computer ", "computer-new "];
+        let everything = ["button list-filter ", "button bell ", "button settings ", "button computers ", "button notice "];
         let has = |bar: &Bar, start: &str| bar.describe().lines().any(|line| line.starts_with(start));
         let mut main = window(Holds::Everything, FIX, 1200);
         main.named.used = [true; 2];
         main.hide(false);
         main.show_update(Some(("ready", "Update".into(), false)));
         see(&mut main, 1200);
-        assert_eq!(everything.map(|start| has(&main, start)), [true; 7], "{}", main.describe());
+        assert_eq!(everything.map(|start| has(&main, start)), [true; 5], "{}", main.describe());
         for (holds, rows) in [
             (Holds::Project("/code/orbit".into()), ["workspace local.orbit ", "workspace local.Fix_the_login "].as_slice()),
             (fix(), &["project local.orbit ", "workspace local.Fix_the_login "]),
-            (Holds::Workspace("notes".into()), &["temp local.notes "]),
+            (Holds::Workspace("notes".into()), &["project local.No_Project ", "workspace local.notes "]),
         ] {
             let mut bar = window(holds.clone(), FIX, 1200);
             bar.foot.on = false;
@@ -287,13 +287,12 @@ mod tests {
             bar.hide(false);
             bar.show_update(Some(("ready", "Update".into(), false)));
             see(&mut bar, 1200);
-            assert_eq!(everything.map(|start| has(&bar, start)), [false; 7], "{holds:?}: {}", bar.describe());
+            assert_eq!(everything.map(|start| has(&bar, start)), [false; 5], "{holds:?}: {}", bar.describe());
             assert!(["button sidebar ", "button new-workspace ", "button search "].iter().chain(rows).all(|start| has(&bar, start)), "{holds:?}: {}", bar.describe());
-            // Its first row stands where the computer's heading does in the
-            // main one, a temp project's a little under that as it does under
-            // any heading, and the list goes as far down as the card.
+            // Its first row stands where that of the main one does, and the
+            // list goes as far down as the card.
             let first = |bar: &Bar| bar.list.places.iter().map(|place| place.rect.y).min().unwrap();
-            assert!((0..=3).contains(&(first(&bar) - first(&main))), "{holds:?}");
+            assert_eq!(first(&bar), first(&main), "{holds:?}");
             assert_eq!(bar.list_bottom(), bar.card().y + bar.card().height);
             assert_eq!((bar.bell_button(), bar.computers_button()), (None, None));
             // No rule is drawn where nothing is under it.

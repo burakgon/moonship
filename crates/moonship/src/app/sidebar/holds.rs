@@ -155,7 +155,7 @@ impl Bar {
     pub fn name_held(&self, holds: &Holds) -> Option<String> {
         match holds {
             Holds::Everything => None,
-            Holds::Workspace(id) => self.projects.find(id).map(|ws| ws.name.clone()),
+            Holds::Workspace(id) => self.work_name(id),
             Holds::Project(root) => self.projects.main(root).map(|ws| self.called(root, &ws.project)),
         }
     }
@@ -189,8 +189,8 @@ impl Bar {
     pub fn leads_to(&self, action: &Action) -> &Holds {
         match action {
             Action::Open { workspace, .. } => self.window_of(workspace),
-            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } => self.window_with(*terminal).unwrap_or(&Holds::Everything),
-            Action::Add { project, .. } => self.window_of_project(project),
+            Action::Agent { terminal, .. } | Action::Helper { terminal, .. } | Action::Project { terminal: Some(terminal), .. } => self.window_with(*terminal).unwrap_or(&Holds::Everything),
+            Action::Add { project, .. } | Action::Project { project, .. } => self.window_of_project(project),
             // The page of its project, with its folder chosen there; a temp
             // project has one of its own.
             Action::Work { workspace, .. } => match self.projects.row_of(workspace) {
@@ -200,11 +200,9 @@ impl Bar {
             Action::New => self.creation_source().map_or(&Holds::Everything, |ws| self.window_of_project(&ws.root)),
             Action::Starting(id) => self.starting.iter().find(|start| start.id == *id).map_or(&Holds::Everything, |start| self.window_of_project(&start.root)),
             Action::Task(at) => self.tasks.get(*at).map_or(&Holds::Everything, |task| self.window_of_run(task)),
-            Action::Start(_)
-            | Action::Temp(_)
+            Action::Temp(_)
+            | Action::Coming { .. }
             | Action::Folder(_)
-            | Action::AddProject(_)
-            | Action::ProjectSettings(_)
             | Action::PullRequests
             | Action::Tasks
             | Action::Bell
@@ -220,10 +218,10 @@ impl Bar {
             | Action::CanWork => &Holds::Everything,
             Action::Hide
             | Action::Search
-            | Action::Computer(_)
             | Action::Fold { .. }
+            | Action::Older { .. }
             | Action::Shelf { .. }
-            | Action::Archived { .. }
+            | Action::Archived
             | Action::Filter
             | Action::See(_)
             | Action::Done { .. }
@@ -233,9 +231,7 @@ impl Bar {
             | Action::ReadAll
             | Action::LetGo
             | Action::BlocksPresses
-            | Action::ChosenMenu
-            | Action::TempMenu(_)
-            | Action::CloseTemp(_) => &self.holds,
+            | Action::ChosenMenu => &self.holds,
         }
     }
 
@@ -385,8 +381,13 @@ mod tests {
         bar
     }
 
+    /// The person wrote in each of them a minute after the next.
     fn tell(core: &Layout, bar: &mut Bar) -> Option<Update> {
-        lock(&bar.told).hears(core.sidebar());
+        let mut told = core.sidebar();
+        let at = |id: u32| crate::core::seconds() - 60 * u64::from(id);
+        told.wrote = (1..9).map(|id| crate::rows::Wrote { kind: crate::rows::Place::Terminal, key: id.to_string(), wrote: at(id), looked: at(id) }).collect();
+        told.tells_wrote = true;
+        lock(&bar.told).hears(told);
         bar.take()
     }
 
@@ -399,7 +400,7 @@ mod tests {
             let (kind, rest) = line.split_once(' ')?;
             let name = rest.split(' ').next()?.trim_start_matches("local.");
             let star = if line.contains(" front ") { "*" } else { "" };
-            ["project", "workspace", "temp", "starting", "task", "list-group"].contains(&kind).then(|| format!("{kind} {name}{star}"))
+            ["project", "workspace", "starting", "task"].contains(&kind).then(|| format!("{kind} {name}{star}"))
         };
         bar.describe().lines().filter_map(row).collect()
     }
@@ -680,7 +681,7 @@ mod tests {
             bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), failed: None });
             (rows(&mut bar), bar)
         };
-        let all = ["workspace orbit", "workspace skip", "workspace fix", "starting 7", "workspace atlas", "workspace port", "temp api", "temp notes"];
+        let all = ["workspace orbit", "workspace skip", "starting 7", "workspace fix", "workspace atlas", "workspace port", "project No_Project", "workspace api", "workspace notes"];
         let lit = |rows: &[&str], front: &str| rows.iter().map(|row| if *row == front { format!("{row}*") } else { row.to_string() }).collect::<Vec<_>>();
         // Alone, the main window has it all.
         let (listed, bar) = see(&MAIN, &[]);
@@ -691,23 +692,23 @@ mod tests {
         let open = [orbit.clone(), port.clone(), api.clone()];
         let (listed, bar) = see(&MAIN, &open);
         assert_eq!(listed, lit(&all, "workspace atlas"));
-        assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "id-fix", "start 7", "id-atlas", "id-port", "id-api", "id-notes"]);
+        assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "start 7", "id-fix", "id-atlas", "id-port", "id-api", "id-notes"]);
         assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(5), vec![vec![5]], Some("id-atlas")));
         // The project's: its own folder, the pinned one and the others, and
-        // no temp project, also of its own folder.
+        // nothing that is without a project, also in its own folder.
         let (listed, bar) = see(&orbit, &open);
         assert_eq!(listed, lit(&all[..4], "workspace orbit"));
-        assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "id-fix", "start 7"]);
+        assert_eq!(numbers(&bar), ["id-orbit", "id-skip", "start 7", "id-fix"]);
         assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(1), vec![vec![1], vec![2]], Some("id-orbit")));
         // A workspace's: its row under the heading of its project.
         let (listed, bar) = see(&port, &open);
         assert_eq!(listed, ["project atlas", "workspace port*"]);
         assert_eq!(numbers(&bar), ["id-port"]);
         assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(6), vec![vec![6]], Some("id-atlas")));
-        // A temp project's: its row. Work kept from it goes to the project
-        // its folder is in.
+        // That of a folder without a project: its row in the drawer of all
+        // those. Work kept from it goes to the project its folder is in.
         let (listed, bar) = see(&api, &open);
-        assert_eq!(listed, ["temp api*"]);
+        assert_eq!(listed, ["project No_Project", "workspace api*"]);
         assert_eq!(numbers(&bar), ["id-api"]);
         assert_eq!((bar.focus(), bar.workspace_tabs().0, source(&bar)), (Some(7), vec![vec![7]], Some("id-orbit")));
         // A workspace that left its project's window still has its row there.
@@ -893,7 +894,7 @@ mod tests {
             rows(&mut bar)
         };
         // Archived, its project is not in the main window's list.
-        assert_eq!(see(&MAIN), ["workspace atlas*", "workspace port", "temp api", "temp notes"]);
+        assert_eq!(see(&MAIN), ["workspace atlas*", "workspace port", "project No_Project", "workspace api", "workspace notes"]);
         // A task's row stands for the workspaces its runs made, but in the
         // window of one of them.
         assert_eq!(see(&orbit), ["workspace orbit*", "workspace skip", "task nightly"]);

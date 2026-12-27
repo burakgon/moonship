@@ -2,7 +2,7 @@
 //! project's foot, what the list shows is chosen at its head, and rows are
 //! chosen together with ⌘ and Shift. Where a row is put is its computer's;
 //! what the list shows and what is chosen are this window's.
-use super::list::{Entry, Kind, Quick, State};
+use super::list::{Kind, Quick, State};
 use super::*;
 use crate::rows::{Mark as Placed, Put, Row};
 
@@ -152,51 +152,7 @@ pub fn civil(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// A row as the list lays it out: where it begins, its height, what it is,
-/// and whether it is put away to the shelf at its project's foot.
-pub(super) struct Seen {
-    pub left: f64,
-    pub height: f64,
-    pub kind: Kind,
-    pub shelved: bool,
-}
-
 impl Bar {
-    /// The rows a workspace has under its project's heading, where the list
-    /// shows what `seeing` says: archived ones and those the filter leaves
-    /// out are not; those put away go to the shelf.
-    pub(super) fn rows_seen(&self, entry: &Entry, rows: Vec<(f64, f64, Kind)>, midnight: u64, seeing: Seeing) -> Vec<Seen> {
-        let mut seen = Vec::new();
-        // Of the row a Helper stands under: whether it shows, and where.
-        let mut owner: Option<bool> = None;
-        for (left, height, kind) in rows {
-            let of = match kind {
-                Kind::Entry(..) => Some((entry.put, entry.state, entry.touched, entry.agents.is_empty() && entry.state == State::Quiet)),
-                Kind::Agent(_, _, at) if entry.own => entry.agents.get(at).map(|agent| (agent.put, agent.state, agent.touched, false)),
-                // The agents of a task and the Helpers go with their row.
-                _ => None,
-            };
-            if let Some((put, state, touched, empty)) = of {
-                let archived = put.is_some_and(|mark| mark.put == Put::Archived);
-                let shown = !archived && seeing.filter.passes(state, touched, midnight) && !(seeing.hide_empty && empty);
-                // A question snoozed still needs the person: Needs You
-                // shows it where it stands.
-                let asks = state == State::Waiting && put.is_some_and(|mark| matches!(mark.put, Put::Snoozed(_)));
-                let shelved = put.is_some() && !(asks && seeing.filter == Filter::NeedsYou);
-                owner = Some(shown && !(shelved && (seeing.hide_done || seeing.filter != Filter::All)));
-                if owner == Some(true) {
-                    seen.push(Seen { left, height, kind, shelved });
-                }
-                continue;
-            }
-            if owner != Some(false) {
-                let shelved = seen.last().is_some_and(|last: &Seen| last.shelved);
-                seen.push(Seen { left, height, kind, shelved });
-            }
-        }
-        seen
-    }
-
     /// Whether a row of the computer in front is chosen.
     pub(super) fn picked(&self, kind: Kind) -> bool {
         !self.list.picked.is_empty() && self.list.row_of(kind).is_some_and(|row| self.list.picked.contains(&row))
@@ -580,7 +536,7 @@ impl Bar {
         match row {
             Row::Workspace(id) => group.rows.iter().find(|entry| entry.workspace == id && !entry.own && entry.start.is_none()).map(|_| Row::Workspace(id)),
             Row::Terminal(id) => {
-                let entry = group.rows.iter().find(|entry| entry.start.is_none() && entry.agents.iter().any(|agent| agent.terminal == id))?;
+                let entry = group.rows.iter().find(|entry| entry.start.is_none() && entry.coming.is_none() && entry.agents.iter().any(|agent| agent.terminal == id))?;
                 Some(if entry.own { Row::Terminal(id) } else { Row::Workspace(entry.workspace.clone()) })
             }
         }

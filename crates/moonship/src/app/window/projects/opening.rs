@@ -786,6 +786,7 @@ impl Viewer {
         view.cancel_paste();
         self.put_aside(view);
         self.fall_refused();
+        self.project_actions.again = None;
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
     }
@@ -809,6 +810,7 @@ impl Viewer {
         if self.blocking_dialog() || self.starting.writing() {
             return self.toast_failed(view, message);
         }
+        self.project_actions.again = None;
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
     }
@@ -820,11 +822,38 @@ impl Viewer {
         self.middle_open() || self.pull_page.is_some() || self.desk.page.is_some()
     }
 
+    /// The button that waits for a computer once more, where it is said that
+    /// this one did not answer.
+    fn again_button(&self) -> Option<Rect> {
+        self.project_actions.failure.as_ref().and(self.project_actions.again.as_ref())?;
+        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
+        let area = self.opening_area(&self.opening_says().0).0;
+        let width = crate::app::look::button_wide(crate::app::computers::TRY_AGAIN, false, self.glyphs.scale);
+        Some(Rect { x: area.x + area.width - px(12. + 30. + 6.) - width, y: area.y + (area.height - px(26.)) / 2, width, height: px(26.) })
+    }
+
+    /// A press on it, which goes there again as the press before did.
+    fn again_input(&mut self, view: View, event: &Event) -> bool {
+        let Event::Mouse(m) = event else { return false };
+        if m.kind != MouseKind::Down || m.button != 0 || !self.again_button().is_some_and(|r| r.contains(m.x, m.y)) {
+            return false;
+        }
+        self.project_actions.failure = None;
+        if let Some((computer, then)) = self.project_actions.again.take() {
+            self.go_to_computer(view, computer, then);
+        }
+        view.request_frame();
+        true
+    }
+
     /// What went wrong, said over a page: Esc, a press or a command puts the
     /// words away, and what is typed stays the page's.
     pub(in super::super) fn failure_input(&mut self, view: View, event: &Event) -> bool {
         if self.project_actions.failure.is_none() || !self.page_in_front() || !self.opening() {
             return false;
+        }
+        if self.again_input(view, event) {
+            return true;
         }
         let on_it = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
         let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
@@ -853,6 +882,9 @@ impl Viewer {
             // Let begin_opening replace the pending launch, preserving
             // any focus changes that are already in flight.
             return false;
+        }
+        if self.again_input(view, event) {
+            return true;
         }
         // What the agent asks that was woken for words is answered in its
         // Terminal as ever, while they wait on.
@@ -1417,7 +1449,9 @@ impl Viewer {
     /// A label near the foot of what is in front, and its lines; at its head
     /// where an agent asks at the foot, whose answers it would hide.
     fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
-        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH);
+        let again = self.project_actions.failure.as_ref().and(self.project_actions.again.as_ref());
+        let button = again.map_or(0, |_| crate::app::look::button_wide(crate::app::computers::TRY_AGAIN, false, self.glyphs.scale));
+        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32 + button, HIGH);
         let low = self.told_of().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
         let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
         (Rect { y, ..area }, lines)
@@ -1441,6 +1475,9 @@ impl Viewer {
         };
         let (says, _) = self.opening_says();
         rows.push_str(&format!("opening {state} {} {says}\n", self.opening_area(&says).0));
+        if let Some(button) = self.again_button() {
+            rows.push_str(&format!("button opening-again {button} {}\n", crate::app::computers::TRY_AGAIN));
+        }
     }
 
     /// Its card, no wider than what it says, and its lines.
@@ -1488,8 +1525,13 @@ impl Viewer {
         let x = area.x + p.px(34.);
         let end = area.x + area.width - p.px(12.);
         p.text(Rect { x: end - p.px(30.), width: p.px(30.), ..area }, "Esc", Style::Note, Align::End, chrome.tertiary);
+        let again = self.again_button();
+        let to = again.map_or(end - p.px(34.), |button| button.x - p.px(8.));
         for (n, line) in lines.iter().enumerate() {
-            p.text(Rect { x, y: area.y + p.px(super::super::link::LINE) * n as i32, width: end - p.px(34.) - x, ..area }, line, Style::Tab, Align::Start, chrome.label);
+            p.text(Rect { x, y: area.y + p.px(super::super::link::LINE) * n as i32, width: to - x, ..area }, line, Style::Tab, Align::Start, chrome.label);
+        }
+        if let Some(button) = again {
+            crate::app::look::button(&mut p, button, crate::app::computers::TRY_AGAIN, None, crate::app::look::Kind::Plain, crate::app::look::State::REST, &self.theme);
         }
     }
 }

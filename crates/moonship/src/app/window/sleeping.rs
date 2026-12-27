@@ -255,7 +255,7 @@ impl Viewer {
         self.fleet.every_bar().find(|(name, _, _, answers)| *name == computer && *answers).map(|(_, route, bar, _)| (route, bar))
     }
 
-    fn list_told(&mut self, route: &Connection) -> Option<&mut Bar> {
+    pub(super) fn list_told(&mut self, route: &Connection) -> Option<&mut Bar> {
         if route.same(&self.connection) { self.bar.as_mut() } else { self.fleet.bar_mut(route) }
     }
 

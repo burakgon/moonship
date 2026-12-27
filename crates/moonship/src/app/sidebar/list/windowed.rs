@@ -1,7 +1,7 @@
 //! What the list says of a workspace or a project that is in another window
-//! than the list's: of a project where its branch stands, of a workspace in
-//! its second line, or after its name where it has none. No row gets taller
-//! for it, so nothing in the list moves as a window opens or closes.
+//! than the list's: of a project where its branch stands, of anything else
+//! after its name. No row gets taller for it, so nothing in the list moves as
+//! a window opens or closes.
 use super::*;
 
 pub(super) const OWN: &str = "In its own window";
@@ -12,21 +12,19 @@ pub(super) const TEXTS: [(Style, &str); 2] = [(Style::Note, OWN), (Style::Note, 
 const NAMED: f64 = 60.;
 
 impl Entry {
-    /// What the row of a task says of its window. What its agent says gives
-    /// way to that, but never where the person is needed.
-    pub(super) fn tells_window(&self) -> Option<&'static str> {
-        self.elsewhere.filter(|_| !self.says() || self.state < State::PlanNeedsYou)
-    }
-
     /// What the pointer resting on its row says, or on the heading of its
-    /// project: its name, its branch or whose it is, its folder, and which
-    /// other window it is in.
+    /// project: its name, its branch or whose it is, the issue it works on,
+    /// its folder, and which other window it is in.
     pub(in crate::app::sidebar) fn tip(&self, heading: bool) -> String {
-        let name = if heading { self.heading() } else { self.name.as_str() };
-        let aside = if self.temp { "Temp project" } else { self.aside.as_str() };
         let window = if heading { self.project_windowed.then_some(OWN) } else { self.elsewhere };
-        let said = [name, aside, &self.folder, window.unwrap_or_default()];
-        said.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ")
+        let (name, more) = match heading {
+            // Its first row is of a folder that is not the project's.
+            true if !self.own || self.temp => (self.heading(), ["", "", ""]),
+            true => (self.heading(), [self.aside.as_str(), "", &self.folder]),
+            false => (self.name.as_str(), [self.aside.as_str(), &self.issue, &self.folder]),
+        };
+        let said = [name].into_iter().chain(more).chain(window);
+        said.filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -54,7 +52,7 @@ impl Bar {
     /// of that room: the words give way to them, and the name stays as it
     /// is.
     pub(super) fn beside_words(&self, words: &str, name: (Style, &str, usize), room: i32, taken: i32) -> i32 {
-        let words = self.wide(Style::Note, words) + 1 + self.px(6.);
+        let words = self.wide(Style::Note, words) + 1 + self.px(8.);
         let left = (room + taken - words).max(self.px(NAMED)).min(room);
         match name {
             // What it shares with another project's is cut out of its middle.
@@ -70,8 +68,8 @@ impl Bar {
             let Some((group, entry)) = self.list.entry(place.kind) else { continue };
             let (name, says) = match place.kind {
                 Kind::Project(..) if entry.project_windowed => (&entry.project, OWN),
-                Kind::Temp(..) if let Some(words) = entry.elsewhere => (&entry.name, words),
-                Kind::Entry(..) if entry.elsewhere.is_some() => (&entry.name, entry.tells_window().unwrap_or(&entry.line)),
+                Kind::Entry(..) if let Some(words) = entry.elsewhere => (&entry.name, words),
+                Kind::Agent(_, _, at) if let Some(words) = entry.elsewhere.filter(|_| entry.temp) => (&entry.agents[at].name, words),
                 _ => continue,
             };
             let _ = writeln!(out, "own-window {}.{} {} {says}", group.name, name.replace(char::is_whitespace, "_"), place.rect);
@@ -81,7 +79,7 @@ impl Bar {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{agent, listing, middle};
+    use super::super::tests::{agent, listing, middle, wrote};
     use super::*;
     use crate::app::renderer::Mark;
 
@@ -101,14 +99,14 @@ mod tests {
         bar.groups_changed("local", vec![Group::local()]);
     }
 
-    /// Atlas, whose agent is in front. Orbit with an agent in its folder and
-    /// a task of every kind: at work, asking, waiting for its plan, failed,
-    /// with an agent that said nothing yet, with none, and with two. Lumen,
-    /// of which the list has a task alone. A temp project.
+    /// Atlas, whose agent is in front. Orbit, on a branch of its own, with an
+    /// agent in its folder and a task of every kind: at work, asking, failed,
+    /// with an agent that said nothing yet, with none, and with two. Lumen, of
+    /// which the list has a task alone. A folder without a project.
     fn every_kind() -> Bar {
         let mut bar = listing(&[
             ("atlas", "", "atlas", "main", &[7]),
-            ("orbit", "", "orbit", "main", &[1]),
+            ("orbit", "", "orbit", "next", &[1]),
             ("orbit", "/ws/work", "work", "ms/work", &[2]),
             ("orbit", "/ws/asks", "asks", "ms/asks", &[3]),
             ("orbit", "/ws/failed", "failed", "ms/failed", &[4]),
@@ -126,6 +124,10 @@ mod tests {
         bar.projects.index();
         bar.sidebar.focus = Some(7);
         bar.focus = Some(7);
+        wrote(&mut bar, &[(7, 60), (1, 120), (2, 180), (3, 240), (4, 300), (5, 360), (8, 420), (9, 480), (6, 540)]);
+        see(&mut bar);
+        // Nobody wrote to it, so it is shut.
+        bar.turn_drawer("local", "/code/lumen");
         see(&mut bar);
         bar
     }
@@ -165,58 +167,45 @@ mod tests {
         let mut bar = every_kind();
         let (stood, said) = (places(&bar), words(&bar));
         let tertiary = Theme::named("dark").unwrap().chrome.tertiary;
-        // What a row said, and whether that gives way: at the same place, in
-        // the ink and the style of a branch. A row of one line has the words
-        // after its name, and one that needs the person keeps what it says.
-        let kinds = [
-            (own("work"), Some("Runs the tests"), true),
-            (own("notes"), Some("/home/notes"), true),
-            (own("asks"), Some("Allow edit?"), false),
-            (own("failed"), Some("No such model"), false),
-            (own("silent"), None, true),
-            (own("empty"), None, true),
-            (own("two"), None, true),
-            (project("orbit"), Some("main"), true),
-            (project("lumen"), None, true),
-        ];
-        for (holds, line, gives_way) in kinds {
+        // Its row says it after its name, and nothing of what the row said
+        // goes for it. The branch of a project gives way, at the same place
+        // and in the same ink.
+        let kinds = ["work", "asks", "failed", "silent", "empty", "two", "notes"].map(|name| (own(name), None));
+        for (holds, gives_way) in kinds.into_iter().chain([(project("orbit"), Some("next")), (project("lumen"), None)]) {
             assert!(bar.tell_windows(vec![holds.clone()]));
             assert_eq!(places(&bar), stood, "{holds:?}");
             let now = words(&bar);
             let gone: Vec<_> = said.iter().filter(|word| !now.contains(word)).collect();
             let new: Vec<_> = now.iter().filter(|word| !said.contains(word)).collect();
-            match (&gone[..], &new[..]) {
-                ([], []) => assert!(!gives_way, "{holds:?}"),
-                ([], [(words, .., Style::Note, ink)]) => assert_eq!((words.as_str(), *ink, line), (OWN, tertiary, None), "{holds:?}"),
-                ([(before, x, y, ..)], [(words, now_x, now_y, Style::Note, ink)]) => {
-                    assert_eq!((Some(before.as_str()), words.as_str(), *ink), (line, OWN, tertiary), "{holds:?}");
-                    assert_eq!((now_x, now_y, gives_way), (x, y, true), "{holds:?}");
-                }
+            let [(words, x, y, Style::Note, ink)] = &new[..] else { panic!("{holds:?}: {new:?}") };
+            assert_eq!((words.as_str(), *ink), (OWN, tertiary), "{holds:?}");
+            match (&gone[..], gives_way) {
+                ([], None) => {}
+                ([(before, before_x, before_y, ..)], Some(branch)) => assert_eq!((before.as_str(), before_x, before_y), (branch, x, y), "{holds:?}"),
                 other => panic!("{holds:?}: {other:?}"),
             }
             // It closes, and all is as it was.
             assert!(bar.tell_windows(vec![]));
-            assert_eq!((places(&bar), words(&bar)), (stood.clone(), said.clone()), "{holds:?}");
+            assert_eq!((places(&bar), self::words(&bar)), (stood.clone(), said.clone()), "{holds:?}");
         }
     }
 
     #[test]
-    fn a_question_is_never_covered_and_the_tip_tells_of_the_window_all_the_same() {
+    fn a_question_keeps_its_line_and_the_tip_tells_of_the_window_too() {
         let mut bar = every_kind();
-        assert_eq!((told(&bar, "asks"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks".into()));
+        assert_eq!((told(&bar, "asks"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks\nClaude Code · Allow edit?".into()));
         bar.tell_windows(["work", "asks", "failed", "notes"].map(own).into_iter().chain([project("lumen")]).collect::<Vec<_>>());
-        assert_eq!(told(&bar, "work").as_deref(), Some("In its own window"));
-        assert_eq!(told(&bar, "asks").as_deref(), Some("Allow edit?"));
-        assert_eq!(told(&bar, "failed").as_deref(), Some("No such model"));
-        assert_eq!((told(&bar, "lumen").as_deref(), told(&bar, "lone"), told(&bar, "orbit")), (Some(OWN), None, None));
-        assert_eq!(tip(&bar, "workspace local.asks"), "asks · orbit · /ws/asks · In its own window");
-        assert_eq!(tip(&bar, "temp local.notes"), "notes · Temp project · /home/notes · In its own window");
-        assert_eq!(tip(&bar, "project local.lumen"), "lumen · lumen · /ws/lone · In its own window");
-        assert_eq!(tip(&bar, "workspace local.orbit"), "orbit · main · /code/orbit");
-        // One that is answered, and goes on, says it again.
-        agent(&mut bar, 3, "working", "Edits");
-        see(&mut bar);
-        assert_eq!(told(&bar, "asks").as_deref(), Some(OWN));
+        for name in ["work", "asks", "failed", "lumen"] {
+            assert_eq!(told(&bar, name).as_deref(), Some("In its own window"), "{name}");
+        }
+        assert_eq!((told(&bar, "lone"), told(&bar, "orbit")), (None, None));
+        for asks in ["Allow edit?", "No such model"] {
+            assert!(words(&bar).iter().any(|(word, ..)| word == asks));
+        }
+        assert_eq!(tip(&bar, "workspace local.asks"), "asks · orbit · /ws/asks · In its own window\nClaude Code · Allow edit?");
+        assert_eq!(tip(&bar, "workspace local.notes"), "notes · /home/notes · In its own window");
+        assert_eq!(tip(&bar, "project local.lumen"), "lumen · In its own window");
+        assert_eq!(tip(&bar, "workspace local.orbit"), "orbit · next · /code/orbit");
         // One on its way out says that alone.
         bar.leaving.insert("id-work".into());
         see(&mut bar);
@@ -232,6 +221,8 @@ mod tests {
         bar.facts.insert(1, Facts { id: 1, program: "zsh".into(), ..Facts::default() });
         bar.sidebar.focus = Some(7);
         bar.focus = Some(7);
+        see(&mut bar);
+        bar.turn_drawer("local", &format!("/code/{LONG}"));
         // The room of the words that begin so: of two headings and the row
         // between them.
         let names = ["Let the", "payments"];
@@ -297,21 +288,22 @@ mod tests {
     #[test]
     fn a_projects_list_says_of_what_the_main_window_has_that_it_is_there() {
         let mut bar = every_kind().holding(project("orbit"));
-        bar.focus = Some(2);
+        bar.focus = Some(1);
         bar.hide(false);
         see(&mut bar);
         let (stood, said) = (places(&bar), words(&bar));
         assert_eq!(told(&bar, "work"), None);
         // In the place and the ink that the main window's list has for one
-        // in a window of its own, and none for a question.
+        // in a window of its own.
         let back = ["work", "empty", "asks"].map(own).into_iter().filter_map(|holds| if let Holds::Workspace(id) = holds { Some(id) } else { None });
         bar.tell_windows(Open { windows: vec![project("orbit")], back: back.collect() });
         see(&mut bar);
         assert_eq!(places(&bar), stood);
-        assert_eq!((told(&bar, "work").as_deref(), told(&bar, "empty").as_deref(), told(&bar, "asks").as_deref()), (Some(MAIN), Some(MAIN), Some("Allow edit?")));
-        assert_eq!((told(&bar, "orbit"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks · In the main window".into()));
+        assert_eq!(["work", "empty", "asks"].map(|name| told(&bar, name)), [MAIN; 3].map(|words| Some(words.to_owned())));
+        assert_eq!((told(&bar, "orbit"), tip(&bar, "workspace local.asks")), (None, "asks · orbit · /ws/asks · In the main window\nClaude Code · Allow edit?".into()));
         let tertiary = Theme::named("dark").unwrap().chrome.tertiary;
-        let ran = said.iter().find(|(word, ..)| word == "Runs the tests").unwrap();
-        assert!(words(&bar).contains(&(MAIN.into(), ran.1, ran.2, Style::Note, tertiary)), "{:?}", words(&bar));
+        let now = words(&bar);
+        assert_eq!(said.iter().filter(|word| !now.contains(word)).collect::<Vec<_>>(), [] as [&(String, i32, i32, Style, Rgb); 0]);
+        assert!(now.iter().filter(|word| !said.contains(word)).all(|(word, _, _, style, ink)| (word.as_str(), *style, *ink) == (MAIN, Style::Note, tertiary)), "{now:?}");
     }
 }

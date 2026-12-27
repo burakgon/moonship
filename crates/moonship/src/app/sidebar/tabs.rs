@@ -333,6 +333,11 @@ impl Bar {
         })
     }
 
+    /// How many tabs a workspace holds, as the strip counts them.
+    pub fn tabs_in(&self, workspace: &str) -> usize {
+        self.groups().iter().filter(|(_, ids)| ids.iter().any(|&id| self.workspace_id(id) == Some(workspace))).count()
+    }
+
     fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
         match tab {
             // A page beside a Terminal goes by the Terminal's name.

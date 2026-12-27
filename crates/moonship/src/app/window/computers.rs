@@ -5,7 +5,7 @@ use super::*;
 use crate::app::computers::{self, Choice, Computers, Link, Machine, Next, Trouble};
 use crate::app::connection::Line;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::sidebar::{parts::TabPlace, task_lines::TaskLine, Action, Group, Holds};
+use crate::app::sidebar::{kept::Kept, parts::TabPlace, task_lines::TaskLine, Action, Group, Holds};
 use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
 use crate::notifications::Read;
@@ -17,6 +17,8 @@ mod updates;
 
 /// How long the window waits for a computer it is to go to.
 const VISIT: Duration = Duration::from_secs(20);
+/// How long the way to a computer is broken before that is worth a word.
+const BROKEN: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct Fleet {
@@ -26,6 +28,9 @@ pub(super) struct Fleet {
     /// Other computers' Moonship, working on this one over SSH.
     incoming: Vec<Computer>,
     others: HashMap<String, Parked>,
+    /// What each of them told last of its projects, for the list of the main
+    /// window: read with its first look at them.
+    kept: Option<Kept>,
     /// What is left of the list of a computer whose Keeper ended, for the
     /// next one there: the pages of the browser are the window's own.
     left: HashMap<String, Vec<sidebar::parts::Part>>,
@@ -105,16 +110,13 @@ struct Job {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Then {
     Show,
-    Start,
-    /// In the project of a folder there.
+    /// The page of new work in the project of a folder there.
     StartIn(String),
     /// A workspace there where it was left, or its page where none of its
     /// tabs is open; and its page whatever of it is open.
     Resume(String),
     Work(String),
     Folder,
-    /// Add Project there.
-    AddProject,
     /// A temp project in its home.
     Temp,
     /// The question whether a workspace there is deleted.
@@ -150,10 +152,6 @@ impl Then {
         matches!(self, Then::Terminal { .. } | Then::Told { .. })
     }
 
-    /// Whether it leads to the page of new work, or may.
-    fn page(&self) -> bool {
-        self.asks_projects() || *self == Then::Start
-    }
 }
 
 /// What a person waits for on a computer, until it answers.
@@ -656,7 +654,7 @@ impl Fleet {
                     (Some(_), _) => job.map_or(Link::Connecting, Job::link),
                     // A Sidebar lost for a moment while its Bridge is online
                     // is heard again before it is worth a word.
-                    (None, "online") if h.name == active.name() && active.stale_for(Duration::from_secs(2)) => Link::Retrying(None),
+                    (None, "online") if h.name == active.name() && active.stale_for(BROKEN) => Link::Retrying(None),
                     (None, "online") => Link::Online,
                     (None, "connecting") => Link::Connecting,
                     (None, "retrying") => Link::Retrying((!h.detail.is_empty()).then(|| Trouble::read(&h.detail, &h.address))),
@@ -816,23 +814,50 @@ impl Fleet {
         dirty
     }
 
-    /// Whether the rows of a computer that is not in front are in the list.
-    /// Those of one whose way breaks stay for as long as a press on them is
-    /// kept for it: most ways are renewed by then, and what stands under them
-    /// does not jump up and down.
+    /// Whether what goes on on a computer that is not in front counts here.
+    /// For a moment after its way broke it does: most ways are renewed by
+    /// then.
     fn listed(&self, name: &str, parked: &Parked) -> bool {
         parked.ready() || parked.lost() && !parked.connection.stale_for(VISIT) && self.renews(name)
     }
 
-    /// Every computer's heading and rows, this one first. The one in front
-    /// fills in its own rows.
+    /// Every computer with what is in the list of it, this one first. The one
+    /// in front fills in its own rows. One that does not answer has what it
+    /// told last, for as long as the person has not let go of it.
     pub(super) fn groups(&self, active: &Connection) -> Vec<Group> {
-        let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| self.listed(name, p)) {
-            Some(parked) => parked.bar.group(name, status, detail),
-            None => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
+        let group = |name: &str, status: &str, detail: &str| {
+            // Also one that waits for the person, as where it showed another
+            // key: they did not disconnect it.
+            let wanted = name == "local" || self.renews(name) || !self.read || status == "failed";
+            let heard = |parked: &&Parked| parked.told && !parked.bar.projects.untold() && (parked.ready() || parked.lost() && wanted);
+            let parked = self.others.get(name).filter(heard);
+            let mut group = match parked {
+                Some(parked) => parked.bar.group(name, status, detail),
+                None => match self.kept.as_ref().filter(|_| wanted).and_then(|kept| kept.group(name, status, detail)) {
+                    // The one in front tells its own as soon as it does.
+                    Some(kept) if name == active.name() => kept,
+                    Some(kept) => kept.until_told(),
+                    None => Group { name: name.into(), status: status.into(), detail: detail.into(), ..Group::local() },
+                },
+            };
+            let route = if name == active.name() { Some(active) } else { parked.map(|parked| &parked.connection) };
+            if let Some(route) = route {
+                group.keeper = route.numbered_by();
+            }
+            // Its Bridge may say that it is there for a while after the way to
+            // it broke.
+            if status == "online" && route.is_some_and(|route| route.stale_for(BROKEN)) {
+                (group.status, group.detail) = ("retrying".into(), "Retrying…".into());
+            }
+            group
         };
         let local = Group::local();
         let mut groups = vec![group(&local.name, &local.status, &local.detail)];
+        // Until the computers were looked at there are those of the window
+        // before this one.
+        if !self.read {
+            groups.extend(self.kept.iter().flat_map(Kept::names).filter(|name| *name != active.name()).map(|name| group(name, "connecting", "Connecting…")));
+        }
         for machine in self.machines(active).iter().filter(|m| self.hosts.iter().any(|h| h.name == m.name)) {
             let (status, detail) = match &machine.link {
                 Link::Online => ("online", format!("Online · {}", machine.address)),
@@ -840,13 +865,17 @@ impl Fleet {
                 Link::Placing(now) => ("connecting", computers::step(*now)),
                 Link::Retrying(_) => ("retrying", Computers::status(machine)),
                 Link::Busy(what) => ("connecting", (*what).into()),
-                Link::Failed(why) => ("offline", format!("Failed · {}", why.says)),
+                Link::Failed(why) => ("failed", format!("Failed · {}", why.says)),
                 Link::Offline | Link::Incoming => ("offline", "Offline".into()),
             };
             groups.push(group(&machine.name, status, &detail));
         }
         if active.remote() && !groups.iter().any(|g| g.name == active.name()) {
-            groups.push(Group { name: active.name().into(), status: "removed".into(), detail: "Removed".into(), ..Group::local() });
+            // Before they were looked at it is there, as it is in front.
+            groups.push(match self.read {
+                true => Group { name: active.name().into(), status: "removed".into(), detail: "Removed".into(), ..Group::local() },
+                false => group(active.name(), "online", "Online"),
+            });
         }
         groups
     }
@@ -941,7 +970,7 @@ impl Viewer {
             }
             menu.choose(group.title(), group.name == self.connection.name(), Offer::GoTo(group.name.clone()));
             match group.status.as_str() {
-                "offline" => menu.key("Not connected"),
+                "offline" | "failed" => menu.key("Not connected"),
                 "retrying" => menu.key("Retrying…"),
                 "connecting" => menu.key("Connecting…"),
                 _ => {}
@@ -1257,8 +1286,14 @@ impl Viewer {
         if self.bar.is_none() {
             return;
         }
-        let connecting = self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none());
-        if self.fleet.poll(view, &self.connection) {
+        let connecting = self.fleet.after.clone().filter(|visit| visit.from.is_none());
+        // The first list has every computer in its place, before any of them
+        // was heard.
+        let first = self.main() && self.fleet.kept.is_none();
+        if first {
+            self.fleet.kept = Some(Kept::load());
+        }
+        if self.fleet.poll(view, &self.connection) || first {
             self.update_groups(view);
             if self.computers.is_some() {
                 view.request_frame();
@@ -1273,8 +1308,8 @@ impl Viewer {
         for (name, doing, result) in std::mem::take(&mut self.fleet.done) {
             self.computer_done(view, name, doing, result);
         }
-        if connecting && self.fleet.after.is_none() {
-            self.opening_failed(view, "Could not connect · input paused");
+        if let Some(visit) = connecting.filter(|_| self.fleet.after.is_none()) {
+            self.not_reached(view, visit);
         }
         let due: Vec<_> = self
             .fleet
@@ -1285,6 +1320,7 @@ impl Viewer {
         for (route, alert) in due {
             self.deliver_alert(&route, alert);
         }
+        self.tend_arriving(view);
         self.tend_set_ups(view);
         self.tell_others(view);
         if self.machine_blocked() && self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none()) {
@@ -1309,13 +1345,12 @@ impl Viewer {
                 if Instant::now() > until || !self.connection.stale() {
                     self.fleet.after = None;
                 }
-            } else if Instant::now() > until {
-                self.fleet.after = None;
-                self.opening_failed(view, "Connection timed out · input paused");
-            } else if then.kept() && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
-                // The way was given up, or somebody disconnected it.
-                self.fleet.after = None;
-                self.opening_failed(view, "Could not connect · input paused");
+            } else if Instant::now() > until || then.kept() && !self.answers(&name) && !self.fleet.jobs.contains_key(&name) && !self.fleet.renews(&name) {
+                // It took too long, or the way was given up, or somebody
+                // disconnected it.
+                if let Some(visit) = self.fleet.after.take() {
+                    self.not_reached(view, visit);
+                }
             } else if !untold && !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) && !self.awaits_projects(&then) {
                 self.fleet.after = None;
                 self.once_there(view, then);
@@ -1327,8 +1362,28 @@ impl Viewer {
         if let Some(bar) = &mut self.bar
             && bar.groups_changed(self.connection.name(), groups)
         {
+            if let Some(kept) = self.fleet.kept.as_mut().filter(|_| self.fleet.read) {
+                kept.hear(bar.listed_groups());
+            }
             view.request_frame();
         }
+    }
+
+    /// A computer that somebody waited for does not answer, or cannot be
+    /// connected to: why, where that is known, and the way to try it again.
+    fn not_reached(&mut self, view: View, visit: Visit) {
+        let machine = self.fleet.machines(&self.connection).into_iter().find(|machine| machine.name == visit.name);
+        let why = match machine.map(|machine| machine.link) {
+            Some(Link::Retrying(Some(trouble))) => trouble.while_retrying(),
+            Some(Link::Failed(trouble)) => trouble.says,
+            _ => match visit.name.as_str() {
+                "local" if cfg!(target_os = "macos") => "This Mac does not answer.".to_owned(),
+                "local" => "This computer does not answer.".to_owned(),
+                name => format!("{name} does not answer."),
+            },
+        };
+        self.opening_failed(view, &why);
+        self.project_actions.again = Some((visit.name, visit.then));
     }
 
     /// The agent that waits first of all that do, on every computer that
@@ -1380,9 +1435,6 @@ impl Viewer {
         self.page_gives_way(view);
         if self.connection.same(route) {
             if self.bar.as_ref().is_some_and(|b| b.ids().contains(&id)) {
-                if let Some(bar) = &mut self.bar {
-                    bar.expand_active();
-                }
                 self.look_at(view, id);
             }
         } else if self.fleet.bar(route).is_some() {
@@ -1436,7 +1488,6 @@ impl Viewer {
             return false;
         };
         if name == self.connection.name() && !self.connection.stale() {
-            current.expand_active();
             view.request_frame();
             return true;
         }
@@ -1507,7 +1558,6 @@ impl Viewer {
         self.focused = 0;
         self.update_groups(view);
         if let Some(bar) = &mut self.bar {
-            bar.expand_active();
             bar.lay_out(self.size, self.glyphs.scale);
         }
         if let Some(id) = id {
@@ -1538,19 +1588,34 @@ impl Viewer {
         if action == Action::OthersAway {
             return self.put_others_away(view);
         }
+        // A look into a drawer leaves everything as it is.
+        if let Some(bar) = &mut self.bar {
+            match &action {
+                Action::Fold { computer, project } => {
+                    bar.turn_drawer(computer, project);
+                    return view.request_frame();
+                }
+                Action::Older { computer, project } => {
+                    bar.show_older(computer, project);
+                    return view.request_frame();
+                }
+                // Its name opens it as well, wherever that leads.
+                Action::Project { computer, project, .. } => bar.open_drawer(computer, project),
+                _ => {}
+            }
+        }
         // Any other row, or what opens another surface, leaves the page in
-        // the middle; folding a heading or a look at a plan does not (0.31).
-        if !matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::Usage(_) | Action::Awake) {
+        // the middle; a look at a plan does not (0.31).
+        if !matches!(action, Action::Usage(_) | Action::Awake) {
             self.close_middle(view);
         }
         self.fleet.after = None;
-        let stays = matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::TempMenu(_) | Action::CloseTemp(_));
         // Over a narrow window, the list goes once something is chosen; its
         // own button puts it away below, and would only bring it back.
-        if !stays && action != Action::Hide && let Some(bar) = &mut self.bar {
+        if action != Action::Hide && let Some(bar) = &mut self.bar {
             bar.peek(false);
         }
-        if !stays && !matches!(action, Action::Hide | Action::Notice) {
+        if !matches!(action, Action::Hide | Action::Notice) {
             self.set_aside();
         }
         self.leave_new_work(view, &action);
@@ -1564,27 +1629,13 @@ impl Viewer {
             Action::Agents => drop(self.settings_section(view, "updates")),
             // A chip opens the usage popover over it, or points it there.
             Action::Usage(at) => self.open_usage(view, at),
-            Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),
             Action::Task(index) => self.open_task_row(view, index),
             Action::CanWork => self.handle(view, Event::Command(Command::ContinueConversation as isize)),
-            Action::AddProject(computer) => self.add_project_on(view, computer),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
             Action::Awake => self.open_awake(view),
             Action::Notice => self.open_notice(view),
-            Action::Computer(name) => match self.fleet.connected(&name) {
-                Some(false) => self.go_to_computer(view, name, Then::Show),
-                // What is wrong with its connection is told there.
-                Some(true) if !self.fleet.ready(&name) && name != self.connection.name() => self.open_computers(view, Some(&name)),
-                _ => {
-                    if let Some(bar) = &mut self.bar {
-                        bar.fold_computer(&name);
-                    }
-                }
-            },
-            Action::Start(name) => self.go_to_computer(view, name, Then::Start),
-            Action::Temp(computer) => self.temp_on(view, computer),
-            Action::TempMenu(workspace) => self.temp_more(view, &workspace),
-            Action::CloseTemp(workspace) => self.close_temp(view, &workspace),
+            Action::Temp(computer) => self.new_work_without_project(view, &computer, None),
+            Action::Coming { computer, id } => self.open_on_its_way(view, &computer, &id),
             Action::Add { computer, project } => self.go_to_computer(view, computer, Then::StartIn(project)),
             Action::Work { computer, workspace } => self.go_to_computer(view, computer, Then::Work(workspace)),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
@@ -1597,19 +1648,18 @@ impl Viewer {
                 }
             }
             Action::Open { computer, workspace, terminal: None } => self.visit_saved(view, &computer, &workspace),
-            Action::Fold { computer, project } => {
-                if let Some(bar) = &mut self.bar {
-                    bar.fold_project(&computer, &project);
-                    bar.keep_folded();
-                }
-            }
-            Action::Agent { computer, terminal } | Action::Helper { computer, terminal } => {
+            // The page for what comes next, where nothing of it is open.
+            Action::Project { computer, project, terminal: None } => match project.as_str() {
+                "" => self.new_work_without_project(view, &computer, None),
+                _ => self.go_to_computer(view, computer, Then::StartIn(project)),
+            },
+            Action::Project { computer, terminal: Some(terminal), .. } | Action::Agent { computer, terminal } | Action::Helper { computer, terminal } => {
                 if !self.show_on(view, &computer, terminal) {
                     self.show_once_there(view, &computer, terminal, false);
                 }
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
+            Action::Fold { .. } | Action::Older { .. } | Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::ReadAll | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }
@@ -1642,9 +1692,14 @@ impl Viewer {
     /// the window says meanwhile that it connects, and whatever is pressed
     /// next takes it back.
     fn show_once_there(&mut self, view: View, computer: &str, id: u32, as_left: bool) {
-        let Some((route, bar)) = self.route_of(computer).zip(self.list_named(computer)).filter(|_| self.comes_back(computer)) else { return };
-        let workspace = bar.workspace_of(id).map(|ws| ws.id.clone());
-        self.go_to_computer(view, computer.to_owned(), Then::Terminal { id, keeper: route.numbered_by(), workspace, as_left });
+        let heard = self.route_of(computer).zip(self.list_named(computer)).filter(|_| self.comes_back(computer));
+        let heard = heard.map(|(route, bar)| (route.numbered_by(), bar.workspace_of(id).map(|ws| ws.id.clone())));
+        // One that was not heard since the window is there goes by what it
+        // told before; one that waits for the person is connected to by their
+        // press.
+        let told = || self.bar.as_ref().filter(|_| self.main())?.told_last(computer, id);
+        let Some((keeper, workspace)) = heard.or_else(told) else { return };
+        self.go_to_computer(view, computer.to_owned(), Then::Terminal { id, keeper, workspace, as_left });
     }
 
     /// Goes to what a notification of a computer tells of, which was pressed
@@ -1688,16 +1743,6 @@ impl Viewer {
         self.page_gives_way(view);
     }
 
-    /// Add Project, on one computer: never on another while that one has
-    /// yet to answer.
-    pub(super) fn add_project_on(&mut self, view: View, computer: String) {
-        if computer == self.connection.name() || self.fleet.ready(&computer) {
-            self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer));
-        } else {
-            self.go_to_computer(view, computer, Then::AddProject);
-        }
-    }
-
     /// Goes to a computer, connecting to it first if it has to.
     pub(super) fn go_to_computer(&mut self, view: View, name: String, then: Then) {
         self.go_for(view, name, then, None);
@@ -1706,7 +1751,8 @@ impl Viewer {
     /// The same for a person in the window of its own `from`.
     fn go_for(&mut self, view: View, name: String, then: Then, from: Option<View>) {
         if name != self.connection.name() {
-            if then.page() {
+            // It leads to the page of new work, or may.
+            if then.asks_projects() {
                 self.page_from_here(&name);
             }
             self.leave_front(view);
@@ -1735,12 +1781,10 @@ impl Viewer {
     fn once_there(&mut self, view: View, then: Then) {
         match then {
             Then::Show => {}
-            Then::Start => self.new_selected_workspace(view),
             Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Resume(workspace) => self.resume_workspace(view, &workspace),
             Then::Work(workspace) => self.workspace_page(view, &workspace),
             Then::Folder => self.want_folder(view),
-            Then::AddProject => self.open_projects(view, crate::app::projects_page::Pick::Add, None),
             Then::Temp => self.new_temp_project(view),
             Then::Delete(workspace) => self.delete_workspace(view, &workspace),
             Then::Pull(row, review) => self.open_pull_of(view, *row, review),

@@ -29,8 +29,6 @@ pub(super) enum Offer {
     From(String),
     Pin(Vec<u32>, bool),
     Reveal(String),
-    Connect(String, bool),
-    Manage(String),
     /// Another computer to be in front, from the menu of the computer
     /// button at the Sidebar's foot.
     GoTo(String),
@@ -185,7 +183,6 @@ pub(super) enum Offer {
     /// Add Project on a computer.
     ProjectPage(String),
     CleanUp(String),
-    AddProjectOn(String),
     /// One more Git repository for a project: its computer and folder, and
     /// the repository's, or none to choose it first.
     AddRepository(String, String, Option<String>),
@@ -791,6 +788,7 @@ impl Viewer {
             menu.add(format!("{what} Moonship"), offer(Choice::Install));
         }
         menu.rule();
+        self.quiet_item(&mut menu, name);
         let connected = machine.link.connected();
         menu.add(if connected { "Disconnect" } else { "Connect" }, offer(if connected { Choice::Disconnect } else { Choice::Connect }));
         menu.rule();
@@ -1140,8 +1138,9 @@ impl Viewer {
             }
             Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => {
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
-                // A temp project has a menu of its own: nothing branches
-                // from it, and it has no settings and nothing to delete.
+                // A folder without a project has a menu of its own: nothing
+                // branches from it, and it has no settings and nothing to
+                // delete.
                 if ws.temp {
                     return self.temp_menu(ws);
                 }
@@ -1166,10 +1165,18 @@ impl Viewer {
                 menu.add("Dismiss", Offer::Dismiss(id));
             }
             // As its tab has it, renamed where its row is, with what holds
-            // of the row before where it can go.
+            // of the row before where it can go. Without a project it has
+            // what is done with its folder too.
             Action::Agent { computer, terminal } if computer == self.connection.name() => {
+                let folder = bar.workspace_of(terminal).filter(|ws| ws.temp);
                 self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
+                if let Some(ws) = folder {
+                    self.keep_item(&mut menu, ws);
+                }
                 let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
+                if let Some(ws) = folder {
+                    self.loose_items(&mut menu, ws);
+                }
                 self.tab_end(&mut menu, terminal, false, !several);
             }
             Action::Agent { computer, terminal } => {
@@ -1191,27 +1198,6 @@ impl Viewer {
                     menu.add("Keep as Its Own Tab", Offer::Detach(terminal));
                     menu.rule();
                     menu.keyed("Close", Offer::Close(terminal), Command::CloseTerminal);
-                }
-            }
-            Action::Computer(name) => {
-                menu.caption(&bar.computer_called(&name));
-                let connected = self.fleet.connected(&name);
-                if connected != Some(false) {
-                    menu.add("New Work…", Offer::List(Action::Start(name.clone())));
-                    menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
-                    menu.add("Add Project…", Offer::AddProjectOn(name.clone()));
-                    menu.rule();
-                }
-                self.quiet_item(&mut menu, &name);
-                if self.fleet.away(&name) {
-                    menu.add(crate::app::computers::TRY_AGAIN, Offer::Connect(name.clone(), true));
-                }
-                if let Some(connected) = connected {
-                    menu.add(if connected { "Disconnect" } else { "Connect" }, Offer::Connect(name.clone(), !connected));
-                    menu.rule();
-                    menu.add("Computer Settings…", Offer::Manage(name));
-                } else {
-                    menu.add("Computers and Phones…", Offer::Command(Command::Computers));
                 }
             }
             // The computer button at the foot: the same menu at the pointer.
@@ -1244,7 +1230,7 @@ impl Viewer {
         // what a command of the menu bar opens does.
         let opens = matches!(
             &offer,
-            Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Manage(_) | Offer::Rename(_) | Offer::Beside(..)
+            Offer::Shell(_) | Offer::Tab(Tab::Panes(_)) | Offer::From(_) | Offer::Rename(_) | Offer::Beside(..)
                 | Offer::PageTab(_) | Offer::PageBeside(_)
         );
         if opens {
@@ -1287,7 +1273,6 @@ impl Viewer {
             Offer::ProjectFlag(computer, root, key, on) => self.project_flag(view, &computer, &root, key, on),
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
-            Offer::AddProjectOn(computer) => self.add_project_on(view, computer),
             Offer::AddRepository(computer, root, folder) => self.add_repository(view, &computer, &root, folder),
             Offer::JoinRepository(row, id, name) => self.join_repository(view, row, id, name),
             Offer::ProjectStart(section, folder, branch) => self.project_start(view, section, &folder, branch),
@@ -1371,11 +1356,6 @@ impl Viewer {
                 }
             }
             Offer::Reveal(folder) => self.reveal(&folder),
-            Offer::Connect(name, connect) => {
-                self.fleet.run(view, name, if connect { computers::Doing::Connect } else { computers::Doing::Disconnect });
-                self.refresh_machines(view);
-            }
-            Offer::Manage(name) => self.open_computers(view, Some(&name)),
             Offer::GoTo(name) => self.go_to_computer(view, name, computers::Then::Show),
             Offer::Computer(name, choice) => self.computer_choice(view, name, choice),
             Offer::AddComputer => self.open_add_computer(view),

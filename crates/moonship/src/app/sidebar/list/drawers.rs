@@ -1,0 +1,412 @@
+//! Where each project stands in the one list, whether its drawer is open and
+//! in which order its rows are in it: as `order.rs` says of the times that
+//! the computers tell. And what a hand did to a drawer, which is there again
+//! in the next window.
+use super::*;
+use crate::app::sidebar::order::{self, Hand};
+
+/// When the person last wrote somewhere and last looked at it, by this
+/// computer's clock: 0 where that is not known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Times {
+    pub wrote: u64,
+    pub looked: u64,
+}
+
+impl Times {
+    pub fn or_later(self, other: Times) -> Times {
+        Times { wrote: self.wrote.max(other.wrote), looked: self.looked.max(other.looked) }
+    }
+
+    /// What a row says how long ago it was.
+    pub fn last(self) -> u64 {
+        if self.wrote > 0 { self.wrote } else { self.looked }
+    }
+}
+
+/// How long ago something was, as the list writes it: in minutes, in hours,
+/// then in days. Nothing where that is not known.
+pub(super) fn ago(now: u64, then: u64) -> String {
+    let minutes = now.saturating_sub(then) / 60;
+    match minutes {
+        _ if then == 0 => String::new(),
+        0 => "now".into(),
+        1..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+/// A project as the list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app::sidebar) struct Drawer {
+    key: String,
+    /// Its computer and its first workspace there, by their places.
+    pub(super) group: usize,
+    pub(super) first: usize,
+    pub(super) open: bool,
+    /// Its rows from the top, also while it is shut: each by its first line,
+    /// whose Helpers and other agents go with it. The last `older` of them are
+    /// under one line.
+    pub(super) rows: Vec<Kind>,
+    pub(super) older: usize,
+}
+
+/// What a project goes by for good, among those of all computers.
+fn key_of(computer: &str, root: &str) -> String {
+    format!("{computer}\t{root}")
+}
+
+impl Entry {
+    /// What it goes by among the rows of its project.
+    fn key(&self) -> String {
+        match self.start {
+            Some(id) => format!("s{id}"),
+            None => format!("w{}", self.workspace),
+        }
+    }
+}
+
+impl Group {
+    /// Says how long ago everything was, now that the rows are known. Of a
+    /// computer that does not answer nobody knows more: neither what goes on
+    /// there, nor what an agent says.
+    pub(super) fn tell(&mut self, now: u64) {
+        if self.lost() {
+            for entry in &mut self.rows {
+                entry.helpers.clear();
+                (entry.state, entry.told, entry.waiting) = (State::Quiet, false, 0);
+                entry.line.clear();
+                entry.age.clear();
+                for agent in &mut entry.agents {
+                    (agent.state, agent.told) = (State::Quiet, false);
+                    agent.line.clear();
+                    agent.age.clear();
+                }
+            }
+        }
+        for entry in &mut self.rows {
+            entry.ago = ago(now, entry.times.last());
+            entry.whole_ago = ago(now, entry.whole_time());
+            let helpers = entry.helpers.iter_mut().map(|helper| &mut helper.agent);
+            for agent in entry.agents.iter_mut().chain(helpers) {
+                agent.ago = ago(now, agent.times.last());
+            }
+        }
+        // Where no agent is, a look counts as well as a word.
+        for first in self.projects().collect::<Vec<_>>() {
+            if self.shells(first) {
+                let whole = self.rows[first].whole;
+                self.rows[first].whole_ago = ago(now, whole.wrote.max(whole.looked));
+            }
+        }
+    }
+
+    /// Whether what is open of a project has no agent in it.
+    fn shells(&self, first: usize) -> bool {
+        let block = self.block(first);
+        block.iter().any(|entry| entry.last.is_some()) && block.iter().all(|entry| entry.agents.is_empty() && entry.start.is_none())
+    }
+}
+
+impl Entry {
+    fn whole_time(&self) -> u64 {
+        self.whole.last()
+    }
+}
+
+impl List {
+    /// Whether a hand shut the drawer of a project, and it is so still.
+    pub(super) fn shut_by_hand(&self, drawer: &Drawer) -> bool {
+        self.order.hands().any(|(key, hand)| *key == drawer.key && matches!(hand, Hand::Shut(_)))
+    }
+
+}
+
+impl Bar {
+    /// When a person last wrote somewhere and looked at it, as its computer
+    /// tells it.
+    fn wrote(&self, kind: Of, key: &str) -> Times {
+        let told = self.sidebar.wrote.iter().find(|one| one.kind == kind && one.key == key);
+        told.map_or(Times::default(), |one| Times { wrote: one.wrote, looked: one.looked })
+    }
+
+    /// The same of a Terminal. A computer that does not tell when a person
+    /// wrote knows when they looked at a row, or since when its agent is as
+    /// it is.
+    pub(super) fn agent_times(&self, id: u32) -> Times {
+        if self.sidebar.tells_wrote {
+            return self.wrote(Of::Terminal, &id.to_string());
+        }
+        let since = || self.sidebar.since.iter().find(|(terminal, _)| *terminal == id).map(|(_, since)| *since);
+        Times { wrote: 0, looked: self.sidebar.list.touched(&Row::Terminal(self.root(id))).or_else(since).unwrap_or(0) }
+    }
+
+    /// And of a workspace: at the latest when it was the last of its own.
+    pub(super) fn workspace_times(&self, ws: &Workspace) -> Times {
+        let own = ws.terminals.iter().map(|&id| self.agent_times(id)).fold(Times::default(), Times::or_later);
+        if self.sidebar.tells_wrote {
+            return self.wrote(Of::Workspace, &ws.id).or_later(own);
+        }
+        self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(own, |looked| Times { wrote: 0, looked })
+    }
+
+    /// Tells each row when a person last wrote anywhere in its project.
+    pub(super) fn tell_whole(&self, rows: &mut [Entry]) {
+        let mut from = 0;
+        while from < rows.len() {
+            let root = rows[from].root.clone();
+            let to = from + rows[from..].iter().take_while(|entry| entry.root == root).count();
+            let own = rows[from..to].iter().map(|entry| entry.times).fold(Times::default(), Times::or_later);
+            let whole = if self.sidebar.tells_wrote { self.wrote(Of::Project, &root).or_later(own) } else { own };
+            rows[from..to].iter_mut().for_each(|entry| entry.whole = whole);
+            from = to;
+        }
+    }
+
+    /// The rows of a project that stand in its drawer, or with `shelved` those
+    /// that were put away, each as the order goes by it. What a scheduled
+    /// task's row stands for has none (0.31), and what was archived has none
+    /// either.
+    fn lines(&self, at: usize, first: usize, shelved: bool) -> Vec<(Kind, order::Line)> {
+        let group = &self.list.groups[at];
+        let hides_empty = self.list.seeing.hide_empty;
+        let away = |put: Option<Placed>| match put.map(|mark| mark.put) {
+            None => !shelved,
+            Some(Put::Archived) => false,
+            Some(_) => shelved,
+        };
+        let mut lines = Vec::new();
+        let mut add = |kind: Kind, key: String, times: Times, pinned: bool| {
+            let alive = self.list.state_of(kind).signed();
+            lines.push((kind, order::Line { key, wrote: times.wrote, looked: times.looked, alive, front: self.in_front(kind), pinned }));
+        };
+        for (row, entry) in (first..).zip(group.block(first)).filter(|(_, entry)| !self.task_hides(at, entry)) {
+            if !entry.own || entry.temp && entry.agents.is_empty() {
+                let empty = !entry.temp && entry.start.is_none() && entry.agents.is_empty() && entry.state == State::Quiet;
+                if away(entry.put) && !(hides_empty && empty) {
+                    add(Kind::Entry(at, row), entry.key(), entry.times, entry.lifted);
+                }
+                continue;
+            }
+            for (n, agent) in entry.agents.iter().enumerate().filter(|(_, agent)| away(agent.put)) {
+                add(Kind::Agent(at, row, n), format!("t{}", agent.terminal), agent.times, agent.pinned);
+            }
+            // One whose opener has no row stands for itself.
+            for (n, helper) in entry.helpers.iter().enumerate().filter(|(_, helper)| !shelved && helper.under.is_none()) {
+                add(Kind::Helper(at, row, n), format!("t{}", helper.terminal), helper.times, false);
+            }
+        }
+        lines
+    }
+
+    /// The rows of a project that were put away, the last written to first.
+    pub(super) fn put_away(&self, at: usize, first: usize) -> Vec<Kind> {
+        let mut lines = self.lines(at, first, true);
+        lines.sort_by_key(|(_, line)| std::cmp::Reverse(line.time()));
+        lines.into_iter().map(|(kind, _)| kind).collect()
+    }
+
+    /// Takes in what every computer tells now: where its projects stand, and
+    /// which drawers are open. While somebody uses the window that holds but
+    /// for what they write in.
+    pub(super) fn take_order(&mut self) {
+        let now = crate::core::seconds();
+        let (mut told, mut found) = (Vec::new(), HashMap::new());
+        for (at, group) in self.list.groups.iter().enumerate() {
+            for first in group.projects() {
+                let entry = &group.rows[first];
+                if entry.archived && !self.list.archived {
+                    continue;
+                }
+                let lines = self.lines(at, first, false);
+                let kinds: HashMap<String, Kind> = lines.iter().map(|(kind, line)| (line.key.clone(), *kind)).collect();
+                let key = key_of(&group.name, &entry.root);
+                told.push(order::Told {
+                    key: key.clone(),
+                    pinned: entry.pinned,
+                    wrote: entry.whole.wrote,
+                    looked: entry.whole.looked,
+                    rows: lines.into_iter().map(|(_, line)| line).collect(),
+                    shells: group.shells(first),
+                });
+                found.insert(key, (at, first, kinds));
+            }
+        }
+        let shown = self.list.order.take(now, &told);
+        let drawer = |one: order::Shown| {
+            let (group, first, kinds) = found.get(&one.key)?;
+            let rows = one.rows.iter().filter_map(|key| kinds.get(key).copied()).collect();
+            Some(Drawer { key: one.key, group: *group, first: *first, open: one.open, rows, older: one.older })
+        };
+        self.list.drawers = shown.into_iter().filter_map(drawer).collect();
+        self.list.taken = now;
+        self.keep_hands();
+    }
+
+    /// Whether time alone changed where something stands, as it does where
+    /// nobody is at the window.
+    pub(super) fn order_moves(&mut self) -> bool {
+        let before = std::mem::take(&mut self.list.drawers);
+        self.take_order();
+        self.list.drawers != before
+    }
+
+    /// The person uses the window: a key, a press, a scroll or the pointer
+    /// that moves. From now on everything stays where it stands, for as long
+    /// as an hour does not pass without one. `aims` is a press, which was
+    /// meant for what is under it: nothing moves for it.
+    ///
+    /// Whether the list is laid out anew: a computer that slept made no order
+    /// meanwhile, and whoever comes back finds the one of now.
+    pub fn touch(&mut self, aims: bool) -> bool {
+        const MISSED: u64 = 60;
+        let now = crate::core::seconds();
+        let late = !aims && self.list.order.free(now) && self.list.taken > 0 && now.saturating_sub(self.list.taken) > MISSED;
+        if late {
+            self.lay_out_list();
+        }
+        self.list.order.touch(now);
+        late
+    }
+
+    /// Whether the drawer of a project is open, where it has one to open: by
+    /// the project's computer and folder.
+    pub fn drawer_open(&self, computer: &str, root: &str) -> Option<bool> {
+        let key = key_of(computer, root);
+        let drawer = self.list.drawers.iter().find(|drawer| drawer.key == key)?;
+        self.holds_something(drawer).then(|| self.stands_open(drawer))
+    }
+
+    /// Whether a drawer has anything to show: with nothing in it, or with
+    /// shells alone, it is neither open nor shut.
+    fn holds_something(&self, drawer: &Drawer) -> bool {
+        !drawer.rows.is_empty() || !self.put_away(drawer.group, drawer.first).is_empty() || !self.tasks_in(drawer.group, drawer.first).is_empty()
+    }
+
+    /// Opens the drawer of a project, or shuts it: the person's own hand, and
+    /// it stays so until they write there or half a day went by.
+    pub fn turn_drawer(&mut self, computer: &str, root: &str) {
+        let open = self.drawer_open(computer, root) == Some(true);
+        let key = key_of(computer, root);
+        if open {
+            self.list.order.shut(&key);
+        } else {
+            self.list.order.open(&key, crate::core::seconds());
+        }
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// Opens the drawer of a project where it stands, if it is shut: they go
+    /// to something in it.
+    pub fn open_drawer(&mut self, computer: &str, root: &str) {
+        if self.drawer_open(computer, root) == Some(false) {
+            self.list.order.open(&key_of(computer, root), crate::core::seconds());
+            self.lay_out(self.size, self.scale);
+        }
+    }
+
+    /// The same of the project that a Terminal or a page of the computer in
+    /// front is in.
+    pub(in crate::app::sidebar) fn open_drawer_of(&mut self, id: u32) {
+        let root = self.workspace_id(id).and_then(|ws| self.projects.row_of(ws)).map(|ws| if ws.temp { String::new() } else { ws.root.clone() });
+        if let Some(root) = root {
+            let computer = self.list.active.clone();
+            self.open_drawer(&computer, &root);
+        }
+    }
+
+    /// Shows the older rows of a project in their places.
+    pub fn show_older(&mut self, computer: &str, root: &str) {
+        self.list.order.more(&key_of(computer, root));
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// What the window before this one had opened and shut by hand.
+    pub fn drawers_as_before(&mut self) {
+        let kept = hands_path().and_then(|path| crate::notifications::read_limited(&path, 1 << 20)).unwrap_or_default();
+        self.list.kept = String::from_utf8_lossy(&kept).into_owned();
+        self.list.order = order::Order::with_hands(hands_from(&self.list.kept));
+    }
+
+    /// Keeps that for the next main window, whose list has all.
+    fn keep_hands(&mut self) {
+        if cfg!(test) || self.holds != Holds::Everything {
+            return;
+        }
+        let lines = hand_lines(self.list.order.hands());
+        if lines == self.list.kept {
+            return;
+        }
+        if let Some(path) = hands_path()
+            && let Err(reason) = crate::restore::write(&path, lines.as_bytes())
+        {
+            eprintln!("moonship: {}: {reason}", path.display());
+        }
+        self.list.kept = lines;
+    }
+}
+
+/// Where what a hand did to the drawers is kept: a line for each, its
+/// computer, its folder there, and what was done to it when.
+fn hands_path() -> Option<std::path::PathBuf> {
+    crate::restore::path().map(|path| path.with_file_name("drawers"))
+}
+
+/// The clocks of two computers were measured anew since: a drawer shut by
+/// hand stays shut for a word as old as the last.
+const MEASURED_ANEW: u64 = 60;
+
+fn hands_from(lines: &str) -> Vec<(String, Hand)> {
+    let read = |line: &str| {
+        let mut parts = line.split('\t');
+        let (computer, root, did, at) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?.parse().ok()?);
+        let hand = match did {
+            "opened" => Hand::Opened(at),
+            "shut" if computer == "local" => Hand::Shut(at),
+            "shut" => Hand::Shut(at + MEASURED_ANEW),
+            _ => return None,
+        };
+        Some((key_of(computer, root), hand))
+    };
+    lines.lines().filter_map(read).collect()
+}
+
+fn hand_lines<'a>(hands: impl Iterator<Item = (&'a String, &'a Hand)>) -> String {
+    let mut lines: Vec<String> = hands
+        .filter(|(key, _)| !key.contains('\n'))
+        .map(|(key, hand)| match hand {
+            Hand::Opened(at) => format!("{key}\topened\t{at}\n"),
+            Hand::Shut(at) => format!("{key}\tshut\t{at}\n"),
+        })
+        .collect();
+    lines.sort_unstable();
+    lines.concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_hand_did_to_the_drawers_reads_back() {
+        let hands = [("local\t/code/orbit", Hand::Opened(50)), ("workbench\t", Hand::Shut(70)), ("local\t/srv/shop floor", Hand::Shut(90))].map(|(key, hand)| (key.to_owned(), hand));
+        let lines = hand_lines(hands.iter().map(|(key, hand)| (key, hand)));
+        assert_eq!(lines, "local\t/code/orbit\topened\t50\nlocal\t/srv/shop floor\tshut\t90\nworkbench\t\tshut\t70\n");
+        // One of another computer stays shut for the same word, though the
+        // two clocks were measured anew.
+        assert_eq!(hands_from(&lines), [("local\t/code/orbit".to_owned(), Hand::Opened(50)), ("local\t/srv/shop floor".to_owned(), Hand::Shut(90)), ("workbench\t".to_owned(), Hand::Shut(130))]);
+        // What a later version or a broken disk wrote is passed over.
+        assert_eq!(hands_from("local\t/code/orbit\nlocal\t/code/orbit\ttaken\t4\nlocal\t/code/orbit\tshut\tsoon\n\n"), []);
+    }
+
+    #[test]
+    fn a_time_is_told_in_minutes_hours_and_days() {
+        let now = 1_000_000_000;
+        let told = [0, 59, 60, 3599, 3600, 86_399, 86_400, 900_000].map(|seconds| ago(now, now - seconds));
+        assert_eq!(told, ["now", "now", "1m", "59m", "1h", "23h", "1d", "10d"]);
+        assert_eq!(ago(now, 0), "");
+        // A clock that was put back since.
+        assert_eq!(ago(now, now + 90), "now");
+    }
+}

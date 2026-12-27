@@ -66,6 +66,8 @@ pub enum Icon {
     Settings,
     Computers,
     Monitor,
+    /// The same struck through: a computer that does not answer.
+    Unreached,
     Server,
     Refresh,
     Pencil,
@@ -138,9 +140,6 @@ pub enum Icon {
     SpeakerOff,
     /// A page that keeps nothing: a hat over glasses.
     Private,
-    /// A temp project's tile: a rounded frame in dashes, for what is not
-    /// saved. In a box of 22 points it is 20 across and its line one wide.
-    Dashed,
     /// Where the strip is the window's top (Linux): the primary menu, three
     /// lines; and the window's own buttons, drawn in an 11-point box with
     /// one pen: minimize, maximize, restore while maximized, and close.
@@ -333,41 +332,6 @@ fn frame((x, y): Point, (width, height): Point, corner: f64) -> Part {
     round([(x, y), (x + width, y), (x + width, y + height), (x, y + height), (x, y)], corner)
 }
 
-/// A rounded frame in dashes with round ends: twelve round it, one at the
-/// middle of each side and two about each corner, so that it looks the same
-/// from every side. `inset` is where its line runs from the box's edge.
-fn dashed(inset: f64, corner: f64, pen: f64) -> Vec<Part> {
-    const DASHES: usize = 12;
-    let (near, far) = (inset, BOX - inset);
-    let mut path = vec![(BOX / 2.0, near)];
-    path.extend(arc((far - corner, near + corner), corner, -0.25, 0.0));
-    path.extend(arc((far - corner, far - corner), corner, 0.0, 0.25));
-    path.extend(arc((near + corner, far - corner), corner, 0.25, 0.5));
-    path.extend(arc((near + corner, near + corner), corner, 0.5, 0.75));
-    path.push((BOX / 2.0, near));
-    let lengths: Vec<f64> = path.windows(2).map(|ends| (ends[1].0 - ends[0].0).hypot(ends[1].1 - ends[0].1)).collect();
-    let whole: f64 = lengths.iter().sum();
-    // The point so far along the path, which comes round to its start.
-    let at = |along: f64| {
-        let mut left = along.rem_euclid(whole);
-        for (ends, &length) in path.windows(2).zip(&lengths) {
-            if left <= length && length > 0.0 {
-                let part = left / length;
-                return (ends[0].0 + (ends[1].0 - ends[0].0) * part, ends[0].1 + (ends[1].1 - ends[0].1) * part);
-            }
-            left -= length;
-        }
-        path[0]
-    };
-    let (step, on) = (whole / DASHES as f64, whole / DASHES as f64 * 0.36);
-    (0..DASHES)
-        .map(|dash| {
-            let from = dash as f64 * step - on / 2.0;
-            thick(stroke((0..=6).map(|n| at(from + on * f64::from(n) / 6.0)).collect()), pen)
-        })
-        .collect()
-}
-
 /// A gear: eight teeth round a wheel, a hole in its middle.
 fn gear() -> Vec<Part> {
     let mut rim = Vec::new();
@@ -501,7 +465,14 @@ fn shape(icon: Icon) -> Vec<Part> {
             frame((10.2, 6.2), (4.0, 7.0), 1.2),
         ],
         // A screen and the line of its foot, without a stand.
-        Icon::Monitor => vec![frame((1.8, 2.6), (12.4, 8.6), 1.8), line([(5.6, 13.6), (10.4, 13.6)])],
+        Icon::Monitor | Icon::Unreached => {
+            let mut parts = vec![frame((1.8, 2.6), (12.4, 8.6), 1.8), line([(5.6, 13.6), (10.4, 13.6)])];
+            if icon == Icon::Unreached {
+                parts.push(thick(line([(2.0, 1.2), (14.6, 14.4)]), 4.0).cut());
+                parts.push(line([(1.6, 1.4), (14.2, 14.6)]));
+            }
+            parts
+        }
         Icon::Server => vec![
             frame((2.2, 2.8), (11.6, 4.4), 1.3),
             frame((2.2, 8.8), (11.6, 4.4), 1.3),
@@ -713,10 +684,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             ring((11.0, 11.3), 2.1),
             line([(7.1, 11.0), (8.9, 11.0)]),
         ],
-        // Its line a point wide and half a point inside a tile of 20, where
-        // it is drawn in a box of 22: on whole pixels at one and at two to
-        // a point.
-        Icon::Dashed => dashed(1.5 * BOX / 22.0, 4.5 * BOX / 22.0, BOX / 22.0),
     }
 }
 
@@ -762,6 +729,7 @@ mod tests {
         Icon::Settings,
         Icon::Computers,
         Icon::Monitor,
+        Icon::Unreached,
         Icon::Server,
         Icon::Refresh,
         Icon::Pencil,
@@ -814,7 +782,6 @@ mod tests {
         Icon::Handset,
         Icon::Foldable,
         Icon::Tablet,
-        Icon::Dashed,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

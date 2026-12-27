@@ -13,6 +13,9 @@ pub(super) struct ProjectActions {
     /// person does something else: into its field, once each has that.
     waiting: Vec<Opening>,
     failure: Option<String>,
+    /// Where that is about a computer that was waited for: what it was waited
+    /// for with, for the button that tries it again.
+    pub(super) again: Option<(String, computers::Then)>,
 }
 
 impl Viewer {

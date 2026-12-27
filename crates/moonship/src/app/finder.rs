@@ -1823,12 +1823,13 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         let branches = ws.branches().map(|(.., branch)| branch).collect::<Vec<_>>().join(" ");
         let more = [&ws.project, &branches, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &sleeps(asleep).to_owned(), &ws.folder, &pull];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
-        // A temp project by its sign, and beside "Temp" its folder.
-        let aside = if ws.temp { format!("{} · {}", row.aside(), bar.abbreviate(&ws.folder)) } else { row.aside().to_owned() };
+        // Without a project by its sign, and by the folder it is in.
+        let of = if ws.temp { super::sidebar::NO_PROJECT } else { row.aside() };
+        let aside = if ws.temp { format!("{of} · {}", bar.abbreviate(&ws.folder)) } else { of.to_owned() };
         found.push(Entry {
             goal: Goal::Row(Action::Open { computer: computer.to_owned(), workspace: ws.id.clone(), terminal: row.terminal }),
             face: if ws.temp { Face::Icon(Icon::Prompt) } else { Face::Tile(letters, hue) },
-            words: [fold(&row.name), fold(row.aside()), fold(&more.map(String::as_str).join(" "))],
+            words: [fold(&row.name), fold(of), fold(&more.map(String::as_str).join(" "))],
             name: row.name.clone(),
             aside,
             end: end.clone(),

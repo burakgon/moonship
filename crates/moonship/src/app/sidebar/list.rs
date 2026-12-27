@@ -1,16 +1,25 @@
-//! The one list: a heading for each computer, its projects under it, and
-//! under a project the agents in its own folder and then the workspaces made
-//! for a task, each agent with the Helpers it has at work. What a press does
-//! carries names: two computers may use the same numbers.
+//! The one list of all computers: each project where the person last wrote in
+//! it, its drawer open or shut, and in it the agents at work in its own
+//! folder and the workspaces made for a task, the one written to last on top,
+//! each agent with the Helpers it has at work. What a press does carries
+//! names: two computers may use the same numbers.
 use super::*;
 use super::foot_row::Button;
 use crate::app::foot::Piece;
-use crate::app::projects::{self, Workspace};
-use crate::rows::{Mark as Placed, Put, Row};
+use crate::app::projects::{self, Arriving, Stage, Workspace};
+use crate::rows::{Mark as Placed, Place as Of, Put, Row};
 use std::fmt::Write as _;
 
-mod temp;
+#[cfg(test)]
+mod cases;
+mod drawers;
+mod drawing;
+pub mod kept;
+mod layout;
 mod windowed;
+pub(super) use drawers::Drawer;
+pub(super) use drawing::tile_marks;
+use drawers::{Times, ago};
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// user.
@@ -49,6 +58,17 @@ impl State {
             State::Waiting => "waiting blocked attention question approval bekliyor soru onay",
             State::Failed => "failed error hata başarısız",
         }
+    }
+
+    /// Whether a row says it with a sign: one at rest has none.
+    fn signed(self) -> bool {
+        !matches!(self, State::Quiet | State::Asleep)
+    }
+
+    /// Whether what is said with it is said to the person: a question, an
+    /// answer nobody read, a failure, and how a plan goes on.
+    fn tells(self) -> bool {
+        self.wants() || self == State::Plan
     }
 
     /// Whether it wants the person: its sign leads to it.
@@ -96,13 +116,27 @@ impl State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub terminal: u32,
+    /// Who it is, by its program or its own word; and its mark, which stands
+    /// in its row where it is not the one new work starts with there. Where
+    /// it runs in another account than that, its mark has that one's colour.
+    who: String,
     icon: Icon,
+    unusual: bool,
+    hue: Option<usize>,
+    /// It is no agent: another program that only wants the user.
+    rings: bool,
     name: String,
     /// How much of the name it shares with another one's beside it.
     shared: usize,
+    /// What it says or does. Said to the person it is its row's second line,
+    /// else it is in the row's tip alone.
     line: String,
+    told: bool,
     /// For how long it has been as it is; empty where that is not known.
     age: String,
+    /// When the person last wrote to it, and how long ago that is.
+    times: Times,
+    ago: String,
     pub(super) state: State,
     inferred: bool,
     /// Where the person put it, if they did: an agent in a project's own
@@ -112,76 +146,100 @@ pub struct Agent {
     pub(super) touched: Option<u64>,
     /// Whether the person muted it, as an agent of a project's own folder.
     pub(super) muted: bool,
+    /// Whether they pinned its tab.
+    pinned: bool,
 }
 
 impl Agent {
     pub(super) fn name(&self) -> &str {
         &self.name
     }
-
-    /// Whether there is something for the second line of its row.
-    fn says(&self) -> bool {
-        !self.line.is_empty() || !self.age.is_empty()
-    }
-}
-
-/// How tall a row under a project is: with a second line or without.
-fn tall(says: bool) -> f64 {
-    if says { 42. } else { 30. }
 }
 
 /// A Helper at work, under the agent that opened it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Helper {
-    pub terminal: u32,
-    icon: Icon,
     /// The agent whose row it stands under, if that has one.
     pub(super) under: Option<u32>,
-    name: String,
-    line: String,
-    pub(super) state: State,
-    inferred: bool,
+    agent: Agent,
+}
+
+impl std::ops::Deref for Helper {
+    type Target = Agent;
+
+    fn deref(&self) -> &Agent {
+        &self.agent
+    }
+}
+
+/// A project that is on its way there, in the place it will have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Coming {
+    pub stage: Stage,
+    /// How far its clone is, of a hundred, where that was heard.
+    pub percent: Option<u8>,
 }
 
 /// A workspace as the list shows it, on whichever computer it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub workspace: String,
-    /// The folder of its project, and what that is called.
+    /// The folder of its project, and what that is called. Everything without
+    /// a project is in one drawer, whose folder is "".
     pub(super) root: String,
     pub(super) project: String,
     /// The Terminal to show for it: none while it is closed.
     pub terminal: Option<u32>,
     letters: String,
     hue: usize,
+    /// What it is called: a piece of work by the name of its first agent.
     pub name: String,
     /// How much of the name it shares with another project's.
     pub(super) shared: usize,
     /// Its branch, or the project it belongs to.
     aside: String,
     folder: String,
-    /// That folder is one of its own, not the project's.
+    /// It works in a folder of its own, and not in its project's: the pull
+    /// request of its branch is told on its row.
     apart: bool,
+    /// The issue it works on, as its branch or its name tells it: "#31".
+    issue: String,
     /// What the one agent says that asks most of the user, for how long, and
     /// how it goes: as if there were no other.
     line: String,
+    /// That is said to the person, though no agent of it is there to say it:
+    /// why it could not be started, or that it is being deleted.
+    told: bool,
     age: String,
     pub state: State,
     inferred: bool,
+    /// When the person last wrote there, and how long ago that is; and the
+    /// same of all of its project.
+    times: Times,
+    ago: String,
+    whole: Times,
+    whole_ago: String,
     /// The Terminal the user was in last.
     last: Option<u32>,
     /// It is the project's own folder, which the project's heading stands
     /// for, and not made for one task.
     pub(super) own: bool,
-    /// Its project is archived out of the list (0.31).
+    /// Its project is archived out of the list (0.31), or pinned to its top.
     pub(super) archived: bool,
-    /// In the order of their tabs.
+    pinned: bool,
+    /// The person pinned a tab of it: a piece of work stands over the others
+    /// of its project.
+    lifted: bool,
+    /// Real agents first, then other programs that want the user, each in
+    /// the order of their tabs.
     pub(super) agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
     /// It was asked for here and is not made yet.
     pub start: Option<u64>,
+    /// Its project is on its way: its folder is not there yet.
+    pub(super) coming: Option<Coming>,
     /// Where the person put it, if they did: a workspace made for a task.
     pub put: Option<Placed>,
     /// Its alerts are muted.
@@ -192,17 +250,18 @@ pub struct Entry {
     /// the one whose list this is. And whether its project has another.
     elsewhere: Option<&'static str>,
     project_windowed: bool,
-    /// A temp project: a row of its own after its computer's projects,
-    /// never under one. Its `root` is a key of its own, not the folder of
-    /// the project it may be in, and `tabs` how many tabs it holds.
+    /// It stands in no project: a folder as it is, with what is open in it.
     pub(super) temp: bool,
-    tabs: usize,
 }
 
 impl Entry {
     /// The project's name, as its heading has it.
     pub(super) fn heading(&self) -> &str {
-        if self.own { &self.name } else { &self.project }
+        match self {
+            Entry { temp: true, .. } => NO_PROJECT,
+            Entry { own: true, .. } => &self.name,
+            _ => &self.project,
+        }
     }
 
     pub fn aside(&self) -> &str {
@@ -222,34 +281,43 @@ impl Entry {
         self.inferred
     }
 
-    /// Whether its agents have rows of their own. A workspace made for a
-    /// task is called by what its one agent is at: that needs no second row.
-    fn spreads(&self) -> bool {
-        self.agents.len() > usize::from(!self.own)
+    /// The agent whose row is that of the workspace itself: a piece of work
+    /// goes by its first one.
+    fn one(&self) -> Option<&Agent> {
+        self.agents.first().filter(|_| !self.own)
     }
 
-    /// The tab a press on its row shows: the one that wants its person, else
-    /// the one they were in last. Agents with rows of their own want them
-    /// there.
+    /// The agents that have rows of their own beside it, by their places.
+    fn others(&self) -> std::ops::Range<usize> {
+        usize::from(!self.own).min(self.agents.len())..self.agents.len()
+    }
+
+    /// Whether a press on its row leads back to where the person was in it:
+    /// with one agent it does, with several each leads to its own.
+    fn alone(&self) -> bool {
+        self.others().is_empty()
+    }
+
+    /// The tab a press on its row shows.
     fn opens(&self) -> Option<u32> {
-        if self.spreads() { self.last } else { self.terminal }
+        match self.one() {
+            Some(first) if !self.alone() => Some(first.terminal),
+            _ => self.left(),
+        }
+    }
+
+    /// The tab that a way to the workspace itself leads to: the one that
+    /// wants its person, else the one they were in last. Agents with rows of
+    /// their own want them there.
+    fn left(&self) -> Option<u32> {
+        if self.alone() { self.terminal } else { self.last }
     }
 
     /// Whether a Terminal of it has a row to itself.
     fn has_row(&self, id: u32) -> bool {
-        self.helpers.iter().any(|helper| helper.terminal == id) || self.spreads() && self.agents.iter().any(|agent| agent.terminal == id)
+        self.helpers.iter().any(|helper| helper.terminal == id) || self.agents[self.others()].iter().any(|agent| agent.terminal == id)
     }
 
-    /// The agent whose row is the workspace's own.
-    fn one(&self) -> Option<&Agent> {
-        self.agents.first().filter(|_| !self.spreads())
-    }
-
-    /// Whether the row of a task has a second line: for what its one agent
-    /// says, and for news of any other program.
-    fn says(&self) -> bool {
-        self.one().is_some_and(Agent::says) || self.agents.is_empty() && self.state != State::Quiet
-    }
 }
 
 /// A project's heading, as its menu is made from it: its computer, its
@@ -263,9 +331,8 @@ pub struct Heading {
     pub own: Option<String>,
 }
 
-/// What a project whose rows are folded away tells in its heading.
+/// All that goes on in a project, told as one.
 struct Sum {
-    agents: usize,
     state: State,
     inferred: bool,
     /// The one it tells of, where that one wants the user: its workspace,
@@ -273,21 +340,31 @@ struct Sum {
     wants: Option<(usize, Option<u32>)>,
 }
 
+/// What everything without a project is called.
+pub const NO_PROJECT: &str = "No Project";
+
+/// The computer here, beside the name of a project that another has too.
+const HERE: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" };
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub name: String,
     pub status: String,
     pub detail: String,
     pub rows: Vec<Entry>,
-    /// It has no project to start a branch in yet.
+    /// It has no project at all yet.
     pub bare: bool,
-    /// It opens temp projects: its "+" does with the modifier held.
-    pub temps: bool,
+    /// Its projects are told: until then there is what it told last.
+    pub told: bool,
+    /// Who gave its Terminals their numbers.
+    pub keeper: String,
+    /// When what is kept of it was told, where it does not tell now.
+    pub heard: u64,
 }
 
 impl Group {
     pub fn local() -> Self {
-        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, temps: false }
+        Self { name: "local".into(), status: "local".into(), detail: "This computer".into(), rows: vec![], bare: false, told: false, keeper: String::new(), heard: 0 }
     }
 
     pub fn title(&self) -> &str {
@@ -298,17 +375,29 @@ impl Group {
         }
     }
 
-    /// Its title as a sentence has it: "this Mac", or its name.
-    pub(super) fn place(&self) -> &str {
-        match self.name.as_str() {
-            "local" if cfg!(target_os = "macos") => "this Mac",
-            "local" => "this computer",
-            name => name,
+    pub(super) fn connected(&self) -> bool {
+        matches!(self.status.as_str(), "local" | "online")
+    }
+
+    /// Whether it does not answer, and the list has what it told last:
+    /// nobody knows what goes on there now.
+    pub(super) fn lost(&self) -> bool {
+        !self.connected()
+    }
+
+    /// What its rows say while it does not answer: that it is tried again, why
+    /// it cannot be reached where that is known, and how old they are.
+    fn state(&self) -> String {
+        let says = if self.detail.is_empty() { "Retrying…" } else { &self.detail };
+        match ago(crate::core::seconds(), self.heard).as_str() {
+            "" | "now" => says.to_owned(),
+            ago => format!("{says} · as of {ago} ago"),
         }
     }
 
-    pub(super) fn connected(&self) -> bool {
-        matches!(self.status.as_str(), "local" | "online")
+    /// Whether the list has anything of it.
+    fn listed(&self) -> bool {
+        self.connected() || !self.rows.is_empty()
     }
 
     /// The workspaces of the project whose first one this is.
@@ -318,24 +407,23 @@ impl Group {
         &rest[..same]
     }
 
-    /// Whether there is anything under the heading of the project whose
-    /// first workspace this is.
-    fn folds(&self, first: usize) -> bool {
-        let block = self.block(first);
-        block.len() > 1 || block.iter().any(|entry| !entry.own || entry.spreads() || !entry.helpers.is_empty())
+    /// Where each of its projects begins.
+    fn projects(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.rows.len()).filter(|&at| at == 0 || self.rows[at].root != self.rows[at - 1].root)
     }
 
-    /// All that goes on in a project, told as one.
-    /// Asleep only where every agent there is. What was archived has no row
-    /// and is not among them: once its agent asks something, it is back.
+    /// All that goes on in a project, told as one: by what asks most of the
+    /// user. What was archived has no row and is not among them: once its
+    /// agent asks something, it is back.
     fn sum(&self, first: usize) -> Sum {
-        let mut sum = Sum { agents: 0, state: State::Asleep, inferred: false, wants: None };
+        let mut sum = Sum { state: State::Asleep, inferred: false, wants: None };
+        if self.lost() {
+            return Sum { state: State::Quiet, ..sum };
+        }
         let mut told = false;
         let listed = |put: Option<Placed>| put.is_none_or(|mark| mark.put != Put::Archived);
         for (at, entry) in (first..).zip(self.block(first)).filter(|(_, entry)| listed(entry.put)) {
-            let agents = entry.agents.iter().filter(|agent| listed(agent.put));
-            sum.agents += agents.clone().count();
-            let agents = agents.map(|agent| (agent.terminal, agent.state, agent.inferred));
+            let agents = entry.agents.iter().filter(|agent| listed(agent.put)).map(|agent| (agent.terminal, agent.state, agent.inferred));
             let left = |under: Option<u32>| entry.agents.iter().any(|agent| Some(agent.terminal) == under && !listed(agent.put));
             let helpers = entry.helpers.iter().filter(|helper| !left(helper.under)).map(|helper| (helper.terminal, helper.state, helper.inferred));
             for (terminal, state, inferred) in agents.chain(helpers) {
@@ -358,26 +446,31 @@ impl Group {
         sum
     }
 
-    /// Whom the sign of what is folded leads to, by the name its row has
+    /// Whom the sign of a shut project leads to, by the name its row has
     /// where that is open, and what they say.
     fn leads_to(&self, sum: &Sum) -> Option<String> {
         let (row, terminal) = sum.wants?;
         let entry = self.rows.get(row)?;
-        let agents = entry.agents.iter().map(|agent| (agent.terminal, if entry.spreads() { &agent.name } else { &entry.name }, &agent.line));
-        let helpers = entry.helpers.iter().map(|helper| (helper.terminal, &helper.name, &helper.line));
-        let (name, line) = agents.chain(helpers).find(|(id, ..)| Some(*id) == terminal).map_or((&entry.name, &entry.line), |(_, name, line)| (name, line));
+        let helpers = entry.helpers.iter().map(|helper| &**helper);
+        let said = entry.agents.iter().chain(helpers).find(|agent| Some(agent.terminal) == terminal);
+        let (name, line) = said.map_or((&entry.name, &entry.line), |agent| (&agent.name, &agent.line));
         Some(if line.is_empty() { format!("Go to {name}") } else { format!("Go to {name} · {line}") })
     }
 
-    /// What stands beside the name of a computer that is not connected. The
-    /// full reason belongs in the tip and in Computers.
-    fn state(&self) -> &str {
-        match self.status.as_str() {
-            "local" | "online" => "",
-            "offline" => "Connect",
-            "retrying" => "Retrying…",
-            _ => self.detail.split(" · ").next().unwrap_or_default(),
-        }
+    /// Where a press on a project's name leads: to the conversation the
+    /// person last wrote in, or to the Terminal they last looked at where no
+    /// agent is; to none where nothing of it is open. What was put away is
+    /// gone to only where there is nothing else.
+    fn last_of(&self, first: usize) -> Option<u32> {
+        let agents = self.block(first).iter().flat_map(|entry| entry.agents.iter().map(move |agent| (entry, agent))).filter(|(_, agent)| !agent.rings);
+        // A piece of work is as late as its row says; of several agents in it
+        // each has its own time beside that.
+        let last = agents.max_by_key(|(entry, agent)| {
+            let row = if entry.own { agent.times } else { entry.times.or_later(agent.times) };
+            (entry.put.is_none() && agent.put.is_none(), row.wrote, row.looked, agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))
+        });
+        let open = || self.block(first).iter().rev().filter(|entry| entry.last.is_some()).max_by_key(|entry| (entry.put.is_none(), entry.times.looked, entry.times.wrote));
+        last.map(|(_, agent)| agent.terminal).or_else(|| open()?.last)
     }
 }
 
@@ -387,22 +480,24 @@ pub enum Action {
     Hide,
     New,
     Search,
-    Computer(String),
-    /// New work on one computer.
-    Start(String),
     /// A workspace where it was left: in a tab of it, or where none is open
     /// on the page for new work, at its folder.
     Open { computer: String, workspace: String, terminal: Option<u32> },
     /// The page for new work at the folder of a workspace.
     Work { computer: String, workspace: String },
-    /// Puts away what is under a project's heading, or shows it again.
+    /// A project's name: opens its drawer, and goes to the conversation the
+    /// person last wrote in there, or to the Terminal they last looked at; to
+    /// the page for new work where nothing of it is open.
+    Project { computer: String, project: String, terminal: Option<u32> },
+    /// Opens the drawer of a project, or shuts it.
     Fold { computer: String, project: String },
+    /// Shows the older rows of a project, which are under one line.
+    Older { computer: String, project: String },
+    /// A project on its way that has no conversation to go to: the page it
+    /// was asked for on, by its id.
+    Coming { computer: String, id: String },
     /// The page of a project, where new work is written.
     Add { computer: String, project: String },
-    /// The settings of the project of a workspace, by its id (0.30).
-    ProjectSettings(String),
-    /// Add Project, on one computer (0.30).
-    AddProject(String),
     /// A scheduled task's row: its last run's conversation (0.31).
     Task(usize),
     /// The bar's "can work": whether to go on with the account that can
@@ -433,8 +528,8 @@ pub enum Action {
     Snooze { computer: String, row: Row },
     /// Shows a project's rows put away, or folds them.
     Shelf { computer: String, project: String },
-    /// Shows a computer's archived projects, or leaves them out (0.31).
-    Archived { computer: String },
+    /// Shows the archived projects, or leaves them out (0.31).
+    Archived,
     /// What the list shows, from the control at its head.
     Filter,
     /// The notifications, from the bell.
@@ -459,13 +554,9 @@ pub enum Action {
     /// The menu of the "…" of that bar: what else is done to the rows
     /// chosen, all together.
     ChosenMenu,
-    /// A temp project on a computer, from the "+" of its heading with the
-    /// modifier held: in the folder in front, or in the home of another.
+    /// New work on a computer without a project: the "+" of the drawer that
+    /// has what stands there without one.
     Temp(String),
-    /// The menu of a temp project of the computer in front, from the "⋯"
-    /// at its row's end, and Close Temp Project from the "×": by its id.
-    TempMenu(String),
-    CloseTemp(String),
 }
 
 /// Where rows are put, or what is done to them.
@@ -494,97 +585,55 @@ pub enum Quick {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    Computer(usize),
-    Start(usize),
-    /// The heading of a project, by its first workspace.
+    /// The heading of a project, by its first workspace: also of one that is
+    /// on its way, and of all that is in none.
     Project(usize, usize),
-    /// The tile there, which folds what is under it, and the "+" at its end.
-    Fold(usize, usize),
+    /// The tile there, which opens its drawer and shuts it, and the "+" at its
+    /// end.
+    Arrow(usize, usize),
     Add(usize, usize),
-    /// The gear there, to the project's settings (0.30).
-    Gear(usize, usize),
-    /// The sign at the end of a folded project, where it tells of one that
-    /// wants the user: a press on it goes there.
+    /// The sign at the end of a shut one, where it tells of one that wants
+    /// the user: a press on it goes there.
     Sign(usize, usize),
-    /// A workspace made for a task.
+    /// A workspace made for a task, by its first agent, or a folder without a
+    /// project that has shells alone.
     Entry(usize, usize),
     Agent(usize, usize, usize),
     Helper(usize, usize, usize),
-    Folder(usize),
+    /// The line of a project's rows that were not written in for long.
+    Older(usize, usize),
     /// A scheduled task's one row, by its place among the tasks told
     /// (0.31).
     Task(usize, usize),
     /// The line at a project's foot that holds its rows put away.
     Shelf(usize, usize),
-    /// The line at a computer's foot, "1 archived · Show", with how many of
-    /// its projects are archived (0.31).
-    Archived(usize, usize),
     /// A button over the row of a task, or of an agent of it.
     Quick(usize, usize, Option<usize>, Quick),
-    /// A temp project's row, and at its end under the pointer its menu and
-    /// what closes it.
-    Temp(usize, usize),
-    TempMore(usize, usize),
-    TempClose(usize, usize),
-    /// Under a computer's heading, where what the list shows leaves none of
-    /// its projects: that nothing matches, and the way back to all of it.
-    Nothing(usize),
-    ShowAll(usize),
-}
-
-/// Where a row's icon has its middle and where its words begin, in points
-/// from the row's left: under those of "New Work" and "Search".
-const MIDDLE: f64 = 18.;
-const WORDS: f64 = 36.;
-/// How much further in a row stands that belongs to the one above it: its
-/// icon comes under the other's words.
-const STEP: f64 = 18.;
-/// How far before a folded project's sign its "+" stands.
-const SIGNED: f64 = 28.;
-
-/// What a project's line shows beside its name: the arrow in place of its
-/// tile and the "+" at its end while the pointer is over it, and folded
-/// what goes on under it.
-struct Beside {
-    arrow: Option<Icon>,
-    sum: Option<Sum>,
-    adds: bool,
-}
-
-/// What a row under a project says.
-struct Said<'a> {
-    icon: Icon,
-    name: &'a str,
-    shared: usize,
-    /// It is at work in a copy of its own, not in the project's folder.
-    apart: bool,
-    line: &'a str,
-    age: &'a str,
-    state: State,
-    inferred: bool,
-    /// Its agent is a job its shell holds stopped (0.29).
-    stopped: bool,
-    /// The colour of the profile it runs in, as a mark before its name.
-    hue: Option<usize>,
-    /// Where the person put it: drawn back, with its mark at its end.
-    put: Option<Put>,
-    /// Its alerts are muted: a sign after its name.
-    muted: bool,
-    /// The pointer is over it: its buttons stand at its end.
-    quick: bool,
-    /// What Git waits on in its folder, as "2 conflicts", and in which color
-    /// of a status, or nothing.
-    held: Option<(&'a str, usize)>,
-    /// The other window it is in, where the row says so.
-    elsewhere: Option<&'static str>,
+    /// At the list's end: "1 archived · Show", with how many projects are
+    /// archived (0.31).
+    Archived(usize),
+    /// Where what the list shows leaves none of the projects: that nothing
+    /// matches, and the way back to all of it.
+    Nothing,
+    ShowAll,
+    /// Where there is no project at all.
+    Folder,
 }
 
 impl Kind {
     /// The project it is the heading of, or a part of that heading.
     fn heading(self) -> Option<(usize, usize)> {
         match self {
-            Kind::Project(group, row) | Kind::Fold(group, row) | Kind::Add(group, row) | Kind::Gear(group, row) | Kind::Sign(group, row) => Some((group, row)),
+            Kind::Project(group, row) | Kind::Arrow(group, row) | Kind::Add(group, row) | Kind::Sign(group, row) => Some((group, row)),
             _ => None,
+        }
+    }
+
+    /// The computer it is of, and the workspace, by their places.
+    fn of(self) -> Option<(usize, usize)> {
+        match self {
+            Kind::Entry(group, row) | Kind::Agent(group, row, _) | Kind::Helper(group, row, _) | Kind::Older(group, row) | Kind::Shelf(group, row) | Kind::Quick(group, row, ..) => Some((group, row)),
+            heading => heading.heading(),
         }
     }
 }
@@ -599,9 +648,16 @@ pub struct List {
     pub(super) groups: Vec<Group>,
     /// The computer this window looks at: its rows are its own Bar's.
     pub(super) active: String,
-    folded: HashSet<String>,
-    /// The projects folded, each by its computer's name and its folder.
-    away: HashSet<(String, String)>,
+    /// In which order the projects of all of them stand and which drawers
+    /// are open, and what that came to last.
+    order: super::order::Order,
+    drawers: Vec<Drawer>,
+    /// The projects whose rows are in sight, by their places.
+    opened: HashSet<(usize, usize)>,
+    /// When it was taken last, and what a hand did to the drawers as it was
+    /// kept last.
+    taken: u64,
+    kept: String,
     pub(super) places: Vec<Place>,
     scroll: f64,
     most: f64,
@@ -612,17 +668,14 @@ pub struct List {
     /// The projects whose rows put away are shown, each by its computer's
     /// name and its folder.
     pub(super) shelves: HashSet<(String, String)>,
-    /// The computers whose archived projects are shown (0.31).
-    pub(super) archived: HashSet<String>,
+    /// Whether the archived projects are shown (0.31).
+    archived: bool,
     /// What the list shows, as the person chose it last.
     pub(super) seeing: super::tidy::Seeing,
     /// The rows chosen with ⌘ or Shift, each by its computer, and the one a
     /// Shift-click goes from.
     pub(super) picked: Vec<(String, Row)>,
     pub(super) anchor: Option<(String, Row)>,
-    /// What is kept of temp projects: whether the "+" shows their sign, and
-    /// when each was first seen.
-    temps: temp::Temps,
 }
 
 impl Default for List {
@@ -630,30 +683,30 @@ impl Default for List {
         Self {
             groups: vec![Group::local()],
             active: "local".into(),
-            folded: HashSet::new(),
-            away: HashSet::new(),
+            order: Default::default(),
+            drawers: Vec::new(),
+            opened: HashSet::new(),
+            taken: 0,
+            kept: String::new(),
             places: Vec::new(),
             scroll: 0.,
             most: 0.,
             reveal: true,
             unread: crate::app::releases::unread(),
             shelves: HashSet::new(),
-            archived: HashSet::new(),
+            archived: false,
             seeing: super::tidy::Seeing::load(),
             picked: Vec::new(),
             anchor: None,
-            temps: Default::default(),
         }
     }
 }
 
 impl List {
     /// The one list goes on as another computer comes in front, whose `self`
-    /// was. When each temp project was first seen stays with its computer.
+    /// was.
     pub(super) fn go_on_from(&mut self, old: &mut List) {
-        let temps = std::mem::take(&mut self.temps);
         *self = std::mem::take(old);
-        old.temps = std::mem::replace(&mut self.temps, temps);
         self.reveal = true;
     }
 
@@ -661,62 +714,52 @@ impl List {
     pub(super) fn goes_on(&self) -> (bool, bool) {
         (self.scroll > 0.5, self.scroll + 0.5 < self.most)
     }
-}
 
-impl List {
     pub(super) fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
-        let (Kind::Project(group, row)
-        | Kind::Fold(group, row)
-        | Kind::Add(group, row)
-        | Kind::Gear(group, row)
-        | Kind::Sign(group, row)
-        | Kind::Entry(group, row)
-        | Kind::Agent(group, row, _)
-        | Kind::Helper(group, row, _)
-        | Kind::Shelf(group, row)
-        | Kind::Temp(group, row)
-        | Kind::TempMore(group, row)
-        | Kind::TempClose(group, row)
-        | Kind::Quick(group, row, ..)) = kind
-        else {
-            return None;
-        };
+        let (group, row) = kind.of()?;
         let group = self.groups.get(group)?;
         Some((group, group.rows.get(row)?))
     }
 
-    /// Whether what is under a project's heading is put away.
-    pub(super) fn away(&self, computer: &str, project: &str) -> bool {
-        !self.away.is_empty() && self.away.contains(&(computer.to_owned(), project.to_owned()))
+    /// The drawer of a project, by the place of its first workspace.
+    fn drawer(&self, group: usize, first: usize) -> Option<&Drawer> {
+        self.drawers.iter().find(|drawer| (drawer.group, drawer.first) == (group, first))
     }
 
     fn action(&self, kind: Kind) -> Option<Action> {
-        let name = |group: usize| Some(self.groups.get(group)?.name.clone());
+        // Of which computer, and which of its projects.
+        let of = || self.entry(kind).map(|(group, first)| (group.name.clone(), first.root.clone()));
         Some(match kind {
-            Kind::Computer(group) => Action::Computer(name(group)?),
-            // "+" adds a project to its computer by any of its three ways.
-            Kind::Start(group) => Action::AddProject(name(group)?),
-            Kind::Folder(group) => Action::Folder(name(group)?),
+            Kind::Folder => Action::Folder(self.active.clone()),
             Kind::Task(_, task) => Action::Task(task),
-            Kind::Fold(..) => {
-                let (group, first) = self.entry(kind)?;
-                Action::Fold { computer: group.name.clone(), project: first.root.clone() }
+            Kind::Arrow(..) => {
+                let (computer, project) = of()?;
+                Action::Fold { computer, project }
             }
-            // A project's name opens its page, whatever is under it and
-            // whatever of it is open: what is there has a row of its own, or
-            // a number of the keys. Its "+" does the same.
-            Kind::Project(..) | Kind::Add(..) => {
-                let (group, first) = self.entry(kind)?;
-                Action::Add { computer: group.name.clone(), project: first.root.clone() }
+            Kind::Older(..) => {
+                let (computer, project) = of()?;
+                Action::Older { computer, project }
             }
-            Kind::Sign(_, at) => {
+            Kind::Project(at, first) => {
+                let (group, entry) = self.entry(kind)?;
+                let (computer, terminal) = (group.name.clone(), group.last_of(first));
+                match &entry.coming {
+                    Some(_) if terminal.is_none() => Action::Coming { computer, id: entry.workspace.clone() },
+                    Some(_) => Action::Agent { computer, terminal: terminal? },
+                    None => Action::Project { computer, project: self.groups[at].rows[first].root.clone(), terminal },
+                }
+            }
+            Kind::Add(..) => match of()? {
+                (computer, project) if project.is_empty() => Action::Temp(computer),
+                (computer, project) => Action::Add { computer, project },
+            },
+            Kind::Sign(_, first) => {
                 let (group, _) = self.entry(kind)?;
-                match group.sum(at).wants? {
+                match group.sum(first).wants? {
                     (_, Some(terminal)) => Action::Agent { computer: group.name.clone(), terminal },
                     (row, None) => Action::Starting(group.rows.get(row)?.start?),
                 }
             }
-            Kind::Gear(..) => Action::ProjectSettings(self.entry(kind)?.1.workspace.clone()),
             Kind::Entry(..) => {
                 let (group, row) = self.entry(kind)?;
                 if let Some(id) = row.start {
@@ -733,10 +776,10 @@ impl List {
                 Action::Helper { computer: group.name.clone(), terminal: row.helpers.get(at)?.terminal }
             }
             Kind::Shelf(..) => {
-                let (group, first) = self.entry(kind)?;
-                Action::Shelf { computer: group.name.clone(), project: first.root.clone() }
+                let (computer, project) = of()?;
+                Action::Shelf { computer, project }
             }
-            Kind::Archived(group, _) => Action::Archived { computer: self.groups.get(group)?.name.clone() },
+            Kind::Archived(_) => Action::Archived,
             Kind::Quick(group, row, at, quick) => {
                 let row_kind = at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at));
                 let (computer, row) = self.row_of(row_kind)?;
@@ -745,16 +788,9 @@ impl List {
                     Quick::Snooze => Action::Snooze { computer, row },
                 }
             }
-            // As a project's name: its page, at the only folder it has.
-            Kind::Temp(..) => {
-                let (group, row) = self.entry(kind)?;
-                Action::Work { computer: group.name.clone(), workspace: row.workspace.clone() }
-            }
-            Kind::TempMore(..) => Action::TempMenu(self.entry(kind)?.1.workspace.clone()),
-            Kind::TempClose(..) => Action::CloseTemp(self.entry(kind)?.1.workspace.clone()),
-            Kind::Nothing(_) => return None,
+            Kind::Nothing => return None,
             // What the filter's "All" does: its two switches stay.
-            Kind::ShowAll(_) => Action::See(tidy::Seeing { filter: tidy::Filter::All, ..self.seeing }),
+            Kind::ShowAll => Action::See(tidy::Seeing { filter: tidy::Filter::All, ..self.seeing }),
         })
     }
 
@@ -763,7 +799,7 @@ impl List {
     /// folder.
     pub(super) fn row_of(&self, kind: Kind) -> Option<(String, Row)> {
         let (group, entry) = self.entry(kind)?;
-        if entry.start.is_some() {
+        if entry.start.is_some() || entry.coming.is_some() {
             return None;
         }
         let row = match kind {
@@ -774,6 +810,13 @@ impl List {
         };
         Some((group.name.clone(), row))
     }
+}
+
+/// What new work starts with somewhere: its agent, as a person knows it, and
+/// its profile, where the computer lists those.
+struct Usual {
+    agent: &'static str,
+    profile: Option<String>,
 }
 
 /// The first letters of a project's name: of its first two words, or the
@@ -809,67 +852,9 @@ fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
     found
 }
 
-/// The rows a workspace has under its project's heading: where each begins,
-/// its height and what it is.
-fn rows_of(entry: &Entry, group: usize, row: usize) -> Vec<(f64, f64, Kind)> {
-    // The agents of a task that has several stand under its name.
-    // So do those of a temp project, under its name.
-    let step = if entry.temp || !entry.own && entry.spreads() { STEP } else { 0. };
-    let helpers = |under: &dyn Fn(&Helper) -> bool| {
-        let all = entry.helpers.iter().enumerate().filter(|(_, helper)| under(helper));
-        all.map(|(helper, _)| (10. + step + STEP, 26., Kind::Helper(group, row, helper))).collect::<Vec<_>>()
-    };
-    let mut rows = Vec::new();
-    if !entry.own {
-        rows.push((10., tall(entry.says()), Kind::Entry(group, row)));
-    }
-    if !entry.spreads() {
-        rows.extend(helpers(&|_| true));
-        return rows;
-    }
-    for (at, agent) in entry.agents.iter().enumerate() {
-        rows.push((10. + step, tall(agent.says()), Kind::Agent(group, row, at)));
-        rows.extend(helpers(&|helper| helper.under == Some(agent.terminal)));
-    }
-    rows.extend(helpers(&|helper| helper.under.is_none()));
-    rows
-}
-
-/// The tile a project goes by, or a temp project: its letters in its
-/// colours, in grey where nothing of it is open, or an icon in their place.
-pub(super) fn tile_marks(entry: &Entry, tile: Rect, icon: Option<Icon>, closed: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
-    let c = &theme.chrome;
-    if entry.temp {
-        p.sized(tile, Icon::Dashed, 22., c.tertiary);
-        return p.sized(tile, Icon::Prompt, 12., c.secondary);
-    }
-    let (ink, under) = if closed { (c.secondary, c.hover) } else { theme.hue(entry.hue) };
-    p.fill(tile, 6., under);
-    match icon {
-        Some(icon) => p.sized(tile, icon, 15., ink),
-        None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
-    }
-}
-
 /// Whether a workspace is its project's own folder.
-fn own(ws: &Workspace) -> bool {
+pub(super) fn own(ws: &Workspace) -> bool {
     ws.main() || ws.name == ws.project
-}
-
-/// Where the projects are kept that are folded: a line for each, its
-/// computer and its folder there.
-fn away_path() -> Option<std::path::PathBuf> {
-    crate::restore::path().map(|path| path.with_file_name("folded"))
-}
-
-fn folded_from(lines: &str) -> HashSet<(String, String)> {
-    lines.lines().filter_map(|line| line.split_once('\t')).map(|(computer, project)| (computer.to_owned(), project.to_owned())).collect()
-}
-
-fn folded_lines(away: &HashSet<(String, String)>) -> String {
-    let mut lines: Vec<_> = away.iter().map(|(computer, project)| format!("{computer}\t{project}\n")).collect();
-    lines.sort_unstable();
-    lines.concat()
 }
 
 /// How much two names have in common from the start.
@@ -953,57 +938,60 @@ impl Bar {
         }
     }
 
-    /// The second line of a row: what the agent asks or says, or what runs
-    /// there.
-    fn says(&self, id: u32) -> String {
-        let Some(facts) = self.facts.get(&id) else { return String::new() };
-        let folder = || self.abbreviate(&facts.folder);
+    /// What the agent in a Terminal asks or says, or what goes on with it:
+    /// none of one that said nothing, nor of a shell.
+    fn said(&self, id: u32) -> Option<String> {
+        let facts = self.facts.get(&id)?;
         if self.agent(id).is_none() && !facts.conversation {
-            // An agent that has reported nothing yet has nothing to say.
-            if !facts.app.is_empty() {
-                return String::new();
-            }
-            let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program);
-            return if shell && crate::core::SHELLS.contains(&facts.program.as_str()) { folder() } else { self.name(id).into_owned() };
+            return None;
         }
         if facts.exited.is_some() {
-            return "Ended".into();
+            return Some("Ended".into());
         }
         if let Some(says) = asleep(facts) {
-            return says;
+            return Some(says);
         }
         // Its plan's stop says the way it waits, whatever its agent said.
         if let Some(stop) = self.plan_stop(id) {
             let now = crate::core::seconds();
-            return stop.line(now, &crate::plan_stop::clock(now));
+            return Some(stop.line(now, &crate::plan_stop::clock(now)));
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {
             let message = self.workspace_of(id).map_or_else(|| message.to_owned(), |ws| ws.in_a_row(message));
             // What an agent asks is a sentence, however it writes it.
             let mut rest = message.chars();
-            return match rest.next() {
+            return Some(match rest.next() {
                 Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
                 _ => message.clone(),
-            };
+            });
         }
-        match (facts.attention_status(), facts.attention_kind()) {
+        let says = match (facts.attention_status(), facts.attention_kind()) {
             // A bell says no more than that.
-            ("blocked", _) if facts.inferred => "Wants your attention".into(),
-            ("blocked", "auth") => "Sign in to continue".into(),
-            ("blocked", "permission") => "Needs your approval".into(),
-            ("blocked", _) => "Needs your answer".into(),
-            ("error", _) => "Stopped with an error".into(),
-            _ => {
-                let name = self.name(id);
-                if name.is_empty() { folder() } else { name.into_owned() }
-            }
-        }
+            ("blocked", _) if facts.inferred => "Wants your attention",
+            ("blocked", "auth") => "Sign in to continue",
+            ("blocked", "permission") => "Needs your approval",
+            ("blocked", _) => "Needs your answer",
+            ("error", _) => "Stopped with an error",
+            _ => return None,
+        };
+        Some(says.into())
     }
 
-    /// Whether the agent in a Terminal is a job its shell holds stopped.
-    fn stopped(&self, id: u32) -> bool {
-        self.facts.get(&id).is_some_and(Facts::stopped)
+    /// What is told of a Terminal beside its name: what its agent asks or
+    /// says, else what runs there, or where.
+    fn says(&self, id: u32) -> String {
+        if let Some(said) = self.said(id) {
+            return said;
+        }
+        let Some(facts) = self.facts.get(&id) else { return String::new() };
+        // An agent that has reported nothing yet has nothing to say.
+        if !facts.app.is_empty() && self.agent(id).is_none() && !facts.conversation {
+            return String::new();
+        }
+        let shell = facts.name.is_empty() && (facts.title.is_empty() || facts.title == facts.program) && crate::core::SHELLS.contains(&facts.program.as_str());
+        let name = self.name(id);
+        if shell || name.is_empty() { self.abbreviate(&facts.folder) } else { name.into_owned() }
     }
 
     /// For how long the agent in a Terminal has been as it is.
@@ -1015,17 +1003,26 @@ impl Bar {
     /// Whether a Terminal is followed in the list: the agents, from the
     /// moment they are opened until their tab is closed, and any other
     /// program while it wants the user.
-    fn followed(&self, id: u32) -> bool {
-        let Some(facts) = self.facts.get(&id) else { return false };
-        let named = crate::app::new_workspace::agent_title(facts.agent()).is_some() || facts.program == "moonship";
-        named || self.conversation(id) || self.agent(id).is_some_and(|facts| !facts.inferred) || self.state(id) != State::Quiet || self.needs(id)
+    pub(super) fn followed(&self, id: u32) -> bool {
+        self.facts.contains_key(&id) && (!self.rings(id) || self.state(id) != State::Quiet || self.needs(id))
     }
 
-    fn agent_row(&self, id: u32) -> Agent {
-        let (name, state, mut line) = (self.name(id).into_owned(), self.state(id), self.says(id));
-        if self.facts.get(&id).is_some_and(|facts| facts.exited.is_some()) {
-            line = "Ended".into();
-        }
+    /// Whether a Terminal runs no agent: of what is followed, another program
+    /// that only wants the user.
+    pub(super) fn rings(&self, id: u32) -> bool {
+        let Some(facts) = self.facts.get(&id) else { return true };
+        let named = crate::app::new_workspace::agent_title(facts.agent()).is_some() || facts.program == "moonship";
+        !named && !self.conversation(id) && self.agent(id).is_none_or(|facts| facts.inferred)
+    }
+
+    /// An agent as its row has it. `usual` is what new work starts with there.
+    fn agent_row(&self, id: u32, usual: &Usual) -> Agent {
+        let (name, state) = (self.name(id).into_owned(), self.state(id));
+        let facts = self.facts.get(&id);
+        let ended = facts.is_some_and(|facts| facts.exited.is_some());
+        let said = self.said(id);
+        let told = state.tells() && said.as_ref().is_some_and(|said| *said != name);
+        let mut line = if ended { "Ended".into() } else { said.unwrap_or_default() };
         // One that said nothing is told of by its own name, if the row does
         // not say that already.
         if line == name || line.is_empty() {
@@ -1035,19 +1032,35 @@ impl Bar {
         // another workspace goes with its opener's.
         let row = Row::Terminal(self.root(id));
         let (put, touched, muted) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row), self.sidebar.list.muted(&row));
+        let who = facts.map_or("", Facts::agent);
         Agent {
             terminal: id,
-            icon: self.kind(id),
+            who: who.to_owned(),
+            icon: Icon::agent(who),
+            unusual: crate::app::new_workspace::agent_title(who).is_some_and(|title| title != usual.agent),
+            hue: self.profile_of(id).filter(|profile| usual.profile.as_ref() != Some(&profile.id)).and_then(|profile| profile.colour),
+            rings: self.rings(id),
             name,
             shared: 0,
             line,
+            told,
             age: self.age(id),
+            times: self.agent_times(id),
+            ago: String::new(),
             state,
             inferred: self.guessed(id),
             put,
             touched,
             muted,
+            pinned: self.sidebar.pinned.contains(&id),
         }
+    }
+
+    /// What new work starts with in a workspace's project.
+    fn usual(&self, ws: Option<&Workspace>) -> Usual {
+        let profile = self.projects.opens_on(ws);
+        let listed = profile.as_ref().and_then(|id| self.projects.profiles.as_ref()?.iter().find(|profile| profile.id == *id));
+        Usual { agent: listed.map_or(crate::agents::Agent::Claude, |profile| profile.agent).title(), profile }
     }
 
     /// A Helper is listed while it works, asks something or has an answer
@@ -1059,7 +1072,8 @@ impl Bar {
     }
 
     /// This computer's workspaces, those of a project together and its own
-    /// folder first. What holds a pinned Terminal comes before the rest.
+    /// folder first; then the projects that are on their way, and what is in
+    /// none. In which order the list has them is the window's.
     pub fn entries(&self) -> Vec<Entry> {
         let listed = &self.projects.workspaces;
         let mut roots = Vec::<(&str, Vec<&Workspace>)>::new();
@@ -1078,16 +1092,9 @@ impl Bar {
                 *hue = chosen;
             }
         }
-        let pins: Vec<_> = self.sidebar.pinned.iter().map(|&id| self.sidebar.helpers.root(id)).collect();
-        let pinned = |ws: &Workspace| pins.iter().position(|id| ws.terminals.contains(id)).unwrap_or(usize::MAX);
         for (_, all) in &mut roots {
-            all.sort_by_key(|ws| (!own(ws), pinned(ws)));
+            all.sort_by_key(|ws| !own(ws));
         }
-        if !pins.is_empty() {
-            roots.sort_by_key(|(_, all)| all.iter().map(|ws| pinned(ws)).min());
-        }
-        // A pinned project stands first (0.31), the rest as they were.
-        roots.sort_by_key(|(root, _)| !self.projects.pinned(root));
         let rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let order: HashMap<_, _> = self.ids().into_iter().enumerate().map(|(at, id)| (id, at)).collect();
         let mut entries = Vec::with_capacity(rows.len());
@@ -1097,26 +1104,26 @@ impl Bar {
             let root = ws.root.as_str();
             entries.push(self.entry(ws, hues[root], own, &order));
         }
-        // One on its way stands where it will be: last of its project.
+        // What is asked for and not made yet belongs to its project too.
+        self.begun.borrow_mut().retain(|id, _| self.starting.iter().any(|start| start.id == *id));
         for start in &self.starting {
             let entry = self.starting(start, hues.get(start.root.as_str()).copied().unwrap_or(0));
-            let after = rows.iter().rposition(|ws| ws.root == start.root);
-            let at = after.map_or(entries.len(), |at| {
-                let last = &rows[at].id;
-                let at = entries.iter().position(|entry| &entry.workspace == last).unwrap_or(at);
-                at + 1 + entries[at + 1..].iter().take_while(|entry| entry.start.is_some()).count()
-            });
-            entries.insert(at, entry);
+            let after = entries.iter().rposition(|entry| entry.root == start.root);
+            entries.insert(after.map_or(entries.len(), |at| at + 1), entry);
         }
-        // The temp projects, after the projects and in the order they were
-        // made: each a row of its own, whatever project its folder is in.
-        // One goes with its last tab, as it closes here too.
+        // Once its folder is a project, that has its place.
+        let coming = self.projects.offers.arriving.iter().filter(|one| !rows.iter().any(|ws| ws.root == one.folder));
+        entries.extend(coming.map(|one| self.arriving(one)));
+        // Without a project a folder goes with its last tab, as it closes
+        // here too.
         let there = |ws: &&Workspace| ws.temp && (ws.terminals.is_empty() || self.open_in(ws).next().is_some());
-        entries.extend(listed.iter().filter(there).map(|ws| self.temp_entry(ws, &order)));
+        entries.extend(listed.iter().filter(there).map(|ws| self.entry(ws, 0, false, &order)));
+        self.tell_whole(&mut entries);
         entries
     }
 
     fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
+        let begun = *self.begun.borrow_mut().entry(start.id).or_insert_with(crate::core::seconds);
         Entry {
             workspace: String::new(),
             root: start.root.clone(),
@@ -1129,25 +1136,122 @@ impl Bar {
             aside: self.called(&start.root, &start.project),
             folder: String::new(),
             apart: false,
+            issue: String::new(),
             line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
+            told: start.failed.is_some(),
             age: String::new(),
             state: if start.failed.is_some() { State::Failed } else { State::Working },
             inferred: false,
+            times: Times { wrote: begun, looked: begun },
+            ago: String::new(),
+            whole: Times::default(),
+            whole_ago: String::new(),
             last: None,
             own: false,
             archived: false,
+            pinned: self.projects.pinned(&start.root),
+            lifted: false,
             agents: vec![],
             helpers: vec![],
             waiting: 0,
             start: Some(start.id),
+            coming: None,
             put: None,
             muted: false,
             touched: None,
             elsewhere: None,
             project_windowed: self.project_windowed(&start.root),
             temp: false,
-            tabs: 0,
         }
+    }
+
+    /// A project on its way, in the place it will have. Its first words wait
+    /// in a chat of their own, whose row says how far it is; with none its
+    /// heading does.
+    fn arriving(&self, one: &Arriving) -> Entry {
+        let percent = self.arrivals.get(&one.id).copied();
+        let failed = one.stage == Stage::Failed;
+        let (state, line) = match one.stage {
+            Stage::Failed => (State::Failed, first_line(&one.why).to_owned()),
+            Stage::Trust => (State::Waiting, "Do you trust this folder?".to_owned()),
+            Stage::Stopping => (State::Working, "Stopping…".to_owned()),
+            Stage::Cloning => (State::Working, percent.map_or_else(|| "Cloning…".into(), |percent| format!("Cloning… {percent}%"))),
+        };
+        let mut agents: Vec<_> = one.terminal.filter(|&id| self.has_terminal(id)).map(|id| self.agent_row(id, &self.usual(None))).into_iter().collect();
+        for agent in &mut agents {
+            // What its agent asks once the folder is there says more.
+            if agent.state != State::Waiting {
+                (agent.state, agent.line, agent.told) = (state, line.clone(), true);
+            }
+        }
+        let began = if one.since > 0 { one.since.saturating_add_signed(-self.ahead) } else { 0 };
+        let times = agents.iter().map(|agent| agent.times).fold(Times { wrote: began, looked: began }, Times::or_later);
+        let terminal = agents.first().map(|agent| agent.terminal);
+        Entry {
+            workspace: one.id.clone(),
+            root: one.folder.clone(),
+            project: one.title.clone(),
+            terminal,
+            letters: self.badge(&one.folder, &one.title),
+            hue: one.title.bytes().fold(0, |sum, byte| sum + usize::from(byte)) % HUES,
+            name: one.title.clone(),
+            shared: 0,
+            aside: String::new(),
+            folder: self.abbreviate(&one.folder),
+            apart: false,
+            issue: String::new(),
+            line,
+            told: failed,
+            age: String::new(),
+            state: if agents.is_empty() { state } else { State::Quiet },
+            inferred: false,
+            times,
+            ago: String::new(),
+            whole: times,
+            whole_ago: String::new(),
+            last: terminal,
+            own: true,
+            archived: false,
+            pinned: false,
+            lifted: false,
+            waiting: agents.iter().filter(|agent| agent.state >= State::PlanNeedsYou).count(),
+            agents,
+            helpers: vec![],
+            start: None,
+            coming: Some(Coming { stage: one.stage, percent }),
+            put: None,
+            muted: false,
+            touched: None,
+            elsewhere: None,
+            project_windowed: false,
+            temp: false,
+        }
+    }
+
+    /// What its computer says how far a clone is: whether that is new.
+    pub fn arrives(&mut self, id: &str, percent: Option<u8>) -> bool {
+        self.arrivals.retain(|id, _| self.projects.offers.arriving.iter().any(|one| one.id == *id));
+        match percent {
+            Some(percent) => self.arrivals.insert(id.to_owned(), percent) != Some(percent),
+            None => self.arrivals.remove(id).is_some(),
+        }
+    }
+
+    /// The clones on their way whose rows are in sight, each by its computer
+    /// and its id: they are asked how far they are.
+    pub fn arriving_shown(&self) -> Vec<(String, String)> {
+        if !self.listed() {
+            return Vec::new();
+        }
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
+        let mut shown: Vec<_> = seen
+            .filter_map(|place| self.list.entry(place.kind))
+            .filter(|(group, entry)| group.connected() && entry.coming.as_ref().is_some_and(|coming| coming.stage == Stage::Cloning))
+            .map(|(group, entry)| (group.name.clone(), entry.workspace.clone()))
+            .collect();
+        shown.dedup();
+        shown
     }
 
     /// The letters and the color a project goes by here.
@@ -1180,9 +1284,13 @@ impl Bar {
         let speaks = open.iter().copied().filter(|&id| !all_asleep || sleeps(id)).max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
         let leaving = self.leaving.contains(&ws.id);
+        let usual = self.usual(Some(ws).filter(|ws| !ws.temp));
         // Those a Helper opened are among its opener's already.
         let tabs: Vec<_> = open.iter().copied().filter(|&id| self.parent(id).is_none_or(|parent| !open.contains(&parent))).collect();
-        let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id)).collect();
+        let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id, &usual)).collect();
+        // The piece of work goes by its first agent, and no other program is
+        // one for wanting the user.
+        agents.sort_by_key(|agent| agent.rings);
         for at in 0..agents.len() {
             let others = agents.iter().enumerate().filter(|(other, _)| *other != at);
             agents[at].shared = others.map(|(_, other)| alike(&agents[at].name, &other.name)).max().unwrap_or(0);
@@ -1190,61 +1298,74 @@ impl Bar {
         let helpers = tabs
             .iter()
             .flat_map(|&id| self.helpers_of(id))
-            .filter(|&id| self.helper_shows(id))
+            .filter(|&id| !leaving && self.helper_shows(id))
             .map(|id| {
-                let name = self.name(id).into_owned();
-                let line = Some(self.says(id)).filter(|line| *line != name).unwrap_or_default();
                 let mut openers = std::iter::successors(self.parent(id), |&opener| self.parent(opener));
                 let under = openers.find(|&opener| agents.iter().any(|agent| agent.terminal == opener));
-                Helper { terminal: id, icon: self.kind(id), under, name, line, state: self.state(id), inferred: self.guessed(id) }
+                // It is put away, muted and pinned with its opener.
+                Helper { under, agent: Agent { put: None, touched: None, muted: false, pinned: false, ..self.agent_row(id, &usual) } }
             })
             .collect::<Vec<_>>();
         let asks = |state: State| usize::from(state >= State::PlanNeedsYou);
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
-        let main = own || ws.main() || ws.name == ws.project;
+        let main = !ws.temp && (own || list::own(ws));
         let called = self.called(&ws.root, &ws.project);
+        // The issue it works on, as its branch or name tells it (0.31).
+        let issue = crate::projects::issues::of_workspace(&ws.name, ws.on()).filter(|_| !main && !ws.temp && !ws.name.starts_with("Issue #"));
         Entry {
             workspace: ws.id.clone(),
-            root: ws.root.clone(),
-            project: ws.project.clone(),
+            root: if ws.temp { String::new() } else { ws.root.clone() },
+            project: if ws.temp { NO_PROJECT.into() } else { ws.project.clone() },
             // A press goes back to where the user was, unless one wants them.
             terminal: if matches!(state, State::Asleep | State::Quiet | State::Waking | State::Working) { last } else { speaks },
-            letters: self.badge(&ws.root, &ws.project),
+            letters: if ws.temp { String::new() } else { self.badge(&ws.root, &ws.project) },
             hue,
-            // The issue it works on, as its branch or name tells it (0.31).
-            name: match crate::projects::issues::of_workspace(&ws.name, ws.on()) {
+            name: match agents.first() {
                 _ if main => called.clone(),
-                Some(issue) if !ws.name.starts_with("Issue #") => format!("#{issue} {}", ws.name),
+                Some(first) if !first.rings && !ws.temp => first.name.clone(),
                 _ => ws.name.clone(),
             },
             // What it shares with another project's name is of the name.
             shared: if main && called == ws.project { ws.shared_prefix } else { 0 },
-            aside: if main { ws.branch.clone() } else { called },
+            aside: match main {
+                true => ws.branch.clone(),
+                false if ws.temp => String::new(),
+                false => called,
+            },
             folder: self.abbreviate(&ws.folder),
             apart: ws.folder != ws.root,
+            issue: issue.map(|issue| format!("#{issue}")).unwrap_or_default(),
             line: if leaving {
                 "Deleting…".into()
             } else {
                 speaks.map(|id| self.says(id)).filter(|line| !line.is_empty()).unwrap_or_else(|| self.abbreviate(&ws.folder))
             },
+            told: leaving,
             age: speaks.filter(|&id| !leaving && self.followed(id)).map(|id| self.age(id)).unwrap_or_default(),
             state: if leaving { State::Working } else { state },
             inferred: speaks.is_some_and(|id| self.guessed(id)),
+            times: self.workspace_times(ws),
+            ago: String::new(),
+            whole: Times::default(),
+            whole_ago: String::new(),
             last,
-            own,
-            archived: self.projects.archived(&ws.root),
+            // Without a project each agent has a row, as in a project's folder.
+            own: own || ws.temp,
+            archived: !ws.temp && self.projects.archived(&ws.root),
+            pinned: !ws.temp && self.projects.pinned(&ws.root),
+            lifted: tabs.iter().any(|id| self.sidebar.pinned.contains(id)),
             agents,
             helpers,
             waiting,
             start: None,
-            put: (!own).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
+            coming: None,
+            put: (!own && !ws.temp).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
             muted: self.sidebar.list.muted(&Row::Workspace(ws.id.clone())),
             touched: self.sidebar.list.touched(&Row::Workspace(ws.id.clone())),
             elsewhere: if leaving { None } else { self.elsewhere(&ws.id) },
-            project_windowed: self.project_windowed(&ws.root),
-            temp: false,
-            tabs: 0,
+            project_windowed: !ws.temp && self.project_windowed(&ws.root),
+            temp: ws.temp,
         }
     }
 
@@ -1266,75 +1387,75 @@ impl Bar {
             detail: detail.to_owned(),
             rows,
             bare: all && self.projects.ready && !self.projects.saved().any(Workspace::has_git),
-            temps: self.projects.ready && self.projects.temps,
+            told: self.projects.ready,
+            keeper: String::new(),
+            heard: 0,
         }
     }
 
-    /// Takes in what every computer's heading and rows are now. Whether any
-    /// of it is new: this is asked once a second, and a window that draws
-    /// for nothing keeps the memory of its frames.
+    /// The rows of the computer in front as they are now, in place of what the
+    /// list had of it. Until its projects are told there is what was kept of
+    /// it, where anything was; and nothing any more once the person
+    /// disconnected it.
+    fn own_group(&self, had: &Group) -> Group {
+        if self.projects.untold() && had.heard > 0 && !had.told {
+            return had.clone().until_told();
+        }
+        let mut group = Group { keeper: had.keeper.clone(), ..self.group(&had.name, &had.status, &had.detail) };
+        if group.left() {
+            group.rows.clear();
+        }
+        group
+    }
+
+    /// What the list has of every computer.
+    pub fn listed_groups(&self) -> &[Group] {
+        &self.list.groups
+    }
+
+    /// Of a Terminal of a computer that does not answer: who gave it its
+    /// number, and the workspace it is in, as they were told last.
+    pub fn told_last(&self, computer: &str, id: u32) -> Option<(String, Option<String>)> {
+        let group = self.list.groups.iter().find(|group| group.name == computer && group.lost())?;
+        let entry = group.rows.iter().find(|entry| entry.agents().any(|agent| agent == id) || entry.terminal == Some(id) || entry.last == Some(id))?;
+        Some((group.keeper.clone(), Some(entry.workspace.clone()).filter(|id| !id.is_empty())))
+    }
+
+    /// Takes in what every computer's projects are now. Whether any of it is
+    /// new, or stands elsewhere by the time alone: this is asked once a
+    /// second, and a window that draws for nothing keeps the memory of its
+    /// frames.
     pub fn groups_changed(&mut self, active: &str, mut groups: Vec<Group>) -> bool {
         // The one in front fills in its own rows.
         if let Some(group) = groups.iter_mut().find(|group| group.name == active) {
-            *group = self.group(&group.name, &group.status, &group.detail);
+            *group = self.own_group(group);
         }
-        if self.list.active == active && self.list.groups == groups {
+        let now = crate::core::seconds();
+        for group in &mut groups {
+            // One the person let go of leaves at once.
+            if group.left() {
+                group.rows.clear();
+            }
+            group.tell(now);
+        }
+        if self.list.active == active && self.list.groups == groups && !self.order_moves() {
             return false;
         }
         self.list.active = active.to_owned();
         self.list.groups = groups;
-        self.list.folded.retain(|name| self.list.groups.iter().any(|group| &group.name == name));
         self.lay_out(self.size, self.scale);
         true
     }
 
-    /// Folds a project, or shows what is under it again.
-    pub fn fold_project(&mut self, computer: &str, project: &str) {
-        let one = (computer.to_owned(), project.to_owned());
-        if !self.list.away.remove(&one) {
-            // Those that are gone are forgotten.
-            let List { groups, away, .. } = &mut self.list;
-            away.retain(|(computer, project)| {
-                let group = groups.iter().find(|group| &group.name == computer && group.connected() && !group.rows.is_empty());
-                group.is_none_or(|group| group.rows.iter().any(|row| &row.root == project))
-            });
-            away.insert(one);
-        }
-        self.lay_out(self.size, self.scale);
-    }
-
-    /// Folds what the window before this one had folded.
-    pub fn fold_as_before(&mut self) {
-        let kept = away_path().and_then(|path| std::fs::read_to_string(path).ok());
-        self.list.away = folded_from(&kept.unwrap_or_default());
-    }
-
-    /// Keeps what is folded for the next main window, whose list has all.
-    pub fn keep_folded(&self) {
-        if let Some(path) = away_path().filter(|_| self.holds == Holds::Everything)
-            && let Err(reason) = crate::restore::write(&path, folded_lines(&self.list.away).as_bytes())
-        {
-            eprintln!("moonship: {}: {reason}", path.display());
-        }
-    }
-
-    /// Whether what is under a project's heading is folded, where the
-    /// heading folds at all: by the project's computer and folder.
-    pub fn heading_folds(&self, computer: &str, root: &str) -> Option<bool> {
-        let group = self.list.groups.iter().find(|group| group.name == computer)?;
-        let first = group.rows.iter().position(|row| row.root == root && !row.temp)?;
-        group.folds(first).then(|| self.list.away(computer, root))
-    }
-
-    /// The project whose heading, or the chevron that folds it or the sign
-    /// at its end, is at a point: its menu is the project's.
+    /// The project whose heading, or the tile that opens its drawer or the
+    /// sign at its end, is at a point: its menu is the project's.
     pub fn heading_at(&self, x: f64, y: f64) -> Option<Heading> {
         let kind = self.place_at(x, y)?.kind;
-        if !matches!(kind, Kind::Project(..) | Kind::Fold(..) | Kind::Sign(..)) {
+        if !matches!(kind, Kind::Project(..) | Kind::Arrow(..) | Kind::Sign(..)) {
             return None;
         }
         let (group, first) = self.list.entry(kind)?;
-        if first.temp {
+        if first.temp || first.coming.is_some() {
             return None;
         }
         Some(Heading {
@@ -1343,20 +1464,6 @@ impl Bar {
             name: first.heading().to_owned(),
             own: first.own.then(|| first.workspace.clone()),
         })
-    }
-
-    pub fn fold_computer(&mut self, name: &str) {
-        if !self.list.folded.remove(name) {
-            self.list.folded.insert(name.to_owned());
-        }
-        self.lay_out(self.size, self.scale);
-    }
-
-    /// Shows the rows of the computer in front.
-    pub fn expand_active(&mut self) {
-        if self.list.folded.remove(&self.list.active) {
-            self.lay_out(self.size, self.scale);
-        }
     }
 
     /// Where the list starts and ends: the lines above and below it stay.
@@ -1423,17 +1530,33 @@ impl Bar {
         fixed
     }
 
-    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. Folding a
-    /// computer or what was put away gives no other row its number; what
+    /// The rows the keys ⌘1 to ⌘9 go to, in the list's order. A drawer that
+    /// is shut and a line of older rows give no other row its number; what
     /// left the list has none: an archived workspace, an archived project
     /// while those are not shown, and what a task's row stands for.
     pub fn row_action(&self, number: usize) -> Option<Action> {
-        let mut rows = self.list.groups.iter().enumerate().flat_map(|(at, group)| {
-            let left = !self.list.archived.contains(&group.name);
-            let listed = move |entry: &Entry| !(left && entry.archived || entry.put.is_some_and(|mark| mark.put == Put::Archived) || self.task_hides(at, entry));
-            group.rows.iter().enumerate().filter(move |(_, entry)| listed(entry)).map(move |(row, _)| Kind::Entry(at, row))
-        });
-        self.list.action(rows.nth(number)?)
+        let mut rows = Vec::new();
+        for drawer in &self.list.drawers {
+            let first = &self.list.groups[drawer.group].rows[drawer.first];
+            // A project's own folder counts where its heading stands.
+            match first {
+                Entry { coming: Some(_), .. } => rows.push(Kind::Project(drawer.group, drawer.first)),
+                Entry { own: true, temp: false, .. } => rows.push(Kind::Entry(drawer.group, drawer.first)),
+                _ => {}
+            }
+            for kind in drawer.rows.iter().copied().chain(self.put_away(drawer.group, drawer.first)) {
+                match kind {
+                    // Without a project a folder does where its first row is.
+                    _ if first.temp => {
+                        let folder = kind.of().map(|(group, row)| Kind::Entry(group, row));
+                        rows.extend(folder.filter(|folder| !rows.contains(folder)));
+                    }
+                    Kind::Entry(..) => rows.push(kind),
+                    _ => {}
+                }
+            }
+        }
+        self.list.action(*rows.get(number)?)
     }
 
     /// The tab a press on the row of a workspace shows, by its id.
@@ -1441,220 +1564,15 @@ impl Bar {
         self.entries().iter().find(|row| row.workspace == workspace)?.opens()
     }
 
-    /// Shows the archived projects of `computer`, or leaves them out again.
-    pub fn show_archived(&mut self, computer: &str) {
-        if !self.list.archived.remove(computer) {
-            self.list.archived.insert(computer.to_owned());
-        }
+    /// Shows the archived projects, or leaves them out again.
+    pub fn show_archived(&mut self) {
+        self.list.archived = !self.list.archived;
         self.lay_out_list();
     }
 
     /// "1 archived · Show", or "· Hide" while they are shown (0.31).
-    fn archived_words(&self, group: usize, count: usize) -> String {
-        let shown = self.list.groups.get(group).is_some_and(|g| self.list.archived.contains(&g.name));
-        format!("{count} archived · {}", if shown { "Hide" } else { "Show" })
-    }
-
-    pub(super) fn lay_out_list(&mut self) {
-        if let Some(at) = self.list.groups.iter().position(|group| group.name == self.list.active) {
-            let (status, detail) = (&self.list.groups[at].status, &self.list.groups[at].detail);
-            let group = self.group(&self.list.active, status, detail);
-            self.list.groups[at] = group;
-        }
-        self.list.places.clear();
-        if !self.listed() {
-            return;
-        }
-        let (px, side) = (|n: f64| (n * self.scale).round() as i32, self.side());
-        let (top, bottom) = (self.list_top(), self.list_bottom());
-        let mut places = Vec::new();
-        let mut y = top;
-        let mut put = |y: &mut i32, left: f64, height: f64, kind| {
-            places.push(Place { rect: Rect { x: px(left), y: *y, width: side - px(left + 10.), height: px(height) }, kind });
-            *y += px(height) + px(1.);
-        };
-        for (at, group) in self.list.groups.iter().enumerate() {
-            y += px(if at == 0 && top < px(120.) { 0. } else { 12. });
-            if self.whole() {
-                put(&mut y, 10., 30., Kind::Computer(at));
-                if self.list.folded.contains(&group.name) {
-                    continue;
-                }
-            }
-            let midnight = tidy::midnight(crate::core::seconds());
-            let mut row = 0;
-            let mut archived = 0;
-            let mut archived_told = false;
-            // How many projects what the list shows left out, and how many
-            // it showed.
-            let (mut hidden, mut shown_any) = (0, false);
-            // Whether the block before left room under it.
-            let mut spaced = false;
-            while row < group.rows.len() {
-                let block = group.block(row);
-                // An archived project is left out, unless they are shown
-                // (0.31): a line at the computer's foot tells how many.
-                if block[0].archived {
-                    archived += 1;
-                    if !self.list.archived.contains(&group.name) {
-                        row += block.len();
-                        continue;
-                    }
-                }
-                // A task's runs have no rows of their own: the task's one
-                // row stands for them (0.31).
-                let rows = |seeing: tidy::Seeing| -> Vec<tidy::Seen> {
-                    let shown = block.iter().enumerate().filter(|(_, entry)| !self.task_hides(at, entry));
-                    shown.flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight, seeing)).collect()
-                };
-                let seen = rows(self.list.seeing);
-                let tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
-                // While the list shows less than all, a project with none of
-                // it shown has no heading either.
-                if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
-                    hidden += 1;
-                    row += block.len();
-                    continue;
-                }
-                shown_any = true;
-                // A temp project is a row of two lines: eight points under
-                // the projects, and four under the one before it.
-                let apart = block[0].temp;
-                // The projects' "1 archived · Show" closes the projects, before
-                // the temp projects at the list's end (0.31).
-                if apart && archived > 0 && !archived_told {
-                    put(&mut y, 10., 26., Kind::Archived(at, archived));
-                    archived_told = true;
-                }
-                if apart {
-                    let first = row > 0 && !group.rows[row - 1].temp;
-                    y += px(if !first { 3. } else if spaced { 1. } else { 7. });
-                    put(&mut y, 10., temp::HEIGHT, Kind::Temp(at, row));
-                } else {
-                    put(&mut y, 10., 32., Kind::Project(at, row));
-                }
-                if apart || !self.list.away(&group.name, &block[0].root) {
-                    let (shelved, shown): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| seen.shelved);
-                    for one in &shown {
-                        put(&mut y, one.left, one.height, one.kind);
-                    }
-                    for &task in &tasks {
-                        put(&mut y, 10., 42., Kind::Task(at, task));
-                    }
-                    // What was put away waits at the project's foot.
-                    if !shelved.is_empty() {
-                        put(&mut y, 10., 26., Kind::Shelf(at, row));
-                        if self.shelf_open(&group.name, &block[0].root) {
-                            for one in &shelved {
-                                put(&mut y, one.left, one.height, one.kind);
-                            }
-                        }
-                    }
-                    // What belongs together stands together.
-                    spaced = block.len() > 1 || block[0].spreads() || !shelved.is_empty();
-                    y += px(if spaced { 6. } else { 0. });
-                } else {
-                    spaced = false;
-                }
-                row += block.len();
-            }
-            // None of its projects is shown: it says so under its heading,
-            // with the way back to all of them, before what is archived.
-            if hidden > 0 && !shown_any {
-                y += px(7.);
-                put(&mut y, 10., 22., Kind::Nothing(at));
-                put(&mut y, 10., 24., Kind::ShowAll(at));
-                y += px(6.);
-            }
-            if archived > 0 && !archived_told {
-                put(&mut y, 10., 26., Kind::Archived(at, archived));
-            }
-            if group.bare && group.connected() {
-                put(&mut y, 10., 34., Kind::Folder(at));
-            }
-        }
-        // The way back to all of it is pressed on its words alone.
-        for place in &mut places {
-            if let Kind::ShowAll(_) = place.kind {
-                place.rect = Rect { x: px(14.), width: self.wide(Style::Tab, tidy::SHOW_ALL) + px(12.), ..place.rect };
-            }
-        }
-        // The place to start something, at the end of each heading.
-        let starts: Vec<_> = places
-            .iter()
-            .filter_map(|place| {
-                let Kind::Computer(at) = place.kind else { return None };
-                let square = px(26.);
-                let rect = Rect { x: side - px(27.) - square / 2, y: place.rect.y + px(2.), width: square, height: square };
-                self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Start(at) })
-            })
-            .collect();
-        places.extend(starts);
-        // The tile of a project that can be folded, over its heading.
-        let tiles: Vec<_> = places
-            .iter()
-            .filter_map(|place| {
-                let Kind::Project(at, row) = place.kind else { return None };
-                let rect = Rect { width: px(WORDS - 4.), ..place.rect };
-                self.list.groups[at].folds(row).then_some(Place { rect, kind: Kind::Fold(at, row) })
-            })
-            .collect();
-        places.extend(tiles);
-        // The sign of a folded project that leads to someone ends its row.
-        let signs: Vec<_> = places
-            .iter()
-            .filter_map(|place| {
-                let Kind::Project(at, row) = place.kind else { return None };
-                let group = &self.list.groups[at];
-                let leads = self.list.away(&group.name, &group.rows[row].root) && group.sum(row).wants.is_some();
-                let square = px(26.);
-                let rect = Rect { x: side - px(28.) - square / 2, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
-                leads.then_some(Place { rect, kind: Kind::Sign(at, row) })
-            })
-            .collect();
-        let adds: Vec<_> = places
-            .iter()
-            .filter_map(|place| {
-                let Kind::Project(at, row) = place.kind else { return None };
-                let square = px(26.);
-                // The sign stays where it is under the pointer: a press that
-                // was on its way to it never meets the "+".
-                let end = if signs.iter().any(|sign| sign.kind == Kind::Sign(at, row)) { px(SIGNED) } else { 0 };
-                let rect = Rect { x: side - px(27.) - square / 2 - end, y: place.rect.y + (place.rect.height - square) / 2, width: square, height: square };
-                self.list.groups[at].connected().then_some(Place { rect, kind: Kind::Add(at, row) })
-            })
-            .collect();
-        // Its settings, before the "+", on the computer in front.
-        let gears: Vec<_> = adds
-            .iter()
-            .filter_map(|add| {
-                let Kind::Add(at, row) = add.kind else { return None };
-                let ready = self.projects.ready && self.list.groups[at].name == self.list.active;
-                ready.then_some(Place { rect: Rect { x: add.rect.x - px(28.), ..add.rect }, kind: Kind::Gear(at, row) })
-            })
-            .collect();
-        places.extend(signs);
-        places.extend(adds);
-        places.extend(gears);
-        let ends = self.temp_ends(&places);
-        places.extend(ends);
-        let quick = self.quick_places(&places);
-        places.extend(quick);
-        self.list.most = f64::from((y + px(8.) - bottom).max(0));
-        // The row that is lit.
-        if std::mem::take(&mut self.list.reveal)
-            && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
-        {
-            let fade = self.fade();
-            let (start, end) = (row.rect.y - top - fade, row.rect.y + row.rect.height + fade - bottom);
-            self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
-        }
-        self.list.scroll = self.list.scroll.clamp(0., self.list.most);
-        let offset = self.list.scroll.round() as i32;
-        for place in &mut places {
-            place.rect.y -= offset;
-        }
-        self.list.places = places;
+    fn archived_words(&self, count: usize) -> String {
+        format!("{count} archived · {}", if self.list.archived { "Hide" } else { "Show" })
     }
 
     pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
@@ -1666,38 +1584,6 @@ impl Bar {
         }
         self.lay_out_list();
         true
-    }
-
-    /// Whether a row is of what the Main area shows. That of an agent or of
-    /// a Helper stands for itself; its workspace's does for everything else
-    /// there, as a page or a shell, and a folded project's for all of it.
-    pub(super) fn in_front(&self, kind: Kind) -> bool {
-        if matches!(kind, Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..) | Kind::TempMore(..) | Kind::TempClose(..)) {
-            return false;
-        }
-        let Some((group, entry)) = self.list.entry(kind) else { return false };
-        if group.name != self.list.active {
-            return false;
-        }
-        // The page new work is written on lights the row it is of, and none
-        // of an agent there.
-        let focus = self.selection().filter(|_| self.new_work.is_none());
-        match kind {
-            Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| focus == Some(helper.terminal)),
-            Kind::Agent(_, _, at) => entry.agents.get(at).is_some_and(|agent| focus == Some(agent.terminal)),
-            Kind::Project(_, first) if self.list.away(&group.name, &entry.root) => {
-                group.block(first).iter().any(|entry| self.shows(&entry.workspace))
-            }
-            Kind::Project(..) if !entry.own => false,
-            _ => !focus.is_some_and(|focus| entry.has_row(focus)) && self.shows(&entry.workspace),
-        }
-    }
-
-    /// Whether what is in front is in a row's workspace, whichever row of it
-    /// is lit: not one of its Helpers, which has a row of its own.
-    fn holds_front(&self, entry: &Entry) -> bool {
-        let helps = |id: u32| entry.helpers.iter().any(|helper| helper.terminal == id);
-        self.shows(&entry.workspace) && (self.new_work.is_some() || self.selection().is_some_and(|id| !helps(id)))
     }
 
     /// Whether "New Work" itself is lit: its page is in front, and of no
@@ -1744,63 +1630,7 @@ impl Bar {
             return Some(tip.into());
         }
         if let Some(place) = self.place_at(x, y) {
-            return Some(Cow::Owned(match place.kind {
-                Kind::Start(at) if self.temp_sign(at) => self.sign_tip(at),
-                Kind::Start(at) => format!("Add a project to {}{}", self.list.groups[at].title(), self.temp_hint(at)),
-                Kind::Temp(..) => self.list.entry(place.kind)?.1.tip(false),
-                Kind::TempMore(..) => "More".into(),
-                Kind::TempClose(..) => "Close Temp Project".into(),
-                Kind::Folder(_) => "Open a project folder to start work in it".into(),
-                Kind::Task(_, task) => {
-                    let task = self.tasks.get(task)?;
-                    format!("{} · {} · {}", task.name, task.count, task.last)
-                }
-                Kind::Computer(at) => {
-                    let group = &self.list.groups[at];
-                    match group.status.as_str() {
-                        "local" => return None,
-                        "offline" => format!("Connect to {}", group.name),
-                        _ => format!("{} · {}", group.name, group.detail),
-                    }
-                }
-                Kind::Project(..) | Kind::Entry(..) => {
-                    let (_, entry) = self.list.entry(place.kind)?;
-                    if entry.start.is_some() {
-                        return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
-                    }
-                    let row = entry.tip(matches!(place.kind, Kind::Project(..)));
-                    match self.pulls_told(&entry.workspace) {
-                        Some(pulls) => format!("{row}\n{pulls}"),
-                        None => row,
-                    }
-                }
-                Kind::Fold(..) => {
-                    let (group, entry) = self.list.entry(place.kind)?;
-                    format!("{} {}", if self.list.away(&group.name, &entry.root) { "Show what is in" } else { "Fold" }, entry.project)
-                }
-                Kind::Add(..) => format!("Start something in {}", self.list.entry(place.kind)?.1.project),
-                Kind::Gear(..) => "Project Settings".into(),
-                Kind::Sign(_, first) => {
-                    let (group, _) = self.list.entry(place.kind)?;
-                    group.leads_to(&group.sum(first))?
-                }
-                Kind::Agent(_, _, at) => {
-                    // The profile it runs in, where the row does not say it.
-                    let agent = self.list.entry(place.kind)?.1.agents.get(at)?;
-                    let profile = self.profile_title(agent.terminal).filter(|title| agent.name != *title && agent.line != *title).unwrap_or_default();
-                    [agent.name.as_str(), &agent.line, profile].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")
-                }
-                Kind::Helper(_, _, at) => {
-                    let helper = self.list.entry(place.kind)?.1.helpers.get(at)?;
-                    if helper.line.is_empty() { helper.name.clone() } else { format!("{} · {}", helper.name, helper.line) }
-                }
-                Kind::Shelf(..) | Kind::Quick(..) => self.tidy_tip(place.kind)?,
-                Kind::Archived(group, _) => {
-                    if self.list.groups.get(group).is_some_and(|g| self.list.archived.contains(&g.name)) { "Leave the archived projects out".into() } else { "Show the archived projects".into() }
-                }
-                // They say what they are.
-                Kind::Nothing(_) | Kind::ShowAll(_) => return None,
-            }));
+            return self.place_tip(place.kind).map(Cow::Owned);
         }
         if self.list_action_at(x, y) == Some(Action::Bell) {
             return Some(Button::Bell.tip(self.bell_count()).into());
@@ -1829,408 +1659,88 @@ impl Bar {
         })
     }
 
-    /// The list, on the window's own color.
-    pub(super) fn list_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let (top, bottom) = (self.list_top(), self.list_bottom());
-        // A button whose menu is open stays as it is under the pointer, and
-        // its row with it.
-        let opener = self.list.places.iter().find(|place| crate::app::look::opened(place.rect));
-        let hovered = opener.or_else(|| self.pointer.and_then(|(x, y)| self.place_at(x, y))).map(|place| place.kind);
-        for place in &self.list.places {
-            if place.rect.y < bottom && place.rect.y + place.rect.height > top {
-                self.place_marks(place, hovered, theme, marks);
+    /// What the pointer resting on a place of the list says.
+    fn place_tip(&self, kind: Kind) -> Option<String> {
+        let together = |said: &[&str]| said.iter().filter(|said| !said.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        Some(match kind {
+            Kind::Folder => "Open a project folder to start work in it".into(),
+            Kind::Task(_, task) => {
+                let task = self.tasks.get(task)?;
+                together(&[&task.name, &task.count, &task.last])
             }
-        }
-        // Rows pass under the lines that stay, and end in the list's box:
-        // what stands under it covers all of a row that reaches past it,
-        // as no row is higher than it.
-        let [r, g, b] = theme.chrome.window;
-        let width = self.side() - self.px(1.);
-        marks.push(filled(Rect { x: 0, y: 0, width, height: top }, 0., self.scale, [r, g, b, 255]));
-        marks.push(filled(Rect { x: 0, y: bottom, width, height: self.above() - bottom }, 0., self.scale, [r, g, b, 255]));
-        self.box_marks(theme, marks);
-        self.fixed_marks(theme, marks);
-    }
-
-    fn place_marks(&self, place: &Place, hovered: Option<Kind>, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let c = &theme.chrome;
-        let r = place.rect;
-        let over = hovered == Some(place.kind) || hovered.and_then(Bar::quick_row) == Some(place.kind);
-        let mut p = Paint { marks, scale: self.scale };
-        let end = r.x + r.width - p.px(10.);
-        match place.kind {
-            Kind::Computer(at) => {
-                let group = &self.list.groups[at];
-                let x = r.x + p.px(10.);
-                // Cut short before what the "+" says while it shows the sign.
-                let sign = self.temp_sign(at);
-                let width = self.wide(Style::Section, group.title()).min(end - x - p.px(70.) - self.sign_room(at));
-                p.text(Rect { x, width: width + 1, ..r }, group.title(), Style::Section, Align::Start, if over { c.label } else { c.secondary });
-                let beside = x + width + p.px(7.);
-                let ink = match group.status.as_str() {
-                    "local" => None,
-                    "online" => Some(c.status[3]),
-                    "error" => Some(c.status[4]),
-                    "offline" | "removed" => None,
-                    _ => Some(c.status[2]),
-                };
-                if let Some(ink) = ink {
-                    let side = p.px(6.);
-                    p.fill(Rect { x: beside, y: r.y + (r.height - side) / 2, width: side, height: side }, 3., tint(ink, 255));
+            Kind::Project(at, first) => {
+                let (group, entry) = self.list.entry(kind)?;
+                let mut tip = entry.tip(true);
+                if let Some(computer) = self.computer_of(at, first) {
+                    tip = together(&[&tip, computer]);
                 }
-                let state = group.state();
-                if !state.is_empty() {
-                    let from = beside + p.px(13.);
-                    let ink = if group.status == "error" { theme.status_label("error") } else if over { c.label } else { c.secondary };
-                    p.text(Rect { x: from, width: end - from, ..r }, state, Style::Note, Align::End, ink);
-                }
-                // Put away, it still tells who waits.
-                let waiting = if self.list.folded.contains(&group.name) { group.rows.iter().map(|row| row.waiting).sum() } else { 0 };
-                if waiting > 0 && !sign {
-                    let at = Rect { x: end - p.px(48.), width: p.px(16.), ..r };
-                    p.icon(at, Icon::Question, c.status[2]);
-                }
-            }
-            Kind::Start(at) if self.temp_sign(at) => self.sign_marks(r, over, theme, &mut p),
-            Kind::Start(_) => {
-                if over {
-                    p.fill(r, 8., c.hover);
-                }
-                p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
-            }
-            Kind::Task(_, task) => self.task_marks(task, r, over, theme, &mut p),
-            Kind::Temp(..) => {
-                let Some((_, entry)) = self.list.entry(place.kind) else { return };
-                let over = hovered.and_then(temp::row) == Some(place.kind);
-                self.face(place, over, theme, &mut p);
-                self.temp_marks(entry, place, hovered, theme, &mut p);
-            }
-            // Drawn with their row.
-            Kind::TempMore(..) | Kind::TempClose(..) => {}
-            Kind::Folder(_) => {
-                if over {
-                    p.fill(r, 9., c.hover);
-                }
-                p.icon(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..r }, Icon::Folder, c.secondary);
-                let x = r.x + p.px(WORDS);
-                p.text(Rect { x, width: end - x, ..r }, "Open a project folder…", Style::Title, Align::Start, if over { c.label } else { c.secondary });
-            }
-            Kind::Project(_, first) => {
-                let Some((group, entry)) = self.list.entry(place.kind) else { return };
-                let over = hovered.and_then(Kind::heading) == place.kind.heading();
-                self.face(place, over, theme, &mut p);
-                let away = self.list.away(&group.name, &entry.root);
-                // Under the pointer its tile is the way to fold it.
-                let arrow = (over && group.folds(first)).then_some(if away { Icon::Right } else { Icon::Down });
-                let beside = Beside { arrow, sum: away.then(|| group.sum(first)), adds: over && group.connected() };
-                self.heading_marks(entry, &beside, r, theme, &mut p);
-            }
-            // Drawn with its heading.
-            Kind::Fold(..) => {}
-            Kind::Add(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
-                if over {
-                    p.fill(r, 8., c.hover);
-                }
-                p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
-            }
-            Kind::Add(..) => {}
-            Kind::Gear(..) if hovered.and_then(Kind::heading) == place.kind.heading() => {
-                if over {
-                    p.fill(r, 8., c.hover);
-                }
-                p.sized(r, Icon::Settings, 14., if over { c.label } else { c.secondary });
-            }
-            Kind::Gear(..) => {}
-            Kind::Sign(_, first) => {
-                let Some((group, _)) = self.list.entry(place.kind) else { return };
-                let sum = group.sum(first);
-                if over {
-                    p.fill(r, 8., c.hover);
-                }
-                if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme) {
-                    p.sized(r, icon, 15., ink);
-                }
+                // What it says while its computer does not answer, and while it
+                // is on its way.
+                let lost = group.state();
+                let goes = if group.lost() { &lost } else if entry.coming.is_some() { &entry.line } else { "" };
+                let pulls = self.pulls_told(&entry.workspace).filter(|_| entry.own && !entry.temp).unwrap_or_default();
+                [tip.as_str(), goes, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
             }
             Kind::Entry(..) => {
-                let Some((_, entry)) = self.list.entry(place.kind) else { return };
-                self.face(place, over, theme, &mut p);
-                let quick = over && self.list.row_of(place.kind).is_some();
-                self.entry_marks(entry, quick, r, theme, &mut p);
+                let (group, entry) = self.list.entry(kind)?;
+                if entry.start.is_some() {
+                    return Some(together(&[&entry.name, &entry.line]));
+                }
+                // What it does now is told here alone, unless it wants the
+                // person.
+                let does = entry.one().map_or(entry.line.as_str(), |first| first.line.as_str());
+                let lost = group.state();
+                let does = if group.lost() { &lost } else if does == entry.folder { "" } else { does };
+                let who = entry.one().and_then(|first| self.agent_there(group, first)).unwrap_or_default();
+                let pulls = self.pulls_told(&entry.workspace).unwrap_or_default();
+                let does = together(&[if who == does { "" } else { &who }, does]);
+                [entry.tip(false).as_str(), &does, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
             }
             Kind::Agent(_, _, at) => {
-                let Some((_, entry)) = self.list.entry(place.kind) else { return };
-                let Some(agent) = entry.agents.get(at) else { return };
-                self.face(place, over, theme, &mut p);
-                // An agent of a task is put away with it.
-                let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), agent.muted) } else { (None, false) };
-                let quick = over && entry.own && self.list.row_of(place.kind).is_some();
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: None, elsewhere: None };
-                self.row_marks(&said, r, theme, &mut p);
-            }
-            Kind::Shelf(group, first) => {
-                let Some((g, entry)) = self.list.entry(place.kind) else { return };
-                if over {
-                    p.fill(r, 9., c.hover);
-                }
-                let open = self.shelf_open(&g.name, &entry.root);
-                p.sized(Rect { x: r.x + p.px(MIDDLE - 6.), width: p.px(12.), ..r }, if open { Icon::Down } else { Icon::Right }, 12., c.tertiary);
-                let x = r.x + p.px(WORDS);
-                p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.shelf_words(group, first), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
-            }
-            Kind::Archived(group, count) => {
-                if over {
-                    p.fill(r, 9., c.hover);
-                }
-                let x = r.x + p.px(WORDS);
-                p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.archived_words(group, count), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
-            }
-            Kind::Nothing(_) => {
-                let x = r.x + p.px(10.);
-                p.text(Rect { x, width: end - x, ..r }, self.list.seeing.filter.nothing(), Style::Message, Align::Start, c.secondary);
-            }
-            Kind::ShowAll(_) => {
-                if over {
-                    p.fill(r, 6., c.hover);
-                }
-                p.text(Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r }, tidy::SHOW_ALL, Style::Tab, Align::Start, if over { c.label } else { crate::app::look::link_ink(theme) });
-            }
-            Kind::Quick(_, _, _, quick) => {
-                let row = Bar::quick_row(place.kind);
-                if hovered != Some(place.kind) && hovered.and_then(|kind| Bar::quick_row(kind).or(Some(kind))) != row {
-                    return;
-                }
-                let put = row.and_then(|row| self.list.row_of(row)).and_then(|(computer, row)| self.mark_of(&computer, &row)).map(|mark| mark.put);
-                let lit = matches!((quick, put), (Quick::Done, Some(Put::Done)) | (Quick::Snooze, Some(Put::Snoozed(_))));
-                if hovered == Some(place.kind) {
-                    p.fill(r, 6., c.hover);
-                }
-                let icon = if quick == Quick::Done { Icon::Check } else { Icon::Clock };
-                let ink = if lit { theme.accent() } else if hovered == Some(place.kind) { c.label } else { c.secondary };
-                p.sized(r, icon, 14., ink);
+                let (group, entry) = self.list.entry(kind)?;
+                let agent = entry.agents.get(at)?;
+                // Without a project it says in which folder it is.
+                let folder = if entry.temp { entry.folder.as_str() } else { "" };
+                let window = entry.elsewhere.filter(|_| entry.temp).unwrap_or_default();
+                self.agent_tip(group, agent, &[folder, window])
             }
             Kind::Helper(_, _, at) => {
-                let Some(helper) = self.list.entry(place.kind).and_then(|(_, entry)| entry.helpers.get(at)) else { return };
-                let line = p.px(1.5).max(1);
-                p.fill(Rect { x: r.x - line / 2, width: line, height: r.height + p.px(1.), ..r }, 0., c.edge);
-                let face = Rect { x: r.x + p.px(6.), width: r.width - p.px(6.), ..r };
-                if self.in_front(place.kind) {
-                    p.fill(face, 8., c.focus);
-                } else if over {
-                    p.fill(face, 8., c.hover);
-                }
-                let mut end = end;
-                if let Some((icon, ink)) = helper.state.icon(helper.inferred, self.spin, theme) {
-                    p.sized(Rect { x: end - p.px(15.), width: p.px(14.), ..r }, icon, 14., ink);
-                    end -= p.px(21.);
-                }
-                p.sized(Rect { x: r.x + p.px(MIDDLE - 6.), width: p.px(12.), ..r }, helper.icon, 12., c.tertiary);
-                let x = r.x + p.px(WORDS - 2.);
-                let room = end - x;
-                // A conversation's name can fill the row: what its agent says
-                // keeps the room it takes, as far as a bit less than half.
-                let says = if helper.line.is_empty() { 0 } else { self.wide(Style::Note, &helper.line) + p.px(8.) };
-                let name = self.wide(Style::Helper, &helper.name).min((room - says).max(room * 11 / 20));
-                p.text(Rect { x, width: name + 1, ..r }, &helper.name, Style::Helper, Align::Start, c.label);
-                let x = x + name + p.px(8.);
-                if end - x >= p.px(26.) {
-                    let ink = if helper.state == State::Waiting { theme.status_label("blocked") } else { c.secondary };
-                    p.text(Rect { x, width: end - x, ..r }, &helper.line, Style::Note, Align::Start, ink);
-                }
+                let (group, entry) = self.list.entry(kind)?;
+                self.agent_tip(group, entry.helpers.get(at)?, &[])
             }
-        }
-    }
-
-    /// What lies under a row: lit where it is in front, and under the
-    /// pointer.
-    fn face(&self, place: &Place, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
-        let (c, r) = (&theme.chrome, place.rect);
-        const RADIUS: f64 = 10.;
-        if self.picked(place.kind) {
-            p.fill(r, RADIUS, tint(theme.accent(), if over { 0x40 } else { 0x2c }));
-        } else if self.in_front(place.kind) {
-            if c.focus_shadow[3] > 0 {
-                let (radius, soft) = (p.px(RADIUS) as u16, p.px(3.) as u16);
-                p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius, soft, color: c.focus_shadow });
+            Kind::Arrow(at, first) => {
+                let (_, entry) = self.list.entry(kind)?;
+                format!("{} {}", if self.list.opened.contains(&(at, first)) { "Fold" } else { "Show what is in" }, entry.heading())
             }
-            p.fill(r, RADIUS, c.focus);
-        } else if over {
-            p.fill(r, RADIUS, c.hover);
-        }
-    }
-
-    /// A name, short enough for its room, and how far it goes.
-    pub(super) fn name_marks(&self, name: &str, shared: usize, at: Rect, style: Style, ink: Rgb, p: &mut Paint<'_, '_>) -> i32 {
-        let room = at.width.max(0);
-        let wide = self.wide(style, name);
-        // As many of its letters as fit, by what one of them takes.
-        let cells = || (0.96 * f64::from(room) * name.chars().count() as f64 / f64::from(wide)) as usize;
-        let shown = if wide > room { projects::project_name(name, shared, cells()) } else { Cow::Borrowed(name) };
-        p.text(Rect { width: room.min(wide + 1), ..at }, &shown, style, Align::Start, ink);
-        at.x + room.min(wide)
-    }
-
-    /// A project: its tile, or the arrow that folds it, its name and its
-    /// branch. Folded it tells how many agents are under it and what goes on
-    /// there, up to the buttons at its end: those under the pointer, and the
-    /// sign that leads to who wants the user.
-    fn heading_marks(&self, entry: &Entry, beside: &Beside, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
-        let c = &theme.chrome;
-        let side = p.px(20.);
-        let tile = Rect { x: r.x + p.px(MIDDLE) - side / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
-        let closed = entry.own && entry.terminal.is_none() && entry.agents.is_empty();
-        tile_marks(entry, tile, beside.arrow, closed, theme, p);
-        let x = r.x + p.px(WORDS);
-        // A sign that leads to someone is drawn by itself, at the row's end.
-        let signed = beside.sum.as_ref().is_some_and(|sum| sum.wants.is_some());
-        let rests = if signed { 34. } else { 10. };
-        let buttons = match (beside.adds, signed) {
-            (true, true) => 62. + SIGNED,
-            (true, false) => 62.,
-            (false, _) => rests,
-        };
-        let mut end = r.x + r.width - p.px(buttons);
-        if entry.own && beside.sum.is_none() {
-            end = crate::app::pull_marks::draw(self.pull_shown(&entry.workspace), r, end, theme, p);
-        }
-        if let Some(sum) = &beside.sum {
-            if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme).filter(|_| !signed) {
-                p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..r }, icon, 15., ink);
-                end -= p.px(24.);
+            Kind::Add(..) => {
+                let (group, entry) = self.list.entry(kind)?;
+                if entry.temp { format!("New Work on {}", group.title()) } else { format!("New Work in {}", entry.heading()) }
             }
-            if sum.agents > 0 {
-                let count = sum.agents.to_string();
-                let width = p.px(8. * count.len() as f64 + 9.);
-                let height = p.px(16.);
-                let pill = Rect { x: end - width, y: r.y + (r.height - height) / 2, width, height };
-                p.fill(pill, 8., c.hover);
-                p.text(pill, &count, Style::Count, Align::Center, c.secondary);
-                end -= width + p.px(8.);
+            Kind::Sign(_, first) => {
+                let (group, _) = self.list.entry(kind)?;
+                group.leads_to(&group.sum(first))?
             }
-        }
-        if let Some((held, ink)) = self.held_in(&entry.workspace).filter(|_| entry.own) {
-            let width = self.wide(Style::Note, held) + 1;
-            p.text(Rect { x: end - width, width, ..r }, held, Style::Note, Align::Start, c.status[ink]);
-            end -= width + p.px(8.);
-        }
-        let room = if entry.project_windowed { self.beside_words(windowed::OWN, (Style::Name, entry.heading(), entry.shared), end - x, p.px(buttons - rests)) } else { end - x };
-        let from = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
-        // Its branch, and what runs there where no agent does: a shell that
-        // is named after its folder says nothing with it. Or that it has a
-        // window of its own.
-        let runs = entry.own && entry.agents.is_empty() && entry.line != entry.folder && entry.line.to_lowercase() != entry.name.to_lowercase();
-        let beside = [entry.aside.as_str(), if runs { &entry.line } else { "" }];
-        let beside = beside.into_iter().filter(|text| entry.own && !text.is_empty()).collect::<Vec<_>>().join(" · ");
-        let beside = if entry.project_windowed { windowed::OWN } else { &beside };
-        if !beside.is_empty() && end - from >= p.px(26.) {
-            p.text(Rect { x: from, width: end - from, ..r }, beside, Style::Note, Align::Start, c.tertiary);
-        }
+            Kind::Older(..) => "Show those you did not write to for long".into(),
+            Kind::Shelf(..) | Kind::Quick(..) => self.tidy_tip(kind)?,
+            Kind::Archived(_) => if self.list.archived { "Leave the archived projects out" } else { "Show the archived projects" }.into(),
+            // They say what they are.
+            Kind::Nothing | Kind::ShowAll => return None,
+        })
     }
 
-    /// A workspace made for a task, by its name: with what its agent says,
-    /// if it has one.
-    fn entry_marks(&self, entry: &Entry, quick: bool, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
-        let (one, says) = (entry.one(), entry.says());
-        let said = Said {
-            icon: one.map_or(Icon::Branch, |agent| agent.icon),
-            name: &entry.name,
-            shared: entry.shared,
-            apart: one.is_some() && entry.apart,
-            line: if says { &entry.line } else { "" },
-            age: if says { &entry.age } else { "" },
-            state: if entry.spreads() { State::Quiet } else { entry.state },
-            inferred: entry.inferred,
-            stopped: says && one.is_some_and(|agent| self.stopped(agent.terminal)),
-            hue: one.and_then(|agent| self.profile_hue(agent.terminal)),
-            put: entry.put.map(|mark| mark.put),
-            muted: entry.muted,
-            quick,
-            held: self.held_in(&entry.workspace),
-            elsewhere: entry.tells_window(),
-        };
-        // Its pull request's mark at the end of its first line, but where
-        // its buttons take that end.
-        let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
-        let pull = self.pull_shown(&entry.workspace).filter(|_| !quick);
-        let end = crate::app::pull_marks::draw(pull, first, r.x + r.width - p.px(10.), theme, p);
-        self.row_marks(&said, Rect { width: end + p.px(10.) - r.x, ..r }, theme, p);
+    /// Who an agent is, by its profile where that is not its own: of the
+    /// computer in front, whose profiles are known here.
+    fn agent_there(&self, group: &Group, agent: &Agent) -> Option<String> {
+        let here = || self.profile_title(agent.terminal).filter(|_| group.name == self.list.active);
+        here().or_else(|| crate::app::new_workspace::agent_title(&agent.who)).filter(|title| *title != agent.name).map(str::to_owned)
     }
 
-    /// A row under a project: at the left who, at the right how it goes. One
-    /// at rest steps back behind those with news.
-    fn row_marks(&self, said: &Said, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
-        let c = &theme.chrome;
-        // One put away steps back as one at rest does, unless it asks: a
-        // question stays in sight with its mark.
-        let asks = said.state == State::Waiting;
-        let rests = matches!(said.state, State::Quiet | State::Asleep) || said.put.is_some() && !asks;
-        let x = r.x + p.px(WORDS);
-        let mut end = r.x + r.width - p.px(10.);
-        let told = r.height > p.px(36.);
-        let upper = if told { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
-        if told {
-            let lower = Rect { x, y: r.y + p.px(22.5), width: end - x, height: p.px(15.) };
-            // A snoozed one tells when it comes back, in place of its age.
-            let until = match said.put {
-                Some(Put::Snoozed(until)) => format!("until {}", tidy::until_words(until, crate::core::seconds())),
-                _ => String::new(),
-            };
-            let age = if until.is_empty() { said.age } else { until.as_str() };
-            let since = if age.is_empty() { 0 } else { self.wide(Style::Age, age) + 1 };
-            p.text(Rect { x: end - since, width: since, ..lower }, age, Style::Age, Align::End, c.tertiary);
-            let ink = match said.state {
-                State::Waiting | State::PlanNeedsYou if !said.inferred => theme.status_label("blocked"),
-                State::Failed if !said.inferred => theme.status_label("error"),
-                // Stopped with Ctrl-Z is more than at rest, and no failure.
-                State::Quiet if said.stopped => c.secondary,
-                State::Quiet | State::Asleep => c.tertiary,
-                _ => c.secondary,
-            };
-            let (line, ink) = said.elsewhere.map_or((said.line, ink), |words| (words, c.tertiary));
-            let width = lower.width - since - if since > 0 { p.px(8.) } else { 0 };
-            p.text(Rect { width, ..lower }, line, Style::Note, Align::Start, ink);
-        }
-        p.sized(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..upper }, said.icon, 15., if rests { c.tertiary } else { c.secondary });
-        let put = tidy::put_icon(said.put).filter(|_| !asks).map(|icon| (icon, 13., c.tertiary));
-        let sign = put.or_else(|| said.state.icon(said.inferred, self.spin, theme).map(|(icon, ink)| (icon, 15., ink)));
-        let signed = if sign.is_some() { p.px(24.) } else { 0 };
-        let rest = end - signed;
-        if said.quick {
-            // Its buttons, Snooze and Done, take its end.
-            end = r.x + r.width - p.px(56.);
-        } else if let Some((icon, side, ink)) = sign {
-            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, side, ink);
-            end = rest;
-        }
-        let taken = rest - end;
-        if let Some((held, ink)) = said.held {
-            let width = self.wide(Style::Note, held) + 1;
-            p.text(Rect { x: end - width, width, ..upper }, held, Style::Note, Align::Start, c.status[ink]);
-            end -= width + p.px(8.);
-        }
-        // Of a copy of its own, beside those in the project's folder; and
-        // muted, a bell struck through.
-        let room = p.px(if said.apart { 17. } else { 0. } + if said.muted { 17. } else { 0. });
-        let ink = if rests { c.secondary } else { c.label };
-        let x = match said.hue {
-            Some(hue) if end - x - room > p.px(60.) => crate::app::new_tab::mark(p, x, upper, hue, theme),
-            _ => x,
-        };
-        let beside = said.elsewhere.filter(|_| !told);
-        let width = end - x - room;
-        let width = beside.map_or(width, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), width, taken));
-        let mut after = self.name_marks(said.name, said.shared, Rect { x, width, ..upper }, Style::Tab, ink, p);
-        if said.apart {
-            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Branch, 11., c.tertiary);
-            after += p.px(17.);
-        }
-        if said.muted {
-            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Muted, 11., c.tertiary);
-            after += p.px(17.);
-        }
-        let from = after + p.px(6.);
-        if let Some(words) = beside.filter(|_| end - from >= p.px(26.)) {
-            p.text(Rect { x: from, width: end - from, ..upper }, words, Style::Note, Align::Start, c.tertiary);
-        }
+    fn agent_tip(&self, group: &Group, agent: &Agent, beside: &[&str]) -> String {
+        let who = self.agent_there(group, agent).unwrap_or_default();
+        let lost = group.state();
+        let line = if group.lost() { &lost } else { agent.line.as_str() };
+        let said: Vec<&str> = [agent.name.as_str()].into_iter().chain(beside.iter().copied()).chain([if who == line { "" } else { who.as_str() }, line]).filter(|said| !said.is_empty()).collect();
+        said.join(" · ")
     }
 
     /// What Git waits on in a workspace's folder, as its row says it.
@@ -2280,28 +1790,6 @@ impl Bar {
     /// The agent in a Terminal by its own name, not by its tab's.
     fn worker(&self, id: u32) -> String {
         self.agent_named(id).map_or_else(|| self.name(id).into_owned(), str::to_owned)
-    }
-
-    /// Where the name of a workspace of the computer in front stands.
-    pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..) | Kind::Temp(..)) && entry.workspace == id)
-    }
-
-    /// And that of an agent's row.
-    pub(super) fn agent_name(&self, id: u32) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Agent(_, _, at) if entry.agents[at].terminal == id))
-    }
-
-    fn name_in(&self, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
-        let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && wanted(place.kind, entry)))?;
-        let x = place.rect.x + self.px(WORDS - 5.);
-        // A temp project's name stands in the line of its tile.
-        let (top, height) = match place.kind {
-            Kind::Temp(..) => (5., 22.),
-            _ if place.rect.height > self.px(40.) => (3., 20.),
-            _ => (5., 20.),
-        };
-        Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(height) })
     }
 
     fn fixed_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
@@ -2365,44 +1853,11 @@ impl Bar {
         }
     }
 
-    /// The texts the list has to know the width of.
-    pub(super) fn list_texts(&self) -> impl Iterator<Item = (Style, &str)> {
-        self.list.groups.iter().flat_map(|group| {
-            let names = group.rows.iter().flat_map(|row| {
-                let helpers = row.helpers.iter().flat_map(|helper| [(Style::Helper, helper.name.as_str()), (Style::Note, helper.line.as_str())]);
-                let agents = row.agents.iter().flat_map(|agent| [(Style::Tab, agent.name.as_str()), (Style::Age, agent.age.as_str())]);
-                let style = if row.own { Style::Name } else { Style::Tab };
-                [(style, row.name.as_str()), (Style::Name, row.project.as_str()), (Style::Age, row.age.as_str())].into_iter().chain(agents).chain(helpers)
-            });
-            std::iter::once((Style::Section, group.title())).chain(names)
-        }).chain(self.held.iter().map(|(_, word, _)| (Style::Note, word.as_str()))).chain(temp::TEXTS).chain(tidy::TEXTS).chain(windowed::TEXTS)
-    }
-
-    /// Whether an arc turns in the list. One that nobody sees, scrolled away
-    /// or on a computer that is folded, is not worth a frame.
-    pub(super) fn list_turns(&self) -> bool {
-        let (top, bottom) = (self.list_top(), self.list_bottom());
-        let seen = self.list.places.iter().filter(|place| place.rect.y < bottom && place.rect.y + place.rect.height > top);
-        let mut works = seen.filter_map(|place| {
-            let (group, entry) = self.list.entry(place.kind)?;
-            match place.kind {
-                Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
-                Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
-                Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
-                Kind::Sign(..) | Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::TempMore(..) | Kind::TempClose(..) => None,
-                _ => (!entry.spreads()).then_some(entry.state),
-            }
-        });
-        self.listed()
-            && (works.any(|state| matches!(state, State::Working | State::Waking)) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))) || matches!(self.others(), Some(crate::app::computers::Others::Going(..))))
-    }
-
     pub(super) fn describe_list(&self, out: &mut String) {
         let _ = writeln!(out, "active-computer {} 0 0 0 0", self.list.active);
         if !self.listed() {
             return;
         }
-        let word = |text: &str| text.replace(char::is_whitespace, "_");
         self.describe_windowed(out);
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
@@ -2434,98 +1889,80 @@ impl Bar {
             }
         }
         for place in &self.list.places {
-            let rect = place.rect;
-            match place.kind {
-                Kind::Computer(at) => {
-                    let group = &self.list.groups[at];
-                    let _ = writeln!(out, "computer {} {rect} {} {}", group.name, group.status, group.title());
-                }
-                // What the "+" does with the modifier held, where its
-                // computer opens temp projects, and whether it shows that.
-                Kind::Start(at) => {
-                    let temp = if self.temp_sign(at) { " temp-sign" } else if self.list.groups[at].temps { " temp" } else { "" };
-                    let _ = writeln!(out, "computer-new {} {rect}{temp}", self.list.groups[at].name);
-                }
-                Kind::Temp(..) => self.describe_temp(place, out),
-                Kind::TempMore(..) => {
-                    let _ = writeln!(out, "temp-more {rect}");
-                }
-                Kind::TempClose(..) => {
-                    let _ = writeln!(out, "temp-close {rect}");
-                }
-                Kind::Task(_, task) => {
-                    let Some(task) = self.tasks.get(task) else { continue };
-                    let failed = if task.failed { " failed" } else { "" };
-                    let _ = writeln!(out, "task {} {rect} {} | {} | {}{failed}", task.id, task.name, task.count, task.last);
-                }
-                Kind::Folder(at) => {
-                    let _ = writeln!(out, "open-folder {} {rect}", self.list.groups[at].name);
-                }
-                Kind::Project(..) if self.list.entry(place.kind).is_some_and(|(_, entry)| !entry.own) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let _ = writeln!(out, "project {}.{} {rect}", group.name, word(&entry.project));
-                }
-                Kind::Project(..) | Kind::Entry(..) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    if let Some(id) = entry.start {
-                        let _ = writeln!(out, "starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line);
-                        continue;
-                    }
-                    // In front is the workspace of what the Main area shows,
-                    // whichever row of it is lit.
-                    let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
-                    let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
-                    let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
-                    if let Some((held, _)) = self.held_in(&entry.workspace) {
-                        let _ = writeln!(out, "workspace-held {}.{name} {rect} {held}", group.name);
-                    }
-                }
-                Kind::Add(..) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let _ = writeln!(out, "project-new {}.{} {rect}", group.name, word(&entry.project));
-                }
-                Kind::Gear(..) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let _ = writeln!(out, "project-settings {}.{} {rect}", group.name, word(&entry.project));
-                }
-                Kind::Sign(_, first) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let _ = writeln!(out, "project-sign {}.{} {rect} {}", group.name, word(&entry.project), group.sum(first).state.word());
-                }
-                Kind::Fold(_, first) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let (sum, how) = (group.sum(first), if self.list.away(&group.name, &entry.root) { "folded" } else { "open" });
-                    let _ = writeln!(out, "fold {}.{} {rect} {how} {} {}", group.name, word(&entry.project), sum.agents, sum.state.word());
-                }
-                Kind::Agent(_, _, at) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let Some(agent) = entry.agents.get(at) else { continue };
-                    let front = if self.in_front(place.kind) { "front" } else { "back" };
-                    let age = if agent.age.is_empty() { "-" } else { &agent.age };
-                    let _ = writeln!(out, "agent {}.{} {rect} {} {front} {age} {} | {}", group.name, agent.terminal, agent.state.word(), agent.name, agent.line);
-                }
-                Kind::Helper(_, _, at) => {
-                    let Some((group, entry)) = self.list.entry(place.kind) else { continue };
-                    let Some(helper) = entry.helpers.get(at) else { continue };
-                    let _ = writeln!(out, "helper {}.{} {rect} {} {} | {}", group.name, helper.terminal, helper.state.word(), helper.name, helper.line);
-                }
-                // Told by what tidies the list.
-                Kind::Shelf(..) | Kind::Quick(..) => {}
-                Kind::Archived(group, count) => {
-                    let Some(g) = self.list.groups.get(group) else { continue };
-                    let _ = writeln!(out, "list-archived {} {rect} {}", g.name, self.archived_words(group, count));
-                }
-                Kind::Nothing(group) => {
-                    let Some(g) = self.list.groups.get(group) else { continue };
-                    let _ = writeln!(out, "list-nothing {} {rect} {}", g.name, self.list.seeing.filter.nothing());
-                }
-                Kind::ShowAll(_) => {
-                    let _ = writeln!(out, "button list-show-all {rect} {}", tidy::SHOW_ALL);
-                }
-            }
+            self.describe_place(place, out);
         }
         self.describe_tidy(out);
     }
+
+    /// A place of the list for a test: what it is, of which computer and what
+    /// it is called, where it is, and what it says.
+    fn describe_place(&self, place: &Place, out: &mut String) {
+        let rect = place.rect;
+        let of = |what: &str| self.list.entry(place.kind).map(|(group, entry)| format!("{what} {}.{} {rect}", group.name, word(entry.heading())));
+        let line = match place.kind {
+            Kind::Task(_, task) => self.tasks.get(task).map(|task| format!("task {} {rect} {} | {} | {}{}", task.id, task.name, task.count, task.last, if task.failed { " failed" } else { "" })),
+            Kind::Folder => Some(format!("open-folder {} {rect}", self.list.active)),
+            Kind::Nothing => Some(format!("list-nothing {} {rect} {}", self.list.active, self.list.seeing.filter.nothing())),
+            Kind::ShowAll => Some(format!("button list-show-all {rect} {}", tidy::SHOW_ALL)),
+            Kind::Archived(count) => Some(format!("list-archived {} {rect} {}", self.list.active, self.archived_words(count))),
+            Kind::Older(..) => of("older").map(|line| format!("{line} {}", self.older_words(place.kind))),
+            Kind::Add(..) => of("project-new"),
+            Kind::Sign(_, first) => of("project-sign").zip(self.list.entry(place.kind)).map(|(line, (group, _))| format!("{line} {}", group.sum(first).state.word())),
+            // Whether its drawer is open, how many are in it, and what goes on
+            // there.
+            Kind::Arrow(at, first) => of("fold").map(|line| {
+                let how = if self.list.opened.contains(&(at, first)) { "open" } else { "folded" };
+                format!("{line} {how} {} {}", self.count_in(at, first), self.list.groups[at].sum(first).state.word())
+            }),
+            // Its own folder has no other row than the heading. And of every
+            // project how its drawer is, and on which computer it says it is.
+            Kind::Project(at, first) => self.list.entry(place.kind).and_then(|(group, entry)| {
+                let line = match entry {
+                    Entry { coming: Some(_), .. } => format!("coming {}.{} {rect} {} | {}", group.name, word(&entry.name), entry.state.word(), entry.line),
+                    Entry { own: true, temp: false, .. } => self.describe_workspace(group, entry, rect),
+                    _ => of("project")?,
+                };
+                let how = if group.lost() { "lost" } else if self.list.opened.contains(&(at, first)) { "open" } else { "shut" };
+                let said = if entry.whole_ago.is_empty() { "-" } else { &entry.whole_ago };
+                Some(format!("{line}\n{} {how} {said} {}", of("heading")?, self.computer_of(at, first).map_or_else(|| "-".to_owned(), word)))
+            }),
+            Kind::Entry(..) => self.list.entry(place.kind).map(|(group, entry)| match entry.start {
+                Some(id) => format!("starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line),
+                None => self.describe_workspace(group, entry, rect),
+            }),
+            Kind::Agent(_, _, at) => self.list.entry(place.kind).and_then(|(group, entry)| {
+                let agent = entry.agents.get(at)?;
+                let lit = if self.in_front(place.kind) { "front" } else { "back" };
+                let age = if agent.age.is_empty() { "-" } else { &agent.age };
+                Some(format!("agent {}.{} {rect} {} {lit} {age} {} | {}", group.name, agent.terminal, agent.state.word(), agent.name, agent.line))
+            }),
+            Kind::Helper(_, _, at) => self.list.entry(place.kind).and_then(|(group, entry)| {
+                let helper = entry.helpers.get(at)?;
+                Some(format!("helper {}.{} {rect} {} {} | {}", group.name, helper.terminal, helper.state.word(), helper.name, helper.line))
+            }),
+            // Described with what is tidy.
+            Kind::Shelf(..) | Kind::Quick(..) => None,
+        };
+        if let Some(line) = line {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+
+    fn describe_workspace(&self, group: &Group, entry: &Entry, rect: Rect) -> String {
+        // In front is the workspace of what the Main area shows, whichever row
+        // of it is lit.
+        let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
+        let mut line = format!("workspace {}.{} {rect} {} {front} {} {} | {}", group.name, word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0), word(&entry.aside), entry.line);
+        if let Some((held, _)) = self.held_in(&entry.workspace) {
+            let _ = write!(line, "\nworkspace-held {}.{} {rect} {held}", group.name, word(&entry.name));
+        }
+        line
+    }
+}
+
+/// A name as one word, for a test.
+fn word(text: &str) -> String {
+    text.replace(char::is_whitespace, "_")
 }
 
 /// What the line above the foot is about.
@@ -2570,24 +2007,6 @@ mod tests {
         bar.projects.index();
         bar.projects.ready = true;
         bar
-    }
-
-    /// The branch at the end of a row is for work in a folder of its own: work
-    /// that goes on in the project's own folder has none.
-    #[test]
-    fn only_work_in_a_folder_of_its_own_has_the_sign_of_one() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "", "Fix the list", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky", &[2])]);
-        agent(&mut bar, 1, "idle", "Looks right");
-        agent(&mut bar, 2, "idle", "Looks right");
-        shown(&mut bar);
-        let theme = Theme::named("dark").unwrap();
-        let mut marks = Vec::new();
-        bar.list_marks(&theme, &mut marks);
-        let signed = |row: usize| {
-            let r = bar.list.places.iter().find(|place| place.kind == Kind::Entry(0, row)).unwrap().rect;
-            marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Branch, y, .. } if (r.y..r.y + r.height).contains(y)))
-        };
-        assert_eq!([signed(1), signed(2)], [false, true]);
     }
 
     #[test]
@@ -2693,7 +2112,7 @@ mod tests {
         bar.groups_changed("local", vec![Group::local()]);
         let row = |line: &str| -> Option<(String, i32, i32, String)> {
             let mut words = line.splitn(7, ' ');
-            let kind = words.next().filter(|kind| ["workspace", "project", "agent", "helper"].contains(kind))?;
+            let kind = words.next().filter(|kind| ["workspace", "project", "agent", "helper", "coming", "older"].contains(kind))?;
             let name = words.next()?.trim_start_matches("local.");
             let mut number = || words.next()?.parse::<i32>().ok();
             let (x, _, _, height) = (number()?, number()?, number()?, number()?);
@@ -2720,6 +2139,20 @@ mod tests {
         bar.list_action_at(x, y)
     }
 
+    /// Says how many seconds ago the person last wrote to each of these, as a
+    /// computer that keeps that tells it.
+    pub(super) fn wrote(bar: &mut Bar, ago: &[(u32, u64)]) {
+        let now = crate::core::seconds();
+        let one = |&(id, ago): &(u32, u64)| crate::rows::Wrote { kind: Of::Terminal, key: id.to_string(), wrote: now - ago, looked: now - ago };
+        bar.sidebar.wrote = ago.iter().map(one).collect();
+        bar.sidebar.tells_wrote = true;
+    }
+
+    /// What a press on a project's name does.
+    fn leads(project: &str, terminal: Option<u32>) -> Option<Action> {
+        Some(Action::Project { computer: "local".into(), project: format!("/code/{project}"), terminal })
+    }
+
     fn open(workspace: &str, terminal: Option<u32>) -> Option<Action> {
         Some(Action::Open { computer: "local".into(), workspace: format!("id-{workspace}"), terminal })
     }
@@ -2733,7 +2166,7 @@ mod tests {
     }
 
     #[test]
-    fn every_agent_has_a_row_under_its_project_in_the_order_of_the_tabs_and_a_shell_has_none() {
+    fn every_agent_has_a_row_under_its_project_the_one_written_to_last_on_top_and_a_shell_has_none() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4, 6]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[5])]);
         agent(&mut bar, 3, "working", "Running cargo test");
         agent(&mut bar, 1, "idle", "Looks right");
@@ -2743,82 +2176,85 @@ mod tests {
         bar.facts.insert(4, Facts { id: 4, program: "codex".into(), ..Facts::default() });
         agent(&mut bar, 6, "working", "");
         bar.facts.get_mut(&6).unwrap().exited = Some(0);
+        wrote(&mut bar, &[(1, 600), (3, 60), (4, 1200), (5, 300), (6, 30_000)]);
         let rows = shown(&mut bar);
         let placed: Vec<_> = rows.iter().map(|(name, x, height, _)| (name.as_str(), *x, *height)).collect();
-        // The project's own folder is its heading. One that says nothing
-        // needs no second line.
-        let under = [("agent 1", 10, 42), ("agent 3", 10, 42), ("agent 4", 10, 30), ("agent 6", 10, 42)];
-        assert_eq!(placed[0], ("workspace orbit", 10, 32));
-        assert_eq!(placed[1..5], under);
-        assert_eq!(placed[5..], [("workspace Flaky_test", 10, 42)]);
-        assert_eq!(rows[1].3, "quiet front - Claude Code | Looks right");
-        assert_eq!(rows[3].3, "quiet back - Codex | ");
-        assert_eq!(rows[4].3, "quiet back - Claude Code | Ended");
+        // The project's own folder is its heading, and what is in it stands in
+        // one column. A second line is for what is said to the person.
+        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 36, 28), ("workspace Flaky_test", 36, 42), ("agent 1", 36, 28), ("agent 4", 36, 28), ("agent 6", 36, 28)]);
+        assert_eq!(rows[3].3, "quiet front - Claude Code | Looks right");
+        assert_eq!(rows[4].3, "quiet back - Codex | ");
+        assert_eq!(rows[5].3, "quiet back - Claude Code | Ended");
         // A bell is worth a row while it rings, whatever program rang it.
         bar.facts.insert(2, Facts { id: 2, program: "make".into(), status: "blocked".into(), inferred: true, ..Facts::default() });
-        assert_eq!(names(&mut bar)[1..4], ["agent 1", "agent 2", "agent 3"]);
+        assert!(names(&mut bar).contains(&"agent 2".to_owned()));
         // A chat is an agent before it has any name.
         bar.facts.insert(2, Facts { id: 2, program: "moonship".into(), conversation: true, ..Facts::default() });
-        assert_eq!(names(&mut bar)[2], "agent 2");
+        assert!(names(&mut bar).contains(&"agent 2".to_owned()));
+        bar.facts.insert(2, Facts { id: 2, program: "make".into(), ..Facts::default() });
+        assert!(!names(&mut bar).contains(&"agent 2".to_owned()));
     }
 
-    /// Asleep an agent has one sign, without a colour: colour is for what
-    /// works and for what needs the person.
+    /// Asleep an agent rests as any other: nothing stands at its end but how
+    /// long ago the person wrote to it, and its tip says that it sleeps.
     #[test]
-    fn an_agent_asleep_keeps_its_row_with_its_last_words_and_has_a_moon_where_its_state_stands() {
+    fn an_agent_asleep_rests_as_any_other_turns_on_its_way_back_and_says_why_it_did_not_wake() {
         use crate::asleep::{ASLEEP, FOLDER_GONE, NOT_WOKEN, WAKING};
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
         agent(&mut bar, 2, "working", "Reading retry.rs");
-        // The state's icon at the end of the first agent's row, and the ink
-        // of its second line.
+        wrote(&mut bar, &[(1, 7200), (2, 60)]);
+        // The icon at the end of the first agent's row, and all its words with
+        // their inks.
         let drawn = |bar: &mut Bar, theme: &str| {
             shown(bar);
             let theme = Theme::named(theme).unwrap();
-            let line = bar.says(1);
-            let (x, y) = middle(bar, "agent local.1").unwrap();
+            let row = bar.list.places.iter().find(|place| place.kind == Kind::Agent(0, 0, 0)).unwrap().rect;
             let mut marks = vec![];
             bar.list_marks(&theme, &mut marks);
-            let beside = |at: i32| (f64::from(at) - y).abs() < 24.;
+            let inside = |y: i32| (row.y..row.y + row.height).contains(&y);
             let icon = marks.iter().rev().find_map(|mark| match mark {
-                Mark::Icon { icon, x: at, y, side, color } if f64::from(*at) > x && beside(*y) => Some((*icon, *at, *side, *color)),
+                Mark::Icon { icon, x, y, side, color } if *x > row.x + row.width / 2 && inside(*y) => Some((*icon, *x, *side, *color)),
                 _ => None,
             });
-            let ink = marks.iter().find_map(|mark| match mark {
-                Mark::Label { text, color, y, .. } if *text == line && beside(*y) => Some(*color),
-                _ => None,
-            });
-            (icon, ink.unwrap_or_else(|| panic!("no {line:?}")))
+            let mut words: Vec<_> = marks.iter().filter_map(|mark| if let Mark::Label { text, color, x, y, .. } = mark { inside(*y).then(|| (*x, *y, text.to_string(), *color)) } else { None }).collect();
+            // From the left, one line under the other.
+            words.sort_by_key(|(x, y, ..)| (*x, *y));
+            (row.height, icon, words.into_iter().map(|(_, _, text, ink)| (text, ink)).collect::<Vec<_>>())
         };
-        for theme in ["dark", "light"] {
-            let c = Theme::named(theme).unwrap().chrome;
+        for look in ["dark", "light"] {
+            let theme = Theme::named(look).unwrap();
+            let c = &theme.chrome;
             agent(&mut bar, 1, "idle", "Fixed the login test");
-            let rest = shown(&mut bar).remove(1);
-            let (none, quiet) = drawn(&mut bar, theme);
-            assert_eq!((none, quiet), (None, c.tertiary));
+            let rest = drawn(&mut bar, look);
+            assert_eq!((rest.0, rest.1, rest.2.last()), (28, None, Some(&("2h".to_owned(), c.tertiary))));
             sleeps(&mut bar, 1, ASLEEP, "Fixed the login test\nand the one beside it");
-            let row = shown(&mut bar).remove(1);
-            assert_eq!((&row.0, row.1, row.2), (&rest.0, rest.1, rest.2));
-            assert_eq!((bar.state(1), row.3.as_str()), (State::Asleep, "asleep front - Claude Code | Asleep · Fixed the login test"));
-            let (icon, ink) = drawn(&mut bar, theme);
-            let (moon, at, side, color) = icon.unwrap();
-            assert_eq!((moon, color, ink), (Icon::Moon, tint(c.secondary, 255), quiet));
-            // On its way back it has the same place, and turns.
+            assert_eq!((bar.state(1), drawn(&mut bar, look)), (State::Asleep, rest.clone()));
+            let (x, y) = middle(&bar, "agent local.1").unwrap();
+            assert_eq!(bar.list_tip(x, y).as_deref(), Some("Claude Code · Asleep · Fixed the login test"));
+            // On its way back it turns.
             sleeps(&mut bar, 1, WAKING, "");
             assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Waking, "Waking…"));
-            assert_eq!(drawn(&mut bar, theme).0, Some((Icon::Spinner(0), at, side, tint(c.secondary, 255))));
-            assert!(bar.list_turns());
+            let (height, icon, words) = drawn(&mut bar, look);
+            let (turns, at, side, ink) = icon.unwrap();
+            assert_eq!((height, turns, ink, words), (28, Icon::Spinner(0), tint(c.secondary, 255), rest.2[..1].to_vec()));
             // One that did not come back failed, and says why.
             sleeps(&mut bar, 1, NOT_WOKEN, FOLDER_GONE);
-            assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Failed, "It did not wake: Its folder is no longer there."));
-            assert_eq!(bar.banner_words(1), "It did not wake: Its folder is no longer there.");
-            assert_eq!(drawn(&mut bar, theme), (Some((Icon::Problem, at, side, tint(c.status[4], 255))), Theme::named(theme).unwrap().status_label("error")));
+            let why = "It did not wake: Its folder is no longer there.";
+            assert_eq!((bar.state(1), bar.says(1).as_str(), bar.banner_words(1).as_str()), (State::Failed, why, why));
+            let (height, icon, words) = drawn(&mut bar, look);
+            assert_eq!((height, icon), (42, Some((Icon::Problem, at, side, tint(c.status[4], 255)))));
+            assert_eq!(words[1], (why.to_owned(), theme.status_label("error")));
         }
-        // One that said nothing sleeps without a word more.
+        // One that said nothing sleeps without a word more, and nothing turns
+        // for it.
         sleeps(&mut bar, 1, ASLEEP, "");
         assert_eq!(bar.says(1), "Asleep");
-        // The spinner of the one that works is not the sleeper's.
         agent(&mut bar, 2, "idle", "Read");
-        assert!(shown(&mut bar)[1].3.starts_with("asleep ") && !bar.list_turns());
+        shown(&mut bar);
+        assert!(!bar.list_turns());
+        sleeps(&mut bar, 1, WAKING, "");
+        shown(&mut bar);
+        assert!(bar.list_turns());
     }
 
     #[test]
@@ -2848,7 +2284,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_a_project_and_a_group_have_the_moon_only_where_every_agent_in_them_sleeps() {
+    fn a_workspace_and_a_project_sleep_only_where_every_agent_in_them_does() {
         use crate::asleep::ASLEEP;
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[2, 3]), ("notes", "", "notes", "", &[4])]);
         bar.facts.insert(4, Facts { id: 4, program: "zsh".into(), ..Facts::default() });
@@ -2872,7 +2308,7 @@ mod tests {
         agent(&mut bar, 3, "blocked", "Which port?");
         let entry = bar.entries().iter().position(|row| row.name == "Flaky test").unwrap();
         assert_eq!(told(&bar), (State::Waiting, "Which port?".into(), Some(3), State::Waiting, Some((entry, Some(3)))));
-        // A project without an agent has no moon.
+        // A project without an agent does not sleep: it rests.
         let rows = bar.entries();
         let notes = rows.iter().position(|row| row.name == "notes").unwrap();
         let group = Group { rows, ..Group::local() };
@@ -2880,25 +2316,26 @@ mod tests {
     }
 
     #[test]
-    fn a_rows_buttons_take_the_end_of_its_line_from_its_pull_requests_mark() {
+    fn a_rows_buttons_take_the_end_of_its_line_and_its_name_stays_as_it_is() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[5])]);
         agent(&mut bar, 5, "working", "Reading");
         bar.pulls = crate::app::pull_marks::parse(r#"{"version":1,"pulls":[{"workspace":"id-Flaky test","number":128,"title":"Draw less","url":"https://github.com/team/orbit/pull/128","state":"open","checks":"failing"}]}"#).unwrap();
         shown(&mut bar);
         let theme = Theme::named("dark").unwrap();
-        let (_, height) = middle(&bar, "workspace local.Flaky_test").unwrap();
+        let row = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Entry(..))).unwrap().rect;
         let drawn = |bar: &Bar| {
             let mut marks = vec![];
             bar.list_marks(&theme, &mut marks);
-            let words = marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text == "#128"));
-            let beside = |y: i32| (f64::from(y) - height).abs() < 20.;
-            let buttons = marks.iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Clock | Icon::Check, y, .. } if beside(*y))).count();
-            (words, buttons)
+            let inside = |y: i32| (row.y..row.y + row.height).contains(&y);
+            let words: Vec<(String, i32)> = marks.iter().filter_map(|mark| if let Mark::Label { text, x, y, .. } = mark { inside(*y).then(|| (text.to_string(), *x)) } else { None }).collect();
+            let icons: Vec<Icon> = marks.iter().filter_map(|mark| if let Mark::Icon { icon, y, .. } = mark { inside(*y).then_some(*icon) } else { None }).collect();
+            (words, icons)
         };
-        assert_eq!(drawn(&bar), (true, 0));
-        // Under the pointer its buttons stand where the mark was.
+        let (still, signs) = drawn(&bar);
+        assert_eq!((still.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), signs), (vec!["#128", "Flaky test"], vec![Icon::Spinner(0), Icon::Close]));
+        // Under the pointer its buttons stand there.
         bar.pointer = middle(&bar, "workspace local.Flaky_test");
-        assert_eq!(drawn(&bar), (false, 2));
+        assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Check, Icon::Clock]));
     }
 
     /// With several repositories each has a pull request: the row shows the
@@ -2910,6 +2347,10 @@ mod tests {
         let mut bar = listing(&[]);
         bar.projects.workspaces = crate::app::projects::told::rows("beside");
         bar.projects.index();
+        // Nobody wrote there yet, so it is shut.
+        shown(&mut bar);
+        let root = bar.projects.workspaces[0].root.clone();
+        bar.turn_drawer("local", &root);
         let marks = |web: &str, server: &str| {
             let pull = |id: &str, number: u64, checks: &str| format!(r#"{{"workspace":"{id}","number":{number},"title":"Sign in once","url":"https://github.com/acme/x/pull/{number}","state":"open","checks":"{checks}"}}"#);
             crate::app::pull_marks::parse(&format!(r#"{{"version":1,"pulls":[{},{}]}}"#, pull(WEB, 12, web), pull(SERVER, 8, server))).unwrap()
@@ -2935,9 +2376,9 @@ mod tests {
         assert_eq!([Some(WEB), Some(SERVER), None].map(|chosen| bar.pull_to_show(ws, chosen).1), [12, 8, 8]);
     }
 
-    /// Sixty projects, each with a shell, in a window that shows fewer.
+    /// A hundred projects, each with a shell, in a window that shows fewer.
     fn long_list() -> Bar {
-        let rows: Vec<(String, [u32; 1])> = (1..=60).map(|n| (format!("p{n}"), [n])).collect();
+        let rows: Vec<(String, [u32; 1])> = (1..=100).map(|n| (format!("p{n}"), [n])).collect();
         let rows: Vec<(&str, &str, &str, &str, &[u32])> = rows.iter().map(|(name, id)| (name.as_str(), "", name.as_str(), "main", &id[..])).collect();
         listing(&rows)
     }
@@ -2980,7 +2421,7 @@ mod tests {
         let mut bar = long_list();
         shown(&mut bar);
         assert!(bar.list.most > 1000.);
-        for id in [30, 31, 45, 44, 10, 60, 1] {
+        for id in [50, 51, 75, 74, 10, 100, 1] {
             bar.look_at(id);
             shown(&mut bar);
             let row = bar.list.places.iter().find(|place| bar.in_front(place.kind)).unwrap().rect;
@@ -2991,7 +2432,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_goes_by_its_own_name_and_names_its_agents_only_where_it_has_several() {
+    fn a_piece_of_work_is_one_row_and_its_other_agents_stand_a_step_in_under_it() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1, 2]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
         agent(&mut bar, 1, "working", "Reading retry.rs");
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace Flaky_test", "workspace Plain"]);
@@ -3003,33 +2444,41 @@ mod tests {
         agent(&mut bar, 3, "working", "Second opinion");
         let rows = |bar: &mut Bar| shown(bar).into_iter().map(|(name, x, height, _)| (name, x, height)).collect::<Vec<_>>();
         let row = |name: &str, x, height| (name.to_owned(), x, height);
-        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 10, 42), row("helper 3", 28, 26)]);
-        // With a second agent its name is a line of its own, and each agent
-        // stands under it, a Helper under the one that opened it.
-        agent(&mut bar, 2, "idle", "Found it");
-        let under = [row("workspace Flaky_test", 10, 30), row("agent 1", 28, 42), row("helper 3", 46, 26), row("agent 2", 28, 42), row("workspace Plain", 10, 30)];
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 36, 28), row("helper 3", 52, 28)]);
+        // The first of two is the row of the work itself, with what it says to
+        // the person; the other stands under it, and so does a Helper under
+        // the one that opened it.
+        agent(&mut bar, 2, "blocked", "Which port?");
+        let under = [row("workspace Flaky_test", 36, 28), row("helper 3", 52, 28), row("agent 2", 52, 42), row("workspace Plain", 36, 28)];
         assert_eq!(rows(&mut bar)[1..], under);
+        // A press on each leads to its own.
+        assert_eq!((press(&bar, "workspace local.Flaky_test"), press(&bar, "agent local.2")), (open("Flaky test", Some(1)), goes_to(2)));
+        agent(&mut bar, 1, "blocked", "Allow edit?");
+        assert_eq!(rows(&mut bar)[1], row("workspace Flaky_test", 36, 42));
     }
 
     #[test]
-    fn a_press_on_a_row_goes_to_its_agent_and_one_on_a_projects_name_to_its_page() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[4]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
+    fn a_press_on_a_row_goes_to_its_agent_and_one_on_a_projects_name_to_the_conversation_last_written_in() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[4]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[]), ("notes", "", "notes", "", &[])]);
         agent(&mut bar, 1, "working", "Running cargo test");
         agent(&mut bar, 2, "blocked", "Allow edit?");
         bar.facts.insert(3, Facts { id: 3, program: "zsh".into(), ..Facts::default() });
         agent(&mut bar, 4, "done", "Pushed");
+        wrote(&mut bar, &[(1, 120), (2, 600), (4, 60)]);
         bar.look_at(3);
         shown(&mut bar);
         assert_eq!(press(&bar, "agent local.2"), goes_to(2));
         assert_eq!(press(&bar, "workspace local.Flaky_test"), open("Flaky test", Some(4)));
-        // Its name and its "+" do the same; back to where the user was in
-        // it goes the number of the keys.
-        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
+        // Whichever row that is; its "+" is where new work is written, and
+        // back to where the person was in its own folder goes the number of
+        // the keys.
+        assert_eq!(press(&bar, "workspace local.orbit"), leads("orbit", Some(4)));
         assert_eq!(press(&bar, "project-new local.orbit"), page("orbit"));
         assert_eq!(bar.row_action(0), open("orbit", Some(3)));
         // Nothing is open in this one: it is told so, and nothing is opened
-        // for it here.
+        // for it here. The same of a project of which nothing is.
         assert_eq!(press(&bar, "workspace local.Plain"), open("Plain", None));
+        assert_eq!(press(&bar, "workspace local.notes"), leads("notes", None));
         // Its row is lit for the agent in front, and the heading for a shell
         // of the project, which has no row.
         let lit = |bar: &Bar| bar.list.places.iter().filter(|place| bar.in_front(place.kind)).map(|place| place.kind).collect::<Vec<_>>();
@@ -3038,31 +2487,40 @@ mod tests {
         assert_eq!(lit(&bar), [Kind::Agent(0, 0, 1)]);
         bar.look_at(3);
         shown(&mut bar);
-        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0), Kind::Gear(0, 0)]);
+        assert_eq!(lit(&bar), [Kind::Project(0, 0)]);
         bar.look_at(4);
         shown(&mut bar);
         assert_eq!(lit(&bar), [Kind::Entry(0, 1)]);
+        // Where no agent is, its name leads to the Terminal looked at last.
+        bar.facts.retain(|&id, _| id == 3);
+        for id in [1, 2, 4] {
+            bar.facts.insert(id, Facts { id, program: "zsh".into(), ..Facts::default() });
+        }
+        wrote(&mut bar, &[(1, 120), (2, 600), (3, 90), (4, 300)]);
+        bar.projects.remember(2);
+        shown(&mut bar);
+        assert_eq!(press(&bar, "workspace local.orbit"), leads("orbit", Some(2)));
     }
 
     #[test]
-    fn a_folded_project_tells_how_many_are_under_it_and_its_sign_goes_to_the_one_that_wants_the_user() {
+    fn a_shut_project_tells_how_many_are_in_it_and_its_sign_goes_to_the_one_that_wants_the_person() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[3]), ("notes", "", "notes", "", &[])]);
         agent(&mut bar, 1, "working", "Running cargo test");
         agent(&mut bar, 2, "idle", "Looks right");
         agent(&mut bar, 3, "blocked", "Allow edit?");
+        wrote(&mut bar, &[(1, 60), (2, 120), (3, 180)]);
         shown(&mut bar);
-        // There is nothing to fold where nothing is under the heading.
+        // There is nothing to open where nothing is in it.
         assert_eq!(press(&bar, "fold local.notes"), None);
-        assert_eq!(bar.heading_folds("local", "/code/orbit"), Some(false));
-        assert_eq!(bar.heading_folds("local", "/code/notes"), None);
-        // Open, each one under it has its own sign and its own row.
+        assert_eq!((bar.drawer_open("local", "/code/orbit"), bar.drawer_open("local", "/code/notes")), (Some(true), None));
+        // Open, each one in it has its own sign and its own row.
         assert_eq!(press(&bar, "project-sign local.orbit"), None);
         let Some(Action::Fold { computer, project }) = press(&bar, "fold local.orbit") else { panic!() };
-        bar.fold_project(&computer, &project);
+        bar.turn_drawer(&computer, &project);
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace notes"]);
         assert!(bar.describe().lines().any(|line| line.starts_with("fold local.orbit ") && line.ends_with(" folded 3 waiting")));
         assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(3));
-        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
+        assert_eq!(press(&bar, "workspace local.orbit"), leads("orbit", Some(1)));
         let (x, y) = middle(&bar, "project-sign local.orbit").unwrap();
         assert_eq!(bar.list_tip(x, y).as_deref(), Some("Go to Flaky test · Allow edit?"));
         assert_eq!(bar.heading_at(x, y).map(|heading| heading.root).as_deref(), Some("/code/orbit"));
@@ -3080,11 +2538,14 @@ mod tests {
         }
         bar.pointer = None;
         let across = |what: &str| told_at(&bar.describe(), &format!("{what} local.orbit ")).map(|(_, r)| (r.x, r.x + r.width)).unwrap();
-        let (sign, plus, gear) = (across("project-sign"), across("project-new"), across("project-settings"));
-        assert!(gear.1 <= plus.0 && plus.1 <= sign.0, "{gear:?} {plus:?} {sign:?}");
-        // Whatever is in front there lights the heading, and the numbers of
-        // the keys stay as they were.
+        let (sign, plus) = (across("project-sign"), across("project-new"));
+        assert!(plus.1 <= sign.0, "{plus:?} {sign:?}");
+        // What is gone to is in sight: its drawer opens where it stands. Shut
+        // over it, the heading is lit for what is in front there, and the
+        // numbers of the keys stay as they were.
         bar.look_at(3);
+        assert_eq!((names(&mut bar).len(), bar.drawer_open("local", "/code/orbit")), (5, Some(true)));
+        bar.turn_drawer("local", "/code/orbit");
         shown(&mut bar);
         assert!(bar.list.places.iter().any(|place| place.kind == Kind::Project(0, 0) && bar.in_front(place.kind)));
         assert_eq!(bar.row_action(1), open("Flaky test", Some(3)));
@@ -3094,7 +2555,6 @@ mod tests {
         bar.projects.remember(2);
         shown(&mut bar);
         assert_eq!(press(&bar, "project-sign local.orbit"), None);
-        assert_eq!(press(&bar, "workspace local.orbit"), page("orbit"));
         assert_eq!(bar.row_action(0), open("orbit", Some(2)));
         // An answer nobody read is gone to as a question is.
         agent(&mut bar, 1, "idle", "Built");
@@ -3106,21 +2566,15 @@ mod tests {
         // nothing, whoever has an answer beside it.
         let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), failed: failed.map(str::to_owned) };
         bar.starting = vec![start(None)];
+        // The person wrote there again, so its drawer is open by itself.
+        shown(&mut bar);
+        assert_eq!(bar.drawer_open("local", "/code/orbit"), Some(true));
+        bar.turn_drawer("local", "/code/orbit");
         shown(&mut bar);
         assert_eq!(press(&bar, "project-sign local.orbit"), None);
         bar.starting = vec![start(Some("The disk is full."))];
         shown(&mut bar);
         assert_eq!(press(&bar, "project-sign local.orbit"), Some(Action::Starting(7)));
-        bar.starting.clear();
-        // A project that is gone is not kept folded; one on a computer that
-        // is away is.
-        bar.list.away.extend([("local".into(), "/code/gone".into()), ("studio".into(), "/code/ingest".into())]);
-        bar.fold_project("local", "/code/notes");
-        let mut folded: Vec<_> = bar.list.away.iter().map(|(_, project)| project.as_str()).collect();
-        folded.sort_unstable();
-        assert_eq!(folded, ["/code/ingest", "/code/notes", "/code/orbit"]);
-        bar.fold_project("local", "/code/orbit");
-        assert_eq!(names(&mut bar).len(), 5);
     }
 
     #[test]
@@ -3129,9 +2583,10 @@ mod tests {
         agent(&mut bar, 1, "working", "Reading retry.rs");
         let rows = shown(&mut bar);
         assert_eq!(rows.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["project orbit", "workspace Flaky_test"]);
-        // Its name opens its page as any project's does, and its tile folds
-        // what is under it.
-        assert_eq!(press(&bar, "project local.orbit"), page("orbit"));
+        // Its name leads to what is in it as any project's does, and its tile
+        // shuts its drawer.
+        assert_eq!(press(&bar, "project local.orbit"), leads("orbit", Some(1)));
+        assert_eq!(press(&bar, "project-new local.orbit"), page("orbit"));
         assert_eq!(press(&bar, "fold local.orbit"), Some(Action::Fold { computer: "local".into(), project: "/code/orbit".into() }));
         // Its menu is the project's, as any heading's; a row's is not.
         let heading = |what: &str| middle(&bar, what).and_then(|(x, y)| bar.heading_at(x, y));
@@ -3163,194 +2618,42 @@ mod tests {
     }
 
     #[test]
-    fn a_row_tells_for_how_long_it_has_been_as_it_is_and_is_drawn_again_when_that_changes() {
+    fn a_row_tells_for_how_long_it_has_been_as_it_is_or_when_the_person_wrote_there_and_is_drawn_again_when_that_changes() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
         agent(&mut bar, 1, "working", "Running cargo test");
         agent(&mut bar, 2, "idle", "Looks right");
         let now = crate::core::seconds();
-        bar.sidebar.since = vec![(1, now - 4 * 60 - 5)];
-        let ages = |bar: &mut Bar| shown(bar).into_iter().filter(|(name, ..)| name.starts_with("agent")).map(|(.., says)| says.split(' ').nth(2).unwrap().to_owned()).collect::<Vec<_>>();
-        assert_eq!(ages(&mut bar), ["4m", "-"]);
+        bar.sidebar.since = vec![(1, now - 4 * 60 - 5), (2, now - 60)];
+        wrote(&mut bar, &[(1, 600), (2, 3700)]);
+        let ages = |bar: &mut Bar| {
+            shown(bar);
+            let rows = bar.list.places.iter().filter(|place| matches!(place.kind, Kind::Agent(..)));
+            rows.map(|place| bar.row_says(place.kind, false).unwrap().age.to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(ages(&mut bar), ["4m", "1h"]);
         assert!(!bar.groups_changed("local", vec![Group::local()]));
-        bar.sidebar.since = vec![(1, now - 3 * 3600)];
+        bar.sidebar.since[0].1 = now - 3 * 3600;
         assert!(bar.groups_changed("local", vec![Group::local()]));
-        assert_eq!(ages(&mut bar), ["3h", "-"]);
+        assert_eq!(ages(&mut bar), ["3h", "1h"]);
+        wrote(&mut bar, &[(1, 600), (2, 7300)]);
+        assert!(bar.groups_changed("local", vec![Group::local()]));
+        assert_eq!(ages(&mut bar), ["3h", "2h"]);
     }
 
     #[test]
     fn the_time_and_the_sign_of_every_row_under_a_project_stand_at_one_line() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("orbit", "/ws/scroll", "Fix the scroll", "ms/scroll", &[3])]);
-        for (id, status) in [(1, "working"), (2, "blocked"), (3, "working")] {
-            agent(&mut bar, id, status, "Reading");
+        for id in [1, 2, 3] {
+            agent(&mut bar, id, "working", "Reading");
         }
         bar.sidebar.since = [1, 2, 3].map(|id| (id, crate::core::seconds() - 245)).to_vec();
         shown(&mut bar);
         let marks = bar.marks(&Theme::named("dark").unwrap());
         let side = bar.width() as i32;
         let times: Vec<i32> = marks.iter().filter_map(|mark| if let Mark::Label { text, style: Style::Age, x, .. } = mark { (text == "4m").then_some(*x) } else { None }).collect();
-        let signs: Vec<i32> = marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Spinner(_) | Icon::Question, x, .. } = mark { (*x < side).then_some(*x) } else { None }).collect();
+        let signs: Vec<i32> = marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Spinner(_), x, .. } = mark { (*x < side).then_some(*x) } else { None }).collect();
         assert!(times.len() == 3 && times.iter().all(|x| *x == times[0]), "{times:?}");
         assert!(signs.len() == 3 && signs.iter().all(|x| *x == signs[0]), "{signs:?}");
-    }
-
-    /// The rows a case says are shown, and those that are: how deep, kind,
-    /// name, state, age and line.
-    fn case(lines: &[&str]) -> (Vec<String>, Vec<String>) {
-        let mut bar = listing(&[]);
-        let mut layout = crate::layout::Layout::default();
-        let (mut said, mut helpers, mut since, mut presses) = (vec![], vec![], vec![], vec![]);
-        let now = crate::core::seconds();
-        for line in lines {
-            let (kind, rest) = line.split_once('\t').unwrap();
-            let words: Vec<&str> = rest.split('\t').map(|word| if word == "-" { "" } else { word }).collect();
-            let id = words[0].parse::<u32>().unwrap_or(0);
-            let mut facts = bar.facts.get(&id).cloned().unwrap_or_default();
-            match (kind, &words[..]) {
-                ("workspace", &[id, project, name, branch, terminals]) => {
-                    let own = name == project;
-                    let root = format!("/code/{project}");
-                    let folder = if own { root.clone() } else { format!("/ws/{id}") };
-                    let terminals: Vec<u32> = terminals.split(',').filter_map(|id| id.parse().ok()).collect();
-                    terminals.iter().for_each(|&id| {
-                        layout.add(id);
-                        bar.facts.insert(id, Facts { id, folder: folder.clone(), ..Facts::default() });
-                    });
-                    bar.projects.workspaces.push(Workspace {
-                        id: id.into(),
-                        added: bar.projects.workspaces.len(),
-                        folder: folder.clone(),
-                        root,
-                        project: project.into(),
-                        shared_prefix: 0,
-                        name: name.into(),
-                        branch: branch.into(),
-                        git: !branch.is_empty(),
-                        own: true,
-                        deletable: !own,
-                        terminals,
-                        setup: None,
-                        temp: false,
-                        keep_in: None,
-                        checkout: None,
-                        named: false,
-                        repositories: vec![],
-                    });
-                }
-                ("terminal", &[_, program, app, status, message, title, name]) => {
-                    facts = Facts { id, program: program.into(), app: app.into(), status: status.into(), message: message.into(), title: title.into(), name: name.into(), ..facts };
-                }
-                ("chat", _) => facts.conversation = true,
-                ("sleep", &[_, how, says]) => {
-                    let sleep = match how {
-                        "asleep" => crate::asleep::ASLEEP,
-                        "waking" => crate::asleep::WAKING,
-                        "not-woken" => crate::asleep::NOT_WOKEN,
-                        _ => panic!("{line}"),
-                    };
-                    (facts.sleep, facts.sleep_says) = (sleep, says.into());
-                }
-                ("bell", _) => facts.inferred = true,
-                ("ended", _) => facts.exited = Some(0),
-                ("helper", &[_, opener]) => helpers.push((id, opener.parse::<u32>().unwrap())),
-                ("unseen", _) => bar.sidebar.unseen.push(id),
-                ("since", &[_, ago]) => since.push((id, now - ago.parse::<u64>().unwrap())),
-                ("folded", &[project]) => bar.fold_project("local", &format!("/code/{project}")),
-                // The window remembers what was in front as its Core tells it.
-                ("front", _) => {
-                    layout.focus(id).unwrap();
-                    bar.projects.remember(id);
-                }
-                ("row", _) => said.push(rest.to_owned()),
-                ("press", &[what, which, ..]) => presses.push((what, which, rest)),
-                _ => panic!("{line}"),
-            }
-            if bar.facts.contains_key(&id) || kind == "terminal" {
-                bar.facts.insert(id, facts);
-            }
-        }
-        helpers.iter().for_each(|&(helper, opener)| layout.add_helper(helper, opener));
-        let told = layout.sidebar();
-        (bar.sidebar.rows, bar.sidebar.helpers, bar.sidebar.focus, bar.sidebar.since) = (told.rows, told.helpers, told.focus, since);
-        bar.projects.index();
-        shown(&mut bar);
-        let row = |place: &Place| {
-            let (group, entry) = bar.list.entry(place.kind)?;
-            let (kind, name, state, age, line) = match place.kind {
-                Kind::Project(_, first) => {
-                    let (sum, away) = (group.sum(first), bar.list.away(&group.name, &entry.root));
-                    let branch = if entry.own { entry.aside.clone() } else { String::new() };
-                    let (state, count) = if away { (sum.state.word(), sum.agents.to_string()) } else { ("", String::new()) };
-                    ("project", &entry.project, state, count, branch)
-                }
-                Kind::Entry(..) if entry.says() => ("task", &entry.name, entry.state.word(), entry.age.clone(), entry.line.clone()),
-                Kind::Entry(..) => ("task", &entry.name, if entry.spreads() { "" } else { entry.state.word() }, String::new(), String::new()),
-                Kind::Agent(_, _, at) => {
-                    let agent = &entry.agents[at];
-                    ("agent", &agent.name, agent.state.word(), agent.age.clone(), agent.line.clone())
-                }
-                Kind::Helper(_, _, at) => {
-                    let helper = &entry.helpers[at];
-                    ("helper", &helper.name, helper.state.word(), String::new(), helper.line.clone())
-                }
-                _ => return None,
-            };
-            let deep = f64::from(place.rect.x - 10) / STEP;
-            let words = [deep.to_string(), kind.into(), name.clone(), state.into(), age, line];
-            Some(words.map(|word| if word.is_empty() { "-".to_owned() } else { word }).join("\t"))
-        };
-        let mut shown: Vec<_> = bar.list.places.iter().filter_map(row).collect();
-        for (what, which, press) in presses {
-            said.push(press.to_owned());
-            shown.push(format!("{what}\t{which}\t{}", opens(&bar, what, which)));
-        }
-        (said, shown)
-    }
-
-    /// What a press on one opens, as the cases say it.
-    fn opens(bar: &Bar, what: &str, which: &str) -> String {
-        let pressed = |place: &&Place| {
-            let Some((_, entry)) = bar.list.entry(place.kind) else { return false };
-            match (what, place.kind) {
-                ("project", Kind::Project(..)) | ("fold", Kind::Fold(..)) | ("sign", Kind::Sign(..)) => entry.project == which,
-                ("task", Kind::Entry(..)) => entry.workspace == which,
-                ("agent", Kind::Agent(_, _, at)) => entry.agents[at].terminal.to_string() == which,
-                ("helper", Kind::Helper(_, _, at)) => entry.helpers[at].terminal.to_string() == which,
-                _ => false,
-            }
-        };
-        let Some(Rect { x, y, width, height }) = bar.list.places.iter().find(pressed).map(|place| place.rect) else { return "none\t-".into() };
-        let project = |root: String| root.trim_start_matches("/code/").to_owned();
-        match bar.list_action_at(f64::from(x + width / 2), f64::from(y + height / 2)) {
-            Some(Action::Add { project: root, .. }) => format!("page\t{}", project(root)),
-            // Nothing of it is open: the page, at its folder.
-            Some(Action::Open { workspace, terminal: None, .. } | Action::Work { workspace, .. }) => format!("folder\t{workspace}"),
-            Some(Action::Open { terminal: Some(id), .. } | Action::Agent { terminal: id, .. } | Action::Helper { terminal: id, .. }) => format!("tab\t{id}"),
-            Some(Action::Fold { project: root, .. }) => format!("fold\t{}", project(root)),
-            other => format!("{other:?}"),
-        }
-    }
-
-    /// The phones' tests read the same file.
-    #[test]
-    fn the_list_shows_what_the_cases_say() {
-        let file = include_str!("../../../../../docs/cases/list.txt");
-        let lines: Vec<&str> = file.lines().filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
-        let cases: Vec<_> = lines.split(|line| line.starts_with("case\t")).skip(1).collect();
-        let names = lines.iter().filter_map(|line| line.strip_prefix("case\t"));
-        assert!(cases.len() > 5);
-        for (name, case_lines) in names.zip(cases) {
-            let (said, shown) = case(case_lines);
-            assert_eq!(shown, said, "{name}");
-        }
-    }
-
-    #[test]
-    fn what_is_folded_reads_back() {
-        let folded = HashSet::from([("local".to_owned(), "/code/orbit".to_owned()), ("dev box".to_owned(), "/srv/a b".to_owned())]);
-        let lines = folded_lines(&folded);
-        assert_eq!(lines, "dev box\t/srv/a b\nlocal\t/code/orbit\n");
-        assert_eq!(folded_from(&lines), folded);
-        assert_eq!(folded_from("no tab\n\n"), HashSet::new());
     }
 
     #[test]
@@ -3390,23 +2693,6 @@ mod tests {
         bar.projects.workspaces.reverse();
         bar.projects.index();
         assert_eq!((bar.entries()[0].name.as_str(), hues(&bar)), ("fjord", before));
-    }
-
-    /// “Orbit Orbit”, for a shell that calls itself after its folder.
-    #[test]
-    fn a_projects_line_does_not_say_its_name_twice() {
-        let mut bar = listing(&[("Orbit", "", "Orbit", "", &[1])]);
-        let mut beside = |title: &str| {
-            bar.facts.insert(1, Facts { title: title.into(), program: "zsh".into(), folder: "/code/Orbit".into(), ..Facts::default() });
-            bar.lay_out((1280, 800), 1.);
-            let marks = bar.marks(&Theme::named("dark").unwrap());
-            let row = marks.iter().find_map(|mark| if let Mark::Label { text, style: Style::Name, y, .. } = mark { (text == "Orbit").then_some(*y) } else { None }).unwrap();
-            let words = marks.iter().filter_map(|mark| if let Mark::Label { text, style: Style::Note, y, .. } = mark { ((*y - row).abs() < 12).then(|| text.to_string()) } else { None });
-            words.collect::<Vec<_>>()
-        };
-        assert_eq!(beside("cargo watch"), ["cargo watch"]);
-        assert_eq!(beside("orbit"), [] as [&str; 0]);
-        assert_eq!(beside("zsh"), [] as [&str; 0]);
     }
 
     #[test]
@@ -3508,56 +2794,52 @@ mod tests {
     }
 
     #[test]
-    fn every_computer_has_a_heading_and_the_rows_follow_it_wherever_the_list_is_scrolled() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
-        let studio = listing(&[("ingest", "", "ingest", "main", &[1])]).group("studio", "online", "12 ms");
-        let offline = Group { name: "attic".into(), status: "offline".into(), detail: "Offline".into(), ..Group::local() };
-        bar.lay_out((1280, 800), 1.);
-        bar.groups_changed("local", vec![Group::local(), studio, offline]);
-        let scene = bar.describe();
-        let order: Vec<_> = scene
-            .lines()
-            .filter(|line| line.starts_with("computer ") || line.starts_with("workspace "))
-            .map(|line| line.split(' ').nth(1).unwrap())
-            .collect();
-        assert_eq!(order, ["local", "local.orbit", "local.atlas", "studio", "studio.ingest", "attic"]);
-        assert!(scene.contains("computer-new studio ") && !scene.contains("computer-new attic "));
-        // The "+" of each adds a project to that one.
-        for (computer, title) in [("local", bar.list.groups[0].title().to_owned()), ("studio", "studio".to_owned())] {
-            let (x, y) = middle(&bar, &format!("computer-new {computer}")).unwrap();
-            assert_eq!(bar.list_action_at(x, y), Some(Action::AddProject(computer.into())));
-            assert_eq!(bar.list_tip(x, y), Some(format!("Add a project to {title}").into()));
-        }
-        // The same number on two computers is two places.
-        let rows: Vec<_> = (0..3).map(|n| bar.row_action(n).unwrap()).collect();
-        assert_eq!(rows[0], Action::Open { computer: "local".into(), workspace: "id-orbit".into(), terminal: Some(1) });
-        assert_eq!(rows[2], Action::Open { computer: "studio".into(), workspace: "id-ingest".into(), terminal: Some(1) });
-        assert!(bar.row_action(3).is_none());
-        // A press finds what is drawn there, and nothing under the foot.
-        let at = |bar: &Bar, name: &str| {
-            let scene = bar.describe();
-            let line = scene.lines().find(|line| line.starts_with(&format!("workspace {name} "))).unwrap().to_owned();
-            let n: Vec<f64> = line.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-            (n[0] + n[2] / 2., n[1] + n[3] / 2.)
+    fn the_projects_of_all_computers_are_one_list_by_when_the_person_last_wrote_there() {
+        let quiet = |rows: &[(&str, &str, &str, &str, &[u32])], ago: &[(u32, u64)]| {
+            let mut bar = listing(rows);
+            ago.iter().for_each(|&(id, _)| agent(&mut bar, id, "idle", "Looks right"));
+            wrote(&mut bar, ago);
+            bar
         };
-        let (x, y) = at(&bar, "local.atlas");
-        assert_eq!(bar.list_action_at(x, y), page("atlas"));
-        assert_eq!(press(&bar, "workspace studio.ingest"), Some(Action::Add { computer: "studio".into(), project: "/code/ingest".into() }));
+        let mut bar = quiet(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])], &[(1, 600), (2, 7200)]);
+        let there = quiet(&[("ingest", "", "ingest", "main", &[1]), ("orbit", "", "orbit", "main", &[2])], &[(1, 3600), (2, 60)]);
+        let groups = vec![Group::local(), there.group("workbench", "online", "12 ms"), there.group("attic", "offline", "Offline")];
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", groups.clone());
+        let scene = bar.describe();
+        let told = |kind: &str, at: usize| scene.lines().filter(|line| line.starts_with(kind)).map(|line| line.split(' ').nth(at).unwrap()).collect::<Vec<_>>();
+        assert_eq!(told("workspace ", 1), ["workbench.orbit", "local.orbit", "workbench.ingest", "local.atlas"]);
+        // Each project of another computer says which it is on; one here only
+        // where another has one of its name too.
+        let here = word(HERE);
+        assert_eq!(told("heading ", 8), ["workbench", &here, "workbench", "-"]);
+        // The same number on two computers is two places.
+        let rows: Vec<_> = (0..4).map(|n| bar.row_action(n).unwrap()).collect();
+        assert_eq!(rows[0], Action::Open { computer: "workbench".into(), workspace: "id-orbit".into(), terminal: Some(2) });
+        assert_eq!(rows[3], Action::Open { computer: "local".into(), workspace: "id-atlas".into(), terminal: Some(2) });
+        assert!(bar.row_action(4).is_none());
+        assert_eq!(press(&bar, "workspace workbench.ingest"), Some(Action::Project { computer: "workbench".into(), project: "/code/ingest".into(), terminal: Some(1) }));
+        assert_eq!(press(&bar, "project-new workbench.ingest"), Some(Action::Add { computer: "workbench".into(), project: "/code/ingest".into() }));
+        assert_eq!(press(&bar, "agent workbench.1"), Some(Action::Agent { computer: "workbench".into(), terminal: 1 }));
+        // A press finds what is drawn there wherever the list is scrolled, and
+        // nothing under the foot.
         bar.lay_out((1280, 340), 1.);
         assert!(bar.scroll_list(-60., true));
-        let (_, below) = at(&bar, "studio.ingest");
-        assert!(below >= 296. || bar.list_action_at(x, below).is_some());
+        let (x, below) = middle(&bar, "workspace local.atlas").unwrap();
+        assert!(below >= f64::from(bar.list_bottom()) || bar.list_action_at(x, below).is_some());
         // The foot's first button is Computers, where its icon stands.
-        let scene = bar.describe();
-        let computers = scene.lines().find(|line| line.starts_with("button computers ")).unwrap().to_owned();
-        let n: Vec<f64> = computers.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-        assert_eq!(bar.list_action_at(n[0] + n[2] / 2., n[1] + n[3] / 2.), Some(Action::Computers));
+        assert_eq!(press(&bar, "button computers"), Some(Action::Computers));
+        // With one computer alone nothing says which.
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", groups[..1].to_vec());
+        assert!(bar.describe().lines().filter(|line| line.starts_with("heading ")).all(|line| line.ends_with(" -")));
     }
 
     #[test]
     fn the_number_keys_count_no_row_that_left_the_list() {
         use crate::rows::{Mark as Placed, Row, Told, Why};
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/old", "old", "old", &[2]), ("orbit", "/w/run", "run", "run", &[3]), ("orbit", "/w/fix", "fix", "fix", &[4]), ("atlas", "", "atlas", "main", &[5]), ("notes", "", "notes", "main", &[6])]);
+        wrote(&mut bar, &[(1, 60), (2, 120), (3, 180), (4, 240), (5, 300), (6, 360)]);
         let goes = |bar: &mut Bar| {
             shown(bar);
             (0..9).map_while(|n| bar.row_action(n)).map(|action| if let Action::Open { terminal, .. } = action { terminal.unwrap() } else { panic!() }).collect::<Vec<_>>()
@@ -3571,23 +2853,10 @@ mod tests {
         assert_eq!(goes(&mut bar), [1, 4, 6]);
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace fix", "workspace notes"]);
         // Archived projects shown again have their numbers with them, and
-        // folding what is there takes no number away.
-        bar.show_archived("local");
-        bar.fold_project("local", "/code/orbit");
+        // shutting a drawer takes no number away.
+        bar.show_archived();
+        bar.turn_drawer("local", "/code/orbit");
         assert_eq!(goes(&mut bar), [1, 4, 5, 6]);
-    }
-
-    #[test]
-    fn a_folded_computer_keeps_its_heading_and_tells_who_waits() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
-        agent(&mut bar, 1, "blocked", "Which port?");
-        bar.lay_out((1280, 800), 1.);
-        bar.fold_computer("local");
-        assert!(!bar.describe().contains("workspace local.orbit"));
-        let marks = bar.marks(&Theme::named("dark").unwrap());
-        assert!(marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Question, .. })));
-        bar.fold_computer("local");
-        assert!(bar.describe().contains("workspace local.orbit"));
     }
 
     #[test]
@@ -3616,39 +2885,36 @@ mod tests {
     }
 
     #[test]
-    fn what_a_helper_says_stays_in_sight_beside_a_long_name() {
+    fn a_helper_at_work_has_its_name_alone_and_one_that_asks_has_its_question_under_it() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         let mut layout = crate::layout::Layout::default();
         layout.add(1);
         layout.add_helper(2, 1);
         bar.sidebar.helpers = layout.sidebar().helpers;
-        bar.lay_out((1280, 800), 1.);
-        // Where the name and the line are drawn, and how wide: the line, if
-        // there is room for one.
-        let drawn = |bar: &mut Bar, name: &str, line: &str| {
-            agent(bar, 2, "working", line);
+        agent(&mut bar, 1, "working", "Asking codex");
+        // How wide its row is, and how wide its name and the line under it are
+        // drawn.
+        let drawn = |bar: &mut Bar, name: &str, status: &str, line: &str| {
+            agent(bar, 2, status, line);
             bar.facts.get_mut(&2).unwrap().title = name.into();
-            bar.lay_out((1280, 800), 1.);
+            shown(bar);
+            let row = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Helper(..))).unwrap().rect;
             let marks = bar.marks(&Theme::named("dark").unwrap());
-            let place = |of: &str| marks.iter().find_map(|mark| match mark {
-                Mark::Label { text, x, width, style: Style::Helper | Style::Note, .. } if text == of => Some((*x, i32::from(*width))),
+            let labels = marks.iter().filter_map(|mark| match mark {
+                Mark::Label { text, x, width, y, .. } if *x >= row.x && *x < row.x + row.width && (row.y..row.y + row.height).contains(y) => Some((text.to_string(), i32::from(*width))),
                 _ => None,
             });
-            (place(name).unwrap(), place(line))
+            (row, labels.collect::<Vec<_>>())
         };
-        let long = "Look whether the retry in socket.rs waits long enough between two attempts";
-        let (short, beside) = drawn(&mut bar, "Codex", "Allow edit to retry.rs in this folder and below?");
-        let (_, width) = beside.unwrap();
-        assert!(short.1 < width, "{short:?} {width}");
-        // Both long: each keeps about half.
-        let (name, line) = drawn(&mut bar, long, "Allow edit to retry.rs in this folder and below?");
-        let ((x, name), (at, line)) = (name, line.unwrap());
-        assert!(at >= x + name && line * 3 > name * 2, "{name} {line}");
-        // A short line takes no more than it needs, and none nothing.
-        let (more, short) = drawn(&mut bar, long, "Reading");
-        assert!(more.1 > name && short.unwrap().1 < line, "{more:?} {short:?}");
-        let (all, _) = drawn(&mut bar, long, "");
-        assert!(all.1 > more.1, "{all:?} {more:?}");
+        let (row, words) = drawn(&mut bar, "Codex", "working", "Reading render.rs");
+        assert_eq!((row.height, words.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>()), (28, vec!["Codex"]));
+        let (long, asks) = ("Look whether the retry in socket.rs waits long enough between two attempts", "Allow edit to retry.rs in this folder and in all that are below it?");
+        let (row, words) = drawn(&mut bar, long, "blocked", asks);
+        // Each has the row's whole width but for the sign.
+        assert_eq!((row.height, words.len()), (42, 2));
+        assert!(words[0].1 > row.width - 50 && words[1].1 > row.width - 25 && words[1].0 == asks, "{row:?} {words:?}");
+        let (x, y) = middle(&bar, "helper local.2").unwrap();
+        assert_eq!(bar.list_tip(x, y), Some(format!("{long} · Claude Code · {asks}").into()));
     }
 
     #[test]
@@ -3718,112 +2984,54 @@ mod tests {
     }
 
     #[test]
-    fn temp_projects_are_rows_of_their_own_after_the_projects_and_the_plus_opens_one_with_its_modifier() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/code/orbit-fix", "fix", "fix", &[2])]);
-        // One in a folder of a saved project, with two tabs; one elsewhere.
+    fn what_is_in_no_project_has_one_drawer_with_a_row_for_each_agent_and_one_for_a_folder_of_shells() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        // One in a folder of a saved project, with an agent and a shell; one
+        // elsewhere with a shell alone.
         for (id, name, root, folder, terminals) in [("t1", "api", "/code/orbit", "/code/orbit/crates/api", &[3u32, 4][..]), ("t2", "Old notes", "/home/notes", "/home/notes", &[5][..])] {
             let temp = Workspace { id: id.into(), root: root.into(), project: name.into(), folder: folder.into(), name: name.into(), terminals: terminals.to_vec(), temp: true, ..bar.projects.workspaces[0].clone() };
             bar.projects.workspaces.push(temp);
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
-        bar.projects.workspaces[2].keep_in = Some("id-orbit".into());
+        bar.projects.workspaces[1].keep_in = Some("id-orbit".into());
         bar.projects.index();
-        bar.note_temps();
+        for id in [4, 5] {
+            bar.facts.insert(id, Facts { id, program: "zsh".into(), ..Facts::default() });
+        }
+        agent(&mut bar, 1, "idle", "Ready");
+        agent(&mut bar, 3, "working", "Reading");
+        wrote(&mut bar, &[(1, 3600), (3, 60), (5, 600)]);
         bar.focus = Some(4);
-        let see = |bar: &mut Bar| {
-            bar.lay_out((1280, 800), 1.);
-            bar.groups_changed("local", vec![Group::local()]);
-            bar.lay_out((1280, 800), 1.);
-            // Drawing it must hold for every row, the dashed ones too.
-            for look in ["dark", "light", "oled"] {
-                assert!(!bar.marks(&Theme::named(look).unwrap()).is_empty());
-            }
-            bar.describe()
-        };
-        let scene = see(&mut bar);
-        let lines: Vec<&str> = scene.lines().filter(|line| ["workspace ", "temp "].iter().any(|kind| line.starts_with(kind))).collect();
-        let kinds: Vec<&str> = lines.iter().map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" ")).map(|said| &*said.leak()).collect();
-        // After the saved ones, each alone: the one in orbit's folder is
-        // not a workspace under orbit, and no project's "+" or fold is its.
-        assert_eq!(kinds, ["workspace local.orbit", "workspace local.fix", "temp local.api", "temp local.Old_notes"], "{scene}");
-        assert!(lines[2].ends_with(" front 4 | /code/orbit/crates/api"), "{scene}");
-        assert!(lines[3].ends_with(" back 5 | /home/notes"), "{scene}");
-        assert!(scene.contains("temp-end local.api ") && scene.lines().any(|line| line.starts_with("temp-end local.api ") && line.ends_with(" 2 2 tabs")), "{scene}");
-        assert_eq!(scene.matches("project-new ").count(), 1, "{scene}");
-        assert_eq!(scene.matches("temp-more ").count(), 2, "{scene}");
-        // A press on its row opens its page, on its cross closes it, on its
-        // menu opens that. Its number of the keys goes back to its tab.
-        assert_eq!(press(&bar, "temp local.Old_notes"), Some(Action::Work { computer: "local".into(), workspace: "t2".into() }));
-        assert_eq!(bar.row_action(3), Some(Action::Open { computer: "local".into(), workspace: "t2".into(), terminal: Some(5) }));
-        let ends = |what: &str, at: usize| {
-            let line = scene.lines().filter(|line| line.starts_with(what)).nth(at).unwrap();
-            let n: Vec<f64> = line.split(' ').skip(1).take(4).map(|n| n.parse().unwrap()).collect();
-            bar.list_action_at(n[0] + n[2] / 2., n[1] + n[3] / 2.)
-        };
-        assert_eq!(ends("temp-more ", 1), Some(Action::TempMenu("t2".into())));
-        assert_eq!(ends("temp-close ", 0), Some(Action::CloseTemp("t1".into())));
-        // A computer of before opens none: its "+" is as it was, held key
-        // or not. One that does opens one with the key, and says so.
-        let plus = scene.lines().find(|line| line.starts_with("computer-new local ")).unwrap();
-        assert!(!plus.ends_with("temp"), "{plus}");
-        let n: Vec<f64> = plus.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
-        let (x, y) = (n[0] + n[2] / 2., n[1] + n[3] / 2.);
-        assert_eq!(bar.temp_press(x, y, true), None);
-        bar.projects.temps = true;
-        let scene = see(&mut bar);
-        assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp")), "{scene}");
-        assert_eq!(bar.temp_press(x, y, false), None);
-        assert_eq!(bar.temp_press(x, y, true), Some(Action::Temp("local".into())));
-        assert!(bar.show_temp_sign(true));
-        assert!(!bar.show_temp_sign(true));
-        let scene = see(&mut bar);
-        assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp-sign")), "{scene}");
-        // In the home, whatever folder is in front.
-        assert_eq!(bar.list_tip(x, y).as_deref(), Some("New temp project in ~"));
-        // The last tab of one closed: its row leaves with it.
+        shown(&mut bar);
+        // Drawing it must hold in every look.
+        for look in ["dark", "light", "oled"] {
+            assert!(!bar.marks(&Theme::named(look).unwrap()).is_empty());
+        }
+        assert_eq!(names(&mut bar), ["project No_Project", "agent 3", "workspace Old_notes", "workspace orbit", "agent 1"]);
+        // The shell beside the agent has no row: the heading is lit for it.
+        let lit: Vec<_> = bar.list.places.iter().filter(|place| bar.in_front(place.kind)).map(|place| place.kind).collect();
+        assert!(matches!(lit[..], [Kind::Project(..)]), "{lit:?}");
+        // Its name leads as a project's does and its "+" to new work without
+        // one there; but it has no project's menu.
+        let to = |id: &str, terminal: u32| Some(Action::Open { computer: "local".into(), workspace: id.into(), terminal: Some(terminal) });
+        assert_eq!(press(&bar, "project local.No_Project"), Some(Action::Project { computer: "local".into(), project: String::new(), terminal: Some(3) }));
+        assert_eq!(press(&bar, "project-new local.No_Project"), Some(Action::Temp("local".into())));
+        assert_eq!((press(&bar, "agent local.3"), press(&bar, "workspace local.Old_notes")), (goes_to(3), to("t2", 5)));
+        let (x, y) = middle(&bar, "project local.No_Project").unwrap();
+        assert_eq!(bar.heading_at(x, y), None);
+        // An agent there says in which folder it is.
+        let (x, y) = middle(&bar, "agent local.3").unwrap();
+        assert_eq!(bar.list_tip(x, y).as_deref(), Some("Claude Code · /code/orbit/crates/api · Reading"));
+        // A number of the keys for each folder, where its first row is.
+        assert_eq!((0..4).map(|n| bar.row_action(n)).collect::<Vec<_>>(), [to("t1", 4), to("t2", 5), open("orbit", Some(1)), None]);
+        // The last tab of one closed: its row leaves with it. With the last of
+        // all the drawer does.
         bar.projects.workspaces.retain(|ws| ws.id != "t2");
         bar.projects.index();
-        bar.note_temps();
-        assert!(!see(&mut bar).contains("Old_notes"));
-    }
-
-    #[test]
-    fn a_temp_project_tells_no_false_age_once_its_computer_is_in_front_again() {
-        let with = |id: &str| {
-            let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
-            let temp = Workspace { id: id.into(), root: "/home/notes".into(), project: "notes".into(), folder: "/home/notes".into(), name: "notes".into(), terminals: vec![5], temp: true, ..bar.projects.workspaces[0].clone() };
-            bar.projects.workspaces.push(temp);
-            bar.sidebar.rows.push(Node::Terminal(5));
-            bar.projects.index();
-            // It was there before the window looked: since when, nobody knows.
-            bar.note_temps();
-            bar
-        };
-        let age = |bar: &mut Bar, computer: &str| {
-            bar.lay_out((1280, 800), 1.);
-            bar.groups_changed(computer, vec![Group { name: computer.into(), ..Group::local() }]);
-            let scene = bar.describe();
-            let line = scene.lines().find(|line| line.starts_with(&format!("temp-end {computer}.notes "))).unwrap_or_else(|| panic!("{scene}")).to_owned();
-            line.rsplit(' ').next().unwrap().to_owned()
-        };
-        let (mut here, mut studio) = (with("t1"), with("t2"));
-        assert_eq!(age(&mut here, "local"), "-");
-        // Another computer in front, whose list is read anew, and back.
-        studio.inherit(&mut here);
-        studio.note_temps();
-        assert_eq!(age(&mut studio, "studio"), "-");
-        here.inherit(&mut studio);
-        here.note_temps();
-        assert_eq!(age(&mut here, "local"), "-");
-        // One that comes while the window looks is as old as that.
-        let new = Workspace { id: "t3".into(), name: "sums".into(), terminals: vec![6], ..here.projects.workspaces[1].clone() };
-        here.projects.workspaces.push(new);
-        here.sidebar.rows.push(Node::Terminal(6));
-        here.projects.index();
-        here.note_temps();
-        here.list.active.clear();
-        age(&mut here, "local");
-        assert!(here.describe().lines().any(|line| line.starts_with("temp-end local.sums ") && line.ends_with(" now")), "{}", here.describe());
+        assert_eq!(names(&mut bar), ["project No_Project", "agent 3", "workspace orbit", "agent 1"]);
+        bar.projects.workspaces.retain(|ws| !ws.temp);
+        bar.projects.index();
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1"]);
     }
 
     /// The line of the scene that begins so, and its rectangle.
@@ -3898,7 +3106,7 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_whose_projects_the_filter_leaves_out_says_so_under_its_heading_and_show_all_brings_them_back() {
+    fn a_list_that_the_filter_leaves_nothing_of_says_so_once_and_show_all_brings_it_back() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("atlas", "", "atlas", "main", &[2])]);
         agent(&mut bar, 1, "working", "Reading");
         agent(&mut bar, 2, "idle", "Looks right");
@@ -3909,16 +3117,18 @@ mod tests {
             let scene = bar.describe();
             assert!(!scene.contains("\nlist-nothing ") && !scene.contains("\nbutton list-show-all "), "{scene}");
         }
-        // Needs You leaves out both: under the computer's heading what it
-        // matches, and the way back to all of them right under it.
+        // Needs You leaves out both, here and on another computer: what it
+        // matches is said once, and the way back to all of it is right under
+        // that.
         bar.list.seeing.filter = Filter::NeedsYou;
         assert!(names(&mut bar).is_empty());
+        bar.groups_changed("local", vec![Group::local(), listing(&[("ingest", "", "ingest", "main", &[1])]).group("workbench", "online", "12 ms")]);
         let scene = bar.describe();
-        let (heading, heading_r) = told_at(&scene, "computer local ").unwrap();
+        assert_eq!(scene.matches("\nlist-nothing ").count(), 1, "{scene}");
         let (nothing, nothing_r) = told_at(&scene, "list-nothing local ").unwrap();
         let (_, all_r) = told_at(&scene, "button list-show-all ").unwrap();
         assert!(nothing.ends_with(" Nothing matches Needs You."), "{scene}");
-        assert!(heading_r.y + heading_r.height <= nothing_r.y && nothing_r.y + nothing_r.height <= all_r.y && all_r.y - nothing_r.y < 30, "{heading} {scene}");
+        assert!(nothing_r.y + nothing_r.height <= all_r.y && all_r.y - nothing_r.y < 30, "{scene}");
         // Pressed on its words alone, and as it reads.
         assert!(all_r.x == 14 && all_r.width < 100, "{all_r:?}");
         let seeing = bar.list.seeing;

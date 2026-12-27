@@ -1,23 +1,9 @@
-//! Temp projects in the window: the command, the "+" of a computer that
-//! shows what the modifier makes of it, and a temp project's menu, its
-//! keeping and its end.
+//! Folders without a project in the window: the command that opens a shell in
+//! one, and such a folder's menu, its keeping and its end.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{self, Workspace};
 use crate::app::sidebar::Holds;
-
-/// How long the modifier is held alone before each "+" shows what a click
-/// on it will do: a key pressed with it sooner, as ⌘C, changes nothing.
-const HELD: Duration = Duration::from_millis(300);
-
-/// What the window keeps of the modifier of the "+".
-#[derive(Default)]
-pub(super) struct Temp {
-    /// Since when it is held alone, until the sign shows.
-    alone: Option<Instant>,
-    /// The sign shows, on the Bar in front.
-    shown: bool,
-}
 
 /// The Terminal in a computer's answer to `temp FOLDER`; its refusal in its
 /// own words; and of an earlier Moonship, which does not know the word,
@@ -69,31 +55,42 @@ impl Viewer {
         self.go_to_computer(view, computer, computers::Then::Temp);
     }
 
-    /// The menu of a temp project of the computer in front: keeping it
-    /// first, then its name and its folder, and its end.
+    /// What a folder without a project can become: a project, or a workspace
+    /// of the saved one it is in.
+    pub(super) fn keep_item(&self, menu: &mut Menu, ws: &Workspace) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
+        let project = ws.keep_in.as_ref().and_then(|id| bar.projects.saved().find(|saved| saved.id == *id));
+        let keep = match project {
+            Some(project) => format!("Keep as Workspace in {}", bar.called(&project.root, &project.project)),
+            None => "Keep as Project".to_owned(),
+        };
+        menu.add(keep, Offer::KeepTemp(ws.id.clone()));
+    }
+
+    /// Where such a folder is: its path, a window of its own, the editors.
+    pub(super) fn loose_items(&self, menu: &mut Menu, ws: &Workspace) {
+        menu.rule();
+        if !ws.folder.is_empty() {
+            menu.add("Copy Path", Offer::Copy(ws.folder.clone()));
+        }
+        self.window_items(menu, self.connection.name(), Holds::Workspace(ws.id.clone()));
+        if !ws.folder.is_empty() {
+            self.editor_items(menu, Self::folder_target(&ws.folder));
+        }
+    }
+
+    /// The menu of a folder without a project where shells alone are open in
+    /// it, of the computer in front: keeping it first, then its name and
+    /// where it is, and its end.
     pub(super) fn temp_menu(&self, ws: &Workspace) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
         menu.caption(&ws.name);
+        self.keep_item(&mut menu, ws);
         if bar.projects.ready {
-            // Where its folder is in a saved project, it becomes a
-            // workspace there.
-            let project = ws.keep_in.as_ref().and_then(|id| bar.projects.saved().find(|saved| saved.id == *id));
-            let keep = match project {
-                Some(project) => format!("Keep as Workspace in {}", bar.called(&project.root, &project.project)),
-                None => "Keep as Project".to_owned(),
-            };
-            menu.add(keep, Offer::KeepTemp(ws.id.clone()));
             menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));
         }
-        if !ws.folder.is_empty() {
-            menu.add("Copy Path", Offer::Copy(ws.folder.clone()));
-        }
-        menu.rule();
-        self.window_items(&mut menu, self.connection.name(), Holds::Workspace(ws.id.clone()));
-        if !ws.folder.is_empty() {
-            self.editor_items(&mut menu, Self::folder_target(&ws.folder));
-        }
+        self.loose_items(&mut menu, ws);
         menu.rule();
         self.sleep_item(&mut menu, &self.row_agents(self.connection.name(), &crate::rows::Row::Workspace(ws.id.clone())), 1);
         // Its tabs close; the folder and what is in it stay.
@@ -103,14 +100,6 @@ impl Viewer {
             menu.key(&format!("{tabs} tabs"));
         }
         menu
-    }
-
-    /// Its menu under the "⋯" of its row.
-    pub(super) fn temp_more(&mut self, view: View, workspace: &str) {
-        let Some(bar) = &self.bar else { return };
-        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.temp && ws.id == workspace) else { return };
-        let (menu, under) = (self.temp_menu(ws), bar.temp_more(workspace));
-        self.offer_at(view, menu, under);
     }
 
     /// Close Temp Project: its Terminals close together as a tab's do,
@@ -128,37 +117,25 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The modifier of the "+" held alone for a moment makes each "+" say
-    /// what a click on it will do. Another key, a press anywhere else, its
-    /// release or the window left puts the "+" back at once.
-    pub(super) fn temp_sees(&mut self, view: View, event: &Event) {
-        let all = modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT;
-        let off = match event {
-            Event::Key(key) if key.kind == Some(KeyKind::Modifiers) => {
-                let alone = key.modifiers & all == Bar::temp_modifier();
-                if alone && self.temp.alone.is_none() && !self.temp.shown {
-                    self.temp.alone = Some(Instant::now());
-                    view.waker().wake_after(HELD + Duration::from_millis(1));
-                }
-                !alone
-            }
-            Event::Key(key) => key.kind == Some(KeyKind::Down),
-            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => !self.bar.as_ref().is_some_and(|bar| bar.temp_press(mouse.x, mouse.y, true).is_some()),
-            Event::Focus(false) | Event::Visible(false) | Event::Close => true,
-            _ => false,
-        };
-        if off {
-            self.temp = Temp::default();
-        } else if self.temp.alone.is_some_and(|since| since.elapsed() >= HELD) {
-            self.temp = Temp { alone: None, shown: true };
+    /// New work without a project on a computer, in a folder there or in the
+    /// one that was written for last: the "+" of the drawer that has what
+    /// stands in none.
+    pub(super) fn new_work_without_project(&mut self, view: View, computer: &str, folder: Option<&str>) {
+        match folder {
+            Some(folder) if computer == self.connection.name() && !self.connection.stale() => self.open_temp(view, folder.to_owned()),
+            _ => self.temp_on(view, computer.to_owned()),
         }
-        let Some(bar) = &mut self.bar else { return };
-        if bar.show_temp_sign(self.temp.shown) {
-            // The "+" under the pointer says the other thing now.
-            if let Some(tip) = bar.start_tip() {
-                view.tool_tip(Some(&tip));
-            }
-            view.request_frame();
+    }
+
+    /// A project on its way, by its id: its conversation where it has one,
+    /// else why it does not come.
+    pub(super) fn open_on_its_way(&mut self, view: View, computer: &str, id: &str) {
+        let one = self.projects_of(computer).and_then(|projects| projects.offers.arrives(id));
+        let Some((terminal, why)) = one.map(|one| (one.terminal, one.why.clone())) else { return };
+        match terminal {
+            Some(terminal) if self.show_on(view, computer, terminal) => {}
+            _ if !why.is_empty() => self.tell_failure(view, &why),
+            _ => {}
         }
     }
 }

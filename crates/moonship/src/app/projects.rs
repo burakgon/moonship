@@ -53,7 +53,8 @@ pub struct Workspace {
     /// Of a temp project in a folder inside a repository: the folder of
     /// the checkout it is in, which the changed files are named from.
     pub checkout: Option<String>,
-    /// Of a temp project: a person gave it its name.
+    /// A person gave it its name: told of a folder without a project, and of
+    /// a piece of work since 0.50.
     pub named: bool,
     /// Its Git repositories where it has several, or a folder without Git
     /// that holds some; the one agents start in first. Empty where the row
@@ -339,7 +340,7 @@ fn decode(body: &str) -> Option<Directory> {
                 temp,
                 keep_in: text(v, "keepIn").filter(|id| temp && !id.is_empty()),
                 checkout: text(v, "checkout").filter(|folder| temp && !folder.is_empty()),
-                named: temp && v.get("named").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
+                named: v.get("named").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
                 repositories: if temp { vec![] } else { Repository::all(body, v) },
             })
         };

@@ -579,7 +579,7 @@ impl Viewer {
     pub(super) fn leave_new_work(&mut self, view: View, action: &sidebar::Action) {
         use sidebar::Action;
         // Settings and Search stand over it.
-        let leaves = !matches!(action, Action::Hide | Action::Notice | Action::New | Action::Computer(_) | Action::Fold { .. } | Action::Settings | Action::Search);
+        let leaves = !matches!(action, Action::Hide | Action::Notice | Action::New | Action::Settings | Action::Search);
         if leaves && self.starting.card.is_some() {
             self.put_card_away(view);
         }

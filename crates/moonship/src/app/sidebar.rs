@@ -53,7 +53,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, Heading, How, Notice, State};
+pub use list::{Action, Group, Heading, How, NO_PROJECT, Notice, State, kept};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
@@ -392,9 +392,28 @@ pub struct Told {
     facts: HashMap<u32, Facts>,
     /// Something was told since the window last took it.
     changed: bool,
+    /// By how many seconds the clock of its computer is before this one's.
+    ahead: i64,
 }
 
+/// Two clocks this near to each other are one: what is told of the time
+/// takes a moment to come, and no person sees the difference.
+const ONE_CLOCK: i64 = 60;
+
 impl Told {
+    /// Puts the times of a layout right by this computer's clock. Taken anew
+    /// with each one a time told twice would be another a second later, and
+    /// somebody would seem to have written there: so what the clocks differ
+    /// by is kept until they differ by more.
+    fn put_right(&mut self, sidebar: Sidebar, now: u64) -> Sidebar {
+        let ahead = sidebar.clock as i64 - now as i64;
+        if (ahead - self.ahead).abs() > ONE_CLOCK {
+            self.ahead = ahead;
+        }
+        let here = sidebar.clock.saturating_add_signed(-self.ahead);
+        sidebar.by_clock(here)
+    }
+
     /// The Core tells its layout.
     fn hears(&mut self, sidebar: Sidebar) {
         // What a Terminal that is gone was, goes with it.
@@ -435,7 +454,8 @@ pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
                         line.follow(true);
-                        told.hears(sidebar.by_clock(crate::core::seconds()));
+                        let sidebar = told.put_right(*sidebar, crate::core::seconds());
+                        told.hears(sidebar);
                     }
                     Some(Reply::Facts(facts)) => {
                         told.facts.insert(facts.id, facts);
@@ -452,6 +472,16 @@ pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
         line.waker.wake();
         next = line.reconnect();
     }
+}
+
+/// Whether a title is the folder a shell is in, as it sets it at its prompt:
+/// `~/orbit`, `/srv/logs` or `guest@studio:~/orbit`.
+fn is_path(title: &str) -> bool {
+    let path = match title.split_once(':') {
+        Some((at, rest)) if at.contains('@') && !at.contains(' ') => rest.trim_start(),
+        _ => title,
+    };
+    path.starts_with(['~', '/'])
 }
 
 /// A rectangle, in pixels of the window.
@@ -689,6 +719,13 @@ pub struct Bar {
     pub editor: Option<&'static str>,
     /// The pull request of each workspace, as its computer last saw it.
     pub pulls: super::pull_marks::Marks,
+    /// When this window first saw each start that it waits for: its place in
+    /// the list goes by that.
+    begun: RefCell<HashMap<u64, u64>>,
+    /// How far each project on its way is, by its id, in percent.
+    arrivals: HashMap<String, u8>,
+    /// By how many seconds the clock of its computer is before this one's.
+    ahead: i64,
 }
 
 impl Bar {
@@ -770,6 +807,9 @@ impl Bar {
             tasks: Vec::new(),
             editor: None,
             pulls: Default::default(),
+            begun: Default::default(),
+            arrivals: HashMap::new(),
+            ahead: 0,
         }
     }
 
@@ -1471,6 +1511,7 @@ impl Bar {
             self.projects.refresh();
         }
         self.facts.clone_from(&told.facts);
+        self.ahead = told.ahead;
         self.closing.take_out(&mut self.facts);
         self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
@@ -1941,6 +1982,7 @@ impl Bar {
             let elsewhere = self.focus().is_none_or(|id| !self.same_workspace(id, key));
             let terminal = self.browsers.host(key).or_else(|| if elsewhere { self.terminal_for(key) } else { self.focus() });
             let Some(id) = terminal else {
+                self.open_drawer_of(key);
                 self.list.reveal = true;
                 self.lay_out(self.size, self.scale);
                 return;
@@ -1951,6 +1993,8 @@ impl Bar {
             key
         };
         self.focus = Some(id);
+        // Wherever they come from, what they go to is in sight in the list.
+        self.open_drawer_of(key);
         self.list.reveal = true;
         self.wants_focus(id);
         self.lay_out(self.size, self.scale);
@@ -2303,7 +2347,6 @@ impl Bar {
         };
         let changed = self.projects.sync(route, view) || preview;
         if changed {
-            self.note_temps();
             self.number_matching_panes();
             // The row in front is brought into view among others than there
             // were. Where one only moved, the list stays as it is scrolled.
@@ -2444,7 +2487,7 @@ impl Bar {
             seen.clear();
             for id in members.drain(..) {
                 let Some(f) = self.facts.get(&id) else { continue };
-                if f.conversation || !f.name.is_empty() {
+                if f.conversation || !f.name.is_empty() || self.leads(id).is_some_and(|ws| ws.named) {
                     continue;
                 }
                 let title = self.untitled(id);
@@ -2481,32 +2524,109 @@ impl Bar {
         }
     }
 
-    /// What a Terminal is called: the name the user gave it, else the title
-    /// its program set, else the program's name.
+    /// What a Terminal is called, in its row of the list, on its tab and over
+    /// its chat alike: the name a person gave it, or the work it is the first
+    /// agent of; else what it is called by itself.
     pub fn name(&self, id: u32) -> Cow<'_, str> {
         if let Some(title) = self.browsers.title(id) {
             return Cow::Borrowed(title);
         }
         match self.facts.get(&id) {
             Some(facts) if !facts.name.is_empty() => Cow::Borrowed(&facts.name),
+            _ if let Some(ws) = self.leads(id).filter(|ws| ws.named) => Cow::Borrowed(&ws.name),
             _ => self.untitled(id),
         }
     }
 
-    /// What a Terminal is called while nobody named it: the title its program
-    /// set, which is an agent's for its conversation, else the agent there,
-    /// also one a person typed in a shell, else the program's name.
+    /// What a Terminal is called while nobody named it: the title of its
+    /// conversation, or that its program set; else the first words that the
+    /// work was begun with which it is the first agent of; else the agent
+    /// there, also one a person typed in a shell, else the program's name.
     pub fn untitled(&self, id: u32) -> Cow<'_, str> {
-        match self.facts.get(&id) {
-            Some(facts) if facts.conversation && let Some(title) = self.chat_titles.get(&id) => Cow::Borrowed(title),
-            Some(facts) if facts.conversation && let Some((title, _)) = crate::consult::Mode::split(&facts.title) => Cow::Borrowed(title),
-            Some(facts) if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
-            Some(_) if let Some(agent) = self.agent_named(id) => Cow::Borrowed(agent),
-            // A chat that has told nothing of itself yet.
-            Some(facts) if facts.program == "moonship" => Cow::Borrowed("Chat"),
-            Some(facts) if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
-            _ => Cow::Owned(format!("Terminal {id}")),
+        let Some(facts) = self.facts.get(&id) else { return Cow::Owned(format!("Terminal {id}")) };
+        if let Some(title) = self.titled(facts) {
+            return Cow::Borrowed(title);
         }
+        if let Some(ws) = self.leads(id).filter(|ws| !ws.temp && !ws.named) {
+            return Cow::Borrowed(&ws.name);
+        }
+        match self.agent_named(id) {
+            Some(agent) => Cow::Borrowed(agent),
+            // A chat that has told nothing of itself yet.
+            None if facts.program == "moonship" => Cow::Borrowed("Chat"),
+            None if !facts.title.is_empty() => Cow::Borrowed(&facts.title),
+            None if !facts.program.is_empty() => Cow::Borrowed(&facts.program),
+            None => Cow::Owned(format!("Terminal {id}")),
+        }
+    }
+
+    /// The title a conversation has, or that a program set. That of an agent
+    /// is none where it says no more than who is there, nor where it is the
+    /// folder that the shell set which the agent was typed to.
+    fn titled<'a>(&'a self, facts: &'a Facts) -> Option<&'a str> {
+        let held = self.chat_titles.get(&facts.id).map(String::as_str).filter(|_| facts.conversation);
+        let split = || crate::consult::Mode::split(&facts.title).map(|(title, _)| title).filter(|_| facts.conversation);
+        let title = held.or_else(split).unwrap_or(&facts.title);
+        if title.is_empty() {
+            return None;
+        }
+        let Some(agent) = crate::app::new_workspace::agent_title(facts.agent()) else { return Some(title) };
+        let word = crate::agents::Agent::offered(facts.agent()).map(|agent| agent.name());
+        let who = [Some(agent), word, Some(&*facts.program), Some(&*facts.app), self.profile_title(facts.id)];
+        let says = !who.into_iter().flatten().any(|name| name.eq_ignore_ascii_case(title));
+        let set = crate::core::SHELLS.contains(&facts.program.as_str()) && is_path(title);
+        (says && !set).then_some(title)
+    }
+
+    /// The work that a Terminal is the first agent of: the two are called by
+    /// one name. None in a project's own folder, which is called as its
+    /// project; without a project it is the folder that a person named.
+    pub(super) fn leads(&self, id: u32) -> Option<&super::projects::Workspace> {
+        let ws = self.projects.workspace(id).filter(|ws| if ws.temp { ws.named } else { !list::own(ws) })?;
+        (self.first_in(ws) == Some(id)).then_some(ws)
+    }
+
+    /// The first agent of a workspace in the order of its tabs. No other
+    /// program is one for wanting the user.
+    pub(super) fn first_in(&self, ws: &super::projects::Workspace) -> Option<u32> {
+        let opened = |id: u32| self.parent(id).is_some_and(|parent| ws.terminals.contains(&parent));
+        let mut agents = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id) && !opened(id) && self.followed(id) && !self.rings(id));
+        let first = agents.next()?;
+        let Some(second) = agents.next() else { return Some(first) };
+        let mut order = Vec::new();
+        self.sidebar.rows.iter().for_each(|row| row.terminals(&mut order));
+        let at = |id: &u32| order.iter().position(|one| one == id);
+        [first, second].into_iter().chain(agents).min_by_key(at)
+    }
+
+    /// What a piece of work is called in the list and on its first tab, by its
+    /// id: what a new name takes the place of.
+    pub fn work_name(&self, workspace: &str) -> Option<String> {
+        let ws = self.projects.find(workspace)?;
+        let first = self.first_in(ws).filter(|_| !ws.temp && !list::own(ws));
+        Some(first.map_or_else(|| ws.name.clone(), |id| self.name(id).into_owned()))
+    }
+
+    /// The work that is named with a Terminal, as the first agent of it; and
+    /// whether that Terminal has a name of its own, which would stand before
+    /// the new one.
+    pub fn named_with(&self, id: u32) -> Option<(String, bool)> {
+        let ws = self.leads(id).filter(|ws| !ws.temp)?;
+        Some((ws.id.clone(), self.facts.get(&id).is_some_and(|facts| !facts.name.is_empty())))
+    }
+
+    /// Whether the computer keeps whose word the name of a piece of work is.
+    /// One before 0.50 does not: there its first agent's tab has the name that
+    /// a person gives, which stands before every other.
+    pub fn keeps_names(&self) -> bool {
+        self.sidebar.tells_wrote
+    }
+
+    /// The first agent of a piece of work; or where it is `named` by itself,
+    /// that alone.
+    pub fn first_agent(&self, workspace: &str, named: bool) -> Option<u32> {
+        let first = self.projects.find(workspace).filter(|ws| !list::own(ws)).and_then(|ws| self.first_in(ws))?;
+        (!named || self.facts.get(&first).is_some_and(|facts| !facts.name.is_empty())).then_some(first)
     }
 
     /// The agent a Terminal runs by the name a person knows it by: the

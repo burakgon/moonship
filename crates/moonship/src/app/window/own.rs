@@ -390,8 +390,8 @@ impl Viewer {
     }
 }
 
-/// The heading of the one computer a window of its own shows, whose rows
-/// are its list's to fill in.
+/// The one computer a window of its own shows, whose rows are its list's to
+/// fill in.
 pub(super) fn group(connection: &Connection) -> Group {
     let status = if connection.remote() { "online" } else { "local" };
     Group { name: connection.name().to_owned(), status: status.to_owned(), ..Group::local() }

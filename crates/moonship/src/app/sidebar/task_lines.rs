@@ -92,26 +92,26 @@ impl Bar {
         self.tasks.iter().enumerate().filter(|(_, task)| here(task)).map(|(index, _)| index).collect()
     }
 
-    /// Draws a task's row: the clock, its name and how many runs it had;
-    /// under them how its last run went.
+    /// Draws a task's row: its name, how many runs it had, and the clock that
+    /// tells it from work; under them how its last run went, where that
+    /// failed.
     pub(super) fn task_marks(&self, index: usize, r: Rect, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
         let Some(task) = self.tasks.get(index) else { return };
         let c = &theme.chrome;
         if over {
             p.fill(r, 9., c.hover);
         }
-        let icon = Rect { x: r.x + p.px(10.), y: r.y + p.px(6.), width: p.px(16.), height: p.px(16.) };
-        p.icon(icon, Icon::Clock, if over { c.label } else { c.secondary });
-        let x = r.x + p.px(36.);
-        let end = r.x + r.width - p.px(10.);
-        let upper = Rect { x, y: r.y + p.px(2.), width: end - x, height: p.px(22.) };
-        let count = self.wide(Style::Age, &task.count);
-        let name_room = (upper.width - count - p.px(8.)).max(0);
-        p.text(Rect { width: name_room, ..upper }, &task.name, Style::Tab, Align::Start, c.label);
-        p.text(Rect { x: end - count, width: count, ..upper }, &task.count, Style::Age, Align::End, c.tertiary);
-        let lower = Rect { x, y: r.y + p.px(22.), width: end - x, height: p.px(18.) };
-        let ink = if task.failed { theme.status_label("error") } else { c.secondary };
-        p.text(lower, &task.last, Style::Note, Align::Start, ink);
+        let (x, end) = (r.x + p.px(10.), r.x + r.width - p.px(10.));
+        let upper = if task.failed { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
+        p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..upper }, Icon::Clock, 14., c.tertiary);
+        let count = (Style::Age.wide(&task.count) * self.scale).ceil() as i32 + 1;
+        let counted = Rect { x: end - p.px(23.) - count, width: count, ..upper };
+        p.text(counted, &task.count, Style::Age, Align::End, c.tertiary);
+        p.text(Rect { x, width: (counted.x - p.px(8.) - x).max(0), ..upper }, &task.name, Style::Tab, Align::Start, if over { c.label } else { c.secondary });
+        if task.failed {
+            let lower = Rect { x, y: r.y + p.px(22.), width: end - x, height: p.px(15.) };
+            p.text(lower, &task.last, Style::Note, Align::Start, theme.status_label("error"));
+        }
     }
 }
 

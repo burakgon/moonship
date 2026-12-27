@@ -61,8 +61,8 @@ impl Viewer {
     /// Fold Project, or Show Project where it is folded, where the heading
     /// has something under it to fold: only a project's menu has it.
     fn fold_item(&self, menu: &mut Menu, computer: &str, root: &str) {
-        let Some(folded) = self.bar.as_ref().and_then(|bar| bar.heading_folds(computer, root)) else { return };
-        menu.add(if folded { "Show Project" } else { "Fold Project" }, Offer::List(Action::Fold { computer: computer.to_owned(), project: root.to_owned() }));
+        let Some(open) = self.bar.as_ref().and_then(|bar| bar.drawer_open(computer, root)) else { return };
+        menu.add(if open { "Fold Project" } else { "Show Project" }, Offer::List(Action::Fold { computer: computer.to_owned(), project: root.to_owned() }));
     }
 
     /// A project's menu: its own workspace's jobs, what holds of the
@@ -116,12 +116,12 @@ impl Viewer {
         }
     }
 
-    /// A workspace's row: its jobs, what holds of it, a step up or down
-    /// among its project's, where it opens, and Delete last.
+    /// A workspace's row: its jobs, what holds of it, where it opens, and
+    /// Delete last. Its name is the row's.
     pub(super) fn workspace_menu(&self, ws: &Workspace, computer: &str) -> Menu {
         let mut menu = Menu::new();
         let Some(bar) = &self.bar else { return menu };
-        menu.caption(&ws.name);
+        menu.caption(&bar.work_name(&ws.id).unwrap_or_else(|| ws.name.clone()));
         menu.add("New Tab", Offer::Shell(ws.id.clone()));
         if bar.projects.ready {
             menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));

@@ -300,13 +300,12 @@ impl Bar {
         name_cuts(&self.computer_words()).into_iter().map(|cut| (Style::Message, cut)).collect()
     }
 
-    /// The name of the computer in front, as its heading says it.
+    /// The name of the computer in front.
     pub(super) fn computer_words(&self) -> String {
         self.list.groups.iter().find(|group| group.name == self.list.active).map_or_else(|| Group::local().title().to_owned(), |group| group.title().to_owned())
     }
 
-    /// What a computer is called wherever it is named, as its heading in
-    /// the list says it.
+    /// What a computer is called wherever it is named.
     pub fn computer_called(&self, name: &str) -> String {
         Group { name: name.to_owned(), ..Group::local() }.title().to_owned()
     }
