@@ -104,6 +104,11 @@ pub struct Opened {
 
 /// What begins every word of a Plugin's command.
 pub const WORD: &str = "plugin:";
+/// What stands for a command in a word that asks a skill of the Plugin
+/// itself, as a finding's Ask does (ADR-0082): no command id has a dot.
+pub const ASK: &str = "skill.";
+/// The most characters such a word tells its agent.
+const ASKED: usize = 2000;
 
 /// What the word of a command comes to.
 #[derive(Debug, PartialEq)]
@@ -151,6 +156,17 @@ fn resolved(plugins: &Plugins, there: &[&str], exe: &str, first: &str, named: &s
     let input: Vec<&str> = input.iter().map(String::as_str).collect();
     allowed(plugins, id)?;
     let manifest = plugins.manifest(id)?;
+    if let Some(skill) = command.strip_prefix(ASK) {
+        if !manifest.skills.iter().any(|known| super::manifest::Manifest::skill_name(known) == skill) {
+            return Err(format!("{id} has no skill {skill}."));
+        }
+        if input.iter().map(|word| word.chars().count() + 1).sum::<usize>() > ASKED {
+            return Err(format!("What {first} asks is longer than {ASKED} characters."));
+        }
+        let agent = choose(&manifest.agents, agent, plugins.last(id, command).as_deref(), there)?;
+        let text = told(&agent, skill, "", &input);
+        return Ok(Resolved::Skill { agent, text });
+    }
     let named = found(manifest.command(command), id, command)?;
     needs(named, &input)?;
     match &named.run {
@@ -294,6 +310,18 @@ mod tests {
         plugins.chose("sweeper", "sweep", "codex").unwrap();
         let resolved = resolve(&plugins, &there, "/moonship", &words(&["plugin:sweeper:sweep"])).unwrap().unwrap();
         assert_eq!(resolved, Resolved::Skill { agent: "codex".into(), text: "$sweeper sweep".into() });
+    }
+
+    #[test]
+    fn a_findings_ask_is_the_chosen_agent_told_a_skill_of_the_plugin_and_its_words() {
+        let lab = Lab::new("word-ask");
+        let plugins = sweeper(&lab);
+        let resolved = resolve(&plugins, &["codex"], "/moonship", &words(&["plugin:sweeper:skill.sweeper", "--", "plan the fix of ssh-kex"])).unwrap().unwrap();
+        assert_eq!(resolved, Resolved::Skill { agent: "codex".into(), text: "$sweeper plan the fix of ssh-kex".into() });
+        let refused = |argv: &[&str]| resolve(&plugins, &["codex"], "/moonship", &words(argv)).unwrap().unwrap_err();
+        assert_eq!(refused(&["plugin:sweeper:skill.other", "--", "x"]), "sweeper has no skill other.");
+        let long = "x".repeat(2001);
+        assert_eq!(refused(&["plugin:sweeper:skill.sweeper", "--", &long]), "What plugin:sweeper:skill.sweeper asks is longer than 2000 characters.");
     }
 
     #[test]

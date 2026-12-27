@@ -36,6 +36,7 @@ mod updates_card;
 mod plugins_card;
 mod elsewhere;
 mod tasks_page;
+mod plugin_screen;
 mod middle;
 mod bar_account;
 mod pull_tabs;
@@ -616,6 +617,7 @@ fn open(
         signing_in: None,
         sign_in_held: false,
         tasks_page: None,
+        plugin_screen: plugin_screen::ScreenCard::default(),
         pulls: Default::default(),
         pulls_page: None,
         pulls_begun: Vec::new(),
@@ -1349,6 +1351,8 @@ pub(super) struct Viewer {
     signing_in: Option<elsewhere::SignIn>,
     sign_in_held: bool,
     tasks_page: Option<super::tasks_page::TasksPage>,
+    /// A Plugin's screen in the middle, while it stands.
+    plugin_screen: plugin_screen::ScreenCard,
     /// The open pull requests of the computer in front, read now and then
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
@@ -2304,7 +2308,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.plugin_screen_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -3435,6 +3439,7 @@ impl Viewer {
         self.tasks_page = None;
         self.pulls_page = None;
         self.usage_popover = None;
+        self.plugin_screen = plugin_screen::ScreenCard::default();
         self.awake_card = None;
         self.computers = None;
         self.notes = None;
@@ -4172,6 +4177,7 @@ impl Viewer {
         rows.push_str(&self.describe_updates_page());
         rows.push_str(&self.describe_plugins_page());
         rows.push_str(&self.describe_tasks_page());
+        rows.push_str(&self.describe_plugin_screen());
         rows.push_str(&self.describe_pulls_page());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
@@ -4590,6 +4596,7 @@ impl Viewer {
         self.draw_plugins_page(view, &mut over);
         self.draw_sign_in(sign_in, &mut over);
         self.draw_tasks_page(view, &mut over);
+        self.draw_plugin_screen(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         // They stand on the head of a page in the middle as on the strip,
         // and the list of a narrow window lies over it.

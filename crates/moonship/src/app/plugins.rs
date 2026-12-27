@@ -11,7 +11,17 @@ pub struct Plugin {
     pub icon: Option<String>,
     /// Its panel's name and the value it shows.
     pub panel: Option<(String, String)>,
+    /// Its screen of each project (ADR-0082).
+    pub screen: Option<Screen>,
     pub commands: Vec<Command>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub name: String,
+    /// The command of its skill that sweeps with an agent, and its script.
+    pub sweep: Option<String>,
+    pub script: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +60,8 @@ fn plugin(value: &Value) -> Option<Plugin> {
         .filter_map(|command| Some(Command { id: text(command, "id")?, name: text(command, "name")?, agent: text(command, "kind")? == "agent", input: text(command, "input") }))
         .collect();
     let panel = value.get("panel").and_then(|panel| Some((text(panel, "name")?, text(panel, "data")?)));
-    Some(Plugin { id: text(value, "id")?, name: text(value, "name")?, on: matches!(value.get("on"), Some(Value { kind: Kind::Bool, start, end }) if end - start == 4), icon: text(value, "icon"), panel, commands })
+    let screen = value.get("screen").and_then(|screen| Some(Screen { name: text(screen, "name")?, sweep: text(screen, "sweep"), script: text(screen, "script") }));
+    Some(Plugin { id: text(value, "id")?, name: text(value, "name")?, on: matches!(value.get("on"), Some(Value { kind: Kind::Bool, start, end }) if end - start == 4), icon: text(value, "icon"), panel, screen, commands })
 }
 
 #[cfg(test)]
@@ -59,7 +70,7 @@ mod tests {
 
     #[test]
     fn a_list_of_projects_tells_its_plugins_and_one_of_before_tells_none() {
-        let body = r#"{"version":1,"plugins":[{"id":"sweeper","name":"Sweeper","on":true,"icon":"M 0 0 L 1 1 Z","panel":{"name":"Sweep","data":"scorecard"},"commands":[{"id":"sweep","name":"Sweep","kind":"agent","input":null},{"id":"detect","name":"Detect","kind":"script","input":"What"}]},{"id":"off","name":"Off","on":false,"icon":null,"panel":null,"commands":[]}]}"#;
+        let body = r#"{"version":1,"plugins":[{"id":"sweeper","name":"Sweeper","on":true,"icon":"M 0 0 L 1 1 Z","panel":{"name":"Sweep","data":"scorecard"},"screen":{"name":"Sweeper","sweep":"sweep","script":"detect"},"commands":[{"id":"sweep","name":"Sweep","kind":"agent","input":null},{"id":"detect","name":"Detect","kind":"script","input":"What"}]},{"id":"off","name":"Off","on":false,"icon":null,"panel":null,"commands":[]}]}"#;
         let root = crate::json::parse(body).unwrap();
         let plugins = read(&root).unwrap();
         assert_eq!(plugins[0], Plugin {
@@ -68,6 +79,7 @@ mod tests {
             on: true,
             icon: Some("M 0 0 L 1 1 Z".into()),
             panel: Some(("Sweep".into(), "scorecard".into())),
+            screen: Some(Screen { name: "Sweeper".into(), sweep: Some("sweep".into()), script: Some("detect".into()) }),
             commands: vec![
                 Command { id: "sweep".into(), name: "Sweep".into(), agent: true, input: None },
                 Command { id: "detect".into(), name: "Detect".into(), agent: false, input: Some("What".into()) },

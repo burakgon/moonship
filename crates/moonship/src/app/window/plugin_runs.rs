@@ -128,6 +128,9 @@ impl Viewer {
         let Some(ws) = self.bar.as_ref().and_then(|bar| bar.workspace_in_front()) else { return vec![] };
         let mut runs = vec![];
         for plugin in self.plugins_on() {
+            if let Some(screen) = &plugin.screen {
+                runs.push(PluginRun { workspace: ws.id.clone(), plugin: plugin.id.clone(), plugin_name: plugin.name.clone(), command: String::new(), name: format!("Open {}", screen.name) });
+            }
             for command in &plugin.commands {
                 runs.push(PluginRun { workspace: ws.id.clone(), plugin: plugin.id.clone(), plugin_name: plugin.name.clone(), command: command.id.clone(), name: command.name.clone() });
             }
@@ -146,6 +149,9 @@ impl Viewer {
         let agents: Vec<String> = self.bar.as_ref().map(|bar| bar.projects.agents.clone()).unwrap_or_default();
         for plugin in plugins {
             menu.heading(plugin.name.clone());
+            if let Some(screen) = &plugin.screen {
+                menu.add(format!("Open {}", screen.name), Offer::PluginScreen(plugin.id.clone()));
+            }
             for command in &plugin.commands {
                 let act = |agent: Option<&str>| Offer::Plugin(PluginAct { workspace: ws.id.clone(), plugin: plugin.id.clone(), command: command.id.clone(), agent: agent.map(str::to_owned) });
                 let title = if command.input.is_some() { format!("{}…", command.name) } else { command.name.clone() };
@@ -162,8 +168,11 @@ impl Viewer {
         menu.rule();
     }
 
-    /// Search chose a command of a Plugin.
+    /// Search chose a command of a Plugin, or its screen where it names none.
     pub(super) fn run_plugin_found(&mut self, view: View, workspace: &str, plugin: &str, command: &str) {
+        if command.is_empty() {
+            return self.open_plugin_screen(view, plugin);
+        }
         self.take_plugin_act(view, PluginAct { workspace: workspace.to_owned(), plugin: plugin.to_owned(), command: command.to_owned(), agent: None });
     }
 

@@ -99,3 +99,49 @@ fn the_rows_a_plugin_kept_for_the_project_in_front_are_in_its_panel() {
         app.ask(&format!("frame {}", Path::new(&dir).join("plugin-panel.png").display()));
     }
 }
+
+const SCREEN: &str = r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "name": "Sweeper", "version": "0.2.0",
+    "skills": ["skills/sweeper"], "screen": {"name": "Sweeper", "sweep": "sweep", "script": "detect"},
+    "commands": [{"id": "sweep", "name": "Sweep", "skill": "sweeper", "words": "sweep"},
+                 {"id": "detect", "name": "Detect", "script": "skills/sweeper/detect.sh"}]}"#;
+
+/// What a run of Sweeper tells from Orbit, as its script or its agent would.
+fn tell(host: &Client, args: &[&str]) {
+    let out = host.command(args).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_plugins_screen_shows_the_steps_of_its_run_as_they_are_told_and_what_it_found() {
+    let host = Client::new();
+    github_fixture(&host);
+    let source = host.0.join("sweeper");
+    std::fs::create_dir_all(source.join("skills/sweeper")).unwrap();
+    std::fs::write(source.join("moonship-plugin.json"), SCREEN).unwrap();
+    std::fs::write(source.join("skills/sweeper/SKILL.md"), "---\nname: sweeper\n---\n").unwrap();
+    std::fs::write(source.join("skills/sweeper/detect.sh"), "echo found\n").unwrap();
+    added(&host, &source);
+    tell(&host, &["plugin", "begin", "sweeper", "--by", "claude"]);
+    tell(&host, &["plugin", "step", "sweeper", "openssh", "running", "--label", "OpenSSH"]);
+    tell(&host, &["plugin", "step", "sweeper", "nginx", "waiting", "--label", "nginx"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1500 900");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.click("button search");
+    app.ask("paste Open Sweeper");
+    until(|| app.scene().contains("Open Sweeper"));
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| app.scene().contains("\nplugin-step openssh running OpenSSH | \n"));
+    assert!(app.scene().contains("\nplugin-step nginx waiting nginx | \n") && app.scene().contains(" Sweeping by claude · 0 of 2 steps\n"), "{}", app.scene());
+    // What is told from now on shows as it is told.
+    tell(&host, &["plugin", "step", "sweeper", "openssh", "done", "--detail", "1 found"]);
+    tell(&host, &["plugin", "finding", "sweeper", r#"{"id":"ssh-kex","tone":"bad","title":"SSH offers classical key exchange first","evidence":"~/.ssh/config:4","detail":"Put mlkem768x25519-sha256 first.","actions":[{"label":"Copy the fix","do":"copy","text":"KexAlgorithms mlkem768x25519-sha256"}]}"#]);
+    tell(&host, &["plugin", "step", "sweeper", "nginx", "running"]);
+    until(|| app.scene().contains("\nplugin-step openssh done OpenSSH | 1 found\n"));
+    until(|| app.scene().contains("\nplugin-finding 0 ssh-kex Bad SSH offers classical key exchange first | ~/.ssh/config:4\n"));
+    assert!(app.scene().contains("\nbutton plugin-screen-act 0.0 ") && app.scene().contains("| Copy the fix\n"), "{}", app.scene());
+    if let Some(dir) = std::env::var_os("PLUGIN_PICTURES") {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        app.ask(&format!("frame {}", Path::new(&dir).join("plugin-screen.png").display()));
+    }
+}

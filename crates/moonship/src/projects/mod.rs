@@ -545,6 +545,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     {
         return Ok(crate::plugins::kept_value(id, folder, name));
     }
+    // The run of a Plugin for the project of a folder, for its screen
+    // (ADR-0082): "same" where it is as the window last read it.
+    if let ["plugin-run", id, folder, have] = args
+        && !remote
+    {
+        return Ok(crate::plugins::kept_run(id, folder, have));
+    }
     // An agent is put to sleep and woken on its own computer, by who asks
     // there.
     if matches!(args, ["sleep" | "wake", ..]) && !remote {

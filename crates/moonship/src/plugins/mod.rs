@@ -11,7 +11,7 @@ pub mod progress;
 mod run;
 mod store;
 
-pub use run::{program_of, word};
+pub use run::{ASK, program_of, word};
 
 use crate::json::quoted;
 use data::Place;
@@ -234,8 +234,10 @@ pub fn listed() -> String {
 fn listed_of(plugins: &Plugins) -> String {
     let items: Vec<String> = plugins.list().into_iter().map(|(manifest, kept)| {
         let panel = manifest.panel.as_ref().map_or("null".to_owned(), |panel| format!(r#"{{"name":{},"data":{}}}"#, quoted(&panel.name), quoted(&panel.data)));
+        let text = |value: &Option<String>| value.as_deref().map_or("null".to_owned(), quoted);
+        let screen = manifest.screen.as_ref().map_or("null".to_owned(), |screen| format!(r#"{{"name":{},"sweep":{},"script":{}}}"#, quoted(&screen.name), text(&screen.sweep), text(&screen.script)));
         let icon = manifest.icon.as_ref().and_then(|icon| std::fs::read_to_string(plugins.root(&manifest.id).join(icon)).ok()).and_then(|svg| icon::path_of(&svg).ok()).map_or("null".to_owned(), |path| quoted(&path));
-        format!(r#"{{"id":{},"name":{},"on":{},"icon":{icon},"panel":{panel},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
+        format!(r#"{{"id":{},"name":{},"on":{},"icon":{icon},"panel":{panel},"screen":{screen},"commands":{}}}"#, quoted(&manifest.id), quoted(&manifest.name), kept.on, commands_json(&manifest))
     }).collect();
     format!("[{}]", items.join(","))
 }
@@ -248,6 +250,24 @@ pub fn kept_value(id: &str, folder: &str, name: &str) -> String {
         return "null".into();
     }
     data::get(&plugins.data, id, &Place::of(Path::new(folder)), Some(name)).unwrap_or_else(|_| "null".into())
+}
+
+/// The run of Plugin `id` for the project of `folder` as its screen reads
+/// it: `same` where its stamp is `have`, else its stamp, a line, and the
+/// run's text; an empty stamp where there is none.
+pub fn kept_run(id: &str, folder: &str, have: &str) -> String {
+    let Ok(plugins) = Plugins::here() else { return "\n".into() };
+    if !manifest::valid_id(id) {
+        return "\n".into();
+    }
+    let file = Place::of(Path::new(folder)).named(&plugins.data, id, "run");
+    let Ok(meta) = std::fs::metadata(&file) else { return "\n".into() };
+    let changed = meta.modified().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_nanos());
+    let stamp = format!("{}.{changed}", meta.len());
+    if stamp == have {
+        return "same".into();
+    }
+    format!("{stamp}\n{}", std::fs::read_to_string(&file).unwrap_or_default())
 }
 
 /// Tells the Core that Plugins changed, so that it tells its windows and
@@ -561,7 +581,7 @@ mod tests {
         data::set(&plugins.data, "sweeper", &data::Place::Computer, "scorecard", r#"{"rows":[]}"#).unwrap();
         assert_eq!(
             listed_of(&plugins),
-            r#"[{"id":"sweeper","name":"Sweeper","on":true,"icon":null,"panel":{"name":"Sweep","data":"scorecard"},"commands":[{"id":"sweep","name":"Sweep","kind":"agent","input":null},{"id":"check","name":"Check","kind":"agent","input":"What"}]}]"#
+            r#"[{"id":"sweeper","name":"Sweeper","on":true,"icon":null,"panel":{"name":"Sweep","data":"scorecard"},"screen":null,"commands":[{"id":"sweep","name":"Sweep","kind":"agent","input":null},{"id":"check","name":"Check","kind":"agent","input":"What"}]}]"#
         );
     }
 }

@@ -16,7 +16,7 @@ impl Viewer {
 
     /// Whether a page stands in the middle.
     pub(super) fn middle_open(&self) -> bool {
-        self.tasks_page.is_some() || self.pulls_page.is_some()
+        self.tasks_page.is_some() || self.pulls_page.is_some() || self.plugin_screen.page.is_some()
     }
 
     /// Tells the page in the middle what the window's own buttons take of
@@ -27,6 +27,9 @@ impl Viewer {
             page.clear = clear;
         }
         if let Some(page) = &mut self.pulls_page {
+            page.clear = clear;
+        }
+        if let Some(page) = &mut self.plugin_screen.page {
             page.clear = clear;
         }
     }
@@ -63,6 +66,7 @@ impl Viewer {
         }
         self.tasks_page = None;
         self.pulls_page = None;
+        self.plugin_screen = super::plugin_screen::ScreenCard::default();
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         view.request_frame();

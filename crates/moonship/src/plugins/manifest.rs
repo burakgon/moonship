@@ -9,8 +9,9 @@ pub const FILE: &str = "moonship-plugin.json";
 /// The api of plugins this Moonship knows.
 const API: &str = "1";
 
-const MEMBERS: [&str; 11] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "panel", "commands"];
+const MEMBERS: [&str; 12] = ["api", "moonship", "id", "name", "version", "description", "agents", "icon", "skills", "panel", "screen", "commands"];
 const PANEL_MEMBERS: [&str; 2] = ["name", "data"];
+const SCREEN_MEMBERS: [&str; 3] = ["name", "sweep", "script"];
 const COMMAND_MEMBERS: [&str; 6] = ["id", "name", "skill", "words", "input", "script"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,7 +27,17 @@ pub struct Manifest {
     /// by its folder's name.
     pub skills: Vec<String>,
     pub panel: Option<Panel>,
+    pub screen: Option<Screen>,
     pub commands: Vec<Command>,
+}
+
+/// Its screen of each project (ADR-0082): the command of its skill that
+/// sweeps it with an agent, and the script that does without one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen {
+    pub name: String,
+    pub sweep: Option<String>,
+    pub script: Option<String>,
 }
 
 /// A panel of rows beside a project, of the value `data` its commands keep
@@ -107,6 +118,7 @@ fn read(text: &str, version: &str) -> Result<Manifest, String> {
         icon,
         skills,
         panel: panel(&value)?,
+        screen: screen(&value, &commands)?,
         commands,
     })
 }
@@ -147,6 +159,20 @@ fn optional(value: &Value, name: &str) -> Result<Option<String>, String> {
 
 fn string(value: &Value, name: &str) -> Result<String, String> {
     optional(value, name)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| format!("it says no {name}."))
+}
+
+fn screen(value: &Value, commands: &[Command]) -> Result<Option<Screen>, String> {
+    let Some(screen) = value.get("screen") else { return Ok(None) };
+    known(screen, &SCREEN_MEMBERS)?;
+    let named = |name: &str, script: bool| -> Result<Option<String>, String> {
+        let Some(id) = optional(screen, name)? else { return Ok(None) };
+        match commands.iter().find(|command| command.id == id) {
+            Some(command) if matches!(command.run, Run::Script { .. }) == script => Ok(Some(id)),
+            Some(_) => Err(format!("the screen's {name} {id} is no {} command.", if script { "script" } else { "skill" })),
+            None => Err(format!("the screen's {name} {id} is no command of this plugin.")),
+        }
+    };
+    Ok(Some(Screen { name: string(screen, "name")?, sweep: named("sweep", false)?, script: named("script", true)? }))
 }
 
 fn panel(value: &Value) -> Result<Option<Panel>, String> {
@@ -252,6 +278,16 @@ mod tests {
         assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep names other, which is no skill of this plugin.");
         let text = SWEEP.replace(r#""words": "sweep""#, r#""words": "sweep", "script": "x.sh""#);
         assert_eq!(Manifest::parse(&text, "0.48.0").unwrap_err(), "moonship-plugin.json: command sweep has a skill and a script; it runs one.");
+    }
+
+    #[test]
+    fn a_screen_names_a_skill_command_that_sweeps_and_a_script_that_does_without_an_agent() {
+        let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "Post-Quantum", "sweep": "sweep"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.49.0").unwrap().screen, Some(Screen { name: "Post-Quantum".into(), sweep: Some("sweep".into()), script: None }));
+        let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "P", "script": "sweep"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.49.0").unwrap_err(), "moonship-plugin.json: the screen's script sweep is no script command.");
+        let text = SWEEP.replace(r#""commands":"#, r#""screen": {"name": "P", "sweep": "none"}, "commands":"#);
+        assert_eq!(Manifest::parse(&text, "0.49.0").unwrap_err(), "moonship-plugin.json: the screen's sweep none is no command of this plugin.");
     }
 
     #[test]
