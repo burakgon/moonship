@@ -11,8 +11,10 @@ use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
 mod arranged;
+mod offers;
 mod several;
 pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
+pub use offers::{Arriving, Made, Moved, Offers, Origin, Stage};
 pub use several::{GONE, Out, Repository, plain, way};
 #[cfg(test)]
 pub(crate) use several::told;
@@ -159,6 +161,7 @@ struct Directory {
     groups: Vec<ProjectGroup>,
     several: bool,
     repositories_unread: bool,
+    offers: Offers,
 }
 
 /// The colour and the letters a project chose for its tile, by its folder:
@@ -269,9 +272,10 @@ fn decode(body: &str) -> Option<Directory> {
     let mut formerly = HashMap::new();
     let (mut pinned, mut archived) = (HashSet::new(), HashSet::new());
     let mut row = |v: &Value, temp: bool| {
-            // Since 0.29: a folder that is not there any more.
+            // Since 0.29: a folder that is not there any more; since 0.50 by
+            // the other word.
             if !temp
-                && v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true")
+                && ["missing", "gone"].iter().any(|key| v.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"))
                 && let Some(root) = text(v, "root")
             {
                 missing.insert(root);
@@ -415,6 +419,7 @@ fn decode(body: &str) -> Option<Directory> {
         groups,
         several: says("projectRepositories"),
         repositories_unread: says("repositoriesUnread"),
+        offers: Offers::read(body, &root),
     })
 }
 
@@ -590,6 +595,9 @@ pub struct Projects {
     /// keeps of them could not be read, so that each project has one.
     pub several: bool,
     pub repositories_unread: bool,
+    /// What it says of starts that make a project, of those on their way and
+    /// of what has none: since 0.50.
+    pub offers: Offers,
     /// The repositories that were taken out of a project which is there
     /// still, until each is back.
     out: Vec<Out>,
@@ -966,6 +974,7 @@ impl Projects {
         (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
         (self.arranges, self.groups) = (rows.arranges, rows.groups);
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
+        self.offers = rows.offers;
         self.ready = true;
         self.error = None;
         self.note_taken_out(&rows.workspaces);
