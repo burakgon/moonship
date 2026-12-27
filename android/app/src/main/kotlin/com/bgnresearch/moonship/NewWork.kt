@@ -84,7 +84,7 @@ internal fun Fleet.newWork(on: Computer? = null, keyboard: Boolean = true) {
     val page = newWork
     if (page != null && page.sent == null && (page.draft.start == null || page.draft.stray) && (on == null || !page.draft.empty || page.draft.computer == on.id)) return present(page.draft, keyboard)
     val host = on?.takeIf { it in saved } ?: begins() ?: return open(Panel.Computers)
-    present(app.starts.next(startWorld(), host.id, host.takeIf { it === selected }?.loose()), keyboard)
+    present(app.starts.next(startWorld(), host.id, host.takeIf { it === latest }?.loose()), keyboard)
 }
 
 /** A folder of [host] is to be chosen for new work: its folders stand over the page, on which everything stays as it is until one of them is. */
@@ -94,7 +94,7 @@ internal fun Fleet.newFolder(host: Computer) {
     newWork?.let { open(StartSheet(it, StartSheet.Place.Folders(host.id, StartUse.Open))) }
 }
 
-/** The folder of the conversation in front, where that is in no project. */
+/** The folder of the conversation in front there, or left last, where that is in no project. */
 private fun Computer.loose(): String? = selected?.let { id -> projects.listing.temps.firstOrNull { id in it.terminals }?.folder }
 
 /** "+" of the conversations without a project on a computer: another one there, in its home folder, or in one that is named. */
@@ -164,11 +164,11 @@ internal fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean
     if (keyboard && page.view.says.step != StartStep.Choose) page.wake()
 }
 
-/** The computer new work begins on where none is named: the one in front, also while it is reached again. Another one only where that cannot be, or has no project to start
+/** The computer new work begins on where none is named: the one in front or left last, also while it is reached again. Another one only where that cannot be, or has no project to start
  * in. */
 private fun Fleet.begins(): Computer? {
     val able = saved.filter { it.profile.isBridge }
-    val front = selected?.takeIf { it in able }
+    val front = latest?.takeIf { it in able }
     val hosts = listOfNotNull(front?.takeIf { it.online || it.connecting }) + (listOfNotNull(front) + able).filter { it.interactive && it.projects.known }
     return hosts.firstOrNull { !it.projects.known || it.begins() != null } ?: hosts.firstOrNull() ?: front ?: able.firstOrNull()
 }

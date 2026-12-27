@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -13,18 +14,30 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.kit.Look
 import com.bgnresearch.moonship.kit.LookRule
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Rule
+import org.junit.rules.TestRule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 
 /** The whole app in its window with computers that are made up ([ToldStart]), for what begins work in it: how it looks ([StartGalleryTest]) and what comes of it ([StartFlowTest]). */
 internal abstract class StartStage(protected val look: Look) {
     @get:Rule(order = 0) val around = LookRule(look)
     @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
+    /** What was on the screen as a case fell: `test-fallen.png`. */
+    @get:Rule(order = 2) val fallen: TestRule = object : TestWatcher() {
+        override fun failed(error: Throwable, description: Description) {
+            val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+            File(ui.activity.cacheDir, "test-fallen-${description.methodName}.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
     protected lateinit var told: ToldStart
     protected val fleet get() = told.fleet
     protected val page get() = fleet.newWork!!

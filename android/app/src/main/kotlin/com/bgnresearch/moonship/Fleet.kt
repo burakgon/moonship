@@ -184,6 +184,9 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var searchFocus by mutableStateOf(false)
     var selected by mutableStateOf<Computer?>(null)
         private set
+    /** The one in front, or in the list the one whose session was left last: what a person begins there goes on from that. */
+    val latest get() = selected ?: left?.takeIf { it in saved }
+    private var left by mutableStateOf<Computer?>(null)
     var loaded by mutableStateOf(false)
         private set
     var notice by mutableStateOf<Int?>(null)
@@ -473,6 +476,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         selected?.leaveOpening()
         leavePages(HomeTab.Agents)
         selected?.showWorkspace(false)
+        left = latest
         selected = null
     }
 

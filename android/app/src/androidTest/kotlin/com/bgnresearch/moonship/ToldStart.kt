@@ -4,15 +4,16 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.bridge.Sidebar
-import com.bgnresearch.moonship.bridge.WroteTimes
 import com.bgnresearch.moonship.bridge.Wrote
-import java.io.IOException
+import com.bgnresearch.moonship.bridge.WroteTimes
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,7 +44,10 @@ internal class ToldStart(private val activity: ComponentActivity) {
             host.bridge?.close()
             fleet.finds.forget(host.id)
         }
-        generateSequence { fleet.app.starts.waiting() }.forEach(fleet.app.starts::end)
+        val starts = fleet.app.starts
+        fleet.starts.toList().forEach { fleet.giveUp(it) }
+        generateSequence { starts.waiting() ?: starts.lost().firstOrNull()?.draft }.forEach(starts::end)
+        StartKind.entries.forEach(starts.kept::used)
         fleet.saved.clear()
     }
 }
@@ -186,7 +190,7 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
         if (words.first() != loses) return answer
         loses = null
         activity.runOnUiThread { answers(false) }
-        throw IOException("The line is gone.")
+        throw LinkException(Failure.Offline)
     }
 
     @Synchronized private fun done(words: List<String>): String {

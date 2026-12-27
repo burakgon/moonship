@@ -44,8 +44,10 @@ internal class StartFlowTest : StartStage(Look("light", "en", "1.0")) {
         press("new-workspace")
         wait("the page") { fleet.newWork != null }
     }
-    private fun front(title: String) = wait("$title in front, not ${studio.host.selected}") {
-        fleet.newWork == null && studio.host.selected?.let { studio.host.sessions[it]?.tabTitle } == title
+    private fun front(title: String) {
+        wait("$title in front, not ${studio.host.selected}") { fleet.newWork == null && studio.host.selected?.let { studio.host.sessions[it]?.tabTitle } == title }
+        // And drawn: that a person sees it is what counts.
+        ui.waitForIdle()
     }
 
     @Test fun workInAProjectThereIsOpensInItAndTheNextIsForItToo() {
