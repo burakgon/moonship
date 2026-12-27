@@ -31,6 +31,8 @@ internal class MadeUp(val id: String, val name: String, val home: String) {
     val folders = ArrayList<FoundFolder>()
     val coming = ArrayList<Coming>()
     val wrote = HashMap<String, Long>()
+    /** When its person last wrote anywhere on it; 0: it does not tell. */
+    var written = 0L
     /** All that was written for a clone, by its id, the first words first. */
     val said = HashMap<String, MutableList<String>>()
     val orders = HashMap<String, BeginOrder>()
@@ -58,7 +60,7 @@ internal class MadeUp(val id: String, val name: String, val home: String) {
     fun there() = StartThere(id, name, ProjectListing(rows.toList(), listOf("claude", "codex"), true, true, listOf("claude", "codex"), listOf("claude"), false, profiles,
         LastStart("claude", LastStart.Place.Folder, always = "claude"), coming = coming.toList(), begins = begins, turns = begins), reached = reached, front = front, trying = trying,
         places = if (begins && reached) Places(home, usual, last = emptyList(), general = listOf(home, "$home/Downloads", "$home/Desktop"), git = git, gitInstall = install, github = github, folders = folders.toList()) else null,
-        repositories = repositories, wrote = { wrote[it] ?: 0 })
+        repositories = repositories, wrote = { wrote[it] ?: 0 }, written = written)
 }
 
 /** The page of new work, walked as a person would: what is typed, chosen and pressed goes in, and what is made, cloned and begun is what those computers do. */

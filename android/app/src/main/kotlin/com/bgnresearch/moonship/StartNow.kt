@@ -46,6 +46,8 @@ internal class StartThere(
     val repositories: OwnRepositories? = null,
     /** When the person last wrote in the project of a folder, in seconds by this phone's clock: 0 where that is not known. */
     val wrote: (String) -> Long = { 0 },
+    /** When they last wrote anywhere on it, also in no project. */
+    val written: Long = 0,
 ) {
     /** It is reached, and does not know starts that make, clone or add their project first. */
     val older get() = reached && known && !listing.begins
@@ -57,8 +59,9 @@ internal class StartThere(
     /** New work can be started in any project; on a computer of before 0.16 only in one that is in Git. */
     fun canStart(item: WorkspaceInfo) = item.git || listing.sharedWorkspaces
 
-    /** The project new work begins with where none is named: the one in front, else the first. */
-    fun first(): WorkspaceInfo? = (listOfNotNull(front?.let { listing.primary(it.root) }) + listing.primaries()).firstOrNull { !known || canStart(it) }
+    /** The project new work begins with where none is named: the one in front, else the one the person last wrote in; one that was put away last of all. */
+    fun first(): WorkspaceInfo? = (listOfNotNull(front?.let { listing.primary(it.root) }) + listing.primaries().sortedWith(compareBy({ it.archived }, { -wrote(it.root) })))
+        .firstOrNull { !known || canStart(it) }
 }
 
 /** The row a project goes by: that of its own folder, else its first. */

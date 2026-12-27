@@ -24,6 +24,8 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
     /** What the page did last with the project it is on. */
     var note by mutableStateOf<StartNote?>(null)
         private set
+    /** The computer whose "+" led here, or one of its rows'. */
+    var opened: String? = null
     /** The branches of the project, as they were read last. */
     var branches by mutableStateOf<StartBranches?>(null)
 
@@ -86,6 +88,9 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         } else draft.name.clearText()
     }
 
+    /** Where a new project begins, and work in none, as long as no computer was chosen for it. A conversation stays on its own. */
+    private val begins: String? get() = if (turn != null) null else opened ?: world.written
+
     /** One of the three ways to begin is chosen. The one that is shown only takes the keyboard. */
     fun kind(next: StartKind) {
         if (next == draft.kind) return land()
@@ -101,8 +106,8 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
                     draft.about = was.about
                 }
             }
-            StartKind.New -> go(kept.newOn ?: from, aim = StartAim.New(if (kept.newOn == null) StartPut() else kept.put))
-            StartKind.None -> go(kept.looseOn ?: from, aim = StartAim.Loose(kept.loose.takeIf { kept.looseOn != null }))
+            StartKind.New -> go(kept.newOn ?: begins ?: from, aim = StartAim.New(if (kept.newOn == null) StartPut() else kept.put))
+            StartKind.None -> go(kept.looseOn ?: begins ?: from, aim = StartAim.Loose(kept.loose.takeIf { kept.looseOn != null }))
         }
         land()
     }

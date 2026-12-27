@@ -107,6 +107,52 @@ class StartWalkTest {
         assertFalse(view.ready)
     }
 
+    /** A phone is none of the computers itself: a new project, and work in none, begin on the one that was last written on, or on that whose "+" led here. */
+    @Test fun aNewProjectBeginsOnTheComputerLastWrittenOn() {
+        fun Walk.times() {
+            studio.written = 900
+            bench.written = 950
+            // One that cannot be reached is not proposed.
+            laptop.written = 990
+            laptop.reached = false
+        }
+        walk {
+            times()
+            stands("orbit", "Studio", "~/Developer/orbit")
+            kind(StartKind.New)
+            name("lamp")
+            stands("lamp", "workbench", "~/Developer / lamp")
+            kind(StartKind.None)
+            stands("workbench", "workbench", "/home/ada")
+            // The one that was chosen stays with its kind, and the other keeps its own.
+            computer(studio)
+            stands("Studio", "Studio", "/Users/ada")
+            kind(StartKind.New)
+            stands("lamp", "workbench", "~/Developer / lamp")
+            kind(StartKind.None)
+            stands("Studio", "Studio", "/Users/ada")
+        }
+        walk {
+            times()
+            row("atlas")
+            page.opened = studio.id
+            kind(StartKind.New)
+            name("lamp")
+            stands("lamp", "Studio", "~/Developer / lamp")
+        }
+    }
+
+    @Test fun whereNothingIsInFrontItIsTheProjectLastWrittenIn() = walk {
+        studio.front = null
+        studio.wrote[studio.row("ferry").root] = 2_000
+        new()
+        stands("ferry", "Studio", "~/Developer/ferry")
+        // One that was put away is proposed last of all.
+        studio.rows.replaceAll { if (it.project == "ferry") it.copy(archived = true) else it }
+        new()
+        stands("orbit", "Studio", "~/Developer/orbit")
+    }
+
     @Test fun withoutTheAgentAProjectCanStillBeMade() = walk {
         page.agent("codex")
         mini.profiles = mini.profiles.take(1)

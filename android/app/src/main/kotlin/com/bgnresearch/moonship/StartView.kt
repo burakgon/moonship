@@ -58,6 +58,9 @@ internal class StartWorld(val sites: List<StartThere>, val answers: StartAnswers
 
     fun project(computer: String?, root: String): WorkspaceInfo? = site(computer)?.listing?.primary(root)
 
+    /** The computer the person last wrote on, of those that can be reached: a phone is none of them itself. Null where none tells. */
+    val written: String? get() = sites.filter { it.reached || it.trying }.maxByOrNull { it.written }?.takeIf { it.written > 0 }?.id
+
     /** The project new work begins in where none is named, with its computer: the one in front on [computer], else of the first that has one. */
     fun first(computer: String?): Pair<String?, WorkspaceInfo?> =
         (listOfNotNull(site(computer)) + sites).firstNotNullOfOrNull { site -> site.first()?.let { site.id to it } } ?: (computer to null)

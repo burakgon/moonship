@@ -51,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.kit.AtRest
 import com.bgnresearch.moonship.kit.Brand
@@ -449,7 +450,20 @@ internal fun Computer.there(fleet: Fleet, say: (String) -> String, words: Words,
         fleet.settings.file.getString(LAST_AGENT + id, null), ::reading, { standIn(it, words, clock) }, modelLists,
         { folder -> atWork(folder, listing.workspaces, sidebar, tabs, profileTitles(sidebar.profiles, listing.profiles), fleet.starts.filter { it.order.computer == id }) },
         { home -> plain(home, sidebar, tabs) }, opening, trying = id in fleet.dialed && connecting, places = fleet.finds.places(id), repositories = fleet.finds.repositories(id),
-        wrote = { root -> board.marks?.wrote?.projects?.get(root)?.wrote ?: 0 })
+        wrote = ::wrote, written = written)
+}
+
+/** When the person last wrote in a project there, by this phone's clock, and on a computer that does not tell it when they last looked at it: 0 where nothing says so. */
+internal fun Computer.wrote(root: String): Long {
+    val told = board.marks ?: return 0
+    told.wrote?.let { return it.projects[root]?.wrote ?: 0 }
+    return projects.listing.workspaces.filter { it.root == root }
+        .maxOfOrNull { row -> (listOf(ListRow(workspace = row.id)) + row.terminals.map { ListRow(terminal = it) }).maxOf { told.touched[it] ?: 0 } } ?: 0
+}
+
+/** The same of all that is there, also in no project. */
+internal val Computer.written: Long get() = board.marks.let { told ->
+    told?.wrote?.run { (projects.values + workspaces.values + terminals.values).maxOfOrNull { it.wrote } ?: 0 } ?: told?.touched?.values?.maxOrNull() ?: 0
 }
 
 internal fun Computer.tabs(say: (String) -> String) = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }

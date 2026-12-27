@@ -85,6 +85,7 @@ internal fun Fleet.newWork(on: Computer? = null, keyboard: Boolean = true) {
     if (page != null && page.sent == null && (page.draft.start == null || page.draft.stray) && (on == null || !page.draft.empty || page.draft.computer == on.id)) return present(page.draft, keyboard)
     val host = on?.takeIf { it in saved } ?: begins() ?: return open(Panel.Computers)
     present(app.starts.next(startWorld(), host.id, host.takeIf { it === latest }?.loose()), keyboard)
+    newWork?.opened = on?.id
 }
 
 /** A folder of [host] is to be chosen for new work: its folders stand over the page, on which everything stays as it is until one of them is. */
@@ -104,6 +105,7 @@ internal fun Fleet.startLoose(host: Computer, folder: String? = null) {
     val draft = here ?: app.starts.loose(host.id) ?: app.starts.begin()
     if (folder != null || draft.aim !is StartAim.Loose) draft.choose(StartAim.Loose(folder?.takeIf { it != finds.places(host.id)?.home }), host.id)
     present(draft, keyboard = true)
+    newWork?.opened = host.id
 }
 
 /** The page of [item]'s project, as a press on its name opens it: nothing starts, and the keyboard waits for the field to be pressed, unless new work was asked for by that
@@ -150,6 +152,7 @@ private fun Fleet.draft(host: Computer, item: WorkspaceInfo): StartDraft {
 
 private fun Fleet.present(draft: StartDraft, keyboard: Boolean, host: Computer) {
     present(draft, keyboard, ofList = true)
+    newWork?.opened = host.id
     if (!host.online && !host.connecting) newWork?.reaches = true
 }
 
@@ -157,6 +160,7 @@ private fun Fleet.present(draft: StartDraft, keyboard: Boolean, host: Computer) 
 internal fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean = false) {
     if (!tab.holdsWork) choose(HomeTab.Agents)
     val there = newWork
+    if (there?.draft !== draft) there?.opened = null
     there?.show(draft)
     val page = there ?: NewWork(this, draft)
     if (there != null || ofList) openRow(page) else open(page)
@@ -164,17 +168,17 @@ internal fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean
     if (keyboard && page.view.says.step != StartStep.Choose) page.wake()
 }
 
-/** The computer new work begins on where none is named: the one in front or left last, also while it is reached again. Another one only where that cannot be, or has no project to start
- * in. */
+/** The computer new work begins on where none is named: the one in front or left last, also while it is reached again. Another one, the one last written on first, only where that cannot
+ * be, or has no project to start in. */
 private fun Fleet.begins(): Computer? {
-    val able = saved.filter { it.profile.isBridge }
+    val able = saved.filter { it.profile.isBridge }.sortedByDescending { it.written }
     val front = latest?.takeIf { it in able }
     val hosts = listOfNotNull(front?.takeIf { it.online || it.connecting }) + (listOfNotNull(front) + able).filter { it.interactive && it.projects.known }
     return hosts.firstOrNull { !it.projects.known || it.begins() != null } ?: hosts.firstOrNull() ?: front ?: able.firstOrNull()
 }
 
 /** The project new work begins with there. */
-private fun Computer.begins(): WorkspaceInfo? = StartThere(id, "", projects.listing, projects.known, front = projects.active).first()
+private fun Computer.begins(): WorkspaceInfo? = StartThere(id, "", projects.listing, projects.known, front = projects.active, wrote = ::wrote).first()
 
 /** The computer the words are for, else the one they would go to. */
 internal fun Fleet.computerOf(draft: StartDraft): Computer? = draft.computer?.let(::lookup) ?: begins()
