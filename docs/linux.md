@@ -100,6 +100,7 @@ than its menus.
 | Action | Shortcut |
 | --- | --- |
 | New work | Ctrl+Shift+N |
+| New work without a project | Ctrl+Alt+Shift+W |
 | A terminal in your home folder, without a project | Ctrl+Alt+N |
 | New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
 | Choose what a new tab starts: an agent, its account, model and effort | Ctrl+Alt+Shift+N |

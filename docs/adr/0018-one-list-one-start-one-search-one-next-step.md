@@ -46,3 +46,23 @@ A project that Moonship makes has a repository and nothing in it: no README, no 
 - **Where Git is missing, or has no name to sign with, the folder is there all the same**, and the answer says what is missing.
 
 Kinds of projects, which decided what was put into them, are gone with that. An earlier window still says one with `--ignore`; it is taken, and nothing comes of it.
+
+## Addendum, 2026-12-27 (0.50): one way to start, whatever there is to start in
+
+“One way to start” held for whoever had a project. Before that there were others: a form in Settings with three ways in it, a “+” beside each computer that opened the form, a folder from the menu, and a key for a shell in no project at all. Each ended where the one page begins. A person who wanted a repository cloned and an agent at work in it went through two of them, and waited in between.
+
+- **The page of new work asks first what the work is in**: Existing Project, New Project or No Project, side by side at its top. Everything else on it stands where it stood. What is written goes along from one to another, and each keeps what was chosen for it.
+- **An existing project is chosen in one list with everything in it**: the projects of every computer, folders that are none yet, one's own repositories, and whatever a pasted address leads to. Nobody has to know which of these a thing is before looking for it. It is looked up in what the window has already, so that typing waits for nobody.
+- **One button does what is missing and then starts**: “Clone & Start”, “Create”, “Add”. While something stands in the way it names that one step and takes it, “Name It”, “Sign In There…”, in place of a button that is grey and says nothing.
+- **Nothing is there before the press.** A folder, a clone, a row in the list: none of it comes from looking, typing or going back.
+- **What is so of the computer is asked before, there**: whether it can read the repository, whether the name is taken, what only another computer has. A sentence that comes before the press costs nothing, and the same one after it costs the start.
+- **Every other way leads to the page.** Open Folder…, a folder from the Finder, the first window and a row of the list bring what they are about along, chosen.
+
+The form in Settings is gone, and with it the kinds of `.gitignore` and its tick for publishing: a project is published from its menu and from Changes, once there is something in it.
+
+### Considered options
+
+- **A page for each kind**: three titles to know, and what was written on one is not on the other.
+- **One field that guesses** whether a word is a name, a folder or an address: right most of the time, and a new folder called like a typing mistake the rest of it.
+- **A step for each question**, one after the other: for the one who starts for the first time. Everybody else goes through it ten times a day.
+- **One page with a switch of three** (chosen).

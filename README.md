@@ -41,6 +41,8 @@
 
 Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts in the project’s own folder, on your files as they are, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
 
+The same page begins what has no folder yet. Paste the address of a repository, a branch or a pull request, and it is cloned to the computer you choose while you go on writing. Name a new project, and it is there with Git. Or ask with **No Project**, in a folder as it is: when the question has become work, **Turn into Project…** takes the whole conversation along.
+
 Write “Fix #41” to start from one of the project’s GitHub issues: the agent reads it itself, and the pull request you open later says “Closes #41”. You can say the task instead of typing it, on a Mac or on Linux, and choose who hears it: a Whisper model on your own computer, another computer of yours, a service with your key, or your own server.
 
 <picture>

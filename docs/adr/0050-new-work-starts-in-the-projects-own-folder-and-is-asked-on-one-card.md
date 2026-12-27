@@ -40,3 +40,20 @@ In the list a project's name opened this page, and so did the "+" beside it: two
 - **What leads to a row from somewhere else**, Search, a notification or a key, opens its drawer where it stands.
 
 A press in the list still starts no Terminal by itself. A project of a computer that does not answer is gone to once it does, by the same rule.
+
+## Addendum, 2026-12-27 (0.50): a conversation without a project turns into one on this page
+
+How a conversation goes on in a project, and what of it goes along, is told in ADR-0048. This is about where a person is asked.
+
+- **On this page**, since the questions are the same: which project, and where in it. The conversation stands on the card in place of the field, a new project or an existing one is chosen over it, and there is no No Project. Its computer is said and not chosen: the files and the agent's own record are there. What was half written for new work is untouched under it, and Esc leads back to the conversation.
+- **The first offer is a folder that is there already**, the one the agent made last or the one it works in, as it is. A new one is named by the person: no name is made up. Files that lie loose beside it, and what would stop, are said before the press.
+- **It is offered where the folder comes from**, under the turn that made it, for an agent in its terminal at the end of the tabs, and else in the menus. Not while the agent works or asks: what it holds in its hands belongs to the folder it is in.
+- **Whether a folder is trusted is asked in the conversation**, where all that its agent asks stands, and not over the page.
+
+A shell has no conversation to take along: its folder becomes a project at once, without a page, or it joins the project that folder is of.
+
+### Considered options
+
+- **A small card over the chat**: room for a name, and none for where it goes, what stays and what stops.
+- **By itself**, as soon as a folder is made: an agent makes many folders, and only a person knows which one is their work.
+- **This page, with the conversation on the card** (chosen).

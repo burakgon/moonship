@@ -189,7 +189,7 @@ The one list a start is chosen from: every **Profile** of the computer in front 
 _Avoid_: start card, new-tab card, launcher, model picker
 
 **New Work page**:
-The **Main area** while new work is started: the **Project** in its headline, one card with the chat's own field for the **Task**, the agent and the place of the work, and under it the project's recent conversations. It belongs to its Project, whose row is lit and whose tabs stay beside its own. A project's name in the list opens it, and starts nothing. It stands too wherever the window has nothing else to show.
+The **Main area** while new work is started. At its top stands what the work is in: an existing **Project**, a new one or **No Project**. Under that the name of it with its computer, one card with the chat's own field for the **Task**, the agent and the place of the work, and the project's recent conversations. A folder that is no project yet and a repository that is still to be cloned are chosen in one list with the projects; the button of the card makes, clones or adds first what is missing, and says so. The page belongs to its Project, whose row is lit and whose tabs stay beside its own. The "+" of a Project opens it, and starts nothing. It stands too wherever the window has nothing else to show.
 _Avoid_: New Workspace page, New Workspace card, start page, home
 
 **Agents page**:

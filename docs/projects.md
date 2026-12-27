@@ -7,13 +7,39 @@ several agents work on one project without getting in each other’s way.
 
 ## Add a project
 
-Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), open a
-folder with Moonship from the Finder, the Dock or a file manager, or run a
-command in a folder. An empty folder works too. The folder joins the list and
-[its page](#start-a-workspace) comes in front; nothing starts in it before you
-ask. **File → Add Project…** has three ways side by side, on the computer in
-front: **Folder** adds one that is there, as it is; **Clone** brings a
-repository from its address; **New** makes one.
+Every way to a project begins on the page of **New Work**: ⌘N on a Mac,
+Ctrl+Shift+N on Linux, or **New Work** in the list. The switch at its top says
+what the work is in: **Existing Project**, **New Project** or **No Project**.
+While something is missing, the button says what and does that first: **Choose a
+Project**, **Name It**, **Sign In There…**.
+
+- **A folder that is there.** Press the project’s name and choose a folder that
+  the list has found, or **Open Folder…** at its foot. **File → Open Folder…**
+  (⌘O on a Mac, Ctrl+Shift+L on Linux) asks for one of this computer at once, and
+  a folder you open with Moonship from the Finder, the Dock or a file manager
+  comes to the same page. An empty one works too. It is no project yet: **Add**
+  makes it one, as it is.
+- **A repository on a server.** Paste its address into that list, or write
+  `owner/name` for one at GitHub. **Clone Repository…** at the foot shows your
+  own. Before anything is made, the computer that clones asks the server: an
+  account that is missing there or an address that leads nowhere is said on the
+  page. An address of a branch or a pull request starts the work on that. A
+  repository you have already is opened and not brought a second time.
+- **A new one.** Choose **New Project** and write its name. The folder it gets
+  stands under it while you type: “Hava Durumu” is made at
+  `~/Developer/hava-durumu`. Press the way there to put it elsewhere. A name that
+  is taken is said at once, with **Switch to It**.
+
+Beside the name stands the computer, if you have more than one. Its menu says
+what choosing each comes to: whether the project is there too, or would be cloned
+to it. What only the other one has, such as changes that you did not commit, stays
+there, and the page counts it.
+
+With no word for an agent the button only makes, clones or adds the project, and
+the page stays on it. With words, or with **Terminal** chosen, [the work begins
+with it](#make-or-clone-the-project-first). Nothing is made before you press.
+
+You can also run a command in a folder: that adds it.
 
 A command you run in your home folder, Desktop, Documents, Downloads or the
 folder your projects are in adds nothing to the list: it runs [without a
@@ -108,11 +134,17 @@ A question, a script that sorts your downloads or a shell to look at a log needs
 no project. Such work has **No Project**: it is done in a folder as it is, your
 home folder where you choose no other, and nothing is added to your projects.
 
+Choose **No Project** at the top of the page of **New Work**. **⌥⌘N** on a Mac or
+**Ctrl+Alt+Shift+W** on Linux opens it there at once, and so does the **+** beside
+**No Project** in the list. The computer stands where the project’s name would,
+and there are two places: **Home Folder**, with your own files as they are, and
+**Another Folder…**. **New Work** from a conversation without a project stays in
+that one’s folder.
+
 **⇧⌘N** on a Mac or **Ctrl+Alt+N** on Linux opens a shell in your home folder at
-once, whatever is in front and wherever new Terminals start; with another
-computer in front, in the home folder there. So does the **+** beside **No
-Project** in the list, on the computer that heading is for. For one in another
-folder, use the menu of that folder in Files.
+once, without a page, whatever is in front and wherever new Terminals start; with
+another computer in front, in the home folder there. For one in another folder,
+choose **New Terminal Here** in the menu of that folder in Files.
 
 It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
 What you begin in the same folder is one more tab there. Where the folder is
@@ -134,8 +166,9 @@ repository opened at the folder.
   itself. It goes on without one, with its conversations, its settings and its
   scheduled tasks. One that you gave repositories stays a project.
 
-**Rename…**, or a second click on its name, gives such work a name of its own.
-[Why it works this
+**Rename…** in its menu, or a second click on its name, gives such work a name of
+its own. **Close** closes what is open there. The folder is never changed or
+deleted. [Why it works this
 way](adr/0048-a-temp-project-is-held-in-the-runtime-folder-and-never-in-the-catalog.md).
 
 ```sh
@@ -155,7 +188,8 @@ that very folder; for an agent in a Terminal the offer stands at the right end o
 the tabs. The page of every start opens, with the conversation in the card:
 
 - **New Project** has the folder the conversation works in, or the one that was
-  made in it, as it is; or a new folder, empty, with Git.
+  made in it, as it is; or a new folder, empty, with Git. Of several that were made
+  the last is chosen, and a press on its name shows the others.
 - **Existing Project** has the projects and the folders of this computer. The
   conversation goes on in the project’s own folder, in one of its workspaces or on
   a new branch. It stays on its computer.
@@ -210,13 +244,14 @@ of that folder, for scripts and for a window or a phone from before 0.50.
 The **+** beside a project in the list opens its page for new work, and so does
 its name while nothing is open there. **⌘N** on
 Mac or **Ctrl+Shift+N** on Linux, or **New Work** in the list, opens the page of
-the project you are in. A project of a computer that is not connected connects
-to it first. The page has a tab of its own, **New Work**, and belongs to its
-project: the project is lit in the list, its tabs stay beside the page’s, and a
-new terminal opens in it. The panel at the right is closed at first; its button
-or **⌥⌘G** shows what changed in the project and its files, beside the words you
-write. On the page stand the project’s name, one card, and under it the last
-conversations you had in the project. Press one to go on with it. **All
+the project you are in. Where its computer is not connected the page says so, and
+its button is **Connect**. The page has a tab of its own, **New Work**, and belongs
+to its project: the project is lit in the list, its tabs stay beside the page’s,
+and a new terminal opens in it. The panel at the right is closed at first; its
+button or **⌥⌘G** shows what changed in the project and its files, beside the words
+you write. At the top of the page stands [what the work is in](#add-a-project),
+under it the project’s name with where it is, then one card, and under that the
+last conversations you had in the project. Press one to go on with it. **All
 Conversations** (⌘Y) lists them all.
 
 The card asks three things: what is to be done, who does it, and where.
@@ -239,8 +274,10 @@ The card asks three things: what is to be done, who does it, and where.
   a new one starts from. Return or Tab writes the one chosen, Esc closes the
   menu.
 - **The project.** It is the one you are working in. Press its name over the
-  card to choose another, also on another computer, to open a folder or to add
-  a project. What you wrote goes along.
+  card, or begin to type there, for one list with everything in it: your
+  projects on every computer, folders that are none yet, your repositories and
+  what an address leads to. ↑ and ↓ choose, Return takes it. What you wrote goes
+  along.
 - **The agent.** It is the one this project starts new work with: its own,
   else that of **Defaults for All Projects**, else the first agent, as **New
   Work** on the project’s page in **Settings › Projects** sets it, never the
@@ -267,10 +304,11 @@ The card asks three things: what is to be done, who does it, and where.
   branch and a folder of its own, and your files stay as they are. It starts
   from the latest commit of the project’s main branch on your Git server. If
   the server doesn’t answer within three seconds, it starts from the copy on
-  this computer. Without Git, before the first commit and without a project
-  there is only the folder itself, and the line says why. If you opened
-  only a checkout beside the project’s own folder, there is only New Branch
-  until you open that folder too.
+  this computer. Without Git and before the first commit there is only the
+  folder itself, and the line says why. If you opened only a checkout beside
+  the project’s own folder, there is only New Branch until you open that folder
+  too. In [no project](#work-without-a-project) the two are your home folder and
+  another one.
 - **A new branch’s details.** Once New Branch is chosen, press the branch’s
   name in its line, or **⌘E** (**Ctrl+Shift+E** on Linux). **Branch Name** and
   **Name** take names of your own. **Start From** chooses another branch, an
