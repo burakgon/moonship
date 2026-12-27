@@ -198,7 +198,7 @@ fn start_in(core: &mut UnixStream, record: &mut Record, order: &Order) -> Result
 pub(super) fn first_start(core: &mut UnixStream, how: &str, id: &str, title: &str, args: &[&str]) -> Option<Result<String, String>> {
     let first = place::asks(id)?;
     let start = match creation::agent_of(args, how == "create") {
-        Ok((agent, _, _)) if agent.is_empty() => return None,
+        Ok(("", ..)) => return None,
         Ok((agent, words, choice)) => Start { agent: agent.to_owned(), words: words.unwrap_or_default().to_owned(), choice, ..Start::default() },
         Err(why) => return Some(Err(why)),
     };

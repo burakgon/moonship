@@ -17,6 +17,7 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/drive/acp/helpers/tests.rs", 2),
     ("src/chat/drive/antigravity/joined/helpers/tests.rs", 2),
     ("src/chat/drive/codex/joined/helpers/tests.rs", 2),
+    ("src/chat/drive/coming.rs", 2),
     ("src/chat/drive/follow.rs", 2),
     ("src/chat/drive/pi/line.rs", 1),
     ("src/chat/drive/socket.rs", 1),

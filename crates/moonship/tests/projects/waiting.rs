@@ -228,7 +228,7 @@ fn a_clone_that_does_not_end_gives_back_all_that_was_written_and_its_terminal_cl
         }
         let failed = becomes(&host, &id, "failed");
         assert!(failed.contains(r#""said":["Read the README","And tell me"]"#), "{failed}");
-        assert!(failed.contains(&format!(r#""address":"git@github.com:charm/gum.git""#)) && failed.contains(r#""agent":"chat:claude""#), "{failed}");
+        assert!(failed.contains(r#""address":"git@github.com:charm/gum.git""#) && failed.contains(r#""agent":"chat:claude""#), "{failed}");
         assert_eq!(failed.contains(r#""stopped":true"#), stopped, "{failed}");
         until(|| !host.ok(&["layout"]).lines().any(|line| line.split_whitespace().nth(1) == Some(&terminal.to_string())));
         assert!(!host.0.join("Developer").exists());

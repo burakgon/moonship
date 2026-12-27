@@ -87,6 +87,13 @@ fn a_folder_nobody_trusted_is_asked_about_and_claude_does_not_start() {
     assert_eq!(starts(&ms), 0, "{}", log(&ms));
 }
 
+/// The folders of Moonship's own record. After each stands which folder that
+/// was: another in its place is asked about.
+fn kept(record: &std::path::Path) -> Vec<String> {
+    let lines = std::fs::read_to_string(record).unwrap();
+    lines.lines().map(|line| line.split_once('\t').unwrap_or_else(|| panic!("no mark: {lines}")).0.to_owned()).collect()
+}
+
 #[test]
 fn the_yes_lets_the_first_words_go_once_and_is_kept_for_the_next_chat_there() {
     let ms = untrusted();
@@ -102,7 +109,7 @@ fn the_yes_lets_the_first_words_go_once_and_is_kept_for_the_next_chat_there() {
     assert!(!turn.contains("It was not sent"), "{turn}");
     // Kept in Moonship's record, the user's alone; Claude's file untouched.
     let record = ms.dir.join("home/.local/state/moonship/trusted");
-    assert_eq!(std::fs::read_to_string(&record).unwrap().trim(), folder.to_str().unwrap());
+    assert_eq!(kept(&record), [folder.to_str().unwrap()]);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&record).unwrap().permissions().mode() & 0o777, 0o600);
     assert!(!ms.dir.join("home/.claude.json").exists());
@@ -416,7 +423,7 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let one = asked(&mut client, &lines, "Do you trust this folder?");
     assert!(one.contains(&format!(r#""what":"{late}""#)) && !one.contains(r#""folders""#), "{one}");
     assert!(one.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{one}");
-    assert_eq!(std::fs::read_to_string(&record).unwrap(), format!("{web}\n{server}\n"));
+    assert_eq!(kept(&record), [web.to_string(), server.to_string()]);
     assert_eq!(starts(&ms), 0, "{}", log(&ms));
     client.say(&format!(r#"{{"key":"yes",{}"#, &answer(&one, "trust")[1..]));
     client.until(|l| l.contains("You said: second words"));

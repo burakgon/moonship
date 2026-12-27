@@ -56,10 +56,10 @@ impl Host {
         let mut head = J::obj().with("folder", placed.folder.as_str()).with("begin", "").with("placed", key).with("owed", J::Null);
         let mut setups = Vec::new();
         // As a new chat takes them: a word, and its value.
-        for said in placed.argv.get(2..).unwrap_or_default().chunks_exact(2) {
-            match said[0].as_str() {
-                "--model" | "--effort" | "--mode" => head.set(said[0].trim_start_matches('-'), said[1].as_str()),
-                flag => drop(SetupPlan::take(&mut setups, flag, &said[1])),
+        for [flag, value] in placed.argv.get(2..).unwrap_or_default().as_chunks().0 {
+            match flag.as_str() {
+                "--model" | "--effort" | "--mode" => head.set(flag.trim_start_matches('-'), value.as_str()),
+                flag => drop(SetupPlan::take(&mut setups, flag, value)),
             }
         }
         self.talk.as_one();

@@ -124,6 +124,9 @@ fn a_new_project_is_made_exactly_where_it_was_shown_or_the_reason_is_said() {
 #[test]
 fn without_a_name_for_git_or_without_git_the_folder_is_there_all_the_same() {
     let host = Host::new();
+    // Where the computer's own name would do for one, as on a Mac, Git is told
+    // not to make one up.
+    fs::write(host.0.join(".gitconfig"), "[user]\n\tuseConfigOnly = true\n").unwrap();
     let made = host.ok(&["projects", "begin", &key(1), r#"{"kind":"new","folder":"~/orbit"}"#]);
     assert!(made.contains(r#""git":true,"commit":false"#) && made.contains(r#""warning":"Made without a first commit: Git needs your name and email."#), "{made}");
     assert!(host.0.join("orbit/.git").is_dir());

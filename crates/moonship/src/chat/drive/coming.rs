@@ -244,7 +244,7 @@ impl Coming {
     pub fn place(&mut self, words: String) {
         let (tx, rx) = mpsc::channel();
         let (key, here, brought) = (self.waits.key.clone(), self.here, self.brought.clone());
-        let placed = std::thread::Builder::new().name("place".into()).spawn(move || tx.send(place::place(&key, &words, here, &brought)));
+        let placed = std::thread::Builder::new().name("place".into()).spawn(move || drop(tx.send(place::place(&key, &words, here, &brought))));
         match placed {
             Ok(_) => self.stage = Stage::Placing(rx),
             Err(e) => self.unplaced(&e.to_string(), None),
@@ -689,6 +689,8 @@ mod tests {
         let (_, state) = told(&coming.events(), "");
         assert_eq!(state.get("wants").map(J::text), Some(r#"[{"path":".env"}]"#.to_owned()));
         assert_eq!(state.get("setup").and_then(|setup| setup.str("doing")), Some("Copying .env from This Mac"));
+        // The clock of the program itself: a second before it gives up on the
+        // file, and one after.
         coming.tick(Instant::now() + SILENCE - Duration::from_secs(1));
         assert!(!coming.may_begin() && coming.works());
         coming.tick(Instant::now() + SILENCE + Duration::from_secs(1));

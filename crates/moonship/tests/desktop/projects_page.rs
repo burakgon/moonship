@@ -487,11 +487,11 @@ fn what_is_typed_as_a_clone_or_a_new_project_begins_stays_in_its_field() {
     app.click("projects-field new-name");
     type_keys(&mut app, "Atlas");
     app.at_once(&next("projects-make", "new-name", "Lantern"));
-    done(&mut app, "Made", "Atlas");
+    done(&mut app, "Made", "atlas");
     assert_eq!(field(&mut app, "new-name").as_deref(), Some("Lantern"), "{}", app.scene());
     // One left as it was goes from its field with what was made of it.
     app.click("button projects-make");
-    done(&mut app, "Made", "Lantern");
+    done(&mut app, "Made", "lantern");
     assert_eq!(field(&mut app, "new-name").as_deref(), Some(""), "{}", app.scene());
 }
 

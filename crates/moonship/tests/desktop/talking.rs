@@ -4650,7 +4650,7 @@ fn a_photo_is_read_as_a_drawing_is() {
     let file = |path: &std::path::Path| format!("{{\"name\":\"photo.jpg\",\"type\":\"image/jpeg\",\"bytes\":1,\"path\":{}}}", quoted(&path.display().to_string()));
     let said = |id: &str, path| format!("{{\"id\":\"{id}\",\"kind\":\"user\",\"text\":\"What is this?\",\"files\":[{}],\"state\":\"sent\"}}", file(path));
     // One that an agent looked at comes of the chat, the other two are here.
-    let seen = format!(r#"{{"id":"i3","kind":"step","state":"done","verb":"read","title":"Read","what":"photo.jpg","pictures":[{{"type":"image/jpeg","bytes":{},"w":96,"h":64}}],"from":["{}"]}}"#, bytes.len(), encoded(bytes));
+    let seen = format!(r#"{{"id":"i3","kind":"step","state":"done","verb":"read","title":"Read","what":"photo.jpg","pictures":[{{"type":"image/jpeg","bytes":{},"w":96,"h":64}}],"pictures-from":["{}"]}}"#, bytes.len(), encoded(bytes));
     let script = format!("{}\n{{\"after\":0,\"set\":[{},{},{seen}]}}\n", DONE.lines().next().unwrap(), said("i1", &broken), said("i2", &photo));
     play(&host, &script);
     let mut app = open(&host);
@@ -4672,7 +4672,7 @@ fn looked(id: &str, what: &str, sizes: &[(u32, u32)]) -> String {
     let all: Vec<Vec<u8>> = sizes.iter().map(|&(w, h)| png(w, h)).collect();
     let told: Vec<String> = all.iter().zip(sizes).map(|(bytes, (w, h))| format!(r#"{{"type":"image/png","bytes":{},"w":{w},"h":{h}}}"#, bytes.len())).collect();
     let bytes: Vec<String> = all.iter().map(|bytes| format!("\"{}\"", encoded(bytes))).collect();
-    format!(r#"{{"id":"{id}","kind":"step","turn":"t1","state":"done","verb":"read","title":"Read","what":"{what}","pictures":[{}],"from":[{}]}}"#, told.join(","), bytes.join(","))
+    format!(r#"{{"id":"{id}","kind":"step","turn":"t1","state":"done","verb":"read","title":"Read","what":"{what}","pictures":[{}],"pictures-from":[{}]}}"#, told.join(","), bytes.join(","))
 }
 
 #[test]
