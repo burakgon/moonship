@@ -56,8 +56,6 @@ internal class NewWork(fleet: Fleet, draft: StartDraft) : StartFront(fleet, flee
     var agents by mutableStateOf(false)
     /** Why a conversation was not gone on with. */
     var refusal by mutableStateOf<ResumeNote?>(null)
-    /** The computer of the project is to be reached, as the page opens over one that is away. */
-    var reaches by mutableStateOf(false)
 
     override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.key)
 

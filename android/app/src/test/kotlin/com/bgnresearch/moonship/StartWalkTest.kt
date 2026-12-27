@@ -598,6 +598,8 @@ class StartWalkTest {
         says("Not connected.")
         assertTrue(view.says.bad)
         button("… Connect")
+        // It was chosen: its computer is reached without a word more.
+        assertTrue(page.reaches)
         assertEquals(StartStep.Connect, press())
         bench.trying = true
         says("Connecting… Nothing is sent yet.")
@@ -606,6 +608,19 @@ class StartWalkTest {
         computer(studio)
         says("workbench is not connected. What was not pushed from there will be missing.")
         button("Clone")
+        // On this phone no more it has no name to say that by.
+        forget(bench)
+        says("From ada/arena")
+        button("Clone")
+    }
+
+    @Test fun aProjectOfAComputerThatAnswersReachesNothing() = walk {
+        choose("arena")
+        assertFalse(page.reaches)
+        bench.reached = false
+        bench.trying = true
+        choose("harbor")
+        assertFalse(page.reaches)
     }
 
     @Test fun oneWithoutAnAddressHasAWayOnAndNoDeadEnd() = walk {
@@ -620,6 +635,10 @@ class StartWalkTest {
         assertEquals(StartStep.FindFolder, press())
         studio.reached = false
         says("Studio is not connected, and sera has no address to clone from.")
+        forget(studio)
+        says("Not found there, and it has no address to clone from.")
+        button("… Find Folder…")
+        computers.add(0, studio)
         studio.reached = true
         computer(studio)
         stands("sera", "Studio", "~/Developer/sera")

@@ -404,8 +404,9 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
             is StartAim.Folder -> StartSays(StartSentence.NotAdded)
             is StartAim.Lost -> {
                 val from = world.site(aim.from.computer)
-                if (from?.reached == true) StartSays(StartSentence.Nowhere, if (aim.git) listOf(StartAct.Publish) else emptyList(), StartStep.FindFolder)
-                else StartSays(StartSentence.NowhereAndOff(from?.name.orEmpty(), aim.name), step = StartStep.FindFolder)
+                // Where the computer it is on is on this phone no more, that one can do nothing for it, and has no name to be said by.
+                if (from == null || from.reached) StartSays(StartSentence.Nowhere, if (from != null && aim.git) listOf(StartAct.Publish) else emptyList(), StartStep.FindFolder)
+                else StartSays(StartSentence.NowhereAndOff(from.name, aim.name), step = StartStep.FindFolder)
             }
             is StartAim.Repository -> repository(aim, there)
             is StartAim.New -> new(there)
@@ -464,8 +465,9 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         folder?.let { unwritable(there, it) }?.let { return it }
         if (hollow) return StartSays(StartSentence.Hollow(aim.place.shown))
         aim.from?.let { from ->
-            val other = world.site(from.computer)
-            if (other == null || !other.reached) return StartSays(StartSentence.Unpushed(other?.name.orEmpty()))
+            // One that is on this phone no more has no name to say it by.
+            val other = world.site(from.computer) ?: return@let
+            if (!other.reached) return StartSays(StartSentence.Unpushed(other.name))
             world.answers.left(from.computer, from.root)?.takeIf { !it.nothing }?.let { return StartSays(StartSentence.Stays(it, other.name), listOf(StartAct.AlreadyThere)) }
         }
         return StartSays(StartSentence.From(aim.place.shown, aim.place.branch, aim.place.pull))

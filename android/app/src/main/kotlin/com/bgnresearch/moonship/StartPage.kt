@@ -26,6 +26,8 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         private set
     /** The computer whose "+" led here, or one of its rows'. */
     var opened: String? = null
+    /** The computer of the project is to be reached: the page opened over one that is away, or it was chosen in the list. */
+    var reaches by mutableStateOf(false)
     /** The branches of the project, as they were read last. */
     var branches by mutableStateOf<StartBranches?>(null)
 
@@ -118,6 +120,7 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
             is StartThing.Project -> world.project(thing.computer, thing.root)?.let { row ->
                 used(row.project, row.root.leaf)
                 go(thing.computer, row)
+                if (world.site(thing.computer)?.let { !it.reached && !it.trying } == true) reaches = true
             }
             is StartThing.Folder -> {
                 used(thing.folder.leaf)
