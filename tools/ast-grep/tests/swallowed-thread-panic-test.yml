@@ -1,0 +1,8 @@
+id: swallowed-thread-panic
+valid:
+  - handle.join().expect("the reader thread panicked");
+  - if let Err(panic) = handle.join() { report(panic); }
+invalid:
+  - let _ = handle.join();
+  - let _ = self.reader.join();
+  - handle.join().ok();

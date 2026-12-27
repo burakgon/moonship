@@ -426,9 +426,11 @@ fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_o
     let lab = Lab::new("forget");
     lab.write("ws/a.txt", "a\n");
     lab.write("other/b.txt", "b\n");
-    Repo::of(&lab.dir.join("ws")).unwrap().take("in-ws", "turn i1 began").unwrap();
-    Repo::of(&lab.dir.join("other")).unwrap().take("elsewhere", "turn i1 began").unwrap();
-    forget_folder(&lab.dir, lab.dir.join("ws").to_str().unwrap());
+    // The list keeps a folder by its real path, and the temporary folder may be under a link.
+    let real = lab.dir.canonicalize().unwrap();
+    Repo::of(&real.join("ws")).unwrap().take("in-ws", "turn i1 began").unwrap();
+    Repo::of(&real.join("other")).unwrap().take("elsewhere", "turn i1 began").unwrap();
+    forget_folder(&real, real.join("ws").to_str().unwrap());
     let refs = lab.git(&["for-each-ref", "--format=%(refname)"]);
     assert!(!refs.contains("in-ws"), "{refs}");
     assert!(refs.contains("refs/moonship/checkpoints/elsewhere"), "{refs}");

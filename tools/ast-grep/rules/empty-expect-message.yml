@@ -1,0 +1,7 @@
+id: empty-expect-message
+language: rust
+severity: error
+message: expect("") says nothing when it panics.
+note: Say what was expected to hold.
+rule:
+  pattern: $E.expect("")

@@ -1,0 +1,7 @@
+id: catch-unwind-under-panic-abort
+valid:
+  - let value = compute()?;
+  - "mod tests { fn t() { let r = std::panic::catch_unwind(|| work()); } }"
+invalid:
+  - let caught = std::panic::catch_unwind(|| work());
+  - let caught = catch_unwind(AssertUnwindSafe(|| work()));

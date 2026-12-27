@@ -1,0 +1,5 @@
+id: empty-expect-message
+valid:
+  - let file = File::open(path).expect("the socket file exists");
+invalid:
+  - let file = File::open(path).expect("");

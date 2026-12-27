@@ -1,0 +1,7 @@
+id: dropped-send-error
+language: rust
+severity: warning
+message: A failed send is ignored, so a receiver that is gone goes unnoticed.
+note: Stop the sender when the receiver is gone, or name the case where losing the message is right.
+rule:
+  pattern: let _ = $C.send($$$);

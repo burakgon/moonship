@@ -1,0 +1,7 @@
+id: dropped-send-error
+valid:
+  - tx.send(event)?;
+  - if tx.send(event).is_err() { return; }
+invalid:
+  - let _ = tx.send(event);
+  - let _ = self.events.send(Event::Closed { id });
