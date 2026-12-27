@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Testing
+import UIKit
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -1038,6 +1039,65 @@ import Testing
         #expect(StartNow.account(for: "pi", there: ["codex", "claude@work"], offered: ["codex"]) == nil)
     }
 
+    /// A file that the words name is looked up again where they go instead. One
+    /// that is not there is named, and stops nothing.
+    @Test func aFileThatIsNotWhereTheWordsGoNowIsNamed() async throws {
+        let walk = try await Walk()
+        defer { walk.close() }
+        let (fleet, draft) = (walk.fleet, walk.draft)
+        walk.computers[0].answers["files"] = { words in
+            words.contains("orbit") ? "README.md\nsrc/view.rs\n" : "README.md\n"
+        }
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NamesPage(fleet: fleet))
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func says(_ names: String) -> StartClaim { .stays(String(localized: "Not there: \(names)")) }
+        draft.place = .folder
+        draft.words = "Look at @src/view.rs, then @README.md, as @grace said."
+        try await walk.computers[0].until { draft.filesNamed == ["src/view.rs", "README.md"] }
+        #expect(draft.filesLost.isEmpty && walk.now.claim(slow: false) == nil)
+
+        fleet.stand(on: "/Users/ada/Developer/notes", on: walk.mac)
+        draft.place = .folder
+        try await walk.computers[0].until { draft.filesLost == ["src/view.rs"] }
+        #expect(walk.now.claim(slow: false) == says("@src/view.rs") && walk.press == "Start")
+        // What is new and empty has none of them, and of a repository that is
+        // still to come nobody knows.
+        fleet.choose(kind: .new)
+        draft.write(name: "deniz")
+        try await walk.computers[0].until { draft.filesLost == ["src/view.rs", "README.md"] }
+        #expect(walk.now.claim(slow: false) == says("@src/view.rs, @README.md"))
+        fleet.choose(kind: .project)
+        try await walk.find("https://github.com/ada/gum")
+        try await walk.computers[0].until { draft.filesLost.isEmpty }
+        // They are kept with the words, also while others are written.
+        fleet.startWork(
+            on: walk.mac, in: try #require(walk.mac.projects.group(of: "/Users/ada/Developer/notes")?.primary))
+        #expect(draft.words.isEmpty && draft.filesNamed.isEmpty)
+        try await walk.find("https://github.com/ada/gum")
+        #expect(draft.words.hasPrefix("Look at") && draft.filesNamed.count == 2)
+    }
+
+    /// Of a folder that is no project nobody tells what is in it: it is looked
+    /// for the names alone, and what cannot be looked into says nothing.
+    @Test func namesAreLookedForInAFolderThatIsNoProject() async throws {
+        #expect("Read @a/b.md, (@c) and @d/!".filesNamed == ["a/b.md", "d/"])
+        #expect("a@b.c @ @@x @a @a.".filesNamed == ["@x", "a"])
+        var asked = [String]()
+        let lost = await StartNames.lost(["a.md", "src/b.rs", "src/c.rs", "gone/d", "shut/e"], in: "/w") { folder in
+            asked.append(folder)
+            return ["/w": ["a.md", "src"], "/w/src": ["b.rs"], "/w/gone": []][folder]
+        }
+        #expect(lost == ["src/c.rs", "gone/d"] && asked == ["/w", "/w/src", "/w/gone", "/w/shut"])
+        let files = await ChatFiles.of(["README.md", "src/view.rs", "../server/run.sh"])
+        #expect(await files.those(of: ["src", "src/", "src/view.rs", "view.rs", "../server/run.sh"]).count == 4)
+    }
+
     /// Written while the repository was on its way, and the page put away: it
     /// is in the project's page once that is there, and in that of the clone
     /// that failed.
@@ -1187,6 +1247,17 @@ import Testing
         walk.fleet.choose(kind: .new)
         walk.draft.write(name: "openzip")
         #expect(walk.says == "That name is taken.")
+    }
+}
+
+/// The part of the page that looks up what its words name.
+private struct NamesPage: View {
+    let fleet: Fleet
+    @State private var told: StartNames.Told?
+
+    var body: some View {
+        let now = StartNow(fleet)
+        Color.clear.modifier(StartNames(now: now, asks: false, names: now.draft.words.filesNamed, told: $told))
     }
 }
 

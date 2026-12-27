@@ -509,7 +509,9 @@ extension NewWorkRules {
     private struct NamingPage: View {
         let now: StartNow
         @Bindable var it: Naming
-        var body: some View { Color.clear.modifier(StartNames(now: now, asks: it.asks, told: $it.told)) }
+        var body: some View {
+            Color.clear.modifier(StartNames(now: now, asks: it.asks, names: [], told: $it.told))
+        }
     }
 
     /// Before the first are here, and where they do not come, the page says so;

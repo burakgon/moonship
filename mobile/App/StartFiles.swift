@@ -53,9 +53,26 @@ extension [StartFiles] {
     }
 }
 
+extension String {
+    /// The names after "@" in it, each once, without what ends a sentence
+    /// behind one.
+    var filesNamed: [String] {
+        guard contains("@") else { return [] }
+        var all = [String]()
+        for word in split(whereSeparator: \.isWhitespace) where word.hasPrefix("@") {
+            var name = word.dropFirst()
+            while let last = name.last, ".,;:!?)".contains(last) { name.removeLast() }
+            if !name.isEmpty, !all.contains(String(name)) { all.append(String(name)) }
+        }
+        return all
+    }
+}
+
 /// Reads them of the computer once the field of its page asks for a file,
 /// anew for each: who is at work in the project makes files meanwhile. What
-/// is known is offered until then.
+/// is known is offered until then. Where the words name files already they are
+/// looked up again wherever the work goes instead, and those that are not
+/// there are told.
 struct StartNames: ViewModifier {
     /// As a computer told them.
     struct Told {
@@ -75,6 +92,8 @@ struct StartNames: ViewModifier {
     let now: StartNow
     /// A file is being named.
     let asks: Bool
+    /// Those the words name.
+    let names: [String]
     @Binding var told: Told?
 
     private struct Asked: Equatable {
@@ -83,23 +102,98 @@ struct StartNames: ViewModifier {
         let files: [StartFiles]?
     }
 
+    private struct Sought: Equatable {
+        let names: [String]
+        let goals: StartGoals
+        let computer, connection: UUID?
+        let files: [StartFiles]?
+        let able: Bool
+    }
+
     func body(content: Content) -> some View {
         let computer = now.computer
-        let files = asks ? now.files : nil
-        content.task(
-            id: Asked(
-                asks: asks, able: computer?.canInteract == true, connection: computer?.connectionID, files: files)
-        ) {
+        let able = computer?.canInteract == true
+        let files = asks || !names.isEmpty ? now.files : nil
+        content.task(id: Asked(asks: asks, able: able, connection: computer?.connectionID, files: files)) {
             guard let files, let computer, computer.canInteract, let bridge = computer.bridge else { return }
-            let before = told?.of == files && told?.computer == computer.id ? told?.files : nil
-            @MainActor func keep(_ known: ChatFiles?, reads: Bool = false) {
-                told = Told(computer: computer.id, of: files, files: known, reads: reads)
+            let last = told?.of == files && told?.computer == computer.id ? told : nil
+            let before = last?.files
+            guard asks || before == nil || last?.reads == true else { return }
+            @MainActor @discardableResult func keep(_ known: ChatFiles?, reads: Bool = false) -> Told {
+                let now = Told(computer: computer.id, of: files, files: known, reads: reads)
+                told = now
+                return now
             }
             keep(before, reads: true)
             let all = try? await files.named(over: bridge) { own in
                 if before == nil, !Task.isCancelled { keep(own, reads: true) }
             }
-            if !Task.isCancelled { keep(all ?? before) }
+            if !Task.isCancelled { await lookUp(in: keep(all ?? before)) }
         }
+        .task(
+            id: Sought(
+                names: names, goals: now.goals, computer: computer?.id, connection: computer?.connectionID,
+                files: files, able: able)
+        ) { await lookUp(in: told) }
+    }
+
+    private func lookUp(in told: Told?) async {
+        let (here, lost) = await lookedUp(in: told)
+        if !Task.isCancelled { now.draft.looked(up: here, lost: lost) }
+    }
+
+    /// Which of the names are files where the work goes now, and which were
+    /// some before and are none here. What was never one is no file's name, as
+    /// a person's; and of a repository that is still to come nobody knows.
+    private func lookedUp(in told: Told?) async -> (here: Set<String>, lost: [String]) {
+        // More may have been written since these were asked for.
+        let names = now.draft.sent == nil ? now.draft.words.filesNamed : []
+        guard !names.isEmpty, !now.gone, let computer = now.computer else { return ([], []) }
+        let known = names.filter(now.draft.filesNamed.contains)
+        switch (now.goals.kind, now.goals.other) {
+        case (.new, _): return ([], known)
+        case (.none, _): return ([], await Self.lost(known, in: now.goals.loose.folder ?? ".", on: computer))
+        case (.project, .folder(let folder)?): return ([], await Self.lost(known, in: folder.path, on: computer))
+        case (.project, nil):
+            guard let told, told.computer == computer.id, told.of == now.files, let files = told.files else {
+                return ([], [])
+            }
+            let here = await files.those(of: names)
+            return (here, told.reads ? [] : known.filter { !here.contains($0) })
+        case (.project, _): return ([], [])
+        }
+    }
+
+    /// Of a folder that is no project's nobody tells all that is in it: it is
+    /// looked for these names alone.
+    private static func lost(_ names: [String], in folder: String, on host: Computer) async -> [String] {
+        guard !names.isEmpty, host.canInteract, let session = host.fileSession else { return [] }
+        return await lost(names, in: folder) { above in
+            do { return Set(try await session.files(in: above).1.map(\.name)) } catch {
+                return await session.missing(above) ? [] : nil
+            }
+        }
+    }
+
+    /// `list`: what a folder has in it; nil where that is not known, and then
+    /// nothing is said of what would be there.
+    static func lost(
+        _ names: [String], in folder: String, list: (String) async -> Set<String>?
+    ) async -> [String] {
+        var held = [String: Set<String>?]()
+        var lost = [String]()
+        for name in names {
+            let path = FolderPath.join(folder, name.hasSuffix("/") ? String(name.dropLast()) : name)
+            let above = FolderPath.above(path)
+            if held[above] == nil { held[above] = .some(await list(above)) }
+            if let there = held[above] ?? nil, !there.contains(FolderPath.name(path)) { lost.append(name) }
+        }
+        return lost
+    }
+
+    /// "Not there: @src/view.rs, @notes.md"
+    static func words(lost names: [String], bundle: Bundle = .main) -> String {
+        let all = names.map { "@" + ReviewSource.visible($0) }.joined(separator: ", ")
+        return String(localized: "Not there: \(all)", bundle: bundle)
     }
 }

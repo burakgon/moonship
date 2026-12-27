@@ -118,6 +118,12 @@ struct ChatFiles: Sendable {
         return Array(best.prefix(most))
     }
 
+    /// Those of these names that are a file or a folder here, as they are written.
+    @concurrent func those(of names: [String]) async -> Set<String> {
+        let all = Set(all.map { $0.path.hasSuffix("/") ? String($0.path.dropLast()) : $0.path })
+        return Set(names.filter { all.contains($0.hasSuffix("/") ? String($0.dropLast()) : $0) })
+    }
+
     /// What a file or a folder is called, and the folder it is in.
     static func parts(_ path: String) -> (name: String, folder: String) {
         let whole = path as NSString

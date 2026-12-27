@@ -109,7 +109,10 @@ struct StartPage: View {
         .modifier(StartReads(now: now, slow: $slow))
         .modifier(StartAsks(now: now))
         .modifier(StartQuestions(now: now))
-        .modifier(StartNames(now: now, asks: typing && draft.sent == nil && draft.mention != nil, told: $named))
+        .modifier(
+            StartNames(
+                now: now, asks: typing && draft.sent == nil && draft.mention != nil,
+                names: draft.sent == nil ? draft.words.filesNamed : [], told: $named))
     }
 
     /// The keyboard leaves the page no more than a line for how it begins and
@@ -898,13 +901,16 @@ extension StartNow {
         if let problem = draft.problem { return .failed(problem) }
         if let stays { return outdated ? .older(stays) : .stays(stays) }
         if !draft.missing.isEmpty { return .missing(KeptFile.gone(draft.missing)) }
-        if let profile, let plan = computer.plans[profile.id] {
-            if plan.problem == .signedOut {
-                // In a Terminal the agent asks for the sign-in itself.
-                if chat { return PlanProblem.sentence(plan, agent: profile.agent).map { .out($0) } }
-            } else if let words = spent(profile, plan, on: computer) {
-                return .spent(words)
-            }
+        let plan = profile.flatMap { computer.plans[$0.id] }
+        // In a Terminal the agent asks for the sign-in itself.
+        if let profile, let plan, plan.problem == .signedOut, chat,
+            let words = PlanProblem.sentence(plan, agent: profile.agent)
+        {
+            return .out(words)
+        }
+        if !draft.filesLost.isEmpty { return .stays(StartNames.words(lost: draft.filesLost)) }
+        if let profile, let plan, plan.problem != .signedOut, let words = spent(profile, plan, on: computer) {
+            return .spent(words)
         }
         return withheld ? .withheld : nil
     }

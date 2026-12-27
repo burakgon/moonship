@@ -43,6 +43,8 @@ struct StartAsk {
     var found: StartDraft.Found?
     /// Where they go: `computer`, `source` and `row` are of a project of the list.
     var goals = StartGoals()
+    /// The names after "@" in the words that were files where they were to go.
+    var filesNamed = Set<String>()
 
     var empty: Bool {
         files.isEmpty && reading == 0 && words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -141,6 +143,10 @@ final class StartDraft {
     private(set) var names = false
     /// How often the sentence was looked for: it lights up then.
     private(set) var pointed = 0
+    /// The names after "@" in the words that were files where they were to go,
+    /// and those of them that are none where they go now.
+    @ObservationIgnored private(set) var filesNamed = Set<String>()
+    private(set) var filesLost = [String]()
     /// A project that is to be published: for everybody, or for its person?
     var publishes: StartPublishing?
     /// The folders that the project whose folder is gone may be in now.
@@ -247,7 +253,7 @@ final class StartDraft {
             StartAsk(
                 id: id, words: words, files: files, missing: missing, reading: reading, computer: computer,
                 source: source, row: row, agent: agent, chat: chat, model: model, place: place, ticks: ticks,
-                found: found, goals: goals)
+                found: found, goals: goals, filesNamed: filesNamed)
         }
         set {
             let before = quiet
@@ -268,6 +274,7 @@ final class StartDraft {
             ticks = newValue.ticks
             found = newValue.found
             goals = newValue.goals
+            filesNamed = newValue.filesNamed
         }
     }
 
@@ -448,6 +455,16 @@ final class StartDraft {
         acted()
         goals.loose = StartLoose(computer: computer ?? goals.loose.computer, folder: folder)
         fetch()
+    }
+
+    /// The names after "@" that are files where the words go now, and those
+    /// that were some where they were to go before and are none here.
+    func looked(up here: Set<String> = [], lost: [String]) {
+        if !here.isSubset(of: filesNamed) {
+            filesNamed.formUnion(here)
+            keep()
+        }
+        if filesLost != lost { filesLost = lost }
     }
 
     /// New work is opened for `item`'s project, or for any of `computer`
@@ -947,6 +964,7 @@ private struct KeptAsk: Codable {
     let ticks: StartTicks?
     let found: StartDraft.Found?
     let goals: StartGoals?
+    let filesNamed: Set<String>?
 
     init(_ ask: StartAsk) {
         words = ask.words
@@ -961,6 +979,7 @@ private struct KeptAsk: Codable {
         ticks = ask.ticks
         found = ask.found
         goals = ask.goals
+        filesNamed = ask.filesNamed.isEmpty ? nil : ask.filesNamed
     }
 
     /// With its files, where `window` takes it over.
@@ -970,7 +989,7 @@ private struct KeptAsk: Codable {
             words: words, files: read?.there ?? [], missing: read?.missing ?? [], computer: computer,
             source: source.flatMap(ProjectWorkspace.init(kept:)), row: row.flatMap(ProjectWorkspace.init(kept:)),
             agent: agent, chat: chat, model: model, place: place, ticks: ticks, found: found,
-            goals: goals ?? StartGoals())
+            goals: goals ?? StartGoals(), filesNamed: filesNamed ?? [])
     }
 }
 
