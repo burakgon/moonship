@@ -1,36 +1,48 @@
 //! A conversation without a project that turns into one: where it is offered,
 //! the page it asks on, what the press does and how it is taken back.
+use super::beginning::{chats, github};
 use super::starting::{ESCAPE, RETURN, half_is, new_card, note_of, orbit, page_line, pick, take, words};
 use super::*;
 
-/// The chat's own stand-in for Claude Code: `makes FOLDER FILE` makes a folder
-/// with Git, and a file beside it.
-const CHAT: &str = include_str!("../chat/claude.pl");
-
-/// A window with Orbit in it, and a chat without a project in the home folder
-/// that was told `says`. The agent there may work in the home folder already.
-#[track_caller]
-fn chat_at_home(host: &Client, says: &str) -> App {
-    let mut app = orbit(host);
-    install_in(host, ".local/bin/claude", CHAT);
+/// Has the chats on `host` work in the home folder as Claude Code does: it was
+/// told to trust that folder, and keeps its conversations by their folders.
+/// Told `makes FOLDER FILE`, the stand-in makes a folder with Git, and a file
+/// beside it.
+pub(super) fn works_at_home(host: &Client) {
     let home = host.0.canonicalize().unwrap();
     std::fs::write(home.join("own-folders"), "").unwrap();
-    std::fs::write(home.join(".gitconfig"), "[user]\n\tname = Ada\n\temail = ada@example.invalid\n").unwrap();
     std::fs::write(home.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, home.display())).unwrap();
+}
+
+/// A window with Orbit in it, and a chat without a project in the home folder
+/// that was told `says`.
+#[track_caller]
+fn chat_at_home(host: &Client, says: &str) -> App {
+    github(host, &[]);
+    let mut app = orbit(host);
+    chats(host);
+    works_at_home(host);
+    chat_without_a_project(&mut app, says);
+    app
+}
+
+/// Begins a chat without a project in the home folder that is told `says`,
+/// and waits for its answer.
+#[track_caller]
+pub(super) fn chat_without_a_project(app: &mut App, says: &str) {
     app.ask("command 350"); // New Work without a Project…
-    until(|| half_is(&mut app, "home", "holds"));
-    pick(&mut app, "agent", "As a Chat");
+    until(|| half_is(app, "home", "holds"));
+    pick(app, "agent", "As a Chat");
     app.ask(&format!("commit {says}"));
     app.ask(RETURN);
-    see(&mut app, "\ntalk-composer ");
-    until(|| rests(&mut app));
-    app
+    see(app, "\ntalk-composer ");
+    until(|| rests(app));
 }
 
 /// Whether the agent of the chat in front has answered, and works no more.
 fn rests(app: &mut App) -> bool {
     let scene = app.scene();
-    scene.contains("\ntalk-text ") && scene.lines().any(|line| line.starts_with("talk-state ") && line.contains(" 0 0 0 0 idle "))
+    scene.contains("\ntalk-text ") && scene.lines().any(|line| line.starts_with("talk-state ") && line.contains(" 0 0 0 0 quiet "))
 }
 
 /// A row of the chat in front by its kind, as a press names it.
@@ -40,7 +52,7 @@ fn row_of(app: &mut App, kind: &str) -> Option<String> {
 
 /// Presses the button under the turn that made a folder.
 #[track_caller]
-fn press_becomes(app: &mut App) {
+pub(super) fn press_becomes(app: &mut App) {
     see(app, "\ntalk-becomes ");
     let row = row_of(app, "talk-becomes").unwrap();
     app.click(&row);
@@ -48,7 +60,7 @@ fn press_becomes(app: &mut App) {
 }
 
 /// The line of a chat that says where it goes on.
-fn goes_on(app: &mut App) -> Option<String> {
+pub(super) fn goes_on(app: &mut App) -> Option<String> {
     app.scene().lines().filter(|line| line.starts_with("talk-told ")).find_map(|line| Some(line.split_once(" Goes on in ")?.1.to_owned()))
 }
 
@@ -64,6 +76,7 @@ fn a_chat_turns_the_folder_its_agent_made_into_a_project_and_back() {
     let host = Client::new();
     let mut app = chat_at_home(&host, "makes photo-names rename.py");
     let terminal = host.ok(&["layout"]).lines().filter_map(|line| line.strip_prefix("tab ")).next_back().unwrap().to_owned();
+    let before = saved(&host);
     press_becomes(&mut app);
     // Two kinds of the three, and the conversation in place of the words.
     let kinds = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("new-kind ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect::<Vec<_>>();
@@ -78,7 +91,9 @@ fn a_chat_turns_the_folder_its_agent_made_into_a_project_and_back() {
     until(|| start_says(&mut app) == "Turn into Project");
     app.ask(RETURN);
     see(&mut app, "\ntalk-card choice-trust ");
-    assert!(saved(&host).matches(r#"{"id":"#).count() == 1 && !app.scene().contains("\nnew-workspace page "), "{}", app.scene());
+    // Nothing is a project before the yes.
+    assert!(!saved(&host).contains("/photo-names\"") && saved(&host).matches(r#"{"id":"#).count() == before.matches(r#"{"id":"#).count(), "{before} {}", saved(&host));
+    assert!(!app.scene().contains("\nnew-workspace page "), "{}", app.scene());
     std::thread::sleep(std::time::Duration::from_millis(700));
     app.click("talk-card choice-trust");
     until(|| app.row("local.photo-names").is_some_and(|row| row.front && row.terminal == terminal) || app.scene().lines().any(|line| line.starts_with(&format!("agent local.{terminal} "))));
@@ -97,6 +112,9 @@ fn a_chat_turns_the_folder_its_agent_made_into_a_project_and_back() {
 fn a_chat_goes_to_a_project_there_is_and_what_was_half_written_stays() {
     let host = Client::new();
     let mut app = chat_at_home(&host, "hello");
+    // Its agent works in Orbit already, so nobody is asked about it.
+    let home = host.0.canonicalize().unwrap();
+    std::fs::write(home.join(".claude.json"), format!(r#"{{"projects":{{"{0}":{{"hasTrustDialogAccepted":true}},"{0}/Orbit":{{"hasTrustDialogAccepted":true}}}}}}"#, home.display())).unwrap();
     assert!(!app.scene().contains("\ntalk-becomes "), "{}", app.scene());
     let chat = row_of(&mut app, "talk-state").unwrap().split(' ').next_back().unwrap().to_owned();
     app.click("project-new local.Orbit");
@@ -121,8 +139,9 @@ fn a_chat_goes_to_a_project_there_is_and_what_was_half_written_stays() {
     take(&mut app, "Orbit");
     until(|| start_says(&mut app) == "Move to It" && half_is(&mut app, "folder", "holds"));
     app.ask(RETURN);
-    until(|| goes_on(&mut app).is_some_and(|says| says.starts_with("~/Orbit.")));
-    assert_eq!(saved(&host).matches(r#""project":"Orbit""#).count(), 2, "{}", saved(&host));
+    until(|| goes_on(&mut app).as_deref() == Some("~/Orbit") && app.row("local.Orbit").is_some_and(|row| row.front && row.terminal == chat));
+    // A tab of the project's own row, and nothing is without a project.
+    assert!(!app.scene().contains("\nheading local.No_Project ") && app.scene().contains("\ntalk-text "), "{}", app.scene());
     // New Work has what was written for Orbit, and nothing of this.
     new_card(&mut app);
     assert_eq!((page_of(&mut app).as_deref(), words(&mut app).as_str()), (Some("Orbit"), "Half written"), "{}", app.scene());

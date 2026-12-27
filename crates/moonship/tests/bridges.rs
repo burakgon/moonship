@@ -418,6 +418,9 @@ push @tells, "profileSignIn";
 push @tells, "agentSetup";
 # None knows its phones, nor has one reach another computer through it.
 push @tells, "network";
+# Before 0.50 none makes, clones or adds a project with its first start, nor
+# takes a conversation into one.
+push @asks, qw(places look check left begin coming turn-look turn);
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -474,6 +477,7 @@ while (1) {
     $data =~ s/^(.{4}\x3e.{4}[\x07\x0c]\0\0\0)sign-in/$1-ign-in/s if $way eq "ask";
     if ($way eq "tell") {
         for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
+        $data =~ s/"(?:b|t)(egin|urns)":1\b/"-$1":1/g;
         # Before 0.38 none tells whose conversations it reads.
         $data =~ s/"agents"(:\[\{"name":"claude","title":)/"-gents"$1/g;
         my ($kind, $c) = unpack "CV", $head;

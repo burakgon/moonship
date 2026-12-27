@@ -242,7 +242,7 @@ fn new_work_out_of_a_folder_inside_a_project_stays_in_that_folder() {
     app.click("temp local.src");
     until(|| page_of(&mut app).is_none() && temp(&mut app).is_some_and(|row| row.contains(" front ")));
     app.ask("command 81");
-    until(|| place(&mut app) == "src | ~/Orbit");
+    until(|| place(&mut app) == "src | ~/Orbit/src");
     assert!(without_a_project(&mut app) && words(&mut app).is_empty(), "{}", app.scene());
     app.ask("commit Read the docs");
     app.ask(RETURN);

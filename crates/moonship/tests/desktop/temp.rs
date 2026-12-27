@@ -1,6 +1,6 @@
 //! Work without a project in the window: the terminal that a key opens in the
 //! home folder, one in a folder of Files, and the row of each with its menu.
-use super::starting::{ESCAPE, RETURN};
+use super::starting::RETURN;
 use super::*;
 
 /// The line of the one folder without a project that the list shows.

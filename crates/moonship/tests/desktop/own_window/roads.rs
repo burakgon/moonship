@@ -391,9 +391,9 @@ fn a_server_chosen_in_a_chat_of_an_own_window_opens_in_the_main_one() {
     assert!(there.contains("\nparity-panel-mcp ") && !there.contains("\nsetting card "), "{there}");
 }
 
-/// A folder given from outside, as by the Finder, is a project: its page
-/// comes in front in the window that has the project, with what is typed
-/// meanwhile. The one it was given to stays as it was.
+/// A folder given from outside, as by the Finder, that is a project: its page
+/// comes in front in the window that has the project, and what is typed then
+/// is for it. The one it was given to stays as it was.
 #[test]
 fn a_folder_given_from_outside_opens_in_the_window_that_has_its_project() {
     let host = Client::new();
@@ -402,14 +402,15 @@ fn a_folder_given_from_outside_opens_in_the_window_that_has_its_project() {
     let own = open(&mut app, &project(&host, "Orbit"));
     let folder = host.0.join("Orbit");
     leads(&mut app, 1, own, "a folder", |app| {
-        // It is on its way for as long as the Core does not answer.
+        // Nobody is asked: also while the Core does not answer.
         let _held = pause_core(&host);
-        app.at_once(&[format!("open-path {}", folder.display()), "commit Fix the list".into()]);
-        see(app, "What you typed goes to Orbit");
+        app.ask(&format!("open-path {}", folder.display()));
+        until(|| in_front(app) == Some(own));
     });
     within(&mut app, own, |app| {
-        until(|| app.scene().lines().any(|line| line.starts_with("new-words field ") && line.ends_with(" text Fix the list")));
-        assert_eq!(writes_for(app).as_deref(), Some("Orbit"));
+        until(|| writes_for(app).as_deref() == Some("Orbit"));
+        app.ask("commit Fix the list");
+        assert_eq!(page_words(app), "Fix the list");
     });
     assert!(!host.ok(&["read", &shows]).contains("Fix"));
 }

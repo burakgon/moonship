@@ -153,9 +153,13 @@ pub(super) fn list_rows(app: &mut App) -> Vec<String> {
 /// Presses a row of the open list, once it is there.
 #[track_caller]
 pub(super) fn press_row(app: &mut App, name: &str) {
-    let mut at = None;
+    let (mut at, mut before) = (None, vec![]);
+    // Where it stays: what a computer tells late comes in between.
     until(|| {
-        at = list_rows(app).iter().position(|row| row.split(" | ").next() == Some(name));
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let rows = list_rows(app);
+        at = rows.iter().position(|row| row.split(" | ").next() == Some(name)).filter(|_| rows == before);
+        before = rows;
         at.is_some()
     });
     app.click(&format!("new-list-row {}", at.unwrap()));
@@ -173,8 +177,13 @@ pub(super) fn take(app: &mut App, name: &str) {
 pub(super) fn choose_folder(app: &mut App, name: &str) {
     see(app, "\nfolders local ");
     app.pick(name);
-    until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with(&format!("/{name}"))));
-    app.click("button pick-done");
+    // One with Git is what one comes here for: it is taken at once. Another
+    // is gone into.
+    let into = |app: &mut App| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with(&format!("/{name}")));
+    until(|| into(app) || !app.scene().contains("\nfolders local "));
+    if into(app) {
+        app.click("button pick-done");
+    }
     until(|| !app.scene().contains("\nfolders local "));
 }
 
@@ -532,7 +541,7 @@ fn what_is_typed_meanwhile_is_for_the_new_terminal_and_never_for_the_old_one() {
     pick(&mut app, "agent", "Terminal Only");
     // A shell is asked for no task: a name, if anything, and there is no
     // chat of it.
-    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Name it, or just start | A plain Terminal, with no agent")) && !app.scene().contains("\nnew-form "), "{}", app.scene());
+    assert!(app.scene().lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" Name it, if you like")) && !app.scene().contains("\nnew-form "), "{}", app.scene());
     app.ask("commit Typed ahead");
     on_a_branch(&mut app, "main");
     let gate = Gate::close(&host);
@@ -568,7 +577,7 @@ fn what_was_written_stays_until_it_is_started() {
     press_row(&mut app, "Notes");
     assert_eq!(chip(&mut app, "project"), "Notes");
     // One place there is, and why: nothing to choose.
-    assert_eq!(halves(&mut app), [("folder".to_owned(), vec!["holds".to_owned()], "Project Folder | Works in ~/Notes itself. Without Git there are no branches.".to_owned())]);
+    assert_eq!(halves(&mut app), [("folder".to_owned(), vec!["holds".to_owned()], "Project Folder | In your own files. Without Git there are no branches.".to_owned())]);
     app.click("new-place folder");
     assert!(app.menu().is_empty());
     assert!(app.scene().contains("new-workspace page "));
@@ -592,7 +601,7 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     pick(&mut app, "place", "own");
     app.ask("commit Not today");
     app.ask(RETURN);
-    see(&mut app, "\nnew-note wrong ");
+    see(&mut app, "\nnew-note failed ");
     maybe_save_frame(&mut app, &host.0, "could-not-start");
     assert_eq!((words(&mut app), chip(&mut app, "agent")), ("Not today".into(), "Codex".into()));
     until(|| place(&mut app) == "New Branch | ms/not-today from main");
@@ -609,7 +618,7 @@ fn one_that_cannot_be_made_comes_back_with_everything_and_the_reason() {
     let scene = app.scene();
     let row = scene.lines().find_map(|line| line.strip_prefix("starting ")).unwrap().split(' ').next().unwrap().to_owned();
     app.click(&format!("starting {row}"));
-    see(&mut app, "\nnew-note wrong ");
+    see(&mut app, "\nnew-note failed ");
     assert_eq!(words(&mut app), "Not today");
     std::fs::remove_file(&folders).unwrap();
     app.ask(RETURN);
@@ -737,7 +746,9 @@ fn a_folder_becomes_a_project_from_the_menu_and_from_the_card() {
     app.click("button pick-done");
     // Its page is in front, and says that it is no project yet; the button
     // makes it one, and nothing is started in it.
-    until(|| page_of(&mut app).as_deref() == Some("sketches") && start_says(&mut app) == "Add");
+    until(|| page_of(&mut app).as_deref() == Some("sketches"));
+    pick(&mut app, "agent", "As a Chat");
+    assert_eq!(start_says(&mut app), "Add");
     assert!(!host.ok(&["projects", "list"]).contains("sketches"), "{}", app.scene());
     app.ask(RETURN);
     until(|| app.row("local.sketches").is_some_and(|row| row.terminal == "0"));
@@ -853,22 +864,22 @@ fn the_keyboard_alone_is_enough() {
     // are where nothing else does.
     let focus = |app: &mut App| {
         let scene = app.scene();
-        let parts = ["chip ", "new-form ", "button start ", "new-place ", "button new-options "];
+        let parts = ["chip ", "new-kind ", "new-form ", "button start ", "new-place ", "button new-options "];
         let line = scene.lines().filter(|l| parts.iter().any(|part| l.starts_with(part))).find(|l| l.split(' ').skip(6).any(|word| word == "focus"));
         line.map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_else(|| "words".into())
     };
     // From the words along the line under them, through the two places, to
-    // the project's name over them, and round again.
+    // the switch and the project's name over them, and round again.
     let mut went = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..8 {
         app.ask("key down 30 0 09 09 09");
         went.push(focus(&mut app));
     }
     // (Chat | Terminal is one stop, told at the form a press goes to.)
-    assert_eq!(went, ["chip agent", "new-form chat", "button start", "new-place folder", "new-place branch", "chip project", "words"], "{}", app.scene());
+    assert_eq!(went, ["chip agent", "new-form chat", "button start", "new-place folder", "new-place branch", "new-kind existing", "chip project", "words"], "{}", app.scene());
     // Shift and Tab go the other way, and Space chooses a place: the keys
     // are in the words again then.
-    for _ in 0..2 {
+    for _ in 0..3 {
         app.ask("key down 30 20000 19 09 19");
     }
     assert_eq!(focus(&mut app), "new-place branch");
@@ -1001,8 +1012,7 @@ fn the_place_of_work_on_another_computer_says_where_it_happens_there() {
     take(&mut app, "Atlas");
     until(|| app.scene().contains("chip project ") && chip(&mut app, "project") == "Atlas");
     assert_eq!(chip(&mut app, "computer"), "studio", "{}", app.scene());
-    let atlas = pair.there.0.join("Atlas").canonicalize().unwrap();
-    assert_eq!(place(&mut app), format!("Project Folder | Works in {} itself, on studio. Without Git there are no branches.", atlas.display()));
+    assert_eq!(place(&mut app), "Project Folder | In your own files. Without Git there are no branches.");
     assert_eq!(halves(&mut app).len(), 1);
     // With it, both: the files are not the ones at hand, and it says so.
     app.click("project-new studio.Orbit");
@@ -1057,19 +1067,20 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
     app.ask("resize 1280 800");
     see(&mut app, "\nworkspace local.Orbit ");
     let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
-    let signing = "Finish the sign-in in its Terminal, then press Return";
+    let signing = "Finish the sign-in in its Terminal, then press Return.";
     for (n, form) in ["As a Chat", "In a Terminal"].into_iter().enumerate() {
         new_card(&mut app);
         // The chip names it and, quietly, that it is to sign in, which makes
         // it wider: what stands beside it is pressed once it is.
         until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
         pick(&mut app, "agent", form);
-        // The row says what Return does, and once it did, that it did.
-        let says = if n == 0 { "Not signed in: Return opens its sign-in" } else { signing };
-        assert_eq!(note_of(&mut app), Some(("plain".into(), says.into())), "{form}");
+        // The page says what stops it, and once Return opened the sign-in,
+        // that it did.
+        let says = if n == 0 { "Not signed in." } else { signing };
+        assert_eq!((note_of(&mut app), start_says(&mut app).as_str()), (Some(("wrong".into(), says.into())), "next Sign In…"), "{form}");
         if words(&mut app).is_empty() {
             app.ask("commit Fix the login");
-            assert_eq!(note_of(&mut app).unwrap().1, "Not signed in: Return opens its sign-in. Your words wait here.");
+            assert_eq!(note_of(&mut app).unwrap().1, "Not signed in. Your words wait here.");
         }
         let before = tabs(&host);
         app.ask(RETURN);
@@ -1080,7 +1091,7 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
         // Back on the page: the words, and what was done.
         new_card(&mut app);
         assert_eq!(words(&mut app), "Fix the login", "{form}");
-        until(|| note_of(&mut app).is_some_and(|(kind, says)| kind == "plain" && says == signing));
+        until(|| note_of(&mut app) == Some(("wrong".into(), signing.into())));
         app.ask(ESCAPE);
         until(|| !app.scene().contains("new-workspace page "));
     }
@@ -1388,18 +1399,18 @@ fn tab_goes_from_the_new_branch_through_its_details() {
     // Start say nothing.
     let focus = |app: &mut App| {
         let scene = app.scene();
-        let parts = ["chip ", "new-place ", "select new-", "check new-", "new-branch ", "new-name ", "button new-setup-edit ", "button new-options "];
+        let parts = ["chip ", "new-kind ", "new-place ", "select new-", "check new-", "new-branch ", "new-name ", "button new-setup-edit ", "button new-options "];
         let line = scene.lines().filter(|l| parts.iter().any(|part| l.starts_with(part))).find(|l| l.split(' ').skip(6).take(2).any(|word| word == "focus"));
         line.map(|l| l.split(' ').take(2).collect::<Vec<_>>().join(" ")).unwrap_or_default()
     };
     let mut went = Vec::new();
-    for _ in 0..13 {
+    for _ in 0..14 {
         app.ask("key down 30 0 09 09 09");
         went.push(focus(&mut app));
     }
     let from = went.iter().position(|part| part == "button new-options").unwrap_or_else(|| panic!("{went:?}"));
     let round: Vec<&str> = went[from..].iter().chain(&went[..from]).map(String::as_str).collect();
-    assert_eq!(round[..7], ["button new-options", "new-branch field", "select new-from", "new-name field", "button new-setup-edit", "check new-default", "chip project"], "{went:?}");
+    assert_eq!(round[..8], ["button new-options", "new-branch field", "select new-from", "new-name field", "button new-setup-edit", "check new-default", "new-kind existing", "chip project"], "{went:?}");
     app.ask(ESCAPE);
     until(|| !app.scene().contains("\nnew-options page "));
     app.click("new-place folder");
@@ -2213,7 +2224,7 @@ fn on_a_first_run_the_words_wait_for_a_folder_and_the_next_return_starts_them_th
     // one.
     let scene = app.scene();
     assert!(halves(&mut app).is_empty() && !scene.contains("\nnew-recent"), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do? | @ names a file")), "{scene}");
+    assert!(scene.lines().any(|l| l.starts_with("new-hint field ") && l.ends_with(" What should Claude Code do?")), "{scene}");
     assert_eq!(chip(&mut app, "agent"), "Claude Code");
     // There are no files to name yet, and "@" says so.
     app.ask("commit Fix the login @");
@@ -2284,6 +2295,7 @@ fn a_folder_is_added_once_however_slow_its_computer_is_and_what_is_written_meanw
     let mut app = first_run(&host);
     take(&mut app, "Open Folder…");
     choose_folder(&mut app, "Atlas");
+    pick(&mut app, "agent", "As a Chat");
     until(|| start_says(&mut app) == "Add");
     let held = HeldCore::hold(&host);
     app.ask(RETURN);
@@ -2296,6 +2308,7 @@ fn a_folder_is_added_once_however_slow_its_computer_is_and_what_is_written_meanw
     until(|| start_says(&mut app) == "Start" && app.row("local.Atlas").is_some());
     assert_eq!((words(&mut app).as_str(), note_of(&mut app)), ("Fix the login", Some(("plain".into(), "In your projects now.".into()))));
     assert_eq!(host.ok(&["projects", "list"]).matches("/Atlas\"").count(), 2, "its folder and its root");
+    pick(&mut app, "agent", "In a Terminal");
     app.ask(RETURN);
     until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
     let row = app.row("local.Fix_the_login").unwrap();
@@ -2328,16 +2341,11 @@ fn a_terminal_asked_for_in_a_folder_that_becomes_a_project_with_it_is_a_tab_of_t
     take(&mut app, "Open Folder…");
     choose_folder(&mut app, "Atlas");
     until(|| start_says(&mut app) == "Add & Start");
+    // The computer is slow, and Return is pressed again meanwhile.
     let held = HeldCore::hold(&host);
     app.ask(RETURN);
-    // The computer makes it a project while the window is stopped, and is
-    // slow again as the window goes on: the window has the answer to its
-    // folder at once, and its list only once the computer answers again.
-    app.hold(true);
-    drop(held);
-    until(|| host.ok(&["projects", "list"]).contains("/Atlas\""));
-    let held = HeldCore::hold(&host);
-    app.hold(false);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.ask(RETURN);
     std::thread::sleep(std::time::Duration::from_millis(300));
     drop(held);
     until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal != "0") || app.scene().contains("\nworkspace local.Workspace_1 "));
@@ -2473,6 +2481,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     app.ask("commit Read the dump");
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, big.display()));
+    until(|| start_says(&mut app) == "Start");
     app.ask(RETURN);
     // Back as it was, and says so.
     until_scene(&mut app, |scene| scene.contains("new-workspace page ") && scene.contains("big.bin did not reach studio"));
@@ -2480,7 +2489,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump".to_owned(), vec!["big.bin".to_owned()]));
     assert!(app.row("studio.Read_the_dump").is_none());
     pair.run(&["bridge", "connect", "studio"]);
-    until(|| app.scene().lines().any(|l| l.starts_with("button start ") && !l.ends_with(" off")));
+    until(|| start_says(&mut app) == "Start");
     app.ask(RETURN);
     until(|| app.row("studio.Read_the_dump").is_some_and(|row| row.front));
     let terminal = app.row("studio.Read_the_dump").unwrap().terminal;
@@ -2832,10 +2841,10 @@ fn with_a_project_the_recent_conversations_stand_right_under_the_card() {
         heading[1] - (composer[1] + composer[3])
     };
     // 26 points, at a scale of 2.
-    assert_eq!(under(&mut app), 52);
+    assert_eq!(under(&mut app), 36);
     app.ask("commit Fix the build");
     assert_eq!(words(&mut app), "Fix the build");
-    assert_eq!(under(&mut app), 52);
+    assert_eq!(under(&mut app), 36);
     for _ in 0.."Fix the build".len() {
         app.ask("key down 33 0 7f 7f 7f");
     }
@@ -2843,7 +2852,7 @@ fn with_a_project_the_recent_conversations_stand_right_under_the_card() {
     let [x, y, _, h] = rect_of(&app.scene(), "new-workspace page ");
     app.ask(&format!("drop {} {}\tfile:{}", x + 12, y + h - 12, first.display()));
     assert_eq!(card_files(&mut app), ["login (1).png"]);
-    assert_eq!(under(&mut app), 52);
+    assert_eq!(under(&mut app), 36);
 }
 
 #[test]

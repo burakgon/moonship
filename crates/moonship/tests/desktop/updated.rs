@@ -76,9 +76,9 @@ fn with_a_hook(host: &Client) {
 #[test]
 fn a_window_left_open_over_an_update_clones_a_project() {
     let host = Client::new();
-    beginning::github(&host, &["charm/gum"]);
     let orbit = repository(&host, "Orbit");
     host.ok(&["projects", "add", orbit.to_str().unwrap()]);
+    beginning::github(&host, &["charm/gum"]);
     let installed = Installed::new(&host, |_| {});
     let mut app = installed.window(&host);
     app.ask("resize 1736 1100");
@@ -86,10 +86,15 @@ fn a_window_left_open_over_an_update_clones_a_project() {
     installed.update();
     starting::new_card(&mut app);
     beginning::take_address(&mut app, "https://github.com/charm/gum", "gum");
-    until(|| start_says(&mut app) == "Clone");
+    // No agent is here: a Terminal waits for the folder, and starts in it.
+    until(|| start_says(&mut app) == "Clone & Start");
     app.ask(starting::RETURN);
-    until(|| starting::note_of(&mut app) == Some(("plain".into(), "Cloned just now.".into())));
-    until(|| app.row("local.gum").is_some());
+    until(|| app.row("local.gum").is_some_and(|row| row.front && row.terminal != "0"));
+    let terminal = app.row("local.gum").unwrap().terminal;
+    until(|| {
+        host.ok(&["write", &terminal, "ls\r"]);
+        host.ok(&["read", &terminal]).contains("README")
+    });
 }
 
 #[test]

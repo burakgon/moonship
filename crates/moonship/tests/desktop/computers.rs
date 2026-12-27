@@ -752,13 +752,10 @@ fn a_computer_with_nothing_on_it_gets_its_first_folder_once_it_is_in_front() {
     until(|| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with("/Atlas")));
     app.click("button pick-done");
     // It is on the page, and a project once its button is pressed.
-    until(|| page_of(&mut app).as_deref() == Some("Atlas") && start_says(&mut app) == "Add");
+    until(|| page_of(&mut app).as_deref() == Some("Atlas") && start_says(&mut app) == "Add & Start");
     assert!(app.row("local.Atlas").is_none(), "{}", app.scene());
+    // No agent is on it: what starts there is a Terminal.
     send_key(&mut app, 0x24, 0);
-    until(|| page_of(&mut app).as_deref() == Some("Atlas") && app.row("local.Atlas").is_some());
-    assert!(app.scene().contains("active-computer local ") && !pair.here.ok(&["layout"]).contains("tab "), "{}", app.scene());
-    app.menu_of("workspace local.Atlas");
-    app.choose("New Tab");
     until(|| app.row("local.Atlas").is_some_and(|row| row.front && row.terminal == "1"));
     assert_terminal_folder(&pair.here, "1", "Atlas");
     works_in(&mut app, &pair, "local.Atlas", "1", "local-shell");
