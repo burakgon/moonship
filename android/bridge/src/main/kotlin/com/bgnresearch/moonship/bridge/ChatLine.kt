@@ -118,6 +118,10 @@ class ChatState internal constructor(val json: JSONObject) {
     val compacting: Long? = json.tally("compacting")?.takeIf { it > 0 }
     /** The list of what the agent does that stands over the field now, and until when, as the program decides (0.49); none where none stands. */
     val todos: ChatTodos? = json.optJSONObject("todos")?.let(::ChatTodos)?.takeIf { it.of > 0 && it.item.isNotEmpty() }
+    /** What somebody typed into the agent's own prompt in the Terminal and did not send (0.49). */
+    val unsent: ChatUnsent? = json.optJSONObject("unsent")?.let(::ChatUnsent)?.takeIf { it.text.isNotBlank() }
+    /** What the agent proposes to say next, as its empty prompt in the Terminal does (0.49). */
+    val proposes: String? = (json.opt("proposes") as? String)?.ifBlank { null }
     /** Its plan stopped its turn: which way it waits, and until when by its computer's clock (0.29). */
     val planStop: PlanStop? = PlanStop.ofState(json)
     /** Sub-agents and commands still at work in the background (0.29); none where none. */
@@ -164,6 +168,12 @@ class ChatTodos internal constructor(json: JSONObject) {
     /** The one it is at, by its place from 0, with its words: the one under way, else the first that is not done; none where all are. */
     val at: Int? = json.tally("at")?.takeIf { it < of }?.toInt()
     val text: String = json.opt("text") as? String ?: ""
+}
+
+/** Words left in the agent's own prompt (0.49), and whether they can be taken out of it from here. */
+class ChatUnsent internal constructor(json: JSONObject) {
+    val text: String = json.opt("text") as? String ?: ""
+    val takes: Boolean = json.optBoolean("take")
 }
 
 /** Why something cannot be done, in words a person can read, and what helps: "terminal", its Terminal shown; "set-up", that Moonship puts what

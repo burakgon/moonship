@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -23,11 +24,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -216,6 +219,11 @@ internal class FieldTest {
     }
 
     private fun at(tag: String) = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    /** Nothing moves it any more, as the keyboard does that comes. */
+    private fun still(tag: String) {
+        var was = at(tag)
+        ui.waitUntil("$tag stands still", 5_000) { Thread.sleep(150); at(tag).let { now -> (now == was).also { was = now } } }
+    }
     private fun count(words: String) = ui.waitUntil("it says $words", 5_000) { ui.onAllNodesWithTag("chat-find-count", useUnmergedTree = true).fetchSemanticsNodes().any { node -> node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == words } == true } }
 
     /** The chat goes to what is found, however long ago it was said and also where it is folded away, and folds that again as it goes on. */
@@ -252,6 +260,35 @@ internal class FieldTest {
         seen("said-u2")
         ui.onNodeWithTag("said-u2").assertIsDisplayed()
         shot("said-there")
+    }
+
+    /** What stands in the prompt of the agent's own program goes on in the field, and so does what it proposes. */
+    @Test fun whatStandsInTheTerminalGoesOnHere() {
+        draw()
+        val words = "and the\ntests"
+        fun told(vararg more: Pair<String, Any>) = main { chat.tells(more = JSONObject().put("phase", "quiet").apply { for ((name, value) in more) put(name, value) }) }
+        val proposes = "proposes" to "run the tests, and commit it once they pass"
+        told("unsent" to JSONObject().put("text", words).put("take", true), proposes)
+        assertTrue(reads("“and the tests”"))
+        shot("prompt")
+        tap("chat-proposed")
+        assertEquals("run the tests, and commit it once they pass", chat.room.draft)
+        assertFalse(there("chat-proposed"))
+        still("prompt-move")
+        tap("prompt-move")
+        assertEquals("run the tests, and commit it once they pass\n$words", chat.room.draft)
+        assertEquals(words, chat.heard("take").single().getString("text"))
+        assertFalse(there("prompt-unsent"))
+        told(proposes)
+        shot("prompt-moved")
+        assertFalse(there("prompt-unsent"))
+        told("unsent" to JSONObject().put("text", "and on the oldest phone"))
+        seen("prompt-show")
+        shot("prompt-shown")
+        main { chat.room.type("") }
+        told(proposes)
+        ui.onNodeWithTag("chat-field").performKeyInput { pressKey(Key.DirectionRight) }
+        assertEquals("run the tests, and commit it once they pass", chat.room.draft)
     }
 
     /** What a press opens at the very end is seen, and not under the field; and the name of the one file a turn changed keeps to its line. */

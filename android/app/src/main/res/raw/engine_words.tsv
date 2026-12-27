@@ -1819,6 +1819,7 @@ The way back could not be kept, so nothing was changed (%s).	Geri dönüş yolu 
 The way back could not be kept, so nothing was taken back (%s).	Geri dönüş yolu saklanamadı, bu yüzden hiçbir şey geri alınmadı (%s).
 That conversation could not be read.	O konuşma okunamadı.
 Something else is typed in the Terminal now.	Terminal’de şu an başka bir şey yazılıyor.
+It is not in the Terminal as it was any more.	Terminal’de artık eskisi gibi durmuyor.
 Only where Claude Code was started with it.	Yalnızca Claude Code bununla başlatıldıysa.
 The files are put back as they were, but for 1 that stays as the undo left it: %s.	Dosyalar eski hâllerine getirildi; geri almanın bıraktığı gibi kalan 1 dosya dışında: %s.
 The files are put back as they were, but for %1$s that stay as the undo left them: %2$s.	Dosyalar eski hâllerine getirildi; geri almanın bıraktığı gibi kalan %1$s dosya dışında: %2$s.

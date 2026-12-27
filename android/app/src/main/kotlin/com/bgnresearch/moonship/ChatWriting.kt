@@ -205,12 +205,17 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             val text = withContext(Dispatchers.IO) { try { file.file.readText() } catch (_: java.io.IOException) { null } } ?: return@launch
             if (file !in files) return@launch
             remove(file)
-            under(text)
-            call()
+            goOn(text)
         }
     }
 
     private fun under(text: String) = draft.trimEnd().let { if (it.isEmpty()) text else it + "\n" + text }.let { fill(it, it.length) }
+
+    /** [text] that comes from elsewhere is gone on with here, under what is written. */
+    fun goOn(text: String) {
+        under(text)
+        call()
+    }
 
     /** The field holds [text] from here on, with the caret at [caret]: a command or a file was chosen for what stood there. */
     fun fill(text: String, caret: Int) = edit {

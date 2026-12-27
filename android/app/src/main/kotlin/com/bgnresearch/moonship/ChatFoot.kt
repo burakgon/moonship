@@ -407,10 +407,11 @@ private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modif
     }
 }
 
-/** What the field has to say: where its words came from, that a message waits for an answer, and why something was not done. */
+/** What the field has to say: that something stands unsent in the agent's own prompt, where its words came from, that a message waits for an answer, and why something was not done. */
 @Composable
 private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
     val writing = room.writing
+    UnsentLine(room, modifier)
     TakenLine(room, modifier)
     writing.note?.let { FootNote(t(it.words, *listOfNotNull(it.who?.let(::visibleText)).toTypedArray()), ink.warning, "chat-field-note", modifier) { writing.note = null } }
     writing.problem?.let { why ->

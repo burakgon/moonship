@@ -41,6 +41,10 @@ internal enum class G(vararg val paths: String) {
         "m5 12 7-7 7 7",
         "M12 19V5",
     ),
+    ArrowUpLeft(
+        "M7 17V7h10",
+        "M17 17 7 7",
+    ),
     ArrowUpRight(
         "M7 7h10v10",
         "M7 17 17 7",

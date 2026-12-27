@@ -18,6 +18,7 @@ import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
 import com.bgnresearch.moonship.bridge.ChatState
+import com.bgnresearch.moonship.bridge.ChatUnsent
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Project
 import com.bgnresearch.moonship.kit.Status
@@ -514,6 +515,30 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     // The queue as cards (0.29): each waiting message changed, sent now, taken out or moved; the queue paused and resumed.
     /** Why a request of the queue, a takeback or a compaction was refused, in the chat's words. */
     var problem by writing::problem
+
+    /** What the person takes over from the prompt of the agent's own program, until it is out of there. */
+    private var moving by mutableStateOf<String?>(null)
+    /** What stands in that prompt and was not sent (0.49). None is told while a waiting message is changed in the field. */
+    val unsent: ChatUnsent? get() = state?.unsent?.takeIf { editing == null && it.text != moving }
+
+    /** Goes on with it in the field here, under what stands there. */
+    fun moveHere() {
+        val words = unsent?.takeIf { it.takes }?.text ?: return
+        moving = words
+        writing.goOn(words)
+        request {
+            try {
+                line.ask(JSONObject().put("do", "take").put("text", words))
+                // That it is gone is told a moment later: until then its line does not come back.
+                delay(Turned.WHILE)
+            } finally { moving = null }
+        }
+    }
+
+    /** What the agent proposes to say next (0.49), while nothing stands in the field and no card asks for it. */
+    val proposed: String? get() = state?.proposes?.takeIf { writing.clear && writing.draft.isEmpty() && asks.taking?.away != false }
+    /** It stands in the field then, to be changed or sent. */
+    fun useProposed() { proposed?.let(writing::goOn) }
 
     private fun request(work: suspend () -> Unit) { asked(work) }
 

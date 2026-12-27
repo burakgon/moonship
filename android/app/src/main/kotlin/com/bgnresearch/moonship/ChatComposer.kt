@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -57,9 +58,11 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
+import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.MenuRows
+import com.bgnresearch.moonship.kit.RoundTarget
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fieldKeyboard
@@ -85,14 +88,15 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
         false -> listOf(t(R.string.card_own), t(R.string.card_own_short))
         null -> if (writing.editing != null) listOf(message) else remember(asks, runs) { hintsOf(asks, runs) }
     }
+    val proposed by remember(room) { derivedStateOf { room.proposed } }
     KeyboardOnCall(writing.calls, focus, called = writing::called)
     FootRow(state, session) { fills ->
-        ChatPill(writing.field, hints, typing, fills, brief = card == null,
+        ChatPill(writing.field, hints, typing, fills, brief = card == null, more = proposed != null,
             files = { ChatEnclosed(room) },
             add = { AddMenu(room, pickers) },
             who = { WhoAnswers(room, opens = opens) },
             act = { RoundAct(room, says, over, !says.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
-            ChatField(room, hints, if (card == null) message else hints.first(), focus, does, says, focused)
+            ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, focused)
         }
     }
 }
@@ -189,9 +193,9 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     }
 
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
-     * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. ↑ in an
-     * empty field brings back what was said last. Esc closes the list over the field, leaves a message that is being changed, folds a question to a
-     * line and opens it, and in an empty field stops the agent. */
+     * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. → and Tab
+     * take what the agent proposes, as in its own prompt. ↑ in an empty field brings back what was said last. Esc closes the list over the field,
+     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
@@ -209,8 +213,12 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             }
             Key.DirectionLeft, Key.DirectionRight -> {
                 if (!writing.clear || event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
-                val turns = (if (event.key == Key.DirectionLeft) card.back else card.forth) ?: return false
+                val turns = (if (event.key == Key.DirectionLeft) card.back else card.forth ?: room.proposed?.let { room::useProposed }) ?: return false
                 if (!held) turns()
+            }
+            Key.Tab -> {
+                if (held || event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || room.proposed == null) return false
+                room.useProposed()
             }
             Key.Escape -> when {
                 held -> Unit
@@ -226,9 +234,10 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     }
 }
 
-/** The words of the field, over its [hints]; it is [named] the same whatever those say. A line for the shell has letters of one width, and the keyboard changes nothing in it. */
+/** The words of the field, over its [hints], or over what is [proposed] to be said, with the way to do so; it is [named] the same whatever those say. A line for the shell has letters of one width,
+ * and the keyboard changes nothing in it. */
 @Composable
-private fun ChatField(room: ChatRoom, hints: List<String>, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
+private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val field = writing.field
     val line = says.line
@@ -244,9 +253,13 @@ private fun ChatField(room: ChatRoom, hints: List<String>, named: String, focus:
         // Of a line Return is its end, as in a shell.
         onKeyboardAction = if (line) KeyboardActionHandler { keys.send(now = true) } else null,
         decorator = { words ->
-            Box(Modifier.padding(vertical = AROUND)) {
-                if (field.text.isEmpty()) PillHint(hints)
-                words()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(vertical = AROUND)) {
+                    if (proposed != null) Hint(oneLine(proposed)) else if (field.text.isEmpty()) PillHint(hints)
+                    words()
+                }
+                if (proposed != null) RoundTarget(G.ArrowUpLeft, t(R.string.foot_use), Color.Transparent, ink.muted, Modifier.semantics { stateDescription = visibleText(proposed) },
+                    "chat-proposed", enabled = true, chosen = null, onClick = room::useProposed)
             }
         })
 }

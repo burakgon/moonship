@@ -91,4 +91,17 @@ class ChatFindingTest {
         val line = toSee(items.first { it.id == "a" }, items, emptyMap(), Shows.EVERYTHING, itself = false)
         assertTrue("a step whose line says it stays one line", "a" !in line && "t" in line)
     }
+
+    /** Words that stand unsent in the agent's own prompt. */
+    @Test fun whatIsTakenFromTheTerminalGoesUnderWhatStandsInTheField() = played(folder.root) {
+        assertEquals("and the tests", oneLine("  and the\n\ttests\n"))
+        assertEquals("😀".repeat(200) + "…", oneLine("😀".repeat(300)))
+        val phone = phone()
+        settled()
+        phone.writing.goOn("and the tests\n- all")
+        assertEquals("and the tests\n- all", phone.words)
+        phone.writing.goOn("then commit")
+        assertEquals("and the tests\n- all\nthen commit", phone.words)
+        assertEquals("the caret stands at their end", phone.words.length, phone.writing.field.selection.max)
+    }
 }

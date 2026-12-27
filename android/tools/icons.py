@@ -29,7 +29,7 @@ paperclip mic mic-off volume-2 volume-x languages audio-lines text-cursor-input 
 rotate-cw tablet watch camera video image images crop wand-sparkles globe compass
 book-open bookmark external-link mouse-pointer-click app-window panel-top mouse gamepad-2
 link-horizontal list-checks list-ordered text-search regex case-sensitive text-wrap
-arrow-up-right arrow-down-left square-plus square-pen log-in log-out
+arrow-up-right arrow-up-left arrow-down-left square-plus square-pen log-in log-out
 power scan-line focus fullscreen crosshair target touchpad hand pointer zoom-in zoom-out
 inbox circle-dot circle circle-pause shield shield-off octagon-exclamation-point laptop-minimal-check rotate-ccw-clock
 zap at-sign square-slash tag user user-plus user-minus circle-slash circle-x gauge chevrons-up-down brain sparkle sparkles house
