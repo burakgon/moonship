@@ -337,7 +337,7 @@ private fun StartUnder(page: NewWork, view: StartView, hands: StartHands, host: 
 @Composable
 private fun StartHave(view: StartView, hands: StartHands) = FlowRow(Modifier.orAway().fillMaxWidth().padding(horizontal = Measure.margin).tagged("new-workspace-have"), Arrangement.spacedBy(Measure.gap), itemVerticalAlignment = Alignment.CenterVertically) {
     Text(t(R.string.start_have), color = ink.muted, style = Type.second)
-    Act(t(R.string.home_open_folder), "new-workspace-have-open", close = true) { hands.openFolder(view) }
+    Act(t(R.string.home_open_folder), "new-workspace-have-open", close = true) { hands.folders(StartUse.Open) }
     // What was typed for a name is what is looked for there; the name stays where nothing is chosen.
     Act(t(R.string.start_clone_asked), "new-workspace-have-clone", close = true) { hands.list(StartIn.Clone, view.name.trim()) }
 }

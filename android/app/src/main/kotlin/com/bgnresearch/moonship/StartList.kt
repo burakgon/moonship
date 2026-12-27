@@ -228,6 +228,13 @@ internal fun StartView.computers(): List<StartOn> {
     }
 }
 
+/** The folders of its computer that work without a project is offered in, by the menu of the half for another one: the one with one's projects, Downloads, Desktop and Documents, those that
+ * are there; and one that was chosen elsewhere. */
+internal fun StartView.general(): List<String> {
+    val all = there?.places?.let { it.general.filter { one -> one != it.home } }.orEmpty()
+    return all + listOfNotNull((aim as? StartAim.Loose)?.folder).filter { it !in all }
+}
+
 private fun StartView.thing(computer: String, folder: String): StartThing = (aim as? StartAim.Folder)?.let { StartThing.Folder(computer, folder, it.git, it.origin) } ?: StartThing.Project(computer, folder)
 
 /** The folders that a new one can go into, by the menu of its path: where new ones go there, where this one goes, and where the last ones went. */

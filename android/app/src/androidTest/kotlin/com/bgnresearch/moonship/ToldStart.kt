@@ -291,7 +291,7 @@ internal class ToldSite(private val activity: ComponentActivity, val host: Compu
         return json
     }
 
-    private fun places() = ok().put("home", home).put("usual", usual).put("usualThere", usualThere).put("last", JSONArray(listOf("$home/work"))).put("general", JSONArray(listOf(home, "$home/Downloads", "$home/Desktop")))
+    private fun places() = ok().put("home", home).put("usual", usual).put("usualThere", usualThere).put("last", JSONArray(listOf("$home/work"))).put("general", JSONArray(listOf(usual, "$home/Downloads", "$home/Desktop")))
         .put("git", git).put("gitInstall", if (git) "" else install).putOpt("github", github).put("folders", JSONArray(folders.filter { one -> rows.none { it.root == one.getString("folder") } }))
 
     private fun looked(address: String): JSONObject {

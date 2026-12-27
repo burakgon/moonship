@@ -59,7 +59,7 @@ internal class MadeUp(val id: String, val name: String, val home: String) {
 
     fun there() = StartThere(id, name, ProjectListing(rows.toList(), listOf("claude", "codex"), true, true, listOf("claude", "codex"), listOf("claude"), false, profiles,
         LastStart("claude", LastStart.Place.Folder, always = "claude"), coming = coming.toList(), begins = begins, turns = begins), reached = reached, front = front, trying = trying,
-        places = if (begins && reached) Places(home, usual, last = emptyList(), general = listOf(home, "$home/Downloads", "$home/Desktop"), git = git, gitInstall = install, github = github, folders = folders.toList()) else null,
+        places = if (begins && reached) Places(home, usual, last = emptyList(), general = listOf(usual, "$home/Downloads", "$home/Desktop"), git = git, gitInstall = install, github = github, folders = folders.toList()) else null,
         repositories = repositories, wrote = { wrote[it] ?: 0 }, written = written)
 }
 

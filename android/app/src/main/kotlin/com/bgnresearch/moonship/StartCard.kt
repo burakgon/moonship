@@ -203,10 +203,11 @@ private fun Half(page: StartFront, now: StartNow, hands: StartHands, half: Start
     val ground = if (!half.chosen) Color.Transparent else if (ink.dark) ink.text.copy(alpha = .12f) else Brand.blue.copy(alpha = .14f)
     val tint = if (half.chosen) ink.text else ink.text.copy(alpha = .8f)
     val draft = page.draft
+    var elsewhere by remember { mutableStateOf(false) }
     val branches = t(if (half.kind == StartHalf.Kind.Other) R.string.start_choose_folder else if (now.several == null) R.string.place_branches else R.string.place_repositories)
-    // Chooses it; pressed once more, a new branch asks from which it starts. Which other folder it is to be is asked at once.
+    // Chooses it; pressed once more, a new branch asks from which it starts. Which other folder it is to be is asked at once, those most work is in first.
     val choose: () -> Unit = {
-        if (half.kind == StartHalf.Kind.Other) hands.folders(StartUse.Loose)
+        if (half.kind == StartHalf.Kind.Other) elsewhere = true
         else if (!half.chosen) page.room(when (half.kind) {
             StartHalf.Kind.Home -> StartRoom.Home
             StartHalf.Kind.Folder -> StartRoom.Folder
@@ -222,7 +223,10 @@ private fun Half(page: StartFront, now: StartNow, hands: StartHands, half: Start
         BasicText(half.title, Modifier.layoutId(HalfPart.Title), Type.row.copy(fontWeight = FontWeight.SemiBold), color = { tint }, overflow = TextOverflow.MiddleEllipsis,
             maxLines = 1, softWrap = false, autoSize = remember { TextAutoSize.StepBased(Type.row.fontSize * .6f, Type.row.fontSize, .5.sp) })
         if (half.chosen && !half.alone) Glyph(G.Check, Modifier.layoutId(HalfPart.Tick), Brand.word, 14.dp.grown())
-        Box(Modifier.layoutId(HalfPart.Says)) { Says(page, now, half) }
+        Box(Modifier.layoutId(HalfPart.Says)) {
+            Says(page, now, half)
+            if (half.kind == StartHalf.Kind.Other) OtherFolders(page, hands, elsewhere) { elsewhere = false }
+        }
         if (half.kind == StartHalf.Kind.Work) {
             val other = t(R.string.place_other)
             Box(Modifier.layoutId(HalfPart.Leave).size(Measure.target).clickable(enabled = enabled, role = Role.Button) { draft.place = null }.tagged("new-workspace-clear")
@@ -275,6 +279,18 @@ private object HalfPolicy : MeasurePolicy {
         val parts = measurables.map { it.parentData as? androidx.compose.ui.layout.LayoutIdParentData }
         val says = measurables[parts.indexOfFirst { it?.layoutId == HalfPart.Says }]
         return said(0) + says.maxIntrinsicHeight(inner(width, parts.any { it?.layoutId == HalfPart.Leave }))
+    }
+}
+
+/** The other folders for work without a project, and the way to any. */
+@Composable
+private fun OtherFolders(page: StartFront, hands: StartHands, open: Boolean, dismiss: () -> Unit) {
+    val view = page.shown()
+    val chosen = (view.aim as? StartAim.Loose)?.folder
+    val choose = t(R.string.start_choose_other)
+    MenuPopup(open, dismiss) {
+        group { for (one in view.general()) item(visibleText(abbreviate(one)), G.Folder, "new-workspace-in-" + one.leaf, chosen = one == chosen) { page.loose(one) } }
+        group { item(choose, G.FolderOpen, "new-workspace-in-any") { hands.folders(StartUse.Loose) } }
     }
 }
 

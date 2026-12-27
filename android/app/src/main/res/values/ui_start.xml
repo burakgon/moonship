@@ -144,6 +144,7 @@
     <string name="start_path_wrong">A folder is named from / or from ~.</string>
     <!-- A computer’s folders, to choose one -->
     <string name="start_choose_folder">Choose Folder</string>
+    <string name="start_choose_other">Choose Folder…</string>
     <string name="start_find_folder">Find a folder, or type a path</string>
     <string name="start_type_path">Type a path from / or from ~</string>
     <string name="start_no_files">The folders of %1$s cannot be listed here. Type the path of one.</string>

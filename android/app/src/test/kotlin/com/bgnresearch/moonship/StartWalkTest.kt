@@ -879,8 +879,13 @@ class StartWalkTest {
         assertEquals(emptyList<String>(), halves())
         kind(StartKind.None)
         assertEquals(listOf("✓ Home Folder: Your own files. Changes can’t be taken back", "Another Folder…: ~/Developer, Downloads or any other"), halves())
+        // The other half asks which: the one with one's projects first.
+        assertEquals(listOf("/Users/ada/Developer", "/Users/ada/Downloads", "/Users/ada/Desktop"), view.general())
         page.loose("/Users/ada/Downloads")
         assertEquals(listOf("Home Folder: Your own files. Changes can’t be taken back", "✓ Downloads: ~/Downloads"), halves())
+        page.loose("/Users/ada/Scans")
+        assertEquals("/Users/ada/Scans", view.general().last())
+        page.loose("/Users/ada/Downloads")
         page.room(StartRoom.Home)
         assertEquals("/Users/ada", where())
         kind(StartKind.Project)

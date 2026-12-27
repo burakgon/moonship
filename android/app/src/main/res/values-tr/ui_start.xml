@@ -144,6 +144,7 @@
     <string name="start_path_wrong">Klasörün yolu / ya da ~ ile başlar.</string>
     <!-- Bir bilgisayarın klasörleri, birini seçmek için -->
     <string name="start_choose_folder">Klasörü Seç</string>
+    <string name="start_choose_other">Klasör Seç…</string>
     <string name="start_find_folder">Klasör arayın ya da yol yazın</string>
     <string name="start_type_path">/ ya da ~ ile başlayan bir yol yazın</string>
     <string name="start_no_files">%1$s bilgisayarının klasörleri burada listelenemiyor. Birinin yolunu yazın.</string>
