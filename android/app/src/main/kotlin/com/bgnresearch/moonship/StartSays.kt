@@ -247,9 +247,9 @@ internal class StartTells(private val words: Words, locale: Locale, private val 
     fun stayed(names: List<String>, folder: String): String? =
         if (names.isEmpty() || folder.isEmpty()) null else files(names, visibleText(abbreviate(folder)), R.string.turn_stayed_one, R.string.turn_stayed_some)
 
-    /** Files that stay somewhere, by their names or, from three on, by how many they are. */
+    /** Files that stay somewhere, by their names or, from three on, by the first and how many more there are. */
     private fun files(names: List<String>, where: String, one: Int, some: Int): String {
-        val told = if (names.size > 2) say(R.plurals.turn_files, names.size) else words.listed(names.map(::visibleText))
+        val told = if (names.size > 2) say(R.string.turn_files, visibleText(names[0]), names.size - 1) else words.listed(names.map(::visibleText))
         return say(if (names.size == 1) one else some, told, where)
     }
 

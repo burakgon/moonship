@@ -23,10 +23,7 @@
     <string name="turn_new_plain">A new folder, without Git: no branches, no checkpoints.</string>
     <string name="turn_stays_one">%1$s stays in %2$s.</string>
     <string name="turn_stays_some">%1$s stay in %2$s.</string>
-    <plurals name="turn_files">
-        <item quantity="one">%1$d file</item>
-        <item quantity="other">%1$d files</item>
-    </plurals>
+    <string name="turn_files">%1$s and %2$d other files</string>
     <string name="turn_ends_one">%1$s stops with it.</string>
     <string name="turn_ends_many">%1$s stop with it.</string>
     <string name="turn_ends_some">%1$s and %2$d more stop with it.</string>

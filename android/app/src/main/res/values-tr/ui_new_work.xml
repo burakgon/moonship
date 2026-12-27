@@ -4,8 +4,6 @@
     <string name="new_work">Yeni İş</string>
     <string name="new_work_asked">Yeni İş…</string>
     <string name="new_work_kind">Yeni iş</string>
-    <string name="new_work_open">Açık</string>
-    <string name="new_work_resume">Sürdür</string>
     <string name="new_work_ended">Sona erdi</string>
     <!-- Nereye gittiği -->
     <string name="place_folder">Proje Klasörü</string>

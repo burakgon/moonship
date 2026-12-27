@@ -181,6 +181,7 @@
     <string name="start_begin_new">An empty folder, with Git</string>
     <string name="start_begin_open">Any folder on %1$s, with or without Git</string>
     <string name="start_begin_clone">From your GitHub or any address</string>
+    <string name="start_recent">Recent</string>
     <string name="start_have">Have it already?</string>
     <!-- What the app says in passing over the session that was begun there. %1$s: the folder, %2$s: the computer. -->
     <string name="start_made">Made %1$s on %2$s, with Git.</string>

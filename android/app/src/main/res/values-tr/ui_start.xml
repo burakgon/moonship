@@ -181,6 +181,7 @@
     <string name="start_begin_new">Boş bir klasör, Git’li</string>
     <string name="start_begin_open">%1$s herhangi bir klasör, Git’li ya da Git’siz</string>
     <string name="start_begin_clone">GitHub’ınızdan ya da bir adresten</string>
+    <string name="start_recent">Son işler</string>
     <string name="start_have">Zaten var mı?</string>
     <!-- Uygulamanın, orada başlatılan oturumun üzerinde geçerken söyledikleri. %1$s: klasör, %2$s: bilgisayar. -->
     <string name="start_made">%1$s, %2$s yapıldı, Git’li.</string>

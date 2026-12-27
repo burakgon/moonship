@@ -133,7 +133,7 @@ class TurnWalkTest {
         turn(told(loose = listOf("rename_photos.py", "test_rename.py")))
         says("A new folder, with Git. rename_photos.py and test_rename.py stay in ~.")
         turn(told(loose = List(5) { "photo-$it.png" }))
-        assertTrue(says()!!, says()!!.startsWith("A new folder, with Git. 5 files stay in ~"))
+        says("A new folder, with Git. photo-0.png and 4 other files stay in ~.")
         turn(told(*made("photo-names").toTypedArray(), ends = listOf("npm run dev")))
         says("Made in this conversation. It becomes a project as it is. npm run dev stops with it.")
         turn(told(*made("photo-names").toTypedArray(), ends = listOf("npm run dev", "cargo watch", "make")))

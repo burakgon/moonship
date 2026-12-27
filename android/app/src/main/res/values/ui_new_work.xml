@@ -4,8 +4,6 @@
     <string name="new_work">New Work</string>
     <string name="new_work_asked">New Work…</string>
     <string name="new_work_kind">New work</string>
-    <string name="new_work_open">Open</string>
-    <string name="new_work_resume">Resume</string>
     <string name="new_work_ended">Ended</string>
     <!-- Where it goes -->
     <string name="place_folder">Project Folder</string>

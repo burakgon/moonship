@@ -359,12 +359,12 @@ private fun StartFirst(page: NewWork, view: StartView, hands: StartHands) {
         }
         SectionTitle(t(R.string.start_begin), tag = "new-workspace-begin")
         StartWayRow(G.Plus, t(R.string.start_new_project), t(R.string.start_begin_new), "new-workspace-begin-new") { page.kind(StartKind.New) }
-        StartWayRow(G.FolderOpen, t(R.string.home_open_folder), tells.anyFolder(name), "new-workspace-begin-open") { hands.openFolder(view) }
+        StartWayRow(G.FolderOpen, t(R.string.home_open_folder), tells.anyFolder(view.there?.name.orEmpty()), "new-workspace-begin-open") { hands.openFolder(view) }
         StartWayRow(G.Download, t(R.string.start_clone_asked), t(R.string.start_begin_clone), "new-workspace-begin-clone") { hands.list(StartIn.Clone) }
     }
 }
 
-/** What is open comes first: where the keyboard takes the room, the older conversations are the first to go under the card. */
+/** What was begun there before, to be gone on with instead. What is open comes first: where the keyboard takes the room, the older conversations are the first to go under the card. */
 @Composable
 private fun StartRows(page: NewWork, host: Computer?, open: List<Plain>, talks: List<Conversation>, rest: () -> Unit) {
     if (host == null) return
@@ -376,8 +376,8 @@ private fun StartRows(page: NewWork, host: Computer?, open: List<Plain>, talks: 
     LazyColumn(Modifier.wholeOrNot(64.dp)
         .fades(16.dp, vertical = true, { if (state.canScrollBackward) 0f else 1f }, { if (state.canScrollForward) 0f else 1f }).testTag("new-workspace-rows"), state,
         contentPadding = PaddingValues(bottom = Measure.gap)) {
+        item("recent") { SectionTitle(t(R.string.start_recent), tag = "new-workspace-recent") }
         if (open.isNotEmpty()) {
-            item("open") { SectionTitle(t(R.string.new_work_open), tag = "new-workspace-open") }
             items(open, { "open/${it.terminal}" }) { one ->
                 val ended = t(R.string.new_work_ended)
                 val name = visibleText(one.name)
@@ -393,10 +393,7 @@ private fun StartRows(page: NewWork, host: Computer?, open: List<Plain>, talks: 
                 }
             }
         }
-        if (talks.isNotEmpty()) {
-            item("resume") { SectionTitle(t(R.string.new_work_resume), tag = "new-workspace-resume") }
-            items(talks, { "talk/${it.agent}/${it.id}" }) { talk -> TalkLine(rows, host, talk, project = null, first = rest) { page.refusal = it } }
-        }
+        items(talks, { "talk/${it.agent}/${it.id}" }) { talk -> TalkLine(rows, host, talk, project = null, first = rest) { page.refusal = it } }
     }
 }
 

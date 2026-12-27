@@ -23,10 +23,7 @@
     <string name="turn_new_plain">Yeni klasör, Git’siz: dal ve kontrol noktası olmaz.</string>
     <string name="turn_stays_one">%1$s %2$s klasöründe kalır.</string>
     <string name="turn_stays_some">%1$s %2$s klasöründe kalır.</string>
-    <plurals name="turn_files">
-        <item quantity="one">%1$d dosya</item>
-        <item quantity="other">%1$d dosya</item>
-    </plurals>
+    <string name="turn_files">%1$s ve %2$d dosya daha</string>
     <string name="turn_ends_one">%1$s onunla birlikte durur.</string>
     <string name="turn_ends_many">%1$s onunla birlikte durur.</string>
     <string name="turn_ends_some">%1$s ve %2$d komut daha onunla birlikte durur.</string>
