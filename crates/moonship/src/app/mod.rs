@@ -29,7 +29,7 @@ pub(crate) mod new_tab;
 mod agent_picker;
 mod marks;
 mod agents;
-mod new_work;
+pub(crate) mod new_work;
 mod new_workspace;
 mod starts;
 mod projects;

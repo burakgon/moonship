@@ -26,6 +26,7 @@ mod theirs;
 mod shipping;
 pub(crate) mod address;
 mod asked;
+pub(crate) mod begin;
 pub(crate) mod bring;
 mod cleanup;
 mod cloning;
@@ -282,8 +283,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         found in its folder; add another one of this
                                         computer, or take one out: nothing on the
                                         disk changes
-  new NAME FOLDER [--ignore KIND] [--github private|public]
-                                        make a project: Git, README, first commit
+  new NAME FOLDER [--github private|public]
+                                        make a project in a folder of its own, spelled
+                                        from the name: Git, an empty first commit, and
+                                        nothing else in it
   publish FOLDER private|public [NAME]  make its repository on GitHub and push
   cleanup FOLDER|all                    the workspaces that can go, and why; each
                                         goes with delete ID KEY
@@ -938,7 +941,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "begin")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

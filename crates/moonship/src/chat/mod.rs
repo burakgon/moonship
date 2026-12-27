@@ -15,6 +15,8 @@ pub(crate) use drive::setup::Plan as SetupPlan;
 /// What a chat says of going back in a Terminal, and the button beside why
 /// it did not: the window reads both.
 pub(crate) use drive::open;
+/// What an agent that is given words alone is told of a file.
+pub(crate) use drive::path_words;
 /// What speaks with Codex's shared server, which `usage` asks too.
 pub(crate) use drive::claude::filler;
 /// The words of a message as Pi writes it down.
@@ -309,6 +311,7 @@ fn item_id(id: &str) -> bool {
 /// reboot (`restore`), with every tab that may come back.
 pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     let _ = std::thread::Builder::new().name("chat-sweep".into()).spawn(move || {
+        trust::settle();
         loop {
             let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
             journal::sweep(&saved);

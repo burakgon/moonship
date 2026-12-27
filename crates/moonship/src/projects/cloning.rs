@@ -465,7 +465,7 @@ pub fn run(id: &str) -> Result<(), String> {
     // The project, added as a person adds a folder.
     let added = crate::cli::connect().map_err(|_| ()).and_then(|stream| super::run(stream, false, &["add", &job.folder]).map_err(|_| ()));
     if let Ok(listing) = added {
-        job.workspace = workspace_of(&listing, &job.folder).unwrap_or_default();
+        job.workspace = super::making::workspace_of(&listing, &job.folder).unwrap_or_default();
         job.save();
     }
     let identity = super::making::identity(&folder);
@@ -477,12 +477,6 @@ pub fn run(id: &str) -> Result<(), String> {
     let done = if job.workspace.is_empty() { "Cloned. Add the folder to Moonship to open it." } else { "" };
     finish(&mut job, "done", done);
     Ok(())
-}
-
-fn workspace_of(listing: &str, folder: &str) -> Option<String> {
-    let value = json::parse(listing)?;
-    let Value { kind: Kind::Array(items), .. } = value.get("workspaces")? else { return None };
-    items.iter().find(|item| item.get("folder").and_then(Value::as_str) == Some(folder)).and_then(|item| item.get("id")?.as_str().map(str::to_owned))
 }
 
 fn finish(job: &mut Job, state: &str, said: &str) -> bool {

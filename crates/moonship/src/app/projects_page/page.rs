@@ -1341,7 +1341,7 @@ impl ProjectsPage {
             form.y += form.px(CONTROL + 8.);
         } else {
             let line = match self.new_target() {
-                Some(target) => format!("It is made at {target}, with a README and a first commit."),
+                Some(target) => format!("It is made at {target}, with Git and an empty first commit."),
                 None => "Its folder is named after it.".into(),
             };
             let r = form.row("Name", FIELD, CONTROL, self.says("make", line));

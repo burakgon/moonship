@@ -22,7 +22,10 @@
 //! on 0.178), as is one for a worktree of a repository without a main
 //! folder. Its server says yes by itself to a repository it starts a
 //! conversation in, so the card comes before that.
-//! That yes is written to `<state>/trusted`, one folder a line.
+//! That yes is written to `<state>/trusted` ([`kept`]), where it belongs to
+//! the folder and not to its path. A folder Moonship made for a new project
+//! is there too, by its making: nobody is asked about it, and no agent's own
+//! record is told of it.
 //!
 //! Each account of Claude Code's has a home and a record of its own here, and
 //! they are one person's: a yes in any of them counts for all (0.42.1). In a
@@ -34,6 +37,8 @@
 //! the very folder or repository that the person said yes to and in a home
 //! Moonship made, before Claude Code reads it. Else the agents' files are only
 //! ever read.
+
+mod kept;
 
 use super::js::J;
 use super::several::Place;
@@ -157,22 +162,28 @@ fn ours_path() -> Option<PathBuf> {
     Some(crate::restore::path()?.parent()?.join("trusted"))
 }
 
-fn ours() -> Vec<PathBuf> {
-    let Some(path) = ours_path() else { return Vec::new() };
-    std::fs::read_to_string(path).unwrap_or_default().lines().filter(|l| l.starts_with('/')).map(PathBuf::from).collect()
+/// The folders of Moonship's own record: those a yes for which may be one for
+/// any of `about`, wherever they lie now; with `made` those it made, too.
+fn ours(about: &[&Path], made: bool) -> Vec<PathBuf> {
+    ours_path().map(|path| kept::of(&path, about, made)).unwrap_or_default()
 }
 
 /// Keeps a person's yes for `folder`.
 pub fn remember(folder: &Path) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = ours_path().ok_or_else(|| std::io::Error::other("no state folder"))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let line = folder.to_str().filter(|f| !f.contains('\n')).ok_or_else(|| std::io::Error::other("a folder of one line"))?;
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
-    writeln!(file, "{line}")
+    kept::add(&ours_path().ok_or_else(|| std::io::Error::other("no state folder"))?, folder, false)
+}
+
+/// Keeps that Moonship made `folder` itself, with nothing in it: agents start
+/// in it without a question. Never one inside another repository, whose
+/// settings they read as well.
+pub fn made(folder: &Path) -> std::io::Result<()> {
+    kept::add(&ours_path().ok_or_else(|| std::io::Error::other("no state folder"))?, &real(folder), true)
+}
+
+/// Gives the yeses of before 0.50, kept by their paths, to the folders that
+/// stand there now.
+pub fn settle() {
+    ours(&[], true);
 }
 
 /// The agent of Moonship's whose record a chat's gate asks: none for Pi,
@@ -290,7 +301,8 @@ fn carried(file: &Path, folders: &[PathBuf], most: Duration) -> std::io::Result<
     // Only a yes for this very folder or repository, or for the project it is
     // a workspace of: one for a folder around it goes no further than the
     // record it stands in.
-    let said: Vec<PathBuf> = ours().into_iter().chain(accounts().iter().filter(|other| *other != file).flat_map(|other| claudes(Some(other)))).collect();
+    let about: Vec<&Path> = asked.iter().map(|(shown, _)| shown.as_path()).collect();
+    let said: Vec<PathBuf> = ours(&about, false).into_iter().chain(accounts().iter().filter(|other| *other != file).flat_map(|other| claudes(Some(other)))).collect();
     asked.retain(|(shown, _)| said.contains(shown));
     let (names, mode) = (asked.into_iter().map(|(_, name)| name).collect::<Vec<_>>(), of.permissions().mode() & 0o7777);
     put(file, &names, Instant::now() + most, |before, after| crate::hooks::replace(file, Some(before), after, mode))
@@ -513,7 +525,9 @@ fn in_git(folder: &Path) -> bool {
 /// record (`record`) as its program would find it.
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
-    says(&ours(), &folder)
+    let around = repository(&folder).or_else(|| made_of(&folder));
+    let about: Vec<&Path> = std::iter::once(folder.as_path()).chain(around.as_deref()).collect();
+    says(&ours(&about, true), &folder)
         || match agent {
             Agent::Claude => says(&claudes(config), &folder) || accounts().iter().filter(|other| Some(other.as_path()) != config).any(|other| says(&claudes(Some(other)), &folder)),
             Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),

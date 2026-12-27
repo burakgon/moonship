@@ -615,9 +615,9 @@ fn add_project_names_the_folder_a_new_project_gets() {
     app.click("projects-choice mode-new");
     app.click("projects-field new-name");
     type_keys(&mut app, "My Lantern");
-    until(|| app.scene().lines().any(|line| line.contains(" | It is made at ~/") && line.contains("/My Lantern, with a README")));
+    until(|| app.scene().lines().any(|line| line.contains(" | It is made at ~/") && line.contains("/my-lantern, with Git")));
     app.click("button projects-make");
-    until(|| app.scene().lines().any(|line| line.contains(" done | Made ~/") && line.contains("/My Lantern.")));
+    until(|| app.scene().lines().any(|line| line.contains(" done | Made ~/") && line.contains("/my-lantern.")));
 }
 
 /// An address that was copied is offered in Add Project, on Linux as soon as

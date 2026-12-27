@@ -203,6 +203,13 @@ fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
     Ok(result)
 }
 
+/// Whether what `args` start can start on this computer: asked before
+/// anything is made for it.
+pub(super) fn checked(args: &[&str]) -> Result<(), String> {
+    let Options { agent, task, choice, .. } = options(args, SHARE)?;
+    workspaces::program(agent, task, &choice).map(drop).map_err(|issue| issue.message().into())
+}
+
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
     let mut options = options(args, CREATE)?;
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {

@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, address::Protocol, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
+use super::{Route, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
 use std::os::unix::net::UnixStream;
 
 /// How this part's commands go, for `args` that begin with one of its
@@ -14,9 +14,9 @@ pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
 }
 
 /// The words of this part, the first of a request.
-const WORDS: [&str; 20] = [
+const WORDS: [&str; 21] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove", "places", "check", "left",
-    "left-file", "look",
+    "left-file", "look", "begin",
 ];
 
 /// Whether `args` are of this part: each word in the very shapes this part
@@ -35,6 +35,8 @@ pub(super) fn ours(args: &[&str]) -> bool {
             // Of a project, by its folder: those it has, and one more or less.
             | ["repositories", _] | ["repositories", _, "add" | "remove", _]
             | ["clone" | "new", _, _, ..]
+            // By the key of a press and what was ordered with it.
+            | ["begin", _, _]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
             // `--look` tells what goes, and the key of it then takes it out.
@@ -49,7 +51,8 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
         return None;
     }
     Some(match args[0] {
-        "cleanup" | "cleanup-auto" => 150,
+        // It may make a new branch of a large project.
+        "cleanup" | "cleanup-auto" | "begin" => 150,
         "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
         "clone" | "clone-stop" => 30,
         "left" | "left-file" => 20,
@@ -134,6 +137,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["look", address, above @ ..] => look::answer(stream, address, above.first().copied()),
         ["repositories", folder, change @ ..] => root(stream, folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
+        ["begin", key, order] => begin::answer(stream, key, order),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(stream, folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
         ["places"] => places::answer(stream),
         ["check", folder] => places::check(stream, folder),
@@ -163,16 +167,17 @@ fn clone(stream: &mut UnixStream, address: &str, parent: &str, options: &[&str])
 }
 
 fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> Result<String, String> {
-    let mut ignore = "general";
     let mut github = None;
     for pair in options.chunks(2) {
         match pair {
-            ["--ignore", kind] => ignore = kind,
+            // A window or a phone of before names a .gitignore: what every
+            // new project leaves out is the same since 0.50.
+            ["--ignore", _] => {}
             ["--github", visibility @ ("private" | "public")] => github = Some(*visibility),
             _ => return Err(USAGE.into()),
         }
     }
-    making::new(stream, name, parent, ignore, github)
+    making::new(stream, name, parent, github)
 }
 
-const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, places, check, look, left, left-file, locate, relocate or remove as projects help says.";
+const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, begin, publish, places, check, look, left, left-file, locate, relocate or remove as projects help says.";

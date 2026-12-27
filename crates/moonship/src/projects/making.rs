@@ -1,9 +1,8 @@
-//! A project made new: its folder, Git, a README and a `.gitignore`, the
-//! first commit, and where asked a repository of its own on GitHub; later
-//! a project with no remote published there. What a project's page shows
-//! of it: its remote, branches and the folders it could bring along. And a
-//! project whose folder moved, found again by its first commit. As T3
-//! Code makes one (MIT): `ManagedProjectFolders.ts`.
+//! A project made new: its folder, Git and an empty first commit, and where
+//! asked a repository of its own on GitHub; later a project with no remote
+//! published there. What a project's page shows of it: its remote, branches
+//! and the folders it could bring along. And a project whose folder moved,
+//! found again by its first commit.
 use super::catalog::gone;
 use super::tools::{expand, gh, git, git_said, tilde};
 use crate::json::quoted;
@@ -11,87 +10,110 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The `.gitignore` a new project can start with.
-pub const IGNORES: [(&str, &str); 7] = [
-    ("none", ""),
-    ("general", ".DS_Store\n*.log\n.env\n.env.*\n!.env.example\n"),
-    ("node", ".DS_Store\nnode_modules/\ndist/\nbuild/\ncoverage/\n*.log\n.env\n.env.*\n!.env.example\n"),
-    ("python", ".DS_Store\n__pycache__/\n*.py[cod]\n.venv/\nvenv/\n.pytest_cache/\n*.egg-info/\ndist/\nbuild/\n.env\n"),
-    ("rust", ".DS_Store\n/target\n**/*.rs.bk\n.env\n"),
-    ("go", ".DS_Store\n/bin/\n*.test\n*.out\nvendor/\n.env\n"),
-    ("swift", ".DS_Store\n.build/\nDerivedData/\n*.xcuserstate\nxcuserdata/\n.swiftpm/\nPods/\n"),
-];
+/// What Git leaves out of the commits of every new project, for this computer
+/// alone (`.git/info/exclude`): a `.env` is not committed by accident, and
+/// nothing of Moonship's stands in the folder.
+const LEFT_OUT: &str = ".DS_Store\n*.log\n.env\n.env.*\n!.env.example\n";
 
-/// A folder's name of `name` as typed: itself where it is a fine one.
+/// The folder of a project called `name`, as tools accept one.
 pub(crate) fn folder_name(name: &str) -> Option<String> {
-    let name = name.trim();
-    let fine = !name.is_empty() && name.len() <= 100 && !name.starts_with(['.', '-']) && !name.chars().any(|c| c.is_control() || "/\\:".contains(c));
-    if fine {
-        return Some(name.to_owned());
+    crate::app::new_work::spelling::folder(name)
+}
+
+/// What a new folder has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Made {
+    /// A repository, and its first commit.
+    pub git: bool,
+    pub commit: bool,
+    /// Why it has not both, in one or two sentences.
+    pub why: String,
+}
+
+/// Makes `folder`, where nothing is, and those above it, with Git and an
+/// empty first commit that has `name` in it, so that branches and checkpoints
+/// work in it from the first minute. Nothing else is put into it: what starts
+/// a project refuses a folder that has something in it.
+pub(crate) fn make(folder: &Path, name: &str) -> Result<Made, String> {
+    let above = folder.parent().ok_or("Choose a folder from / or from ~, as ~/Developer.")?;
+    fs::create_dir_all(above).map_err(|_| format!("{} could not be made.", tilde(above)))?;
+    fs::create_dir(folder).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => is_there(folder),
+        _ => format!("{} could not be made.", tilde(folder)),
+    })?;
+    Ok(with_git(folder, name))
+}
+
+/// Why no new project is made at `folder`.
+pub(super) fn is_there(folder: &Path) -> String {
+    format!("{} is there already.", tilde(folder))
+}
+
+/// Git and the first commit in `folder`, which is made: what is there of them
+/// stays. A folder without either is a project all the same.
+pub(crate) fn with_git(folder: &Path, name: &str) -> Made {
+    if !super::tools::has_git() {
+        return Made { why: "Made without Git, which is not on this computer: it has no branches and no checkpoints.".into(), ..Made::default() };
     }
-    let slug = crate::review::workspaces::slug(name);
-    (!slug.is_empty()).then_some(slug)
+    let branch = git(folder, &["config", "--get", "init.defaultBranch"], Duration::from_secs(5)).map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into());
+    let init = git_said(folder, &["init", "--quiet", &format!("--initial-branch={branch}")], Duration::from_secs(20));
+    if !init.ok {
+        return Made { why: format!("Made without Git: {}", init.err), ..Made::default() };
+    }
+    let info = folder.join(".git/info");
+    let exclude = info.join("exclude");
+    // What the person's own template of a repository says there stays.
+    let mut left_out = fs::read_to_string(&exclude).unwrap_or_default();
+    if !left_out.contains(LEFT_OUT) {
+        if !left_out.is_empty() && !left_out.ends_with('\n') {
+            left_out.push('\n');
+        }
+        let _ = fs::create_dir_all(&info).and_then(|()| fs::write(&exclude, left_out + LEFT_OUT));
+    }
+    if git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)).is_some() {
+        return Made { git: true, commit: true, why: String::new() };
+    }
+    // Neither a key to sign it with nor a hook of the person's is asked: a
+    // window waits for it, and there is nothing in it.
+    let commit = git_said(folder, &["-c", "commit.gpgSign=false", "commit", "--quiet", "--allow-empty", "--no-verify", "-m", &format!("Begin {name}")], Duration::from_secs(30));
+    let why = match &commit {
+        said if said.ok => String::new(),
+        said if said.err.contains("user.email") || said.err.contains("identity") => {
+            "Made without a first commit: Git needs your name and email. Run git config --global user.name and user.email, then commit.".into()
+        }
+        said => format!("Made without a first commit: {}", said.err),
+    };
+    Made { git: true, commit: commit.ok, why }
 }
 
 /// Makes a project called `name` in `parent`, adds it, and where asked
 /// makes its repository on GitHub: `private` or `public`.
-pub(super) fn new(core: &mut std::os::unix::net::UnixStream, name: &str, parent: &str, ignore: &str, github: Option<&str>) -> Result<String, String> {
+pub(super) fn new(core: &mut std::os::unix::net::UnixStream, name: &str, parent: &str, github: Option<&str>) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || !super::valid_title(name) {
         return Err("Name the project, on one line.".into());
     }
-    let ignored = IGNORES.iter().find(|(kind, _)| *kind == ignore).map(|(_, text)| *text).ok_or("Choose a .gitignore: none, general, node, python, rust, go or swift.")?;
     let base = expand(parent).ok_or("Choose a folder from / or from ~, as ~/Developer.")?;
     let folder = base.join(folder_name(name).ok_or("Name the project with a letter or a digit in it.")?);
-    if folder.symlink_metadata().is_ok() {
-        return Err(format!("{} is there already. Choose another name, or add that folder as it is.", tilde(&folder)));
-    }
-    fs::create_dir_all(&base).map_err(|_| format!("{} could not be made.", tilde(&base)))?;
-    fs::create_dir(&folder).map_err(|_| format!("{} could not be made.", tilde(&folder)))?;
-    let branch = git(&folder, &["config", "--get", "init.defaultBranch"], Duration::from_secs(5)).map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into());
-    let init = git_said(&folder, &["init", "--quiet", &format!("--initial-branch={branch}")], Duration::from_secs(20));
-    if !init.ok {
-        return Err(format!("Git could not start a repository: {}", init.err));
-    }
-    let _ = fs::write(folder.join("README.md"), format!("# {name}\n"));
-    let mut files = vec!["README.md"];
-    if !ignored.is_empty() {
-        let _ = fs::write(folder.join(".gitignore"), ignored);
-        files.push(".gitignore");
-    }
-    let mut add = vec!["add", "--force", "--"];
-    add.extend(&files);
-    let _ = git_said(&folder, &add, Duration::from_secs(20));
-    let commit = git_said(&folder, &["commit", "--quiet", "--no-verify", "-m", "Initial commit"], Duration::from_secs(30));
-    let mut note = String::new();
-    if !commit.ok {
-        note = if commit.err.contains("user.email") || commit.err.contains("identity") {
-            "Made without a first commit: Git needs your name and email. Run git config --global user.name and user.email, then commit.".into()
-        } else {
-            format!("Made without a first commit: {}", commit.err)
-        };
-    }
-    let root = folder.to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-    let listing = super::exchange(core, false, &["add", &root])?;
-    let workspace = workspace_of(&listing, &root).unwrap_or_default();
+    let folder = folder.to_str().ok_or("Choose a UTF-8 folder name.")?;
+    let made = super::begin::new_project(core, folder, name).map_err(|why| if why == is_there(Path::new(folder)) { format!("{why} Choose another name, or add that folder as it is.") } else { why })?;
+    let mut note = made.made.why;
     let mut url = String::new();
     if let Some(visibility) = github {
-        match publish_folder(&folder, visibility, name) {
+        match publish_folder(Path::new(&made.folder), visibility, name) {
             Ok(made) => url = made,
             Err(why) => note = if note.is_empty() { why } else { format!("{note} {why}") },
         }
-    }
-    let identity = identity(&folder);
-    if !identity.first.is_empty() {
-        super::settings::note_identity(&root, &identity);
+        self::note(&made.folder);
     }
     Ok(format!(
         r#"{{"version":1,"workspace":{},"folder":{},"shown":{},"committed":{},"github":{},"note":{}}}"#,
-        quoted(&workspace), quoted(&root), quoted(&tilde(&folder)), commit.ok, quoted(&url), quoted(&note)
+        quoted(&made.id), quoted(&made.folder), quoted(&tilde(Path::new(&made.folder))), made.made.commit, quoted(&url), quoted(&note)
     ))
 }
 
-fn workspace_of(listing: &str, folder: &str) -> Option<String> {
+/// The workspace of `folder` in a list this computer's Core answered.
+pub(super) fn workspace_of(listing: &str, folder: &str) -> Option<String> {
     use crate::json::{Kind, Value};
     let value = crate::json::parse(listing)?;
     let Value { kind: Kind::Array(items), .. } = value.get("workspaces")? else { return None };

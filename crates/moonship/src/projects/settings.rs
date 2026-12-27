@@ -413,6 +413,11 @@ pub fn update<T>(change: impl FnOnce(&mut Store) -> Result<T, String>) -> Result
 /// locks, or the lock cannot be made, the change goes on without one, as
 /// before there was a lock: never refused for good.
 pub(crate) fn hold(path: &Path, busy: &str) -> Result<Option<std::fs::File>, String> {
+    hold_for(path, busy, std::time::Duration::from_secs(10))
+}
+
+/// The same, waiting `most` for another that holds it.
+pub(crate) fn hold_for(path: &Path, busy: &str, most: std::time::Duration) -> Result<Option<std::fs::File>, String> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
@@ -420,7 +425,7 @@ pub(crate) fn hold(path: &Path, busy: &str) -> Result<Option<std::fs::File>, Str
         let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
     }
     let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(PathBuf::from(name)) else { return Ok(None) };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + most;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(Some(file)),
@@ -840,7 +845,6 @@ pub fn identity_of(store: &Store, root: &str) -> Identity {
 }
 
 /// Notes that a new or a cloned project was put in the folder `above`.
-#[allow(dead_code)]
 pub fn note_place(above: &str) {
     if load().all.last.first().is_some_and(|last| last == above) {
         return;

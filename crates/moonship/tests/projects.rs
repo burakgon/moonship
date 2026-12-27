@@ -630,6 +630,9 @@ mod repositories;
 #[path = "projects/places.rs"]
 mod places;
 
+#[path = "projects/begin.rs"]
+mod begin;
+
 #[path = "projects/look.rs"]
 mod look;
 // For the programs the tests write, which they run at once.
