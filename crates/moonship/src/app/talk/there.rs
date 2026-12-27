@@ -134,7 +134,7 @@ impl Talk {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::super::asking::tests::heard::hears;
+    use super::super::{asking::tests::heard::hears, line::Heard};
     use super::*;
     use crate::app::{page::Part, sidebar::Rect};
 
@@ -248,6 +248,27 @@ mod tests {
         // Back, and the chat's own line not yet.
         talk.away = None;
         assert_eq!(talk.said_lost(Rect { width: 1440, height: 68, ..Rect::default() }, 2.).1, ["The connection to the chat was lost."]);
+    }
+
+    /// A moment without its line is said by nothing: its program begins anew
+    /// as its folder is trusted, as it goes on in another one and after an
+    /// update. One that stays away is said, until its line is back.
+    #[test]
+    fn a_line_that_is_back_in_a_moment_is_not_said_to_be_lost() {
+        let mut talk = chat();
+        let none = talk.notices_height(720., 2.);
+        assert_eq!(talk.lost_yet(Instant::now()), Ok(false));
+        talk.hear(vec![Heard::Lost("The connection to the chat was lost.".into())]);
+        let soon = Instant::now() + Duration::from_secs(1);
+        assert!(talk.lost.is_some() && talk.lost_yet(soon).is_err());
+        assert_eq!(talk.notices_height(720., 2.), none);
+        talk.hear(vec![Heard::Open]);
+        assert_eq!((talk.lost_yet(soon + Duration::from_secs(9)), talk.notices_height(720., 2.)), (Ok(false), none));
+        talk.hear(vec![Heard::Lost("The connection to the chat was lost.".into())]);
+        assert_eq!(talk.lost_yet(Instant::now() + Duration::from_secs(4)), Ok(true));
+        assert!(talk.notices_height(720., 2.) > none);
+        talk.hear(vec![Heard::Open]);
+        assert_eq!(talk.notices_height(720., 2.), none);
     }
 
     /// The button belongs to the words it came with.

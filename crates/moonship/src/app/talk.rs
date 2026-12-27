@@ -523,6 +523,10 @@ impl Talks {
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
+            match talk.lost_yet(Instant::now()) {
+                Ok(says) => redraw |= says && visible,
+                Err(left) => view.waker().wake_after(left + Duration::from_millis(5)),
+            }
             // What was chosen and written for its questions is kept beside
             // its draft; questions an earlier window kept that were not
             // asked again leave their words in the field (0.31).

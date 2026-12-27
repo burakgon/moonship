@@ -22,6 +22,12 @@ use crate::app::{
     theme::Theme,
 };
 use crate::chat::open::Offer;
+use std::time::{Duration, Instant};
+
+/// How long a chat is without its line before that is said. Its program
+/// begins anew in a moment, as its folder is trusted, as it goes on in
+/// another one and after an update, and what is asked meanwhile waits.
+const LOST_FOR: Duration = Duration::from_secs(3);
 
 /// Between a notice and what stands under it, in points.
 pub const GAP: f64 = 8.;
@@ -126,7 +132,7 @@ impl Talk {
         if self.conv.held().is_some() && !self.queued().is_empty() {
             of.push(Of::Held);
         }
-        if self.lost.is_some() || self.away.is_some() {
+        if self.away.is_some() || self.lost.is_some() && self.lost_at.is_none() {
             of.push(Of::Lost);
         }
         if self.changing_words().is_some() {
@@ -170,6 +176,16 @@ impl Talk {
         match &self.away {
             Some((words, button)) => (words, *button),
             None => (self.lost.as_deref().unwrap_or_default(), None),
+        }
+    }
+
+    /// Says that the chat's line is lost once it stayed so for a moment:
+    /// whether it does from now on, or how long until then.
+    pub(super) fn lost_yet(&mut self, now: Instant) -> Result<bool, Duration> {
+        let Some(at) = self.lost_at else { return Ok(false) };
+        match LOST_FOR.checked_sub(now.saturating_duration_since(at)).filter(|left| !left.is_zero()) {
+            Some(left) => Err(left),
+            None => Ok(self.lost_at.take().is_some()),
         }
     }
 

@@ -323,6 +323,8 @@ pub struct Talk {
     /// What is on its way of turns that were told folded.
     pub(super) missing: super::turns::Missing,
     pub lost: Option<String>,
+    /// When it was, until that is said (`lost_yet`).
+    pub(super) lost_at: Option<Instant>,
     /// What the window says of the computer while it does not answer, and
     /// the button that leads back to it.
     pub(super) away: Option<(String, Option<&'static str>)>,
@@ -576,6 +578,7 @@ impl Talk {
             page: None,
             missing: Default::default(),
             lost: None,
+            lost_at: None,
             away: None,
             unapproved: false,
             notices_said: vec![],
@@ -801,7 +804,7 @@ impl Talk {
         for heard in heard {
             match heard {
                 Heard::Open => {
-                    self.lost = None;
+                    (self.lost, self.lost_at) = (None, None);
                     redraw = true;
                     // What was asked and not answered is asked again: its
                     // key makes it count once.
@@ -812,7 +815,7 @@ impl Talk {
                     }
                 }
                 Heard::Lost(why) => {
-                    self.lost = Some(why);
+                    (self.lost, self.lost_at) = (Some(why), Some(Instant::now()));
                     self.left_off.waits();
                     self.lost_planning();
                     redraw = true;
