@@ -16,10 +16,20 @@ import java.util.TimeZone
 /** A conversation that has not begun, on the page of its project. What is written for it and chosen is the draft's, which stays where the page goes. */
 @Stable
 internal class NewWork(val fleet: Fleet, draft: StartDraft) : StartPage(fleet.app.starts, draft, { fleet.startWorld() }), Panel, Closeable {
-    /** A tab of the folder is being opened. */
+    /** A tab of the folder is being opened, or a computer does what was asked of it for this page. */
     var opening by mutableStateOf(false)
-    /** Whose commands go without the project's variables, as the computer told last. */
-    var withheld by mutableStateOf<StartWithheld?>(null)
+    enum class Field { Name, Words }
+    /** Which of its fields has the caret. */
+    var field by mutableStateOf<Field?>(null)
+        private set
+    fun fields(one: Field, has: Boolean) { if (has) field = one else if (field == one) field = null }
+    /** The keys are the page's: it is being written in one of its fields. */
+    var typing by mutableStateOf(false)
+    override val keys get() = typing
+    /** The menu of who does it stands open. */
+    var agents by mutableStateOf(false)
+    /** What is asked before something is done. */
+    var asks by mutableStateOf<StartQuestion?>(null)
     /** Why a conversation was not gone on with. */
     var refusal by mutableStateOf<ResumeNote?>(null)
     /** The computer of the project is to be reached, as the page opens over one that is away. */
@@ -54,15 +64,30 @@ internal val Fleet.newWork: NewWork? get() = pages(HomeTab.Agents).firstNotNullO
 
 /** "+", and its key. The words that were left last stand there again with their project; where none wait it is the project in front, or one of the computer named [on].
  * On the page already, the field takes the keyboard. */
-internal fun Fleet.newWork(on: Computer? = null) {
+internal fun Fleet.newWork(on: Computer? = null, keyboard: Boolean = true) {
     if (locked) return
     val page = newWork
-    if (page != null && page.sent == null && page.draft.start == null && (on == null || !page.draft.empty || page.draft.computer == on.id)) return present(page.draft, keyboard = true)
-    val waiting = app.starts.waiting()
-    if (waiting != null) return present(waiting, keyboard = true)
+    if (page != null && page.sent == null && (page.draft.start == null || page.draft.stray) && (on == null || !page.draft.empty || page.draft.computer == on.id)) return present(page.draft, keyboard)
     val host = on?.takeIf { it in saved } ?: begins() ?: return open(Panel.Computers)
-    val draft = app.starts.begin()
-    draft.choose(host.begins(), host.id)
+    present(app.starts.next(startWorld(), host.id, host.takeIf { it === selected }?.loose()), keyboard)
+}
+
+/** A folder of [host] is to be chosen for new work: its folders stand over the page, on which everything stays as it is until one of them is. */
+internal fun Fleet.newFolder(host: Computer) {
+    if (locked || host !in saved) return
+    newWork(host, keyboard = false)
+    newWork?.let { open(StartSheet(it, StartSheet.Place.Folders(host.id, StartUse.Open))) }
+}
+
+/** The folder of the conversation in front, where that is in no project. */
+private fun Computer.loose(): String? = selected?.let { id -> projects.listing.temps.firstOrNull { id in it.terminals }?.folder }
+
+/** "+" of the conversations without a project on a computer: another one there, in its home folder, or in one that is named. */
+internal fun Fleet.startLoose(host: Computer, folder: String? = null) {
+    if (locked || host !in saved) return
+    val here = newWork?.draft?.takeIf { it.start == null && it.computer == host.id && it.aim is StartAim.Loose && !it.empty }
+    val draft = here ?: app.starts.loose(host.id) ?: app.starts.begin()
+    if (folder != null || draft.aim !is StartAim.Loose) draft.choose(StartAim.Loose(folder?.takeIf { it != finds.places(host.id)?.home }), host.id)
     present(draft, keyboard = true)
 }
 
@@ -90,13 +115,6 @@ internal fun Fleet.newBranch(host: Computer, item: WorkspaceInfo) {
     draft.ticks = ticks
     draft.place = if (draft.row == null || ticks != null || item.on.isEmpty()) StartPlace.Main else StartPlace.From(item.on)
     present(draft, keyboard = true, host)
-}
-
-/** A folder is a project now, and the page that opened it is gone: its own opens. New work that waited for it, [waits], takes its words along; words for another project stay
- * with that one. In the place where the projects are kept it is a row there, and no more. */
-internal fun Fleet.added(host: Computer, item: WorkspaceInfo, waits: NewWork?) {
-    if (!tab.holdsWork) return
-    if (waits != null && waits === newWork && waits.sent == null) waits.pick(StartThing.Project(host.id, item.root)) else openProject(host, item)
 }
 
 /** The page once more for [start]: where it stands in the list, a press on it leads there. Its session, once that is there. */
@@ -127,7 +145,8 @@ internal fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean
     there?.show(draft)
     val page = there ?: NewWork(this, draft)
     if (there != null || ofList) openRow(page) else open(page)
-    if (keyboard) page.call()
+    // Where nothing is there yet to write for, what one can begin with has the room.
+    if (keyboard && page.view.says.step != StartStep.Choose) page.wake()
 }
 
 /** The computer new work begins on where none is named: the one in front, also while it is reached again. Another one only where that cannot be, or has no project to start
@@ -149,12 +168,11 @@ internal fun Fleet.computerOf(draft: StartDraft): Computer? = draft.computer?.le
 internal fun Fleet.startWorld(say: (String) -> String = { it }, words: Words = { id, values -> app.getString(id, *values) }, clock: PlanClock? = null, opening: Boolean = false) =
     StartWorld(saved.filter { it.profile.isBridge }.map { host -> host.there(this, say, words, clock ?: PlanClock(host.clockNow, TimeZone.getDefault(), Locale.ROOT), opening) }, finds)
 
-/** What would start now, by all that was chosen and all that the computer told. */
+/** What the page shows, by all that was chosen and all that the computers told. */
 @Composable
-internal fun NewWork.now(): StartNow {
-    val host = fleet.computerOf(draft)
+internal fun NewWork.shown(): StartView {
     val say = engineSays()
     val words = appWords()
-    val clock = planClock(host?.clockNow ?: 0)
-    return StartNow(host?.there(fleet, say, words, clock, opening), draft, branches, withheld)
+    val clock = planClock(fleet.computerOf(draft)?.clockNow ?: 0)
+    return view(fleet.startWorld(say, words, clock, opening))
 }

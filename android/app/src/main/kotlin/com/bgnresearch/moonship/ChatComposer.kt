@@ -327,12 +327,13 @@ private fun RoundAct(room: ChatRoom, says: Saying, over: Over, enabled: Boolean,
     }
 }
 
-/** The round button at the end of a field: it sends what is written, or [stop]s. It [waits] for a file that is being read, or for the turn to end. */
+/** The round button at the end of a field: it sends what is written, or [stop]s. It [waits] for a file that is being read, or for the turn to end. One that does something else
+ * while nothing can be sent is grey and yet takes a press: it is not [lit]. */
 @Composable
-internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolean, stop: Boolean = false, sign: G = G.ArrowUp, press: () -> Unit) {
+internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolean, stop: Boolean = false, sign: G = G.ArrowUp, lit: Boolean = able, press: () -> Unit) {
     val reads = t(if (stop) R.string.agent_stopping else R.string.foot_file_waits)
     val source = remember { MutableInteractionSource() }
-    val ground = when { stop -> ink.text; able || waits -> Brand.blue; else -> ink.text.copy(alpha = .07f) }
+    val ground = when { stop -> ink.text; lit || waits -> Brand.blue; else -> ink.text.copy(alpha = .07f) }
     Box(Modifier.size(Measure.target).clickable(source, null, able, role = Role.Button, onClick = press).semantics {
         contentDescription = name
         if (waits) stateDescription = reads
@@ -341,7 +342,7 @@ internal fun RoundButton(name: String, tag: String, able: Boolean, waits: Boolea
             val tint = if (stop) ink.base else Brand.onBlue
             if (waits) TurningRing(size = 18.dp, tint = tint, track = tint.copy(alpha = .3f))
             else if (stop) Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(tint))
-            else Glyph(sign, tint = if (able) tint else ink.text.copy(alpha = .35f), size = if (sign == G.Play) 16.dp else 20.dp)
+            else Glyph(sign, tint = if (lit) tint else ink.text.copy(alpha = .35f), size = if (sign == G.Play) 16.dp else 20.dp)
         }
     }
 }

@@ -19,10 +19,7 @@ internal fun Fleet.beginIn(host: Computer, block: Block) = when (val at = block.
 }
 
 /** New work without a project on [host]. */
-internal fun Fleet.beginAlone(host: Computer) = newWork(host)
+internal fun Fleet.beginAlone(host: Computer) = startLoose(host)
 
 /** The page of [coming], which is on its way to [host] or did not come. */
-internal fun Fleet.openWay(host: Computer, coming: Coming) = newWork(host)
-
-/** What there is to begin with on a computer that has nothing yet. */
-internal fun Fleet.beginFirst(host: Computer) = open(AddProject(host))
+internal fun Fleet.openWay(host: Computer, coming: Coming) = open(coming, host)

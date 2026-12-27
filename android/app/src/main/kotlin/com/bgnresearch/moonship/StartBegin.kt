@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.BeginOrder
@@ -10,6 +11,7 @@ import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.bridge.Shell
@@ -93,7 +95,7 @@ private fun Fleet.make(page: NewWork, order: BeginOrder, host: Computer) {
         } catch (error: Exception) {
             val why = saidOf(error)
             if (error !is StartUnsure) draft.answered()
-            if (stands()) draft.refused(why) else refused(why)
+            if (stands()) draft.refused(why) else startRefused(why)
         } finally {
             page.opening = false
         }
@@ -108,8 +110,10 @@ private fun Fleet.addFirst(page: NewWork, folder: String, starts: Boolean, host:
     draft.refused(null)
     host.scope.launch {
         try {
-            host.projects.take(ProjectDirectory(host::answerTo).add(folder))
-            val item = host.listed(folder) ?: throw LinkException(Failure.Invalid)
+            val before = host.projects.listing.workspaces.mapTo(HashSet()) { it.id }
+            val listing = ProjectDirectory(host::answerTo).add(folder)
+            host.projects.take(listing)
+            val item = added(listing, before, folder) ?: throw LinkException(Failure.Invalid)
             if (page.draft !== draft || draft.key != on) return@launch
             page.made(host.id, item, StartNote.Added)
             page.opening = false
@@ -118,15 +122,24 @@ private fun Fleet.addFirst(page: NewWork, folder: String, starts: Boolean, host:
             throw cancelled
         } catch (error: Exception) {
             val why = saidOf(error)
-            if (page.draft === draft && draft.key == on) draft.refused(why) else refused(why)
+            if (page.draft === draft && draft.key == on) draft.refused(why) else startRefused(why)
         } finally {
             page.opening = false
         }
     }
 }
 
+/** The project that the folder at [path] became: a row that was not there [before]; or where it was one already, the row whose folder ends as was typed, the shortest of several. */
+internal fun added(listing: ProjectListing, before: Set<String>, path: String): WorkspaceInfo? {
+    val rows = listing.workspaces.filter { it.id.isNotEmpty() }
+    rows.firstOrNull { it.id !in before }?.let { return it }
+    // A home folder is known there alone: what stands behind its sign is the end of the folder.
+    val typed = path.trim().trimEnd('/').removePrefix("~").ifEmpty { "/" }
+    return rows.filter { (it.folder.trimEnd('/') + "/").endsWith(typed.trimEnd('/') + "/") }.minByOrNull { it.folder.length }
+}
+
 /** The project in [folder] as the computer lists it, once it does. */
-private suspend fun Computer.listed(folder: String): WorkspaceInfo? {
+internal suspend fun Computer.listed(folder: String): WorkspaceInfo? {
     fun its() = projects.listing.workspaces.firstOrNull { it.id.isNotEmpty() && it.folder == it.root && it.root == folder }
     its()?.let { return it }
     try {
@@ -170,10 +183,10 @@ private suspend fun Fleet.bring(start: Starting, host: Computer, until: Long = S
         // On the phone first: the app may be ended before the answer is here.
         app.starts.settle()
         val begun = ask(order, start.key ?: return, host, until)
-        val terminal = begun.terminal ?: throw StartUnsure()
         start.draft.answered()
-        start.taken = true
         finds.changed(host.id)
+        val terminal = begun.terminal ?: return stands(start, begun, host)
+        start.taken = true
         if (begun.warning.isNotBlank()) warn(begun.warning) else said(begun, order, host)?.let { notices.say(Notice(it, tag = "new-work-made")) }
         entered(start, terminal, host)
         files(start, host)
@@ -186,6 +199,25 @@ private suspend fun Fleet.bring(start: Starting, host: Computer, until: Long = S
             snapshotFlow { !start.unsure || host.interactive }.first { it }
             if (start.unsure) bring(start, host)
         } else host.projects.refresh()
+    }
+}
+
+/** The project stands, and what was to start in it does not: its page is on that project from now on, with all that was written and why. */
+private suspend fun Fleet.stands(start: Starting, begun: Begun, host: Computer) {
+    val draft = start.draft
+    val item = host.listed(begun.folder)
+    val page = draft.page
+    if (item != null && draft.start === start) {
+        if (start.draft.aim is StartAim.New) app.starts.kept.used(StartKind.New)
+        draft.name.clearText()
+        if (page != null) page.made(host.id, item, begun.note(start.order.begin?.kind ?: BeginOrder.Kind.Add)) else draft.choose(item, host.id)
+    }
+    fell(start, StartRefused(inWords(visibleText(begun.warning)).ifEmpty { app.getString(R.string.start_stands) }))
+    // Its words are for that project now: another try is one of its own there.
+    if (draft.start === start) {
+        draft.start = null
+        draft.refused(start.failure)
+        app.starts.keep()
     }
 }
 
@@ -219,7 +251,7 @@ private fun Fleet.fell(start: Starting, error: Exception) {
     start.failure = saidOf(error)
     seen?.sent = null
     app.starts.keep()
-    if (seen == null || panel !== seen) refused(start.failure.orEmpty())
+    if (seen == null || panel !== seen) startRefused(start.failure.orEmpty())
 }
 
 /** Brings the files of a first message, which waits for them there. They stay on this phone until the computer has them. */
@@ -321,7 +353,28 @@ internal fun Fleet.stop(page: NewWork, coming: Coming, host: Computer) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            refused(saidOf(error))
+            startRefused(saidOf(error))
+        } finally {
+            finds.stopped(host.id, coming.id)
+            host.projects.refresh()
+        }
+    }
+}
+
+/** Stop in the chat that waits for its clone. The page it was begun on is there again, with all that was written since; where the list does not tell of the clone its own program stops it. */
+internal fun Fleet.stop(room: ChatRoom, coming: Coming?) {
+    val host = room.host
+    if (coming == null) return room.halt()
+    if (!finds.stop(host.id, coming.id)) return
+    host.scope.launch {
+        try {
+            val late = ProjectDirectory(host::answerTo).comingStop(coming.id)
+            finds.changed(host.id)
+            if (!late) back(coming, host)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            startRefused(saidOf(error))
         } finally {
             finds.stopped(host.id, coming.id)
             host.projects.refresh()
@@ -352,7 +405,7 @@ internal suspend fun Fleet.back(coming: Coming, host: Computer, front: Boolean =
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        return refused(saidOf(error))
+        return startRefused(saidOf(error))
     }
     val draft = app.starts.back(newWork, coming, told, startWorld(), host.id) ?: return
     if (draft.page == null && front) present(draft, keyboard = false)
@@ -397,10 +450,10 @@ internal fun StartAsk.Companion.of(coming: Coming, told: ComingNow, on: String, 
     return StartAsk(words = told.said.ifEmpty { listOfNotNull(start?.words) }.filter(String::isNotBlank).joinToString("\n\n") { it.trim() }.ifEmpty { start?.name.orEmpty() }, computer = on,
         agent = agent?.let { profile?.id ?: it.removePrefix("chat:").removePrefix("agent:") }, chat = agent?.takeIf(String::isNotEmpty)?.startsWith("chat:"),
         model = start?.takeIf { it.model.isNotEmpty() || it.effort.isNotEmpty() || it.plain }?.let { ModelPick(it.model, it.effort) },
-        place = if (order?.place == LastStart.Place.Branch) StartPlace.Main else if (order?.place == LastStart.Place.Folder) StartPlace.Folder else null, aim = aim, there = start?.files.orEmpty())
+        place = if (order?.place == LastStart.Place.Branch) StartPlace.Main else if (order?.place == LastStart.Place.Folder) StartPlace.Folder else null, aim = aim, there = (start?.files.orEmpty() + told.files).distinct())
 }
 
 // What is said of it.
 
 private fun Fleet.warn(words: String) = notices.say(Notice(inWords(visibleText(words)), failed = true, tag = "new-work-warning"))
-private fun Fleet.refused(words: String) = notices.say(Notice(inWords(words), failed = true, tag = "new-work-refused"))
+internal fun Fleet.startRefused(words: String) = notices.say(Notice(inWords(words), failed = true, tag = "new-work-refused"))

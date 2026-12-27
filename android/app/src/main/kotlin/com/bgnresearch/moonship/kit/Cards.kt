@@ -266,7 +266,7 @@ internal fun WordsRow(field: TextFieldState, hint: String, tag: String = "", ena
         })
 
 /** What is pasted with breaks in it is one line all the same, and the return key writes none. */
-private val ONE_LINE = InputTransformation {
+internal val ONE_LINE = InputTransformation {
     if (asCharSequence().none { it == '\n' || it == '\r' }) return@InputTransformation
     if (length == originalText.length + 1) revertAllChanges()
     else for (at in length - 1 downTo 0) if (charAt(at) == '\n' || charAt(at) == '\r') replace(at, at + 1, " ")

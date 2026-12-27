@@ -46,11 +46,11 @@ internal fun MainAction(words: String, modifier: Modifier = Modifier, tag: Strin
 /** What belongs at a page's foot, its [MainAction] or a field, with at most one quiet [line] over it ([FootLine]), and [undo] in that
  * where what it tells can be taken back. It stands over the keyboard and the system's bar, and the page fades out under it; the page
  * leaves [FOOT_FADE] free at the end of what scrolls. Where the keyboard leaves hardly any room it waits under it, unless it [holds]
- * the field that is written in. */
+ * the field that is written in. In a sheet its [ground] is that one's. */
 @Composable
-internal fun PageFoot(modifier: Modifier = Modifier, line: String? = null, tag: String = "", holds: Boolean = false, undo: (() -> Unit)? = null,
+internal fun PageFoot(modifier: Modifier = Modifier, line: String? = null, tag: String = "", holds: Boolean = false, undo: (() -> Unit)? = null, ground: Color = Plane.ground,
     content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.foot().fillMaxWidth().footGround().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).then(if (holds) Modifier else Modifier.yields())
+    Column(modifier.foot().fillMaxWidth().footGround(ground).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).then(if (holds) Modifier else Modifier.yields())
         .padding(horizontal = Measure.margin).padding(top = TOP, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
         if (!line.isNullOrEmpty()) FootLine(line, tag = tag, undo = undo)

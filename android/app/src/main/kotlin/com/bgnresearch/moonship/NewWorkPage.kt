@@ -1,15 +1,23 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,14 +54,17 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -66,43 +77,43 @@ import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
-import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.PageHead
-import com.bgnresearch.moonship.kit.PlaceState
-import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.Plane
-import com.bgnresearch.moonship.kit.SearchField
 import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.StepLine
+import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
-import com.bgnresearch.moonship.kit.WholeSheet
 import com.bgnresearch.moonship.kit.fades
 import com.bgnresearch.moonship.kit.foot
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.keepsFocus
+import com.bgnresearch.moonship.kit.scrolls
 import com.bgnresearch.moonship.kit.tagged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
-/* What the page of new work shows, in a session's own frame: a conversation that has not begun. Its name is the project, a menu of the projects. Over the field stand
- * the two places the work can go to and who does it, each choice in sight; above them the Terminals that are open there and the project's last conversations, to go on
- * with one of those instead. The words stand there as said once they are sent, and the page goes over into the session. */
+/* What the page of new work shows: a conversation that has not begun. In the middle, nearer to the thumb than to the head, stands what it is for and where that is, and under it what
+ * is there already to go on with instead. Over the keyboard are the places the work can go to, who does it, and the field with its button, which says what it does unless it only
+ * starts. The words stand there as said once they are sent, and the page goes over into the session. */
 
 @Composable
 internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
     val draft = page.draft
-    val now = page.now()
+    val view = page.shown()
+    val now = view.now
     val host = now.there?.let { fleet.lookup(it.id) }
     val slow = reads(page, now, host)
     val keyboard = LocalSoftwareKeyboardController.current
     val focuses = LocalFocusManager.current
     val connect = connecting(fleet)
+    val back = waysBack(fleet)
+    val hands = remember(fleet, page) { StartHands(fleet, page, back) }
     // Only where that asks nothing of the person first: they pressed a project, and no sign-in.
     LaunchedEffect(page.reaches, host) {
         if (!page.reaches || host == null) return@LaunchedEffect
@@ -113,48 +124,99 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
         keyboard?.hide()
         focuses.clearFocus()
     }
-    val source = now.source
-    var writes by remember { mutableStateOf(false) }
+    // A menu or a sheet has a window of its own, which takes the keys: they are the page's still, and are there again once it is gone.
+    val front = LocalWindowInfo.current.isWindowFocused
+    val typing = page.field != null && keyboardUp()
+    LaunchedEffect(front, typing) { if (front) page.typing = typing }
+    val writes = page.field == NewWork.Field.Words
     val named = if (writes && page.sent == null && host?.online == true) startSuggestions(draft, now, host)?.takeIf { it.shows } else null
-    val able = fleet.saved.filter { it.profile.isBridge && it.interactive && it.projects.known }
     Column(Modifier.fillMaxSize().testTag("new-workspace-page")) {
-        PageHead(if (source == null) t(R.string.new_work) else visibleText(source.project),
-            subtitle = listOfNotNull(if (source == null) null else t(R.string.new_work_kind), host?.takeIf { fleet.saved.size > 1 }?.let { visibleText(it.profile.name) })
-                .joinToString(" · ").ifEmpty { null },
-            back = { fleet.back() }, tag = "new-work", menu = if (page.sent != null || able.isEmpty()) null else ({ projects(page, now, able) }))
-        StartRoom(page, now, host, Modifier.weight(1f), rest)
-        val claim = now.claim(appWords(), planClock(host?.clockNow ?: 0), away = host?.online != true, sent = page.sent != null, slow,
-            unread = host?.projects?.let { if (it.legacy) R.string.project_old else it.failure }?.let { t(it) })
-        // While a file is being named its list has the room of what else stands over the field.
-        StartFoot(Modifier.align(Alignment.CenterHorizontally).widthIn(max = Measure.page).foot(),
-            claim = when {
-                named != null -> ({ StartNames(draft, named) })
-                claim != null -> ({ StartNotice(page, host, claim, rest) })
-                else -> null
-            },
-            choices = if (page.sent != null || named != null) null else ({ StartChoices(page, now, host) })) {
-            StartField(page, now, { writes = it }) {
-                rest()
-                fleet.send(page, now)
+        val sent = page.sent
+        val source = sent?.order?.source ?: now.source
+        // Once it is said the page is that conversation's already, by the name of what it is in.
+        PageHead(if (sent == null || source == null) t(R.string.new_work) else visibleText(source.project.ifEmpty { host?.profile?.name.orEmpty() }),
+            subtitle = if (sent == null) null else listOfNotNull(t(R.string.new_work_kind), host?.takeIf { fleet.saved.size > 1 && source?.project?.isEmpty() != true }?.let { visibleText(it.profile.name) }).joinToString(" · "),
+            back = { fleet.back() }, tag = "new-work")
+        val claim = now.claim(appWords(), planClock(host?.clockNow ?: 0), away = host?.online != true, sent = sent != null, slow,
+            unread = host?.projects?.let { if (it.legacy) R.string.project_old else it.failure }?.let { t(it) })?.takeUnless { view.tells(it, host) }
+        val low = crowded()
+        StartStage(low, Modifier.weight(1f), rest,
+            lead = if (sent != null) null else ({
+                if (!low) StartKinds(page, view.kind, menu = largeText, Modifier.padding(horizontal = Measure.margin).padding(bottom = 20.dp))
+                StartLead(page, view, hands, low)
+            }),
+            under = when {
+                sent != null -> ({ StartSaid(sent.order, Modifier.widthIn(max = Measure.page)) })
+                low || named != null -> null
+                else -> ({ StartUnder(page, view, hands, host, rest) })
+            }) {
+            // While a file is being named its list has the room of what else stands over the field.
+            StartFoot(Modifier.widthIn(max = Measure.page).foot(),
+                claim = when {
+                    named != null -> ({ StartNames(draft, named) })
+                    claim != null -> ({ StartNotice(page, host, claim, rest) })
+                    else -> null
+                },
+                choices = if (sent != null || named != null) null else ({ StartChoices(page, view, hands, host) })) {
+                StartField(page, view) {
+                    // What it opens or asks for stands over the page: the keys are away only once something starts.
+                    if (view.step == null && view.ready) rest()
+                    hands.press(view)
+                }
             }
         }
     }
+    StartQuestions(hands)
     page.refusal?.let { NotResumed(it) { page.refusal = null } }
+    if (page.sent == null) Findings(page, view)
+    // Where a clone the page waits for has come, the page goes over to its project; one that did not come gives back what was written for it.
+    LaunchedEffect(page, host) { if (host != null) snapshotFlow { host.projects.listing to host.interactive }.collect { page.follow()?.let { fleet.back(it, host) } } }
     // What stood in the field was taken out, by whichever way: nothing is missed for it any more.
     LaunchedEffect(draft) { snapshotFlow { draft.words.isEmpty() }.drop(1).collect { if (it) draft.emptied() } }
 }
 
-/** Every project of the computers that are reached, and a folder to make one of. Several computers name theirs. */
-private fun MenuRows.projects(page: NewWork, now: StartNow, able: List<Computer>) {
-    for (host in able) group(if (able.size > 1) visibleText(host.profile.name) else null) {
-        val listing = host.projects.listing
-        val there = StartThere(host.id, "", listing)
-        for (item in listing.primaries()) if (there.canStart(item)) item(visibleText(item.project), tag = "new-work-project-" + item.root,
-            chosen = host.id == now.there?.id && item.root == now.source?.root, mark = { Tile(item.project, host.hueOf(item.root), 24.dp, item.mark) }) { page.pick(StartThing.Project(host.id, item.root)) }
-    }
-    val host = able.firstOrNull { it.id == now.there?.id } ?: return
-    group { item(t(R.string.home_open_folder), G.FolderPlus, "new-work-folder") { page.fleet.open(AddProject(host)) } }
+/** What the sentence says already, or its button does, is not said once more over the field. */
+private fun StartView.tells(claim: StartClaim, host: Computer?) = when (claim) {
+    // Only that it is not connected, or is being reached: a sign-in, a new key or a computer in between is more than that.
+    StartClaim.Net -> says.step == StartStep.Connecting || says.step == StartStep.Connect && host != null && host.first === host && host.wayBack == WayBack.Connect && host.first.phase != Phase.Waiting
+    is StartClaim.Stays -> now.gone && !claim.update
+    else -> false
 }
+
+/** The room of the page. The foot keeps the edge over the keyboard; the head of the work stands in what is left, nearer to the thumb, and in the same place whatever is chosen; and
+ * under it, as far as there is room, what is there already. Where the words need more than there is the head scrolls. A tap beside all that puts the keyboard away. */
+@Composable
+private fun StartStage(low: Boolean, modifier: Modifier, rest: () -> Unit, lead: (@Composable () -> Unit)?, under: (@Composable () -> Unit)?, foot: @Composable () -> Unit) {
+    val puts = Modifier.pointerInput(rest) { detectTapGestures { rest() } }
+    Layout(listOf({ if (lead != null) Column(Modifier.widthIn(max = Measure.page).fillMaxWidth().scrolls()) { lead() } }, { if (under != null) Box(Modifier.widthIn(max = Measure.page).fillMaxWidth()) { under() } }, { Box(contentAlignment = Alignment.BottomCenter) { foot() } }),
+        modifier.fillMaxWidth().clipToBounds().then(puts)) { (leads, unders, feet), space ->
+        val width = space.maxWidth
+        val height = space.maxHeight
+        val gap = Measure.gap.roundToPx()
+        val want = leads.sumOf { it.maxIntrinsicHeight(minOf(width, Measure.page.roundToPx())) }
+        // It does not move as a sentence gets another line, nor with what there is to choose: only how high the page is says where it stands.
+        val stands = if (want == 0 || low) 0 else minOf(OVER.toPx() + (height - ORDINARY.toPx()).coerceAtLeast(0f) * .15f, MOST.toPx()).toInt()
+        // The head of the work keeps what it needs as long as the field and what is chosen for it have not much less than half: their sentences give way before it does.
+        val foot = feet.first().measure(Constraints(width, width, 0, if (want == 0) height else maxOf(height - stands - want - gap, (height * .45f).toInt())))
+        val room = (height - foot.height).coerceAtLeast(0)
+        val over = leads.firstOrNull()?.measure(Constraints(0, width, 0, room))
+        val high = over?.height ?: 0
+        val spare = room - high
+        val top = minOf(stands, (spare * .6f).toInt()).coerceAtLeast(0)
+        val left = (spare - top - if (over == null) 0 else gap * 2).coerceAtLeast(0)
+        val more = unders.firstOrNull()?.measure(Constraints(0, width, 0, left))
+        layout(width, height) {
+            over?.placeRelative((width - over.width) / 2, top)
+            more?.placeRelative((width - more.width) / 2, if (over == null) 0 else top + high + gap * 2)
+            foot.placeRelative(0, height - foot.height)
+        }
+    }
+}
+
+/** What is over the head of the work on a page as high as a phone's with its keyboard up; on a higher one it is a little more, up to the most. */
+private val OVER = 24.dp
+private val ORDINARY = 500.dp
+private val MOST = 120.dp
 
 // What it reads.
 
@@ -233,34 +295,67 @@ private suspend fun ask(read: suspend () -> BaseList): BaseList? = try {
     if (error.remoteWords() == NO_COMMIT) BaseList(emptyList()) else null
 }
 
-// Over the field.
+// Under the head of the work.
 
-/** The room over the field: what is open in the project, and its last conversations; what was said, once it is sent; else who will answer, or what is missing. A tap
- * beside all that puts the keyboard away. */
+/** What is there already: what is open in the project and its last conversations, or of a folder without one those that were held there; where nothing is chosen yet, what the
+ * computers have to begin in; and for a new project the way to one that is there. */
 @Composable
-private fun StartRoom(page: NewWork, now: StartNow, host: Computer?, modifier: Modifier, rest: () -> Unit) {
-    val puts = Modifier.pointerInput(rest) { detectTapGestures { rest() } }
-    Box(modifier.fillMaxWidth().clipToBounds().then(puts), contentAlignment = Alignment.TopCenter) {
-        val sent = page.sent
-        val source = now.source
-        val book = host?.conversations
+private fun StartUnder(page: NewWork, view: StartView, hands: StartHands, host: Computer?, rest: () -> Unit) {
+    val now = view.now
+    if (host == null || !now.known) return
+    val aim = view.aim
+    val source = now.source
+    if (aim is StartAim.New) return StartHave(view, hands)
+    if (aim == null && source == null) return if (view.says.step == StartStep.Choose) StartFirst(page, view, hands) else Unit
+    val book = host.conversations
+    val listing = host.projects.listing
+    val rows = book.rows.takeIf { book.able }
+    val folder = (aim as? StartAim.Loose)?.let { view.folder }
+    val talks = remember(rows, listing, source?.root, folder) {
         when {
-            sent != null -> StartSaid(sent.order, Modifier.widthIn(max = Measure.page))
-            source == null -> if (host != null && now.known) {
-                val name = visibleText(host.profile.name)
-                PlaceState(PlaceState.Empty, name, tag = "new-workspace-empty", failed = "", empty = PlaceWords(t(R.string.new_work_no_project),
-                    t(R.string.new_work_no_project_way, name), t(R.string.home_open_folder).takeIf { host.interactive }, G.Folder) { page.fleet.open(AddProject(host)) })
-            }
-            else -> {
-                val open = now.open
-                val listing = host?.projects?.listing
-                val rows = book?.takeIf { it.able }?.rows
-                val talks = remember(rows, listing, source.root) { if (rows == null || listing == null) emptyList() else resting(rows, listing, source) }
-                if (open.isNotEmpty() || talks.isNotEmpty()) StartRows(page, host, open, talks, rest)
-                // While the conversations are on their way nothing stands in their place, to go again as they come.
-                else if (now.known && book?.awaited != true) StartBeginning(now) { page.fleet.openUpdates(host) }
-            }
+            rows == null -> emptyList()
+            source != null -> resting(rows, listing, source)
+            // In the home folder are only those that were held in it itself: all others lie below it.
+            folder != null -> rows.filter { it.terminal == null && !it.elsewhere && it.folder == folder }.take(20)
+            else -> emptyList()
         }
+    }
+    val open = if (source == null) emptyList() else now.open
+    val lacks = view.says.step == null && (now.there?.agents == false || !now.tasks)
+    if (open.isEmpty() && talks.isEmpty()) return if (lacks) StartLacks(now, Modifier.padding(horizontal = Measure.margin)) { page.fleet.openUpdates(host) } else Unit
+    StartRows(page, host, open, talks, rest)
+}
+
+/** "Have it already?", with the two ways to it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StartHave(view: StartView, hands: StartHands) = FlowRow(Modifier.orAway().fillMaxWidth().padding(horizontal = Measure.margin).tagged("new-workspace-have"), Arrangement.spacedBy(Measure.gap), itemVerticalAlignment = Alignment.CenterVertically) {
+    Text(t(R.string.start_have), color = ink.muted, style = Type.second)
+    Act(t(R.string.home_open_folder), "new-workspace-have-open", close = true) { hands.openFolder(view) }
+    // What was typed for a name is what is looked for there; the name stays where nothing is chosen.
+    Act(t(R.string.start_clone_asked), "new-workspace-have-clone", close = true) { hands.list(StartIn.Clone, view.name.trim()) }
+}
+
+/** Nothing is chosen, for there is no project yet: folders in which the person's agents have worked, or the ways to a first one. */
+@Composable
+private fun StartFirst(page: NewWork, view: StartView, hands: StartHands) {
+    val tells = StartTells(appWords(), LocalConfiguration.current.locales[0])
+    val name = view.there?.name.orEmpty()
+    val found = StartList(view, "").rows.filter { it.thing is StartThing.Folder }.take(4)
+    Column(Modifier.fillMaxWidth().scrolls()) {
+        if (found.isNotEmpty()) {
+            SectionTitle(tells.found(name), tag = "new-workspace-found")
+            NameText(t(R.string.start_found_about), Modifier.padding(horizontal = Measure.margin).padding(bottom = 4.dp), ink.muted, Type.second)
+            for (one in found) StartRowOf(one, null, tells) {
+                one.thing?.let(page::pick)
+                page.wake()
+            }
+            return@Column
+        }
+        SectionTitle(t(R.string.start_begin), tag = "new-workspace-begin")
+        StartWayRow(G.Plus, t(R.string.start_new_project), t(R.string.start_begin_new), "new-workspace-begin-new") { page.kind(StartKind.New) }
+        StartWayRow(G.FolderOpen, t(R.string.home_open_folder), tells.anyFolder(name), "new-workspace-begin-open") { hands.openFolder(view) }
+        StartWayRow(G.Download, t(R.string.start_clone_asked), t(R.string.start_begin_clone), "new-workspace-begin-clone") { hands.list(StartIn.Clone) }
     }
 }
 
@@ -273,7 +368,7 @@ private fun StartRows(page: NewWork, host: Computer?, open: List<Plain>, talks: 
     val state = rememberLazyListState()
     // Who scrolls looks at the rows.
     LaunchedEffect(state) { state.interactionSource.interactions.collect { if (it is DragInteraction.Start) rest() } }
-    LazyColumn(Modifier.widthIn(max = Measure.page).wholeOrNot(64.dp)
+    LazyColumn(Modifier.wholeOrNot(64.dp)
         .fades(16.dp, vertical = true, { if (state.canScrollBackward) 0f else 1f }, { if (state.canScrollForward) 0f else 1f }).testTag("new-workspace-rows"), state,
         contentPadding = PaddingValues(bottom = Measure.gap)) {
         if (open.isNotEmpty()) {
@@ -322,31 +417,13 @@ private fun StartSaid(order: StartOrder, modifier: Modifier) = BoxWithConstraint
     }
 }
 
-/** Before the first conversation of a project: who will answer, in the middle of the room, as a chat nothing was said in shows it; as much of it as fits. */
+/** What the computer cannot do with the words: it has no agent, or one of before the first message. */
 @Composable
-private fun StartBeginning(now: StartNow, update: () -> Unit) = Layout(listOf({ AgentTile(now.program, 52.dp) }, {
-    val name = now.there?.name.orEmpty()
-    Column(Modifier.widthIn(max = 420.dp).semantics(mergeDescendants = true) {}.testTag("new-workspace-beginning"), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
-        NameText(if (now.agent.isEmpty()) t(R.string.terminal) else now.title, style = Type.title.copy(fontWeight = FontWeight.SemiBold), align = TextAlign.Center, maxLines = 2)
-        now.model?.let { NameText(it, color = ink.muted, style = Type.second, align = TextAlign.Center, maxLines = 1) }
-        // One of before the first message: what is written names the work.
-        val none = now.there?.agents == false
-        val lacks = if (none) t(R.string.new_work_no_agent, name) else if (!now.tasks) t(R.string.new_work_older, name) else null
-        if (lacks != null) NameText(lacks, color = ink.muted, style = Type.second, align = TextAlign.Center)
-        if (!none && !now.tasks) Word(t(R.string.updates_way), UPDATE_TAG, run = update)
-    }
-}), Modifier.fillMaxSize()) { (tiles, words), space ->
-    val said = words.first().measure(Constraints(maxWidth = (space.maxWidth - 64.dp.roundToPx()).coerceAtLeast(0)))
-    val tile = tiles.first().measure(Constraints())
-    val both = tile.height + 14.dp.roundToPx() + said.height
-    layout(space.maxWidth, space.maxHeight) {
-        val x = (space.maxWidth - said.width) / 2
-        if (both <= space.maxHeight) {
-            val top = (space.maxHeight - both) / 2
-            tile.placeRelative((space.maxWidth - tile.width) / 2, top)
-            said.placeRelative(x, top + both - said.height)
-        } else if (said.height <= space.maxHeight) said.placeRelative(x, (space.maxHeight - said.height) / 2)
-    }
+private fun StartLacks(now: StartNow, modifier: Modifier, update: () -> Unit) = Column(modifier.fillMaxWidth().testTag("new-workspace-lacks"), Arrangement.spacedBy(4.dp)) {
+    val name = visibleText(now.there?.name.orEmpty())
+    val none = now.there?.agents == false
+    NameText(if (none) t(R.string.new_work_no_agent, name) else t(R.string.new_work_older, name), color = ink.muted, style = Type.second)
+    if (!none) Word(t(R.string.updates_way), UPDATE_TAG, run = update)
 }
 
 // The foot.
@@ -414,8 +491,8 @@ private fun StartLine(page: NewWork, host: Computer?, claim: StartClaim) {
                 if (old) page.fleet.openUpdates(host) else host?.scope?.launch { host.projects.refresh(explicit = true) }
             }
         }
-        is StartClaim.Failed -> NetLine(Net.Failed, saidSentences(claim.why), tag = "new-workspace-problem")
-        is StartClaim.Stays -> NetLine(Net.NeedsYou, claim.why, tag = "new-workspace-note", action = if (claim.update) t(R.string.updates_way) else null) { page.fleet.openUpdates(host) }
+        is StartClaim.Failed -> NetLine(Net.Failed, saidSentences(claim.why), tag = "new-workspace-problem", stirred = page.hints)
+        is StartClaim.Stays -> NetLine(Net.NeedsYou, claim.why, tag = "new-workspace-note", action = if (claim.update) t(R.string.updates_way) else null, stirred = page.hints) { page.fleet.openUpdates(host) }
         is StartClaim.Spent -> NetLine(Net.Limited, claim.why, tag = "new-workspace-spent")
         StartClaim.Withheld -> NetLine(Net.Terminal, t(R.string.new_work_withheld), tag = "new-workspace-withheld")
     }
@@ -435,38 +512,46 @@ private fun Going(start: Starting) {
     StepLine(t(R.string.new_work_starting), tag = "new-workspace-starting", detail = if (since < 3_000) null else duration(since))
 }
 
-/** The field as a chat has it: "+", the words, and Start. Once they are sent it is free, and waits for the conversation. */
+/** The field as a chat has it: "+", the words, and the button. Once they are sent it is free, and waits for the conversation. */
 @Composable
-private fun StartField(page: NewWork, now: StartNow, writes: (Boolean) -> Unit, start: () -> Unit) {
+private fun StartField(page: NewWork, view: StartView, press: () -> Unit) {
     val draft = page.draft
+    val now = view.now
     val sent = page.sent
     val asks = sent?.order?.asks ?: (!now.known || now.asks)
     val none = remember { TextFieldState() }
     val field = if (sent == null) draft.field else none
     val program = now.program
+    // "@" names what is in a folder: there has to be one, and nothing in the way of it.
+    val files = now.files != null && view.step == null
     val hints = when {
-        !asks -> listOf(t(R.string.new_work_name), t(R.string.new_work_name_short))
+        !asks -> listOf(t(R.string.start_name_hint), t(R.string.new_work_name_short))
         program == null -> listOf(t(R.string.new_work_message))
-        else -> listOf(t(R.string.new_work_ask, program.label), t(R.string.new_work_message))
+        else -> t(R.string.new_work_ask, program.label).let { ask -> listOfNotNull(if (files) "$ask " + t(R.string.start_files_hint) else null, ask, t(R.string.new_work_message)) }
     }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val typing = focused && keyboardUp()
-    // Where there is no project yet, its folder comes first.
-    KeyboardOnCall(page.calls, focus, there = sent == null && (!now.known || now.source != null), called = page::called)
+    // A button with a name needs the width: it stands under the words, as what is chosen besides does.
+    val named = sent == null && (view.step != null || view.verb != StartVerb.Start)
+    KeyboardOnCall(page.calls, focus, there = sent == null, called = page::called)
     ChatPill(field, hints, typing, Modifier,
-        files = { if (sent == null && (draft.files.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") { EnclosedFiles(draft.files, draft.reading, draft::remove) } },
+        files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
+            // Those that lie on the computer already, of a clone that did not come.
+            EnclosedThere(draft.there, draft::remove)
+            EnclosedFiles(draft.files, draft.reading, draft::remove)
+        } },
         add = { AddFiles(page.fleet, draft, enabled = sent == null && asks) },
-        act = { RoundButton(t(R.string.new_work_start), "start-workspace", sent == null && now.ready, waits = page.opening || sent == null && draft.reading.isNotEmpty(), press = start) },
+        act = { StartButton(page, view, press) },
         // Large words leave room for what stands over them.
-        share = if (largeText) .25f else .4f) {
+        share = if (largeText) .25f else .4f, under = named) {
         BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
             focused = it
-            writes(it)
+            page.fields(NewWork.Field.Words, it)
         }.onPreviewKeyEvent { key ->
-            // As in a chat: Return starts it, and with Shift begins a line. Held down it goes once.
+            // As in a chat: Return does what the button does, and with Shift begins a line. Held down it counts once.
             if (key.key != Key.Enter && key.key != Key.NumPadEnter || key.isShiftPressed) return@onPreviewKeyEvent false
-            if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0 && now.ready) start()
+            if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) press()
             true
         }.semantics { contentDescription = hints.first() }.tagged(if (sent == null) "new-workspace-task" else ""), enabled = sent == null,
             textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
@@ -477,6 +562,31 @@ private fun StartField(page: NewWork, now: StartNow, writes: (Boolean) -> Unit, 
                     words()
                 }
             })
+    }
+}
+
+/** The one button: the arrow of a chat where it only starts, else what it does by its name. While something is missing it is the step that leads there, in grey, and never cannot be
+ * pressed. */
+@Composable
+private fun StartButton(page: NewWork, view: StartView, press: () -> Unit) {
+    val sent = page.sent != null
+    val step = view.step
+    val waits = !sent && (page.opening || view.waits)
+    if (sent || step == null && view.verb == StartVerb.Start)
+        return RoundButton(t(R.string.new_work_start), "start-workspace", able = !sent && !waits, waits, lit = !sent && view.ready, press = press)
+    val words = t(step?.words ?: view.verb.words)
+    val source = remember { MutableInteractionSource() }
+    val ground = if (step == null) Brand.blue else ink.text.copy(alpha = .14f)
+    val tint = if (step == null) Brand.onBlue else ink.text
+    val reads = t(R.string.foot_file_waits)
+    Box(Modifier.heightIn(min = Measure.target).clickable(source, null, !waits, role = Role.Button, onClick = press).semantics { if (waits) stateDescription = reads }.tagged("start-workspace").padding(end = 5.dp),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.heightIn(min = 38.dp).clip(RoundedCornerShape(19.dp)).background(ground).indication(source, LocalIndication.current).padding(horizontal = Measure.margin, vertical = 6.dp),
+            Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Text(words, Modifier.weight(1f, false), color = tint, style = Type.row.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (waits) TurningRing(size = 16.dp, tint = tint, track = tint.copy(alpha = .3f))
+            else if (step == null && view.verb.starts) Glyph(G.ArrowUp, tint = tint, size = 18.dp.grown())
+        }
     }
 }
 

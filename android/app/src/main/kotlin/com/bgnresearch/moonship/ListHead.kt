@@ -85,7 +85,7 @@ private fun MenuRows.computerRows(fleet: Fleet, host: Computer, connect: (Comput
         }
         if (host.interactive && host.projects.available) {
             item(t(R.string.new_work_asked), G.Plus, "computer-new-work") { fleet.newWork(host) }
-            item(t(R.string.home_open_folder), G.FolderPlus, "computer-open-folder") { fleet.open(AddProject(host)) }
+            item(t(R.string.home_open_folder), G.FolderPlus, "computer-open-folder") { fleet.newFolder(host) }
             if (host.conversations.able) item(t(R.string.home_resume), G.RotateCcw, "computer-resume") { fleet.resume(host) }
         }
     }

@@ -181,7 +181,7 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
 
 /** How much a line is lit: whole as [stirred] goes up, and then less and less until it is as before. */
 @Composable
-private fun lit(stirred: Int, voice: Voice, words: String): Animatable<Float, AnimationVector1D> {
+internal fun lit(stirred: Int, voice: Voice, words: String): Animatable<Float, AnimationVector1D> {
     val light = remember { Animatable(0f) }
     val still = prefs.reduceMotion
     // What was typed before the line was there is not told by it.

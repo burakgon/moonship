@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.annotation.StringRes
 import com.bgnresearch.moonship.bridge.RepositoryPlace
 import java.util.Locale
 import org.json.JSONObject
@@ -7,7 +8,7 @@ import org.json.JSONObject
 /* What new work is for: a project of a computer's list, or what becomes one as the button is pressed, or none. */
 
 /** The three ways to begin, in the order they stand in. */
-internal enum class StartKind { Project, New, None }
+internal enum class StartKind(@StringRes val words: Int) { Project(R.string.start_project), New(R.string.start_new_kind), None(R.string.start_none) }
 
 /** Where a folder goes that a start makes. */
 internal data class StartPut(
@@ -73,6 +74,14 @@ internal sealed interface StartAim {
         is Lost -> JSONObject().put("is", "lost").put("name", name).put("from", from.json()).put("git", git)
         is New -> JSONObject().put("is", "new").put("put", put.json())
         is Loose -> JSONObject().put("is", "none").putOpt("folder", folder)
+    }
+
+    /** The same on another computer: a folder of the one before is none there. */
+    fun elsewhere(): StartAim = when (this) {
+        is Repository -> copy(put = StartPut(), failed = "", detail = "")
+        is New -> New(StartPut(leaf = put.leaf))
+        is Loose -> Loose()
+        is Folder, is Lost -> this
     }
 
     companion object {

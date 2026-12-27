@@ -139,8 +139,9 @@ class NewWorkTest {
         val both = branches("main", "topic", changed = 3)
         assertEquals(listOf(Triple("Project Folder", true, false), Triple("New Branch", false, false)), halves(there(folder), draft(), both))
         val now = StartNow(there(folder), draft(), both).halves(words)
-        assertEquals(StartHalf.Says.Plain("On main, with your 3 uncommitted files"), now[0].says)
-        assertEquals(StartHalf.Says.Plain("From main, in a folder of its own"), now[1].says)
+        // Where a sentence has no room for all of it there is a shorter one, which is true too.
+        assertEquals(StartHalf.Says.Plain(listOf("On main, with your 3 uncommitted files", "On main")), now[0].says)
+        assertEquals("From main, in a folder of its own", (now[1].says as StartHalf.Says.Plain).words)
         // Someone at work there is said before the files.
         assertEquals(StartHalf.Says.Busy("Codex is at work there now"), StartNow(there(folder, atWork = { listOf(Worker("Codex")) }), draft(), both).halves(words)[0].says)
         // Without Git, and before the first commit, there is nothing to choose; a computer that keeps one row for a folder starts a branch.

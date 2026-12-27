@@ -79,10 +79,10 @@ internal fun ProjectsScreen(fleet: Fleet, page: ProjectsPage) {
                     }
                 }
                 item("open/" + host.id) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { fleet.open(AddProject(host)) }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { fleet.newFolder(host) }
                         .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Glyph(G.FolderPlus, tint = ink.tint, size = 18.dp)
-                        Text(t(R.string.open_folder_here), color = ink.tint, fontSize = 15.sp)
+                        Text(t(R.string.home_open_folder), color = ink.tint, fontSize = 15.sp)
                     }
                 }
             }

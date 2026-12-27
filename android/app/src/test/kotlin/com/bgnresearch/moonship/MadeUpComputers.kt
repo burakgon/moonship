@@ -38,6 +38,8 @@ internal class MadeUp(val id: String, val name: String, val home: String) {
     var trying = false
     var begins = true
     var git = true
+    /** The line that puts Git there, where one is known. */
+    var install = ""
     var github: String? = "ada"
     var repositories: OwnRepositories? = null
     var profiles = listOf(AgentProfile("claude", "claude", "Claude Code"), AgentProfile("codex", "codex", "Codex"))
@@ -54,7 +56,7 @@ internal class MadeUp(val id: String, val name: String, val home: String) {
 
     fun there() = StartThere(id, name, ProjectListing(rows.toList(), listOf("claude", "codex"), true, true, listOf("claude", "codex"), listOf("claude"), false, profiles,
         LastStart("claude", LastStart.Place.Folder, always = "claude"), coming = coming.toList(), begins = begins, turns = begins), reached = reached, front = front, trying = trying,
-        places = if (begins && reached) Places(home, usual, last = emptyList(), general = listOf(home, "$home/Downloads", "$home/Desktop"), git = git, github = github, folders = folders.toList()) else null,
+        places = if (begins && reached) Places(home, usual, last = emptyList(), general = listOf(home, "$home/Downloads", "$home/Desktop"), git = git, gitInstall = install, github = github, folders = folders.toList()) else null,
         repositories = repositories, wrote = { wrote[it] ?: 0 })
 }
 
@@ -172,6 +174,14 @@ internal class Walk(one: Boolean = false) : StartAnswers {
     }
     private var at = 0 to 0
     fun mark() { at = page.calls to page.nameCalls }
+
+    /** The places it can go, each with what it means for the files there; the one that is chosen has a sign before it. */
+    fun halves(): List<String> = view.halves(StartWords(NewTabTest.english, Locale.ENGLISH)).map { half ->
+        (if (half.chosen && !half.alone) "✓ " else "") + half.title + ": " + when (val says = half.says) { is StartHalf.Says.Plain -> says.words; is StartHalf.Says.Busy -> says.words; is StartHalf.Says.Branch -> "a branch from ${says.from}"; is StartHalf.Says.Each -> says.from.first() }
+    }
+
+    /** A computer is taken off this phone. */
+    fun forget(one: MadeUp) { computers.remove(one) }
 
     // What is done on it.
 

@@ -1,9 +1,11 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.BeginOrder
+import com.bgnresearch.moonship.bridge.Directory
 import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.LeftBehind
 import com.bgnresearch.moonship.bridge.Looked
+import com.bgnresearch.moonship.bridge.RemoteFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -225,15 +227,27 @@ class StartWalkTest {
         new()
         kind(StartKind.New)
         assertFalse(page.path("sera"))
-        assertTrue(page.path("/srv/deneme/"))
+        assertTrue(page.path("/srv/deneme"))
         assertEquals("deneme" to "/srv / deneme", name to where())
+        // With a stroke at its end it only says where.
+        assertTrue(page.path("~/is/"))
+        assertEquals("deneme" to "~/is / deneme", name to where())
     }
 
     @Test fun withoutGitItIsAPlainFolder() = walk {
         studio.git = false
+        studio.install = "xcode-select --install"
         kind(StartKind.New)
         name("defter")
         says("A new folder, empty, without Git: no branches, no checkpoints.", "Install Git…")
+        // Where nobody knows the line that does it, it is not offered; and a clone is tried again once it is there.
+        studio.install = ""
+        says("A new folder, empty, without Git: no branches, no checkpoints.")
+        choose("github.com/example/ember", StartIn.Clone)
+        button("… Try Again")
+        studio.install = "xcode-select --install"
+        button("… Install Git…")
+        kind(StartKind.New)
         button("Create")
         press()
         says("Made just now, empty.")
@@ -746,5 +760,96 @@ class StartWalkTest {
         assertFalse(draft.empty)
         computer(bench)
         assertEquals(emptyList<String>() to listOf("photo.jpg"), draft.there to draft.missing)
+    }
+
+    // Where it goes.
+
+    @Test fun eachWayToBeginHasItsPlaces() = walk {
+        assertEquals(listOf("✓ Project Folder: On main, in your own files", "New Branch: From main, in a folder of its own"), halves())
+        page.room(StartRoom.Branch)
+        assertEquals(listOf("Project Folder: On main, in your own files", "✓ New Branch: a branch from main"), halves())
+        kind(StartKind.New)
+        assertEquals(emptyList<String>(), halves())
+        kind(StartKind.None)
+        assertEquals(listOf("✓ Home Folder: Your own files. Changes can’t be taken back", "Another Folder…: ~/Developer, Downloads or any other"), halves())
+        page.loose("/Users/ada/Downloads")
+        assertEquals(listOf("Home Folder: Your own files. Changes can’t be taken back", "✓ Downloads: ~/Downloads"), halves())
+        page.room(StartRoom.Home)
+        assertEquals("/Users/ada", where())
+        kind(StartKind.Project)
+        choose("kiln")
+        assertEquals(listOf("✓ Project Folder: In your own files", "New Branch: In a folder of its own"), halves())
+        choose("clips")
+        assertEquals(listOf("Project Folder: In your own files. Without Git there are no branches."), halves())
+        // A repository says from where its branch comes as far as that is known.
+        choose("github.com/example/ember", StartIn.Clone)
+        assertEquals(listOf("✓ Project Folder: On its default branch", "New Branch: From its default branch, in a folder of its own"), halves())
+        page.room(StartRoom.Branch)
+        assertEquals(listOf("Project Folder: On its default branch", "✓ New Branch: Named after your task, from its default branch"), halves())
+        stands["github.com/example/ember"] = Looked(Looked.State.Open, main = "trunk")
+        assertEquals(listOf("Project Folder: On trunk", "✓ New Branch: Named after your task, from trunk"), halves())
+        choose("https://github.com/example/ember/pull/812", StartIn.Clone)
+        assertTrue(halves().last(), halves().last().endsWith("from pull request #812") || halves().last().startsWith("New Branch: From pull request #812"))
+        stands["github.com/example/hollow"] = Looked(Looked.State.Empty)
+        choose("github.com/example/hollow", StartIn.Clone)
+        assertEquals(listOf("Project Folder: It is empty, so there is no branch to start from."), halves())
+    }
+
+    /** What was chosen on a computer that is on this phone no more is on no other one: a name and an address go along, a folder does not. */
+    @Test fun aComputerThatWasTakenOffLeavesNoFolderBehind() = walk {
+        kind(StartKind.New)
+        computer(mini)
+        name("defter")
+        page.put("/Users/ada/is")
+        words("Boş bir defter")
+        kind(StartKind.Project)
+        choose("https://github.com/example/ember")
+        computer(mini)
+        page.put("/Users/ada/is")
+        kind(StartKind.None)
+        computer(mini)
+        page.loose("/Users/ada/Downloads")
+        forget(mini)
+        says("The computer Downloads was on is no longer here. Choose another folder.")
+        button("… Change the Folder…")
+        assertNull(view.order("Pixel"))
+        page.room(StartRoom.Home)
+        stands("Studio", "Studio", "/Users/ada")
+        says("Nothing is added to your projects.")
+        kind(StartKind.New)
+        stands("defter", "Studio", "~/Developer / defter")
+        kind(StartKind.Project)
+        stands("ember", "Studio", "~/Developer / ember")
+        assertEquals("Boş bir defter", words)
+    }
+
+    // A computer's folders.
+
+    @Test fun aPathIsWrittenWholeOrFromTheHomeFolder() {
+        assertEquals("/Users/ada/is", StartFolders.typed(" ~/is/ ", "/Users/ada"))
+        assertEquals("/Users/ada", StartFolders.typed("~", "/Users/ada"))
+        assertEquals("/srv/www", StartFolders.typed("/srv/www", null))
+        assertEquals("/", StartFolders.typed("/", "/Users/ada"))
+        for (none in listOf("", "is", "~is", "./is")) assertNull(none, StartFolders.typed(none, "/Users/ada"))
+        // Before its computer has told where that is, it goes there as it stands.
+        assertEquals("~/is", StartFolders.typed("~/is/", null))
+    }
+
+    @Test fun theFoldersOfOneAreThoseThatCanBeOpened() {
+        fun file(name: String, directory: Boolean = false, link: Boolean = false) =
+            RemoteFile("/Users/ada/$name", null, null, if (directory) 0x4000 else if (link) 0xa000 else 0x8000, null, null)
+        val read = Directory("/Users/ada", listOf(file("notes", true), file(".ssh", true), file("Çizim", true), file("a.txt"), file("Developer", true), file("work", link = true)))
+        fun names(find: String = "") = StartFolders.of(read, find, java.text.Collator.getInstance(java.util.Locale.forLanguageTag("tr"))).map { it.name }
+        assertEquals(listOf("Çizim", "Developer", "notes", "work"), names())
+        assertEquals(listOf("Developer"), names("dev"))
+        assertEquals(emptyList<String>(), names("ssh"))
+    }
+
+    @Test fun notEveryFolderIsAProject() {
+        val home = "/Users/ada"
+        assertEquals(listOf(true, true, true, true, true), StartUse.entries.map { fits(it, "$home/is", home) })
+        // The whole disk is only where a folder goes, and the home folder is no repository.
+        assertEquals(listOf(StartUse.Parent), StartUse.entries.filter { fits(it, "/", home) })
+        assertEquals(listOf(StartUse.Open, StartUse.Loose, StartUse.Parent), StartUse.entries.filter { fits(it, home, home) })
     }
 }

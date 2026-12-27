@@ -46,6 +46,9 @@ internal class StartWorld(val sites: List<StartThere>, val answers: StartAnswers
 
     fun site(id: String?): StartThere? = sites.firstOrNull { it.id == id }
 
+    /** The computer that [draft] is for: where that one is on this phone no more, or none was named, another one, for the page always shows where the work goes. */
+    fun of(draft: StartDraft): StartThere? = site(draft.computer) ?: sites.firstOrNull { it.reached } ?: sites.firstOrNull()
+
     /** What a computer is called where several could be meant: with one alone nobody asks which. */
     fun named(id: String?): String? = site(id)?.name?.takeIf { many }
 
@@ -153,7 +156,9 @@ internal enum class StartRoom { Folder, Branch, Home, Other }
 internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who does it on the computer chosen, and where in a project of its list. */ val now: StartNow,
     /** What the page did last with what it is on. */ private val note: StartNote? = null) {
     val there get() = now.there
-    val aim get() = draft.aim
+    /** Its computer is on this phone no more: what was chosen there is nowhere else. */
+    private val strange = draft.computer != null && now.there != null && draft.computer != now.there.id
+    val aim = draft.aim?.let { aim -> if (strange && (aim is StartAim.New || aim is StartAim.Repository)) aim.elsewhere() else aim }
     val kind get() = draft.kind
     private val on get() = there?.id.orEmpty()
     private val typed = draft.name.text.toString()
@@ -178,7 +183,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     }
 
     /** What its line shows of that. None beside a sentence that is about an address: no name was typed yet. */
-    val where: StartWhere? get() = if (says.address) null else put?.let { (over, leaf) -> StartWhere(over, leaf.orEmpty()) } ?: folder?.let { StartWhere(null, it) }
+    val where: StartWhere? get() = if (says.address) null else put?.takeIf { coming == null }?.let { (over, leaf) -> StartWhere(over, leaf.orEmpty()) } ?: folder?.let { StartWhere(null, it) }
 
     /** The repository is on its way there. */
     val coming: Coming? = (aim as? StartAim.Repository)?.let { world.coming(it.place, on, folder.takeIf { _ -> it.put.own }) }
@@ -229,7 +234,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
 
     /** Nothing is offered to choose where it goes in there. */
     val whole: Boolean get() = when (val aim = aim) {
-        null -> now.source == null
+        null -> now.source == null || now.away
         is StartAim.New, is StartAim.Lost -> true
         is StartAim.Repository -> looked?.closed == true || looked?.state == Looked.State.NoGit || coming?.terminal != null
         else -> false
@@ -250,6 +255,36 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
     }
     /** The repository has no commit yet, and so nothing a branch could start from. */
     val hollow: Boolean get() = looked?.state == Looked.State.Empty
+
+    /** The places it can go, as their card shows them: both where there are two to choose from, else the only one with why there is no other. None while that is not to be chosen, as
+     * where it is made anew or its project is not there. */
+    fun halves(say: StartWords): List<StartHalf> {
+        if (whole) return emptyList()
+        val chosen = room
+        fun half(kind: StartHalf.Kind, title: String, says: List<String>, room: StartRoom, more: Boolean = false) =
+            StartHalf(kind, title, StartHalf.Says.Plain(says), chosen == room, alone = false, more = more && chosen == room)
+        fun half(kind: StartHalf.Kind, title: String, says: String, room: StartRoom, more: Boolean = false) = half(kind, title, listOf(says), room, more)
+        fun alone(says: String) = listOf(StartHalf(StartHalf.Kind.Folder, say.folder, StartHalf.Says.Plain(says)))
+        return when (val aim = aim) {
+            null -> now.halves(say)
+            is StartAim.Loose -> {
+                val other = aim.folder
+                listOf(half(StartHalf.Kind.Home, say.home, say.homeAbout, StartRoom.Home),
+                    half(StartHalf.Kind.Other, other?.let { visibleText(it.leaf) } ?: say.another, other?.let { visibleText(abbreviate(it)) } ?: say.anotherAbout(there?.places?.usual?.let(::abbreviate)), StartRoom.Other, more = true))
+            }
+            is StartAim.Folder -> if (!aim.git) alone(say.plain) else {
+                val busy = say.busy(there?.atWork(aim.folder).orEmpty())
+                listOf(half(StartHalf.Kind.Folder, say.folder, say.folder(null, null), StartRoom.Folder).let { if (busy == null) it else it.copy(says = StartHalf.Says.Busy(busy)) },
+                    half(StartHalf.Kind.Branch, say.branch, if (chosen == StartRoom.Branch) listOf(say.unnamed(null)) else say.branchWays(null), StartRoom.Branch))
+            }
+            is StartAim.Repository -> if (hollow) alone(say.hollow) else {
+                val branch = (aim.place.branch ?: looked?.branch?.ifEmpty { null } ?: looked?.main?.ifEmpty { null })?.let(::visibleText)
+                listOf(half(StartHalf.Kind.Folder, say.folder, say.cloned(visibleText(aim.place.shown).takeIf { aim.from != null }, branch), StartRoom.Folder),
+                    half(StartHalf.Kind.Branch, say.branch, say.fresh(aim.place.pull?.let(say::pull) ?: branch, chosen == StartRoom.Branch), StartRoom.Branch))
+            }
+            is StartAim.New, is StartAim.Lost -> emptyList()
+        }
+    }
 
     /** What the button asks of the computer, and [by] which device; null while something is missing. Of a project of the list it is what a start always was, but for a branch
      * or a pull request that its computer has to fetch first. */
@@ -293,10 +328,18 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         return (if (other) inFolder(usual, aim.place.owner) else usual) to leaf
     }
 
+    /** It is known how the computer gets Git: else that is the person's to do. */
+    private val installs get() = there?.places?.gitInstall?.isNotEmpty() == true
+
+    /** What Git or a server said behind the sentence. */
+    val detail: String get() = (aim as? StartAim.Repository)?.let { aim -> if (aim.failed.isNotEmpty()) aim.detail else looked?.takeIf { it.closed }?.why }.orEmpty()
+
     // In this order: what stops the start, what one has already, what is so of it.
     private fun say(): StartSays {
         val there = there ?: return StartSays(step = StartStep.Choose)
         val chosen = aim != null || now.source != null
+        if (strange && aim is StartAim.Folder) return StartSays(StartSentence.Left(name, null), step = StartStep.Choose)
+        if (strange) (aim as? StartAim.Loose)?.folder?.let { return StartSays(StartSentence.LeftFolder(it.leaf), step = StartStep.ChangeFolder) }
         if (there.trying) return StartSays(StartSentence.Connecting, step = StartStep.Connecting)
         if (chosen && !there.reached) return StartSays(StartSentence.Off, step = StartStep.Connect, bad = true)
         if (there.older && needs) return StartSays(StartSentence.Older(there.name), step = StartStep.Update)
@@ -342,8 +385,9 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         }
         if (aim.failed.isNotEmpty()) return StartSays(StartSentence.Failed(aim.failed), listOf(StartAct.Details).takeIf { aim.detail.isNotEmpty() }.orEmpty(), bad = true)
         val looked = looked
-        if (looked?.state == Looked.State.NoGit || there.places?.git == false) return StartSays(StartSentence.NoGit(there.name), step = StartStep.InstallGit, bad = true)
-        if (looked?.closed == true) return StartSays(StartSentence.Unreadable(there.name, aim.place.shown), step = if (looked.sign == Looked.Sign.GitHub) StartStep.SignIn else StartStep.TryAgain, bad = true)
+        if (looked?.state == Looked.State.NoGit || there.places?.git == false) return StartSays(StartSentence.NoGit(there.name), step = if (installs) StartStep.InstallGit else StartStep.TryAgain, bad = true)
+        if (looked?.closed == true) return StartSays(StartSentence.Unreadable(there.name, aim.place.shown), listOf(StartAct.Details).takeIf { looked.why.isNotEmpty() }.orEmpty(),
+            if (looked.sign == Looked.Sign.GitHub) StartStep.SignIn else StartStep.TryAgain, bad = true)
         if (!aim.put.own) world.has(aim.place, there.id)?.let { return StartSays(StartSentence.Has(world.named(there.id)), step = StartStep.SwitchTo, to = it) }
         if (folder?.let { world.taken(there.id, it) } != null) return StartSays(StartSentence.FolderTaken, step = StartStep.ChangeFolder)
         folder?.let { unwritable(there, it) }?.let { return it }
@@ -362,7 +406,7 @@ internal class StartView(val draft: StartDraft, val world: StartWorld, /** Who d
         val git = there.places?.git != false
         val checked = folder?.let { world.answers.checked(there.id, it) }
         val made = StartSentence.New(git, checked?.makes?.firstOrNull(), checked?.inside?.ifEmpty { null })
-        val install = if (git) emptyList() else listOf(StartAct.InstallGit)
+        val install = if (git || !installs) emptyList() else listOf(StartAct.InstallGit)
         val leaf = put?.second ?: FolderName.of(typed)
         if (leaf == null) return StartSays(if (typed.isBlank()) made else StartSentence.Unnamed, if (typed.isBlank()) install else emptyList(), StartStep.Name)
         val folder = folder ?: return StartSays(made, install)

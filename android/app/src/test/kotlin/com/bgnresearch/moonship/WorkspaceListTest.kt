@@ -40,13 +40,13 @@ class WorkspaceListTest {
         val work = row("3", "shop", "/home/sam/shop", "Fix it", folder = "/home/sam/moonship/fix-it")
         fun listing(vararg rows: WorkspaceInfo) = ProjectListing(rows.toList())
         // A row that was not there before is it, whatever its folder is called there.
-        assertEquals("2", opened(listing(shop, inner), setOf("1"), "/Volumes/Sam/Work/shop")?.id)
+        assertEquals("2", added(listing(shop, inner), setOf("1"), "/Volumes/Sam/Work/shop")?.id)
         // It is a project already: the row whose folder ends as was typed, the shortest of several, and no other.
         val before = setOf("1", "2", "3")
-        for (typed in listOf("/home/sam/shop", "~/shop", " ~/shop/ ")) assertEquals(typed, "1", opened(listing(inner, work, shop), before, typed)?.id)
-        assertEquals("2", opened(listing(shop, inner, work), before, "~/work/shop")?.id)
-        assertNull(opened(listing(shop, inner, work), before, "~/hop"))
-        assertNull(opened(listing(), before, "~/shop"))
+        for (typed in listOf("/home/sam/shop", "~/shop", " ~/shop/ ")) assertEquals(typed, "1", added(listing(inner, work, shop), before, typed)?.id)
+        assertEquals("2", added(listing(shop, inner, work), before, "~/work/shop")?.id)
+        assertNull(added(listing(shop, inner, work), before, "~/hop"))
+        assertNull(added(listing(), before, "~/shop"))
     }
 
     @Test fun theHomeFolderReadsAsTilde() {

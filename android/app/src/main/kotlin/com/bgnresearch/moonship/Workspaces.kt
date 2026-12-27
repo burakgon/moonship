@@ -303,8 +303,9 @@ private fun NoRow(page: ListPage, host: Computer, away: Boolean, reading: Boolea
             host.openShell()
         }
         filter != "all" -> nothing(query, filter)
-        else -> PlaceWords(t(R.string.home_no_work), action = t(R.string.home_open_folder), icon = G.FolderOpen,
-            second = if (host.conversations.able) t(R.string.home_resume) else null, onSecond = { fleet.resume(host) }) { fleet.beginFirst(host) }
+        // Its page has every way to begin.
+        else -> PlaceWords(t(R.string.home_no_work), action = t(R.string.new_work), icon = G.FolderOpen,
+            second = if (host.conversations.able) t(R.string.home_resume) else null, onSecond = { fleet.resume(host) }) { fleet.newWork(host) }
     }
     PlaceState(place, name, tag = "list-place", retry = { scope.launch { host.projects.refresh(explicit = true) } },
         failed = t(R.string.home_unread, name), empty = words)

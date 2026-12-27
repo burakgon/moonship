@@ -278,11 +278,11 @@ internal class StartNow(
         val branch = StartHalf(StartHalf.Kind.Branch, say.branch, when {
             starts != null -> if (chosen) StartHalf.Says.Each(starts, several.taking.map { it.from }.distinct().singleOrNull()) else StartHalf.Says.Plain(say.branches(starts))
             chosen -> StartHalf.Says.Branch(base)
-            else -> StartHalf.Says.Plain(say.branch(base))
+            else -> StartHalf.Says.Plain(say.branchWays(base))
         }, chosen, alone = !sharesFolder, more = chosen && (several != null || (branches?.bases?.size ?: 0) > 1))
         if (!sharesFolder) return listOf(branch)
         val heads = heads
-        val folder = if (heads.size > 1) say.folders(heads, branches?.changed) else listOf(say.folder(head, branches?.changed))
+        val folder = if (heads.size > 1) say.folders(heads, branches?.changed) else say.folderWays(head, branches?.changed)
         return listOf(StartHalf(StartHalf.Kind.Folder, say.folder, busy?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(folder), chosen = !chosen, alone = false), branch)
     }
 

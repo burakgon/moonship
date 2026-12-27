@@ -671,9 +671,9 @@ internal class HomeListFlowTest : Tour() {
         waitFor("the computer tells of conversations", 30_000) { host.conversations.able }
         wait("list-place-action")
         tap("list-place-action")
-        waitFor("a folder") { fleet.panel is AddProject }
+        waitFor("where work can begin") { fleet.panel is NewWork }
         back()
-        waitFor("the folders away") { fleet.panel == null }
+        waitFor("the page away") { fleet.panel == null }
         wait("list-place-second")
         tap("list-place-second")
         waitFor("the conversations") { fleet.panel is ResumeSheet }

@@ -50,6 +50,8 @@ internal sealed interface StartSentence {
 
     // Without a project.
     data object Loose : StartSentence
+    /** The computer the folder was on is not on this phone any more. */
+    data class LeftFolder(val name: String) : StartSentence
     data class IsProject(val name: String) : StartSentence
 
     // Of a conversation that becomes a project.
@@ -182,6 +184,7 @@ internal class StartTells(private val words: Words, locale: Locale) {
         is StartSentence.Elsewhere -> say(R.string.start_elsewhere, on(sentence.computer))
         is StartSentence.Unwritable -> say(R.string.start_unwritable, visibleText(abbreviate(sentence.folder)))
         StartSentence.Loose -> say(R.string.start_loose)
+        is StartSentence.LeftFolder -> say(R.string.start_left_folder, visibleText(sentence.name))
         is StartSentence.IsProject -> say(R.string.start_is_project, visibleText(sentence.name))
         StartSentence.GoesThere -> say(R.string.turn_there)
         StartSentence.NotAddedAsItIs -> say(R.string.turn_not_added)
@@ -211,6 +214,10 @@ internal class StartTells(private val words: Words, locale: Locale) {
         return say(if (one) R.string.start_stays_one else R.string.start_stays_some, words.listed(parts), on(computer))
     }
 
+    /** "rename_photos.py stayed in ~.", once the conversation of these files goes on elsewhere; none where nothing stayed. */
+    fun stayed(names: List<String>, folder: String): String? =
+        if (names.isEmpty() || folder.isEmpty()) null else files(names, on(abbreviate(folder)), R.string.turn_stayed_one, R.string.turn_stayed_some)
+
     /** Files that stay somewhere, by their names or, from three on, by how many they are. */
     private fun files(names: List<String>, where: String, one: Int, some: Int): String {
         val told = if (names.size > 2) say(R.plurals.turn_files, names.size) else words.listed(names.map(::visibleText))
@@ -225,6 +232,37 @@ internal class StartTells(private val words: Words, locale: Locale) {
         StartAct.InstallGit -> say(R.string.start_install_git)
         is StartAct.SwitchTo -> say(R.string.start_switch)
         is StartAct.CloneHere -> say(R.string.start_clone_here, to(act.to))
+    }
+
+    // Of the list.
+
+    fun findThere(computer: String) = say(R.string.start_find_there, on(computer))
+    /** Over one's repositories on GitHub, those that this computer does not have. */
+    fun hub(computer: String) = say(R.string.start_group_hub, on(computer))
+    fun onIt(computer: String) = say(R.string.start_group_there, on(computer))
+    fun found(computer: String) = say(R.string.start_found, on(computer))
+    fun anyFolder(computer: String) = say(R.string.start_begin_open, on(computer))
+    /** Computers that could not be asked. */
+    fun silent(computers: List<String>) = say(if (computers.size == 1) R.string.start_silent else R.string.start_silent_some, words.listed(computers.map(::visibleText)))
+
+    fun say(side: StartSide): String = when (side) {
+        StartSide.Cloning -> say(R.string.start_cloning)
+        StartSide.Off -> say(R.string.not_connected)
+        StartSide.Archived -> say(R.string.home_archived)
+        is StartSide.Plain -> visibleText(side.words)
+        StartSide.Public -> say(R.string.start_public)
+        StartSide.Private -> say(R.string.start_private)
+        is StartSide.Also -> if (side.more == 0) say(R.string.start_also_on, on(side.computer)) else say(R.plurals.start_also_on_more, side.more, on(side.computer))
+    }
+
+    /** What it means to go on with something on another computer. */
+    fun say(means: StartMeans): String = when (means) {
+        is StartMeans.There -> visibleText(abbreviate(means.folder)).let { if (means.fork.isEmpty()) it else say(R.string.start_on_fork, it, visibleText(means.fork)) }
+        is StartMeans.Usual -> visibleText(abbreviate(means.folder))
+        StartMeans.Clone -> say(R.string.start_on_clone)
+        StartMeans.NotThereClone -> say(R.string.start_on_not_clone)
+        StartMeans.NotThere -> say(R.string.start_on_not)
+        StartMeans.Off -> say(R.string.not_connected)
     }
 
     /** Where something goes, by a computer's name. */

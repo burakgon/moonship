@@ -181,6 +181,9 @@ internal class StartDraft(
     /** It is as it went with its last start. */
     val unchanged get() = reading.isEmpty() && start?.let { ask.same(it.order.ask) } == true
 
+    /** Its last start did not come about, or nobody knows, and there is no project in whose rows it could stand: its page is the one place where that is told. */
+    val stray get() = start?.let { it.failure != null && (it.order.begin != null || it.order.loose != null) } == true
+
     /** Nothing is written, and nothing is on its way here. */
     val empty by derivedStateOf { files.isEmpty() && this.there.isEmpty() && reading.isEmpty() && field.text.isBlank() }
     /** The words are more than an agent is started with. */
@@ -590,7 +593,7 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
     /** The same for work without a project on [computer], in whichever folder. */
     fun loose(computer: String): StartDraft? = waits { it.computer == computer && it.aim is StartAim.Loose }
 
-    private fun waits(which: (StartDraft) -> Boolean) = all.lastOrNull { it.page == null && it.start == null && it.holds && which(it) }
+    private fun waits(which: (StartDraft) -> Boolean) = all.lastOrNull { it.page == null && (it.start == null || it.stray) && it.holds && which(it) }
 
     fun byId(id: String): StartDraft? = all.firstOrNull { it.id == id }
 

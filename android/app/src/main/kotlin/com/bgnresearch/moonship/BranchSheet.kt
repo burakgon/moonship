@@ -101,7 +101,7 @@ internal class BranchSheet(val page: NewWork) : Panel, Overlay {
 @Composable
 internal fun BranchSheetScreen(fleet: Fleet, sheet: BranchSheet) {
     val page = sheet.page
-    val now = page.now()
+    val now = page.shown().now
     // Other words stand in the field: a branch would be chosen for them.
     LaunchedEffect(page.draft === sheet.draft) { if (page.draft !== sheet.draft) fleet.close(sheet) }
     val several = now.several

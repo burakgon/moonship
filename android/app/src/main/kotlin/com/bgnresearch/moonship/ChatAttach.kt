@@ -243,6 +243,12 @@ internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>
     for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, remove = null)
 }
 
+/** Files that lie on the computer already, by their paths there. */
+@Composable
+internal fun EnclosedThere(paths: List<String>, remove: (String) -> Unit) {
+    for (path in paths) Enclosed(visibleText(path.substringAfterLast('/')), null, { Glyph(G.File, tint = ink.muted, size = 18.dp) }) { remove(path) }
+}
+
 private fun named(file: JSONObject) = file.optString("name").ifEmpty { file.optString("path").substringAfterLast('/') }
 private fun size(app: Context, file: JSONObject) = file.optLong("bytes").takeIf { it > 0 }?.let { Formatter.formatShortFileSize(app, it) }
 

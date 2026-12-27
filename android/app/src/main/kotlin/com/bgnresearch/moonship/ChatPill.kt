@@ -64,10 +64,10 @@ internal fun PillHint(hints: List<String>) {
  * that go with them over it. Where each of them stands is found while measuring, so whatever comes and goes round the field, it stays
  * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [brief], the shortest of them is enough where the word beside
  * who answers needs the room, and that word has none where the field says [more] in their place; [typing] while the keyboard is up for it; [share] is what of the
- * window over the keyboard its words may take. */
+ * window over the keyboard its words may take. A button that says its name leaves the words no room beside it: they stand over the controls then, [under] which these are. */
 @Composable
 internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, brief: Boolean = false, more: Boolean = false, files: @Composable () -> Unit, add: @Composable () -> Unit,
-    who: @Composable () -> Unit = {}, act: @Composable () -> Unit, share: Float = SHARE, words: @Composable () -> Unit) {
+    who: @Composable () -> Unit = {}, act: @Composable () -> Unit, share: Float = SHARE, under: Boolean = false, words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
     val keys = WindowInsets.ime
@@ -76,7 +76,8 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
         val loose = Constraints()
         val top = tops.firstOrNull()?.measure(Constraints(maxWidth = width))
         val plus = adds.firstOrNull()?.measure(loose)
-        val button = acts.firstOrNull()?.measure(loose)
+        // One that says its name may need all there is beside the "+".
+        val button = acts.firstOrNull()?.measure(Constraints(maxWidth = (width - (plus?.width ?: 0)).coerceAtLeast(0)))
         val end = button?.width ?: Measure.margin.roundToPx()
         val start = plus?.width ?: Measure.margin.roundToPx()
         val text = field.text
@@ -99,9 +100,9 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
         // What stands in one line needs no more of them where there is more room: it is not laid out again to find that out.
         val besides = lines(between - mark)
         val beside = if (besides <= 1) besides else lines(between)
-        val shape = pillShape(if (beside <= 1) beside else lines(across), beside, besides, most, (controls - LIFT.toPx()) / line,
-            resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx(),
-            low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight)
+        val low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight
+        val shape = if (under && !low) PillShape(under = true, who = true) else pillShape(if (beside <= 1) beside else lines(across), beside, besides, most, (controls - LIFT.toPx()) / line,
+            resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx(), low = low)
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.
         val spare = if (shape.under) width - start - end else if (text.isEmpty() && !typing && !more) {
             val said = widths(measurer, hints, least = false)[if (brief) hints.lastIndex else hintIn(hinted, between - mark)]

@@ -75,10 +75,15 @@ data class ComingNow(
     val order: BeginOrder? = null,
     /** and all that was written for it and not sent, in order: both for the page that comes back. */
     val said: List<String> = emptyList(),
+    /** A person stopped it: that is why it did not come. */
+    val stopped: Boolean = false,
+    /** The files of what was [said] that reached that computer, by their paths there. */
+    val files: List<String> = emptyList(),
 )
 
 /** What [ComingNow] says of the one that [Coming.id] names. The computer tells no more of its own accord than that it goes on: who shows it asks once a second. */
 suspend fun ProjectDirectory.coming(id: String): ComingNow = call("coming", id) {
     ComingNow(Coming.State.of(opt("state")), (opt("percent") as? Number)?.toInt()?.takeIf { it in 0..100 }, optString("waits").take(256),
-        written("why"), written("detail", 16_384), (opt("order") as? JSONObject)?.let(BeginOrder::of), optJSONArray("said").strings())
+        written("why"), written("detail", 16_384), (opt("order") as? JSONObject)?.let(BeginOrder::of), optJSONArray("said").strings(), opt("stopped") == true,
+        optJSONArray("attached").objects().map { it.folder("path") }.filter(String::isNotEmpty))
 }

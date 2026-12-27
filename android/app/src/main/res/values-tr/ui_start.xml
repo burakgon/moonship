@@ -104,9 +104,11 @@
     <string name="start_elsewhere">%1$s bu adda bir proje var.</string>
     <string name="start_unwritable">%1$s klasörüne yazılamıyor.</string>
     <string name="start_loose">Projelerinize eklenmez.</string>
+    <string name="start_left_folder">%1$s klasörünün bulunduğu bilgisayar artık burada değil. Başka bir klasör seçin.</string>
     <string name="start_is_project">Burası %1$s projesi.</string>
     <string name="start_lacks">%1$s %2$s yok</string>
     <!-- İşin başlayabileceği her şeyin listesi -->
+    <string name="start_clone_title">Depo Klonla</string>
     <string name="start_find">Proje, klasör ya da depo arayın</string>
     <string name="start_find_repository">Depo arayın ya da adres yapıştırın</string>
     <string name="start_find_there">%1$s proje ya da klasör arayın</string>
@@ -115,7 +117,6 @@
     <string name="start_group_hub">GitHub’ınızda olup %1$s olmayanlar</string>
     <string name="start_group_address">Bir deponun adresi</string>
     <string name="start_group_there">%1$s bulunan projeleriniz</string>
-    <string name="start_group_open">Klasörün olduğu bilgisayar</string>
     <string name="start_public">Herkese Açık</string>
     <string name="start_private">Özel</string>
     <string name="start_also_on">%1$s var</string>
@@ -132,7 +133,6 @@
     <string name="start_new_named">Yeni Proje “%1$s”…</string>
     <string name="start_sign_in">GitHub’da Oturum Aç…</string>
     <string name="start_all">Tüm Projeler</string>
-    <string name="start_open_folder">Klasör Aç…</string>
     <string name="start_clone_asked">Depo Klonla…</string>
     <!-- Hangi bilgisayarda, ve bunun seçilen için ne demek olduğu -->
     <string name="start_on_clone">Oraya klonlanacak</string>
@@ -142,6 +142,38 @@
     <!-- Yeni klasörün konacağı yer -->
     <string name="start_put">Konacağı yer</string>
     <string name="start_path">Yolun tamamı</string>
+    <string name="start_path_wrong">Klasör yolu / ya da ~ ile başlar.</string>
+    <!-- Bir bilgisayarın klasörleri, birini seçmek için -->
+    <string name="start_choose_folder">Klasörü Seç</string>
+    <string name="start_find_folder">Klasör arayın ya da yol yazın</string>
+    <string name="start_type_path">/ ya da ~ ile başlayan bir yol yazın</string>
+    <string name="start_no_files">%1$s bilgisayarının klasörleri burada listelenemiyor. Birinin yolunu yazın.</string>
+    <string name="start_no_folders">İçinde klasör yok</string>
+    <string name="start_folders_above">Üstündeki klasörleri göster</string>
+    <string name="start_folder_project">Proje</string>
+    <string name="start_folder_git">Git</string>
+    <string name="start_folder_many">İçinde listelenemeyecek kadar çok dosya var.</string>
+    <string name="start_folder_gone">Bu klasör artık orada değil.</string>
+    <!-- Her yerin oradaki dosyalar için ne demek olduğu -->
+    <string name="start_half_home">Kendi dosyalarınız. Değişiklikler geri alınamaz</string>
+    <string name="start_half_another">%1$s, İndirilenler ya da başka biri</string>
+    <string name="start_half_any">Başka herhangi biri</string>
+    <string name="start_half_pushed">%1$s deposuna gönderildiği gibi</string>
+    <string name="start_half_on">%1$s</string>
+    <string name="start_half_default">Varsayılan dalında</string>
+    <string name="start_half_from_default">varsayılan dalından</string>
+    <string name="start_half_no_git">Kendi dosyalarınızda. Git olmadan dal olmaz.</string>
+    <string name="start_half_hollow">Boş olduğu için başlanacak bir dal yok.</string>
+    <!-- Sürmeden önce sorulanlar -->
+    <string name="start_publish_title">%1$s GitHub’da yayımlansın mı?</string>
+    <string name="start_publish_private">Özel Olarak Yayımla</string>
+    <string name="start_publish_public">Herkes Görebilsin Diye Yayımla</string>
+    <string name="start_publish_about">GitHub hesabınızda “%1$s” adlı bir depo oluşturulur ve commit’lenmiş olanlar oraya gönderilir. Adını sonra GitHub’da değiştirebilirsiniz.</string>
+    <string name="start_publish_keys">Commit’lerinde anahtara benzeyen dosyalar var: %1$s. Bunlar da GitHub’a gider ve geçmişinde kalır.</string>
+    <string name="start_publish_more">%1$d dosya daha</string>
+    <string name="start_several">%1$s bunlardan hangisi?</string>
+    <string name="start_differs">Bu başka bir depo olabilir</string>
+    <string name="start_differs_anyway">Yine de Kullan</string>
     <!-- Sayfanın altında: zaten olanlar -->
     <string name="start_found">%1$s bulunanlar</string>
     <string name="start_found_about">Ajanlarınızın çalıştığı yerler</string>
@@ -156,5 +188,6 @@
     <string name="start_made_bare">%1$s, %2$s yapıldı, Git’li, ilk commit’siz.</string>
     <string name="start_made_plain">%1$s, %2$s yapıldı, Git’siz.</string>
     <string name="start_added">%1$s, %2$s projelerinize eklendi.</string>
+    <string name="start_stands">Proje yerinde, ama içinde bir şey başlatılamadı.</string>
     <string name="start_file_lost">%1$s, %2$s bilgisayarına ulaşmadı: %3$s</string>
 </resources>

@@ -19,7 +19,6 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is Panel.Why -> Why(fleet, page.host)
         is Panel.Diagnostics -> Diagnostics(fleet, page.host)
         is ShareDraft -> ShareDraftScreen(fleet, page)
-        is AddProject -> AddProjectScreen(fleet, page)
         is Address -> AddressForm(fleet, page)
         is AlternateAddress -> AlternateAddressScreen(fleet, page)
         is DiscoveryPage -> DiscoveryScreen(page)
@@ -61,6 +60,7 @@ internal fun SheetScreen(fleet: Fleet, sheet: Panel) {
         is ResumeSheet -> ResumeSheetScreen(fleet, sheet)
         is NewTab -> NewTabSheet(fleet, sheet)
         is BranchSheet -> BranchSheetScreen(fleet, sheet)
+        is StartSheet -> StartSheetScreen(fleet, sheet)
         else -> Unit
     }
 }
@@ -96,7 +96,6 @@ internal val Panel.computer: Computer? get() = when (this) {
     is Panel.Why -> host
     is Panel.Diagnostics -> host
     is ShareDraft -> target.host
-    is AddProject -> host
     is Address -> existing
     is AlternateAddress -> host
     is DiscoveryPage, is Pairing -> null

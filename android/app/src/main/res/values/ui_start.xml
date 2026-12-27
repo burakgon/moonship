@@ -104,9 +104,11 @@
     <string name="start_elsewhere">%1$s has one of that name.</string>
     <string name="start_unwritable">Nothing can be written in %1$s.</string>
     <string name="start_loose">Nothing is added to your projects.</string>
+    <string name="start_left_folder">The computer %1$s was on is no longer here. Choose another folder.</string>
     <string name="start_is_project">That is %1$s.</string>
     <string name="start_lacks">%1$s is not on %2$s</string>
     <!-- The list of all that work can begin in -->
+    <string name="start_clone_title">Clone Repository</string>
     <string name="start_find">Find a project, a folder or a repository</string>
     <string name="start_find_repository">Find a repository, or paste an address</string>
     <string name="start_find_there">Find a project or a folder on %1$s</string>
@@ -115,7 +117,6 @@
     <string name="start_group_hub">On your GitHub, not on %1$s</string>
     <string name="start_group_address">A repository’s address</string>
     <string name="start_group_there">Your projects on %1$s</string>
-    <string name="start_group_open">Open Folder on</string>
     <string name="start_public">Public</string>
     <string name="start_private">Private</string>
     <string name="start_also_on">On %1$s</string>
@@ -132,7 +133,6 @@
     <string name="start_new_named">New Project “%1$s”…</string>
     <string name="start_sign_in">Sign In to GitHub…</string>
     <string name="start_all">All Projects</string>
-    <string name="start_open_folder">Open Folder…</string>
     <string name="start_clone_asked">Clone Repository…</string>
     <!-- On which computer, and what that means for what is chosen -->
     <string name="start_on_clone">Will be cloned there</string>
@@ -142,6 +142,38 @@
     <!-- Where a new folder goes -->
     <string name="start_put">Put it in</string>
     <string name="start_path">The whole path</string>
+    <string name="start_path_wrong">A folder is named from / or from ~.</string>
+    <!-- A computer’s folders, to choose one -->
+    <string name="start_choose_folder">Choose Folder</string>
+    <string name="start_find_folder">Find a folder, or type a path</string>
+    <string name="start_type_path">Type a path from / or from ~</string>
+    <string name="start_no_files">The folders of %1$s cannot be listed here. Type the path of one.</string>
+    <string name="start_no_folders">No folders in it</string>
+    <string name="start_folders_above">Show the folders above it</string>
+    <string name="start_folder_project">Project</string>
+    <string name="start_folder_git">Git</string>
+    <string name="start_folder_many">There are too many files in it to list.</string>
+    <string name="start_folder_gone">This folder is not there any more.</string>
+    <!-- What each place means for the files there -->
+    <string name="start_half_home">Your own files. Changes can’t be taken back</string>
+    <string name="start_half_another">%1$s, Downloads or any other</string>
+    <string name="start_half_any">Any other one</string>
+    <string name="start_half_pushed">As pushed to %1$s</string>
+    <string name="start_half_on">On %1$s</string>
+    <string name="start_half_default">On its default branch</string>
+    <string name="start_half_from_default">its default branch</string>
+    <string name="start_half_no_git">In your own files. Without Git there are no branches.</string>
+    <string name="start_half_hollow">It is empty, so there is no branch to start from.</string>
+    <!-- What is asked before it goes on -->
+    <string name="start_publish_title">Publish %1$s to GitHub?</string>
+    <string name="start_publish_private">Publish Privately</string>
+    <string name="start_publish_public">Publish for Anyone to See</string>
+    <string name="start_publish_about">GitHub makes a repository “%1$s” on your account, and what is committed is pushed to it. Its name can be changed on GitHub after.</string>
+    <string name="start_publish_keys">Its commits hold files that look like keys: %1$s. They go to GitHub with it, and stay in its history.</string>
+    <string name="start_publish_more">%1$d more</string>
+    <string name="start_several">Which of them is %1$s?</string>
+    <string name="start_differs">That may be another repository</string>
+    <string name="start_differs_anyway">Use It Anyway</string>
     <!-- Under the page: what is there already -->
     <string name="start_found">Found on %1$s</string>
     <string name="start_found_about">Where your agents have worked</string>
@@ -156,5 +188,6 @@
     <string name="start_made_bare">Made %1$s on %2$s, with Git, without a first commit.</string>
     <string name="start_made_plain">Made %1$s on %2$s, without Git.</string>
     <string name="start_added">Added %1$s on %2$s to your projects.</string>
+    <string name="start_stands">The project is there, but nothing started in it.</string>
     <string name="start_file_lost">%1$s did not reach %2$s: %3$s</string>
 </resources>

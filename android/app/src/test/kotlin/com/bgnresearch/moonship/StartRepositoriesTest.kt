@@ -349,12 +349,12 @@ class StartRepositoriesTest {
             val now = StartNow(there(listing), draft(listing.workspaces[0]), read)
             assertNull(now.several)
             assertEquals(StartHalf.Says.Branch("main"), branch(now))
-            assertEquals(StartHalf.Says.Plain("On half-done, in your own files"), halves(now)["Project Folder"])
+            assertEquals("On half-done, in your own files", (halves(now)["Project Folder"] as StartHalf.Says.Plain).words)
             assertNull(now.order()!!.ask.ticks)
         }
         val acme = Examples.folderOfOne()[0]
         val now = StartNow(there(folder.with(workspaces = listOf(acme))), draft(acme, StartPlace.Folder), null)
-        assertEquals(StartHalf.Says.Plain("On main, in your own files"), halves(now)["Project Folder"])
+        assertEquals("On main, in your own files", (halves(now)["Project Folder"] as StartHalf.Says.Plain).words)
         // One of several that is told alone is one.
         assertNull(StartNow(there(), draft(), read { all -> all.put("repositories", JSONArray().put(all.getJSONArray("repositories").get(0))) }).several)
     }

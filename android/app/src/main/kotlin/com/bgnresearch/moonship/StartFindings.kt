@@ -3,8 +3,11 @@ package com.bgnresearch.moonship
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Checked
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.ComingNow
@@ -65,14 +68,26 @@ internal class StartFindings : StartAnswers {
     /** Where work can go on a computer, and the repositories of whoever is signed in there. */
     suspend fun offers(computer: String, api: ProjectDirectory) {
         val places = ask(places, computer) { api.places() } ?: return
+        // What it could not do for want of Git, or of an account it has now, is asked anew.
+        looks.entries.removeAll { (of, looked) -> of.first == computer && (places.git && looked.state == Looked.State.NoGit || !places.github.isNullOrEmpty() && looked.closed && looked.sign == Looked.Sign.GitHub) }
         if (places.github.isNullOrEmpty()) own.remove(computer) else ask(own, computer) { api.ownRepositories() }
     }
 
+    private var seeks by mutableStateOf<Pair<String, String>?>(null)
+    /** GitHub is being asked for [words]. */
+    fun finds(computer: String, words: String) = seeks == computer to words
+
     /** What GitHub finds for [words], once they stand for a moment. */
     suspend fun find(computer: String, words: String, api: ProjectDirectory) {
-        if (words.length < 2 || (computer to words) in like) return
+        val of = computer to words
+        if (words.length < 2 || of in like) return
         delay(TYPED)
-        ask(like, computer to words) { api.repositoriesLike(words).repositories }
+        seeks = of
+        try {
+            ask(like, of) { api.repositoriesLike(words).repositories }
+        } finally {
+            if (seeks == of) seeks = null
+        }
     }
 
     suspend fun look(computer: String, aim: StartAim.Repository, api: ProjectDirectory) { ask(looks, computer to StartKey.of(aim.place)) { api.look(aim.address, aim.put.parent) } }

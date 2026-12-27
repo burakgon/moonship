@@ -83,22 +83,27 @@ import kotlin.math.roundToInt
  *
  * Until the computer has told its projects their room is kept for them, so that nothing moves as they come. */
 @Composable
-internal fun StartChoices(page: NewWork, now: StartNow, host: Computer?) {
-    if (now.known && now.source == null) return
+internal fun StartChoices(page: NewWork, view: StartView, hands: StartHands, host: Computer?) {
+    val now = view.now
     val words = startWords()
     val told = now.known
-    val places = if (told) now.halves(words) else listOf(StartHalf(StartHalf.Kind.Folder, words.folder, StartHalf.Says.Plain(words.folder(null, null)), alone = false),
+    val places = if (told || view.aim != null) view.halves(words) else listOf(StartHalf(StartHalf.Kind.Folder, words.folder, StartHalf.Says.Plain(words.folder(null, null)), alone = false),
         StartHalf(StartHalf.Kind.Branch, words.branch, StartHalf.Says.Plain(words.branch(null)), chosen = false, alone = false))
-    Layout(listOf({ StartPlaces(page, now, places, told) }, { StartChips(page, now, host, told) }),
+    Layout(listOf({ if (places.isNotEmpty()) StartPlaces(page, now, hands, places, told) }, { StartChips(page, now, host, told) }),
         if (told) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}) { (cards, chips), space ->
         val width = space.maxWidth
         val room = space.maxHeight
-        val card = cards.first()
         val chip = chips.first()
         // Of the height a finger has at a chip less is seen: the rest lies in the room around it.
         val high = chip.minIntrinsicHeight(width)
         val hidden = (high - CHIP.roundToPx()).coerceAtLeast(0) / 2
         val gap = (if (room < LOW.roundToPx()) Measure.gap else 12.dp).roundToPx()
+        // What is made anew goes in no place that is there already: who does it is all there is to choose. What was asked how high it is has to be measured too, seen or not: else
+        // what it is made of asks for that again and again, and nothing else is ever done.
+        val card = cards.firstOrNull() ?: return@Layout chip.measure(Constraints(width, width)).let { only ->
+            val all = high - hidden * 2 + gap
+            if (all > room) layout(width, 0) {} else layout(width, all) { only.placeRelative(0, -hidden) }
+        }
         val left = room - (high - hidden * 2) - gap * 2
         if (card.minIntrinsicHeight(width) <= left) {
             val over = card.measure(Constraints(width, width, 0, left))
@@ -139,11 +144,11 @@ internal fun startWords(): StartWords {
 
 /** The places on one card, each with what happens to the files there. */
 @Composable
-private fun StartPlaces(page: NewWork, now: StartNow, places: List<StartHalf>, enabled: Boolean) {
+private fun StartPlaces(page: NewWork, now: StartNow, hands: StartHands, places: List<StartHalf>, enabled: Boolean) {
     val shape = RoundedCornerShape(21.dp)
     // Side by side neither would have the width for larger words.
     val under = largeText
-    Layout({ for (half in places) key(half.kind) { Half(page, now, half, enabled) } },
+    Layout({ for (half in places) key(half.kind) { Half(page, now, hands, half, enabled) } },
         Modifier.clip(shape).background(Plane.raised).border(.75.dp, Plane.line, shape).selectableGroup(), CardPolicy(under))
 }
 
@@ -192,18 +197,22 @@ private const val LARGE = 1.3f
 
 /** One place on the card. The one that is chosen stands on its own ground, and has a tick where there is another. */
 @Composable
-private fun Half(page: NewWork, now: StartNow, half: StartHalf, enabled: Boolean) {
+private fun Half(page: NewWork, now: StartNow, hands: StartHands, half: StartHalf, enabled: Boolean) {
     val press = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(17.dp)
     val ground = if (!half.chosen) Color.Transparent else if (ink.dark) ink.text.copy(alpha = .12f) else Brand.blue.copy(alpha = .14f)
     val tint = if (half.chosen) ink.text else ink.text.copy(alpha = .8f)
     val draft = page.draft
-    val branches = t(if (now.several == null) R.string.place_branches else R.string.place_repositories)
-    // Chooses it; pressed once more, a new branch asks from which it starts.
-    val choose = { if (!half.chosen) draft.choose(folder = half.kind == StartHalf.Kind.Folder) else if (half.more) page.fleet.open(BranchSheet(page)) }
+    val branches = t(if (half.kind == StartHalf.Kind.Other) R.string.start_choose_folder else if (now.several == null) R.string.place_branches else R.string.place_repositories)
+    // Chooses it; pressed once more, a new branch asks from which it starts. Which other folder it is to be is asked at once.
+    val choose: () -> Unit = {
+        if (half.kind == StartHalf.Kind.Other) hands.folders(StartUse.Loose)
+        else if (!half.chosen) page.room(when (half.kind) { StartHalf.Kind.Home -> StartRoom.Home; StartHalf.Kind.Folder -> StartRoom.Folder; else -> StartRoom.Branch })
+        else if (half.more) page.fleet.open(BranchSheet(page))
+    }
     val still = !enabled || half.alone && !half.more
     Layout({
-        Glyph(if (half.kind == StartHalf.Kind.Branch) G.GitBranch else G.Folder, Modifier.layoutId(HalfPart.Sign), tint, 16.dp.grown())
+        Glyph(when (half.kind) { StartHalf.Kind.Branch -> G.GitBranch; StartHalf.Kind.Home -> G.House; else -> G.Folder }, Modifier.layoutId(HalfPart.Sign), tint, 16.dp.grown())
         BasicText(half.title, Modifier.layoutId(HalfPart.Title), Type.row.copy(fontWeight = FontWeight.SemiBold), color = { tint }, overflow = TextOverflow.MiddleEllipsis,
             maxLines = 1, softWrap = false, autoSize = remember { TextAutoSize.StepBased(Type.row.fontSize * .6f, Type.row.fontSize, .5.sp) })
         if (half.chosen && !half.alone) Glyph(G.Check, Modifier.layoutId(HalfPart.Tick), Brand.word, 14.dp.grown())
@@ -297,7 +306,9 @@ private fun Ways(ways: List<String>, tint: Color, modifier: Modifier = Modifier,
 private fun Fullest(all: List<@Composable () -> Unit>, modifier: Modifier) = Layout(all, modifier, object : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val ways = measurables.map { it.single() }
-        val way = (ways.firstOrNull { it.maxIntrinsicHeight(constraints.maxWidth) <= constraints.maxHeight } ?: ways.last()).measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val fits = ways.indexOfFirst { it.maxIntrinsicHeight(constraints.maxWidth) <= constraints.maxHeight }
+        // Each of them, not that one alone: what was asked and is not measured asks for it without an end.
+        val way = ways.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }.let { all -> all.getOrElse(fits) { all.last() } }
         return layout(way.width, way.height) { way.placeRelative(0, 0) }
     }
 
@@ -396,21 +407,23 @@ private fun StartChips(page: NewWork, now: StartNow, host: Computer?, enabled: B
     Row(Modifier.fillMaxWidth().heightIn(min = Measure.target), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val left = now.left(appWords(), host?.clockNow ?: 0)
         Box(Modifier.weight(1f, fill = false)) { AgentChip(page, now, host, left, enabled) }
-        if (now.canChat) FormChip(now.chat, close = left != null, enabled) { page.draft.chat = it }
+        if (now.canChat) FormChip(now.chat, close = left != null, enabled) {
+            page.draft.chat = it
+            page.land()
+        }
     }
 }
 
 /** The agent and its account, with as much of the model that is not its own and of what its plan leaves as there is room for: the name always. Its menu has the others. */
 @Composable
 private fun AgentChip(page: NewWork, now: StartNow, host: Computer?, left: Pair<String, String?>?, enabled: Boolean) {
-    var open by remember { mutableStateOf(false) }
     val press = remember { MutableInteractionSource() }
     val offers = host != null && now.there?.agents == true
     val name = if (now.agent.isEmpty()) t(R.string.new_work_terminal_only) else now.title
     val model = if (now.choice == now.own) null else now.model ?: t(R.string.new_tab_default)
     val told = listOfNotNull(name, model, left?.first).joinToString(", ")
     val agent = t(R.string.picker_agent)
-    Box(Modifier.heightIn(min = Measure.target).then(if (!offers) Modifier else Modifier.clickable(press, null, enabled, role = Role.DropdownList) { open = true })
+    Box(Modifier.heightIn(min = Measure.target).then(if (!offers) Modifier else Modifier.clickable(press, null, enabled, role = Role.DropdownList) { page.agents = true })
         .clearAndSetSemanticsIf(offers, agent, told).tagged("new-workspace-agent"), contentAlignment = Alignment.CenterStart) {
         val small = Type.small.copy(fontWeight = FontWeight.Medium)
         Layout(listOf(
@@ -442,10 +455,10 @@ private fun AgentChip(page: NewWork, now: StartNow, host: Computer?, left: Pair<
                 }
             }
         }
-        if (host != null) MenuPopup(open, { open = false }) { agentRows(page, now, host) }
+        if (host != null) MenuPopup(page.agents, { page.agents = false }) { agentRows(page, now, host) }
     }
     // What it says is asked for before it is opened, and once more as it is.
-    LaunchedEffect(open) { if (open && host?.interactive == true) host.readAgents() }
+    LaunchedEffect(page.agents) { if (page.agents && host?.interactive == true) host.readAgents() }
 }
 
 private fun Modifier.clearAndSetSemanticsIf(offers: Boolean, name: String, told: String): Modifier = if (offers) semantics {
@@ -484,10 +497,10 @@ private fun MenuRows.agentRows(page: NewWork, now: StartNow, host: Computer) {
     group {
         val profiles = host.agentProfiles
         if (profiles != null) for (one in profiles) if (!one.hidden || one.id == now.agent) item(one.program.label, tag = "start-agent-" + one.id,
-            note = offerNote(one.account, host.standing(one, say, clock)), chosen = one.id == now.agent, mark = { MakerMark(one.program, 20.dp.grown(), ink.muted) }) { draft.choose(one.id, now.agent) }
+            note = offerNote(one.account, host.standing(one, say, clock)), chosen = one.id == now.agent, mark = { MakerMark(one.program, 20.dp.grown(), ink.muted) }) { page.agent(one.id) }
         else for (program in host.installedAgents) item(program.label, tag = "start-agent-" + program.command, chosen = program.command == now.agent,
-            mark = { MakerMark(program, 20.dp.grown(), ink.muted) }) { draft.choose(program.command, now.agent) }
-        item(t(R.string.new_work_terminal_only), G.SquareTerminal, "start-agent-terminal", chosen = now.agent.isEmpty()) { draft.choose("", now.agent) }
+            mark = { MakerMark(program, 20.dp.grown(), ink.muted) }) { page.agent(program.command) }
+        item(t(R.string.new_work_terminal_only), G.SquareTerminal, "start-agent-terminal", chosen = now.agent.isEmpty()) { page.agent("") }
     }
     val profile = now.profile ?: return
     val choices = ProfileChoices(profile, host.modelLists[profile.agent], t(R.string.new_tab_default))

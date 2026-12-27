@@ -56,7 +56,11 @@ internal data class StartHalf(val kind: Kind, val title: String, val says: Says,
         /** A new branch, which gets a folder of its own. */
         Branch,
         /** The folder of a work that is there already. */
-        Work
+        Work,
+        /** Of work without a project: the person's own folder, */
+        Home,
+        /** or another one. */
+        Other
     }
 
     sealed interface Says {
@@ -105,10 +109,16 @@ internal class StartWords(private val words: Words, locale: Locale) {
         null -> files(changed).replaceFirstChar(Char::uppercaseChar)
     }
 
+    /** The same, and with less room the branch alone. */
+    fun folderWays(head: Head?, changed: Int?) = listOfNotNull(folder(head, changed), (head as? Head.Branch)?.let { say(R.string.start_half_on, on(it.name)) })
+
     private fun files(changed: Int?) = if (changed == null || changed == 0) say(R.string.place_files) else say(R.plurals.place_files_some, changed)
 
     /** A new branch that is not chosen. */
     fun branch(from: String?) = if (from == null) say(R.string.place_own_folder) else say(R.string.place_from_own_folder, from(from))
+
+    /** The same, and with less room the branch alone it starts from. */
+    fun branchWays(from: String?) = listOfNotNull(branch(from), from?.let { say(R.string.place_from_each, from(it)) })
 
     /** One that is, before a word gives it its name. */
     fun unnamed(from: String?) = if (from == null) say(R.string.place_named) else say(R.string.place_named_from, from(from))
@@ -166,6 +176,23 @@ internal class StartWords(private val words: Words, locale: Locale) {
         if (some) add(say(R.string.place_beside))
         if (large.isNotEmpty()) add(say(if (large.size == 1) R.string.place_large_one else R.string.place_large, words.listed(large)))
     }
+
+    // What is no project of the list.
+
+    val home get() = say(R.string.start_home)
+    val homeAbout get() = say(R.string.start_half_home)
+    val another get() = say(R.string.start_another)
+    fun anotherAbout(usual: String?) = usual?.let { say(R.string.start_half_another, it) } ?: say(R.string.start_half_any)
+    /** The folder of a clone: as far as another computer has pushed it, or on the branch that is known to be its own. */
+    fun cloned(from: String?, branch: String?) = from?.let { say(R.string.start_half_pushed, it) } ?: branch?.let { say(R.string.start_half_on, on(it)) } ?: say(R.string.start_half_default)
+    /** A new branch of what is brought first: [base] is null where nobody knows yet what its default branch is called. */
+    fun fresh(base: String?, chosen: Boolean): List<String> {
+        if (base != null) return if (chosen) listOf(unnamed(base)) else branchWays(base)
+        val from = say(R.string.start_half_from_default)
+        return (if (chosen) listOf(R.string.place_named_from) else listOf(R.string.place_from_own_folder, R.string.place_from_each)).map { say(it, from).replaceFirstChar(Char::uppercaseChar) }
+    }
+    val plain get() = say(R.string.start_half_no_git)
+    val hollow get() = say(R.string.start_half_hollow)
 
     /** The folder of a work that is there already. */
     fun work(branch: String) = if (branch.isEmpty()) say(R.string.place_has) else say(R.string.place_on_has, on(branch))

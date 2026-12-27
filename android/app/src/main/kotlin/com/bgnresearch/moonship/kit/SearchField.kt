@@ -41,10 +41,10 @@ import com.bgnresearch.moonship.t
  *
  * The keyboard does not come with the page but once the field is touched, or where [focus] is asked for it; [typing] is told whether the
  * field has it. Return puts it away, and what was found stays. ✕ and Escape empty the field, and in an empty one Escape puts the keyboard
- * away. A field for no more than [most] letters does not take what would make it longer. */
+ * away. A field for no more than [most] letters does not take what would make it longer. Where Return does more than that, it is [done]. */
 @Composable
 internal fun SearchField(field: TextFieldState, name: String, tag: String = "search", most: Int? = null,
-    focus: FocusRequester = remember { FocusRequester() }, typing: (Boolean) -> Unit = {}) {
+    focus: FocusRequester = remember { FocusRequester() }, done: (() -> Unit)? = null, typing: (Boolean) -> Unit = {}) {
     val manager = LocalFocusManager.current
     val within = remember(most) { most?.let { letters -> InputTransformation { if (length > letters) revertAllChanges() } } }
     Row(Modifier.padding(start = Measure.margin, end = Measure.margin, bottom = Measure.gap).fillMaxWidth().heightIn(min = Measure.target)
@@ -55,7 +55,7 @@ internal fun SearchField(field: TextFieldState, name: String, tag: String = "sea
             true
         }.semantics { contentDescription = name }.tagged(tag), inputTransformation = within, textStyle = Type.body.copy(color = ink.text),
             cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), onKeyboardAction = { manager.clearFocus() },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), onKeyboardAction = { if (done != null) done() else manager.clearFocus() },
             decorator = { words ->
                 // Its words begin where those of the rows do.
                 Row(Modifier.heightIn(min = Measure.target).padding(start = Measure.inset, end = 8.dp), verticalAlignment = Alignment.CenterVertically,

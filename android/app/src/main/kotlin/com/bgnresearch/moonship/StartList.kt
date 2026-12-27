@@ -48,8 +48,14 @@ internal enum class StartWay { New, Named, SignIn, All, Open, Clone }
 internal class StartList(private val view: StartView, private val find: String, private val within: StartIn = StartIn.All, private val turns: Boolean = false) {
     private val world = view.world
     private val on = view.there?.id.orEmpty()
+    /** The computer the page is for, by its name. */
+    val there: String = view.there?.name.orEmpty()
+    /** What is looked for. */
+    val text = find.trim()
     private val search = ClientSearch(find)
     private val typed = find.isNotBlank()
+    /** The computer that asks GitHub: the one the page is for where somebody is signed in there, else another one of the same person. */
+    val hub: String? = (listOfNotNull(view.there) + world.sites).firstOrNull { it.reached && !it.places?.github.isNullOrEmpty() }?.id
     private val sites = if (turns) listOfNotNull(view.there) else world.sites
 
     /** An address that was typed or pasted: then the list has nothing else. */
@@ -66,7 +72,7 @@ internal class StartList(private val view: StartView, private val find: String, 
 
     val rows: List<StartItem> = when {
         within == StartIn.Which -> world.sites.filter { fits(it.name) }.map { StartItem("on:" + it.id, it.name, null, group = StartGroup.Which, side = StartSide.Off.takeIf { _ -> !it.reached }, enabled = it.reached) }
-        address != null -> listOf(StartItem("address", address.name, StartThing.Repository(StartAim.Repository(address, find.trim())), owner = address.owner + "/", group = StartGroup.Address, side = StartSide.Plain(address.server)))
+        address != null -> listOf(StartItem("address", address.name, StartThing.Repository(StartAim.Repository(address, text)), owner = address.owner + "/", group = StartGroup.Address, side = StartSide.Plain(address.server)))
         else -> (if (within == StartIn.Clone) emptyList() else projects() + folders()) + if (turns) emptyList() else repositories()
     }
 
@@ -111,7 +117,7 @@ internal class StartList(private val view: StartView, private val find: String, 
     private fun repositories(): List<StartItem> {
         if (!typed && within != StartIn.Clone) return emptyList()
         val own = (view.there?.repositories ?: world.sites.firstNotNullOfOrNull { it.repositories })?.repositories.orEmpty()
-        val more = if (within == StartIn.Clone && typed) world.answers.found(on, find.trim()) else emptyList()
+        val more = if (within == StartIn.Clone && typed && hub != null) world.answers.found(hub, text) else emptyList()
         fun row(one: OwnRepository): StartItem {
             val also = world.sites.filter { it.id != on && world.has(one.place, it.id) != null }
             return StartItem("repository:" + one.name.lowercase(), one.place.name, StartThing.Repository(StartAim.Repository(one.place)), owner = one.place.owner + "/", group = StartGroup.Hub,

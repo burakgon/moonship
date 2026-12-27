@@ -43,8 +43,12 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
     }
 
     val world get() = sites()
-    val now: StartNow get() = world.let { StartNow(it.site(draft.computer), draft, branches) }
-    val view: StartView get() = world.let { StartView(draft, it, StartNow(it.site(draft.computer), draft, branches), note) }
+    val now: StartNow get() = now(world)
+    val view: StartView get() = view(world)
+    /** Whose commands go without the project's variables, as the computer told last. */
+    var withheld by mutableStateOf<StartWithheld?>(null)
+    fun now(world: StartWorld) = StartNow(world.of(draft), draft, branches, withheld)
+    fun view(world: StartWorld) = StartView(draft, world, now(world), note)
 
     /** Shows [next] from now on. What stood here waits for the next time, or goes where nothing was written. */
     fun show(next: StartDraft) {
@@ -176,14 +180,13 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
                 go(one.id, aim = if (place == null) StartAim.Lost(aim.name, from, aim.git) else StartAim.Repository(place, from = from))
             }
             // It goes in the usual place there; where it comes from stays.
-            is StartAim.Repository -> go(one.id, aim = aim.copy(put = StartPut(), failed = "", detail = ""))
-            is StartAim.Lost -> go(one.id, aim = aim)
+            is StartAim.Repository, is StartAim.Lost -> go(one.id, aim = aim.elsewhere())
             is StartAim.New -> {
-                draft.choose(StartAim.New(StartPut(leaf = aim.put.leaf)), one.id)
+                draft.choose(aim.elsewhere(), one.id)
                 drafts.kept.touched(draft)
             }
             is StartAim.Loose -> {
-                go(one.id, aim = StartAim.Loose())
+                go(one.id, aim = aim.elsewhere())
                 drafts.kept.touched(draft)
             }
         }
@@ -202,11 +205,14 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         land()
     }
 
-    /** The whole path as it was typed: where it goes, and what the folder is called there. False where it is none. */
+    /** The whole path as it was typed: where it goes, and what the folder is called there; with a stroke at its end only where. False where it is none. */
     fun path(text: String): Boolean {
-        val home = now.there?.places?.home
-        val whole = text.trim().let { if (home != null && (it == "~" || it.startsWith("~/"))) home + it.drop(1) else it }.trimEnd('/')
-        if (!whole.startsWith('/') || whole.length < 2) return false
+        val whole = StartFolders.typed(text, now.there?.places?.home) ?: return false
+        if (text.trim().endsWith('/')) {
+            put(whole)
+            return true
+        }
+        if (whole.length < 2) return false
         val leaf = whole.leaf
         if (draft.aim is StartAim.New && draft.name.text.isBlank()) draft.name.setTextAndPlaceCursorAtEnd(leaf)
         val spelled = when (val aim = draft.aim) {
@@ -228,18 +234,23 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         return true
     }
 
-    /** Work without a project goes in another folder: null for the home folder. */
-    fun loose(folder: String?) {
-        go(draft.computer, aim = StartAim.Loose(folder?.takeIf { it != now.there?.places?.home }))
+    /** Work without a project goes in another folder of a computer: null for the home folder. */
+    fun loose(folder: String?, on: String? = draft.computer) {
+        go(on, aim = StartAim.Loose(folder?.takeIf { it != world.site(on)?.places?.home }))
         drafts.kept.touched(draft)
         land()
     }
 
-    /** A folder of a [computer] was chosen in its list of folders: a project of the list where it is one. */
-    fun folder(computer: String, folder: String) {
+    /** A folder of a [computer] was chosen in its list of folders: a project of the list where it is one. [git]: a repository was seen in it. */
+    fun folder(computer: String, folder: String, git: Boolean = false) = pick(standing(computer, folder, git))
+
+    /** The repository of the page is there already, in this [folder] of its own. */
+    fun there(computer: String, folder: String, git: Boolean = false) = switch(standing(computer, folder, git))
+
+    private fun standing(computer: String, folder: String, git: Boolean): StartThing {
         val project = world.projectAt(computer, folder)
         val known = world.site(computer)?.places?.folders?.firstOrNull { it.folder == folder }
-        pick(if (project != null) StartThing.Project(computer, project.root) else StartThing.Folder(computer, folder, known?.git ?: false, known?.origin.orEmpty()))
+        return if (project != null) StartThing.Project(computer, project.root) else StartThing.Folder(computer, folder, known?.git ?: git, known?.origin.orEmpty())
     }
 
     /** A new project of a [name] that was looked for and not found. */
@@ -285,8 +296,14 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
     /** The sentence says why nothing happened. */
     fun hint() { hints++ }
 
-    /** The keys go where the next letters belong. */
-    private fun land() { if (draft.aim is StartAim.New && draft.name.text.toString().let { isAddress(it) || FolderName.of(it) == null }) callName() else call() }
+    /** The phone's keyboard is up. Where it is not, what is chosen does not bring it up over the page. */
+    protected open val keys get() = true
+    private val nameless get() = draft.aim is StartAim.New && draft.name.text.toString().let { isAddress(it) || FolderName.of(it) == null }
+
+    /** The keys go where the next letters belong. A new project without a name has to be called something, whether or not they were up. */
+    fun land() { if (keys || nameless) wake() }
+
+    fun wake() { if (nameless) callName() else call() }
 
     /** Return in the name of a new project goes on to the words. Where the name will not do it stays, and the sentence says why; and an address is cloned. */
     fun nameDone() {
