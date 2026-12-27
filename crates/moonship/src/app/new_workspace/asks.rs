@@ -119,10 +119,8 @@ impl NewWorkspace {
             changed = true;
         }
 
-        let repo = match (&self.aim.on, self.aim.kind) {
-            (On::Repository(repo), Kind::Existing) => Some(repo.clone()),
-            _ => None,
-        };
+        // What a project has is read first: a branch it knows needs no server.
+        let repo = self.aim.asks_of(world).filter(|_| self.source.is_none() || matches!(self.known, Known::Read(_)));
         let of = there.zip(repo.as_ref()).map(|(_, repo)| (at.clone(), repository_key(repo)));
         let own = self.aim.clone_in.mine.then(|| self.aim.makes_at(world)).flatten();
         let asks = |_: &(String, String)| {
@@ -135,6 +133,14 @@ impl NewWorkspace {
             // clone will.
             if let Some(look) = said.ok().and_then(|body| Look::read(&body)) {
                 self.take_folder(&look);
+                self.aim.leads_to(&look.branch);
+                self.take_want();
+                // By the name of its branch alone it is still what was asked
+                // about: nothing is asked of it again.
+                let key = self.aim.asks_of(world).map_or(key, |repo| repository_key(&repo));
+                if let Some(question) = &mut self.asks.look {
+                    question.of = (at.clone(), key.clone());
+                }
                 self.asked.look = Some((at, key, look));
                 changed = true;
             }

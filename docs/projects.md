@@ -381,7 +381,10 @@ work waits for it. No program of the repository runs while it is cloned.
   tab, until the agent’s own program takes that place.
 - **A branch or a pull request** that the address is about is where the work
   begins: in the project’s folder on that branch, or in a branch of its own that
-  starts there. One of a fork is fetched by its number.
+  starts there. One of a fork is fetched by its number. An address of a folder in
+  a branch, such as `…/tree/main/examples`, is about that branch. **⌘E**
+  (**Ctrl+Shift+E** on Linux) gives the branch of its own a name before anything
+  is there.
 - **You are asked whether you trust the folder** once it is there, before
   anything is put into it, a setup runs or an agent starts. Files with a key in
   them that stayed behind on another of your computers, such as `.env`, can come

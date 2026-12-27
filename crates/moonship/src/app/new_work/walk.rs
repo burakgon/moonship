@@ -1,7 +1,7 @@
 //! What the page of a start says and does, walked as a person would: each of
 //! the three kinds, the list, repositories and their addresses, a clone on
 //! its way, which computer, and the first day.
-use super::{find::{self, Finder, Row, Within, places}, says::{Asked, Says, Who}, told::Places, turn::{Into, Turn}, world::{Link, made::{Made, four, one, world}}, *};
+use super::{begin::What, find::{self, Finder, Row, Within, places}, says::{Asked, Says, Who}, told::Places, turn::{Into, Turn}, world::{Link, made::{Made, four, one, world}}, *};
 use crate::{agents::Agent, app::text_field::TextField, projects::turn::{Goes, How, Look, Of, Own}};
 
 const HERE: &str = "local";
@@ -559,6 +559,37 @@ fn a_branch_or_a_pull_request_of_one_that_is_here_goes_along_and_not_to_another_
     page.find("https://github.com/ada/atlas/pull/812");
     page.press();
     assert_eq!(page.aim.want, Some(Want { branch: String::new(), pull: Some(812) }));
+}
+
+#[test]
+fn a_link_into_a_folder_of_a_branch_leads_to_that_branch() {
+    let orders = |page: &Page| match page.aim.begins(&world(&page.computers), &page.asked) {
+        Some(What::Clone(bring)) => (bring.branch, bring.address),
+        other => panic!("{other:?}"),
+    };
+    // What was written goes to the computer until its server told the branch.
+    let mut page = Page::new();
+    page.find("https://github.com/charm/gum/tree/fix/login/docs/old");
+    assert_eq!(orders(&page).0, "fix/login/docs/old");
+    page.aim.leads_to("fix/login");
+    let address = "https://github.com/charm/gum/tree/fix/login/docs/old".to_owned();
+    assert_eq!(orders(&page), ("fix/login".into(), address));
+    // A silent server and an answer about something else change nothing.
+    page.aim.leads_to("");
+    page.aim.leads_to("main");
+    assert_eq!(orders(&page).0, "fix/login");
+    // One that is here and stands on that branch has it already.
+    page.find("https://github.com/ada/orbit/tree/main/examples");
+    page.press();
+    assert_eq!((page.named().as_str(), page.aim.want.clone()), ("orbit", None));
+    // Another is asked for by its own name as soon as that is known.
+    page.find("https://github.com/ada/orbit/tree/dev/docs");
+    page.press();
+    let asked = page.aim.asks_of(&world(&page.computers)).expect("a branch to be found");
+    assert_eq!((asked.origin().as_str(), asked.site.branch.as_deref()), ("github.com/ada/orbit", Some("dev/docs")));
+    page.aim.leads_to("dev");
+    assert_eq!(orders(&page).0, "dev");
+    assert_eq!(page.aim.asks_of(&world(&page.computers)), None);
 }
 
 #[test]

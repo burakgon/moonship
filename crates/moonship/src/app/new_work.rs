@@ -109,6 +109,12 @@ impl Want {
     pub fn says(&self) -> String {
         self.pull.map_or_else(|| self.branch.clone(), |pull| format!("pull request #{pull}"))
     }
+
+    /// Whether a folder on `branch` has what it is about already. What stands
+    /// behind the branch in a link may be a folder in it.
+    fn met_on(&self, branch: &str) -> bool {
+        self.pull.is_none() && (self.branch.is_empty() || crate::projects::branches_said(&self.branch).iter().any(|said| said == branch))
+    }
 }
 
 /// The project of another computer a repository is cloned from: what was not
@@ -629,6 +635,33 @@ impl Aim {
         self.wrote_name();
     }
 
+    /// The repository its server is asked about: the one that is chosen, or
+    /// that of a project whose link named a branch the project does not have.
+    /// Behind the branch a folder in it may stand, and the server knows.
+    pub fn asks_of(&self, world: &World<'_>) -> Option<Repo> {
+        match (self.kind, &self.on) {
+            (Kind::Existing, On::Repository(repo)) => Some(repo.clone()),
+            (Kind::Existing, On::Project(root)) => {
+                let want = self.want.as_ref().filter(|want| want.pull.is_none() && want.branch.contains('/'))?;
+                let site = Site { branch: Some(want.branch.clone()), pull: None, ..world.find(&self.at)?.site_of(root)? };
+                Some(Repo { site, typed: String::new() })
+            }
+            _ => None,
+        }
+    }
+
+    /// Its server told which branch the link leads to: that one is said and
+    /// ordered from now on, and no folder in it.
+    pub fn leads_to(&mut self, branch: &str) {
+        let said = match &mut self.on {
+            On::Repository(repo) => repo.site.branch.as_mut(),
+            _ => self.want.as_mut().map(|want| &mut want.branch),
+        };
+        if let Some(said) = said.filter(|said| !branch.is_empty() && crate::projects::branches_said(said).iter().any(|one| one == branch)) {
+            *said = branch.to_owned();
+        }
+    }
+
     /// What there is of the repository that is chosen, with what its link was
     /// about, unless the folder stands on that branch already.
     pub fn same(&mut self, world: &World<'_>, computer: &str, spot: &Spot) {
@@ -639,8 +672,7 @@ impl Aim {
             Spot::Folder(folder) => self.folder(computer, folder),
         }
         let stands_on = world.find(computer).and_then(|there| there.branch_of(match spot { Spot::Project(at) | Spot::Folder(at) => at }));
-        let about = want.pull.is_some() || !want.branch.is_empty() && stands_on.as_deref() != Some(&want.branch);
-        self.want = Some(want).filter(|_| about);
+        self.want = Some(want).filter(|want| !want.met_on(stands_on.as_deref().unwrap_or_default()));
     }
 
     /// The way of the folder that is made, as a person wrote it whole. Where
@@ -696,7 +728,7 @@ impl Aim {
                         && (site.pull.is_some() || site.branch.is_some())
                     {
                         let of = Want { branch: site.branch.clone().unwrap_or_default(), pull: site.pull };
-                        want = Some(of).filter(|of| of.pull.is_some() || of.branch != ws.branch);
+                        want = Some(of).filter(|of| !of.met_on(&ws.branch));
                     }
                     (ws.root.clone(), "Cloned just now.")
                 }

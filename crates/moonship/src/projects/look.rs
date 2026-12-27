@@ -152,7 +152,7 @@ fn pull_on_github(place: &Place, number: u64) -> Option<J> {
 
 /// The branch of `/tree/a/b/c` that is there: the longest that is one, since
 /// what stands behind it may be a folder in it.
-pub(super) fn branches(said: &str) -> Vec<String> {
+pub(crate) fn branches(said: &str) -> Vec<String> {
     let mut all = Vec::new();
     let mut rest = said.trim_matches('/');
     while !rest.is_empty() && all.len() < 12 {

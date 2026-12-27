@@ -893,10 +893,12 @@ impl NewWorkspace {
     fn take_want(&mut self) {
         let Some(want) = self.aim.want.clone().filter(|_| self.source.is_some()) else { return };
         let there = match &self.known {
-            Known::Read(project) if want.pull.is_none() => {
-                let names = [want.branch.clone(), format!("origin/{}", want.branch)];
+            // Behind the branch of a link a folder in it may be named: the
+            // longest that is there is meant.
+            Known::Read(project) if want.pull.is_none() => crate::projects::branches_said(&want.branch).iter().find_map(|branch| {
+                let names = [branch.clone(), format!("origin/{branch}")];
                 names.iter().find_map(|name| project.bases.iter().find(|base| base.name == *name)).map(|base| Place::From(base.name.clone(), base.detail.clone()))
-            }
+            }),
             _ => None,
         };
         let known = there.is_some();
