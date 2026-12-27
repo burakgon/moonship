@@ -441,9 +441,11 @@ def exercise(cli, home, output):
         assert "demo" not in ms("bridge", "list")
         capture("connected")
 
-        # Both computers have a Terminal of the same number. What is typed
-        # goes to the one in front.
-        remote = ms("--on", "studio", "open", "--", "cat")
+        # Both computers have a Terminal of the same number, each in a project
+        # of its own. What is typed goes to the one in front.
+        there = guest / "Harbour"
+        there.mkdir()
+        remote = sp.run([cli, "open", "--", "cat"], cwd=there, env=peer, text=True, check=True, timeout=10, stdout=sp.PIPE).stdout.strip()
         ms("--on", "studio", "rename", remote, "Build logs")
         ms("rename", ident, "Workspace")
         assert remote == ident, (remote, ident)
