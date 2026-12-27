@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- New work: the three ways to begin, and what each is for -->
+    <string name="start_kinds">Where to start</string>
+    <string name="start_project">Existing Project</string>
+    <string name="start_new_kind">New Project</string>
+    <string name="start_none">No Project</string>
+    <string name="start_name">Project Name</string>
+    <string name="start_home">Home Folder</string>
+    <string name="start_another">Another Folder…</string>
+    <string name="start_change_project">Choose another project</string>
+    <string name="start_change_computer">Choose another computer</string>
+    <string name="start_change_folder">Choose where it goes</string>
+    <string name="start_computer">Computer: %1$s</string>
+    <string name="start_folder">Folder: %1$s</string>
+    <string name="start_name_hint">Name it, if you like</string>
+    <string name="start_files_hint">\@ names a file</string>
+    <!-- What the button does -->
+    <string name="start_create">Create</string>
+    <string name="start_create_start">Create &amp; Start</string>
+    <string name="start_clone">Clone</string>
+    <string name="start_clone_start">Clone &amp; Start</string>
+    <string name="start_add">Add</string>
+    <string name="start_add_start">Add &amp; Start</string>
+    <!-- What it does while something is missing -->
+    <string name="start_step_connecting">Connecting…</string>
+    <string name="start_step_connect">Connect</string>
+    <string name="start_step_update">Update It</string>
+    <string name="start_step_choose">Choose a Project</string>
+    <string name="start_step_go">Go to It</string>
+    <string name="start_step_find">Find It…</string>
+    <string name="start_step_find_folder">Find Folder…</string>
+    <string name="start_step_sign_in">Sign In There…</string>
+    <string name="start_step_again">Try Again</string>
+    <string name="start_step_change_folder">Change the Folder…</string>
+    <string name="start_step_name">Name It</string>
+    <string name="start_step_clone">Clone It…</string>
+    <string name="start_step_change_name">Change the Name</string>
+    <string name="start_step_agent">Choose an Agent…</string>
+    <!-- What can be done besides -->
+    <string name="start_switch">Switch to It</string>
+    <string name="start_stop">Stop</string>
+    <string name="start_details">Details</string>
+    <string name="start_publish">Publish It…</string>
+    <string name="start_already_there">It Is There Already…</string>
+    <string name="start_install_git">Install Git…</string>
+    <string name="start_clone_here">Clone It to %1$s</string>
+    <!-- The one sentence. In Turkish a computer's name comes with the ending that says where. -->
+    <string name="start_connecting">Connecting… Nothing is sent yet.</string>
+    <string name="start_off">Not connected.</string>
+    <string name="start_older">%1$s has an older Moonship.</string>
+    <string name="start_nothing_found">Nothing found on %1$s yet.</string>
+    <string name="start_did_make">Made just now, empty, with Git.</string>
+    <string name="start_did_make_plain">Made just now, empty.</string>
+    <string name="start_did_make_bare">Made just now, empty, with Git but without a first commit.</string>
+    <string name="start_did_add">In your projects now.</string>
+    <string name="start_did_clone">Cloned just now.</string>
+    <string name="start_still_cloning">%1$s is still being cloned.</string>
+    <string name="start_cloning">Cloning…</string>
+    <string name="start_stopping">Stopping…</string>
+    <string name="start_waiting">Waiting for %1$s…</string>
+    <string name="start_percent">%1$d%%</string>
+    <string name="start_gone">Its folder is not there any more.</string>
+    <string name="start_nowhere">Not found there, and it has no address to clone from.</string>
+    <string name="start_nowhere_off">%1$s is not connected, and %2$s has no address to clone from.</string>
+    <string name="start_not_added">Not in your projects yet.</string>
+    <string name="start_failed">Couldn’t clone it: %1$s</string>
+    <string name="start_unreadable">%1$s can’t read %2$s.</string>
+    <string name="start_no_git">Git is not installed on %1$s.</string>
+    <string name="start_has_on">You have it on %1$s.</string>
+    <string name="start_has">You have it already.</string>
+    <string name="start_folder_taken">Another folder has that name.</string>
+    <string name="start_hollow">%1$s. Nothing is in it yet.</string>
+    <string name="start_unpushed">%1$s is not connected. What was not pushed from there will be missing.</string>
+    <string name="start_from">From %1$s</string>
+    <!-- The same, with what the address leads to: a branch, or a pull request by its number. -->
+    <string name="start_from_branch">From %1$s, on %2$s</string>
+    <string name="start_from_pull">From %1$s, pull request #%2$d</string>
+    <string name="start_pull">pull request #%1$d</string>
+    <!-- "2 commits, 5 changed files and .env stay on This Mac." -->
+    <string name="start_stays_one">%1$s stays on %2$s.</string>
+    <string name="start_stays_some">%1$s stay on %2$s.</string>
+    <plurals name="start_left_commits">
+        <item quantity="one">%1$d commit</item>
+        <item quantity="other">%1$d commits</item>
+    </plurals>
+    <plurals name="start_left_changed">
+        <item quantity="one">%1$d changed file</item>
+        <item quantity="other">%1$d changed files</item>
+    </plurals>
+    <plurals name="start_left_private">
+        <item quantity="one">%1$d private file</item>
+        <item quantity="other">%1$d private files</item>
+    </plurals>
+    <string name="start_new">A new folder, empty, with Git.</string>
+    <string name="start_new_plain">A new folder, empty, without Git: no branches, no checkpoints.</string>
+    <string name="start_new_inside">It is inside %1$s.</string>
+    <string name="start_new_makes">%1$s is made too.</string>
+    <string name="start_unnamed">Name it with a letter or a digit.</string>
+    <string name="start_repository">That is a repository’s address.</string>
+    <string name="start_address">That is an address, not a name.</string>
+    <string name="start_taken_on">That name is taken on %1$s.</string>
+    <string name="start_taken">That name is taken.</string>
+    <string name="start_elsewhere">%1$s has one of that name.</string>
+    <string name="start_unwritable">Nothing can be written in %1$s.</string>
+    <string name="start_loose">Nothing is added to your projects.</string>
+    <string name="start_is_project">That is %1$s.</string>
+    <string name="start_lacks">%1$s is not on %2$s</string>
+    <!-- The list of all that work can begin in -->
+    <string name="start_find">Find a project, a folder or a repository</string>
+    <string name="start_find_repository">Find a repository, or paste an address</string>
+    <string name="start_find_there">Find a project or a folder on %1$s</string>
+    <string name="start_which">Which computer?</string>
+    <string name="start_group_found">Folders not in your projects</string>
+    <string name="start_group_hub">On your GitHub, not on %1$s</string>
+    <string name="start_group_address">A repository’s address</string>
+    <string name="start_group_there">Your projects on %1$s</string>
+    <string name="start_group_open">Open Folder on</string>
+    <string name="start_public">Public</string>
+    <string name="start_private">Private</string>
+    <string name="start_also_on">On %1$s</string>
+    <plurals name="start_also_on_more">
+        <item quantity="one">On %2$s and %1$d more</item>
+        <item quantity="other">On %2$s and %1$d more</item>
+    </plurals>
+    <string name="start_nothing">Nothing found for “%1$s”.</string>
+    <string name="start_silent">%1$s is not connected.</string>
+    <string name="start_silent_some">%1$s are not connected.</string>
+    <string name="start_no_account">Paste a repository’s address. Your own repositories are listed here once you sign in to GitHub.</string>
+    <string name="start_asks_hub">Looking on GitHub…</string>
+    <string name="start_new_project">New Project…</string>
+    <string name="start_new_named">New Project “%1$s”…</string>
+    <string name="start_sign_in">Sign In to GitHub…</string>
+    <string name="start_all">All Projects</string>
+    <string name="start_open_folder">Open Folder…</string>
+    <string name="start_clone_asked">Clone Repository…</string>
+    <!-- On which computer, and what that means for what is chosen -->
+    <string name="start_on_clone">Will be cloned there</string>
+    <string name="start_on_not_clone">Not found there, will be cloned</string>
+    <string name="start_on_not">Not found there</string>
+    <string name="start_on_fork">%1$s, from %2$s</string>
+    <!-- Where a new folder goes -->
+    <string name="start_put">Put it in</string>
+    <string name="start_path">The whole path</string>
+    <!-- Under the page: what is there already -->
+    <string name="start_found">Found on %1$s</string>
+    <string name="start_found_about">Where your agents have worked</string>
+    <string name="start_begin">Begin with</string>
+    <string name="start_begin_new">An empty folder, with Git</string>
+    <string name="start_begin_open">Any folder on %1$s, with or without Git</string>
+    <string name="start_begin_clone">From your GitHub or any address</string>
+    <string name="start_have">Have it already?</string>
+    <string name="start_recent">Recent</string>
+    <!-- What the app says in passing over the session that was begun there. %1$s: the folder, %2$s: the computer. -->
+    <string name="start_made">Made %1$s on %2$s, with Git.</string>
+    <string name="start_made_bare">Made %1$s on %2$s, with Git, without a first commit.</string>
+    <string name="start_made_plain">Made %1$s on %2$s, without Git.</string>
+    <string name="start_added">Added %1$s on %2$s to your projects.</string>
+    <string name="start_file_lost">%1$s did not reach %2$s: %3$s</string>
+</resources>

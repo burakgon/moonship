@@ -91,6 +91,9 @@ internal class StartWords(private val words: Words, locale: Locale) {
     private fun from(name: String) = BranchWords.from(short(name), turkish)
     private fun on(name: String) = BranchWords.on(short(name), turkish)
 
+    /** A pull request as what a branch starts from. */
+    fun pull(number: Int) = say(R.string.start_pull, number)
+
     val folder get() = say(R.string.place_folder)
     val branch get() = say(R.string.place_branch)
 

@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.core.content.edit
+import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.File
@@ -67,23 +68,37 @@ internal data class StartAsk(
     val found: StartFound? = null,
     /** Of several repositories, which get a new branch and where it starts in each; null: as the project has them. */
     val ticks: StartTicks? = null,
+    /** What it is for where that is no project of the list: then there is no [source]. */
+    val aim: StartAim? = null,
+    /** The branch or the pull request that the address of the project was about. */
+    val about: StartAbout? = null,
+    /** What a new project is called. */
+    val name: String = "",
+    /** What was written for an agent while a Terminal only is chosen, which has a name in its place, and that name while an agent is. */
+    val aside: String = "",
+    /** Files that lie on its computer already, by their paths there: those of a clone that did not come. */
+    val there: List<String> = emptyList(),
 ) {
-    val empty get() = files.isEmpty() && words.isBlank()
+    val empty get() = files.isEmpty() && there.isEmpty() && words.isBlank()
 
     /** The same words and files, for the same project, with the same chosen for them. */
-    fun same(other: StartAsk) = words == other.words && files.map { it.file } == other.files.map { it.file } && computer == other.computer &&
-        source?.root == other.source?.root && agent == other.agent && chat == other.chat && model == other.model && place == other.place && ticks == other.ticks
+    fun same(other: StartAsk) = words == other.words && files.map { it.file } == other.files.map { it.file } && there == other.there && computer == other.computer &&
+        source?.root == other.source?.root && agent == other.agent && chat == other.chat && model == other.model && place == other.place && ticks == other.ticks &&
+        aim == other.aim && about == other.about && name == other.name
 
     fun json(): JSONObject = JSONObject().put("words", words).put("files", JSONArray(files.map { it.json() })).putOpt("computer", computer)
         .putOpt("source", source?.kept()).putOpt("row", row?.kept()).putOpt("agent", agent).putOpt("chat", chat)
         .putOpt("model", model?.let { JSONObject().put("id", it.id).put("effort", it.effort) }).putOpt("place", place?.kept).putOpt("found", found?.json())
-        .putOpt("ticks", ticks?.json())
+        .putOpt("ticks", ticks?.json()).putOpt("aim", aim?.json()).putOpt("about", about?.json()).putOpt("name", name.ifEmpty { null }).putOpt("aside", aside.ifEmpty { null })
+        .putOpt("there", if (there.isEmpty()) null else JSONArray(there))
 
     companion object {
         fun of(json: JSONObject) = StartAsk(json.optString("words"), json.optJSONArray("files").objects().map(ChatFile::of), json.opt("computer") as? String,
             json.optJSONObject("source")?.let(::workspace), json.optJSONObject("row")?.let(::workspace), json.opt("agent") as? String,
             json.opt("chat") as? Boolean, json.optJSONObject("model")?.let { ModelPick(it.optString("id"), it.optString("effort")) },
-            StartPlace.of(json.opt("place") as? String), json.optJSONObject("found")?.let(StartFound::of), json.optJSONObject("ticks")?.let(StartTicks::of))
+            StartPlace.of(json.opt("place") as? String), json.optJSONObject("found")?.let(StartFound::of), json.optJSONObject("ticks")?.let(StartTicks::of),
+            StartAim.of(json.optJSONObject("aim")), StartAbout.of(json.optJSONObject("about")), json.optString("name"), json.optString("aside"),
+            json.optJSONArray("there")?.let { all -> (0 until all.length()).mapNotNull { all.opt(it) as? String } }.orEmpty())
 
         private fun WorkspaceInfo.kept(): JSONObject = JSONObject().put("id", id).put("project", project).put("root", root).put("name", name).put("folder", folder)
             .put("branch", branch).put("git", hasGit)
@@ -136,11 +151,29 @@ internal class StartDraft(
     var found by mutableStateOf(ask.found)
         private set
     override var shot by mutableStateOf(shot)
+    /** What it is for where that is no project of its computer's list: then there is no [source]. */
+    var aim by mutableStateOf(ask.aim)
+        private set
+    /** The branch or the pull request that the address of its project was about. */
+    var about by mutableStateOf(ask.about)
+    /** What a new project is called: its folder is spelled after it. */
+    val name = TextFieldState(ask.name)
+    private var aside = ask.aside
+    var there by mutableStateOf(ask.there)
+        private set
+
+    val kind get() = when (aim) {
+        is StartAim.New -> StartKind.New
+        is StartAim.Loose -> StartKind.None
+        else -> StartKind.Project
+    }
+    /** What its words wait under while its page shows others. */
+    val key get() = StartKey.of(computer, source?.root, aim)
 
     /** The start its words went with, until that is known to have come about. */
     var start by mutableStateOf<Starting?>(null)
     /** The page that shows it now. */
-    var page by mutableStateOf<NewWork?>(null)
+    var page by mutableStateOf<StartPage?>(null)
     /** Why no tab opened for it, or what there is to say of a file, and what it was said of. */
     private var said by mutableStateOf<Pair<String, StartAsk>?>(null)
     /** What stopped its last start: gone with the next change. */
@@ -149,13 +182,13 @@ internal class StartDraft(
     val unchanged get() = reading.isEmpty() && start?.let { ask.same(it.order.ask) } == true
 
     /** Nothing is written, and nothing is on its way here. */
-    val empty by derivedStateOf { files.isEmpty() && reading.isEmpty() && field.text.isBlank() }
+    val empty by derivedStateOf { files.isEmpty() && this.there.isEmpty() && reading.isEmpty() && field.text.isBlank() }
     /** The words are more than an agent is started with. */
     val long by derivedStateOf { StartOrder.long(field.text) }
     /** There is something to be kept of it. */
     val holds get() = !empty || missing.isNotEmpty() || shot != null
 
-    val ask get() = StartAsk(words, files, computer, source, row, agent, chat, model, place, found, ticks)
+    val ask get() = StartAsk(words, files, computer, source, row, agent, chat, model, place, found, ticks, aim, about, name.text.toString(), aside, there)
 
     // The words and their files.
 
@@ -166,7 +199,7 @@ internal class StartDraft(
     }
 
     /** Other words stand in the field, and the caret in them. */
-    fun write(words: String, caret: Int) = field.edit {
+    fun write(words: String, caret: Int = words.length) = field.edit {
         replace(0, length, words)
         selection = TextRange(caret)
     }
@@ -198,18 +231,83 @@ internal class StartDraft(
         file.file.delete()
     }
 
+    fun remove(path: String) { there = there - path }
+
+    /** What [other] has is in it too, before what is written here: of two for the same place none is written over. The one of before is of no use then. */
+    fun join(other: StartDraft) {
+        val mine = words
+        if (other.words.isNotBlank() && other.words != mine) write(if (mine.isBlank()) other.words else other.words + "\n\n" + mine)
+        files = other.files.map { file ->
+            val target = File(folder.apply { mkdirs() }, file.file.name)
+            if (file.file.renameTo(target)) ChatFile(file.name, file.type, file.size, target, file.image) else file
+        } + files
+        there = (other.there + there).distinct()
+        missing = (other.missing + missing).distinct()
+        if (name.text.isBlank()) name.setTextAndPlaceCursorAtEnd(other.name.text.toString())
+    }
+
+    /** All that was written and chosen for a clone which did not come about, as its computer gave it back, with the files that never got there by their names. What was written
+     * here for the same one meanwhile comes after it. */
+    fun back(ask: StartAsk, lost: List<String> = emptyList()) {
+        write(listOf(ask.words, words).filter(String::isNotBlank).distinct().joinToString("\n\n") { it.trim() })
+        there = (ask.there + there).distinct()
+        missing = (missing + lost.filter { name -> files.none { it.name == name } }).distinct()
+        start = null
+        name.setTextAndPlaceCursorAtEnd(ask.name)
+        computer = ask.computer
+        source = ask.source
+        row = ask.row
+        aim = ask.aim
+        about = ask.about
+        agent = ask.agent
+        chat = ask.chat
+        model = ask.model
+        place = ask.place
+        base = null
+        ticks = ask.ticks
+    }
+
     // What is chosen for them.
 
     /** The project the words are for from now on, opened from [item]'s row. Where it starts was chosen for the one before it. */
     fun choose(item: WorkspaceInfo?, on: String) {
-        if (source != null && (computer != on || source?.id != item?.id)) {
-            place = null
-            base = null
-            ticks = null
-        }
-        computer = on
+        if (aim != null || source != null && (computer != on || source?.id != item?.id)) anew()
+        goes(on)
         source = item
         row = item?.takeIf { it.folder != it.root }
+        aim = null
+    }
+
+    /** The words are for what is no project of the list from now on, on the computer [on]. */
+    fun choose(aim: StartAim, on: String?) {
+        val before = this.aim
+        // A repository stays the one it is on another computer.
+        if (before == null || StartKey.of(on, null, before) != StartKey.of(on, null, aim)) {
+            anew()
+            // A pull request is for a branch of its own.
+            if (aim is StartAim.Repository && aim.place.pull != null) place = StartPlace.Main
+        }
+        goes(on)
+        source = null
+        row = null
+        this.aim = aim
+    }
+
+    /** What lies on one computer is on no other: those files are missed there. */
+    private fun goes(on: String?) {
+        if (on != computer && there.isNotEmpty()) {
+            missing = (missing + there.map { it.leaf }).distinct()
+            there = emptyList()
+        }
+        computer = on
+    }
+
+    /** Where it starts was chosen for what it was for before. */
+    private fun anew() {
+        place = null
+        base = null
+        ticks = null
+        about = null
     }
 
     /** The work goes in the project's own folder, or on a new branch: from the one that was chosen for it before, else from the default one. */
@@ -220,15 +318,44 @@ internal class StartDraft(
         } else place = base ?: StartPlace.Main
     }
 
-    /** Who does it. Another agent starts with its own model. */
-    fun choose(agent: String) {
+    /** Who does it, in place of [before]. Another agent starts with its own model. */
+    fun choose(agent: String, before: String? = this.agent) {
         if (agent != this.agent) model = null
+        // What an agent should do is no name for a Terminal, nor is that name a task: each comes back with what it was written for.
+        if (before != null && before.isEmpty() != agent.isEmpty()) {
+            val words = words
+            write(aside)
+            aside = words
+        }
         this.agent = agent
     }
 
-    /** The model and effort [agent] is to start with, which is then the one chosen. */
-    fun choose(agent: String, model: ModelPick) {
+    /** Who was shown for the words, and in which form, does them wherever they go. */
+    fun stay(agent: String, chat: Boolean?) {
         this.agent = agent
+        this.chat = this.chat ?: chat
+    }
+
+    /** Who was chosen on the page before goes along to these words, which take its place there; not where one of the two is a name for a Terminal. */
+    fun follows(before: StartDraft) {
+        val agent = before.agent ?: return
+        if (!empty && agent.isEmpty() != this.agent.isNullOrEmpty()) return
+        this.agent = agent
+        model = before.model
+        chat = before.chat
+    }
+
+    /** The same on another computer, where nothing is chosen for it to be for. */
+    fun move(on: String) {
+        anew()
+        goes(on)
+        source = null
+        row = null
+    }
+
+    /** The model and effort [agent] is to start with, which is then the one chosen. */
+    fun choose(agent: String, model: ModelPick, before: String? = this.agent) {
+        choose(agent, before)
         this.model = model
     }
 
@@ -236,9 +363,11 @@ internal class StartDraft(
      * So it is with what the project starts with. */
     fun hold(now: StartNow) {
         val there = now.there ?: return
-        val source = now.source ?: return
         if (!there.known || now.gone) return
-        if (computer != there.id || this.source?.root != source.root) choose(source, there.id) else if (this.source != source) this.source = source
+        if (aim == null) {
+            val source = now.source ?: return
+            if (computer != there.id || this.source?.root != source.root) choose(source, there.id) else if (this.source != source) this.source = source
+        }
         // Where nothing was started yet it is the first agent offered, and that can be another one once the plans are read.
         found = now.last.let { if (now.agent in it.agents) it else it.copy(agents = it.agents + now.agent) }
     }
@@ -252,15 +381,27 @@ internal class StartDraft(
         ticks = ask.ticks
         source = ask.source
         computer = ask.computer
+        aim = ask.aim
         said = null
     }
 
     fun refused(why: String?) { said = why?.let { it to ask } }
 
+    private var asked: Pair<String, String>? = null
+
+    /** What [order] is asked under: the same for as long as nobody told what became of it, so that a press after a lost line, or after the app was closed, does nothing twice. */
+    fun key(order: BeginOrder): String {
+        val told = order.json().toString()
+        asked?.takeIf { it.first == told }?.let { return it.second }
+        return UUID.randomUUID().toString().replace("-", "").also { asked = told to it }
+    }
+
+    fun answered() { asked = null }
+
     // Kept while the app is closed.
 
     fun json(): JSONObject = JSONObject().put("id", id).put("ask", ask.json()).put("missing", JSONArray(missing)).putOpt("base", base?.kept)
-        .putOpt("shot", shot?.path).putOpt("start", start?.json())
+        .putOpt("shot", shot?.path).putOpt("start", start?.json()).putOpt("asked", asked?.let { JSONArray(it.toList()) })
 
     companion object {
         /** One of before the app was closed, with its files in [folder] of all of them. */
@@ -272,7 +413,89 @@ internal class StartDraft(
             val draft = StartDraft(id, File(folder, id), scope, ask.copy(files = there), missed + gone.map { it.name },
                 StartPlace.of(json.opt("base") as? String) as? StartPlace.From, (json.opt("shot") as? String)?.let(::File))
             draft.start = json.optJSONObject("start")?.let { Starting.of(it, draft) }
+            draft.asked = json.optJSONArray("asked")?.let { all -> (all.opt(0) as? String)?.let { order -> (all.opt(1) as? String)?.let { order to it } } }
             return draft
+        }
+    }
+}
+
+/** What each of the three kinds was on when another one was looked at, or its page was left: nothing of it is lost by that, whether or not something is written there. What
+ * is written has a draft of its own. */
+@Stable
+internal class StartKept {
+    /** The project, the folder or the repository chosen last, with its computer. */
+    var project by mutableStateOf<StartAsk?>(null)
+        private set
+    /** The new project that is not made yet: its name, its computer where one was chosen or its name was written there, and where its folder goes. */
+    var name by mutableStateOf("")
+        private set
+    var newOn by mutableStateOf<String?>(null)
+        private set
+    var put by mutableStateOf(StartPut())
+        private set
+    /** Where work without a project was to go. */
+    var looseOn by mutableStateOf<String?>(null)
+        private set
+    var loose by mutableStateOf<String?>(null)
+        private set
+
+    /** What [draft] is on is what its kind is on from now on. One that nothing was chosen or written in goes by the computer of the page. */
+    fun take(draft: StartDraft) {
+        when (val aim = draft.aim) {
+            is StartAim.New -> {
+                name = draft.name.text.toString()
+                put = aim.put
+                if (name.isNotBlank() || aim.put != StartPut()) newOn = draft.computer
+            }
+            is StartAim.Loose -> {
+                loose = aim.folder
+                if (aim.folder != null) looseOn = draft.computer
+            }
+            else -> if (draft.source != null || aim != null) project = StartAsk(computer = draft.computer, source = draft.source, row = draft.row, place = draft.place, aim = aim, about = draft.about)
+        }
+    }
+
+    /** The computer of [draft] was chosen for its kind. */
+    fun touched(draft: StartDraft) {
+        when (draft.aim) {
+            is StartAim.New -> newOn = draft.computer
+            is StartAim.Loose -> looseOn = draft.computer
+            else -> return
+        }
+        take(draft)
+    }
+
+    /** A new project is to be called [name], on a [computer]. */
+    fun named(name: String, computer: String?) {
+        this.name = name
+        newOn = computer
+        put = StartPut()
+    }
+
+    /** What was begun is there: another one of its [kind] begins with nothing. */
+    fun used(kind: StartKind) {
+        if (kind == StartKind.New) {
+            name = ""
+            newOn = null
+            put = StartPut()
+        }
+        if (kind == StartKind.None) {
+            loose = null
+            looseOn = null
+        }
+    }
+
+    fun json(): JSONObject = JSONObject().putOpt("project", project?.json()).put("name", name).putOpt("newOn", newOn).put("put", put.json()).putOpt("looseOn", looseOn).putOpt("loose", loose)
+
+    companion object {
+        fun of(text: String?): StartKept = StartKept().apply {
+            val json = try { text?.let(::JSONObject) } catch (_: JSONException) { null } ?: return@apply
+            project = json.optJSONObject("project")?.let(StartAsk::of)
+            name = json.optString("name")
+            newOn = json.opt("newOn") as? String
+            put = StartPut.of(json.optJSONObject("put"))
+            looseOn = json.opt("looseOn") as? String
+            loose = json.opt("loose") as? String
         }
     }
 }
@@ -280,6 +503,8 @@ internal class StartDraft(
 /** Where new work that has not gone lies on this phone. */
 internal interface StartShelf {
     var rows: String?
+    /** What each of the three kinds was on. */
+    var kinds: String?
     /** Comes back once what was put here is on the disk. */
     suspend fun settle()
 }
@@ -289,12 +514,16 @@ internal class StartPreferences(context: Context) : StartShelf {
     override var rows: String?
         get() = file.getString(DRAFTS, null)
         set(value) = file.edit { if (value == null) remove(DRAFTS) else putString(DRAFTS, value) }
+    override var kinds: String?
+        get() = file.getString(KINDS, null)
+        set(value) = file.edit { if (value == null) remove(KINDS) else putString(KINDS, value) }
 
     // A change that is waited for comes after all those that are not yet on the disk, also where nothing is in it.
     override suspend fun settle() = withContext(Dispatchers.IO) { file.edit(commit = true) {} }
 
     private companion object {
         const val DRAFTS = "drafts"
+        const val KINDS = "kinds"
     }
 }
 
@@ -303,6 +532,7 @@ internal class StartPreferences(context: Context) : StartShelf {
 internal class StartDrafts(private val shelf: StartShelf, private val folder: File, private val scope: CoroutineScope) {
     private var written = shelf.rows
     private val all = mutableStateListOf<StartDraft>()
+    val kept = StartKept.of(shelf.kinds)
 
     init {
         val rows = try { written?.let { JSONArray(it) } } catch (_: JSONException) { null }
@@ -314,8 +544,9 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
 
     /** Writes down what is written, a moment after it was: for as long as the app runs. */
     fun follow() = scope.launch {
-        snapshotFlow { rows() }.collect {
-            write(it)
+        snapshotFlow { rows() to kept.json().toString() }.collect { (rows, kinds) ->
+            write(rows)
+            shelf.kinds = kinds
             delay(300)
         }
     }
@@ -329,7 +560,10 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
         shelf.rows = rows
     }
 
-    fun keep() = write(rows())
+    fun keep() {
+        write(rows())
+        shelf.kinds = kept.json().toString()
+    }
 
     /** The same, and it is on the disk by the time this comes back. */
     suspend fun settle() {
@@ -344,9 +578,19 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
     }
 
     /** The words left last that wait, no start took and no page shows: for the project at [root] of [computer], or of any where none is named. */
-    fun waiting(computer: String? = null, root: String? = null): StartDraft? = all.lastOrNull {
-        it.page == null && it.start == null && it.holds && (computer == null || it.computer == computer) && (root == null || it.source?.root == root)
-    }
+    fun waiting(computer: String? = null, root: String? = null): StartDraft? = waits { (computer == null || it.computer == computer) && (root == null || it.source?.root == root) }
+
+    /** The same for what goes by [key]. */
+    fun waiting(key: String): StartDraft? = waits { it.key == key }
+
+    /** The same for the clone into [folder] of [computer], whichever branch it was about. */
+    fun cloning(computer: String, folder: String): StartDraft? =
+        waits { it.computer == computer && (it.aim as? StartAim.Repository)?.put?.let { put -> put.parent != null && put.leaf != null && inFolder(put.parent, put.leaf) == folder } == true }
+
+    /** The same for work without a project on [computer], in whichever folder. */
+    fun loose(computer: String): StartDraft? = waits { it.computer == computer && it.aim is StartAim.Loose }
+
+    private fun waits(which: (StartDraft) -> Boolean) = all.lastOrNull { it.page == null && it.start == null && it.holds && which(it) }
 
     fun byId(id: String): StartDraft? = all.firstOrNull { it.id == id }
 
@@ -376,13 +620,19 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
             .filter { it !== besides && it.waits && it.order.computer == computer && it.order.source.root == root }.mapNotNull { it.called?.lowercase() }
     }
 
-    /** Its page is gone, or shows another. It waits for the next time where something is written in it. */
+    /** Its page is gone, or shows another. It waits for the next time where something is written in it, together with what waits already for the same: none is written over. */
     fun left(draft: StartDraft) {
+        if (draft.start == null) kept.take(draft)
         draft.page = null
         if (!all.remove(draft)) return
         if (draft.holds || draft.start != null) {
             draft.refused(null)
             draft.start?.renamed()
+            if (draft.start == null) waiting(draft.key)?.let { before ->
+                draft.join(before)
+                all.remove(before)
+                before.folder.deleteRecursively()
+            }
             all.add(draft)
         } else draft.folder.deleteRecursively()
         keep()

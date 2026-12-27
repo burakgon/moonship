@@ -484,10 +484,10 @@ private fun MenuRows.agentRows(page: NewWork, now: StartNow, host: Computer) {
     group {
         val profiles = host.agentProfiles
         if (profiles != null) for (one in profiles) if (!one.hidden || one.id == now.agent) item(one.program.label, tag = "start-agent-" + one.id,
-            note = offerNote(one.account, host.standing(one, say, clock)), chosen = one.id == now.agent, mark = { MakerMark(one.program, 20.dp.grown(), ink.muted) }) { draft.choose(one.id) }
+            note = offerNote(one.account, host.standing(one, say, clock)), chosen = one.id == now.agent, mark = { MakerMark(one.program, 20.dp.grown(), ink.muted) }) { draft.choose(one.id, now.agent) }
         else for (program in host.installedAgents) item(program.label, tag = "start-agent-" + program.command, chosen = program.command == now.agent,
-            mark = { MakerMark(program, 20.dp.grown(), ink.muted) }) { draft.choose(program.command) }
-        item(t(R.string.new_work_terminal_only), G.SquareTerminal, "start-agent-terminal", chosen = now.agent.isEmpty()) { draft.choose("") }
+            mark = { MakerMark(program, 20.dp.grown(), ink.muted) }) { draft.choose(program.command, now.agent) }
+        item(t(R.string.new_work_terminal_only), G.SquareTerminal, "start-agent-terminal", chosen = now.agent.isEmpty()) { draft.choose("", now.agent) }
     }
     val profile = now.profile ?: return
     val choices = ProfileChoices(profile, host.modelLists[profile.agent], t(R.string.new_tab_default))

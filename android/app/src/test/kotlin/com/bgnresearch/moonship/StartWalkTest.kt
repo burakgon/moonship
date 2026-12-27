@@ -1,0 +1,750 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.BeginOrder
+import com.bgnresearch.moonship.bridge.LastStart
+import com.bgnresearch.moonship.bridge.LeftBehind
+import com.bgnresearch.moonship.bridge.Looked
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The page of new work from one thing to the next, as a person moves about on it: what it says and what its button does at each of them, and that nothing of what was written
+ * is lost on the way. */
+class StartWalkTest {
+    private fun walk(one: Boolean = false, steps: Walk.() -> Unit) = Walk(one).steps()
+
+    @Test fun theThreeKindsAndWhatGoesAlong() = walk {
+        assertEquals(StartKind.Project, draft.kind)
+        stands("orbit", "Studio", "~/Developer/orbit")
+        button("Start")
+        assertEquals("words", keys)
+        words("Aramayı hızlandır")
+        kind(StartKind.New)
+        assertEquals("Aramayı hızlandır", words)
+        assertEquals("name", keys)
+        button("… Name It")
+        name("hava-durumu")
+        assertEquals(StartTile.Soon("hava-durumu"), view.tile)
+        stands("hava-durumu", "Studio", "~/Developer / hava-durumu")
+        button("Create & Start")
+        // Return goes on to the words, and makes nothing.
+        page.nameDone()
+        assertEquals("words", keys)
+        assertNull(began)
+        computer(bench)
+        stands("hava-durumu", "workbench", "~/Developer / hava-durumu")
+        assertEquals("Aramayı hızlandır", words)
+        kind(StartKind.Project)
+        stands("orbit", "Studio", "~/Developer/orbit")
+        kind(StartKind.New)
+        stands("hava-durumu", "workbench", "~/Developer / hava-durumu")
+        press()
+        assertEquals("/home/ada/Developer/hava-durumu" to "Aramayı hızlandır", began!!.begin!!.let { it.folder to it.start!!.words })
+        assertEquals("hava-durumu", bench.front!!.project)
+        // New work is in it again, and its name is used up.
+        new()
+        stands("hava-durumu", "workbench", "~/Developer/hava-durumu")
+        kind(StartKind.New)
+        assertEquals("", name)
+        kind(StartKind.None)
+        stands("workbench", "workbench", "/home/ada")
+        says("Nothing is added to your projects.")
+        button("Start")
+        page.loose("/home/ada/Downloads")
+        stands("workbench", "workbench", "~/Downloads")
+        says("Nothing is added to your projects.")
+        words("Klasörü düzenle")
+        press()
+        assertEquals("/home/ada/Downloads" to null, began!!.let { it.loose to it.begin })
+        new()
+        assertEquals(StartKind.None, draft.kind)
+        stands("workbench", "workbench", "~/Downloads")
+    }
+
+    @Test fun aProjectsFolderIsStartedAsThatProject() = walk {
+        kind(StartKind.None)
+        page.loose("/Users/ada/Developer/atlas")
+        says("That is atlas.")
+        button("… Switch to It")
+        words("Bak")
+        // One press leads to it, with the words, and starts nothing.
+        assertNull(press())
+        assertNull(began)
+        stands("atlas", "Studio", "~/Developer/atlas")
+        assertEquals("Bak", words)
+        button("Start")
+    }
+
+    // A new project.
+
+    @Test fun theButtonOfANewProjectSaysWhatIsMissing() = walk {
+        kind(StartKind.New)
+        button("… Name It")
+        words("Önce iş")
+        mark()
+        assertNull(press())
+        assertEquals("name", keys)
+        assertEquals("Önce iş", words)
+        name("sera")
+        words("")
+        button("Create")
+        words("x")
+        button("Create & Start")
+        words("")
+        press()
+        // Made: the page stands on it, and nothing runs.
+        assertNull(began)
+        stands("sera", "Studio", "~/Developer/sera")
+        says("Made just now, empty, with Git.")
+        button("Start")
+        // As a chat it begins with words.
+        assertFalse(view.ready)
+    }
+
+    @Test fun withoutTheAgentAProjectCanStillBeMade() = walk {
+        page.agent("codex")
+        mini.profiles = mini.profiles.take(1)
+        kind(StartKind.New)
+        computer(mini)
+        name("sera")
+        button("Create")
+        assertTrue(view.now.lacks)
+        words("Yap")
+        button("… Choose an Agent…")
+        assertEquals(StartStep.Agent, press())
+        assertNull(began)
+        page.agent("")
+        button("Create & Start")
+    }
+
+    @Test fun aTakenNameNeverStartsInTheOldProject() = walk {
+        kind(StartKind.New)
+        name("kiln")
+        says("That name is taken on Studio.", "Switch to It")
+        button("… Change the Name")
+        words("Küçük bir site yap")
+        repeat(3) { assertNull(press()) }
+        assertEquals(StartKind.New, draft.kind)
+        assertNull(began)
+        words("")
+        mark()
+        page.nameDone()
+        assertEquals("stay", keys)
+        assertEquals(StartKind.New, draft.kind)
+        act("Switch to It")
+        stands("kiln", "Studio", "~/Developer/kiln")
+        says("Not in your projects yet.")
+        button("Add")
+        words("Bak")
+        button("Add & Start")
+        press()
+        assertEquals(BeginOrder.Kind.Add to "/Users/ada/Developer/kiln", began!!.begin!!.let { it.kind to it.folder })
+        assertTrue(studio.rows.any { it.project == "kiln" })
+    }
+
+    @Test fun aNameOfAProjectLeadsThereAndOneElsewhereIsOnlySaid() {
+        walk {
+            kind(StartKind.New)
+            name("Orbit")
+            says("That name is taken on Studio.", "Switch to It")
+            button("… Change the Name")
+            act("Switch to It")
+            stands("orbit", "Studio", "~/Developer/orbit")
+            assertNull(draft.aim)
+        }
+        walk {
+            kind(StartKind.New)
+            name("lantern")
+            says("workbench has one of that name.", "Switch to It", "Clone It to Studio")
+            button("Create")
+            act("Switch to It")
+            stands("lantern", "workbench", "~/Developer/lantern")
+        }
+        walk {
+            kind(StartKind.New)
+            name("lantern")
+            act("Clone It to Studio")
+            stands("lantern", "Studio", "~/Developer / lantern")
+            button("Clone")
+            says(".env stays on workbench.", "It Is There Already…")
+        }
+        walk {
+            kind(StartKind.New)
+            computer(bench)
+            name("notes")
+            // One that was never published cannot be cloned.
+            says("Studio has one of that name.", "Switch to It")
+        }
+    }
+
+    @Test fun aNameIsANameAndGoesAlongToTheRepositories() = walk {
+        kind(StartKind.New)
+        name("kite")
+        says("A new folder, empty, with Git.")
+        button("Create")
+        assertEquals(listOf("kite", "kite-docs"), list("kite", StartIn.Clone).rows.map { it.name })
+        choose("kite", StartIn.Clone)
+        says("From ada/kite")
+        button("Clone")
+        // The new one is as it was.
+        kind(StartKind.New)
+        assertEquals("kite", name)
+    }
+
+    @Test fun theFolderIsSpelledPlainlyAndTheNameStaysAsTyped() = walk {
+        kind(StartKind.New)
+        for ((typed, folder) in listOf("Güneş Işığı" to "gunes-isigi", "Погода" to "погода", "Hava Durumu" to "hava-durumu")) {
+            name(typed)
+            assertEquals("~/Developer / $folder", where())
+            button("Create")
+        }
+        name("!!!")
+        says("Name it with a letter or a digit.")
+        button("… Name It")
+        name("Hava Durumu")
+        press()
+        assertEquals("Hava Durumu", studio.row("Hava Durumu").project)
+    }
+
+    @Test fun theWholePathCanBeWritten() = walk {
+        kind(StartKind.New)
+        name("sera")
+        assertTrue(page.path("~/is/sera-web"))
+        assertEquals("~/is / sera-web", where())
+        kind(StartKind.Project)
+        choose("ferry")
+        kind(StartKind.New)
+        assertEquals("~/is / sera-web" to "sera", where() to name)
+        words("Kur")
+        press()
+        assertEquals("/Users/ada/is/sera-web" to "sera", began!!.begin!!.let { it.folder to it.title })
+        // What is no path is none.
+        new()
+        kind(StartKind.New)
+        assertFalse(page.path("sera"))
+        assertTrue(page.path("/srv/deneme/"))
+        assertEquals("deneme" to "/srv / deneme", name to where())
+    }
+
+    @Test fun withoutGitItIsAPlainFolder() = walk {
+        studio.git = false
+        kind(StartKind.New)
+        name("defter")
+        says("A new folder, empty, without Git: no branches, no checkpoints.", "Install Git…")
+        button("Create")
+        press()
+        says("Made just now, empty.")
+        assertEquals(listOf("Project Folder"), view.now.halves(StartWords(NewTabTest.english, java.util.Locale.ENGLISH)).map { it.title })
+    }
+
+    // The list.
+
+    @Test fun theListHasTheProjectsOfAllComputersByWhenOneLastWroteThere() = walk {
+        assertEquals(listOf("lantern", "orbit", "atlas", "ferry", "notes", "arena", "harbor", "harbor-hq", "harbor-docs"), list().rows.map { it.name })
+        assertEquals(listOf("workbench", null), list().rows.take(2).map { it.computer })
+        assertEquals("orbit", list().rows.single { it.chosen }.name)
+        assertEquals(listOf(StartWay.Open, StartWay.Clone), list().ways)
+        assertEquals(listOf("harbor", "harbor-hq", "harbor-docs"), list("harbor").rows.map { it.name })
+        choose("harbor", name = "harbor-hq")
+        stands("harbor-hq", "laptop", "~/Developer/harbor-hq")
+        // Nothing is made by itself of what is not found.
+        val none = list("yepyeni")
+        assertTrue(none.nothing)
+        assertEquals(listOf(StartWay.Named, StartWay.Open, StartWay.Clone), none.ways)
+        page.named("yepyeni")
+        assertEquals(StartKind.New to "yepyeni", draft.kind to name)
+        assertNull(began)
+    }
+
+    @Test fun lettersFindFoldersAndWhatIsOnlyOnGitHub() = walk {
+        assertEquals(listOf(StartGroup.Folders), list("kiln").rows.map { it.group })
+        assertEquals(listOf("kite" to StartGroup.Hub, "kite-docs" to StartGroup.Hub), list("kite").rows.map { it.name to it.group })
+        // What is on another computer says so.
+        assertEquals(StartSide.Also("workbench", 0), list("lantern").rows.single { it.group == StartGroup.Hub }.side)
+        assertEquals(StartSide.Private, list("glider").rows.single().side)
+        choose("kite")
+        says("From ada/kite")
+        button("Clone")
+        assertFalse(studio.rows.any { it.project == "kite" })
+        // To clone there are only repositories.
+        assertEquals(listOf("lantern", "arena", "kite", "kite-docs", "glider"), list(within = StartIn.Clone).rows.map { it.name })
+        // One that is away is named: it was not asked.
+        bench.reached = false
+        assertEquals(listOf("workbench"), list("soundkeeper").silent)
+    }
+
+    @Test fun twoOfOneNameAreToldApartByTheirFolders() = walk {
+        studio.project("orbit", at = "/Users/ada/is/orbit")
+        assertEquals(listOf(StartSide.Plain("~/Developer"), StartSide.Plain("~/is")), list("orbit").rows.filter { it.group == null }.map { it.side })
+        bench.project("orbit")
+        assertEquals(listOf("Studio", "Studio", "workbench"), list("orbit").rows.filter { it.group == null }.map { it.computer })
+    }
+
+    @Test fun aFolderIsChosenAndTheButtonAddsIt() = walk {
+        assertEquals(listOf("Studio", "workbench", "laptop", "mini"), list(within = StartIn.Which).rows.map { it.name })
+        page.folder("studio", "/Users/ada/Developer/clips")
+        stands("clips", "Studio", "~/Developer/clips")
+        button("Add")
+        assertFalse(studio.rows.any { it.project == "clips" })
+        press()
+        assertNull(began)
+        assertTrue(studio.rows.any { it.project == "clips" })
+        says("In your projects now.")
+        // One that is a project already is that project.
+        page.folder("bench", "/home/ada/Developer/arena")
+        stands("arena", "workbench", "~/Developer/arena")
+        assertNull(draft.aim)
+    }
+
+    @Test fun aFolderThatIsGoneIsLookedFor() = walk {
+        studio.rows[1] = studio.rows[1].copy(gone = true)
+        choose("atlas")
+        says("Its folder is not there any more.")
+        button("… Find It…")
+        assertEquals(StartStep.Find, press())
+    }
+
+    // Repositories and their addresses.
+
+    @Test fun withoutAnAccountAnAddressWillDo() = walk {
+        for (one in computers) {
+            one.repositories = null
+            one.github = ""
+        }
+        val list = list(within = StartIn.Clone)
+        assertEquals(emptyList<String>(), list.rows.map { it.name })
+        assertEquals(listOf(StartWay.SignIn, StartWay.All), list.ways)
+        assertEquals("gum", list("charm/gum", StartIn.Clone).rows.single().name)
+    }
+
+    @Test fun anAddressWhereANameGoesIsCloned() = walk {
+        kind(StartKind.New)
+        name("https://github.com/charm/gum")
+        says("That is a repository’s address.")
+        assertEquals("", where())
+        button("… Clone It…")
+        page.nameDone()
+        stands("gum", "Studio", "~/Developer / gum")
+        says("From charm/gum")
+        button("Clone")
+        assertEquals("https://github.com/charm/gum", (draft.aim as StartAim.Repository).typed)
+        kind(StartKind.New)
+        assertEquals("", name)
+        // Of something else on a server no project can be made.
+        name("https://example.com")
+        says("That is an address, not a name.")
+        button("… Name It")
+    }
+
+    @Test fun aLinkIsAboutItsBranchOrItsPullRequest() = walk {
+        choose("https://github.com/charm/gum/tree/fix/login")
+        says("From charm/gum, on fix/login")
+        assertEquals(StartRoom.Folder, view.room)
+        choose("https://github.com/charm/gum/pull/812")
+        says("From charm/gum, pull request #812")
+        assertEquals(StartRoom.Branch, view.room)
+        choose("git@git.example.com:ada/gum.git")
+        says("From git.example.com/ada/gum")
+    }
+
+    @Test fun anotherOneOfTheSameNameGoesIntoAFolderOfItsOwner() = walk {
+        choose("https://github.com/charm/heart")
+        stands("heart", "Studio", "~/Developer/charm / heart")
+        says("From charm/heart")
+        button("Clone")
+        // Nor is a namesake taken for it elsewhere.
+        choose("https://github.com/charm/lantern")
+        assertEquals(listOf(StartMeans.NotThereClone), means(bench))
+        computer(bench)
+        stands("lantern", "workbench", "~/Developer/charm / lantern")
+        says("From charm/lantern")
+    }
+
+    @Test fun theVerySameOneIsGoneTo() = walk {
+        choose("github.com/Ada/Orbit")
+        says("You have it on Studio.")
+        button("… Switch to It")
+        assertNull(press())
+        stands("orbit", "Studio", "~/Developer/orbit")
+        assertNull(draft.aim)
+        // Another folder that is named makes a second copy.
+        choose("github.com/ada/orbit")
+        assertTrue(page.path("~/is/orbit"))
+        says("From ada/orbit")
+        button("Clone")
+    }
+
+    @Test fun anEmptyOneAndOneThatCannotBeReadPromiseNoBranch() {
+        walk {
+            stands["github.com/ada/kite"] = Looked(Looked.State.Empty)
+            choose("kite")
+            says("From ada/kite. Nothing is in it yet.")
+            assertEquals(emptyList<StartRoom>() to StartRoom.Folder, view.rooms to view.room)
+            button("Clone")
+        }
+        walk {
+            stands["bench:github.com/ada/kite"] = Looked(Looked.State.Refused, sign = Looked.Sign.GitHub)
+            choose("kite")
+            computer(bench)
+            says("workbench can’t read ada/kite.")
+            button("… Sign In There…")
+            assertTrue(view.whole)
+            assertEquals(StartStep.SignIn, press())
+        }
+        walk {
+            stands["git.example.com/ada/gum"] = Looked(Looked.State.Refused)
+            choose("git@git.example.com:ada/gum.git")
+            button("… Try Again")
+        }
+    }
+
+    // A clone on its way.
+
+    @Test fun cloneAloneStaysOnThePageAndWordsCanFollow() = walk {
+        choose("kite")
+        press()
+        assertNull(began)
+        says("Cloning…", "Stop")
+        assertEquals(43, view.says.percent)
+        assertEquals(listOf(StartRoom.Folder, StartRoom.Branch), view.rooms)
+        button("Start")
+        assertFalse(view.ready)
+        words("Testleri çalıştır")
+        assertTrue(view.ready)
+        act("Stop")
+        stands("kite", "Studio", "~/Developer / kite")
+        assertEquals("Testleri çalıştır", words)
+        button("Clone & Start")
+        press()
+        assertEquals("Testleri çalıştır", began!!.begin!!.start!!.words)
+        // Until it is there it has that one start.
+        new()
+        choose("kite")
+        says("kite is still being cloned.")
+        button("… Go to It")
+        assertEquals(StartStep.GoTo, press())
+    }
+
+    @Test fun wordsForACloneThatGoesOnAlreadyAreItsStart() = walk {
+        choose("https://github.com/charm/gum/tree/fix/login")
+        press()
+        words("A’yı incele")
+        press()
+        val order = began!!.begin!!
+        assertEquals(listOf(BeginOrder.Kind.Clone, "/Users/ada/Developer/gum", "fix/login", "A’yı incele"), listOf(order.kind, order.folder, order.branch, order.start!!.words))
+        assertEquals("one clone, with its words", listOf(true), studio.coming.map { it.words })
+        new()
+        choose("https://github.com/ada/kite")
+        fails()
+        stands("gum", "Studio", "~/Developer / gum")
+        says("From charm/gum, on fix/login")
+        assertEquals("A’yı incele", words)
+        button("Clone & Start")
+    }
+
+    @Test fun whatFailedComesBackWithAllThatWasWrittenAndWhy() = walk {
+        choose("https://github.com/charm/gum/pull/812")
+        words("Testleri çalıştır")
+        page.agent("claude")
+        press()
+        studio.said["c1"]!! += listOf("Yalnız oku, değiştirme", "yarım kal")
+        new()
+        kind(StartKind.New)
+        name("sera")
+        words("Domates")
+        fails(why = "github.com did not answer.", detail = "fatal: unable to access")
+        stands("gum", "Studio", "~/Developer / gum")
+        says("Couldn’t clone it: github.com did not answer.", "Details")
+        assertTrue(view.says.bad)
+        assertEquals("Testleri çalıştır\n\nYalnız oku, değiştirme\n\nyarım kal", words)
+        assertEquals(StartRoom.Branch, view.room)
+        assertEquals("claude", draft.agent)
+        // What was begun meanwhile is left alone.
+        words("")
+        kind(StartKind.New)
+        assertEquals("sera" to "Domates", name to words)
+    }
+
+    @Test fun onceItIsThereThePageIsOnItWithWhatItsAddressWasAbout() {
+        walk {
+            choose("kite")
+            press()
+            arrives()
+            stands("kite", "Studio", "~/Developer/kite")
+            says("Cloned just now.")
+            button("Start")
+            assertNull(draft.aim)
+        }
+        for ((address, about) in listOf("https://github.com/charm/gum/tree/fix/login" to StartAbout("fix/login"), "https://github.com/charm/gum/pull/812" to StartAbout("", 812))) walk {
+            choose(address)
+            press()
+            arrives()
+            assertEquals(about, draft.about)
+        }
+        // Someone who went on to something else meanwhile is not pulled away.
+        walk {
+            choose("kite")
+            press()
+            choose("atlas")
+            arrives()
+            stands("atlas", "Studio", "~/Developer/atlas")
+        }
+    }
+
+    // Which computer.
+
+    @Test fun theMenuSaysWhatAStartMeansOnEachComputer() = walk {
+        laptop.reached = false
+        assertEquals(listOf(StartMeans.There("/Users/ada/Developer/orbit")), means(studio))
+        assertEquals(listOf(StartMeans.NotThereClone), means(bench))
+        assertEquals(listOf(StartMeans.Off), means(laptop))
+        computer(bench)
+        stands("orbit", "workbench", "~/Developer / orbit")
+        says("2 commits, 5 changed files and .env stay on Studio.", "It Is There Already…")
+        button("Clone")
+        words("Derle")
+        press()
+        val from = began!!.begin!!.from!!
+        assertEquals(Triple("Studio", "/Users/ada/Developer/orbit", listOf(".env")), Triple(from.computer, from.root, from.secrets.map { it.path }))
+        // It may be there all the same, in an unusual place.
+        new()
+        choose("orbit", name = "orbit")
+        page.folder("bench", "/home/ada/kod/orbit")
+        stands("orbit", "workbench", "~/kod/orbit")
+        button("Add")
+    }
+
+    @Test fun aForkIsAnotherRepository() = walk {
+        bench.folders += com.bgnresearch.moonship.bridge.FoundFolder("/home/ada/Developer/gum", "github.com/ada/gum", listOf("github.com/charm/gum"))
+        choose("https://github.com/charm/gum")
+        assertEquals(listOf(StartMeans.There("/home/ada/Developer/gum", "ada/gum"), StartMeans.NotThereClone), means(bench))
+        computer(bench, clone = true)
+        stands("gum", "workbench", "~/Developer/charm / gum")
+        choose("https://github.com/charm/gum")
+        computer(bench)
+        stands("gum", "workbench", "~/Developer/gum")
+        button("Add")
+    }
+
+    @Test fun onAComputerThatIsOffItStaysThereAndSaysSo() = walk {
+        bench.reached = false
+        choose("arena")
+        stands("arena", "workbench", "~/Developer/arena")
+        says("Not connected.")
+        assertTrue(view.says.bad)
+        button("… Connect")
+        assertEquals(StartStep.Connect, press())
+        bench.trying = true
+        says("Connecting… Nothing is sent yet.")
+        assertNull(press())
+        bench.trying = false
+        computer(studio)
+        says("workbench is not connected. What was not pushed from there will be missing.")
+        button("Clone")
+    }
+
+    @Test fun oneWithoutAnAddressHasAWayOnAndNoDeadEnd() = walk {
+        kind(StartKind.New)
+        name("sera")
+        press()
+        assertEquals(listOf(StartMeans.NotThere), means(bench))
+        computer(bench)
+        stands("sera", "workbench", "")
+        says("Not found there, and it has no address to clone from.", "Publish It…")
+        button("… Find Folder…")
+        assertEquals(StartStep.FindFolder, press())
+        studio.reached = false
+        says("Studio is not connected, and sera has no address to clone from.")
+        studio.reached = true
+        computer(studio)
+        stands("sera", "Studio", "~/Developer/sera")
+        assertNull(draft.aim)
+    }
+
+    @Test fun anOlderMoonshipIsUpdatedFirst() = walk {
+        bench.begins = false
+        kind(StartKind.New)
+        computer(bench)
+        name("sera")
+        says("workbench has an older Moonship.")
+        button("… Update It")
+        assertEquals(StartStep.Update, press())
+        // A project of its list starts there as it always did, and so does a Terminal in any folder.
+        choose("arena")
+        button("Start")
+        kind(StartKind.None)
+        computer(bench)
+        button("… Update It")
+        page.agent("")
+        button("Start")
+        bench.begins = true
+        page.agent("claude")
+        button("Start")
+    }
+
+    @Test fun eachKindGoesBackToItsOwnComputer() = walk {
+        kind(StartKind.New)
+        computer(bench)
+        name("sera")
+        assertTrue(list("sera", StartIn.Clone).nothing)
+        choose("kite", StartIn.Clone)
+        stands("kite", "workbench", "~/Developer / kite")
+        kind(StartKind.None)
+        computer(mini)
+        kind(StartKind.Project)
+        stands("kite", "workbench", "~/Developer / kite")
+        kind(StartKind.None)
+        stands("mini", "mini", "/Users/ada")
+        kind(StartKind.New)
+        assertEquals("sera" to "workbench", name to view.there!!.name)
+    }
+
+    // What is written and not sent.
+
+    @Test fun anotherRowBeginsWithItsOwnWords() = walk {
+        words("Yarım iş")
+        row("atlas")
+        assertEquals("" to "atlas", words to view.name)
+        row("orbit")
+        assertEquals("Yarım iş", words)
+        choose("ferry")
+        assertEquals("Yarım iş" to "ferry", words to view.name)
+        // What was left for one place is not written over by what comes there.
+        row("atlas")
+        words("B")
+        choose("ferry")
+        assertEquals("B", words)
+        row("atlas")
+        row("ferry")
+        assertEquals("Yarım iş\n\nB", words)
+    }
+
+    @Test fun aNewProjectKeepsItsNameAndItsWords() = walk {
+        kind(StartKind.New)
+        name("bulut")
+        words("Uzun bir iş")
+        row("atlas")
+        assertEquals("", words)
+        kind(StartKind.New)
+        assertEquals("bulut" to "Uzun bir iş", name to words)
+        // Also when the app was closed over it.
+        again()
+        assertEquals(StartKind.New, draft.kind)
+        assertEquals("bulut" to "Uzun bir iş", name to words)
+        words("")
+        again()
+        assertEquals(StartKind.Project, draft.kind)
+        kind(StartKind.New)
+        assertEquals("bulut", name)
+    }
+
+    @Test fun anAddressKeepsItsWordsItsBranchAndItsComputer() = walk {
+        choose("https://github.com/charm/gum/tree/fix/login")
+        computer(bench)
+        words("Girişi düzelt")
+        row("orbit")
+        choose("https://github.com/charm/gum")
+        assertEquals("another branch is another draft", "", words)
+        choose("https://github.com/charm/gum/tree/fix/login")
+        assertEquals("Girişi düzelt" to "workbench", words to view.there!!.name)
+    }
+
+    @Test fun workWithoutAProjectKeepsItsFolderWithItsWords() = walk {
+        kind(StartKind.None)
+        page.loose("/Users/ada/Downloads")
+        words("Bak")
+        press()
+        new()
+        stands("Studio", "Studio", "~/Downloads")
+        words("Eskileri arşivle")
+        row("orbit")
+        loose()
+        assertEquals("Eskileri arşivle" to "~/Downloads", words to where())
+        press()
+        // Then the row's own begins in the home folder.
+        loose()
+        stands("Studio", "Studio", "/Users/ada")
+    }
+
+    @Test fun aBranchOfOneThatIsThereGoesAlongAndNotToAnother() = walk {
+        choose("https://github.com/ada/orbit/tree/fix/login")
+        says("You have it on Studio.")
+        button("… Switch to It")
+        press()
+        stands("orbit", "Studio", "~/Developer/orbit")
+        assertEquals(StartAbout("fix/login") to StartPlace.Main, draft.about to view.now.place)
+        words("Bak")
+        // The computer fetches that branch first: it has none of it yet.
+        press()
+        val order = began!!.begin!!
+        assertEquals(listOf(BeginOrder.Kind.Clone, "/Users/ada/Developer/orbit", "fix/login", LastStart.Place.Branch), listOf(order.kind, order.folder, order.branch, order.place))
+        new()
+        choose("https://github.com/ada/orbit/pull/812")
+        press()
+        assertEquals(812, draft.about?.pull)
+        choose("atlas")
+        assertEquals(null to StartPlace.Folder, draft.about to view.now.place)
+        // Where the folder stands on that very branch there is nothing to choose.
+        studio.rows[0] = studio.rows[0].copy(branch = "topic")
+        choose("https://github.com/ada/orbit/tree/topic")
+        press()
+        assertEquals(null to StartPlace.Folder, draft.about to view.now.place)
+    }
+
+    @Test fun aNewProjectNeverStartsInABranch() = walk {
+        draft.place = StartPlace.Main
+        kind(StartKind.New)
+        name("sera")
+        words("Yap")
+        press()
+        assertEquals(LastStart.Place.Folder, began!!.begin!!.place)
+    }
+
+    // One computer, and the first day.
+
+    @Test fun oneComputerIsNotNamedInWhatIsSaid() = walk(one = true) {
+        kind(StartKind.New)
+        name("orbit")
+        says("That name is taken.", "Switch to It")
+        choose("github.com/ada/orbit")
+        says("You have it already.")
+    }
+
+    @Test fun theFirstDayAsksForAProjectAndOffersWhatIsThere() {
+        walk(one = true) {
+            studio.rows.clear()
+            studio.front = null
+            new()
+            assertEquals(StartKind.Project, draft.kind)
+            button("… Choose a Project")
+            assertEquals(StartStep.Choose, press())
+            // What agents worked in stands in the list before anything is typed.
+            assertEquals(listOf("kiln", "heart", "clips"), list().rows.map { it.name })
+            assertEquals(listOf(StartWay.Open, StartWay.Clone), list().ways)
+            page.pick(list().rows.first().thing!!)
+            button("Add")
+        }
+        walk(one = true) {
+            studio.rows.clear()
+            studio.folders.clear()
+            studio.front = null
+            new()
+            says("Nothing found on Studio yet.")
+            assertEquals(listOf(StartWay.New, StartWay.Open, StartWay.Clone), list().ways)
+            mark()
+            kind(StartKind.New)
+            assertEquals("name", keys)
+        }
+    }
+
+    @Test fun aFileThatLiesOnOneComputerIsMissedOnAnother() = walk {
+        choose("https://github.com/charm/gum")
+        draft.back(draft.ask.copy(there = listOf("/Users/ada/.local/share/moonship/begin/a/photo.jpg")))
+        assertFalse(draft.empty)
+        computer(bench)
+        assertEquals(emptyList<String>() to listOf("photo.jpg"), draft.there to draft.missing)
+    }
+}

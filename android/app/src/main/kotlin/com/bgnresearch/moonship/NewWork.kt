@@ -3,26 +3,21 @@ package com.bgnresearch.moonship
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.Closeable
+import java.util.Locale
+import java.util.TimeZone
 
 /* The page of a project, and every way to it: its name in the list, "+" and its key, a row with no tab to go to, a new branch from a row, a folder that was opened. There is
  * one such page at a time. */
 
 /** A conversation that has not begun, on the page of its project. What is written for it and chosen is the draft's, which stays where the page goes. */
 @Stable
-internal class NewWork(val fleet: Fleet, draft: StartDraft) : Panel, Closeable {
-    var draft by mutableStateOf(draft)
-        private set
-    /** What went from here, until the page goes over into its session. */
-    var sent by mutableStateOf(draft.start?.takeIf { it.failure == null })
+internal class NewWork(val fleet: Fleet, draft: StartDraft) : StartPage(fleet.app.starts, draft, { fleet.startWorld() }), Panel, Closeable {
     /** A tab of the folder is being opened. */
     var opening by mutableStateOf(false)
-    /** The branches of the project, as they were read last. */
-    var branches by mutableStateOf<StartBranches?>(null)
     /** Whose commands go without the project's variables, as the computer told last. */
     var withheld by mutableStateOf<StartWithheld?>(null)
     /** Why a conversation was not gone on with. */
@@ -30,38 +25,28 @@ internal class NewWork(val fleet: Fleet, draft: StartDraft) : Panel, Closeable {
     /** The computer of the project is to be reached, as the page opens over one that is away. */
     var reaches by mutableStateOf(false)
 
-    /** Counts how often the field was to take the keyboard. */
-    var calls by mutableIntStateOf(0)
-        private set
     private var heeded = 0
-    fun call() { calls++ }
-    /** Whether that was asked since the last time. */
+    /** Whether the words were to take the keyboard since the last time. */
     fun called(): Boolean = (heeded != calls).also { heeded = calls }
+    private var named = 0
+    fun nameCalled(): Boolean = (named != nameCalls).also { named = nameCalls }
 
-    init { draft.page = this }
-
-    override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.computer, draft.source?.root)
-
-    /** Shows [next] from now on. What stood here waits for the next time, or goes where nothing was written. */
-    fun show(next: StartDraft) {
-        if (next === draft) return
-        val before = draft
-        draft = next
-        next.page = this
-        sent = next.start?.takeIf { it.failure == null }
-        fleet.app.starts.left(before)
-    }
-
-    /** Another project is chosen for what is written. Where nothing is, the words that wait for that one come. */
-    fun move(host: Computer, item: WorkspaceInfo) {
-        if (draft.empty && draft.start == null) fleet.app.starts.waiting(host.id, item.root)?.let(::show)
-        draft.choose(item, host.id)
-    }
+    override val subject: Any get() = sent?.let { listOf("new-work", it.id) } ?: listOf("new-work", draft.key)
 
     override fun close() {
         sent = null
-        fleet.app.starts.left(draft)
+        drafts.left(draft)
     }
+}
+
+/** What stands on the page as new work is begun with nothing named for it: the words that were left last, with all that was chosen for them. Where none wait it is what was in
+ * front on [computer]: its project, or of a conversation without one its folder there, [loose]. */
+internal fun StartDrafts.next(world: StartWorld, computer: String?, loose: String? = null): StartDraft {
+    waiting()?.let { return it }
+    val draft = begin()
+    if (loose != null) draft.choose(StartAim.Loose(loose.takeIf { it != world.site(computer)?.places?.home }), computer)
+    else world.first(computer).let { (on, item) -> draft.choose(item, on.orEmpty()) }
+    return draft
 }
 
 /** The page of new work, where one is open. */
@@ -111,7 +96,7 @@ internal fun Fleet.newBranch(host: Computer, item: WorkspaceInfo) {
  * with that one. In the place where the projects are kept it is a row there, and no more. */
 internal fun Fleet.added(host: Computer, item: WorkspaceInfo, waits: NewWork?) {
     if (!tab.holdsWork) return
-    if (waits != null && waits === newWork && waits.sent == null) waits.move(host, item) else openProject(host, item)
+    if (waits != null && waits === newWork && waits.sent == null) waits.pick(StartThing.Project(host.id, item.root)) else openProject(host, item)
 }
 
 /** The page once more for [start]: where it stands in the list, a press on it leads there. Its session, once that is there. */
@@ -136,7 +121,7 @@ private fun Fleet.present(draft: StartDraft, keyboard: Boolean, host: Computer) 
 }
 
 /** Brings the page to the front with [draft]. There is one: where it lies under others, those go. From a row of the list it stands in the stead of what was open. */
-private fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean = false) {
+internal fun Fleet.present(draft: StartDraft, keyboard: Boolean, ofList: Boolean = false) {
     if (!tab.holdsWork) choose(HomeTab.Agents)
     val there = newWork
     there?.show(draft)
@@ -159,6 +144,10 @@ private fun Computer.begins(): WorkspaceInfo? = StartThere(id, "", projects.list
 
 /** The computer the words are for, else the one they would go to. */
 internal fun Fleet.computerOf(draft: StartDraft): Computer? = draft.computer?.let(::lookup) ?: begins()
+
+/** The computers new work can begin on, as its page sees them. Who is at work in a folder there is only told in the words of the list, [say]. */
+internal fun Fleet.startWorld(say: (String) -> String = { it }, words: Words = { id, values -> app.getString(id, *values) }, clock: PlanClock? = null, opening: Boolean = false) =
+    StartWorld(saved.filter { it.profile.isBridge }.map { host -> host.there(this, say, words, clock ?: PlanClock(host.clockNow, TimeZone.getDefault(), Locale.ROOT), opening) }, finds)
 
 /** What would start now, by all that was chosen and all that the computer told. */
 @Composable

@@ -150,7 +150,7 @@ private fun MenuRows.projects(page: NewWork, now: StartNow, able: List<Computer>
         val listing = host.projects.listing
         val there = StartThere(host.id, "", listing)
         for (item in listing.primaries()) if (there.canStart(item)) item(visibleText(item.project), tag = "new-work-project-" + item.root,
-            chosen = host.id == now.there?.id && item.root == now.source?.root, mark = { Tile(item.project, host.hueOf(item.root), 24.dp, item.mark) }) { page.move(host, item) }
+            chosen = host.id == now.there?.id && item.root == now.source?.root, mark = { Tile(item.project, host.hueOf(item.root), 24.dp, item.mark) }) { page.pick(StartThing.Project(host.id, item.root)) }
     }
     val host = able.firstOrNull { it.id == now.there?.id } ?: return
     group { item(t(R.string.home_open_folder), G.FolderPlus, "new-work-folder") { page.fleet.open(AddProject(host)) } }

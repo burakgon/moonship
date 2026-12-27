@@ -146,6 +146,10 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var listOnly by mutableStateOf<String?>(null)
     /** New work on its way, shown in the list from the first moment, and what did not start. */
     val starts = mutableStateListOf<Starting>()
+    /** What the page of new work asked the computers, for the next one. */
+    val finds = StartFindings()
+    /** The computers a person had connected from that page: that it goes on is said there at once. */
+    val dialed = mutableStateListOf<String>()
     /** Counts what the user did, so a start only takes them along if nothing else happened. */
     var moves = 0L
         private set
@@ -570,6 +574,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private fun gone(host: Computer) {
         moves++
         forgetStarts(host)
+        finds.forget(host.id)
         stacks.drop { it.computer === host }
         list.gone(host)
         if (selected === host) leave()

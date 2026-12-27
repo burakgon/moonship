@@ -4,8 +4,11 @@ import com.bgnresearch.moonship.bridge.AgentModel
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.BaseList
+import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.BranchBase
 import com.bgnresearch.moonship.bridge.LastStart
+import com.bgnresearch.moonship.bridge.OwnRepositories
+import com.bgnresearch.moonship.bridge.Places
 import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.RepositoryBase
@@ -35,7 +38,17 @@ internal class StartThere(
     val open: (WorkspaceInfo) -> List<Plain> = { emptyList() },
     /** A tab is being opened there. */
     val opening: Boolean = false,
+    /** It is being reached now. */
+    val trying: Boolean = false,
+    /** Where work can go there; null while that is not known, and on a computer that does not tell it. */
+    val places: Places? = null,
+    /** The repositories the person has on GitHub, as that computer tells them. */
+    val repositories: OwnRepositories? = null,
+    /** When the person last wrote in the project of a folder, in seconds by this phone's clock: 0 where that is not known. */
+    val wrote: (String) -> Long = { 0 },
 ) {
+    /** It is reached, and does not know starts that make, clone or add their project first. */
+    val older get() = reached && known && !listing.begins
     /** The agents of a computer of before profiles. */
     val installed: List<String> get() = (if (listing.workspaceTasks) listing.taskAgents else listing.agents).filter { AgentProgram.named(it) != null }
     val agents get() = listing.profiles?.isNotEmpty() ?: installed.isNotEmpty()
@@ -108,6 +121,8 @@ internal class StartNow(
     /** Who does it: a profile's id where the computer has profiles, else the program; "" for a Terminal only. */
     val agent: String
     val profile: AgentProfile?
+    /** Who was chosen is not on this computer: nobody starts in their place. */
+    val lacks: Boolean
 
     init {
         val listing = there?.listing
@@ -116,16 +131,20 @@ internal class StartNow(
         val listed = chosen?.takeIf { its && there != null }?.let { if (there?.known == true) listing?.now(it) else it }
         // Never another one in its place while there are words for it.
         gone = chosen != null && listed == null && !draft.empty
-        source = listed ?: if (gone) chosen else there?.first()
+        source = if (draft.aim != null) null else listed ?: if (gone) chosen else there?.first()
         last = draft.found?.takeIf { !draft.empty && it.computer == there?.id && it.root == source?.root } ?: there?.let { of(it, source) } ?: StartFound("", null)
         if (there == null || listing == null || !there.known) {
             agent = draft.agent.orEmpty()
             profile = null
+            lacks = false
         } else {
             val profiles = listing.profiles
             val all = profiles?.map { it.id } ?: there.installed
             val offered = profiles?.filter { !it.hidden && there.reading(it)?.problem != PlanReading.Problem.SignedOut }?.map { it.id } ?: there.installed
-            agent = (listOfNotNull(draft.agent) + last.agents).firstOrNull { it.isEmpty() || it in all } ?: offered.firstOrNull() ?: all.firstOrNull().orEmpty()
+            // An account is one computer's: elsewhere its agent stands for it.
+            val chosen = draft.agent?.let { id -> id.takeIf { it.isEmpty() || it in all } ?: (offered + all).firstOrNull { it.substringBefore('@') == id.substringBefore('@') } }
+            lacks = draft.agent != null && chosen == null && all.isNotEmpty()
+            agent = chosen ?: draft.agent?.takeIf { lacks } ?: last.agents.firstOrNull { it.isEmpty() || it in all } ?: offered.firstOrNull() ?: all.firstOrNull().orEmpty()
             profile = profiles?.firstOrNull { it.id == agent }
         }
     }
@@ -136,6 +155,8 @@ internal class StartNow(
     val tasks get() = listing?.workspaceTasks == true
     /** The words are the first message of an agent; else they name the work. */
     val asks get() = tasks && agent.isNotEmpty()
+    /** The project's own folder is not there any more. */
+    val away get() = source?.let { from -> (listing?.primary(from.root) ?: from).let { it.gone || it.missing && it.folder == it.root } } == true
 
     // Who.
 
@@ -181,12 +202,15 @@ internal class StartNow(
     val sharesFolder get() = listing?.sharedWorkspaces == true
     /** The Terminals open in the project's own folder that have no row in the list. */
     val open: List<Plain> get() = home?.let { there?.open(it) }.orEmpty()
+    /** What the address of the project was about, as long as the new branch goes on from that. */
+    val about: StartAbout? get() = draft.about?.takeIf { source != null && draft.place == StartPlace.Main }
     /** The work whose folder is chosen, as long as the computer has it. */
     val row: WorkspaceInfo? get() = source?.takeIf { draft.place == StartPlace.Row && draft.row?.id == it.id }
     /** As chosen here, else where the project's work goes by itself; on a computer that never said, a new branch from the default one. */
     val place: StartPlace get() {
         if (row != null) return StartPlace.Row
         if (!git) return StartPlace.Folder
+        about?.let { about -> if (about.pull == null) branches?.bases?.named(about.branch)?.let { return StartPlace.From(it.name) } }
         val place = draft.place?.takeIf { it != StartPlace.Row } ?: last.place ?: StartPlace.Main
         return if (place == StartPlace.Folder && !sharesFolder) StartPlace.Main else place
     }
@@ -249,7 +273,7 @@ internal class StartNow(
             return listOf(StartHalf(StartHalf.Kind.Folder, say.folder, if (busy == null) StartHalf.Says.Plain(words) else StartHalf.Says.Busy(words)))
         }
         val chosen = place != StartPlace.Folder
-        val base = (place as? StartPlace.From)?.name ?: defaultBranch
+        val base = (place as? StartPlace.From)?.name ?: about?.let { it.pull?.let(say::pull) ?: it.branch } ?: defaultBranch
         val starts = several?.let { say.starts(it.taking) }
         val branch = StartHalf(StartHalf.Kind.Branch, say.branch, when {
             starts != null -> if (chosen) StartHalf.Says.Each(starts, several.taking.map { it.from }.distinct().singleOrNull()) else StartHalf.Says.Plain(say.branches(starts))
@@ -288,7 +312,8 @@ internal class StartNow(
     }
     /** Its files are what it cannot take there, for want of a newer Moonship. */
     private val older get() = !gone && draft.files.isNotEmpty() && agent.isNotEmpty() && !tasks
-    private val holds get() = gone || draft.files.isNotEmpty() && (agent.isEmpty() || !tasks) || draft.long && asks && !chat
+    /** What is written cannot go as it is. */
+    val holds get() = gone || draft.files.isNotEmpty() && (agent.isEmpty() || !tasks) || draft.long && asks && !chat
 
     /** It can be sent. A chat begins with words; a Terminal needs none. */
     val ready get() = there != null && there.reached && source != null && known && !holds && draft.reading.isEmpty() && !there.opening && !(chat && asks && draft.empty)
@@ -302,14 +327,26 @@ internal class StartNow(
         val place = if (several == null) place else StartPlace.Main
         // The next work is made in the same ones as this; of what goes on from a work only where they were chosen here.
         val named = draft.ticks?.on != null || source.folder == source.root
-        val ask = draft.ask.copy(computer = there.id, source = source, agent = agent, model = picked, chat = if (canChat) chat else draft.chat,
-            place = place.takeIf { git || row != null }, ticks = several?.asked(named) ?: draft.ticks)
+        return order(there, if (place == StartPlace.Folder) home ?: source else source, place) {
+            it.copy(source = source, place = place.takeIf { git || row != null }, ticks = several?.asked(named) ?: draft.ticks)
+        }
+    }
+
+    /** The same for what is no project of the list: [begin] makes, brings or adds its folder first, and without that the work goes in the folder [loose] as it is. */
+    fun order(begin: BeginOrder?, loose: String?, name: String): StartOrder? {
+        val there = there ?: return null
+        val folder = begin?.folder ?: loose ?: return null
+        val item = WorkspaceInfo("", name, folder, name, folder, "", emptyList(), begin != null)
+        return order(there, item, if (begin?.place == LastStart.Place.Branch) StartPlace.Main else StartPlace.Folder, begin, loose) { it }
+    }
+
+    private fun order(there: StartThere, item: WorkspaceInfo, place: StartPlace, begin: BeginOrder? = null, loose: String? = null, with: (StartAsk) -> StartAsk): StartOrder {
+        val ask = draft.ask.copy(computer = there.id, agent = agent, model = picked, chat = if (canChat) chat else draft.chat)
         val standIn = standIn
         val starts = standIn?.profile ?: profile
         // Through the profile: the model and effort only where they were changed here, as the options of "+" say them, and only for an agent they are of.
         val choice = starts?.let { AgentStarts.choice(it, picked?.takeIf { _ -> it.program == program } ?: AgentStarts.own(it, hasModels(it)), hasModels(it)) }
-        return StartOrder(if (place == StartPlace.Folder) home ?: source else source, ask, starts?.id ?: agent, chat && there.canChat(starts?.program ?: program),
-            place, tasks, starts, choice.orEmpty(), standIn)
+        return StartOrder(item, with(ask), starts?.id ?: agent, chat && there.canChat(starts?.program ?: program), place, tasks, starts, choice.orEmpty(), standIn, begin = begin, loose = loose)
     }
 
     // What is said of the account.

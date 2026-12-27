@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A conversation without a project becomes one -->
+    <string name="turn_into">Turn into Project</string>
+    <string name="turn_into_asked">Turn into Project…</string>
+    <string name="turn_move">Move to It</string>
+    <string name="turn_when_done">When it is done</string>
+    <string name="turn_whole">The whole conversation goes along.</string>
+    <string name="turn_summary">%1$s goes on with a summary of it. What was said stays here to read.</string>
+    <string name="turn_where_works">Where it works now</string>
+    <string name="turn_where_made">Made in this conversation</string>
+    <string name="turn_more">%1$s, %2$d more</string>
+    <string name="turn_new_folder">New Folder</string>
+    <string name="turn_new_about">Empty, with Git</string>
+    <string name="turn_there">The conversation goes on there.</string>
+    <string name="turn_not_added">Not in your projects yet. It becomes one as it is.</string>
+    <string name="turn_works">The conversation works there now. It becomes a project as it is.</string>
+    <string name="turn_made">Made in this conversation. It becomes a project as it is.</string>
+    <string name="turn_new_beside">A new folder, with Git. %1$s</string>
+    <string name="turn_stays_one">%1$s stays in %2$s.</string>
+    <string name="turn_stays_some">%1$s stay in %2$s.</string>
+    <plurals name="turn_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="turn_ends_one">%1$s stops with it.</string>
+    <string name="turn_ends_some">%1$s stop with it.</string>
+    <string name="turn_here_only">A conversation stays on its computer, so only %1$s is here.</string>
+    <!-- Once it goes on there -->
+    <string name="turn_goes_on">Goes on in</string>
+    <string name="turn_stayed_one">%1$s stayed in %2$s.</string>
+    <string name="turn_stayed_some">%1$s stayed in %2$s.</string>
+</resources>

@@ -446,7 +446,8 @@ internal fun Computer.there(fleet: Fleet, say: (String) -> String, words: Words,
     return StartThere(id, visibleText(profile.name), listing, projects.known, interactive, projects.active, fleet.opensChats,
         fleet.settings.file.getString(LAST_AGENT + id, null), ::reading, { standIn(it, words, clock) }, modelLists,
         { folder -> atWork(folder, listing.workspaces, sidebar, tabs, profileTitles(sidebar.profiles, listing.profiles), fleet.starts.filter { it.order.computer == id }) },
-        { home -> plain(home, sidebar, tabs) }, opening)
+        { home -> plain(home, sidebar, tabs) }, opening, trying = id in fleet.dialed && connecting, places = fleet.finds.places(id), repositories = fleet.finds.repositories(id),
+        wrote = { root -> board.marks?.wrote?.projects?.get(root)?.wrote ?: 0 })
 }
 
 internal fun Computer.tabs(say: (String) -> String) = sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }

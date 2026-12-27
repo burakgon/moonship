@@ -25,6 +25,7 @@ class StartDraftTest {
     private val folder = Files.createTempDirectory("new-work").toFile()
     private val shelf = object : StartShelf {
         override var rows: String? = null
+        override var kinds: String? = null
         override suspend fun settle() {}
     }
     private val orbit = WorkspaceInfo("orbit", "orbit", "/w/orbit", "orbit", "/w/orbit", "main", emptyList(), true)

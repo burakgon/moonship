@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.TASK_LIMIT
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -31,6 +32,10 @@ internal class StartOrder(
     val standIn: StandIn? = null,
     /** The app was closed over it: its words go no further by themselves. */
     val apart: Boolean = false,
+    /** What is made, brought or added first, where the list does not have it. What starts then is said with [first]. */
+    val begin: BeginOrder? = null,
+    /** The folder it goes in without a project. */
+    val loose: String? = null,
 ) {
     /** The computer it is for, by its id. */
     val computer get() = ask.computer.orEmpty()
@@ -45,7 +50,23 @@ internal class StartOrder(
     val program: String get() = profile?.let { AgentStarts.program(it, chat) }
         ?: if (chat && agent.isNotEmpty()) AgentProgram.named(agent)?.chat ?: "chat:$agent" else agent
     /** A chat gets files with its first message, once it is there, as its field sends them; and so words too long to be started with. */
-    val byLine get() = task && program.startsWith("chat:") && (apart || files.isNotEmpty() || long(words))
+    val byLine get() = begin == null && task && program.startsWith("chat:") && (apart || files.isNotEmpty() || long(words))
+    /** What starts as an order says it that makes its project first. Its files come from the device [by] after it, each under a name of its own; for a Terminal alone the words
+     * are what it is called. */
+    fun first(by: String): BeginOrder.First {
+        fun said(option: String) = choice.indexOf(option).takeIf { it >= 0 }?.let { choice.getOrNull(it + 1) }
+        val model = said("--model")
+        return BeginOrder.First(program, if (asks) words.replace("\u0000", "").trim() else "", model.orEmpty(), said("--effort").orEmpty(), plain = model == "",
+            name = if (asks || words.isBlank()) "" else WorkName.of(words), files = ask.there, awaits = names.map { BeginOrder.Awaited(it, by) })
+    }
+    /** What its files are called on their way: no two alike. */
+    val names: List<String> get() {
+        val taken = HashSet<String>()
+        return files.map { file ->
+            val (name, end) = file.name.substringBeforeLast('.') to file.name.substringAfterLast('.', "").let { if (it.isEmpty() || it == file.name) "" else ".$it" }
+            generateSequence(1) { it + 1 }.map { if (it == 1) file.name else "$name $it$end" }.first { taken.add(it.lowercase()) }
+        }
+    }
     /** What it is called before the computer says so: the same rule names it there. */
     val name get() = WorkName.before(words)
 
@@ -79,6 +100,10 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
     var asked = began
     /** It was found in the list, where no answer to it came. */
     var found = false
+    /** What its computer knows an order by that makes its project first: asked with it once more, it tells what became of that one and does nothing twice. */
+    var key: String? = null
+    /** That order was taken: only its files are still to come. */
+    var taken = false
     /** Its words are still on their way: a chat's with files go once it is there. */
     var sending by mutableStateOf(false)
     /** The window of the app that follows it. */
@@ -114,6 +139,11 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
     }
 
     fun fate(listing: ProjectListing): Fate {
+        // Without a project it is the one Terminal that is new in that folder.
+        order.loose?.let { folder ->
+            val new = listing.temps.filter { it.folder == folder }.flatMap { it.terminals }.filter { it.toString() !in before }
+            return if (new.size == 1) Fate.Came(new[0]) else if (new.isEmpty() && late) Fate.Never else Fate.Open
+        }
         val item = listed(listing)
         val terminal = item?.terminals?.firstOrNull()
         return when {
@@ -125,7 +155,7 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
 
     fun json(): JSONObject = JSONObject().put("ask", order.ask.json()).put("agent", order.agent).put("chat", order.chat).put("tasks", order.tasks)
         .put("place", order.place.kept).put("apart", order.byLine).putOpt("called", called).put("asked", asked).put("before", JSONArray(before))
-        .putOpt("failure", failure.takeUnless { unsure })
+        .putOpt("failure", failure.takeUnless { unsure }).putOpt("begin", order.begin?.json()).putOpt("loose", order.loose).putOpt("key", key).putOpt("taken", taken.takeIf { it })
 
     companion object {
         /** As long as a computer is at one start at most, a fetch and a large checkout with it. */
@@ -136,14 +166,19 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
         fun of(json: JSONObject, draft: StartDraft): Starting? {
             val called = json.opt("called") as? String
             val failure = json.opt("failure") as? String
-            if (called == null && failure == null) return null
+            val key = json.opt("key") as? String
+            if (called == null && key == null && failure == null) return null
             val ask = json.optJSONObject("ask")?.let(StartAsk::of) ?: return null
-            val source = ask.source ?: return null
+            val begin = json.optJSONObject("begin")?.let(BeginOrder::of)
+            val loose = json.opt("loose") as? String
+            val source = ask.source ?: (begin?.folder ?: loose)?.let { WorkspaceInfo("", begin?.title.orEmpty(), it, "", it, "", emptyList(), begin != null) } ?: return null
             val before = json.optJSONArray("before")?.let { all -> (0 until all.length()).mapNotNullTo(HashSet()) { all.opt(it) as? String } }.orEmpty()
             val order = StartOrder(source, ask, json.optString("agent"), json.optBoolean("chat"), StartPlace.of(json.opt("place") as? String) ?: StartPlace.Folder,
-                json.optBoolean("tasks", true), apart = json.optBoolean("apart"))
+                json.optBoolean("tasks", true), apart = json.optBoolean("apart"), begin = begin, loose = loose)
             return Starting(draft, order, before).apply {
                 this.called = called
+                this.key = key
+                taken = json.optBoolean("taken")
                 asked = json.optLong("asked", began)
                 unsure = failure == null
                 this.failure = failure

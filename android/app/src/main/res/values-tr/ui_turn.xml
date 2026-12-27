@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Projesiz bir konuşma proje olur -->
+    <string name="turn_into">Projeye Dönüştür</string>
+    <string name="turn_into_asked">Projeye Dönüştür…</string>
+    <string name="turn_move">Ona Taşı</string>
+    <string name="turn_when_done">Bitince</string>
+    <string name="turn_whole">Konuşmanın tamamı onunla gider.</string>
+    <string name="turn_summary">%1$s konuşmanın özetiyle sürdürür. Söylenenler burada okunabilir kalır.</string>
+    <string name="turn_where_works">Şimdi çalıştığı yer</string>
+    <string name="turn_where_made">Bu konuşmada yapıldı</string>
+    <string name="turn_more">%1$s, %2$d tane daha</string>
+    <string name="turn_new_folder">Yeni Klasör</string>
+    <string name="turn_new_about">Boş, Git’li</string>
+    <string name="turn_there">Konuşma orada sürer.</string>
+    <string name="turn_not_added">Henüz projelerinizde değil. Olduğu gibi proje olur.</string>
+    <string name="turn_works">Konuşma şimdi orada çalışıyor. Olduğu gibi proje olur.</string>
+    <string name="turn_made">Bu konuşmada yapıldı. Olduğu gibi proje olur.</string>
+    <string name="turn_new_beside">Yeni klasör, Git’li. %1$s</string>
+    <string name="turn_stays_one">%1$s %2$s kalır.</string>
+    <string name="turn_stays_some">%1$s %2$s kalır.</string>
+    <plurals name="turn_files">
+        <item quantity="one">%1$d dosya</item>
+        <item quantity="other">%1$d dosya</item>
+    </plurals>
+    <string name="turn_ends_one">%1$s onunla birlikte durur.</string>
+    <string name="turn_ends_some">%1$s onunla birlikte durur.</string>
+    <string name="turn_here_only">Bir konuşma kendi bilgisayarında kalır; bu yüzden burada yalnız %1$s var.</string>
+    <!-- Orada sürerken -->
+    <string name="turn_goes_on">Artık burada sürüyor:</string>
+    <string name="turn_stayed_one">%1$s %2$s kaldı.</string>
+    <string name="turn_stayed_some">%1$s %2$s kaldı.</string>
+</resources>

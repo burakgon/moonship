@@ -43,15 +43,22 @@ internal fun nameIsTaken(words: String) = words in TAKEN || TAKEN_IN in words &&
 /** The name is taken: another one is tried. */
 private class NameTaken(val words: String) : Exception(words)
 /** Why nothing was started, in words. */
-private class StartRefused(val words: String) : Exception(words)
+internal class StartRefused(val words: String) : Exception(words)
 /** No answer came: it may have started all the same. */
-private class StartUnsure : Exception()
+internal class StartUnsure : Exception()
 
 /** Why something was not done: in the computer's own words, else in the app's. */
 private fun Fleet.why(error: Exception): String = error.remoteWords()?.let(::visibleText) ?: app.getString(error.projectMessage())
 
+/** The same of a start. */
+internal fun Fleet.saidOf(error: Exception): String = when (error) {
+    is StartUnsure -> app.getString(R.string.new_work_unsure)
+    is StartRefused -> visibleText(error.words)
+    else -> why(error)
+}
+
 /** The computer's words in this phone's language. */
-private fun Fleet.inWords(words: String): String =
+internal fun Fleet.inWords(words: String): String =
     EngineWords.of(app, app.resources.configuration.locales[0].language)?.sentences(words) ?: words
 
 /** Sends what is written on [page], as it stands [now]. The page stays in front and goes over into the session once that is there; a row stands in the list
@@ -61,8 +68,7 @@ internal fun Fleet.send(page: NewWork, now: StartNow) {
     val host = now.there?.let { lookup(it.id) } ?: return
     val order = now.order() ?: return
     if (locked || !now.ready || page.sent != null || page.opening) return
-    if (now.canChat) draft.chat?.let { opensChats = it }
-    if (host.projects.listing.lastStart?.always == null) settings.file.edit { putString(LAST_AGENT + host.id, now.agent) }
+    remembers(now, draft, host)
     if (order.tab && now.sharesFolder) return openTab(page, order, host)
     val before = draft.start
     // Sent once more as it was, where nobody knows of the first time: what that one started, if it did, is what this one is for.
@@ -80,6 +86,12 @@ internal fun Fleet.send(page: NewWork, now: StartNow) {
     starts.add(start)
     app.starts.keep()
     host.scope.launch { begin(start, first, host) }
+}
+
+/** How it is started here is how the next one is, where the computer does not say that. */
+internal fun Fleet.remembers(now: StartNow, draft: StartDraft, host: Computer) {
+    if (now.canChat) draft.chat?.let { opensChats = it }
+    if (host.projects.listing.lastStart?.always == null) settings.file.edit { putString(LAST_AGENT + host.id, now.agent) }
 }
 
 /** The agent this phone started last on a computer that tells no default, by the computer's id. */
@@ -133,11 +145,7 @@ private suspend fun Fleet.begin(start: Starting, first: Starting?, host: Compute
     } catch (error: Exception) {
         // Not asked for once more, it may have started the first time still.
         start.unsure = error is StartUnsure || first != null && first.asked == start.asked
-        start.failure = when (error) {
-            is StartUnsure -> app.getString(R.string.new_work_unsure)
-            is StartRefused -> visibleText(error.words)
-            else -> why(error)
-        }
+        start.failure = saidOf(error)
         if (start.unsure) watch(start, host)
         // Where its page still waits, the words are in the field again, with why.
         start.draft.page?.takeIf { it.sent === start }?.sent = null
@@ -187,7 +195,7 @@ internal fun Fleet.dismiss(start: Starting): (() -> Unit)? {
 
 // It is there.
 
-private suspend fun Fleet.came(start: Starting, terminal: Int, host: Computer, words: Boolean = true) {
+internal suspend fun Fleet.came(start: Starting, terminal: Int, host: Computer, words: Boolean = true) {
     start.failure = null
     start.unsure = false
     start.made = terminal
@@ -211,7 +219,7 @@ private enum class Gate { Waits, Open, Closed, Lost }
 
 /** Goes into what was started where its page still waits for it, once it can be shown as the page shows it, with what was said; while a sheet or another place is in
  * front, or the app is away, once it is not. Who left the page stays where they are. */
-private suspend fun Fleet.enter(start: Starting, terminal: Int, host: Computer) {
+internal suspend fun Fleet.enter(start: Starting, terminal: Int, host: Computer) {
     val keeper = host.profile.keeper
     fun page() = start.draft.page?.takeIf { it.sent === start }
     host.awaitOpened(terminal, start.order.program.startsWith("chat:"))
@@ -360,7 +368,7 @@ private suspend fun folder(order: StartOrder, host: Computer): WorkspaceInfo {
 
 /** The first message as the computer is told it: the words, and for an agent in its Terminal the paths its files got there behind them, as they stand there after a
  * drop. Nothing is made where one does not get there. A chat gets its files with its first message, once it is there. */
-private suspend fun Fleet.firstTask(order: StartOrder, host: Computer): String? {
+internal suspend fun Fleet.firstTask(order: StartOrder, host: Computer): String? {
     if (!order.task || order.byLine) return null
     val words = order.words.replace("\u0000", "").trim()
     if (order.files.isEmpty()) return words
@@ -466,7 +474,7 @@ private suspend fun turnedUp(start: Starting, since: Long, host: Computer): Int?
 
 /** A start no answer came to stands in the list as one that failed until the computer lists what it started after all, or does not have it for so long that it did not
  * start. */
-private fun Fleet.watch(start: Starting, host: Computer) {
+internal fun Fleet.watch(start: Starting, host: Computer) {
     host.scope.launch {
         delay((start.asked + Starting.LONGEST + 1_000 - System.currentTimeMillis()).coerceAtLeast(0))
         if (start.unsure) host.projects.refresh()
@@ -504,6 +512,10 @@ internal fun Fleet.restoreStarts() {
         val host = lookup(start.order.computer)
         if (host == null) {
             start.draft.start = null
+            continue
+        }
+        if (start.order.begin != null || start.order.loose != null) {
+            resume(start, host)
             continue
         }
         start.watched = this
