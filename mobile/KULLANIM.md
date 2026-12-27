@@ -79,45 +79,51 @@ ajanlarınızın üstündeki satır sizi soruya geri götürür.
 
 ## Liste
 
-**Ajanlar**, bütün bilgisayarların çalışma alanlarını ve ajanlarını
-projelerinin altında gösterir. Birden çok bilgisayarınız varsa her birinin
-başlığında yeşil bir nokta ya da **Çevrimdışı** ve **Bağlan** durur.
-Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
-zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
-kullanım, güncellemeler ve ayarlarla **Diğer**.
+**Ajanlar**, bütün bilgisayarlarınızın tek listesidir. Bir proje, hangi
+bilgisayarda olursa olsun, ona en son yazdığınız zamana göre durur. Ajanların
+yaptığı hiçbir şeyin yerini değiştirmez; siz uygulamayı kullanırken de hiçbir
+satır yerinden oynamaz. Bir saat ya da daha uzun bir aradan sonra
+döndüğünüzde liste yeniden sıralanmış olur. Yanındaki yerler: sizi kimin
+beklediği ve neler olduğuyla **Bildirimler**, zamanlanmış işlerle **Görevler**
+ve pull request’ler, projeler, bilgisayarlar, kullanım, güncellemeler ve
+ayarlarla **Diğer**.
 
-Bir projenin adına dokununca sayfası açılır; orada yeni iş başlatır ya da
-kaldığınız yerden sürdürürsünüz. Dokunmak hiçbir şey başlatmaz. Sağındaki ok
-projeyi katlar. Katlanmış bir projenin işareti sizi bekleyen ajana götürür.
+Bir proje, oraya son yazdığınızdan sonra on iki saat açık durur; içindeki bir
+ajan çalışıyor, soruyor, hata vermiş ya da okumadığınız bir yanıt bırakmışsa
+daha uzun. Sonra tek satır olur; satırda içinde kaç iş olduğu ve oraya ne kadar
+önce yazdığınız görünür. Açık da olsa kapalı da olsa adına dokununca kaldığınız
+yere, en son yazdığınız konuşmaya gidersiniz. Konuşması olmayan projede yeni
+işin yazıldığı sayfa açılır; dokunmak hiçbir şey başlatmaz. Projenin karesine
+dokunmak onu yalnızca açar ya da kapatır ve bu, oraya yazana kadar böyle kalır.
+Kapalı bir projenin işareti sizi bekleyen ajana götürür.
 
-Liste sizin sıranızla durur. Bir projeyi, çalışma alanını, ajanı ya da grubu
-basılı tutup sürükleyin: satır parmağınızla gelir, ötekiler ona yer açar ve
-bıraktığınız yerde kalır. Ajan kendi klasöründekilerin, çalışma alanı kendi
-projesindekilerin arasında yer değiştirir. Proje, bıraktığınız yere göre bir
-gruba girer ya da grubundan çıkar. Onu başka bir projenin ortasında kısa bir
-süre tutarsanız ikisi bir grup olur ve grubun adı sorulur. Projenin
-menüsündeki **Gruba Taşı** da bunu yapar; **Yeni Grup…** oradadır. Arama ya da
-filtre bazı satırları gizlerken hiçbir şey taşınmaz.
+Projenin altında işleri durur, en son yazdığınız en üstte. On iki saattir
+yazmadıklarınız **6 tane daha** gibi tek bir satırın arkasındadır. Satırın adı
+konuşmanın adıdır; sekmesinde ve sohbetinin üstünde de aynısı yazar. Satırın
+sonunda nasıl gittiği görünür: çalışırken bir halka, sizi beklerken turuncu bir
+işaret, bitip okunmadıysa yeşil bir onay, hata verdiyse kırmızı bir işaret ya
+da oraya ne kadar önce yazdığınız. İkinci satır yalnızca size bir şey
+söylendiğinde gelir: bir soru, okumadığınız bir yanıt, bir hata. Bir ajanın
+açtığı Yardımcı onun altında durur. Projenin dalı, ajanın işareti ve pull
+request yalnızca alışılmışın dışındaysa yazar.
 
-Grubun başlığına dokununca grup yalnızca bu telefonda katlanır, altında sizi
-bekleyen satırlar kalır. Başlığa uzun basınca grubu yeniden adlandırabilir,
-ona renk verebilir ya da **Grubu Dağıt** ile dağıtabilirsiniz; projeleri
-yerinde kalır, **Geri Al** grubu geri getirir. **En Üste Sabitle**
-projeyi bütün grupların üstüne
-koyar. **Arşivle** onu listeden çıkarır, listenin sonundaki **Arşivlenenler**
-satırına koyar; **Geri Yükle** oradan geri getirir. Bunların hepsini bilgisayar
-bütün pencereler ve telefonlar için tutar. Eski bir Moonship bunu yapamaz;
-telefon onu güncellemenizi söyler.
+Birden çok bilgisayarınız varsa telefonunuzun bağlı olduğunun adı listede
+yazmaz; ötekilerin adı projelerinin yanında durur. Yanıt vermeyen bir
+bilgisayarın projeleri yerinde kalır, soluktur ve bilgisayarının işaretinin
+üstü çizilidir: birine dokunun, bilgisayar yanıt verir vermez açılır.
+Bağlantısını kestiğiniz bilgisayar, **Diğer › Bilgisayarlar**’dan yeniden
+bağlayana kadar listeden çıkar. **Projesiz**, bir bilgisayarda hiçbir projeye
+ait olmadan çalışanları tutar; klonlanan bir projenin de ne kadarının geldiğini
+söyleyen bir satırı vardır.
 
-Bir satırda ajanın işareti, adı ve son söylediği yer alır. Sağda: çalışırken
-bir halka, sizi beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir
-onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı onun
-altında durur. Arama alanı çalışma alanlarını, sekmeleri, açık dosyaları,
-konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca **Bitti**, sola
-kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca bunların yanında
-En Üste Sabitle, Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni
-Çalışma Alanı… ve Sil…, projenin kendi satırında ise Moonship’ten Kaldır… da
-gelir.
+Bir projeye uzun basınca **Yeni İş…**, onu ötekilerin üstünde tutan **En Üste
+Sabitle** ve listenin sonundaki **Arşivlenenler** satırına koyan **Arşivle**
+çıkar; **Geri Yükle** oradan geri getirir. Bilgisayar ikisini de bütün
+pencereler ve telefonlar için tutar. Arama alanı çalışma alanlarını, sekmeleri,
+açık dosyaları, konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca
+**Bitti**, sola kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca
+bunların yanında Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni Çalışma
+Alanı… ve Sil…, projenin kendi klasöründe ise Moonship’ten Kaldır… da gelir.
 
 İşi biten bir ajan, sekmesi açık durdukça belleği tutar. Satırına uzun basınca
 ya da oturumunun **…** menüsünde çıkan **Uykuya Al** programını bitirir;
@@ -127,7 +133,7 @@ sekmesi, soluk duran son ekranı ve konuşması kalır. Satırında bir ay, yan�
 konuşmada, kaldığı yerden geri getirir. Moonship yalnızca bir şey kaybolacaksa
 önce sorar: yazıp göndermediğiniz sözler, çalışır durumda bıraktığı bir komut
 ya da bir döngü. Bir çalışma alanının menüsündeki Uykuya Al oradaki ajanları,
-bilgisayarın menüsündeki **Boştaki Ajanları Uykuya Al** ise boştaki bütün
+bilgisayarın sayfasındaki **Boştaki Ajanları Uykuya Al** ise boştaki bütün
 ajanları birlikte uykuya alır; bir şeyi kaybolacak olan uyanık kalır.
 Uyuyan bir ajan, bilgisayar yeniden başlasa da uyumayı sürdürür. **Ertele**
 başka bir şeydir: satır bir süre için kalkar, ajan ise çalışmayı sürdürür.
@@ -273,9 +279,9 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 
 ## Yeni iş başlatma
 
-Listede bir projenin adı onun sayfasını açar; **+** da içinde olduğunuz
-projeninkini. Sayfanın başlığı projedir: dokununca başka birini seçer veya bir
-klasör açarsınız. **Açık**, projenin klasöründe açık olan ve listede satırı
+Listenin üstündeki **+** içinde olduğunuz projenin yeni iş sayfasını, bir
+projenin menüsündeki **Yeni İş…** o projeninkini açar. Sayfanın başlığı
+projedir: dokununca başka birini seçer veya bir klasör açarsınız. **Açık**, projenin klasöründe açık olan ve listede satırı
 bulunmayan Terminalleri, **Sürdür** son konuşmaları gösterir. Birine dokunup
 sürdürün ya da ne yapılacağını yazıp gönderin.
 
@@ -433,10 +439,9 @@ ikisi bıraktığınız gibi kalır. Kitap duruşunda her yarı menteşenin kend
 tarafında kalır.
 
 Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara, ⌘J sıradaki
-bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌃⌥⌘↑ ve ⌃⌥⌘↓ içinde
-bulunduğunuz satırı taşır, ⌥⌘G Değişiklikler, ⇧⌘C kopyalama modu. Bir
-sohbette Return gönderir, ⇧Return yeni satır açar, Esc ajanı durdurur, boş
-alanda ↑ son mesajınızı geri getirir.
+bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌥⌘G Değişiklikler, ⇧⌘C
+kopyalama modu. Bir sohbette Return gönderir, ⇧Return yeni satır açar, Esc
+ajanı durdurur, boş alanda ↑ son mesajınızı geri getirir.
 
 ## Diğer
 

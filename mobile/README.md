@@ -76,42 +76,48 @@ agents leads back to it.
 
 ## The list
 
-**Agents** holds every computer's workspaces and agents under their
-projects. With several computers each has a heading with a green dot, or
-**Offline** and **Connect**. Beside it are **Notifications**, with who waits
-for you and what happened; **Tasks**, the scheduled ones; and **More**, with
-pull requests, projects, computers, Usage, Updates, MCP Servers and Settings.
+**Agents** is one list of all your computers. A project stands where you last
+wrote in it, whichever computer it is on. What its agents do moves nothing,
+and nothing changes its place while you use the app: the list is put in order
+again once you come back from an hour or more away. Beside it are
+**Notifications**, with who waits for you and what happened; **Tasks**, the
+scheduled ones; and **More**, with pull requests, projects, computers, Usage,
+Updates, MCP Servers and Settings.
 
-Tap a project's name for its page, to start or go on there; nothing starts
-by the tap. The arrow at its right folds the project. The sign of a folded
-one goes to the agent that waits for you.
+A project stays open for twelve hours after you last wrote there, and while an
+agent in it works, asks, failed or has an answer you have not read. After that
+it is one row, with how many are in it and how long ago you wrote there. Tap
+its name to go on where you left off: at the conversation you last wrote in,
+whether the project is open or shut. Where there is none the page to begin
+work there opens; nothing starts by the tap. A tap on its tile only opens or
+shuts it, and that holds until you write there. The sign of a shut project goes
+to the agent that waits for you.
 
-The list stands in your order. Hold a project, a workspace, an agent or a
-group and go on with the finger: the row comes along, the others make room,
-and it stands where you let go. An agent stays among those of its folder, and
-a workspace in its project. A project goes into a group, or out of one, by
-where you let go of it. Held for a moment over the middle of another project,
-the two become a group, and you give it a name. **Move to Group** in a
-project's menu does the same, with **New Group…** for a new one. Nothing is
-moved while a search or a filter leaves rows out.
+Under a project stands its work, what you wrote in last on top. What you left
+for twelve hours is behind one line, such as **6 more**. A row is called what
+its conversation is called, on its tab and over its chat too. At its end stands
+how it goes: a ring while it works, amber when it waits for you, a green check
+when it is done and unread, red when it failed; or how long ago you wrote
+there. It has a second line only for what is said to you: a question, an answer
+you have not read, a failure. A Helper an agent opened hangs under it. The
+branch of a project's folder, the agent and a pull request are told where they
+are not what you have everywhere else.
 
-A tap on a group's heading folds it, on this phone alone: under it stay the
-rows that need you. Hold the heading to rename the group, give it a colour or
-take it apart, which leaves its projects where they are; **Undo** makes it
-again. **Pin to Top** puts a
-project above every group, and **Archive** takes it out of the list into
-**Archived** at its end, with **Restore**. The computer keeps all of this for
-every window and phone; on an earlier Moonship it cannot, and the phone says
-to update it.
+With several computers, the one your phone is connected with bears no name in
+the list. A project of another one has that computer's name beside its own. A
+computer that does not answer keeps its places, paler and with its sign crossed
+out: tap a project there, and it opens as soon as the computer answers. One you
+disconnect leaves the list until you connect it again, in **More › Computers**.
+**No Project** holds what runs on a computer in no project, and a project that
+is being cloned has a row that says how much of it is there.
 
-A row has the agent's mark, its name and what it last said. At the right: a
-ring while it works, amber when it waits for you, a green check when it is
-done and unread, red when it failed. A Helper an agent opened hangs under
-it. The search field finds workspaces, tabs, open files, conversations and
-computers. Swipe a row right for Done, left for Snooze or Archive. A long
-press also offers Pin to Top, Rename Workspace…, Put to Sleep, New Tab, New
-Workspace from Here… and Delete…, or for a project's own row Remove from
-Moonship….
+Hold a project for **New Work…**, for **Pin to Top**, which keeps it above the
+others, and for **Archive**, which takes it out of the list into **Archived**
+at its end, with **Restore**. The computer keeps both for every window and
+phone. The search field finds workspaces, tabs, open files, conversations and
+computers. Swipe a row right for Done, left for Snooze or Archive. A long press
+also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
+and Delete…, or for a project's own folder Remove from Moonship….
 
 An agent that is done holds its memory for as long as its tab is open. **Put
 to Sleep**, under a long press of its row or in the **…** of its session, ends
@@ -123,7 +129,7 @@ Where it does not wake its row says why, and your message stays in the chat to
 be sent again. Moonship asks first only where something would be lost: words
 you typed and did not send, a command it left running, or a loop. In a
 workspace's menu Put to Sleep is for the agents there, and **Put Quiet Agents
-to Sleep** in a computer's for every quiet one but the one in front; those
+to Sleep** on a computer's page for every quiet one but the one in front; those
 that would lose something stay awake. An agent asleep sleeps on when the
 computer starts anew. **Snooze** is something else: the row goes for a while,
 and its agent works on. **Bring Back Now** brings that row back.
@@ -262,8 +268,9 @@ typed in a shell. It asks first while the agent works.
 
 ## Start something
 
-A project's name in the list opens its page, and so does **+** for the
-project you are in. The page's title is the project: tap it for another one,
+**+** over the list opens the page of new work for the project you are in, and
+**New Work…** in the menu of a project the same page for that one. The page's
+title is the project: tap it for another one,
 or to open a folder. **Open** holds the Terminals open in the project's
 folder that have no row in the list, **Resume** its last conversations. Tap
 one to go on there, or write what should be done and send it.
@@ -419,10 +426,9 @@ stay as you left them, also after you fold or turn the device or close the
 app. In book posture each half keeps to its side of the fold.
 
 With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P search, ⌘J next
-waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌃⌥⌘↑ and ⌃⌥⌘↓ to move the
-row you are in, ⌥⌘G Changes, ⇧⌘C copy mode. In a chat Return sends, ⇧Return
-begins a new line, Esc stops the agent, and ↑ in the empty field brings your
-last message back.
+waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G Changes, ⇧⌘C copy
+mode. In a chat Return sends, ⇧Return begins a new line, Esc stops the agent,
+and ↑ in the empty field brings your last message back.
 
 ## More
 
