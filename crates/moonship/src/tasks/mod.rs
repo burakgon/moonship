@@ -425,6 +425,7 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
         // A workspace's folder names its project, as an agent at work there says it.
         let all = list.arr("workspaces");
         let root = all.iter().find(|w| w.str("root") == Some(folder.as_str())).or_else(|| all.iter().find(|w| w.str("folder") == Some(folder.as_str()))).and_then(|w| w.str("root"));
+        let root = root.or_else(|| at_home(&folder).then_some(folder.as_str()));
         let folder = root.ok_or_else(|| format!("{folder} is not a project here. Add it in the App or with moonship projects add."))?.to_owned();
         // Where its runs work is settled with its project: a change of
         // anything else leaves it.
@@ -699,10 +700,20 @@ fn plain(core: &mut UnixStream) -> Vec<(String, bool)> {
     list.as_ref().map_or_else(Vec::new, without_git)
 }
 
-/// Those of them in `projects list`.
+/// Those of them in `projects list`, and the home folder, in which a task
+/// works without a project where it is none.
 fn without_git(list: &J) -> Vec<(String, bool)> {
     let own = |w: &&J| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git");
-    list.arr("workspaces").iter().filter(own).filter_map(|w| Some((w.str("root")?.to_owned(), !w.arr("repositories").is_empty()))).collect()
+    let all = list.arr("workspaces");
+    let mut plain: Vec<(String, bool)> = all.iter().filter(own).filter_map(|w| Some((w.str("root")?.to_owned(), !w.arr("repositories").is_empty()))).collect();
+    let home = crate::review::workspaces::home().and_then(|home| home.to_str().map(str::to_owned));
+    plain.extend(home.filter(|home| !all.iter().any(|w| w.str("root") == Some(home)) && crate::projects::repositories::of(home).repositories.is_empty()).map(|home| (home, false)));
+    plain
+}
+
+/// Whether `folder` is the home of this computer.
+fn at_home(folder: &str) -> bool {
+    crate::review::workspaces::home().is_some_and(|home| home == std::path::Path::new(folder))
 }
 
 /// Whether the runs of a task for the project in `folder` work in that folder

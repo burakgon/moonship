@@ -618,6 +618,9 @@ mod temps;
 #[path = "projects/back.rs"]
 mod back;
 
+#[path = "projects/home.rs"]
+mod home;
+
 #[path = "projects/wrote.rs"]
 mod wrote;
 

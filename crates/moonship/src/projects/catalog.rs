@@ -944,8 +944,12 @@ impl Catalog {
 
     pub fn load() -> Self {
         let mut catalog = Self::read(restore::path().map(|file| beside(&file, ".projects")), temps::held());
-        // An earlier version may have changed the catalog since.
+        // An earlier version may have changed the catalog since, and one of
+        // before saved the home folder.
         catalog.put_right();
+        if let Some(home) = home::home() {
+            catalog.leave_home(&home, super::settings::told().marks.get(&home).map(|(name, ..)| name.as_str()));
+        }
         catalog.follow_order();
         catalog
     }
@@ -1246,7 +1250,8 @@ impl Catalog {
         match args {
             ["list"] => {}
             ["add", folder] => {
-                self.save_folder(&temps::typed(folder)?)?;
+                let row = self.save_folder(&temps::typed(folder)?)?;
+                self.meant(&row)?;
             }
             ["rename", id, name] => self.rename(id, name)?,
             ["forget", id] => {
@@ -1258,7 +1263,7 @@ impl Catalog {
                 data.workspaces.remove(at);
                 self.save(data)?;
             }
-            ["keep", id] => self.keep(id)?,
+            ["keep", id] => self.keep(id).and_then(|()| self.meant(id))?,
             _ => return Err(super::UNKNOWN.into()),
         }
         Ok(self.list(opened))

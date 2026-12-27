@@ -1316,6 +1316,7 @@
 "Cannot start work without a project. Check Moonship’s runtime folder on this computer." = "Projesiz bir iş başlatılamıyor. Bu bilgisayarda Moonship’in çalışma klasörünü denetleyin.";
 "Turn it into a project first." = "Önce onu bir projeye dönüştürün.";
 "This is a project already, or gone. Refresh Projects." = "Bu zaten bir proje ya da artık yok. Projeler’i yenileyin.";
+"Your home folder is not a project, so no branch can be made from it. Add it as a project, or choose another one for this task." = "Ev klasörünüz bir proje değil, bu yüzden ondan bir dal oluşturulamaz. Onu proje olarak ekleyin ya da bu görev için başka bir proje seçin.";
 "Close this workspace’s Terminals before forgetting it." = "Unutmadan önce bu çalışma alanının Terminallerini kapatın.";
 "Enter a workspace name on one line, up to 512 bytes." = "Çalışma alanına tek satırlık, en çok 512 baytlık bir ad verin.";
 "This workspace folder moved or is unavailable. Check the folder on this computer." = "Bu çalışma alanının klasörü taşınmış ya da ona ulaşılamıyor. Klasöre bu bilgisayarda bakın.";

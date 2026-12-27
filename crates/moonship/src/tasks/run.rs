@@ -555,7 +555,8 @@ fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
 
 /// A new workspace of the project in `folder`, from `branch`, with the
 /// task's agent as a chat and nothing said yet: its Terminal, and what was
-/// said of its making, such as the repository that has no part in it.
+/// said of its making, such as the repository that has no part in it. In the
+/// home folder, which is no project by itself, a tab without one.
 fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result<(u32, String), String> {
     let ask = |args: &[&str]| -> Result<J, String> {
         let stream = crate::cli::connect().map_err(|_| "Moonship does not answer on this computer.")?;
@@ -564,7 +565,10 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     };
     let list = ask(&["list"])?;
     let project = list.arr("workspaces").iter().find(|w| w.str("root") == Some(folder) && w.str("folder") == Some(folder)).or_else(|| list.arr("workspaces").iter().find(|w| w.str("root") == Some(folder)));
-    let id = project.and_then(|w| w.str("id")).ok_or_else(|| format!("{folder} is no longer a project here."))?.to_owned();
+    let id = project.and_then(|w| w.str("id")).map(str::to_owned);
+    if id.is_none() && !super::at_home(folder) {
+        return Err(format!("{folder} is no longer a project here."));
+    }
     let stamp = super::schedule::wall(&super::schedule::Local, now());
     let name = format!("{} {}-{:02}-{:02} {}", task.name, stamp.date.year, stamp.date.month, stamp.date.day, stamp.clock.text());
     let profile = format!("chat:{}", if task.profile.is_empty() { "claude" } else { task.profile.as_str() });
@@ -583,10 +587,11 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     // Where the task works in a folder that is in no Git repository, a
     // workspace that shares its files, as the New Work page makes there.
     if super::in_folder(task, folder, &super::without_git(&list)) {
-        let mut args = vec!["share", id.as_str(), name.as_str()];
+        let mut args = id.as_ref().map_or_else(|| vec!["temp", folder], |id| vec!["share", id.as_str(), name.as_str()]);
         args.extend(&chosen);
         return made(ask(&args)?);
     }
+    let id = id.ok_or("Your home folder is not a project, so no branch can be made from it. Add it as a project, or choose another one for this task.")?;
     // From the branch its form names, else from the project's usual one,
     // which `create` starts from where none is said.
     let mut from: Vec<String> = Vec::new();
