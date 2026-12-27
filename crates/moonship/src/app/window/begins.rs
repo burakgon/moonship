@@ -13,7 +13,7 @@ use crate::app::{
     new_work::{
         Do, On,
         begin::{self, Begun, What},
-        find,
+        coming_key, find,
         told::{Places, Progress, Repositories},
         world::{self as worlds, Heard, World},
     },
@@ -548,7 +548,7 @@ impl Viewer {
             }
         });
         for (computer, connection, id, told) in came {
-            if told.is_some_and(|progress| self.page_comes_back(view, &computer, progress)) {
+            if told.is_some_and(|progress| self.page_comes_back(view, &computer, &id, progress)) {
                 self.forget_coming(connection, id);
             }
         }
@@ -557,7 +557,7 @@ impl Viewer {
     /// The page an order was given on, with everything that was written for
     /// it since, in order, also what stood unsent in the field of its chat,
     /// and why it came to nothing. Whether it is there.
-    fn page_comes_back(&mut self, view: View, computer: &str, mut progress: Progress) -> bool {
+    fn page_comes_back(&mut self, view: View, computer: &str, id: &str, mut progress: Progress) -> bool {
         let Some(ordered) = begin::Ordered::read(&progress.order) else { return false };
         let there = self.starting.writing();
         let front = self.starting.card.as_ref().filter(|card| card.turns().is_none() && !card.draft().nothing()).map(|card| card.aim.kept_by());
@@ -566,11 +566,12 @@ impl Viewer {
         ordered.onto(&mut aim, computer, &progress);
         let (at, key) = aim.kept_by();
         let (mut written, unsent) = crate::app::talk::all_written(&progress.chat, &progress.said, &progress.draft);
+        // And what was written on its page while it was on its way.
+        self.starting.drafts.becomes(&[(computer.to_owned(), coming_key(id))], &(at.clone(), key.clone()));
         // What is on the page for this very one goes on behind it.
         let own = if front.is_some_and(|of| of == (at.clone(), key.clone())) { self.starting.drafts.open(&at, &key) } else { Default::default() };
         written.extend(Some(own.words.trim().to_owned()).filter(|words| !words.is_empty()));
         let words = written.join("\n\n");
-        self.starting.drafts.again(&at, &key, &words);
         let sent = self.starting.sent.iter().find(|(key, _)| *key == progress.key).map(|(_, files)| files.clone()).unwrap_or_default();
         // Its files lie here, or came to its computer already.
         progress.attached.extend(unsent.iter().filter_map(|file| Some((file.str("name").unwrap_or_default().to_owned(), file.str("path")?.to_owned()))));
@@ -580,7 +581,13 @@ impl Viewer {
                 files.push(path.to_owned());
             }
         }
-        let draft = crate::app::new_workspace::Draft { words, files, ..Default::default() };
+        // Where nothing was sent along with it that is what there is.
+        let draft = if words.is_empty() && files.is_empty() {
+            self.starting.drafts.open(&at, &key)
+        } else {
+            self.starting.drafts.again(&at, &key, &words);
+            crate::app::new_workspace::Draft { words, files, ..Default::default() }
+        };
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let mut card = NewWorkspace::open(view, &world, aim, None, false, draft).with_form(self.settings.chat);
         card.began_with(&ordered);

@@ -401,6 +401,42 @@ fn the_news_of_a_clone_that_failed_leads_to_its_page() {
     assert!(!app.scene().contains("This workspace is gone."), "{}", app.scene());
 }
 
+/// What is written on the page of a repository while it is cloned waits for
+/// it when the page is put away: on the project's page once that is there,
+/// and on the repository's again where nothing came of it.
+#[test]
+fn what_was_written_while_a_repository_is_cloned_is_there_when_it_came_and_when_it_failed() {
+    let host = Client::new();
+    github(&host, &["charm/gum", "charm/glow"]);
+    let mut app = orbit(&host);
+    for (name, comes) in [("gum", true), ("glow", false)] {
+        std::fs::write(host.0.join("gate"), "").unwrap();
+        new_card(&mut app);
+        take_address(&mut app, &format!("https://github.com/charm/{name}"), name);
+        pick(&mut app, "agent", "As a Chat");
+        until(|| start_says(&mut app) == "Clone");
+        app.ask(RETURN);
+        see(&mut app, "\nnew-progress page ");
+        app.ask(&format!("commit Read {name}"));
+        app.ask(ESCAPE);
+        until(|| !page_is_there(&mut app));
+        if !comes {
+            std::fs::write(host.0.join("broken"), "").unwrap();
+        }
+        std::fs::remove_file(host.0.join("gate")).unwrap();
+        if comes {
+            until(|| app.row(&format!("local.{name}")).is_some());
+            app.click(&format!("project-new local.{name}"));
+        } else {
+            until(|| app.scene().lines().any(|line| line.starts_with(&format!("coming local.{name} ")) && line.contains(" failed | ")));
+            app.click(&format!("coming local.{name}"));
+        }
+        until(|| page_of(&mut app).as_deref() == Some(name) && words(&mut app) == format!("Read {name}"));
+        app.ask(ESCAPE);
+        until(|| !page_is_there(&mut app));
+    }
+}
+
 /// A project of this computer goes to another one by its address. What Git
 /// has not got stays here and is said before; a file with a key in it goes
 /// along where its tick is set as the folder is trusted.

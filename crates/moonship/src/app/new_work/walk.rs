@@ -770,6 +770,15 @@ fn a_draft_is_kept_by_what_it_was_written_for() {
     assert_eq!(page.aim.kept_by(), (String::new(), "new".to_owned()));
     page.aim.loose(THERE, "/home/ada/Downloads");
     assert_eq!(page.aim.kept_by(), (THERE.to_owned(), "none:/home/ada/Downloads".to_owned()));
+    // What it was written for before that was what it is now: a project had
+    // the id of its clone and was a folder, and a home folder may have been a
+    // project.
+    let before = |page: &Page| page.aim.kept_before(&world(&page.computers)).into_iter().map(|(at, key)| format!("{at} {key}")).collect::<Vec<_>>();
+    assert!(before(&page).is_empty());
+    page.aim.loose(THERE, "");
+    assert_eq!(before(&page), ["workbench /home/ada"]);
+    page.find("envelope");
+    assert_eq!(before(&page), ["workbench coming:workbench-0", "workbench dir:/home/ada/Developer/envelope"]);
 }
 
 #[test]

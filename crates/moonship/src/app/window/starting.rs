@@ -219,7 +219,11 @@ impl Starting {
     /// for that one comes onto it.
     pub(super) fn keep(&mut self) {
         let Some(card) = self.card.as_mut().filter(|card| card.turns().is_none()) else { return };
-        let (computer, key) = card.aim.kept_by();
+        let of = card.aim.kept_by();
+        if self.drafts.on_page().is_some_and(|(before, _)| before != of) {
+            self.drafts.becomes(&card.was, &of);
+        }
+        let (computer, key) = of;
         if let Some(theirs) = self.drafts.follow(&computer, &key, || card.draft()) {
             card.go_on(theirs);
         }
@@ -477,12 +481,13 @@ impl Viewer {
         // What is on a page that is there stays its project's.
         let there = self.starting.set_down();
         let mut aim = aim;
-        let (computer, key) = aim.kept_by();
-        let draft = self.starting.drafts.open(&computer, &key);
+        let of = aim.kept_by();
+        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+        self.starting.drafts.becomes(&aim.kept_before(&world), &of);
+        let draft = self.starting.drafts.open(&of.0, &of.1);
         if let Some(kept) = &draft.aim {
             aim.again(kept);
         }
-        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         let mut card = NewWorkspace::open(view, &world, aim, source, to == To::Here, draft).with_form(self.settings.chat);
         if let To::Work(work) = to {
             card = card.with_work(work);

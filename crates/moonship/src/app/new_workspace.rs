@@ -14,7 +14,7 @@ use super::{
     icons::Icon,
     new_tab::{Profile, Told},
     new_work::{
-        Aim, Do, Fell, Kind, On, Want,
+        Aim, Do, Fell, Kind, On, Want, coming_key,
         begin::{Begins, Unanswered},
         find::{Finder, Within},
         says::{self as sentence, Says},
@@ -2731,6 +2731,8 @@ impl NewWorkspace {
         if changed {
             self.follow_aim(view, world);
         }
+        // What was written while it was cloned is for the repository again.
+        self.was.extend(fell.iter().map(|fell| (self.aim.at.clone(), coming_key(&fell.id))));
         let bar = world.bar(&self.aim.at);
         // The project it stands on may only be known now.
         if self.source.is_none() && matches!((self.aim.kind, &self.aim.on), (Kind::Existing, On::Project(root)) if bar.projects.main(root).is_some()) {

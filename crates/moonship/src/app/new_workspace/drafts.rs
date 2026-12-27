@@ -162,6 +162,26 @@ impl Drafts {
         self.write(&of);
     }
 
+    /// What was written for a repository on its way, or for a folder that was
+    /// in no list, is its project's once that is there: what waits by the
+    /// names in `was` waits for `of` from now on, under what was written for
+    /// that itself.
+    pub fn becomes(&mut self, was: &[Of], of: &Of) {
+        if was.is_empty() {
+            return;
+        }
+        self.load(of);
+        for from in was.iter().filter(|from| *from != of) {
+            self.load(from);
+            let waits: Vec<_> = self.shelves.get_mut(from).into_iter().flat_map(|shelf| shelf.drafts.extract_if(.., |(_, draft)| !draft.nothing())).collect();
+            if !waits.is_empty() {
+                self.shelves.entry(of.clone()).or_default().drafts.splice(0..0, waits);
+                self.moves(from.clone(), of);
+            }
+        }
+        self.write(of);
+    }
+
     /// Takes out what goes to another window.
     pub fn part(&mut self, goes: impl Fn(&Of) -> bool) -> Drawer {
         Drawer {
@@ -456,6 +476,58 @@ mod tests {
 
     fn earlier(drafts: &Drafts) -> bool {
         drafts.says() == Some((EARLIER.to_owned(), false))
+    }
+
+    /// The words that wait for a page, the first to come first, as the next
+    /// window finds them.
+    fn waiting(computer: &str, key: &str) -> Vec<String> {
+        let words = words_of(file_of(&(computer.to_owned(), key.to_owned())).as_deref()).unwrap();
+        words.split(PART).filter(|words| !words.is_empty()).map(str::to_owned).collect()
+    }
+
+    /// Written on its page while a repository was cloned, and left there: the
+    /// page of the project has it, and none of it by the clone's name.
+    #[test]
+    fn what_was_written_for_a_clone_is_its_projects_once_that_is_there() {
+        let _home = Home::new("cloned");
+        let of = |key: &str| ("local".to_owned(), key.to_owned());
+        let (clone, folder, project) = (of("coming:c1"), of("dir:/work/gum"), of("/work/gum"));
+        let mut drafts = Drafts::default();
+        drafts.open(&clone.0, &clone.1);
+        drafts.close(Draft { files: vec!["/tmp/a.png".into()], ..words("Read the README") });
+        drafts.becomes(&[clone.clone(), folder.clone()], &project);
+        let there = drafts.open(&project.0, &project.1);
+        assert_eq!((there.words.as_str(), there.files.len(), earlier(&drafts)), ("Read the README", 1, false));
+        assert_eq!((waiting(&project.0, &project.1), waiting(&clone.0, &clone.1)), (vec!["Read the README".to_owned()], vec![]));
+        // So it is in a window that was opened since, and nothing is there
+        // twice however often its page opens.
+        drafts.close(there);
+        let mut next = Drafts::default();
+        next.becomes(&[clone.clone(), folder.clone()], &project);
+        assert_eq!((next.open(&project.0, &project.1).words.as_str(), earlier(&next)), ("Read the README", false));
+    }
+
+    /// Of a folder that became a project, where both have words neither is
+    /// written over; and so it is with the home folder, which was a project.
+    #[test]
+    fn what_was_written_before_it_was_a_project_waits_under_what_it_has_itself() {
+        let _home = Home::new("became");
+        for (was, now) in [("dir:/work/notes", "/work/notes"), ("/Users/ada", "none:")] {
+            let of = |key: &str| ("studio".to_owned(), key.to_owned());
+            let mut before = Drafts::default();
+            before.open("studio", was);
+            before.close(words("Sort them"));
+            let mut drafts = Drafts::default();
+            drafts.open("studio", now);
+            drafts.close(words("Write the guide"));
+            drafts.becomes(&[of(was)], &of(now));
+            assert_eq!((drafts.open("studio", now).words.as_str(), earlier(&drafts)), ("Write the guide", true));
+            assert_eq!((waiting("studio", now), waiting("studio", was)), (vec!["Write the guide".to_owned(), "Sort them".to_owned()], vec![]));
+            // Started or cleared, that one comes back.
+            drafts.sent();
+            drafts.going(vec![]);
+            assert_eq!((drafts.open("studio", now).words.as_str(), earlier(&drafts)), ("Sort them", false));
+        }
     }
 
     /// What is written for a project goes to the window that has it, with
