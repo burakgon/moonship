@@ -275,7 +275,9 @@ import UIKit
     }
 
     @Test func aMainActionStandsClearOfThePlacesAndOfAKeyboard() {
-        #expect(Measure.action(below: 0) < 0 && Measure.action(below: 34) < 0)
+        #expect(Measure.action(below: 34) < 0 && Measure.action(below: 20) < 0)
+        // Under an iPhone with a Home button nothing is free: it lay half under the edge.
+        #expect(Measure.action(below: 0) == Measure.gap)
         #expect(Measure.action(below: 83) == Measure.gap)
         // An iPhone's keyboard, and the lower one of a Duo's cover.
         #expect(Measure.action(below: 336) == Measure.gap && Measure.action(below: 249) == Measure.gap)

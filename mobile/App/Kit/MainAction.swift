@@ -59,8 +59,9 @@ extension EnvironmentValues {
     /// From the edges of a page's room to what stands at its foot, where it
     /// is not the page's own margin.
     @Entry var footMargin: CGFloat?
-    /// From a main action to what the system keeps free under the page.
-    @Entry var footDrop = Measure.action(below: 0)
+    /// From a main action to what the system keeps free under the page: over
+    /// a home indicator, until that is known.
+    @Entry var footDrop = Measure.action(below: 34)
 }
 
 extension View {
@@ -95,7 +96,7 @@ private struct PageFoot<Foot: View>: ViewModifier {
             .contentMargins(.trailing, sides.map { $0.trailing + Measure.margin }, for: .scrollContent)
             .safeAreaBar(edge: .bottom) {
                 foot.environment(\.footMargin, column ? 0 : nil)
-                    .environment(\.footDrop, Measure.action(below: free?.bottom ?? 0))
+                    .environment(\.footDrop, Measure.action(below: free?.bottom ?? 34))
             }
             .safeAreaPadding(.leading, column ? Measure.margin : 0)
             .onGeometryChange(for: EdgeInsets.self) {
