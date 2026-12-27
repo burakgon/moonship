@@ -1174,8 +1174,9 @@ moonship projects remove FOLDER [--look | KEY]
   `{"computer","root","private":[{"path","size"}]}`, the files of `left` there,
   which the question about its folder then offers.
 - KEY is 32 hexadecimal digits that whoever asks makes up for the press. The same
-  key answers what became of that order and does nothing twice, for a day, also
-  after a restart. The answer is
+  key answers what became of that order and does nothing twice, for a day, and for
+  as long as its start waits for its person, 30 days at most, also after a
+  restart. The answer is
   `{"version":1,"key","id","folder","state","terminal","git","commit","warning"}`:
   `state` is `there` where all is done, the start with it, or `coming` where a
   clone goes on. `terminal` is its chat or its tab, `git` and `commit` say for a
@@ -1200,7 +1201,8 @@ moonship projects remove FOLDER [--look | KEY]
   first words first, and the files with them, none of it sent. `coming-stop ID`
   answers the same once it has stopped, or `"late":true` where it was there
   already, and nothing changes then. `coming-done ID` forgets one that failed or
-  was stopped, with what was kept for it.
+  was stopped, with what was kept for it. Files that were attached stay where
+  they are for 30 days: the words that went back may name them.
 - `cleanup` lists the workspaces of a project, or of all, with what each
   holds, when it last changed, whether its branch is merged here or on
   GitHub, its size and `"safe":true` for one that is proposed and holds

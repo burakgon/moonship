@@ -357,8 +357,10 @@ Terminal in the folder above. No agent runs in it. It takes what a person writes
 brings what the person ticked; and waits for files that are still on their way to it. Then all that waits becomes one
 message, the work gets its place, in the project's folder or on a branch of its own, and the program begins anew there
 as the chat with the agent, in the same Terminal: a client's line ends for that moment and the next `hello` has another
-`epoch`. Its first item says where the repository came from. A no starts nothing: a note says so, with the action
-`start-again`, the messages are `failed`, and the next one asks again.
+`epoch`. Its first items say where the repository came from and what was made for it. A no starts nothing: a note says
+so, with the action `start-again`, and the messages are `failed`. That note stands over a restart too, and nobody is
+asked anew by themselves: `start-again` has all of these messages wait again, in their order, and asks once more. The next
+message asks too, and where the agent is to open in its Terminal, those before it wait again with it.
 
 Where the agent is to open in its Terminal and not as a chat, the same program stands in for it, with
 `"then":"terminal"` in the state, and the agent's own takes its place there with all that was written as its first
