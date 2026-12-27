@@ -67,7 +67,11 @@ import XCTest
     func testARowThatOffersNothingOpensNoMenu() async throws {
         let stage = try await stage()
         defer { stage.close() }
-        stage.host.disconnect()
+        // Opened by hand it stays so without anything at work in it.
+        let host = stage.host
+        stage.fleet.list.open(ListDrawer.key(host.id, "/w/orbit"))
+        defer { stage.fleet.list.forget(host.id) }
+        host.disconnect()
         let menu = try await stage.hold("agent-row-2")
         defer { menu.dismissMenu() }
         try await Task.sleep(for: .milliseconds(900))
