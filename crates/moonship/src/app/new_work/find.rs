@@ -4,7 +4,7 @@
 //! always: a folder to open, a repository to clone, and a new project once
 //! nothing was found.
 use super::{Aim, Do, Kind, On, Repo, above, alike, leaf, world::{Computer, Link, Spot, World, amid}};
-use crate::app::{icons::Icon, projects::Workspace, search::fold, text_field::TextField};
+use crate::app::{icons::Icon, menus::Command, projects::Workspace, search::fold, shortcuts, text_field::TextField};
 use crate::projects::address;
 
 /// How much of it shows.
@@ -140,10 +140,10 @@ impl Finder {
     fn computers(&self, world: &World<'_>) -> Vec<Row> {
         let one = |computer: &Computer<'_>| {
             let end = match computer.link {
-                Link::There if computer.name == "local" => OPEN_KEY,
-                Link::There => "",
-                Link::Connecting => "Connecting…",
-                Link::Off => OFF,
+                Link::There if computer.name == "local" => open_key(),
+                Link::There => String::new(),
+                Link::Connecting => "Connecting…".to_owned(),
+                Link::Off => OFF.to_owned(),
             };
             Row { off: computer.link != Link::There, ..row(Do::OpenFolder(computer.name.to_owned()), Face::Icon(Icon::Monitor), computer.called.clone()).end(end).group("Open Folder on") }
         };
@@ -247,7 +247,7 @@ impl Finder {
             foot.push(row(Do::SignIn, Face::Icon(Icon::Browser), "Sign In to GitHub…"));
         }
         if self.within == Within::All {
-            let (open, end) = if world.many() { (Do::Open(Within::Computers), "") } else { (Do::OpenFolder(aim.at.clone()), OPEN_KEY) };
+            let (open, end) = if world.many() { (Do::Open(Within::Computers), String::new()) } else { (Do::OpenFolder(aim.at.clone()), open_key()) };
             foot.push(row(open, Face::Icon(Icon::Folder), "Open Folder…").end(end));
             foot.push(row(Do::Open(Within::Repositories), Face::Icon(Icon::Bring), "Clone Repository…"));
         } else {
@@ -327,8 +327,11 @@ fn near(there: &Computer<'_>, ws: &Workspace, name: &str) -> String {
     if twin { there.short(above(&ws.root)) } else { String::new() }
 }
 
-/// The key that opens a folder of this computer from anywhere.
-pub const OPEN_KEY: &str = if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+Shift+O" };
+/// The key that opens a folder of this computer from anywhere, as it is given
+/// now.
+pub fn open_key() -> String {
+    shortcuts::label(Command::OpenFolder)
+}
 
 /// A computer in the menu of them: what choosing it means.
 #[derive(Clone, Debug, PartialEq, Eq)]

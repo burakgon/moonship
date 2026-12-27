@@ -10,7 +10,7 @@ use crate::app::{
     menus::Command,
     new_work::{
         Do, Kind, On, above,
-        find::{OPEN_KEY, Within},
+        find::{Within, open_key},
         leaf,
         told::Found,
         world::{World, amid},
@@ -114,7 +114,7 @@ impl NewWorkspace {
 
     fn what(&self, world: &World<'_>, room: Room) -> What {
         let first = &world.0[0];
-        let line = |does: Do, icon: Icon, name: &str, more: String, end: &str| Line { does, icon: Some(icon), tile: None, name: name.into(), more, end: end.into() };
+        let line = |does: Do, icon: Icon, name: &str, more: String, end: String| Line { does, icon: Some(icon), tile: None, name: name.into(), more, end };
         if self.aim.turn.is_some() {
             return What::Lines("", "", vec![]);
         }
@@ -126,8 +126,8 @@ impl NewWorkspace {
         let open = |at: &str| if world.many() { Do::Open(Within::Computers) } else { Do::OpenFolder(at.to_owned()) };
         match (self.aim.kind, &self.aim.on) {
             (Kind::New, _) => What::Have(vec![
-                line(open(&self.aim.at), Icon::Folder, "Open Folder…", String::new(), if self.aim.at == "local" { OPEN_KEY } else { "" }),
-                line(Do::Open(Within::Repositories), Icon::Bring, "Clone Repository…", String::new(), ""),
+                line(open(&self.aim.at), Icon::Folder, "Open Folder…", String::new(), if self.aim.at == "local" { open_key() } else { String::new() }),
+                line(Do::Open(Within::Repositories), Icon::Bring, "Clone Repository…", String::new(), String::new()),
             ]),
             (Kind::Existing, On::Nothing) => {
                 let mut found: Vec<&Found> = first.folders().filter(|found| !found.agents.is_empty()).collect();
@@ -137,9 +137,9 @@ impl NewWorkspace {
                         "Begin with",
                         "",
                         vec![
-                            line(Do::Kind(Kind::New), Icon::Plus, "New Project…", if first.places().is_none_or(|places| places.git) { "An empty folder, with Git".into() } else { "An empty folder".into() }, ""),
-                            line(open(first.name), Icon::Folder, "Open Folder…", format!("Any folder on {}, with or without Git", amid(&first.called)), OPEN_KEY),
-                            line(Do::Open(Within::Repositories), Icon::Bring, "Clone Repository…", "From your GitHub or any address".into(), ""),
+                            line(Do::Kind(Kind::New), Icon::Plus, "New Project…", if first.places().is_none_or(|places| places.git) { "An empty folder, with Git".into() } else { "An empty folder".into() }, String::new()),
+                            line(open(first.name), Icon::Folder, "Open Folder…", format!("Any folder on {}, with or without Git", amid(&first.called)), open_key()),
+                            line(Do::Open(Within::Repositories), Icon::Bring, "Clone Repository…", "From your GitHub or any address".into(), String::new()),
                         ],
                     );
                 }
