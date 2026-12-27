@@ -85,6 +85,9 @@ targets:
       # What the list shows, as cases: the window's and Android's tests read it too.
       - path: ../docs/cases/list.txt
         buildPhase: resources
+      # In which order it stands, and which of its drawers are open, as cases.
+      - path: ../docs/cases/order.txt
+        buildPhase: resources
       # What a computer tells of several repositories in one project, and a chat of its turns there.
       - path: ../crates/moonship/tests/repositories/told.json
         buildPhase: resources
