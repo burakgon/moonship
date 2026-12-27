@@ -298,10 +298,10 @@ impl Aim {
         let git = there.places().is_none_or(|places| places.git);
         let left = self.turn.as_ref().and_then(|turn| turn.left(there));
         let empty = if left.is_none() { ", empty" } else { "" };
-        let plain = if git { format!("A new folder{empty}, with Git.") } else { format!("A new folder{empty}, without Git: no branches, no checkpoints.") };
+        let plain = |inside: &str| if git { format!("A new folder{empty}, with Git{inside}.") } else { format!("A new folder{empty}, without Git{inside}: no branches, no checkpoints.") };
         let made = |made: String| left.iter().fold(made, |made, left| format!("{made} {left}"));
         let Some((parent, own)) = self.slot(world) else {
-            return Says::plain(if typed.is_empty() { made(plain) } else { "Name it with a letter or a digit.".to_owned() }).next("Name It", Do::Name);
+            return Says::plain(if typed.is_empty() { made(plain("")) } else { "Name it with a letter or a digit.".to_owned() }).next("Name It", Do::Name);
         };
         let folder = joined(&parent, &own);
         let check = asked.check(self, &folder);
@@ -329,10 +329,8 @@ impl Aim {
                 None => says,
             };
         }
-        let made = made(match check.map(|check| check.inside.as_str()).filter(|inside| !inside.is_empty()) {
-            Some(inside) if git => format!("A new folder{empty}, with Git, inside {inside}."),
-            _ => plain,
-        });
+        let inside = check.map(|check| check.inside.as_str()).filter(|inside| !inside.is_empty()).map(|inside| format!(", inside {inside}"));
+        let made = made(plain(&inside.unwrap_or_default()));
         let says = Says::plain(match made_too(there, check) {
             Some(too) => format!("{made} {too}"),
             None => made,

@@ -375,6 +375,9 @@ fn what_its_computer_says_of_the_folder_is_said_before_it_is_made() {
     assert_eq!((page.tells().as_str(), page.ready("Create")), ("A new folder, empty, with Git. ~/Developer is made too.", true));
     page.asked.check = check(r#","taken":"","writes":true,"inside":{"root":"/Users/ada","name":"acme"}"#);
     assert_eq!(page.tells(), "A new folder, empty, with Git, inside acme.");
+    let with_git = std::mem::replace(&mut page.computers[0], Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer").without_git());
+    assert_eq!(page.tells(), "A new folder, empty, without Git, inside acme: no branches, no checkpoints.");
+    page.computers[0] = with_git;
     page.asked.check = check(r#","taken":"","writes":false"#);
     assert_eq!((page.tells().as_str(), page.says().bad, page.step().as_deref()), ("It cannot be written there.", true, Some("Change the Folder…")));
     page.asked.check = check(r#","taken":"file","writes":true"#);

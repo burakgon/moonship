@@ -393,8 +393,12 @@ work waits for it. No program of the repository runs while it is cloned.
   along with your yes, each by its own tick: only you can read the copy, no file
   that is there is replaced, and Git is told to leave it out. Where Git would
   commit it all the same, it is not copied, and you are told before anything goes.
-- **Stop, and a clone that fails,** give back all you wrote. What the clone made
-  goes from the disk, and only where nobody else has touched it.
+- **Stop, and a clone that fails,** give back all you wrote. **New Work** comes
+  back with the address and every word, also those that had not gone yet, and
+  says why, such as “Couldn’t clone it: github.com did not answer.”, with what
+  Git said under **Details**. Its button is **Clone** or **Clone & Start**
+  again. What the clone made goes from the disk, and only where nobody else has
+  touched it.
 
 A project that was cloned with nothing to do asks about its folder when the first
 agent starts there. Moonship does not ask about a folder that it made itself,
@@ -422,11 +426,6 @@ leave the list and the settings that go, and does it once you say so. Its
 files stay where they are. A pinned project stands first in the list;
 an archived one leaves it, with **Undo** beside what is said, and the list's
 foot says “2 archived · Show”, where its menu has **Restore**.
-
-A clone that failed gives its reason first, such as “No repository at that
-address.” or “The network did not answer.”, with **Edit Address**, **Try
-Again** and **Sign In to GitHub…**, and what Git said folded under
-**Details**.
 
 ## Set it up first
 
