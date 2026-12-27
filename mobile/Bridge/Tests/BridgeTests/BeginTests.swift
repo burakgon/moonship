@@ -21,7 +21,7 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
             """
             "begin":1,"turns":1,"tempProjects":true,
             "workspaces":[{"id":"a","root":"/home/u/gum","project":"gum","folder":"/home/u/gum","terminals":[],\(row),
-             "origin":"github.com/ada/gum","remotes":["github.com/charmbracelet/gum"],"gone":true,
+             "origin":"github.com/mira/gum","remotes":["github.com/charmbracelet/gum"],"gone":true,
              "moved":[{"terminal":9,"folder":"/home/u/gum","left":"a.py"},{"terminal":0}]},
              {"id":"b","root":"/home/u/notes","project":"notes","folder":"/home/u/notes","terminals":[],\(row)}],
             "temps":[{"id":"t","root":"/home/u","project":"u","folder":"/home/u","terminals":[7],"name":"u","branch":"",
@@ -29,13 +29,13 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
              "made":[{"terminal":7,"folder":"/home/u/foto-adlari","name":"foto-adlari"}]},{"id":"broken"}],
             "coming":[{"id":"c","key":"k","folder":"/home/u/kalp","title":"kalp","address":"github.com/charm/kalp",
              "terminal":12,"state":"cloning","words":true,"since":1735300000},
-             {"id":"d","key":"l","folder":"/home/u/sera","state":"failed","why":"github.com did not answer."},
+             {"id":"d","key":"l","folder":"/home/u/deniz","state":"failed","why":"github.com did not answer."},
              {"id":"e","folder":"/home/u/ay","state":"failed","stopped":true},
              {"id":"a","folder":"/home/u/gum","state":"cloning"}]
             """)
         #expect(list.begins && list.turns)
         let gum = try #require(list.workspaces.first)
-        #expect(gum.repository?.shown == "ada/gum")
+        #expect(gum.repository?.shown == "mira/gum")
         #expect(gum.upstreams == ["github.com/charmbracelet/gum"])
         #expect(gum.isGone)
         #expect(gum.moved.map(\.terminal) == [9])
@@ -51,7 +51,7 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
         #expect(list.coming[0].terminal == 12)
         #expect(list.coming[0].repository?.shown == "charm/kalp")
         #expect(list.coming[1].state == .failed)
-        #expect(list.coming[1].title == "sera")
+        #expect(list.coming[1].title == "deniz")
         #expect(list.coming.map(\.stopped) == [false, false, true])
     }
 
@@ -72,14 +72,14 @@ private let row = #""name":"main","branch":"main","git":true,"stage":"","issue":
                      "last":["/Users/x/Developer/apps","/Users/x/Developer","none"],
                      "general":["/Users/x/Developer","/Users/x/Downloads"],"git":false,
                      "gitInstall":"xcode-select --install","github":"",
-                     "folders":[{"folder":"/Users/x/Developer/gum","origin":"github.com/ada/gum","git":true,
+                     "folders":[{"folder":"/Users/x/Developer/gum","origin":"github.com/mira/gum","git":true,
                       "agents":["claude"],"last":1735300000},{"folder":"relative"},{"folder":"/srv/x"}]}
                     """)))
         #expect(places.last == ["/Users/x/Developer/apps"])
         #expect(!places.git && places.gitInstall == "xcode-select --install")
         #expect(places.gitHub == "")
         #expect(places.folders.map(\.name) == ["gum", "x"])
-        #expect(places.folders[0].repository?.shown == "ada/gum" && places.folders[1].last == nil)
+        #expect(places.folders[0].repository?.shown == "mira/gum" && places.folders[1].last == nil)
         #expect(places.short("/Users/x/Developer/gum") == "~/Developer/gum")
         #expect(places.short("/Users/xy/gum") == "/Users/xy/gum")
         #expect(places.short("/Users/x") == "~")
