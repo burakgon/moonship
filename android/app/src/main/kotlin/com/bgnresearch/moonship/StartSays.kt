@@ -160,7 +160,7 @@ internal fun startTells(): StartTells {
 internal class StartTells(private val words: Words, locale: Locale, private val there: (String) -> String = { it }) {
     private val turkish = locale.language == "tr"
 
-    private fun say(@StringRes id: Int, vararg values: Any) = words(id, values)
+    private fun say(id: Int, vararg values: Any) = words(id, values)
 
     /** Where something is or comes from, by a name: with the ending that says so in the language that has one. */
     private fun on(name: String) = visibleText(name).let { BranchWords.on(it, turkish) }
