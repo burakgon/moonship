@@ -277,12 +277,12 @@ impl Approval {
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        let ticks = ask.j.arr("ticks").iter().filter_map(|tick| {
+        let ticks = ask.j.arr("ticks").iter().map(|tick| {
             let pick = tick.num("n").map_or(Pick::Ticks, |n| Pick::Tick(n as usize));
             let room = inner - TICK_IN - if pick == Pick::Ticks { 20. } else { 0. };
             let (before, path, after) = (tick.str("before").unwrap_or_default(), one(tick.str("path").unwrap_or_default()), tick.str("after").unwrap_or_default());
             let left = room - text::wide(Style::Entry, before) - text::wide(Style::Entry, after);
-            Some((pick, format!("{before}{}{after}", if path.is_empty() { path } else { text::folder(&path, Style::Entry, left.max(40.)) }), tick.flag("on")))
+            (pick, format!("{before}{}{after}", if path.is_empty() { path } else { text::folder(&path, Style::Entry, left.max(40.)) }), tick.flag("on"))
         });
         let ticks = ticks.collect();
         Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall, ticks }
