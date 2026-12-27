@@ -45,7 +45,7 @@ fn begun(host: &Host) -> [PathBuf; 3] {
     host.ok(&["projects", "temp", scratch]);
     until(|| comes_back(&row(host, &folders[0])) && comes_back(&row(host, &folders[1])));
     assert!(row(host, &folders[2]).is_some_and(|row| !row.contains(r#""saved""#)));
-    until(|| read(&host, "1").contains("Write it down"));
+    until(|| read(host, "1").contains("Write it down"));
     folders
 }
 

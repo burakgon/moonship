@@ -67,11 +67,11 @@ impl List {
             Kind::Agent(_, _, at) => entry.agents.get(at)?,
             Kind::Helper(_, _, at) => entry.helpers.get(at)?,
             Kind::Entry(..) if let Some(first) = entry.one() => first,
-            Kind::Entry(..) => return Some(entry.line.as_str()).filter(|_| entry.told),
-            Kind::Project(..) => return Some(entry.line.as_str()).filter(|_| entry.told && entry.coming.is_some() && entry.agents.is_empty()),
+            Kind::Entry(..) => return entry.told.then_some(&entry.line),
+            Kind::Project(..) => return (entry.told && entry.coming.is_some() && entry.agents.is_empty()).then_some(&entry.line),
             _ => return None,
         };
-        Some(agent.line.as_str()).filter(|_| agent.told)
+        agent.told.then_some(&agent.line)
     }
 
     /// A row of a drawer, and those that belong to it, each with how many
