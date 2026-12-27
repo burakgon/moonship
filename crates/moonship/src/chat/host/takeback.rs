@@ -191,18 +191,25 @@ impl Host {
         }
     }
 
+    /// Before the message of `request` goes, whoever sends it, the files are
+    /// kept that the turn it begins finds.
+    pub(super) fn ahead_of(&mut self, who: &Who, request: &J) {
+        if self.taking.busy() {
+            return;
+        }
+        if !self.talk.steers(who, request) {
+            self.taking.ahead(&mut self.talk);
+        } else if self.driver.steers_anew() {
+            self.taking.ahead_of_steer(&mut self.talk);
+        }
+    }
+
     /// A request of taking back, if `value` is one: its answer now, or none
     /// when it comes once the files are taken back.
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
-        if matches!(what, "send" | "now") && !self.taking.busy() {
-            if self.talk.steers(who, value) {
-                if self.driver.steers_anew() {
-                    self.taking.ahead_of_steer(&mut self.talk);
-                }
-            } else {
-                self.taking.ahead(&mut self.talk);
-            }
+        if matches!(what, "send" | "now") {
+            self.ahead_of(who, value);
         }
         // Another chat says it continues this one (0.29).
         if what == "continued" {

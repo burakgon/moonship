@@ -84,6 +84,30 @@ fn card(turn: &str, files: u32, add: u32, del: u32) -> bool {
     turn.contains(&format!(r#""files":{files},"add":{add},"del":{del}"#))
 }
 
+/// What a chat is begun with goes once the files it finds are kept, as every
+/// message after it: its agent answers at once, and what it did can be taken
+/// back all the same.
+#[test]
+fn the_first_words_of_a_chat_begin_a_turn_whose_files_were_kept_before() {
+    let ms = agents();
+    let folder = repository(&ms);
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    write_program(&ms.dir.join("bin/agy"), include_str!("acp.pl").as_bytes());
+    super::own::stand_in(&ms);
+    // Nobody is asked about the folder first: Moonship has the yes to it.
+    let kept = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("trusted"), format!("{}\n", folder.canonicalize().unwrap().display())).unwrap();
+    let exe = ms.dir.join("moonship");
+    for agent in ["claude", "codex", "pi", "antigravity"] {
+        let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent {agent} --first hello", folder.display(), exe.display())]);
+        let (mut client, lines) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":100}"#);
+        let lines = told(&mut client, lines.join("\n"), "hello", |turn| turn.contains(r#""end":""#) && turn.contains(r#""after":""#));
+        assert!(turn_of(&lines, "hello").unwrap().contains(r#""checkpoint":{"before":""#) && !lines.contains("unrecorded-"), "{agent}: {lines}");
+    }
+}
+
 /// Typed with no chat of it open anywhere, typed with one, and sent from it:
 /// for each agent.
 #[test]

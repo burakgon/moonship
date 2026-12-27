@@ -1096,11 +1096,13 @@ impl Host {
         }
     }
 
-    /// Sends a message as the Terminal's line does.
+    /// Sends a message as the Terminal's line does, or what a chat was begun
+    /// with.
     pub fn say(&mut self, text: &str) {
         let key = super::journal::new_id().unwrap_or_default();
         let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
         let who = Who { inside: true, by: String::new() };
+        self.ahead_of(&who, &request);
         self.freshen();
         let answer = self.talk.request(&who, &request, self.driver.as_mut());
         if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
