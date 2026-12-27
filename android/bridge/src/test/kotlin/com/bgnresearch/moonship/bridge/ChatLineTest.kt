@@ -211,7 +211,8 @@ class ChatLineTest {
         first.close()
         val line = line(bridge, id, last = 40)
         until(line, "ready") { line.ready }
-        assertEquals(40, line.items.size)
+        // About as many, and back to where the turn begins that they end in.
+        assertTrue("${line.items.size} items", line.items.size in 40..80)
         val newest = line.items.last().id
         var pages = 0
         while (line.older(200)) pages++

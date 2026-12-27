@@ -485,9 +485,10 @@ extension NewWorkRules {
         let named = try await all.named(over: bridge) { soon.append($0.named("")) }
         #expect(named.named("draw") == ["src/draw.rs", "../server/src/draw.rs"])
         #expect(named.named("page") == ["../server/src/page.rs"] && named.named("next") == ["../docs/next.md"])
-        #expect(named.named("").count == 5)
+        // Five files, and the folders they are in.
+        #expect(named.named("").count { !$0.hasSuffix("/") } == 5)
         // Its own are there before the others.
-        #expect(soon == [["README.md", "src/draw.rs"]])
+        #expect(soon == [["README.md", "src/draw.rs", "src/"]])
         // Without those of the folder its agent starts in there is nothing
         // to say.
         await #expect(throws: BridgeFailure.self) { try await [all[4], all[0]].named(over: bridge) { _ in } }

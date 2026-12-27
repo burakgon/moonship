@@ -1542,6 +1542,7 @@ mod tests {
     /// for as long as that takes.
     #[test]
     fn a_note_is_typed_on_while_the_disk_takes_nothing_and_its_newest_words_are_written() {
+        let _alone = alone();
         let folder = own("still");
         let place = folder.join("store");
         let says = |notes: &[Note]| notes.iter().map(|n| (n.id, n.body.clone())).collect::<Vec<_>>();
