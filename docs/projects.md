@@ -590,8 +590,8 @@ the work you begin. What an agent does moves nothing, nor does a scheduled task.
 A project with terminals alone counts by when you last looked at it.
 
 There is nothing to arrange. Each computer keeps when you last wrote in its
-projects, so every window and phone has the same order. **Pin to Top** in a
-project’s menu holds it above the others. [Why it works this
+projects, and every window and phone goes by that. **Pin to Top** in a project’s
+menu holds it above the others. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
 
 A project you did not write in for twelve hours shuts into one line by itself: its
@@ -600,9 +600,11 @@ long as something in it works, asks you, failed or has an answer you have not
 read. In an open one, two or more rows that are as old as that are under one line
 at its foot, such as **6 more**. A press on it shows them.
 
-Nothing moves and nothing shuts while you are there. The order is made anew once
-nobody touched the window for an hour, so what you come back to is in the order of
-now. Only a project you write in while it is shut comes to the top at once, open.
+Nothing moves, opens or shuts by itself while you are there: a project that is
+shut tells with a sign that something in it needs you, and a press on the sign goes
+there. The order is made anew once nobody touched the window for an hour, so what
+you come back to is in the order of now. Only a project you write in while it is
+shut comes to the top at once, open.
 Open or shut one yourself with its arrow, and it stays where it is: shut until you
 write there, or open for twelve hours, also after a restart.
 
