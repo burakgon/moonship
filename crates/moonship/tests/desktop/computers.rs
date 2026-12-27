@@ -944,6 +944,36 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
     assert_eq!(pair.here.ok(&["layout"]).matches("tab ").count(), 1);
 }
 
+/// One that was disconnected is in the list no more, and its projects are in
+/// that of New Work all the same: choosing one leads to its connection, also in
+/// the next window, which has never heard that computer.
+#[test]
+fn new_work_can_begin_in_a_project_of_a_computer_that_was_disconnected() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    terminal_in(&pair.there, "Lantern", "Far shell");
+    until(|| app.row("studio.Lantern").is_some());
+    pair.run(&["bridge", "disconnect", "studio"]);
+    let off = |app: &mut App| {
+        starting::new_card(app);
+        starting::open_list(app);
+        starting::list_rows(app).iter().any(|row| row.starts_with("Lantern | studio") && row.ends_with("Not connected"))
+    };
+    until(|| app.row("studio.Lantern").is_none());
+    assert!(off(&mut app), "{}", app.scene());
+    drop(app);
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.row("local.Atlas").is_some());
+    assert!(app.row("studio.Lantern").is_none() && off(&mut app), "{}", app.scene());
+    starting::press_row(&mut app, "Lantern");
+    until(|| page_of(&mut app).as_deref() == Some("Lantern") && start_says(&mut app) == "next Connect");
+    app.ask("commit Light it");
+    app.ask(starting::RETURN);
+    until(|| app.row("studio.Lantern").is_some() && start_says(&mut app).starts_with("Start"));
+    assert_eq!(starting::words(&mut app), "Light it");
+}
+
 #[test]
 fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     let pair = Pair::new();

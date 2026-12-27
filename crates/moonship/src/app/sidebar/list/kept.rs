@@ -1,9 +1,12 @@
 //! What each other computer told last of its projects, kept on this one: a
 //! window has all of them in their places from its start, and those of a
-//! computer that does not answer stay. The names of their rows are in it and
-//! when the person wrote there, no word that was said; and nobody but they
-//! can read the file.
+//! computer that does not answer stay. Of one that the person disconnected
+//! the list has nothing any more, but new work can still begin in a project of
+//! it, which leads to its connection. The names of their rows are in it, when
+//! the person wrote there and of which repository each project is, no word
+//! that was said; and nobody but they can read the file.
 use super::*;
+use std::cell::OnceCell;
 
 /// The first line of the file: a version that writes another reads nothing
 /// here, and begins anew.
@@ -14,10 +17,21 @@ const MOST: u64 = 8 << 20;
 /// that it says how old it is.
 const AGAIN: u64 = 600;
 
+/// What one computer told last.
+struct Told {
+    group: Group,
+    /// The person disconnected it since: it is in no list, for new work alone.
+    let_go: bool,
+    /// Its projects as new work has them, in one line; and read back, once
+    /// they are asked for.
+    projects: String,
+    list: OnceCell<Option<Box<Bar>>>,
+}
+
 /// The lists of the other computers as they were told last, by their names.
 #[derive(Default)]
 pub struct Kept {
-    groups: Vec<Group>,
+    all: Vec<Told>,
     /// What the file has, without when each was told, and when it was written.
     text: String,
     at: u64,
@@ -30,44 +44,68 @@ impl Kept {
     pub fn load() -> Kept {
         let path = crate::restore::path().map(|path| path.with_file_name("list-kept")).filter(|_| !cfg!(test));
         let text = path.as_ref().and_then(|path| crate::notifications::read_limited(path, MOST)).unwrap_or_default();
-        Kept { groups: read(&String::from_utf8_lossy(&text)), path, ..Kept::default() }
+        Kept { all: read(&String::from_utf8_lossy(&text)), path, ..Kept::default() }
     }
 
-    /// The computers it has something of.
+    /// The computers the list has something of.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.groups.iter().map(|group| group.name.as_str())
+        self.all.iter().filter(|told| !told.let_go).map(|told| told.group.name.as_str())
     }
 
-    /// What a computer told last, where it told anything.
+    /// What a computer told last, where it told anything and the person did
+    /// not disconnect it.
     pub fn group(&self, name: &str, status: &str, detail: &str) -> Option<Group> {
-        let group = self.groups.iter().find(|group| group.name == name)?;
-        Some(Group { status: status.to_owned(), detail: detail.to_owned(), ..group.clone() })
+        let told = self.all.iter().find(|told| told.group.name == name && !told.let_go)?;
+        Some(Group { status: status.to_owned(), detail: detail.to_owned(), ..told.group.clone() })
+    }
+
+    /// The projects of a computer as it told them last, with when the person
+    /// wrote in each: for new work, also where they disconnected it.
+    pub fn list(&self, name: &str) -> Option<&Bar> {
+        let told = self.all.iter().find(|told| told.group.name == name)?;
+        told.list.get_or_init(|| told.read_back().map(Box::new)).as_deref()
     }
 
     /// Takes in what the list has of each computer now: of one that answers
-    /// what it tells, and nothing any more of one that the person disconnected
-    /// or took off the list. This computer needs none of it.
-    pub fn hear(&mut self, groups: &[Group]) {
+    /// what it tells, with its `projects` for new work. One that the person
+    /// disconnected leaves the list, and all of it goes once it is no computer
+    /// of theirs. This computer needs none of it.
+    pub fn hear(&mut self, groups: &[Group], projects: impl Fn(&str) -> Option<String>) {
         let now = crate::core::seconds();
         let here = |name: &str| groups.iter().find(|group| group.name == name);
-        self.groups.retain(|kept| here(&kept.name).is_some_and(|group| !group.left()));
+        self.all.retain(|told| here(&told.group.name).is_some_and(|group| group.status != "removed"));
+        for told in &mut self.all {
+            // Until it tells its projects anew.
+            told.let_go |= here(&told.group.name).is_some_and(Group::left);
+        }
         for group in groups.iter().filter(|group| group.name != "local" && group.connected() && group.told) {
-            let bare = group.bare_bones(now);
-            match self.groups.iter_mut().find(|kept| kept.name == group.name) {
-                Some(kept) => *kept = bare,
-                None => self.groups.push(bare),
+            let new = Told { group: group.bare_bones(now), let_go: false, projects: projects(&group.name).unwrap_or_default(), list: OnceCell::new() };
+            match self.all.iter_mut().find(|told| told.group.name == group.name) {
+                Some(told) => *told = new,
+                None => self.all.push(new),
             }
         }
-        let text = write(&self.groups, false);
+        let text = write(&self.all, false);
         if text == self.text && now.saturating_sub(self.at) < AGAIN {
             return;
         }
         if let Some(path) = &self.path
-            && let Err(reason) = crate::restore::write(path, write(&self.groups, true).as_bytes())
+            && let Err(reason) = crate::restore::write(path, write(&self.all, true).as_bytes())
         {
             eprintln!("moonship: {}: {reason}", path.display());
         }
         (self.text, self.at) = (text, now);
+    }
+}
+
+impl Told {
+    fn read_back(&self) -> Option<Bar> {
+        let mut bar = Bar::new(Shared::default());
+        (bar.away, bar.projects) = (true, projects::Projects::kept(&self.projects)?);
+        let wrote = |entry: &Entry| crate::rows::Wrote { kind: Of::Project, key: entry.root.clone(), wrote: entry.whole.wrote, looked: entry.whole.looked };
+        bar.sidebar.wrote = self.group.rows.iter().filter(|entry| entry.own && !entry.temp).map(wrote).collect();
+        bar.sidebar.tells_wrote = true;
+        Some(bar)
     }
 }
 
@@ -187,10 +225,11 @@ impl Fields<'_> {
     }
 }
 
-fn write(groups: &[Group], dated: bool) -> String {
+fn write(all: &[Told], dated: bool) -> String {
     let mut out = format!("{FIRST}\n");
-    for group in groups {
-        Line::new("computer").text(&group.name).number(if dated { group.heard } else { 0 }).text(&group.keeper).flags(&[group.bare]).end(&mut out);
+    for Told { group, let_go, projects, .. } in all {
+        Line::new("computer").text(&group.name).number(if dated { group.heard } else { 0 }).text(&group.keeper).flags(&[group.bare, *let_go]).end(&mut out);
+        Line::new("projects").text(projects).end(&mut out);
         for entry in &group.rows {
             let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
             let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
@@ -212,12 +251,12 @@ fn alike_in(name: &str, shared: usize) -> usize {
 
 /// Reads what was written: a line that is not whole is passed over, with what
 /// would be under it.
-fn read(text: &str) -> Vec<Group> {
+fn read(text: &str) -> Vec<Told> {
     let mut lines = text.lines();
     if lines.next() != Some(FIRST) {
         return vec![];
     }
-    let mut groups: Vec<Group> = Vec::new();
+    let mut all: Vec<Told> = Vec::new();
     // Whether what comes next has its line.
     let (mut computer, mut row) = (false, false);
     for line in lines {
@@ -226,26 +265,30 @@ fn read(text: &str) -> Vec<Group> {
             Some("computer") => {
                 let read = computer_from(&mut fields);
                 (computer, row) = (read.is_some(), false);
-                groups.extend(read);
+                all.extend(read);
+            }
+            Some("projects") if computer => {
+                all.last_mut().zip(fields.text()).into_iter().for_each(|(told, projects)| told.projects = projects);
             }
             Some("row") if computer => {
                 let read = entry_from(&mut fields);
                 row = read.is_some();
-                groups.last_mut().map(|group| &mut group.rows).into_iter().for_each(|rows| rows.extend(read.clone()));
+                all.last_mut().map(|told| &mut told.group.rows).into_iter().for_each(|rows| rows.extend(read.clone()));
             }
             Some("agent") if row => {
-                let agents = groups.last_mut().and_then(|group| group.rows.last_mut()).map(|entry| &mut entry.agents);
+                let agents = all.last_mut().and_then(|told| told.group.rows.last_mut()).map(|entry| &mut entry.agents);
                 agents.into_iter().for_each(|agents| agents.extend(agent_from(&mut fields)));
             }
             _ => {}
         }
     }
-    groups
+    all
 }
 
-fn computer_from(fields: &mut Fields<'_>) -> Option<Group> {
-    let (name, heard, keeper, [bare]) = (fields.text()?, fields.number()?, fields.text()?, fields.flags()?);
-    Some(Group { name, keeper, heard, bare, status: "retrying".into(), detail: String::new(), rows: vec![], told: false })
+fn computer_from(fields: &mut Fields<'_>) -> Option<Told> {
+    let (name, heard, keeper, [bare, let_go]) = (fields.text()?, fields.number()?, fields.text()?, fields.flags()?);
+    let group = Group { name, keeper, heard, bare, status: "retrying".into(), detail: String::new(), rows: vec![], told: false };
+    Some(Told { group, let_go, projects: String::new(), list: OnceCell::new() })
 }
 
 fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
@@ -333,7 +376,7 @@ impl Kept {
         let mut bar = super::tests::listing(&[("notes", "", "notes", "main", &[4])]);
         super::tests::agent(&mut bar, 4, "idle", "");
         let mut kept = Kept::default();
-        kept.hear(&[bar.group(computer, "online", "Online")]);
+        kept.hear(&[bar.group(computer, "online", "Online")], |_| Some(bar.projects.to_keep()));
         kept
     }
 }
@@ -345,7 +388,7 @@ mod tests {
 
     /// A computer with a project that has a piece of work with two agents,
     /// one of which asks, a row put away, and one that is on its way.
-    fn workbench() -> Group {
+    fn workbench() -> (Group, String) {
         let mut bar = listing(&[("notes", "", "notes", "main", &[1]), ("notes", "/w/sync", "Sync across ağ", "ms/sync", &[2, 3]), ("orbit", "", "orbit", "main", &[4])]);
         agent(&mut bar, 1, "idle", "Finished the list");
         agent(&mut bar, 2, "blocked", "May I delete secret.txt?");
@@ -358,52 +401,87 @@ mod tests {
         let coming = Arriving { id: "c1".into(), folder: "/code/hello".into(), title: "hello".into(), ..Default::default() };
         bar.projects.offers.arriving.push(coming);
         bar.projects.index();
-        bar.group("workbench", "online", "Online")
+        (bar.group("workbench", "online", "Online"), bar.projects.to_keep())
     }
 
     #[test]
     fn what_a_computer_told_last_is_there_for_the_next_window_with_no_word_that_was_said() {
-        let told = workbench();
+        let (told, projects) = workbench();
         let mut kept = Kept::default();
-        kept.hear(&[Group::local(), told.clone()]);
+        kept.hear(&[Group::local(), told.clone()], |_| Some(projects.clone()));
         assert_eq!(kept.names().collect::<Vec<_>>(), ["workbench"]);
-        let text = write(&kept.groups, true);
+        let text = write(&kept.all, true);
         for said in ["Finished the list", "secret.txt", "Reading", "hello"] {
             assert!(!text.contains(said), "{said}: {text}");
         }
         // Each row reads back as it was, and says how old it is.
-        let read = read(&text);
-        assert_eq!(write(&read, true), text);
+        let all = read(&text);
+        assert_eq!(write(&all, true), text);
+        let read = &all[0].group;
         let rows = |group: &Group| group.rows.iter().map(|entry| (entry.name.clone(), entry.times, entry.last, entry.agents.iter().map(|agent| (agent.terminal, agent.times, agent.put, agent.pinned)).collect::<Vec<_>>())).collect::<Vec<_>>();
-        assert_eq!(rows(&read[0]), rows(&Group { rows: told.rows.iter().filter(|entry| entry.coming.is_none()).cloned().collect(), ..told.clone() }));
-        assert!(read[0].lost() && read[0].heard > 0 && read[0].rows.iter().all(|entry| !entry.state.signed() && entry.line.is_empty()));
-        // While the way there is broken it stays as it is; it leaves with the
-        // person's own word.
+        assert_eq!(rows(read), rows(&Group { rows: told.rows.iter().filter(|entry| entry.coming.is_none()).cloned().collect(), ..told.clone() }));
+        assert!(read.lost() && read.heard > 0 && read.rows.iter().all(|entry| !entry.state.signed() && entry.line.is_empty()));
+        // While the way there is broken it stays as it is; it leaves the list
+        // with the person's own word, and new work has it all the same.
         for (status, stays) in [("retrying", true), ("connecting", true), ("failed", true), ("offline", false)] {
-            let mut kept = Kept { groups: read.clone(), ..Kept::default() };
-            kept.hear(&[Group { status: status.into(), rows: vec![], told: false, ..told.clone() }]);
+            let mut kept = Kept { all: super::read(&text), ..Kept::default() };
+            kept.hear(&[Group { status: status.into(), rows: vec![], told: false, ..told.clone() }], |_| None);
             assert_eq!(kept.group("workbench", "retrying", "").is_some(), stays, "{status}");
+            assert_eq!(kept.names().count(), usize::from(stays), "{status}");
+            assert_eq!(kept.list("workbench").unwrap().projects.mains().count(), 2, "{status}");
         }
-        let mut gone = Kept { groups: read, ..Kept::default() };
-        gone.hear(&[Group::local()]);
-        assert_eq!(gone.names().count(), 0);
+        for groups in [vec![Group::local()], vec![Group::local(), Group { status: "removed".into(), rows: vec![], told: false, ..told.clone() }]] {
+            let mut gone = Kept { all: super::read(&text), ..Kept::default() };
+            gone.hear(&groups, |_| None);
+            assert!(gone.names().count() == 0 && gone.list("workbench").is_none());
+        }
+    }
+
+    /// Its projects wait for new work as they were told, also for the next
+    /// window, each with when the person wrote there; and the list has them
+    /// again only once it tells them itself.
+    #[test]
+    fn a_computer_that_was_disconnected_keeps_its_projects_for_new_work_alone() {
+        let (told, projects) = workbench();
+        let mut kept = Kept::default();
+        kept.hear(&[told.clone()], |_| Some(projects.clone()));
+        let has = |kept: &Kept| {
+            let bar = kept.list("workbench")?;
+            let all = bar.projects.mains().map(|ws| (ws.project.clone(), bar.written_in(&ws.root) > 0)).collect::<Vec<_>>();
+            Some((all, bar.projects.ready, bar.away))
+        };
+        let whole = Some((vec![("notes".to_owned(), true), ("orbit".to_owned(), true)], false, true));
+        assert_eq!(has(&kept), whole);
+        let now = |status: &str| Group { status: status.into(), rows: vec![], told: false, ..told.clone() };
+        kept.hear(&[now("offline")], |_| None);
+        let mut next = Kept { all: read(&write(&kept.all, true)), ..Kept::default() };
+        for kept in [&kept, &next] {
+            assert_eq!((has(kept), kept.names().count(), kept.group("workbench", "connecting", "").is_none()), (whole.clone(), 0, true));
+        }
+        next.hear(&[now("connecting")], |_| None);
+        assert!(next.group("workbench", "connecting", "").is_none());
+        next.hear(&[told.clone()], |_| Some(projects.clone()));
+        assert!(next.group("workbench", "retrying", "").is_some());
     }
 
     #[test]
     fn a_kept_list_that_is_cut_short_or_of_another_version_gives_only_what_is_whole() {
         let mut kept = Kept::default();
-        kept.hear(&[workbench()]);
-        let text = write(&kept.groups, true);
+        let (told, projects) = workbench();
+        kept.hear(&[told], |_| Some(projects.clone()));
+        let text = write(&kept.all, true);
         let whole = read(&text);
         for at in (0..text.len()).filter(|&at| text.is_char_boundary(at)) {
             let cut = read(&text[..at]);
-            assert!(cut.iter().flat_map(|group| &group.rows).count() <= whole[0].rows.len());
+            assert!(cut.iter().flat_map(|told| &told.group.rows).count() <= whole[0].group.rows.len());
+            // Of its projects there are all or none.
+            assert!(cut.iter().filter_map(Told::read_back).all(|bar| bar.projects.mains().count() == 2));
         }
         assert!(read(&text.replacen(FIRST, "moonship list 2", 1)).is_empty());
         // A row whose line is broken takes its agents with it: they are not
         // the row's before it.
         let broken: String = text.lines().map(|line| if line.contains("Sync") { "row\tid\n".to_owned() } else { format!("{line}\n") }).collect();
-        let rows: Vec<_> = read(&broken)[0].rows.iter().map(|entry| (entry.name.clone(), entry.agents.len())).collect();
+        let rows: Vec<_> = read(&broken)[0].group.rows.iter().map(|entry| (entry.name.clone(), entry.agents.len())).collect();
         assert_eq!(rows, [("notes".to_owned(), 1), ("orbit".to_owned(), 1)]);
         // A name keeps to its line and its field, whatever is in it.
         assert_eq!(Line::new("row").text("one\ttwo\nthree").text("four").0, "row\tone two three\tfour");

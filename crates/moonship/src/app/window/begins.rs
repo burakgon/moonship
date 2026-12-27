@@ -54,12 +54,12 @@ pub(super) fn world<'a>(front: &'a Connection, bar: Option<&'a Bar>, fleet: &'a 
     let blank = known.blank.get_or_init(|| Bar::new(Shared::default()));
     let bar = bar.unwrap_or(blank);
     let all = fleet.reached(front, bar);
-    let computer = |(name, way, link): (&'a str, Option<(&'a Connection, &'a Bar)>, worlds::Link)| worlds::Computer {
+    let computer = |(name, way, link): super::computers::Reached<'a>| worlds::Computer {
         name,
         called: bar.computer_called(name),
         link,
         route: way.map_or_else(|| Connection::unreached(name), |(route, _)| route.clone()),
-        bar: way.map_or(blank, |(_, bar)| bar),
+        bar: way.map(|(_, bar)| bar).or_else(|| fleet.told_last(name)).unwrap_or(blank),
         heard: known.heard.get(name),
     };
     World(all.into_iter().filter(|(name, ..)| bar.whole() || *name == front.name()).map(computer).collect())

@@ -3214,7 +3214,7 @@ mod tests {
             bar.group(project, "online", "Online")
         };
         let mut kept = kept::Kept::default();
-        kept.hear(&[there("workbench", 60), there("attic", 7200)]);
+        kept.hear(&[there("workbench", 60), there("attic", 7200)], |_| None);
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
         agent(&mut bar, 1, "idle", "");
         wrote(&mut bar, &[(1, 600)]);

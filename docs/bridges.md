@@ -71,7 +71,8 @@ on Linux.
 - The **…** of a computer in **Computers and Phones** has **Disconnect**, its
   address under **Edit…**, and **Put Quiet Agents to Sleep**. Disconnecting closes
   nothing: the programs go on over there, and its projects leave the list until
-  you connect it again.
+  you connect it again. New Work goes on finding them: choose one, and the
+  button connects that computer first.
 
 Drop files on a terminal over there, or paste them or a picture with ⌘V: they go
 over first, with a line in the terminal while they go, and then their paths
@@ -105,9 +106,10 @@ back. If there is no answer within 20 seconds, the window says why, with **Try
 Again**.
 
 What each of them told last is kept on this computer, readable by you alone: the
-names of its projects and rows and when you wrote there, and no word that was
-said. So a new window has every project in its place before the first of them
-answers.
+names of its projects, rows and agents, the address each project was cloned from
+and when you wrote there, and no word that was said. So a new window has every
+project in its place before the first of them answers, and New Work has them too.
+It goes with the computer when you remove that.
 
 Your computer keeps its connections when you quit Moonship, and on a Mac also
 when you force it to quit. What ends them all the same, as a restart or a

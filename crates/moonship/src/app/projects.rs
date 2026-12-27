@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
+mod kept;
 mod offers;
 mod several;
 pub use offers::{Arriving, Made, Moved, Offers, Stage};

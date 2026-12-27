@@ -20,6 +20,10 @@ const VISIT: Duration = Duration::from_secs(20);
 /// How long the way to a computer is broken before that is worth a word.
 const BROKEN: Duration = Duration::from_secs(2);
 
+/// A computer by its name, with the way to it and its list where it told that
+/// since the window opened, and how one gets to it now.
+pub(super) type Reached<'a> = (&'a str, Option<(&'a Connection, &'a Bar)>, crate::app::new_work::world::Link);
+
 #[derive(Default)]
 pub(super) struct Fleet {
     hosts: Vec<Computer>,
@@ -405,7 +409,7 @@ impl Fleet {
     /// saved: the way to it with its list, where it told that since the window
     /// opened, and how one gets to it now. `front` is the one in front, with
     /// its list.
-    pub(super) fn reached<'a>(&'a self, front: &'a Connection, bar: &'a Bar) -> Vec<(&'a str, Option<(&'a Connection, &'a Bar)>, crate::app::new_work::world::Link)> {
+    pub(super) fn reached<'a>(&'a self, front: &'a Connection, bar: &'a Bar) -> Vec<Reached<'a>> {
         use crate::app::new_work::world::Link;
         let saved = self.hosts.iter().map(|host| host.name.as_str());
         let names = std::iter::once("local").chain(saved).chain(Some(front.name()).filter(|name| *name != "local" && !self.hosts.iter().any(|host| host.name == *name)));
@@ -423,6 +427,12 @@ impl Fleet {
             (name, way.filter(|(_, bar)| bar.projects.ready), link)
         };
         names.map(of).collect()
+    }
+
+    /// The projects of a computer as it told them last, before this window
+    /// or before the person disconnected it.
+    pub(super) fn told_last(&self, name: &str) -> Option<&Bar> {
+        self.kept.as_ref()?.list(name)
     }
 
     pub(super) fn routes(&self) -> Vec<Connection> {
@@ -1390,8 +1400,11 @@ impl Viewer {
         if let Some(bar) = &mut self.bar
             && bar.groups_changed(self.connection.name(), groups)
         {
-            if let Some(kept) = self.fleet.kept.as_mut().filter(|_| self.fleet.read) {
-                kept.hear(bar.listed_groups());
+            let Fleet { kept, others, read, .. } = &mut self.fleet;
+            if let Some(kept) = kept.as_mut().filter(|_| *read) {
+                let front = self.connection.name();
+                let projects = |name: &str| if name == front { Some(&bar.projects) } else { others.get(name).map(|parked| &parked.bar.projects) };
+                kept.hear(bar.listed_groups(), |name| projects(name).map(|projects| projects.to_keep()));
             }
             view.request_frame();
         }
@@ -2008,6 +2021,39 @@ mod tests {
         let mut removed = fleet(Some(saved("retrying", "")));
         removed.hosts.clear();
         assert_eq!(status(&removed), None);
+    }
+
+    /// Its projects wait for new work in all that time, also once the person
+    /// disconnected it and the list has nothing of it any more: choosing one
+    /// leads to its connection.
+    #[test]
+    fn new_work_can_begin_in_a_project_of_a_computer_that_does_not_answer() {
+        use crate::app::new_work::{Aim, find::{Finder, Within}, says::{Asked, Who}, world::Link};
+        let (here, known) = (Connection::new(None, false), super::super::begins::Known::default());
+        let front = Bar::new(Default::default());
+        for (state, link, end) in [("offline", Link::Off, "Not connected"), ("retrying", Link::Off, "Not connected"), ("online", Link::Connecting, "Connecting…")] {
+            let mut fleet = fleet(Some(saved(state, "")));
+            let groups = fleet.groups(&here);
+            fleet.kept.as_mut().unwrap().hear(&groups, |_| None);
+            assert_eq!(told(&fleet, &here).unwrap().2 > 0, state != "offline", "{state}");
+            let world = super::super::begins::world(&here, Some(&front), &fleet, &known);
+            let there = world.find("workbench").unwrap();
+            assert!(there.link == link && !there.older(), "{state}");
+            let mut aim = Aim::at("local");
+            let rows = Finder::new(Within::All, "").rows(&aim, &world);
+            assert_eq!(rows.iter().map(|row| (row.name.as_str(), row.computer.as_str(), row.end.as_str())).collect::<Vec<_>>(), [("notes", "workbench", end)], "{state}");
+            aim.project("workbench", &there.projects().next().unwrap().root);
+            let says = aim.says(&world, &Asked::default(), &Who::default());
+            if link == Link::Off {
+                assert_eq!((says.words.as_str(), aim.next(&says, &Who::default()).map(|(words, _)| words)), ("Not connected.", Some("Connect".to_owned())));
+            }
+        }
+        // Nothing is left of one that is no computer of the person's any more.
+        let mut removed = fleet(Some(saved("offline", "")));
+        removed.hosts.clear();
+        let groups = removed.groups(&here);
+        removed.kept.as_mut().unwrap().hear(&groups, |_| None);
+        assert!(removed.told_last("workbench").is_none());
     }
 
     #[test]
