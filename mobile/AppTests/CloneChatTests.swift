@@ -285,6 +285,33 @@ import Testing
         #expect(ChatOutbox.entries(chat.chat).isEmpty)
     }
 
+    /// What was written lies on the computer that did not get it: pressed while that is out
+    /// of reach, its row takes nothing from there unread, and gives all of it once it is back.
+    @Test func whatWasWrittenStaysWhereItIsUntilItsComputerAnswers() async throws {
+        let cloning = try await Cloning()
+        defer { cloning.close() }
+        let (chat, walk, host) = (cloning.chat, cloning.walk, cloning.host)
+        host.selected = 1
+        walk.far.fails("gum", "github.com did not answer.", said: chat.waiting)
+        cloning.chatGoes()
+        try await chat.until { host.projects.catalog?.coming.first?.state == .failed }
+        let row = try #require(host.projects.catalog?.coming.first)
+
+        chat.lose()
+        host.state = .dialing
+        cloning.fleet.open(row, on: host)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!cloning.fleet.newWork && walk.computers[1].asked("coming-done").isEmpty)
+        try await chat.back(closed: true)
+        // Its notification leads there as its row does.
+        #expect(cloning.fleet.openComing(row.id.word, on: host))
+        try await chat.until { chat.computer.asked("coming-done").count == 1 }
+        #expect(cloning.fleet.newWork && cloning.draft.words == "Run the tests")
+        // The page has it all now: there is nothing left to go to.
+        try await chat.until { host.projects.coming.isEmpty }
+        #expect(!cloning.fleet.openComing(row.id.word, on: host))
+    }
+
     // MARK: A message for another folder
 
     @Test func oneWrittenForAnotherFolderGoesByItsOwnSendAlone() async throws {

@@ -138,6 +138,11 @@ extension Fleet {
         guard facts.opening.insert(id).inserted else { return }
         defer { facts.opening.remove(id) }
         let told = await facts.readClone(id, on: host)
+        guard told != nil || coming.state != .failed else {
+            // Its computer has what was written for it, and did not answer: it stays there
+            // with its row, for a page that came without it would take it away unread.
+            return host.online ? host.projects.refresh(on: host) : reconnect(host)
+        }
         guard let clone = StartClone(coming, told?.order) else { return }
         let page = StartComing(id: id, folder: coming.folder, title: coming.title, clone: clone)
         // What was begun elsewhere meanwhile is left alone.
