@@ -77,10 +77,13 @@ pub fn becomes(host: &Host, id: &str, state: &str) -> String {
     last.trim_end().to_owned()
 }
 
-/// Until nothing is on its way any more.
+/// Until nothing is on its way any more, and what the clone itself notes of
+/// that is written: it would make the folder of a test anew that ended before.
 #[track_caller]
 pub fn arrives(host: &Host) {
     until(|| coming(host).is_empty());
+    let clones = || fs::read_dir(host.0.join("state/restore.projects.clones")).into_iter().flatten().flatten();
+    until(|| !clones().any(|clone| fs::read_to_string(clone.path()).is_ok_and(|clone| clone.contains(r#""state":"running""#))));
 }
 
 #[test]

@@ -703,7 +703,10 @@ fn hand_over(job: &mut Job, folder: &Path) {
 fn add(job: &mut Job, key: Option<&str>) {
     let added = match key {
         None => crate::cli::connect().map_err(|_| ()).and_then(|stream| super::run(stream, false, &["add", &job.folder]).map_err(|_| ())).ok().and_then(|listing| super::making::workspace_of(&listing, &job.folder)),
-        Some(_) => begin::add_as(&job.id, &job.folder).ok(),
+        Some(key) => {
+            begin::asks_first(key);
+            begin::add_as(&job.id, &job.folder).ok()
+        }
     };
     super::making::note(&job.folder);
     job.workspace = added.unwrap_or_default();

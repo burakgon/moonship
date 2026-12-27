@@ -274,8 +274,14 @@ fn patiently(reach: impl Fn() -> io::Result<UnixStream>, args: &[&str]) -> Resul
     }
 }
 
-/// The clone of the order `key` is there, and nothing was to start in it: the
-/// project `id`. The first start in it asks whether its folder is trusted.
+/// Nothing was to start in the clone of the order `key`: whoever starts
+/// something in it first is asked whether its folder is trusted. Noted before
+/// it is in the list, since a start may come as soon as it is.
+pub(super) fn asks_first(key: &str) {
+    let _ = Record::change(key, |record| record.set("asks", true));
+}
+
+/// That clone is there: the project `id`.
 pub(super) fn is_there(key: &str, id: &str, folder: &str, amiss: &str) {
     if let Some(above) = Path::new(folder).parent().and_then(Path::to_str) {
         settings::note_place(above);
@@ -283,7 +289,6 @@ pub(super) fn is_there(key: &str, id: &str, folder: &str, amiss: &str) {
     let _ = Record::change(key, |record| {
         record.set("id", id);
         also(record, amiss);
-        record.set("asks", true);
         record.set("step", step::THERE);
     });
 }

@@ -27,8 +27,7 @@ pub struct Talker {
 impl Talker {
     #[track_caller]
     pub fn at(host: &Host, terminal: u64, by: &str) -> (Self, String) {
-        let socket = host.0.join(format!("r/chat/{terminal}.sock"));
-        assert!(comes(|| std::os::unix::net::UnixStream::connect(&socket).is_ok()), "no chat in it: {}", screen(host, terminal));
+        begins(host, terminal);
         let mut relay = host.command(&["chat", "connect", &terminal.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let out = std::io::BufReader::new(relay.stdout.take().unwrap());
         let (tell, lines) = mpsc::channel();
@@ -316,6 +315,37 @@ fn a_start_that_waits_goes_on_after_the_core_began_anew() {
     assert_eq!(said_by_git(&folder, &["branch", "--show-current"]), "trunk");
 }
 
+/// Moonship is away for longer than a clone goes on without anybody who waits
+/// for it.
+#[test]
+fn what_was_written_comes_back_also_where_moonship_ended_while_it_waited() {
+    let host = at_the_gate();
+    let folder = host.0.join("Developer/gum");
+    let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
+    let (id, terminal) = (field(&said, "id").to_owned(), integer(&said, "terminal"));
+    {
+        let (mut mac, _) = Talker::at(&host, terminal, "This Mac");
+        mac.sends("Then run the tests");
+    }
+    host.ok(&["shutdown"]);
+    until(|| fs::read_to_string(host.0.join("state/restore.projects.clones").join(&id)).is_ok_and(|job| job.contains(r#""state":"stopped""#)));
+    assert!(!host.0.join("Developer").exists());
+    host.ok(&["restore"]);
+    // No conversation comes back that would wait for ever, and all of it is
+    // in the list.
+    until(|| !host.ok(&["layout"]).lines().any(|line| line.starts_with("chat ")));
+    let failed = becomes(&host, &id, "failed");
+    assert!(failed.contains(r#""said":["Read the README","Then run the tests"]"#) && failed.contains(r#""agent":"chat:claude""#), "{failed}");
+    assert!(!host.0.join("claude.log").exists());
+}
+
+/// Until the program of a start in `terminal` can be told something.
+#[track_caller]
+fn begins(host: &Host, terminal: u64) {
+    let socket = host.0.join(format!("r/chat/{terminal}.sock"));
+    assert!(comes(|| std::os::unix::net::UnixStream::connect(&socket).is_ok()), "no chat in it: {}", screen(host, terminal));
+}
+
 /// Until the chat of `terminal` asks about its folder: whoever asked, and the
 /// card's id.
 #[track_caller]
@@ -481,15 +511,15 @@ fn the_first_agent_in_a_project_that_was_cloned_alone_asks_what_its_clone_would_
     let folder = host.0.join("gum");
     let said = host.ok(&["projects", "begin", &key(1), &clone(&folder, FROM)]);
     let id = field(&said, "id").to_owned();
-    arrives(&host);
-    until(|| host.ok(&["projects", "begin", &key(1), "{}"]).contains(r#""state":"there""#));
-    // A Terminal alone starts nothing that reads it.
-    let shell = host.ok(&["projects", "share", &id, "Terminal"]);
-    assert!(!host.0.join(format!("r/chat/{}.sock", integer(&shell, "terminal"))).exists());
+    // It begins as soon as the project is in the list.
+    until(|| coming(&host).is_empty());
     let first = host.ok(&["projects", "create", &id, "", "--agent", "codex", "--task", "Read the README"]);
     let terminal = integer(&first, "terminal");
     let (mut mac, ask, asked) = asks(&host, terminal);
     assert!(asked.contains(&format!(r#""folder":"{}","address":"github.com/charm/gum","private":[{{"path":".env""#, folder.display())), "{asked}");
+    // A Terminal alone starts nothing that reads it.
+    let shell = host.ok(&["projects", "share", &id, "Terminal"]);
+    assert!(!host.0.join(format!("r/chat/{}.sock", integer(&shell, "terminal"))).exists());
     mac.does(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#));
     let at = runs(&host, terminal);
     let place = workspace(&host);
@@ -626,6 +656,7 @@ fn a_start_on_another_computer_waits_there_and_is_written_to_from_here() {
     let said = here.ok(&["--on", "studio", "projects", "begin", &key(1), &clone(&folder, &start("chat:claude", "Read the README", ""))]);
     let terminal = integer(&said, "terminal");
     assert!(here.ok(&["--on", "studio", "projects", "coming", field(&said, "id")]).contains(r#""state":"cloning""#));
+    begins(&there, terminal);
     here.ok(&["--on", "studio", "chat", "send", &terminal.to_string(), "Then run the tests"]);
     opens(&there, "gate");
     drop(trusts(&there, terminal));
