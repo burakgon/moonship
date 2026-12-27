@@ -88,6 +88,22 @@ impl<'a> World<'a> {
         self.0.iter().filter(|computer| computer.link == Link::Off).map(|computer| computer.called.as_str()).collect()
     }
 
+    /// The project new work is in before one was chosen, by its computer and
+    /// its folder: the one in front of the person at `at`, else the one they
+    /// wrote or began work in last, there or with `beyond` on any computer
+    /// that is there, and of those alike the first in the list. None only
+    /// where there is none.
+    pub fn at_hand(&self, at: &str, beyond: bool) -> Option<(String, String)> {
+        let offered = |there: &&Computer<'a>, root: &str| there.bar.offers_work_in(root);
+        let front = self.find(at).filter(|there| there.link == Link::There).and_then(|there| Some((there.name, there.bar.project_in_front().filter(|root| offered(&there, root))?)));
+        let last = || {
+            let there = self.0.iter().filter(|there| there.link == Link::There && (beyond || there.name == at));
+            let all = there.flat_map(|there| there.projects().filter(move |ws| offered(&there, &ws.root)).map(move |ws| (there, ws.root.as_str())));
+            all.min_by_key(|(there, root)| Reverse(there.bar.written_in(root))).map(|(there, root)| (there.name, root))
+        };
+        front.or_else(last).map(|(name, root)| (name.to_owned(), root.to_owned()))
+    }
+
     /// Whether another computer has a project of this name, or two folders of
     /// one computer have it.
     pub fn twins(&self, name: &str, of: &str) -> bool {
@@ -341,6 +357,12 @@ pub(crate) mod made {
             };
             self.arriving.push(format!(r#"{{"id":"{id}","key":"k","folder":"{folder}","title":"{}","address":"github.com/{origin}","state":{state},"since":99{terminal}}}"#, leaf(at)));
             self.tell();
+        }
+
+        /// When a person wrote in one of its projects last.
+        pub fn wrote(&mut self, at: &str, when: u64) {
+            let folder = self.whole(at);
+            self.bar.tell_wrote(&folder, when);
         }
 
         /// What was on its way is not any more.

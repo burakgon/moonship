@@ -65,6 +65,26 @@ impl Bar {
         self.projects.saved().filter(|ws| ws.root == root).flat_map(rows).filter_map(|row| self.sidebar.list.touched(&row)).max().unwrap_or(0)
     }
 
+    /// The project of what is in front, by its folder: none for what is in
+    /// no project.
+    pub fn project_in_front(&self) -> Option<&str> {
+        let ws = self.projects.workspace(self.sidebar.helpers.root(self.focus()?))?;
+        (!ws.temp).then_some(ws.root.as_str())
+    }
+
+    /// A list made up for a test tells when one wrote in a project.
+    #[cfg(test)]
+    pub fn tell_wrote(&mut self, root: &str, wrote: u64) {
+        self.sidebar.tells_wrote = true;
+        self.sidebar.wrote.push(crate::rows::Wrote { kind: crate::rows::Place::Project, key: root.to_owned(), wrote, looked: 0 });
+    }
+
+    /// Whether the main window offers the project at `root` for new work by
+    /// itself: one with a window of its own has its page there.
+    pub fn offers_work_in(&self, root: &str) -> bool {
+        *self.window_of_project(root) == Holds::Everything && !self.projects.archived(root)
+    }
+
     /// Whether a workspace is the one in front: that of what the Main area
     /// shows, or the one new work is written for. Never one that is in
     /// another window, where that is written for its folder here.

@@ -159,6 +159,11 @@ fn work_without_a_project_goes_into_another_folder_and_adds_none() {
     app.ask("command 350");
     until(|| kind(&mut app) == "none" && half_is(&mut app, "home", "holds"));
     assert_eq!(place(&mut app), "Home Folder | Your own files. Changes can’t be taken back");
+    // Of one's projects the one in front is there, and nobody has to choose.
+    app.click("new-kind existing");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit") && start_says(&mut app) == "Start");
+    app.click("new-kind none");
+    until(|| kind(&mut app) == "none" && half_is(&mut app, "home", "holds"));
     app.menu_from("new-place another");
     app.choose("Choose Folder…");
     choose_folder(&mut app, "Downloads");
@@ -170,6 +175,11 @@ fn work_without_a_project_goes_into_another_folder_and_adds_none() {
     until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| std::path::Path::new(told.trim()) == downloads.canonicalize().unwrap()));
     let saved = |list: &str| list.split_once(r#""temps":["#).map(|(saved, _)| saved.matches(r#"{"id":"#).count());
     assert_eq!(saved(&host.ok(&["projects", "list"])), saved(&before));
+    // With work without a project in front it is the one written in last.
+    new_card(&mut app);
+    until(|| kind(&mut app) == "none" && half_is(&mut app, "another", "holds"));
+    app.click("new-kind existing");
+    until(|| page_of(&mut app).as_deref() == Some("Orbit") && start_says(&mut app) == "Start");
 }
 
 /// A folder of this computer that is no project is chosen on the page with

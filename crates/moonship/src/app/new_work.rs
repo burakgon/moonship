@@ -221,6 +221,9 @@ pub struct Aim {
     /// that of a new project.
     pub folder: String,
     loose_at: Option<String>,
+    /// And the one it showed as another kind was chosen: it is there again
+    /// when one comes back to it.
+    loose_on: Option<String>,
     pub clone_in: Slot,
     /// New Branch is chosen for what its computer has as no project yet.
     pub fresh: bool,
@@ -375,8 +378,10 @@ impl Aim {
         if kind == self.kind {
             return;
         }
-        if self.kind == Kind::Existing {
-            self.existing_at.clone_from(&self.at);
+        match self.kind {
+            Kind::Existing => self.existing_at.clone_from(&self.at),
+            Kind::NoProject => self.loose_on = Some(self.at.clone()),
+            Kind::New => {}
         }
         match kind {
             Kind::Existing if self.on == On::Nothing => {}
@@ -386,12 +391,25 @@ impl Aim {
                 None => self.new_in = Slot::default(),
             },
             Kind::NoProject => {
-                if let Some(at) = &self.loose_at {
+                if let Some(at) = self.loose_at.as_ref().or(self.loose_on.as_ref()) {
                     self.at.clone_from(at);
                 }
             }
         }
         (self.kind, self.trying) = (kind, false);
+    }
+
+    /// Where none of one's projects was chosen yet the page stands on the one
+    /// at hand: only whoever has none is asked to choose. By itself it stays
+    /// on its computer, and goes `beyond` that for whoever asked for it.
+    /// Whether it does now. For a conversation nobody chooses but its person.
+    pub fn take_at_hand(&mut self, world: &World<'_>, beyond: bool) -> bool {
+        if self.turn.is_some() || (self.kind, &self.on) != (Kind::Existing, &On::Nothing) {
+            return false;
+        }
+        let Some((computer, root)) = world.at_hand(&self.at, beyond) else { return false };
+        self.project(&computer, &root);
+        true
     }
 
     /// What was just made or added there is a folder of its own until the
@@ -756,12 +774,33 @@ impl Aim {
             (Kind::NoProject, _) => here(format!("{LOOSE}{}", self.folder)),
             (_, On::Nothing) => (String::new(), String::new()),
             (_, On::Project(root)) => here(root.clone()),
-            (_, On::Arriving(id)) => here(format!("coming:{id}")),
+            (_, On::Arriving(id)) => here(coming_key(id)),
             (_, On::Folder(folder)) => here(format!("dir:{folder}")),
             (_, On::Lost(lost)) => here(format!("dir:{}", lost.root)),
             (_, On::Repository(repo)) => (String::new(), repository_key(repo)),
         }
     }
+
+    /// And what may have been written for it before it was that: a project
+    /// for its clone, whose id it keeps, or for its folder while that was in
+    /// no list; and the home folder as the project it once could be.
+    pub fn kept_before(&self, world: &World<'_>) -> Vec<(String, String)> {
+        let there = world.find(&self.at);
+        let keys = match (self.kind, &self.on) {
+            (Kind::Existing, On::Project(root)) => {
+                let clone = there.and_then(|there| there.projects().find(|ws| ws.root == *root)).map(|ws| coming_key(&ws.id));
+                clone.into_iter().chain([format!("dir:{root}")]).collect()
+            }
+            (Kind::NoProject, _) if self.folder.is_empty() => there.and_then(Computer::home).into_iter().collect(),
+            _ => vec![],
+        };
+        keys.into_iter().map(|key| (self.at.clone(), key)).collect()
+    }
+}
+
+/// What is written for a clone on its way is kept by its id.
+pub fn coming_key(id: &str) -> String {
+    format!("coming:{id}")
 }
 
 /// How the drafts of work without a project begin their key: the folder is

@@ -65,7 +65,10 @@ impl Page {
             Do::CloneTo(computer) => self.aim.to_computer(&world, &computer),
             Do::Computer(computer) => self.aim.computer(&world, &computer),
             Do::Named(name) => self.aim.begin_named(&name),
-            Do::Kind(kind) => self.aim.choose(kind),
+            Do::Kind(kind) => {
+                self.aim.choose(kind);
+                self.aim.take_at_hand(&world, true);
+            }
             Do::Own(own) => self.aim.become_own(&world, Some(own)),
             Do::Open(within) => self.list = Some(Finder::new(within, "")),
             other => panic!("nothing here does {other:?}"),
@@ -170,6 +173,50 @@ fn each_kind_keeps_what_was_chosen_in_it_and_one_not_touched_follows_the_compute
     page.does(Do::Kind(Kind::Existing));
     page.does(Do::Kind(Kind::NoProject));
     assert_eq!(page.aim.at, "mini");
+}
+
+#[test]
+fn before_a_project_was_chosen_the_page_has_the_one_that_was_written_in_last() {
+    // Nothing was chosen of one's projects: the page began without one.
+    let begins = |computers: Vec<Made>| {
+        let mut page = Page::of(computers);
+        page.aim = Aim::at(HERE);
+        page.aim.loose(HERE, "");
+        page
+    };
+    let stands = |page: &Page| (page.aim.at.clone(), page.named());
+    let is = |at: &str, name: &str| (at.to_owned(), name.to_owned());
+    let mut computers = four();
+    computers[0].wrote("recipes", 40);
+    computers[1].wrote("envelope", 70);
+    computers[2].wrote("site", 90);
+    // On that of whichever computer is there, and its computer goes with it.
+    computers[2].link = Link::Off;
+    let mut page = begins(computers);
+    page.does(Do::Kind(Kind::Existing));
+    assert_eq!((stands(&page), page.ready("Start")), (is(THERE, "envelope"), true));
+    // A new project stays on the computer that shows, and work without one
+    // is where it was.
+    page.does(Do::Kind(Kind::New));
+    assert_eq!(page.aim.at, THERE);
+    page.does(Do::Kind(Kind::NoProject));
+    assert_eq!(page.aim.at, HERE);
+    page.does(Do::Kind(Kind::Existing));
+    assert_eq!(stands(&page), is(THERE, "envelope"));
+    // Where nobody tells when one wrote it is the first of the list.
+    let mut page = begins(four());
+    page.does(Do::Kind(Kind::Existing));
+    assert_eq!(stands(&page), is(HERE, "orbit"));
+    // Whoever has none at all is asked to choose, until there is one.
+    let mut page = begins(vec![Made::new("local", "This Mac", "/Users/ada", "/Users/ada/Developer")]);
+    page.does(Do::Kind(Kind::Existing));
+    assert_eq!((page.named().as_str(), page.step().as_deref()), ("", Some("Choose a Project")));
+    page.computers.push(Made::new("workbench", "workbench", "/home/ada", "/home/ada/Developer").project("envelope", "main", ""));
+    // By itself it goes to none of another computer: this one was chosen.
+    assert!(!page.aim.take_at_hand(&world(&page.computers), false));
+    page.computers[0].add("orbit", "main", "ada/orbit", "");
+    assert!(page.aim.take_at_hand(&world(&page.computers), false));
+    assert_eq!(stands(&page), is(HERE, "orbit"));
 }
 
 #[test]

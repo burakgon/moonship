@@ -272,6 +272,12 @@ impl Viewer {
     /// none; with nothing in front for the project used last. Where it is
     /// there, the keys go to its words again.
     pub(super) fn new_selected_workspace(&mut self, view: View) {
+        self.new_work_in_front(view, true);
+    }
+
+    /// The same as a person `asked` for it, or by itself, as a window with
+    /// nothing else to show has it: then it stays on the computer in front.
+    fn new_work_in_front(&mut self, view: View, asked: bool) {
         // That of a conversation is none of new work: it makes room.
         if self.starting.turns() {
             self.put_card_away(view);
@@ -295,8 +301,10 @@ impl Viewer {
             // The main window knows the project used last.
             self.have_main(view, true, |main, view| main.new_selected_workspace(view));
         } else if bar.projects.ready {
-            // No project yet: one is chosen on the page.
-            let aim = self.starting.aim_on(&computer);
+            // None here: one of another computer, and with none at all one is
+            // chosen on the page.
+            let mut aim = self.starting.aim_on(&computer);
+            aim.take_at_hand(&self.world(), asked);
             self.compose(view, aim, None, To::Usual);
         } else if let Some(reason) = bar.projects.error.clone() {
             self.opening_failed(view, &reason);
@@ -1091,8 +1099,7 @@ impl Viewer {
         // so, and goes on with what was written.
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
         if let Some(card) = &mut self.starting.card {
-            let bar = self.bar.as_ref().filter(|_| card.aim.at == self.connection.name());
-            let (changed, fell) = card.follow_list(view, &world, || Some(bar?.creation_source()?.root.clone()));
+            let (changed, fell) = card.follow_list(view, &world);
             let (route, at) = (card.connection.clone(), card.aim.at.clone());
             if changed {
                 self.starting.keep();
@@ -1159,7 +1166,7 @@ impl Viewer {
         if !calm {
             return;
         }
-        self.new_selected_workspace(view);
+        self.new_work_in_front(view, false);
         self.starting.auto = self.starting.card.is_some();
     }
 
