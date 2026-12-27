@@ -180,9 +180,7 @@ struct ChatView: View {
                 ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
                     .modifier(FormBeside(host: host, terminal: terminal))
             } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
-                ChatComposer(
-                    host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer, keys: below <= 120
-                ) { plane }
+                ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer) { plane }
             } else {
                 plane
                 ChatFollowStop(feed: feed)

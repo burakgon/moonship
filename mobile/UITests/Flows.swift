@@ -9861,11 +9861,10 @@ final class Flows: XCTestCase {
         queue.tap()
     }
 
-    /// On a keyboard of keys Return sends what is written, into the turn at
-    /// work too, and with Shift it begins a line; ↑ in the empty field brings
-    /// that message back, and ⌘Return sends it, too. On the screen's own
-    /// keyboard Return is a line.
-    func testReturnSendsFromAKeyboardOfKeysAndIsALineOnTheScreens() throws {
+    /// On a hardware keyboard ⌘Return sends what is written, into the turn at
+    /// work too; Return on the screen's begins a new line. `ChatKeysTests` has
+    /// the other keys.
+    func testCommandReturnSendsFromAKeyboard() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "round" else {
             throw XCTSkip("Play the chats of 0.29 in the fixture (MS_TEST_CHAT_PLAY=round).")
         }
@@ -9873,31 +9872,14 @@ final class Flows: XCTestCase {
         openPlayed("Waiting")
         XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(typeInChat("First the ring\nthen the rows"), app.debugDescription)
-        let field = element("chat-field")
-        func holds(_ words: String) {
-            let all = expectation(for: NSPredicate(format: "value == %@", words), evaluatedWith: field)
-            wait(for: [all], timeout: 5)
-        }
-        holds("First the ring\nthen the rows")
-        // A letter of a keyboard of keys puts the one on the screen away.
+        XCTAssertEqual(element("chat-field").value as? String, "First the ring\nthen the rows", app.debugDescription)
         connectSimulatedKeyboard()
-        app.typeKey("s", modifierFlags: [])
-        holds("First the ring\nthen the rowss")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
         // typeKey(.return) emits no input on a simulator, as .delete.
-        app.typeKey("\n", modifierFlags: .shift)
-        app.typeKey("a", modifierFlags: [])
-        holds("First the ring\nthen the rowss\na")
-        app.typeKey("\n", modifierFlags: [])
+        app.typeKey("\n", modifierFlags: .command)
         let mine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "You said, First the ring"))
         XCTAssertTrue(mine.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         // It went into the turn, and does not wait for its end.
         XCTAssertFalse(element("chat-queue-card-0").exists, app.debugDescription)
-        app.typeKey(.upArrow, modifierFlags: [])
-        holds("First the ring\nthen the rowss\na")
-        app.typeKey("\n", modifierFlags: .command)
-        let twice = expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: mine)
-        wait(for: [twice], timeout: 10)
         capture("Sent from a keyboard", fold: false)
     }
 

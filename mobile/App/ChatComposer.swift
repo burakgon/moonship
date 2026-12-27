@@ -82,8 +82,6 @@ struct ChatComposer<Over: View>: View {
     var focused: FocusState<Bool>.Binding
     /// The chat's own layer of the plane, which `plane` draws.
     let layer: ChatPlaneLayer?
-    /// No keyboard stands on the screen: while the words are written, one of keys is attached.
-    let keys: Bool
     let plane: Over
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
@@ -119,14 +117,13 @@ struct ChatComposer<Over: View>: View {
 
     init(
         host: Computer, terminal: Terminal, feed: ChatFeed, focused: FocusState<Bool>.Binding,
-        layer: ChatPlaneLayer?, keys: Bool, @ViewBuilder plane: () -> Over
+        layer: ChatPlaneLayer?, @ViewBuilder plane: () -> Over
     ) {
         self.host = host
         self.terminal = terminal
         self.feed = feed
         self.focused = focused
         self.layer = layer
-        self.keys = keys
         self.plane = plane()
     }
 
@@ -370,6 +367,9 @@ struct ChatComposer<Over: View>: View {
         // A command is no sentence.
         .autocorrectionDisabled(feed.isLine).textInputAutocapitalization(feed.isLine ? .never : .sentences)
         .onKeyPress(phases: [.down, .repeat], action: key)
+        // As Return is let go a field of several lines gives the keyboard back: what is written
+        // next goes here, too.
+        .onSubmit { focused.wrappedValue = true }
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { if let proposed { ChatProposed(words: proposed, take: takeProposed) } }
@@ -412,13 +412,20 @@ struct ChatComposer<Over: View>: View {
 
     /// A key of a keyboard of keys, as in the window: Return sends, and with Shift or Option it
     /// begins a line; Esc closes what is offered, puts a waiting message back, and in an empty field
-    /// stops the turn; ↑ in an empty one brings back what was said last.
+    /// stops the turn; ↑ in an empty one brings back what was said last. The keyboard on the screen
+    /// makes no such press: its Return is a line.
     private func key(_ press: KeyPress) -> KeyPress.Result {
-        // What an input method composes is its own, and on the screen's keyboard Return is a line.
-        guard keys, press.modifiers.isDisjoint(with: [.shift, .option, .control, .command]),
-            (UIResponder.first as? any UITextInput)?.markedTextRange == nil
-        else { return .ignored }
+        let field = UIResponder.first as? any UITextInput
+        // What an input method composes is its own.
+        guard field?.markedTextRange == nil else { return .ignored }
         let isHeld = press.phase == .repeat
+        let with = press.modifiers.intersection([.shift, .option, .control, .command])
+        if press.key == .return, with == .shift || with == .option {
+            // Of itself such a field begins one for Option alone.
+            field?.insertText("\n")
+            return .handled
+        }
+        guard with.isEmpty else { return .ignored }
         switch press.key {
         case .return:
             // Held down it goes once.
