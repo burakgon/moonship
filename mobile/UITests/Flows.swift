@@ -94,9 +94,10 @@ final class Flows: XCTestCase {
                 let row = rows.element(boundBy: index)
                 guard row.isHittable else { continue }
                 row.tap()
-                // A project's name opens its page, where the shell stands.
+                // Where a project has no conversation and nothing was in front,
+                // its page opens, and the shell stands there.
                 let open = app.buttons["new-workspace-open-1"].firstMatch
-                if open.waitForExistence(timeout: 2) { open.tap() }
+                if !shell.waitForExistence(timeout: 3), open.exists { open.tap() }
                 if shell.waitForExistence(timeout: 3) { break }
                 showList()
             }
@@ -213,14 +214,21 @@ final class Flows: XCTestCase {
         XCTAssertTrue(element("new-tab-start").waitForNonExistence(timeout: 15), app.debugDescription)
     }
 
-    /// Into a Terminal of a project's own folder: its name in the list opens
-    /// its page, and each that has no row in the list stands on that.
-    private func openFolder(_ project: String, at terminal: String? = nil) {
+    /// Into a project from the list: to the conversation that was written in
+    /// last, or without one to the Terminal that was in front last.
+    private func openFolder(_ project: String) {
         button("workspace-row-" + project).tap()
-        let rows = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH %@", "new-workspace-open-" + (terminal ?? "")))
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
-        rows.firstMatch.tap()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    /// The page of new work in a project, from its menu in the list, with the
+    /// keyboard that comes with it put away.
+    private func openPage(of project: String) {
+        button("workspace-row-" + project).press(forDuration: 1.2)
+        let turkish = ProcessInfo.processInfo.environment["MS_TEST_TURKISH"] == "1"
+        menuButton(turkish ? "Yeni İş…" : "New Work…").tap()
+        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
+        if app.keyboards.firstMatch.waitForExistence(timeout: 4) { keyboardDown() }
     }
 
     /// The page of new work from the list, ready for words.
@@ -3917,19 +3925,28 @@ final class Flows: XCTestCase {
         XCTAssertTrue(button("keyboard").isEnabled)
     }
 
-    /// A project's name opens its page, whatever is open there, and starts
-    /// nothing: the Terminals of its folder stand on it, each a press away.
+    /// A project's name leads to the conversation that was in front there last,
+    /// and starts nothing. The page of its new work is in its menu: the
+    /// Terminals of its folder that have no row stand on it, each a press away.
     /// Sent without a word, one more is there (MS_TEST_PROJECTS=1).
-    func testAProjectsNameOpensItsPageAndTheTerminalsThere() throws {
+    func testAProjectsNameLeadsToItsConversationAndItsMenuToNewWork() throws {
         try startProjectFixture(list: true)
-        let open = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'new-workspace-open-'"))
-        func openPage() {
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
+        for agent in ["2", "3", "2"] {
+            button("agent-row-" + agent).tap()
+            XCTAssertTrue(element("terminal-canvas-" + agent).waitForExistence(timeout: 8), app.debugDescription)
+            // Its computer tells when it was looked at.
+            sleep(2)
+            showList()
             button("workspace-row-Projects").tap()
-            XCTAssertTrue(open.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
-            XCTAssertTrue(element("new-workspace-task").exists, app.debugDescription)
-            XCTAssertFalse(app.keyboards.firstMatch.exists, app.debugDescription)
+            let canvas = element("terminal-canvas-" + agent)
+            XCTAssertTrue(canvas.waitForExistence(timeout: 8) && canvas.isSelected, app.debugDescription)
+            XCTAssertEqual(tabs.count, 3, app.debugDescription)
+            showList()
         }
-        openPage()
+        let open = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'new-workspace-open-'"))
+        openPage(of: "Projects")
+        XCTAssertTrue(open.firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         // The two agents at work there have rows of their own in the list.
         XCTAssertEqual(open.count, 1, app.debugDescription)
         button("new-workspace-open-1").tap()
@@ -3937,15 +3954,14 @@ final class Flows: XCTestCase {
         XCTAssertTrue(canvas.waitForExistence(timeout: 5) && canvas.isSelected, app.debugDescription)
         let known = openTabs()
         showList()
-        openPage()
-        XCTAssertEqual(open.count, 1, app.debugDescription)
+        openPage(of: "Projects")
         workspacePlace("folder").tap()
         capture("A project's page", fold: false)
         button("start-workspace").tap()
         XCTAssertTrue(element("new-workspace-task").waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(waitForTab(besides: known, timeout: 15), app.debugDescription)
         showList()
-        openPage()
+        openPage(of: "Projects")
         XCTAssertEqual(open.count, 2, app.debugDescription)
     }
 
@@ -4970,6 +4986,11 @@ final class Flows: XCTestCase {
         wait(for: [shown], timeout: 10)
     }
 
+    /// The two pieces of work of the scene, each called what the person who made it
+    /// called it, whatever its conversation is about.
+    private let skip = "workspace-row-Skip idle frames"
+    private let flaky = "workspace-row-Flaky test"
+
     func testTheListShowsEveryAgentUnderItsProject() throws {
         _ = try startScene()
         // A screen too short for all of it makes only the rows it shows. An
@@ -4977,9 +4998,7 @@ final class Flows: XCTestCase {
         if app.windows.firstMatch.frame.height > 800 {
             counted(agentRows, 5)
             counted(helperRows, 2)
-            for name in ["workspace-row-Skip idle frames", "workspace-row-Flaky test", "workspace-row-atlas",
-                "workspace-row-notes"]
-            {
+            for name in [skip, flaky, "workspace-row-atlas", "workspace-row-notes"] {
                 XCTAssertTrue(app.buttons[name].exists, app.debugDescription)
             }
             let asks = agentRows.matching(NSPredicate(format: "label BEGINSWITH 'Release 0.24 notes'")).firstMatch
@@ -5018,33 +5037,41 @@ final class Flows: XCTestCase {
         // What is under it goes; atlas's agent stays.
         counted(agentRows, 1)
         counted(helperRows, 0)
-        XCTAssertFalse(app.buttons["workspace-row-Skip idle frames"].exists)
-        XCTAssertTrue((orbit.value as? String ?? "").contains("6 agents"), orbit.debugDescription)
+        XCTAssertFalse(app.buttons[skip].exists)
+        XCTAssertTrue((orbit.value as? String ?? "").contains("6 inside"), orbit.debugDescription)
         capture("Folded", fold: false)
         // Folded on this phone, also when the app opens again.
         app.terminate()
         orbit = try startScene()
         counted(agentRows, 1)
         XCTAssertEqual(button("fold-orbit").label, "Show")
-        // Its name opens its page, folded as shown; its sign goes to the one
-        // that wants the person most: the one that failed.
-        orbit.tap()
-        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 5), app.debugDescription)
-        showList()
-        button("sign-orbit").tap()
+        // Its sign goes to the one that wants the person most: the one that
+        // failed. What is in front has its drawer open.
         let failed = app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "identifier BEGINSWITH 'terminal-canvas-' AND value CONTAINS %@",
                 "The sandbox refused the network")
         ).firstMatch
+        button("sign-orbit").tap()
         XCTAssertTrue(failed.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(2)
         showList()
-        button("fold-orbit").tap()
         counted(agentRows, 5)
+        // Its name goes back to where one was, opens it and never folds it.
+        button("fold-orbit").tap()
+        counted(agentRows, 1)
+        for _ in 0..<2 {
+            orbit.tap()
+            XCTAssertTrue(failed.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(element("new-workspace-task").exists, app.debugDescription)
+            showList()
+            counted(agentRows, 5)
+        }
         capture("Shown again", fold: false)
-        // A long press on the heading offers what it did, and folding.
+        // A long press on the heading offers new work in it, and folding.
         orbit.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Fold Project"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["New Work…"].exists, app.debugDescription)
         XCTAssertTrue(app.buttons["New Tab"].exists, app.debugDescription)
         capture("The project's menu", fold: false)
         app.buttons["Fold Project"].tap()
@@ -5106,194 +5133,41 @@ final class Flows: XCTestCase {
         XCTFail("\(headings) stand at \(tops())\n" + app.debugDescription)
     }
 
-    /// Holds a row of the list until it lifts, brings its middle over another
-    /// one, so far down that as it stands now (0 is its top, 1 its foot), and
-    /// lets go of it there after so many seconds.
-    private func carry(_ row: String, over other: String, at part: CGFloat, rest: TimeInterval = 0.3) {
-        let place = button(other).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: part))
-        button(row).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            .press(forDuration: 1.2, thenDragTo: place, withVelocity: 260, thenHoldForDuration: rest)
-    }
-
-    /// Rows of the list are held and moved (MS_TEST_SCENE=list): an agent
-    /// among those of its folder, a piece of work among those of its project,
-    /// and a project between others, or onto one of them, which makes a group
-    /// of the two.
-    func testRowsOfTheListAreMovedWithTheFinger() throws {
-        _ = try startScene()
-        let notes = "workspace-row-notes", atlas = "workspace-row-atlas", orbit = "workspace-row-orbit"
-        func agent(_ words: String) -> String {
-            agentRows.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch.identifier
-        }
-        let fix = agent("Fix the list"), asks = agent("Release 0.24"), review = agent("Review of render.rs")
-        let why = agent("Why do frames drop")
-        stands(orbit, fix, asks, review, why)
-        let top = button(orbit).frame.minY
-        // Held and let go of where it is, it has its menu, with no steps in it.
-        button(review).press(forDuration: 1)
-        XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["Move Up"].exists || app.buttons["Move Down"].exists, app.debugDescription)
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)).tap()
-        XCTAssertTrue(app.buttons["Rename Tab…"].waitForNonExistence(timeout: 5), app.debugDescription)
-        // A finger that comes down on the list as it glides stops it, and holds
-        // nothing however long it stays.
-        let list = app.collectionViews.containing(.button, identifier: orbit).firstMatch
-        func point(_ y: Double) -> CGPoint {
-            list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y)).screenPoint
-        }
-        let (low, high) = (point(0.7), point(0.4))
-        let flick = (0...6).map { step in
-            let part = Double(step) / 6
-            let place = CGPoint(x: low.x + (high.x - low.x) * part, y: low.y + (high.y - low.y) * part)
-            return (point: place, at: part / 10)
-        }
-        try hand([(flick, 0.1), ([(point(0.5), 0.3)], 1.5)], on: display(of: list))
-        XCTAssertFalse(app.buttons["Rename Tab…"].waitForExistence(timeout: 2), app.debugDescription)
-        capture("The list stopped by a finger", fold: false)
-        // Back to its top, or a row that is carried stands at the list's edge, and that goes on under it. The
-        // system's own swipe begins on the bar over the list there.
-        func isBack() -> Bool {
-            let heading = app.buttons[orbit].firstMatch
-            return heading.exists && heading.frame.minY > top - 1
-        }
-        let middle = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))
-        for _ in 0..<4 where !isBack() {
-            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 200)))
-        }
-        XCTAssertTrue(isBack(), app.debugDescription)
-        stands(orbit, fix, asks, review, why)
-
-        carry(review, over: asks, at: 0.2)
-        stands(orbit, fix, review, asks, why)
-        carry(fix, over: why, at: 0.8)
-        stands(orbit, review, asks, why, fix)
-        // Over the heading of its folder it is the first there.
-        carry(review, over: orbit, at: 0.3)
-        stands(orbit, review, asks, why, fix)
-        capture("Agents moved", fold: false)
-        if app.windows.firstMatch.frame.height > 800 {
-            let skip = "workspace-row-Skip idle frames", flaky = "workspace-row-Flaky test"
-            stands(orbit, skip, flaky, atlas)
-            // Out of its folder it may not go: it is back where it was.
-            carry(skip, over: atlas, at: 2.2)
-            stands(orbit, skip, flaky, atlas)
-            carry(flaky, over: skip, at: 0.3)
-            stands(orbit, flaky, skip, atlas)
-        }
-
-        // Folded, the three projects are in sight on every screen.
-        button("fold-orbit").tap()
-        stands(orbit, atlas, notes)
-        carry(notes, over: orbit, at: 0.1)
-        stands(notes, orbit, atlas)
-        // Held over the middle of another, the two become a group, once that
-        // has its name.
-        carry(notes, over: orbit, at: 0.5, rest: 1.2)
-        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
-        capture("A group of two", fold: false)
-        app.buttons["Cancel"].firstMatch.tap()
-        stands(notes, orbit, atlas)
-        carry(notes, over: orbit, at: 0.5, rest: 1.2)
-        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
-        app.textFields.firstMatch.typeText("Side work")
-        button("group-create").tap()
-        stands("group-Side work", orbit, notes, atlas)
-        // Over the heading of a group it goes in there, and out of it again.
-        carry(atlas, over: "group-Side work", at: 0.5, rest: 1.2)
-        stands("group-Side work", orbit, notes, atlas)
-        carry(atlas, over: "group-Side work", at: 0.05)
-        stands(atlas, "group-Side work", orbit, notes)
-        carry("group-Side work", over: atlas, at: 0.2)
-        stands("group-Side work", orbit, notes, atlas)
-        capture("Projects moved", fold: false)
-        arrange("group-Side work", "Take Group Apart")
-        XCTAssertTrue(app.buttons["group-Side work"].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
-        stands(orbit, notes, atlas)
-
-        // Beside the work a keyboard moves the row that is lit.
-        button("fold-orbit").tap()
-        button(asks).tap()
-        guard listStandsHere() else { return }
-        connectSimulatedKeyboard()
-        app.typeKey(.upArrow, modifierFlags: [.command, .option, .control])
-        stands(orbit, asks, review, why, fix)
-        app.typeKey(.downArrow, modifierFlags: [.command, .option, .control])
-        stands(orbit, review, asks, why, fix)
-    }
-
-    /// The list in a person's own order and groups, by the menus of its rows
-    /// and by the finger (MS_TEST_SCENE=list).
-    func testTheListIsArrangedFromItsMenus() throws {
+    /// Nothing in the list is arranged by hand but by its menus: a project is
+    /// held on top, let go again, and put out of the list, with a way back
+    /// (MS_TEST_SCENE=list).
+    func testAProjectIsPinnedAndArchivedFromItsMenu() throws {
         _ = try startScene()
         let notes = "workspace-row-notes", atlas = "workspace-row-atlas", orbit = "workspace-row-orbit"
         // Folded, the three projects are in sight on every screen.
-        button("fold-orbit").tap()
-        stands(orbit, atlas, notes)
-        carry(notes, over: atlas, at: 0.1)
-        stands(orbit, notes, atlas)
-        carry(notes, over: orbit, at: 0.1)
-        stands(notes, orbit, atlas)
-
-        // A group of one, by the name that is asked for.
-        arrange(atlas, "Move to Group", "New Group…")
-        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["group-create"].firstMatch.isEnabled)
-        app.textFields.firstMatch.typeText("Side work")
-        capture("A new group's name", fold: false)
-        button("group-create").tap()
-        stands(notes, orbit, "group-Side work", atlas)
-        arrange(notes, "Move to Group", "Side work")
-        stands(orbit, "group-Side work", atlas, notes)
-        // In it, it moves among its own; the group among what stands by itself.
-        carry(notes, over: atlas, at: 0.1)
-        stands(orbit, "group-Side work", notes, atlas)
-        carry("group-Side work", over: orbit, at: 0.4)
-        stands("group-Side work", notes, atlas, orbit)
-        capture("Arranged", fold: false)
-
-        // The name of another one cannot be a new one's, and it is said there.
-        arrange(orbit, "Move to Group", "New Group…")
-        XCTAssertTrue(element("group-create").waitForExistence(timeout: 5), app.debugDescription)
-        app.textFields.firstMatch.typeText("side WORK")
-        XCTAssertTrue(app.staticTexts["There is a group of that name."].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["group-create"].firstMatch.isEnabled)
-        capture("A name another group has", fold: false)
-        app.buttons["Cancel"].firstMatch.tap()
-
-        // Folded, it tells what is in it; what needs nobody goes from sight.
-        button("group-Side work").tap()
-        XCTAssertTrue(app.buttons[atlas].firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
-        let group = button("group-Side work")
-        XCTAssertTrue((group.value as? String ?? "").hasPrefix("Folded, 1 agent"), group.debugDescription)
-        capture("The group folded", fold: false)
-        arrange("group-Side work", "Colour", "Green")
-        arrange("group-Side work", "Rename Group…")
-        XCTAssertTrue(element("group-rename").waitForExistence(timeout: 5), app.debugDescription)
-        app.textFields.firstMatch.typeText("s")
-        button("group-rename").tap()
-        XCTAssertTrue(app.buttons["group-Side works"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        // Folded on this phone, whatever it is called.
-        XCTAssertFalse(app.buttons[atlas].exists)
-        arrange("group-Side works", "Show Group")
-        stands("group-Side works", notes, atlas, orbit)
-
-        // Pinned, a project stands over every group; archived, it leaves the
-        // list, with a way back.
+        if button("fold-orbit").label == "Fold" { button("fold-orbit").tap() }
+        arrange(notes, "Pin to Top")
+        stands(notes, orbit)
+        stands(notes, atlas)
         arrange(atlas, "Pin to Top")
-        stands(atlas, "group-Side works", notes, orbit)
+        stands(notes, orbit)
+        stands(atlas, orbit)
+        capture("Pinned", fold: false)
+        arrange(notes, "Unpin")
+        stands(atlas, notes)
         arrange(atlas, "Unpin")
-        stands("group-Side works", notes, atlas, orbit)
         arrange(orbit, "Archive")
         XCTAssertTrue(app.buttons[orbit].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["list-archived-line"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        let archived = button("list-archived-line")
+        archived.tap()
+        XCTAssertTrue(app.buttons[orbit].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Archived", fold: false)
         button("list-undo").tap()
-        stands("group-Side works", notes, atlas, orbit)
-
-        // Apart, its projects stay where they stand.
-        arrange("group-Side works", "Take Group Apart")
-        XCTAssertTrue(app.buttons["group-Side works"].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
-        stands(notes, atlas, orbit)
-        button("fold-orbit").tap()
+        XCTAssertTrue(archived.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons[orbit].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        // Held and moved, a row stays where it is.
+        let place = button(atlas).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        let before = app.buttons[atlas].firstMatch.frame.minY > app.buttons[orbit].firstMatch.frame.minY
+        place.press(forDuration: 0.4, thenDragTo: place.withOffset(CGVector(dx: 0, dy: before ? -90 : 90)))
+        sleep(1)
+        if app.buttons["Fold Project"].exists || app.buttons["New Work…"].exists { dismissMenu() }
+        XCTAssertEqual(app.buttons[atlas].firstMatch.frame.minY > app.buttons[orbit].firstMatch.frame.minY, before)
+        if button("fold-orbit").label == "Show" { button("fold-orbit").tap() }
     }
 
     /// The menu of a row takes none of the others from sight, also where the
@@ -8216,9 +8090,9 @@ final class Flows: XCTestCase {
     /// gets the branch, one of them from another starting point, and the
     /// rest is left alone.
     func testNewWorkGetsItsBranchWhereThatWasTicked() throws {
-        try rowOfSeveral("web").tap()
+        _ = try rowOfSeveral("web")
+        openPage(of: "web")
         let field = element("new-workspace-task")
-        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
         let branch = workspacePlace("branch")
         XCTAssertTrue(holds(branch, "in web and server"), app.debugDescription)
         capture("New work in several repositories", fold: false)
@@ -8589,17 +8463,16 @@ final class Flows: XCTestCase {
             app.debugDescription)
         picture("alone-find")
         closeSearch()
-        listed("sketch").tap()
-        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
+        _ = listed("sketch")
+        openPage(of: "sketch")
         picture("alone-work", after: 2)
     }
 
     /// The page of new work, New Branch chosen, its ticks and the branches of one of them.
     private func workInSeveral() {
         for (project, name) in [("web", "work"), ("acme", "work-folder"), ("app", "work-lacks")] {
-            listed(project).tap()
-            XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 8), app.debugDescription)
-            keyboardDown()
+            _ = listed(project)
+            openPage(of: project)
             picture(name, after: 3)
             ticksOfSeveral(name)
             if project == "web" {
@@ -8753,9 +8626,9 @@ final class Flows: XCTestCase {
     /// New work in two with a setup each: what its chat and the list say
     /// while the first runs, and once the second failed.
     private func setupsInSeveral() {
-        listed("store").tap()
+        _ = listed("store")
+        openPage(of: "store")
         let field = element("new-workspace-task")
-        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
         onANewBranch()
         startWork("Count the shelves twice a day", in: field)
         let allow = app.buttons["ask-allow"].firstMatch
@@ -9210,10 +9083,9 @@ final class Flows: XCTestCase {
     /// those instead: a press opens it as a chat (MS_TEST_CONVERSATIONS=1).
     func testNewWorkGoesOnWithOneOfTheProjectsLastConversations() throws {
         try startConversations(list: true)
-        // By its name, with the keyboard down: over one that is up the last
-        // conversations are the first to go.
-        button("workspace-row-Projects").tap()
-        XCTAssertTrue(element("new-workspace-task").waitForExistence(timeout: 5), app.debugDescription)
+        // With the keyboard down: over one that is up the last conversations
+        // are the first to go.
+        openPage(of: "Projects")
         // The title chooses the project, and its conversations stand under it:
         // here one a folder is opened for, then the one that was there.
         let title = app.navigationBars.buttons
@@ -11186,7 +11058,7 @@ final class Flows: XCTestCase {
             }
         }
         // Done from the row's menu, with Undo at the foot.
-        let task = app.buttons["workspace-row-Skip idle frames"].firstMatch
+        let task = app.buttons[skip].firstMatch
         if task.waitForExistence(timeout: 5) {
             task.press(forDuration: 1.2)
             sleep(1)
@@ -11202,7 +11074,7 @@ final class Flows: XCTestCase {
         }
         // Snoozed by a swipe.
         backToList()
-        let flaky = app.buttons["workspace-row-Flaky test"].firstMatch
+        let flaky = app.buttons[self.flaky].firstMatch
         if flaky.waitForExistence(timeout: 5) {
             flaky.swipeLeft()
             sleep(1)
