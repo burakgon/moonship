@@ -214,7 +214,11 @@ pub fn finding(file: &Path, manifest: &Manifest, value: &str) -> Result<(), Stri
     let mut finding = finding_of(value, &parsed).ok_or("A finding needs an id.")?;
     for action in &mut finding.actions {
         match &mut action.does {
-            Does::Run { command, .. } if !manifest.commands.iter().any(|known| known.id == *command) => return Err(format!("{} has no command {command}.", manifest.id)),
+            Does::Run { command, input } => match manifest.commands.iter().find(|known| known.id == *command) {
+                None => return Err(format!("{} has no command {command}.", manifest.id)),
+                Some(known) if known.input.is_none() && !input.is_empty() => return Err(format!("{} takes no input.", known.name)),
+                Some(_) => {}
+            },
             Does::Ask { skill, .. } => {
                 let skills: Vec<&str> = manifest.skills.iter().map(|skill| Manifest::skill_name(skill)).collect();
                 if skill.is_empty() {
@@ -279,7 +283,7 @@ mod tests {
 
     fn sweeper() -> Manifest {
         Manifest::parse(r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "name": "Sweeper", "version": "1", "skills": ["skills/sweeper"],
-            "commands": [{"id": "check", "name": "Check", "skill": "sweeper", "input": "What"}]}"#, "9.0.0").unwrap()
+            "commands": [{"id": "check", "name": "Check", "skill": "sweeper", "input": "What"}, {"id": "sweep", "name": "Sweep", "skill": "sweeper"}]}"#, "9.0.0").unwrap()
     }
 
     #[test]
@@ -314,6 +318,7 @@ mod tests {
         let refused = |value: &str| finding(&file, &sweeper(), value).unwrap_err();
         assert_eq!(refused(r#"{"id": "a", "actions": [{"label": "Wipe", "do": "run", "command": "wipe"}]}"#), "sweeper has no command wipe.");
         assert_eq!(refused(r#"{"id": "a", "actions": [{"label": "Ask", "do": "ask", "skill": "other", "text": "x"}]}"#), "sweeper has no skill other.");
+        assert_eq!(refused(r#"{"id": "a", "actions": [{"label": "Wipe", "do": "run", "command": "sweep", "input": "x"}]}"#), "Sweep takes no input.");
         for button in [r#"{"label": "Run", "do": "shell", "text": "rm -rf ~"}"#, r#"{"label": "Etc", "do": "open", "path": "../../etc/hosts"}"#, r#"{"label": "Etc", "do": "open", "path": "/etc/hosts"}"#, r#"{"label": "File", "do": "link", "url": "file:///etc/hosts"}"#, r#"{"label": "Page", "do": "page", "path": "x.sh"}"#, r#"{"do": "copy", "text": "x"}"#] {
             assert!(refused(&format!(r#"{{"id": "a", "actions": [{button}]}}"#)).starts_with("A button of the finding is none Moonship knows"), "{button}");
         }

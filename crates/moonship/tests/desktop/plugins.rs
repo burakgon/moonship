@@ -103,7 +103,8 @@ fn the_rows_a_plugin_kept_for_the_project_in_front_are_in_its_panel() {
 const SCREEN: &str = r#"{"api": 1, "moonship": ">=0.48", "id": "sweeper", "name": "Sweeper", "version": "0.2.0",
     "skills": ["skills/sweeper"], "screen": {"name": "Sweeper", "sweep": "sweep", "script": "detect"},
     "commands": [{"id": "sweep", "name": "Sweep", "skill": "sweeper", "words": "sweep"},
-                 {"id": "detect", "name": "Detect", "script": "skills/sweeper/detect.sh"}]}"#;
+                 {"id": "detect", "name": "Detect", "script": "skills/sweeper/detect.sh"},
+                 {"id": "check", "name": "Check", "script": "skills/sweeper/detect.sh", "input": "A technology"}]}"#;
 
 /// What a run of Sweeper tells from Orbit, as its script or its agent would.
 fn tell(host: &Client, args: &[&str]) {
@@ -144,4 +145,38 @@ fn a_plugins_screen_shows_the_steps_of_its_run_as_they_are_told_and_what_it_foun
         std::thread::sleep(std::time::Duration::from_millis(250));
         app.ask(&format!("frame {}", Path::new(&dir).join("plugin-screen.png").display()));
     }
+}
+
+/// Sweep runs the script chosen beside it in a Terminal of its own, and a
+/// finding's button runs a command of the plugin with its input; the screen
+/// stays in front and shows what each told.
+#[test]
+fn sweep_and_a_findings_button_run_the_plugins_commands_and_the_screen_shows_what_they_told() {
+    let host = Client::new();
+    github_fixture(&host);
+    let source = host.0.join("sweeper");
+    std::fs::create_dir_all(source.join("skills/sweeper")).unwrap();
+    std::fs::write(source.join("moonship-plugin.json"), SCREEN.replace(r#""sweep": "sweep", "#, "")).unwrap();
+    std::fs::write(source.join("skills/sweeper/SKILL.md"), "---\nname: sweeper\n---\n").unwrap();
+    let finding = r#"{"id":"again","tone":"warn","title":"Look again","actions":[{"label":"Check nginx","do":"run","command":"check","input":"nginx"}]}"#;
+    std::fs::write(
+        source.join("skills/sweeper/detect.sh"),
+        format!("#!/bin/sh\n[ -z \"$1\" ] && moonship plugin begin sweeper\nmoonship plugin step sweeper \"checked${{1:-all}}\" done --label \"Checked ${{1:-all}}\"\nmoonship plugin finding sweeper '{finding}'\n"),
+    )
+    .unwrap();
+    added(&host, &source);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1500 900");
+    until(|| app.scene().lines().any(|line| line == "projects-ready"));
+    app.click("button search");
+    app.ask("paste Open Sweeper");
+    until(|| app.scene().contains("Open Sweeper"));
+    app.ask("key down 24 0 0d 0d 0d");
+    until(|| app.scene().contains("\nbutton plugin-screen-sweep ") && app.scene().contains("| Sweep with Script\n"));
+    app.click("button plugin-screen-sweep");
+    until(|| app.scene().contains("\nplugin-step checkedall done Checked all | \n"));
+    until(|| app.scene().contains("\nbutton plugin-screen-act 0.0 "));
+    app.click("button plugin-screen-act 0.0");
+    until(|| app.scene().contains("\nplugin-step checkednginx done Checked nginx | \n"));
+    assert!(app.scene().contains("\nplugin-screen sweeper "), "the screen stays in front: {}", app.scene());
 }

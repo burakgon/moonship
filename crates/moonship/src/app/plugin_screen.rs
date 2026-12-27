@@ -190,7 +190,7 @@ impl PluginScreen {
         let state = self.state();
         let bits = [page::Bit::new(&state)];
         let words = format!("Sweep with {}", self.who());
-        let main = page::Main { arrow: true, arrow_tip: "Sweep with Another", off: self.works(), ..page::Main::new(&words) };
+        let main = page::Main { arrow: true, arrow_tip: "Sweep with Another", ..page::Main::new(&words) };
         with(&page::Head { name: &self.name, state: &bits, main: Some(main), close: true, rule: true, clear: self.clear, ..page::Head::default() })
     }
 
@@ -300,7 +300,6 @@ impl PluginScreen {
         self.said = None;
         match spot {
             Spot::Close => Outcome::Close,
-            Spot::Sweep if self.works() => Outcome::Stay,
             Spot::Sweep => Outcome::Sweep(self.by.clone()),
             Spot::With => Outcome::With(layout.head.spots.rect(page::Part::Main).unwrap_or_default()),
             Spot::Act(at, n) => self.progress.findings.get(at).and_then(|finding| finding.actions.get(n)).map_or(Outcome::Stay, |action| Outcome::Act(action.clone())),
@@ -392,8 +391,7 @@ impl PluginScreen {
         for (part, spot) in [(page::Part::Main, Spot::Sweep), (page::Part::MainArrow, Spot::With), (page::Part::Close, Spot::Close)] {
             if let Some(r) = layout.head.spots.rect(part) {
                 let words = if spot == Spot::Sweep { format!("Sweep with {}", self.who()) } else { String::new() };
-                let off = if spot == Spot::Sweep && self.works() { " off" } else { "" };
-                let _ = writeln!(out, "button plugin-screen-{} {r}{off} | {words}", spot.word());
+                let _ = writeln!(out, "button plugin-screen-{} {r} | {words}", spot.word());
             }
         }
         for (spot, r) in &layout.buttons {
