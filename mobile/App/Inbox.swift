@@ -287,6 +287,21 @@ extension Fleet {
     }
 }
 
+extension Fleet {
+    /// The repository that a notification is of, by its id: as from its row in
+    /// the list, and once it is there its project. False where it is neither.
+    func openComing(_ word: String, on host: Computer) -> Bool {
+        if let coming = host.projects.coming.first(where: { $0.id.word == word }) {
+            open(coming, on: host)
+        } else if let there = host.projects.row(of: word) {
+            open(there, on: host)
+        } else {
+            return false
+        }
+        return true
+    }
+}
+
 // MARK: - The rows
 
 extension PullNote {
@@ -311,6 +326,9 @@ struct InboxRow: Identifiable, Equatable {
         case tab(TerminalID)
         /// The workspace of a tab that was closed since.
         case workspace(String)
+        /// A repository that did not come, or is still on its way: its page, or
+        /// its chat, as from its row in the list.
+        case coming(String)
         /// Which repository's, where the workspace has several.
         case pull(workspace: String, repository: Data? = nil, page: URL?)
         case page(URL)
@@ -389,6 +407,9 @@ struct InboxComputer {
     var apart = Set<String>()
     /// Each project's name, by its folder.
     var projects: [String: String] = [:]
+    /// The repositories that are on their way there, or did not come and wait
+    /// for their person, by their ids.
+    var coming = Set<String>()
     /// The repositories of each workspace that names them, by their names.
     var repositories: [String: [String: ProjectID]] = [:]
     /// How each workspace's pull request stood.
@@ -623,6 +644,8 @@ struct InboxComputer {
                 .tab(notice.terminal)
             } else if workspaces[home] != nil {
                 .workspace(home)
+            } else if coming.contains(home) {
+                .coming(home)
             } else if let page = notice.page {
                 .page(page)
             } else {
@@ -694,7 +717,8 @@ extension Computer {
         return InboxComputer(
             id: id, news: inbox.news ?? InboxNews(), agents: agents, tabs: Set(terminals.keys), unseen: layout.unseen,
             plans: layout.list?.plans ?? [:], workspaces: workspaces, apart: apart, projects: names,
-            repositories: repositories, pulls: inbox.pulls, tasks: tasks, mutes: { self.mutes($0) }, now: clockNow
+            coming: Set(projects.coming.map(\.id.word)), repositories: repositories, pulls: inbox.pulls, tasks: tasks,
+            mutes: { self.mutes($0) }, now: clockNow
         ).rows()
     }
 }
@@ -887,6 +911,9 @@ struct InboxPage: View {
         case .workspace(let word):
             guard let workspace = host.projects.row(of: word) else { return say(Self.gone) }
             fleet.open(workspace, on: host)
+            if !host.online { fleet.reconnect(host) }
+        case .coming(let word):
+            guard fleet.openComing(word, on: host) else { return say(Self.gone) }
             if !host.online { fleet.reconnect(host) }
         case .pull(let word, let repository, let page):
             if let workspace = host.projects.row(of: word), let tab = host.projects.preferred(in: workspace) {

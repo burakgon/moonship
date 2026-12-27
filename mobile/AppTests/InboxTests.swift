@@ -177,6 +177,22 @@ extension Refusal {
         #expect(rows[4].mark == .agent("claude"))
     }
 
+    /// The words that were written for a repository that did not come wait behind
+    /// its row in the list: its notification leads there too.
+    @Test func aRepositoryThatDidNotComeLeadsToItsPage() throws {
+        var mac = try computer(
+            notice(9, "failed", "Couldn’t clone arena", #""workspace":"c1","body":"github.com did not answer.""#))
+        mac.coming = ["c1"]
+        let row = try #require(mac.rows().first)
+        #expect(row.title == "Couldn’t clone arena" && row.line == "github.com did not answer.")
+        #expect(row.goes == .coming("c1"))
+        // It came the second time: its project. Its page took all of it back: nothing.
+        mac.workspaces = ["c1": ("arena", "arena")]
+        #expect(mac.rows().map(\.goes) == [.workspace("c1")])
+        (mac.workspaces, mac.coming) = ([:], [])
+        #expect(mac.rows().map(\.goes) == [.gone])
+    }
+
     /// An agent in a workspace with a folder of its own has the sign it has in
     /// the agents' list, also once its tab is closed; a task's run, called by
     /// its task, has none.
