@@ -609,6 +609,10 @@ impl Snapshot {
                 // Since 0.50 what there is to start with is told, and a
                 // start can make, bring or add its project first.
                 whole += r#","begin":1"#;
+                // And what began without a project goes on in one.
+                if self.turns.is_some() {
+                    whole += r#","turns":1"#;
+                }
                 let coming = super::begin::coming::entries(&|id| self.saved().any(|(w, _)| w.id == id));
                 if !coming.is_empty() {
                     whole += &format!(r#","coming":{}"#, crate::chat::js::J::Arr(coming).text());
@@ -683,10 +687,6 @@ impl Snapshot {
                         w.json(ids, &flags, &checkout, Some(&w.title))
                     }).collect();
                     whole += &format!(r#","tempProjects":true,"temps":[{}]"#, rows.join(","));
-                }
-                // Since 0.50 what began without a project goes on in one.
-                if self.turns.is_some() {
-                    whole += r#","turns":1"#;
                 }
             }
         }

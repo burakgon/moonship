@@ -32,7 +32,7 @@ fn the_folder_a_shell_stands_in_becomes_a_project_with_all_that_stands_there_and
     let first = shell_in(&host, &orbit);
     let before = host.ok(&["projects", "list"]);
     let id = field(parts(&before).1, "id").to_owned();
-    // One more in it, one in the same folder by itself, and one elsewhere.
+    // One more in it, one that was begun in the same folder, and one elsewhere.
     let second = integer(&host.ok(&["projects", "open", &id]), "terminal").to_string();
     let third = shell_in(&host, &orbit);
     let elsewhere = shell_in(&host, &host.0);
@@ -58,10 +58,12 @@ fn the_folder_a_shell_stands_in_becomes_a_project_with_all_that_stands_there_and
     let after = host.ok(&["projects", "list"]);
     let (projects, temps) = parts(&after);
     assert!(projects.contains(r#""workspaces":[]"#), "{after}");
-    for (terminals, name) in [(format!("[{first},{second}]"), "orbit"), (format!("[{third}]"), "orbit 2"), (format!("[{elsewhere}]"), "")] {
-        assert!(temps.split(r#"{"id""#).any(|row| row.contains(&format!(r#""terminals":{terminals}"#)) && row.contains(name)), "{terminals} {name}: {after}");
-    }
-    assert_eq!(parts(&before).1.matches(r#""id""#).count(), temps.matches(r#""id""#).count());
+    let rows = |temps: &str| {
+        let mut rows: Vec<String> = temps.split(r#"{"id""#).map(|row| row.trim_end_matches([',', ']', '}']).to_owned()).collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(rows(temps), rows(parts(&before).1), "{after}");
     assert!(orbit.is_dir());
     assert!(host.fails(&["projects", "turn-undo", &second]).contains("It has gone on there since"));
 }

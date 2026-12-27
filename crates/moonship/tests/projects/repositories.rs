@@ -383,6 +383,13 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
         number(&mut whole, 8);
         number(&mut whole, told.len());
         whole.extend(told);
+        // Last of all what went to a project, and what was made without one.
+        let turns = br#"{"made":[],"moved":[]}"#;
+        for part in [&mut last, &mut whole] {
+            number(part, 14);
+            number(part, turns.len());
+            part.extend(turns);
+        }
         assert!(frame.ends_with(&last) || frame.ends_with(&whole), "{case}");
         // And one that asks for no more than the saved is told nothing of it.
         for word in ["with-tasks", "with-titles"] {
