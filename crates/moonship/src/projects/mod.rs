@@ -22,6 +22,7 @@ pub(crate) mod writer;
 mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
+mod theirs;
 mod shipping;
 pub(crate) mod address;
 mod asked;
@@ -29,6 +30,7 @@ pub(crate) mod bring;
 mod cleanup;
 mod cloning;
 mod left;
+mod look;
 mod loose;
 mod making;
 mod order;
@@ -270,7 +272,11 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         clone a URL or owner/name into FOLDER in the
                                         background and add it; clones tells how far
   clones | clone-stop ID | clone-dismiss ID
-  repositories                          your repositories on GitHub, through gh
+  look ADDRESS [FOLDER]                 what the server says of a repository: whether
+                                        this computer can read it, its branches, and
+                                        where a clone goes, in FOLDER or the usual one
+  repositories [--all | --find WORDS]   your repositories on GitHub, through gh: the
+                                        newest, all of them, or what GitHub finds
   repositories FOLDER [add PATH | remove PATH]
                                         the Git repositories of a project, and those
                                         found in its folder; add another one of this
@@ -354,7 +360,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
     let args = match args {
         // A project and the repository it gets or loses, each by its folder,
         // or that one by its id.
-        ["repositories", folder, change @ ..] if !remote && (!folder.starts_with('/') || change.get(1).is_some_and(|path| !path.starts_with(['/', '~']))) => {
+        ["repositories", folder, change @ ..] if !remote && !folder.starts_with("--") && (!folder.starts_with('/') || change.get(1).is_some_and(|path| !path.starts_with(['/', '~']))) => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             let from_here = |path: &str| cwd.join(path).to_str().map(|path| path.trim_end_matches("/.").to_owned()).ok_or("Choose a UTF-8 folder name.");
             let mut owned = vec!["repositories".to_owned(), from_here(folder)?];
@@ -870,7 +876,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left", _] | ["clones" | "repositories" | "places"] | ["value" | "left-file", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;

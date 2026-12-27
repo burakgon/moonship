@@ -197,7 +197,7 @@ pub(super) fn begin(core: &mut UnixStream, input: &str, parent: &str, by_owner: 
 }
 
 /// How `owner/name` is cloned where nothing says: as `gh` is set to.
-fn preferred() -> Protocol {
+pub(super) fn preferred() -> Protocol {
     match super::tools::gh(&["config", "get", "git_protocol", "--host", "github.com"], Duration::from_secs(3)) {
         Some(said) if said.ok && said.out.trim() == "ssh" => Protocol::Ssh,
         _ => Protocol::Https,
@@ -566,21 +566,15 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
         Ok(command) => command,
         Err(reason) => return Outcome::Failed(reason.into()),
     };
+    super::look::to_a_server(&mut command);
     command
         .args(["clone", "--progress", "--", url])
         .arg(folder)
-        // The transports a clone has always had: never another program.
-        .env("GIT_ALLOW_PROTOCOL", "ssh:https:http:git:file")
         .env("GIT_PROGRESS_DELAY", "0")
-        .env("LANGUAGE", "C")
-        .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    crate::agents::publishing_env(&mut command, false);
     // A folder of an earlier try is gone: the one this Git makes is noted.
     (job.device, job.inode, job.born) = (0, 0, 0);
     let Ok(mut child) = command.spawn() else { return Outcome::Failed("Git could not be started.".into()) };
@@ -669,31 +663,6 @@ fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome
             Err(_) => return Outcome::Failed("Git could not be followed.".into()),
         }
     }
-}
-
-/// The repositories of the person signed in to `gh`, as they were pushed
-/// to last: to be found as one types.
-pub(super) fn repositories() -> Result<String, String> {
-    let filter = "[.[] | {n: .full_name, p: .private, d: (.description // \"\"), t: .pushed_at}]";
-    let said = super::tools::gh(&["api", "--hostname", "github.com", "user/repos?sort=pushed&per_page=100&affiliation=owner,collaborator,organization_member", "--jq", filter], Duration::from_secs(15))
-        .ok_or("Install GitHub CLI (gh) on this computer to see your repositories.")?;
-    if !said.ok {
-        return Err("Sign in to GitHub with gh auth login on this computer to see your repositories.".into());
-    }
-    let value = json::parse(said.out.trim()).ok_or("GitHub’s answer did not read.")?;
-    let Kind::Array(items) = &value.kind else { return Err("GitHub’s answer did not read.".into()) };
-    let text = said.out.trim();
-    let rows: Vec<String> = items
-        .iter()
-        .filter_map(|item| {
-            let name = item.get("n")?.as_str()?;
-            let private = item.get("p").is_some_and(|v| &text[v.start..v.end] == "true");
-            let about: String = item.get("d").and_then(Value::as_str).unwrap_or_default().chars().filter(|c| !c.is_control()).take(200).collect();
-            let at = item.get("t").and_then(Value::as_str).unwrap_or_default();
-            Some(format!(r#"{{"name":{},"private":{private},"about":{},"pushed":{}}}"#, quoted(name), quoted(&about), quoted(at)))
-        })
-        .collect();
-    Ok(format!(r#"{{"version":1,"repositories":[{}]}}"#, rows.join(",")))
 }
 
 #[cfg(test)]

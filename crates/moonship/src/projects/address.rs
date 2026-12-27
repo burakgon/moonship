@@ -90,24 +90,22 @@ fn shorthand(text: &str) -> Option<(&str, &str)> {
 }
 
 /// Where a repository's own page leads, for the address of a page in it:
-/// `https://github.com/o/r/tree/main` is `https://github.com/o/r`.
+/// `https://github.com/o/r/tree/main` is `https://github.com/o/r`. Git's own
+/// address stays as it is.
 fn from_page(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
-    let Some(rest) = trimmed.strip_prefix("https://") else { return trimmed.to_owned() };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host_lower = host.to_ascii_lowercase();
-    if path.ends_with(".git") {
+    let page = parse(trimmed).filter(|parsed| parsed.protocol == Protocol::Https).zip(place(trimmed));
+    let Some((parsed, place)) = page else { return trimmed.to_owned() };
+    let its = format!("{}/{}", place.owner, place.name);
+    let path = parsed.path.trim_matches('/');
+    let path = percent_decoded(path).unwrap_or_else(|| path.to_owned());
+    if path == its || path.strip_suffix(".git") == Some(its.as_str()) {
         return trimmed.to_owned();
     }
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    match host_lower.as_str() {
-        "github.com" | "www.github.com" | "bitbucket.org" | "codeberg.org" if parts.len() > 2 => {
-            format!("https://{}/{}/{}", host_lower.trim_start_matches("www."), parts[0], parts[1])
-        }
-        // GitLab puts the page's own words after `/-/`.
-        _ if path.contains("/-/") => format!("https://{host}/{}", path.split("/-/").next().unwrap_or(path).trim_end_matches('/')),
-        _ => trimmed.to_owned(),
-    }
+    // With its login and its port, which the page of one is not on.
+    let before = trimmed.find("://").and_then(|at| Some(&trimmed[..at + 3 + trimmed[at + 3..].find('/')?])).unwrap_or(trimmed);
+    let before = before.strip_prefix("https://www.").map_or_else(|| before.to_owned(), |rest| format!("https://{rest}"));
+    format!("{before}/{}", its.replace(' ', "%20"))
 }
 
 /// A repository by the server that has it, whichever way its address is
@@ -187,7 +185,6 @@ pub(crate) fn place(url: &str) -> Option<Place> {
 /// The repository that a text a person pasted names, where it is an address
 /// and no name: `://` or `git@` makes it one, and so does the name of a server
 /// with two parts after it.
-#[cfg(test)]
 pub(crate) fn pasted(text: &str) -> Option<Place> {
     let text = text.trim();
     if text.contains("://") || text.contains("git@") {
@@ -199,7 +196,6 @@ pub(crate) fn pasted(text: &str) -> Option<Place> {
 }
 
 /// The same where a repository is looked for: `owner/name` alone is GitHub's.
-#[cfg(test)]
 pub(crate) fn sought(text: &str) -> Option<Place> {
     let short = || shorthand(text.trim()).map(|(owner, name)| Place { server: SHORTHAND_HOST.into(), owner: owner.into(), name: name.into(), ..Place::default() });
     pasted(text).or_else(short)
@@ -272,6 +268,9 @@ pub(crate) fn read(input: &str, prefer: Protocol) -> Result<Address, String> {
             Protocol::Ssh => format!("git@{SHORTHAND_HOST}:{owner}/{name}.git"),
             Protocol::Https => format!("https://{SHORTHAND_HOST}/{owner}/{name}.git"),
         }
+    } else if !text.contains("://") && !text.contains("git@") && pasted(text).is_some() {
+        // As a browser's address field shows one.
+        from_page(&format!("https://{text}"))
     } else {
         from_page(text)
     };
@@ -378,17 +377,50 @@ pub(crate) fn refused(said: &str, protocol: Protocol) -> bool {
     login || protocol == Protocol::Ssh && said.contains("host key verification failed")
 }
 
+/// Why a server did not hand a repository out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum No {
+    /// It wants to know who asks, or does not let them in.
+    Refused,
+    /// It has none of that name, or none that it shows to whoever asks.
+    Missing,
+    /// It was not reached, or it stopped to answer.
+    Silent,
+    /// Anything else, as Git says it.
+    Other,
+}
+
+/// The reason by Git's own words.
+pub(crate) fn why_not(said: &str, protocol: Protocol) -> No {
+    if refused(said, protocol) {
+        return No::Refused;
+    }
+    let said = said.to_ascii_lowercase();
+    let any = |words: &[&str]| words.iter().any(|words| said.contains(words));
+    if any(&["repository not found", "' not found", "does not appear to be a git repository", "could not be found", "does not exist"]) {
+        No::Missing
+    } else if any(&["returned error: 401", "returned error: 403", "access denied"]) {
+        No::Refused
+    } else if any(&[
+        "could not resolve", "timed out", "timeout", "connection refused", "unreachable", "no route to host", "couldn't connect", "could not connect", "failed to connect", "connection reset", "connection closed", "early eof", "hung up",
+        "rpc failed", "network is down", "returned error: 5",
+    ]) {
+        No::Silent
+    } else {
+        No::Other
+    }
+}
+
 /// The address to try when the first one was refused: SSH refused goes
-/// over HTTPS, GitHub's HTTPS refused over SSH. None where the person
-/// chose the protocol, or the URL holds a login.
+/// over HTTPS, and HTTPS over SSH. None where the person chose the protocol,
+/// or the URL holds a login.
 pub(crate) fn fallback(address: &Address, chosen: bool) -> Option<(String, Protocol)> {
     if chosen || address.local {
         return None;
     }
-    let protocol = address.protocol?;
-    let other = match protocol {
+    let other = match address.protocol? {
         Protocol::Ssh => Protocol::Https,
-        Protocol::Https if address.host == "github.com" && address.url.starts_with("https://") => Protocol::Ssh,
+        Protocol::Https if address.url.starts_with("https://") => Protocol::Ssh,
         Protocol::Https => return None,
     };
     over(&address.url, other).filter(|url| *url != address.url).map(|url| (url, other))
@@ -444,13 +476,18 @@ mod tests {
     #[test]
     fn an_address_is_read_as_pasted_from_a_url_a_page_or_owner_and_name() {
         let read = |text: &str| read(text, Protocol::Https).map(|a| (a.url, a.host, a.path, a.name));
-        assert_eq!(read("burak/orbit"), Ok(("https://github.com/burak/orbit.git".into(), "github.com".into(), "burak/orbit".into(), "orbit".into())));
-        assert_eq!(super::read("burak/orbit.git", Protocol::Ssh).map(|a| a.url), Ok("git@github.com:burak/orbit.git".into()));
-        assert_eq!(read("https://github.com/burak/orbit/tree/main/src").map(|a| a.0), Ok("https://github.com/burak/orbit".into()));
+        assert_eq!(read("ada/orbit"), Ok(("https://github.com/ada/orbit.git".into(), "github.com".into(), "ada/orbit".into(), "orbit".into())));
+        assert_eq!(super::read("ada/orbit.git", Protocol::Ssh).map(|a| a.url), Ok("git@github.com:ada/orbit.git".into()));
+        assert_eq!(read("https://github.com/ada/orbit/tree/main/src").map(|a| a.0), Ok("https://github.com/ada/orbit".into()));
         assert_eq!(read("https://gitlab.com/group/sub/app/-/tree/main").map(|a| (a.0, a.2)), Ok(("https://gitlab.com/group/sub/app".into(), "group/sub/app".into())));
-        assert_eq!(read("git@github.com:burak/orbit.git").map(|a| (a.1, a.2)), Ok(("github.com".into(), "burak/orbit".into())));
+        // Of any server's page, and as a browser shows an address.
+        assert_eq!(read("https://git.example.com:8443/acme/orbit/pull/12/files").map(|a| a.0), Ok("https://git.example.com:8443/acme/orbit".into()));
+        assert_eq!(read("https://www.github.com/ada/orbit?tab=readme#a").map(|a| a.0), Ok("https://github.com/ada/orbit".into()));
+        assert_eq!(read("github.com/ada/orbit/pull/7").map(|a| (a.0, a.2)), Ok(("https://github.com/ada/orbit".into(), "ada/orbit".into())));
+        assert_eq!(read("https://git.example.com/a/b/c/orbit.git").map(|a| a.0), Ok("https://git.example.com/a/b/c/orbit.git".into()));
+        assert_eq!(read("git@github.com:ada/orbit.git").map(|a| (a.1, a.2)), Ok(("github.com".into(), "ada/orbit".into())));
         assert_eq!(read("ssh://git@host.example:2222/team/app.git").map(|a| a.3), Ok("app".into()));
-        assert!(read("burak/").unwrap_err().contains("owner/name"));
+        assert!(read("ada/").unwrap_err().contains("owner/name"));
         assert!(read("").is_err());
         assert!(read("https://github.com/").is_err());
         assert!(read("not an address").is_err());
@@ -510,13 +547,15 @@ mod tests {
 
     #[test]
     fn a_refused_ssh_clone_goes_over_https_and_githubs_https_over_ssh_unless_chosen() {
-        let ssh = read("git@github.com:burak/orbit.git", Protocol::Https).unwrap();
-        assert_eq!(fallback(&ssh, false), Some(("https://github.com/burak/orbit.git".into(), Protocol::Https)));
+        let ssh = read("git@github.com:ada/orbit.git", Protocol::Https).unwrap();
+        assert_eq!(fallback(&ssh, false), Some(("https://github.com/ada/orbit.git".into(), Protocol::Https)));
         assert_eq!(fallback(&ssh, true), None);
-        let https = read("https://github.com/burak/orbit.git", Protocol::Https).unwrap();
-        assert_eq!(fallback(&https, false), Some(("git@github.com:burak/orbit.git".into(), Protocol::Ssh)));
-        let other = read("https://git.example.com/a/b.git", Protocol::Https).unwrap();
-        assert_eq!(fallback(&other, false), None);
+        let https = read("https://github.com/ada/orbit.git", Protocol::Https).unwrap();
+        assert_eq!(fallback(&https, false), Some(("git@github.com:ada/orbit.git".into(), Protocol::Ssh)));
+        // Any server's, but for one whose other address is not known.
+        let other = |url: &str| fallback(&read(url, Protocol::Https).unwrap(), false).map(|(url, _)| url);
+        assert_eq!(other("https://git.example.com/a/b.git").as_deref(), Some("git@git.example.com:a/b.git"));
+        assert_eq!((other("https://git.example.com:8443/a/b.git"), other("http://git.example.com/a/b.git")), (None, None));
         assert_eq!(over("git@bitbucket.org:t/r.git", Protocol::Https).as_deref(), Some("https://bitbucket.org/t/r.git"));
         assert_eq!(over("ssh://git@host:2222/t/r.git", Protocol::Https), None);
         assert_eq!(over("git@ssh.dev.azure.com:v3/o/p/r", Protocol::Https).as_deref(), Some("https://dev.azure.com/o/p/_git/r"));
@@ -526,10 +565,29 @@ mod tests {
     }
 
     #[test]
+    fn why_a_server_hands_nothing_out_is_told_by_git_s_words_and_a_silent_one_refuses_nothing() {
+        for (said, protocol, no) in [
+            ("git@github.com: Permission denied (publickey). fatal: Could not read from remote repository.", Protocol::Ssh, No::Refused),
+            ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", Protocol::Https, No::Refused),
+            ("fatal: unable to access 'https://git.example.com/a/b/': The requested URL returned error: 403", Protocol::Https, No::Refused),
+            ("ERROR: Repository not found. fatal: Could not read from remote repository. Please make sure you have the correct access rights and the repository exists.", Protocol::Ssh, No::Missing),
+            ("fatal: repository 'https://git.example.com/a/b/' not found", Protocol::Https, No::Missing),
+            ("fatal: '/srv/none.git' does not appear to be a git repository", Protocol::Ssh, No::Missing),
+            ("remote: The project you were looking for could not be found or you don't have permission to view it.", Protocol::Https, No::Missing),
+            ("fatal: unable to access 'https://git.example.com/a/b/': Could not resolve host: git.example.com", Protocol::Https, No::Silent),
+            ("ssh: connect to host git.example.com port 22: Operation timed out", Protocol::Ssh, No::Silent),
+            ("fatal: unable to access 'https://git.example.com/a/b/': The requested URL returned error: 502", Protocol::Https, No::Silent),
+            ("fatal: protocol 'ext' is not supported", Protocol::Https, No::Other),
+        ] {
+            assert_eq!(why_not(said, protocol), no, "{said}");
+        }
+    }
+
+    #[test]
     fn a_clone_goes_under_its_name_or_its_host_and_owner_and_never_out_of_its_folder() {
-        let address = read("git@github.com:burak/orbit.git", Protocol::Https).unwrap();
+        let address = read("git@github.com:ada/orbit.git", Protocol::Https).unwrap();
         assert_eq!(folder_below(&address, false).as_deref(), Some("orbit"));
-        assert_eq!(folder_below(&address, true).as_deref(), Some("github.com/burak/orbit"));
+        assert_eq!(folder_below(&address, true).as_deref(), Some("github.com/ada/orbit"));
         let mut odd = address.clone();
         odd.path = "../../etc".into();
         odd.name = "..".into();

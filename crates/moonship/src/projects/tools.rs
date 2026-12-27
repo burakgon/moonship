@@ -153,6 +153,9 @@ pub(crate) fn gh(args: &[&str], limit: Duration) -> Option<Said> {
     Some(run(&mut command, limit))
 }
 
+/// What is said of a program that did not end in time.
+pub(crate) const LONG: &str = "It took too long and was stopped.";
+
 /// Runs `command` to its end or `limit`, its group ended then.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> Said {
     use std::os::unix::process::CommandExt;
@@ -187,7 +190,7 @@ pub(crate) fn run(command: &mut Command, limit: Duration) -> Said {
     let err = String::from_utf8_lossy(&errs.join().unwrap_or_default()).into_owned();
     match status {
         Some(status) => Said { ok: status.success(), out, err: tail(&err) },
-        None => failed("It took too long and was stopped."),
+        None => failed(LONG),
     }
 }
 

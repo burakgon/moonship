@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, address::Protocol, cleanup, cloning, leaving, left, making, places, repositories, settings};
+use super::{Route, address::Protocol, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
 use std::os::unix::net::UnixStream;
 
 /// How this part's commands go, for `args` that begin with one of its
@@ -14,9 +14,9 @@ pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
 }
 
 /// The words of this part, the first of a request.
-const WORDS: [&str; 19] = [
+const WORDS: [&str; 20] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove", "places", "check", "left",
-    "left-file",
+    "left-file", "look",
 ];
 
 /// Whether `args` are of this part: each word in the very shapes this part
@@ -29,7 +29,9 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["value", _, _]
             | ["about" | "cleanup" | "clone-stop" | "clone-dismiss" | "locate" | "remove", _]
             | ["cleanup-auto" | "clones" | "repositories" | "places"]
-            | ["check" | "left", _] | ["left-file", _, _]
+            | ["check" | "left" | "look", _] | ["left-file" | "look", _, _]
+            // All of the person's own on GitHub, or what GitHub finds.
+            | ["repositories", "--find", _]
             // Of a project, by its folder: those it has, and one more or less.
             | ["repositories", _] | ["repositories", _, "add" | "remove", _]
             | ["clone" | "new", _, _, ..]
@@ -51,6 +53,7 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
         "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
         "clone" | "clone-stop" => 30,
         "left" | "left-file" => 20,
+        "look" => 40,
         _ => 15,
     })
 }
@@ -125,7 +128,10 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["clones"] => Ok(cloning::list(stream)),
         ["clone-stop", id] => cloning::stop(stream, id),
         ["clone-dismiss", id] => cloning::dismiss(stream, id),
-        ["repositories"] => cloning::repositories(),
+        ["repositories"] => theirs::newest(),
+        ["repositories", "--all"] => theirs::all(),
+        ["repositories", "--find", words] => theirs::find(words),
+        ["look", address, above @ ..] => look::answer(stream, address, above.first().copied()),
         ["repositories", folder, change @ ..] => root(stream, folder).and_then(|root| repositories::answer(stream, &root, change)),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(stream, folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
@@ -169,4 +175,4 @@ fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> R
     making::new(stream, name, parent, ignore, github)
 }
 
-const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, places, check, left, left-file, locate, relocate or remove as projects help says.";
+const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, places, check, look, left, left-file, locate, relocate or remove as projects help says.";

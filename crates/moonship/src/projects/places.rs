@@ -55,13 +55,13 @@ struct Row {
 }
 
 /// What the list has, with every folder that it names.
-struct Listed {
+pub(super) struct Listed {
     rows: Vec<Row>,
     folders: BTreeSet<String>,
 }
 
 impl Listed {
-    fn read(core: &mut UnixStream) -> Result<Self, String> {
+    pub fn read(core: &mut UnixStream) -> Result<Self, String> {
         let list = J::parse(&super::exchange(core, false, &["list"])?).ok_or(super::UPDATE)?;
         let mut listed = Listed { rows: Vec::new(), folders: BTreeSet::new() };
         for row in list.arr("workspaces") {
@@ -82,6 +82,11 @@ impl Listed {
     fn row(&self, folder: &Path) -> Option<&Row> {
         let at = |row: &&Row| Path::new(&row.folder) == folder;
         self.rows.iter().find(|row| row.own && at(row)).or_else(|| self.rows.iter().find(at))
+    }
+
+    /// Whether the list names `folder` itself.
+    pub fn names(&self, folder: &str) -> bool {
+        self.folders.contains(folder)
     }
 
     /// Whether `folder` is in the list, lies in one that is, or holds one.
@@ -131,6 +136,11 @@ fn usual_by<'a>(store: &Store, projects: impl Iterator<Item = &'a Path>, home: &
     usual(said, projects, home, default, |above| above.is_dir() && crate::sys::writable(above))
 }
 
+/// The same as things stand here.
+pub(super) fn usual_here(listed: &Listed) -> PathBuf {
+    usual_by(&super::settings::load(), listed.projects(), &home())
+}
+
 /// A folder that is no project yet, with the agents that worked in it and
 /// when one last did, in seconds since 1970.
 #[derive(Default)]
@@ -173,7 +183,7 @@ pub(super) fn answer(core: &mut UnixStream) -> Result<String, String> {
 /// The account that GitHub's own program is signed in with here, as its
 /// settings have it, so that nothing is asked over the network: empty where
 /// there is none, and none without that program.
-fn account(store: &Store) -> Option<String> {
+pub(super) fn account(store: &Store) -> Option<String> {
     let name = gh(&["config", "get", "user", "--host", "github.com"], Duration::from_secs(2))?;
     if name.ok && !name.out.trim().is_empty() {
         return Some(name.out.trim().to_owned());
