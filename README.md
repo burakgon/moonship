@@ -187,6 +187,10 @@ moonship browser open http://localhost:3000
 
 Chromium is part of Moonship. Click a link to `localhost`, or open a development server of any connected computer from Search; every other link opens in your own browser, where you are signed in, and ⇧ with the click opens it in the other of the two. Point at an element or mark up a screenshot, and your agent gets it. On a Mac, browser profiles keep sign-ins apart, a private page keeps nothing, and Import Cookies… brings your sign-ins from Chrome, Safari, Firefox and others, for the sites you tick. [More about the browser](docs/browser.md).
 
+## Plugins
+
+A plugin is a git repo with a `moonship-plugin.json`: skills every agent on the computer can use, commands that run them or a script, and a panel and a screen beside each project that show a run step by step, with buttons. Moonship draws all of it, and a plugin runs nothing until a person allows it. [Writing a plugin](docs/plugins.md).
+
 ## Fast and small
 
 ### Moonship 0.1.5, without the browser
