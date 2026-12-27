@@ -368,8 +368,7 @@ impl Group {
 
     pub fn title(&self) -> &str {
         match self.name.as_str() {
-            "local" if cfg!(target_os = "macos") => "This Mac",
-            "local" => "This computer",
+            "local" => HERE,
             name => name,
         }
     }

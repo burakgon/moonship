@@ -999,7 +999,7 @@ pub(super) fn choose_computer(app: &mut App, name: &str) {
     app.choose(name);
 }
 
-pub(super) const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+pub(super) const THIS: &str = if cfg!(target_os = "macos") { "This Mac" } else { "This Computer" };
 
 /// What is written on the page new work is written on.
 fn task_written(app: &mut App) -> String {

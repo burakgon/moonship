@@ -2,7 +2,7 @@
 //! order: what stops the start; what one has already; what is so of it. Red
 //! is only what failed. The button says what it does, and while something is
 //! missing what comes before that.
-use super::{Aim, Apart, Do, Kind, On, Repo, find::Within, joined, leaf, told::{Check, Left, Look, Progress, Reach, SignIn, Taken}, world::{Computer, Link, Spot, World, amid, titled}};
+use super::{Aim, Apart, Do, Kind, On, Repo, find::Within, joined, leaf, told::{Check, Left, Look, Progress, Reach, SignIn, Taken}, world::{Computer, Link, Spot, World, amid}};
 use crate::app::projects::Stage;
 
 /// What computers answered to what the page asked, each with what it was
@@ -315,7 +315,7 @@ impl Aim {
         if let Some((other, spot)) = another {
             let says = Says::plain(format!("{} has one of that name.", other.called)).link(SWITCH, to(other.name, &spot));
             return match other.site_of(spot.folder()) {
-                Some(_) => says.link(format!("Clone It to {}", titled(&there.called)), Do::CloneFrom(other.name.to_owned(), spot.folder().to_owned())),
+                Some(_) => says.link(format!("Clone It to {}", there.called), Do::CloneFrom(other.name.to_owned(), spot.folder().to_owned())),
                 None => says,
             };
         }

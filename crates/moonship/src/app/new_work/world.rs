@@ -59,12 +59,7 @@ pub fn amid(called: &str) -> &str {
     if called == HERE { "this computer" } else { called }
 }
 
-/// And on a button.
-pub fn titled(called: &str) -> &str {
-    if called == HERE { "This Computer" } else { called }
-}
-
-const HERE: &str = "This computer";
+const HERE: &str = "This Computer";
 
 impl<'a> World<'a> {
     /// Whether there is more than one: a computer is named only then.

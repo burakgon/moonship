@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn what_was_copied_names_the_computer_as_a_sentence_does() {
-        let note = Item::of(told(r#"{"id":"n","kind":"note","at":1,"of":"copied","text":"Copied .env and 2 more from This computer"}"#), 1).unwrap();
+        let note = Item::of(told(r#"{"id":"n","kind":"note","at":1,"of":"copied","text":"Copied .env and 2 more from This Computer"}"#), 1).unwrap();
         assert_eq!(noted(&note, &host(""), 700.).unwrap().words(), "Copied .env and 2 more from this computer");
         // The order names a computer as it calls itself; here it may have
         // another name.
