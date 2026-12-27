@@ -419,15 +419,8 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
 
     /** What was missing is there: the page stands on it, with [note]. */
     fun made(on: String, item: WorkspaceInfo, note: StartNote) {
-        val about = (draft.aim as? StartAim.Repository)?.let { StartAbout.of(it.place) }?.takeIf { it.pull != null || it.branch != item.branch }
-        val branch = draft.place.takeIf { draft.aim is StartAim.Repository }
         if (draft.aim is StartAim.New) drafts.kept.used(StartKind.New)
-        draft.choose(item, on)
-        draft.name.clearText()
-        if (note == StartNote.Cloned) {
-            draft.about = about
-            draft.place = branch
-        }
+        draft.came(item, on)
         this.note = note
     }
 

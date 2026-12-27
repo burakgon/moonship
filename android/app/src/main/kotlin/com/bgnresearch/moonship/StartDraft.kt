@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.content.Context
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -14,6 +15,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.core.content.edit
 import com.bgnresearch.moonship.bridge.BeginOrder
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.RepositoryPlace
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.File
 import java.util.UUID
@@ -309,6 +311,25 @@ internal class StartDraft(
     }
 
     /** Where it starts was chosen for what it was for before. */
+    /** What these words are for is the project [item] by now, a repository that came with what its address was about. */
+    fun came(item: WorkspaceInfo, on: String) {
+        val aim = aim as? StartAim.Repository
+        val about = aim?.let { StartAbout.of(it.place) }?.takeIf { it.pull != null || it.branch != item.branch }
+        val branch = place.takeIf { aim != null }
+        choose(item, on)
+        name.clearText()
+        this.about = about
+        place = branch
+    }
+
+    /** That project: it stands where the repository was to go, and is that very one; or in the folder that was none yet. */
+    fun came(listing: ProjectListing): WorkspaceInfo? = when (val aim = aim) {
+        is StartAim.Repository -> aim.put.let { put -> if (put.parent == null || put.leaf == null) null else listing.primary(inFolder(put.parent, put.leaf)) }
+            ?.takeIf { RepositoryPlace.same(it.origin, aim.place.origin) }
+        is StartAim.Folder -> listing.primary(aim.folder)
+        else -> null
+    }
+
     private fun anew() {
         place = null
         base = null
@@ -614,9 +635,24 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
         names += Name(start.order.computer, start.order.source.root, name, if (start.made != null) Long.MAX_VALUE else start.asked + Starting.LONGEST)
     }
 
-    /** The computer told its list. */
+    /** The computer told its list. Words that wait for a repository on its way there, or for a folder that was no project, are its project's once that is there: on that one's page they are
+     * looked for. */
     fun listed(computer: String, listing: ProjectListing) {
         names.removeAll { held -> held.computer == computer && listing.workspaces.any { it.root == held.root && it.name.lowercase() == held.name } }
+        for (draft in all.filter { it.page == null && it.start == null && it.computer == computer }) {
+            val item = draft.came(listing) ?: continue
+            val last = kept.project?.let { StartKey.of(it.computer, it.source?.root, it.aim) } == draft.key
+            draft.came(item, computer)
+            if (last) kept.take(draft)
+            all.firstOrNull { it !== draft && it.page == null && it.start == null && it.key == draft.key }?.let { join(draft, it) }
+        }
+    }
+
+    /** Both are for the same: none is written over. */
+    private fun join(draft: StartDraft, before: StartDraft) {
+        draft.join(before)
+        all.remove(before)
+        before.folder.deleteRecursively()
     }
 
     /** The names in a project, in small letters, that are not in the computer's list and yet some other start's than [besides]. */
@@ -636,11 +672,7 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
         if (draft.holds || draft.start != null) {
             draft.refused(null)
             draft.start?.renamed()
-            if (draft.start == null) waiting(draft.key)?.let { before ->
-                draft.join(before)
-                all.remove(before)
-                before.folder.deleteRecursively()
-            }
+            if (draft.start == null) waiting(draft.key)?.let { join(draft, it) }
             all.add(draft)
         } else draft.folder.deleteRecursively()
         keep()

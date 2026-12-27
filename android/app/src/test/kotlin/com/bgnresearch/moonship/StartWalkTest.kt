@@ -507,6 +507,42 @@ class StartWalkTest {
         button("Clone & Start")
     }
 
+    /** What is written on the page of a clone is for what comes of it, also where that page is not in front by then. */
+    @Test fun wordsLeftOnThePageOfACloneAreOnThatOfItsProject() = walk {
+        choose("https://github.com/charm/gum/tree/fix/login")
+        press()
+        words("A’yı incele")
+        row("atlas")
+        assertEquals("", words)
+        arrives()
+        stands("atlas", "Studio", "~/Developer/atlas")
+        row("gum")
+        stands("gum", "Studio", "~/Developer/gum")
+        assertEquals("with what its address was about", listOf("A’yı incele", "fix/login"), listOf(words, draft.about?.branch))
+        // The same for a folder that became a project by other hands.
+        choose("kiln")
+        words("B’yi incele")
+        row("atlas")
+        studio.project("kiln", "github.com/ada/kiln")
+        drafts.listed(studio.id, studio.there().listing)
+        row("kiln")
+        assertEquals("B’yi incele", words)
+    }
+
+    @Test fun wordsLeftOnThePageOfACloneAreThereAgainWhereItDoesNotCome() = walk {
+        choose("https://github.com/charm/gum")
+        press()
+        words("A’yı incele")
+        row("atlas")
+        words("Kıyıyı çiz")
+        // Its row in the list is pressed.
+        fails(why = "github.com did not answer.")
+        stands("gum", "Studio", "~/Developer / gum")
+        assertEquals("A’yı incele", words)
+        row("atlas")
+        assertEquals("Kıyıyı çiz", words)
+    }
+
     @Test fun whatFailedComesBackWithAllThatWasWrittenAndWhy() = walk {
         choose("https://github.com/charm/gum/pull/812")
         words("Testleri çalıştır")

@@ -305,6 +305,7 @@ internal class Walk(one: Boolean = false) : StartAnswers {
     fun arrives(on: MadeUp = studio) {
         val coming = on.coming.removeAt(0)
         on.project(coming.title, coming.address, at = coming.folder)
+        drafts.listed(on.id, on.there().listing)
         page.follow()
         branches()
     }
