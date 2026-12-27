@@ -297,6 +297,9 @@ impl Catalog {
                 .filter(|name| valid_title(name))
                 .ok_or(NAME_USED)?;
             data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title, additional: true, temp: false });
+            if !temp.named_by_itself() {
+                data.give(&temp.id);
+            }
         } else {
             // A project is called after its folder, or by the name its
             // settings give it: the saved row has none of its own. A name

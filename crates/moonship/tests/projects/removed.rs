@@ -113,7 +113,10 @@ fn a_catalog_with_bots_keeps_its_workspaces_and_one_untouched_copy() {
     let catalog = Frame::new(1).n(2).workspace(ORBIT, &orbit, "doing", "").workspace(ATLAS, &atlas, "doing", "").n(0);
     assert_eq!(std::fs::read(&files[0].0).unwrap(), catalog.file());
     let names = Frame::new(1).n(1).s(ATLAS).s("Maps").n(1).workspace(second, &orbit, "doing", "").s("Second look").n(0);
-    assert_eq!(std::fs::read(&files[1].0).unwrap(), names.file());
+    // Behind that, where none of them reads, whose names a person gave.
+    let mut given = [ATLAS, second];
+    given.sort();
+    assert_eq!(std::fs::read(&files[1].0).unwrap(), given.iter().fold(names.n(2), |names, id| names.s(id)).file());
     assert_eq!(std::fs::read(&history).unwrap(), b"a conversation");
 
     // An earlier version can come back and save a bot again. The copy
@@ -221,7 +224,7 @@ fn the_private_list_is_read_and_written_as_before() {
     let seen = host.ok(&["projects", "list"]);
     assert_eq!(asked.join().unwrap(), [request(&["with-temps", "list"]), request(&["with-tasks", "list"]), request(&["with-titles", "list"])]);
     std::fs::remove_file(host.0.join("r/core.sock")).unwrap();
-    assert_eq!(seen, list.replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"moonshipUpdates":true,"mcpServers":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"ports":true,"projectRepositories":true,"tempProjects":true,"temps":[]"#, ""));
+    assert_eq!(seen, list.replace(r#","named":true"#, "").replace(r#","workspaceTasks":true,"taskAgents":[],"chatAgents":[],"setups":true,"agentModels":true,"uploads":true,"conversations":true,"profiles":[],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"moonshipUpdates":true,"mcpServers":true,"lastStart":{"place":"folder","always":""},"actions":true,"pullRequests":true,"ports":true,"projectRepositories":true,"tempProjects":true,"temps":[]"#, ""));
 }
 
 #[test]

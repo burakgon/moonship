@@ -251,13 +251,14 @@ fn a_project_with_one_repository_writes_no_file_and_its_rows_are_as_they_were() 
     let (work, folder, port) = (&made[..32], field(made, "folder"), integer(made, "port"));
     let started = list.split_once(r#","lastStart":{"#).map_or(String::new(), |(_, rest)| format!(r#","lastStart":{{{}}}"#, rest.split_once('}').unwrap().0));
     let (home, branch) = (host.0.display(), field(made, "branch"));
-    // To the byte, as Moonship told them before it kept repositories.
+    // To the byte, as Moonship told them before it kept repositories, but that
+    // a person named the last one (0.50).
     assert_eq!(
         rows(&list),
         [
             format!(r#"{{"id":"{plain}","project":"Notes","root":"{home}/Notes","name":"Notes","folder":"{home}/Notes","git":false,"branch":"","stage":"doing","terminals":[],"issue":"","added":1}}"#),
             format!(r#"{{"id":"{own}","project":"Orbit","root":"{home}/Orbit","name":"main","folder":"{home}/Orbit","git":true,"branch":"main","stage":"doing","terminals":[2],"issue":""{started},"added":0}}"#),
-            format!(r#"{{"id":"{work}","project":"Orbit","root":"{home}/Orbit","name":"Fix login","folder":"{folder}","git":true,"branch":"{branch}","stage":"doing","terminals":[1],"issue":"","deletable":true,"port":{port},"added":2}}"#),
+            format!(r#"{{"id":"{work}","project":"Orbit","root":"{home}/Orbit","name":"Fix login","folder":"{folder}","git":true,"branch":"{branch}","stage":"doing","terminals":[1],"issue":"","deletable":true,"named":true,"port":{port},"added":2}}"#),
         ]
     );
     assert_eq!(list.matches("epositories").count(), 1, "{list}");

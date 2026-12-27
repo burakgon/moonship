@@ -15,6 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod home;
+mod named;
 mod temps;
 pub(crate) use temps::temps_now;
 
@@ -67,6 +68,8 @@ const MOONSHIP: u8 = 10;
 const ITSELF: u8 = 11;
 /// How Moonship is set up in the agents of its computer: JSON, as text.
 const SET_UP: u8 = 8;
+/// The workspaces that a person named (0.50): their ids, as text.
+const NAMED: u8 = 15;
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -204,6 +207,8 @@ pub(crate) struct Snapshot {
     /// How Moonship is set up in the agents there, as its Core told it last;
     /// none from one that does not look, or has not yet.
     set_up: Option<String>,
+    /// The saved workspaces that a person named.
+    named: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -240,6 +245,7 @@ impl Snapshot {
         self.rows.retain(|(w, _)| !w.temp);
         (self.temps, self.arranged, self.tens, self.repositories, self.set_up) = (false, None, None, None, None);
         self.kept.clear();
+        self.named.clear();
         self
     }
 
@@ -300,6 +306,9 @@ impl Snapshot {
                 if let Some(itself) = &self.can.itself {
                     w.u32(ITSELF.into()).bytes(itself.text().as_bytes());
                 }
+                if !self.named.is_empty() {
+                    self.write_named(w);
+                }
             }
         }
     }
@@ -334,6 +343,7 @@ impl Snapshot {
         // folders, the repositories of the projects, what the Core can, and
         // whatever a later version adds, which is skipped.
         let (mut temps, mut arranged, mut kept, mut tens, mut repositories, mut can, mut set_up) = (false, None, Vec::new(), None, None, Can::default(), None);
+        let mut named = BTreeSet::new();
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
@@ -377,6 +387,10 @@ impl Snapshot {
                 set_up = std::str::from_utf8(section).ok().and_then(crate::chat::js::J::parse).map(|told| told.text());
                 continue;
             }
+            if tag == u32::from(NAMED) {
+                named = Self::read_named(section);
+                continue;
+            }
             if tag != u32::from(TEMPS) || temps {
                 continue;
             }
@@ -405,7 +419,7 @@ impl Snapshot {
         if let Some(kept) = &mut repositories {
             Kept::stand(kept, rows.iter().map(|(w, _)| (w.id.as_str(), w.folder.as_str())));
         }
-        Some(Self { rows, titles, temps, arranged, kept, tens, repositories, can, set_up })
+        Some(Self { rows, titles, temps, arranged, kept, tens, repositories, can, set_up, named })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -427,7 +441,7 @@ impl Snapshot {
             rows[at].1.extend(ids);
             rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None }
+        Self { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -465,6 +479,7 @@ impl Snapshot {
                 if of.titles && w.deletable(home.as_deref(), checkout) {
                     flags += r#","deletable":true"#;
                 }
+                flags += of.named_flag(&w.id);
                 if of.titles
                     && !w.additional
                     && checkout.git
@@ -635,6 +650,8 @@ impl Snapshot {
 #[derive(Default, Clone, PartialEq)]
 struct Data {
     workspaces: Vec<Workspace>,
+    /// Those of them that a person named.
+    given: BTreeSet<String>,
 }
 
 impl Data {
@@ -644,7 +661,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None }
+        Snapshot { rows, titles: false, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: self.given.clone() }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -679,6 +696,7 @@ impl Data {
             w.str(&entry.title);
         }
         w.u32(0);
+        self.write_given(&mut w);
         w.finish()
     }
 
@@ -737,6 +755,7 @@ impl Data {
             }
             self.workspaces.push(entry);
         }
+        self.read_given(r.0);
         self.distinct().then(|| holds_bots(r))
     }
 
@@ -1175,6 +1194,7 @@ impl Catalog {
         let path = self.path.as_ref().ok_or(UNREADABLE)?;
         // The order they are read back in: what shares a folder comes last.
         data.workspaces.sort_by_key(|w| w.additional);
+        data.keep_given();
         if data == self.data {
             return Ok(());
         }
@@ -1520,6 +1540,7 @@ impl Catalog {
             return Err(super::NAME_USED.into());
         }
         entry.title = title.into();
+        data.give(id);
         self.save(data)
     }
 
@@ -1746,7 +1767,7 @@ mod tests {
     #[test]
     fn when_a_row_was_added_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
-        for n in 0..512 {
+        for n in 0..1024 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
             let itself = (n & 128 != 0).then_some(Itself { moonship: Mode::Check, agents: Mode::Download });
             let can = Can { updates: n & 8 != 0, signs: n & 16 != 0, moonship: n & 64 != 0, itself };
@@ -1760,6 +1781,7 @@ mod tests {
                 repositories: repositories.then(super::super::repositories::tests::full),
                 can,
                 set_up: (n & 32 != 0).then(|| r#"{"later":true,"profiles":[]}"#.to_owned()),
+                named: if n & 512 != 0 { ["b".repeat(32)].into() } else { BTreeSet::new() },
             };
             let mut w = Writer::default();
             w.tag(1);
@@ -1775,7 +1797,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1790,7 +1812,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::default(), set_up: None, named: BTreeSet::new() }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();
@@ -1810,7 +1832,7 @@ mod tests {
     fn how_the_agents_are_set_up_is_read_with_and_without_the_section_before_it() {
         let told = r#"{"later":true,"profiles":[{"id":"claude","state":"set"}]}"#;
         let row = (Workspace { id: "a".repeat(32), folder: "/work/orbit".into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
-        let list = |set_up: Option<&str>| Snapshot { rows: vec![row.clone()], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::ALL, set_up: set_up.map(str::to_owned) };
+        let list = |set_up: Option<&str>| Snapshot { rows: vec![row.clone()], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::ALL, set_up: set_up.map(str::to_owned), named: BTreeSet::new() };
         let written = |list: &Snapshot| {
             let mut w = Writer::default();
             w.tag(1);

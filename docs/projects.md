@@ -735,6 +735,9 @@ moonship projects remove FOLDER [--look | KEY]
   `"actions":{"list":[…],"last"}`, and `"actions":true` where the computer
   keeps them. A terminal opened for an action says `action:ID` as its
   program, for every window and phone.
+- `list` says `"named":true` of a workspace whose name you gave it, as it began
+  or later (0.50). Of any other the name is made of the first words of its task,
+  and the title of its conversation goes before it wherever the two are listed.
 - `list` says on the row of a project’s own folder what it was last started
   with: `"lastStart":{"profile":"claude@work","place":"branch"}`, the
   profile’s id (`""` for a Terminal only) and, for a new workspace, `branch`
@@ -980,8 +983,8 @@ Workspace IDs, receipts and Terminal numbers belong to that host.
 The Core writes private files beside Restore in
 `$XDG_STATE_HOME/moonship` or `~/.local/state/moonship`.
 `restore.projects` holds up to 1,024 workspaces within 1 MiB.
-`restore.projects.names` holds the names you gave workspaces, and the
-workspaces that share a folder. `restore.projects.order` holds the order
+`restore.projects.names` holds the names of workspaces, which of them you
+gave yourself, and the workspaces that share a folder. `restore.projects.order` holds the order
 that was once given to the list by hand, and is not there where nobody
 ever did; what is added comes last in it. One that cannot be read is left
 as it is, and the list then stands as it was added. `restore.projects.ports` holds which folder has

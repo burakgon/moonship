@@ -345,8 +345,38 @@ fn rename_wakes_other_viewers_and_only_changes_the_saved_name() {
     there.ok(&["close", "1"]);
     let closed = there.ok(&["projects", "rename", id, "Search work"]);
     assert_eq!(closed, both.replace("Fix İstanbul search", "Search work").replace("[1]", "[]"));
+    // That name is one that a person gave it from now on.
     let root = there.ok(&["projects", "rename", main, "My checkout"]);
-    assert_eq!(root, closed.replacen(r#""name":"main""#, r#""name":"My checkout""#, 1));
+    let given = [r#""name":"main""#, r#""name":"My checkout""#].map(|name| root.split_once(name).or(closed.split_once(name)).unwrap());
+    assert_eq!(given[1].1.replacen(r#","named":true"#, "", 1), given[0].1);
+    assert_eq!(given[1].0, given[0].0);
+}
+
+/// A list calls work by the title its conversation has, but where a person
+/// said what it is called: which of the two a name is, is told with it.
+#[test]
+fn the_list_says_which_names_a_person_gave_and_which_a_task_did() {
+    let host = Host::new();
+    host.install("bin/pi", RECORD);
+    let repo = host.repo();
+    let source = host.ok(&["projects", "add", repo.to_str().unwrap()]);
+    let id = field(&source, "id");
+    let given = || -> Vec<String> {
+        let list = host.ok(&["projects", "list"]);
+        list.split(r#"{"id":"#).filter(|row| row.contains(r#""named":true"#)).map(|row| field(row, "name").to_owned()).collect()
+    };
+    let begun: Vec<String> = ["create", "share"].map(|how| field(&host.ok(&["projects", how, id, "", "--agent", "pi", "--task", "Improve search"]), "name").to_owned()).into();
+    assert_eq!(begun, ["Improve search", "Improve search 2"]);
+    assert!(given().is_empty());
+    host.ok(&["projects", "create", id, "Faster", "--agent", "pi", "--task", "Improve search"]);
+    host.ok(&["projects", "share", id, "Beside it"]);
+    assert_eq!(given(), ["Faster", "Beside it"]);
+    // One named anew; and all of it is so with the next version of Moonship.
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":"#).find(|row| row.contains(r#""name":"Improve search""#)).unwrap();
+    host.ok(&["projects", "rename", row.split('"').nth(1).unwrap(), "Search as you type"]);
+    host.ok(&["handoff"]);
+    assert_eq!(given(), ["Search as you type", "Faster", "Beside it"]);
 }
 
 #[test]

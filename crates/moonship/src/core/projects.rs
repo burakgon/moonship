@@ -191,6 +191,7 @@ impl Core {
             ["open-created", source, folder, _, agent, executable, title, after @ ..] if crate::projects::first_after(after).is_some() => {
                 let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                 self.projects.remember_created(source, folder, title).map(|id| {
+                    self.projects.began_as(&id, title, task);
                     // The card survives a missing or changed startup program.
                     let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
                     if terminal != 0 && !self.is_run(client) {
@@ -216,6 +217,7 @@ impl Core {
                     Some((parts, [agent, executable, title, after @ ..])) if crate::projects::first_after(after).is_some() => {
                         let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
                         self.projects.remember_work(source, [start, place], parts.as_chunks::<2>().0, title).map(|(id, parts)| {
+                            self.projects.began_as(&id, title, task);
                             // The row survives a missing or changed startup
                             // program.
                             let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
@@ -328,6 +330,7 @@ impl Core {
     /// `program` of `profile`.
     fn share_folder(&mut self, client: RawFd, source: &str, title: &str, task: Option<&str>, program: Startup, profile: Option<String>) -> Result<Reply, String> {
         let (id, title) = self.projects.share(source, title, task)?;
+        self.projects.began_as(&id, &title, task);
         let terminal = self
             .open_workspace(&id, program)
             .map_err(|_| "Workspace saved. Open it from Projects to retry the terminal.")?;
