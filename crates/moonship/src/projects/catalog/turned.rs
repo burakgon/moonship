@@ -53,9 +53,14 @@ impl Catalog {
     }
 
     /// Puts back what stood without a project before a conversation left it,
-    /// where it went with that.
+    /// where it went with that. A folder has one row: where another was begun
+    /// in it meanwhile, it is that one now.
     pub(crate) fn without_again(&mut self, was: &Without) -> Result<(), String> {
         if self.temps.iter().any(|w| w.id == was.id) {
+            return Ok(());
+        }
+        if let Some(there) = self.without_in(&was.folder, "").map(str::to_owned) {
+            self.is_now(Workspace { id: was.id.clone(), folder: was.folder.clone(), title: was.title.clone(), additional: false, temp: true }, &there);
             return Ok(());
         }
         let taken: BTreeSet<String> = self.temps.iter().map(|w| w.title.to_lowercase()).collect();

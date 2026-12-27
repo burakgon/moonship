@@ -22,37 +22,10 @@ pub(super) fn at_home() -> (Moonship, PathBuf) {
     (ms, home)
 }
 
-/// What `program` opens in `folder` without a project, as a window opens it:
-/// its Terminal.
+/// What `program` opens in `folder` without a project: its Terminal.
 pub(super) fn without(ms: &Moonship, folder: &std::path::Path, program: &str) -> String {
-    let made = ms.ok(&["projects", "temp", folder.to_str().unwrap()]);
-    let (shell, row) = (number(&made, "terminal").unwrap(), field(&made, "id").unwrap());
-    let given = ms.command(&["list"]);
-    let env: Vec<String> = given.get_envs().filter_map(|(name, value)| Some(format!("{}={}", name.to_str()?, value?.to_str()?))).collect();
-    // `Request::WorkspaceProgram`, tag 58.
-    let mut words = vec![58u8];
-    let say = |words: &mut Vec<u8>, text: &str| {
-        words.extend((text.len() as u32).to_le_bytes());
-        words.extend(text.as_bytes());
-    };
-    say(&mut words, &row);
-    words.extend(1u32.to_le_bytes());
-    say(&mut words, program);
-    say(&mut words, folder.to_str().unwrap());
-    words.extend((env.len() as u32).to_le_bytes());
-    env.iter().for_each(|pair| say(&mut words, pair));
-    let mut core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
-    core.set_read_timeout(Some(PATIENCE)).unwrap();
-    core.write_all(&[&(words.len() as u32).to_le_bytes()[..], &words].concat()).unwrap();
-    let mut length = [0; 4];
-    core.read_exact(&mut length).unwrap();
-    let mut told = vec![0; u32::from_le_bytes(length) as usize];
-    core.read_exact(&mut told).unwrap();
-    // `Reply::Opened`, or why not.
-    assert!(told.len() == 5, "{}", String::from_utf8_lossy(&told));
-    let id = u32::from_le_bytes(told[1..].try_into().unwrap()).to_string();
-    ms.ok(&["close", &shell.to_string()]);
-    id
+    let made = ms.ok(&["projects", "temp", folder.to_str().unwrap(), "--agent", program]);
+    number(&made, "terminal").unwrap().to_string()
 }
 
 fn watch(ms: &Moonship, id: &str) -> (Client, String) {
@@ -594,6 +567,29 @@ fn a_chat_that_went_goes_on_there_after_a_restart_and_from_the_list() {
             ms.ok(&["close", &id]);
         }
     }
+}
+
+/// One without a project comes back after a restart with what it made, and goes
+/// on there then.
+#[test]
+fn a_chat_goes_on_in_what_it_made_before_a_restart() {
+    let (ms, home) = at_home();
+    let (id, mut client) = begins(&ms, &home, "claude", &["makes foto-adlari"]);
+    let folder = home.join("foto-adlari");
+    if !ms.ok(&["chat", "read", "--json", &id]).contains(r#""made":{"#) {
+        client.until(|l| l.contains(r#""made":{"#));
+    }
+    becomes(&ms, || listed(&ms).1.contains(r#""saved":true"#));
+    drop(client);
+    ms.reboot();
+    let id = ms.ok(&["restore"]).trim().to_owned();
+    let (mut client, first) = comes_to(&ms, &id, |first| first.contains(r#""made":{"#));
+    assert!(!in_project(&ms, &id, &folder) && first.contains("Made foto-adlari."), "{first}");
+    assert!(turn(&ms, &id, "press-1", &own(&folder)).contains(r#""state":"trust""#));
+    let ask = card_id(&client.until(|l| l.contains(r#""trust":true"#)).join("\n"));
+    assert!(client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"trust"}}"#)).contains(r#""ok":true"#));
+    comes_to(&ms, &id, |first| first.contains(r#""moved":{"#));
+    assert!(in_project(&ms, &id, &folder), "{:?}", listed(&ms));
 }
 
 /// To go back to a message from before it went takes back the words, and says

@@ -809,11 +809,9 @@ impl Core {
     /// when the conversation was, everybody is told, and it is kept before
     /// anybody is answered.
     fn rows_are_others(&mut self, id: u32) {
-        self.projects.sweep(&self.layout.workspaces);
+        self.leave_empty();
         self.projects.changed();
-        if let Some((wrote, looked)) = self.list.rows.times(crate::rows::Place::Terminal, &id.to_string()) {
-            self.note(id, wrote, looked);
-        }
+        self.wrote_there(id);
         self.tell_turns();
         self.keep_layout_now();
     }
@@ -860,7 +858,10 @@ impl Core {
         for (one, old) in &went.was {
             match old.as_str() {
                 "" => drop(self.layout.workspaces.remove(one)),
-                _ if self.terminals.contains_key(one) => drop(self.layout.workspaces.insert(*one, old.clone())),
+                _ if self.terminals.contains_key(one) => {
+                    let row = self.projects.row_now(old).unwrap_or_else(|| old.clone());
+                    self.layout.workspaces.insert(*one, row);
+                }
                 _ => {}
             }
         }

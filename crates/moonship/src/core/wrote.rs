@@ -39,8 +39,8 @@ impl Core {
         self.note(id, 0, at);
     }
 
-    /// Terminal `id` is of another row now, which had been on its way: what
-    /// they wrote there was for that.
+    /// Terminal `id` is of another row now, which had been on its way or which
+    /// its conversation went to: what they wrote there was for that.
     pub(super) fn wrote_there(&mut self, id: u32) {
         if let Some((wrote, looked)) = self.list.rows.times(Place::Terminal, &id.to_string()) {
             self.note(id, wrote, looked);

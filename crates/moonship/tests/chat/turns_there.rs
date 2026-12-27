@@ -281,6 +281,25 @@ fn the_list_says_what_a_terminals_agent_made() {
     assert!(!ms.ok(&["projects", "list"]).contains(r#""made""#), "{}", ms.ok(&["projects", "list"]));
 }
 
+/// Over a restart of the computer it stands there still, and can go.
+#[test]
+fn what_a_terminals_agent_made_is_there_after_a_restart() {
+    let (ms, at) = at_home();
+    let id = begins(Agent::Claude, &ms, &at, "hello");
+    say(&ms, &id, "makes foto-adlari", "made foto-adlari", 1);
+    let folder = at.join("foto-adlari");
+    let made = |id: &str| format!(r#""made":[{{"terminal":{id},"folder":"{}","name":"foto-adlari"}}]"#, folder.display());
+    becomes(&ms, || listed(&ms).1.contains(&made(&id)));
+    becomes(&ms, || ms.ok(&["layout"]).contains(&format!("talks {id}")));
+    ms.reboot();
+    let id = ms.ok(&["restore"]).trim().to_owned();
+    becomes(&ms, || listed(&ms).1.contains(&made(&id)));
+    can_say(&ms, &id);
+    can(&ms, &id);
+    there(&id, &turn(&ms, &id, "press-1", &own(&folder)));
+    assert!(in_project(&ms, &id, &folder), "{:?}", listed(&ms));
+}
+
 /// A new branch is set up in a tab of its own, once something was said there.
 #[test]
 fn a_new_branch_is_set_up_beside_the_agent_that_went_there() {

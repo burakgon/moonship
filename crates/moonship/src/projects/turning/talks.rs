@@ -205,7 +205,7 @@ pub(crate) fn waits(state: &J, helped: bool) -> &'static str {
     let works = helped || matches!(phase, "working" | "compacting" | "stopping") || state.num("background").is_some_and(|agents| agents > 0.0) || state.get("setup").is_some_and(|setup| setup.get("doing").is_some());
     if asks {
         "It asks you something"
-    } else if phase == "starting" {
+    } else if phase == "starting" || state.flag("begins") {
         "Its agent is starting"
     } else if works {
         "Its agent is at work"

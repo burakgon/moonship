@@ -116,6 +116,10 @@ impl Talk {
         if !self.folder().is_empty() {
             state.set("folder", self.folder());
         }
+        // It has no agent yet that could go anywhere.
+        if self.begins().is_some() {
+            state.set("begins", true);
+        }
         if self.leaves() {
             if !self.queue().is_empty() {
                 state.set("held", TRUST);
@@ -456,6 +460,17 @@ mod tests {
         t.goes_on_in(&Moved { folder: HOME.into(), from: HOME.into(), loose: Vec::new() }, &J::obj().with("folder", HOME), None);
         let now = t.item(&turn).unwrap();
         assert_eq!((now.get(CHECKPOINT), now.num("add"), now.get(MADE)), (before.get(CHECKPOINT), Some(3.0), Some(&J::Null)));
+    }
+
+    #[test]
+    fn one_whose_start_still_waits_says_that_it_has_no_agent_yet() {
+        let (mut t, _) = at("begins", HOME);
+        let waits = |t: &Talk| crate::projects::turning::waits(&t.state(), false);
+        assert_eq!((t.state().get("begins"), waits(&t)), (None, ""));
+        t.head.set("begin", "0123456789abcdef");
+        assert_eq!((t.state().flag("begins"), waits(&t)), (true, "Its agent is starting"));
+        t.head.set("begin", "");
+        assert_eq!((t.state().get("begins"), waits(&t)), (None, ""));
     }
 
     #[test]

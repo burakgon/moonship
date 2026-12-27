@@ -1929,7 +1929,7 @@ mod tests {
             made: vec![(7, Made::of("/nowhere/hava-durumu"))],
             moved: vec![(3, Moved { folder: "/nowhere/orbit".into(), from: "/nowhere".into(), loose: vec!["rename_photos.py".into()] })],
         };
-        let list = |turns: Option<Listed>| Snapshot { rows: vec![row("a", "/nowhere/orbit", false, &[3, 4]), row("b", "/nowhere", true, &[7, 8])], titles: true, temps: true, arranged: None, tens: None, repositories: None, can: Can::ALL, set_up: None, turns };
+        let list = |turns: Option<Listed>| Snapshot { rows: vec![row("a", "/nowhere/orbit", false, &[3, 4]), row("b", "/nowhere", true, &[7, 8])], titles: true, temps: true, arranged: None, kept: Vec::new(), tens: None, repositories: None, can: Can::ALL, set_up: None, named: BTreeSet::new(), turns };
         let mut w = Writer::default();
         w.tag(1);
         list(Some(turns.clone())).write(&mut w);
