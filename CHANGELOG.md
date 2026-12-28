@@ -1,5 +1,87 @@
 # Moonship release notes
 
+## 0.53.0 · 2026-12-28
+
+### Reading
+
+- Agents know what the chat can draw. As a conversation begins, Claude Code and Codex are told of diagrams, formulas, remarks, pictures and pages, and they use them where they say more than words. Before, they did so only when you asked.
+- A file named in a chat opens over the chat, at its line, and Esc brings the chat back. Hold ⌘ (Ctrl on Linux) to open it in Files. A right-click shows it in Changes at the last turn that changed it, or copies its path. Two files of one name say which folder each is in.
+- Choose words in a chat, and a small bar comes at them: Quote, Ask on the Side and Copy.
+- A quote leads back to where it is from: a file’s lines open over the chat, an answer’s words are shown where they stand.
+- A picture from the web in an answer names the site it would come from, and Load Image shows it in its place. Nothing is fetched before.
+- A chat opens in Settings › Chat: at its end as until now, where you stopped reading, or at your last message.
+
+### What was done
+
+- A step opens to what is in it: the lines an agent read, with their numbers and colours, what a tool was given, and the pages a search found, each to press. A press on Working for… opens all steps of the work that runs. A turn you stopped stays open until the next begins.
+- The card behind a chat’s name lists the servers its conversation started, also those whose command is over, with Open and Stop. It can stay beside the chat, with ticks for what it shows.
+- The same card says once what all of a conversation changed: the branch, its lines and its pull requests. A press shows it as one change.
+- A run of Claude Code’s own workflow shows its phases and how far each is, with every sub-agent of the run. The list of sub-agents keeps those that ended, with how each did and its conversation.
+- What Claude Code works on with “/goal” stands over the field of its chat, with why it did not hold as Claude Code looked last, and End Goal.
+- A step that Claude Code’s automatic mode did not let run says so, with the reason. A chat says when another model or effort answers from here, how many tries an answer took, that none comes and for how many minutes, and what a hook said as it sent Claude back to work.
+- What an extension of Pi says of itself stands in a quiet line over the field of a chat with Pi. A press shows all of it.
+- A step in which an agent worked in Moonship’s browser has Open, which brings that page in front.
+
+### Writing
+
+- A key you paste as you write stands there by its name and last four letters. The agent is told in which file it lies, and no draft, message or other device has it.
+- Bold words, headings, lists and links look like that while you type them. On a Mac your text replacements work there, and words pasted from another app bring their pictures along.
+- Add to Chat is on the rows of Files and of the list of pull requests, and a conversation dragged from the list into a message is named there.
+- On a Mac, words it does not know are marked in the field of a chat. A right-click offers what you may have meant, or teaches the word. Check spelling in Settings › Chat turns it off.
+- An address pasted over chosen words makes them a link. What you paste loses characters nobody sees, and the chat says so. Files and quotes come along where you copy what you wrote from one chat into another.
+- Where a long conversation would be read again whole, a button beside Send says how much that is, as Compact 240K, and has it compacted first. In Settings › Chat, Compact while you are away does it before the hour ends in which going on is cheap, and Prepare summaries ahead has Claude Code write its summary while it works. Both are off at first.
+- In a long list of models the three you used last stand on top.
+
+### Conversations
+
+- Where you gave one task to several agents, each of their chats says so over the field. Compare shows them side by side: what each changed, its last tests and its last answer. Keep This One asks once and puts the others away; Undo brings them back.
+- A conversation that is still can go on in another project, or on another branch of its own: Move to Another Project… in the menu of its chat and of its row. What it changed stays where it is, and Undo brings it back for as long as nothing was written since.
+- While a workspace is made you see each step, how many of its files are there and what Git prints. Cancel takes back what was made and gives you the page with all you wrote; Work in the Project Folder starts the same work there instead.
+- A chat says when another branch is checked out than the one it last worked on, with Switch Back, and when its folder is gone.
+- Save to Project in the menu of a plan writes it into the project’s folder. A file that is there is written over only after you say so. A long plan folds once you answered it.
+- Where a limit still holds after its reset, Moonship tries three times more and says so.
+
+### MCP servers
+
+- A tool that comes with a page of its own, as a map or a table, shows that page in the chat, under its step. Its buttons can use tools of that same server: where the conversation asks before it acts, you are asked first, with Allow in This Chat. It reaches no other server, and stands behind Show Page unless the conversation has full access.
+- The chat of a Claude Code in a terminal shows how its servers stand, turns them on and off, connects them again and says when one was lost. What a server asks of you, a form or a page to open, comes as a card there, too.
+
+### By keyboard and by ear
+
+- All of the window but its cards can be gone through by keyboard. F6 (⌘F6 on a Mac, Ctrl+F6 on Linux, also from a terminal) goes round the list, what was said, the field and the panel, each as you left it. In a chat the arrows go from message to message, Tab over every button and link, Return presses, Esc leads back to the field.
+- VoiceOver and Orca read the list and the chats: whose words they are, each button by its name, what is folded or at work. That an agent begins, asks or is done is spoken, and its answers once they are whole. A screen reader speaks in Settings › Chat says how much.
+
+### When something is wrong
+
+- An agent that cannot start says why in words and what helps: a folder macOS does not let Moonship into, a program for another processor, one that is missing, or a Claude Code too old for the chat, with Update Claude Code.
+- A conversation that could not be compacted says why, and that it is as it was. One that Claude Code has no record of on this computer goes on with what was said in it.
+- While a computer is short of memory, the chat of an agent that uses much of it says so once, with Put to Sleep beside it. A chat says once, too, that the disk is nearly full.
+
+### Mended
+
+- Writing in a chat could keep a processor busy for a moment and hold up what is drawn, and a Return over a question could be lost.
+- On a Mac a page that has no script stands in its answer again, and a web page written as code shows with Show Preview: both had stayed empty.
+- A message for Claude Code in a terminal is sent also where you changed the key that sends, and the list behind “/” there has its commands as they are now.
+- Esc takes the words you answer to out of the field before it stops the agent, and Undo brings them back.
+- On a Mac, a picture copied in a browser is pasted as the picture and not as its address.
+
+### On your phone (iPhone 164, Android 62)
+
+- While an agent works with a page in its computer’s browser, the chat shows that page small in a corner. Drag it to another corner, tap it to open the browser there, or close it.
+- A chat whose task you gave to several agents has Compare, with what each changed, its last tests and its last answer, and Keep This One. An agent that weighs on a computer short of memory has Put to Sleep there.
+- Remarks, folded parts and notes of an answer look like what they are, HTML in an answer has Show Preview, and thirteen more kinds of diagram are drawn. One that cannot be read says what is wrong in which line.
+- Claude Code’s goal stands over the field with End Goal, a long conversation can be compacted before your next message goes, and About lists the servers a conversation started, with Open and Stop.
+- The pull request of a conversation stands over its field with the next step: Fix, Resolve, Ready or Merge. Open side questions stand there too, and About says where a conversation came from and what began there.
+- A key you paste into a message stands there by its name. The key itself goes to your computer beside the message, and no draft and no copy of the chat has it.
+- Two fingers on a chat make its words larger or smaller. About has the size, the size of code, the spacing, the typeface and whether long lines wrap.
+- Pin, snooze or finish a conversation from its own page. Its chat says so at its end, with Bring Back. A row can be marked as unread, and a pencil shows where words wait that you did not send.
+- Hold the app’s icon for new work and your last three conversations; a locked app on Android names none. Hold the button that starts new work for Start and Stay Here: the work begins, and the page is empty for the next.
+- Fast Mode, thinking and the work with many agents are where the model is chosen. A remark can be added to a quote, and a tap goes back to where it was said.
+- Hold a step to copy it, and open it to the lines an agent read, to all an edit changed and to what a command printed. A step in the browser opens its page, and a long plan folds.
+- Android: a sub-agent opens as a conversation of its own. You are asked before a workflow is stopped, and a conversation whose folder is gone goes on in another with Choose Another Folder.
+- iPhone and iPad: hold a file or a link in an answer to open it, see its changes, copy it or share it. Send while a photo still loads, and the message goes by itself. A video can be sent as a file.
+- iPhone and iPad: a block of code of about 270 lines or more had shown nothing. It is drawn whole.
+
 ## 0.52.0 · 2026-12-28
 
 ### Reading
