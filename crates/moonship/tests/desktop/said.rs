@@ -282,8 +282,12 @@ fn the_microphones_are_used_in_the_order_they_were_chosen() {
     say(&mut app, "Read the notes");
     assert!(!app.scene().contains("\nvoice-note "), "{}", app.scene());
     connected(&host, "microphones Headset\n");
-    say(&mut app, "Read the notes");
+    app.ask("command 390");
+    // It is said as it begins to listen, and stands for a few seconds.
     see(&mut app, "\nvoice-note 0 0 0 0 None of the microphones you chose is connected: the system's own hears you.");
+    until(|| app.scene().lines().any(|line| line.starts_with("voice listening ") && line.contains("Read the notes")));
+    app.ask("command 390");
+    see(&mut app, "\nvoice idle ");
 }
 
 /// On Linux the recorder is told the first of them that the sound server
@@ -312,11 +316,16 @@ fn the_recorder_is_given_the_first_microphone_that_is_there() {
         std::fs::write(&sources, there).unwrap();
         app.ask("command 390");
         until(|| std::fs::read_to_string(&asked).unwrap_or_default().lines().last().is_some_and(|line| line.contains(records)));
+        // It is said as the recording begins, and stands for a few seconds.
+        let astray = |app: &mut App| app.scene().contains("None of the microphones you chose is connected");
+        if records != "--target desk" {
+            until(|| astray(&mut app));
+        }
         std::thread::sleep(std::time::Duration::from_millis(900));
+        assert!(records != "--target desk" || !astray(&mut app), "{}", app.scene());
         app.ask("command 390");
         see(&mut app, "\nvoice idle ");
         until(|| composer(&mut app).contains("Read the notes."));
-        assert_eq!(app.scene().contains("None of the microphones you chose is connected"), records != "--target desk", "{}", app.scene());
         app.ask("select-all");
         send_key(&mut app, 0x33, 0);
     }

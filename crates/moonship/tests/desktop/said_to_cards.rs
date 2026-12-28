@@ -49,7 +49,7 @@ fn the_buttons_of_a_card_wait_for_the_last_of_what_is_said_to_it() {
     see(&mut app, "\ntalk-card option-2 ");
     talks(&mut app);
     app.click("talk-card answer");
-    see(&mut app, "Which shade 2?");
+    see(&mut app, " question 2 at ");
     assert_eq!(answer_of(&host, &id, "i3"), None);
     see(&mut app, "\nvoice idle ");
     std::thread::sleep(std::time::Duration::from_millis(400));
@@ -96,7 +96,7 @@ fn work_started_while_one_talks_is_told_all_that_is_said() {
     until(|| words(&mut app) == "Fix the login,");
     talks(&mut app);
     app.click("button start");
-    see(&mut app, "told Fix the login, Read the notes too");
+    until(|| app.row("local.Fix_the_login,_Read_the_notes_too").is_some_and(|row| host.ok(&["read", &row.terminal]).contains("told Fix the login, Read the notes too")));
     app.ask("command 81");
     see(&mut app, "\nnew-workspace page ");
     assert_eq!(words(&mut app), "");
@@ -110,7 +110,7 @@ fn what_an_agent_asks_in_its_terminal_meanwhile_is_not_answered_by_what_one_says
     set(&host, "voice-hears = apple\n");
     let folder = host.0.join("Orbit");
     std::fs::create_dir_all(&folder).unwrap();
-    let agent = r"stty -echo; printf '\033]7501;state=working:app=codex\007'; read x; printf '\033]7501;state=blocked:kind=question:app=codex:msg=V2hpY2ggb25lPw\007'; exec cat";
+    let agent = r"printf '\033]7501;state=working:app=codex\007'; read x; printf '\033]7501;state=blocked:kind=question:app=codex:msg=V2hpY2ggb25lPw\007'; exec cat";
     let out = host.command(&["open", "--", "sh", "-c", agent]).current_dir(&folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let id = String::from_utf8_lossy(&out.stdout).chars().filter(char::is_ascii_digit).collect::<String>();

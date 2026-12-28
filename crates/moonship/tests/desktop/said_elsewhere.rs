@@ -31,7 +31,10 @@ fn listens(app: &mut App) -> bool {
 
 /// The sign: in the strip or at the window's foot, where, and what it says.
 fn sign(app: &mut App) -> Option<(String, [i32; 4], String)> {
-    let scene = app.scene();
+    sign_in(&app.scene())
+}
+
+fn sign_in(scene: &str) -> Option<(String, [i32; 4], String)> {
     let line = scene.lines().find_map(|line| line.strip_prefix("voice-sign "))?;
     let parts: Vec<&str> = line.splitn(6, ' ').collect();
     let at = |n: usize| parts[n].parse().unwrap();
@@ -63,10 +66,15 @@ fn talking_into_another_conversation_has_a_sign_that_leads_there_and_stops_it() 
     until(|| listens(&mut app));
     assert_eq!(sign(&mut app), None, "it is in sight: {}", app.scene());
     app.back_to("local.Atlas");
-    until(|| sign(&mut app).is_some());
-    let (place, at, says) = sign(&mut app).unwrap();
-    assert_eq!((place.as_str(), says.as_str()), ("strip", named.as_str()), "{}", app.scene());
-    let scene = app.scene();
+    // Its place is what the tabs and the controls of one frame leave, and
+    // those of the chat in front come a moment after its tab.
+    let mut scene = String::new();
+    until(|| {
+        scene = app.scene();
+        sign_in(&scene).is_some() && scene.contains("\nforms strip ")
+    });
+    let (place, at, says) = sign_in(&scene).unwrap();
+    assert_eq!((place.as_str(), says.as_str()), ("strip", named.as_str()), "{scene}");
     let (add, forms) = (rect_of(&scene, "button new-tab "), rect_of(&scene, "forms strip "));
     assert!(at[0] >= add[0] + add[2] && at[0] + at[2] <= forms[0] && at[1] == add[1], "{at:?} in {scene}");
     app.click("voice-there there");
@@ -140,7 +148,7 @@ fn what_could_not_be_heard_for_another_conversation_is_said_and_tried_again_from
     app.click("voice-done done");
     see(&mut app, "\nvoice-act act ");
     let scene = app.scene();
-    let ([x, y, wide, high], act) = (sign(&mut app).unwrap().1, rect_of(&scene, "voice-act act "));
+    let ([x, y, wide, high], act) = (sign_in(&scene).unwrap().1, rect_of(&scene, "voice-act act "));
     assert!(act[0] >= x && act[0] + act[2] <= x + wide && act[1] >= y && act[1] + act[3] <= y + high && scene.contains("\nvoice-note "), "{scene}");
     app.click("voice-act act");
     until(|| sign(&mut app).is_none());
