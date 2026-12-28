@@ -714,12 +714,12 @@ fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away()
     let name = format!("studio.{login}");
     let state = |app: &mut App| agent_row(app, &name).map(|row| row.split(' ').next().unwrap().to_owned());
     until(|| state(&mut app).as_deref() == Some("quiet"));
-    assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Put to Sleep"));
+    assert_eq!(app.menu_of(&format!("agent {name}")).iter().rev().take(2).collect::<Vec<_>>(), ["Close", "Put to Sleep"]);
     app.choose("Put to Sleep");
     until(|| toasts(&mut app) == ["“Fix the login” is asleep. | Undo"]);
     agent_reads(&mut app, &name, "asleep back now Fix the login | Asleep · Fixed the login test.");
     see(&mut app, "active-computer local ");
-    assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Wake"));
+    assert_eq!(app.menu_of(&format!("agent {name}")).iter().rev().take(2).collect::<Vec<_>>(), ["Close", "Wake"]);
     app.choose("Wake");
     until_offered(&mut app, &format!("agent {name}"), "Put to Sleep");
     type_there(&pair.there, &login, "half a");

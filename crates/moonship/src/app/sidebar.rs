@@ -2908,11 +2908,10 @@ impl Bar {
     pub fn name_place(&self, what: &Named) -> Option<(Rect, Style)> {
         let least = self.px(150.);
         match what {
-            Named::Workspace(id) => match self.row_name(id) {
-                Some(row) => Some((row, Style::Name)),
-                None => Some((self.own_name_field(id)?, Style::Tab)),
-            },
-            Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
+            Named::Workspace(id) => Some((self.row_name(&self.list.active, id).or_else(|| self.own_name_field(id))?, Style::Tab)),
+            Named::Row(id) => Some((self.agent_name(&self.list.active, *id)?, Style::Tab)),
+            Named::There(computer, crate::rows::Row::Workspace(id)) => Some((self.row_name(computer, id)?, Style::Tab)),
+            Named::There(computer, crate::rows::Row::Terminal(id)) => Some((self.agent_name(computer, *id)?, Style::Tab)),
             Named::Tab(id) => {
                 // On a chat's head, where its name is.
                 if let Some(line) = self.chat_line(*id) {

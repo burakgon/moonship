@@ -1453,7 +1453,7 @@ pub(super) struct Viewer {
     pull_marks: super::pull_marks::Poll,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
-    foregrounds: Vec<(usize, pane::Foregrounds)>,
+    foregrounds: Vec<(Connection, usize, pane::Foregrounds)>,
     app: App,
     control: bool,
     /// The other window for a real browser's pages, in a test.
@@ -3044,13 +3044,25 @@ impl Viewer {
         }
     }
 
-    /// Asks the Core what runs in Terminals, to close them together.
+    /// Asks the Core what runs in Terminals of the computer in front, to close
+    /// them together.
     fn ask_to_close(&mut self, ids: &[u32]) {
+        self.ask_to_close_there(&self.connection.clone(), ids);
+    }
+
+    /// And in those of any computer, by the connection to it.
+    fn ask_to_close_there(&mut self, route: &Connection, ids: &[u32]) {
+        let Some(to) = self.requests_to(route) else { return };
         let answers = pane::Foregrounds::default();
         for &id in ids {
-            let _ = self.requests.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
+            let _ = to.send((Request::Foreground { id }, Some(Asker::Closing(id, answers.clone()))));
         }
-        self.foregrounds.push((ids.len(), answers));
+        self.foregrounds.push((route.clone(), ids.len(), answers));
+    }
+
+    /// The way to ask something of a computer, in front or not.
+    fn requests_to(&self, route: &Connection) -> Option<mpsc::Sender<Ask>> {
+        if self.connection.same(route) { Some(self.requests.clone()) } else { self.fleet.requests(route) }
     }
 
     /// Puts the cards away: a question, except the one about quitting, and
@@ -3209,14 +3221,14 @@ impl Viewer {
                 reply_text(&view.private_pasteboard_text().unwrap_or_default());
             }
         }
-        for (count, answers) in std::mem::take(&mut self.foregrounds) {
+        for (route, count, answers) in std::mem::take(&mut self.foregrounds) {
             let mut told = answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if told.len() == count {
                 let told = std::mem::take(&mut *told);
-                self.close_or_ask(view, told);
+                self.close_or_ask(view, &route, told);
             } else {
                 drop(told);
-                self.foregrounds.push((count, answers));
+                self.foregrounds.push((route, count, answers));
             }
         }
         self.take_told(view);
@@ -4201,37 +4213,65 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// The name of a row of a computer that is not in front is written where it
+    /// stands, and the person stays where they are.
+    fn rename_there(&mut self, view: View, computer: String, row: crate::rows::Row) {
+        let Some(bar) = self.list_named(&computer) else { return };
+        let name = match &row {
+            crate::rows::Row::Terminal(id) => bar.has_terminal(*id).then(|| bar.name(*id).into_owned()),
+            crate::rows::Row::Workspace(id) => bar.work_name(id),
+        };
+        let Some(name) = name else { return };
+        self.renaming = Some(Prompt::new(Named::There(computer, row), name));
+        self.leave_pages(view);
+        view.request_frame();
+    }
+
     /// The name as it is written by now is the new one.
     fn keep_name(&mut self, view: View) {
         let Some(renaming) = self.renaming.take() else { return };
+        let here = self.connection.clone();
         match renaming.given() {
-            Some((Named::Tab(id) | Named::Row(id), name)) => self.name_terminal(view, id, name),
-            Some((Named::Workspace(id), name)) => {
-                let kept = self.bar.as_ref().is_some_and(Bar::keeps_names);
-                if let Some(first) = self.bar.as_ref().and_then(|bar| bar.first_agent(&id, kept)).filter(|_| !name.trim().is_empty()) {
-                    let own = if kept { String::new() } else { name.clone() };
-                    let _ = self.requests.send((Request::Rename { id: first, name: own }, None));
+            Some((Named::Tab(id) | Named::Row(id), name)) => self.name_terminal(view, &here, id, name),
+            Some((Named::Workspace(id), name)) => self.name_work(view, &here, id, name),
+            Some((Named::There(computer, row), name)) => {
+                if let Some(route) = self.route_of(&computer) {
+                    match row {
+                        crate::rows::Row::Terminal(id) => self.name_terminal(view, &route, id, name),
+                        crate::rows::Row::Workspace(id) => self.name_work(view, &route, id, name),
+                    }
                 }
-                self.name_workspace(view, id, name);
             }
             None => {}
         }
         view.request_frame();
     }
 
-    /// Gives a Terminal a name, on its tab, in its row or over its chat. The
-    /// first agent of a piece of work and the work have one: it is given to
-    /// the work, which keeps it once the tab is closed.
-    fn name_terminal(&mut self, view: View, id: u32, name: String) {
-        match self.bar.as_ref().filter(|bar| bar.keeps_names()).and_then(|bar| bar.named_with(id)) {
+    /// Gives a piece of work of a computer a name, and its first agent with it.
+    fn name_work(&mut self, view: View, route: &Connection, id: String, name: String) {
+        let (Some(to), Some(bar)) = (self.requests_to(route), self.bar_of(route)) else { return };
+        let kept = bar.keeps_names();
+        if let Some(first) = bar.first_agent(&id, kept).filter(|_| !name.trim().is_empty()) {
+            let own = if kept { String::new() } else { name.clone() };
+            let _ = to.send((Request::Rename { id: first, name: own }, None));
+        }
+        self.name_workspace(view, route, id, name);
+    }
+
+    /// Gives a Terminal of a computer a name, on its tab, in its row or over
+    /// its chat. The first agent of a piece of work and the work have one: it
+    /// is given to the work, which keeps it once the tab is closed.
+    fn name_terminal(&mut self, view: View, route: &Connection, id: u32, name: String) {
+        let (Some(to), Some(bar)) = (self.requests_to(route), self.bar_of(route)) else { return };
+        match Some(bar).filter(|bar| bar.keeps_names()).and_then(|bar| bar.named_with(id)) {
             Some((workspace, own)) if !name.trim().is_empty() => {
                 if own {
-                    let _ = self.requests.send((Request::Rename { id, name: String::new() }, None));
+                    let _ = to.send((Request::Rename { id, name: String::new() }, None));
                 }
-                self.name_workspace(view, workspace, name);
+                self.name_workspace(view, route, workspace, name);
             }
             _ => {
-                let _ = self.requests.send((Request::Rename { id, name }, None));
+                let _ = to.send((Request::Rename { id, name }, None));
             }
         }
     }
@@ -4503,9 +4543,10 @@ impl Viewer {
         if let (Some(field), Some(renaming), Some(bar)) = (self.name_field(), &self.renaming, &self.bar) {
             let name = renaming.name.shown(&mut self.glyphs, field.text(), (&self.marked.0, self.marked.1));
             let caret = field.cursor(&name);
-            let empty = match renaming.what {
-                Named::Tab(id) | Named::Row(id) => bar.untitled(id),
-                Named::Workspace(_) => "".into(),
+            let empty = match &renaming.what {
+                Named::Tab(id) | Named::Row(id) => bar.untitled(*id),
+                Named::There(computer, crate::rows::Row::Terminal(id)) => self.list_named(computer).map(|bar| bar.untitled(*id).into_owned()).unwrap_or_default().into(),
+                Named::Workspace(_) | Named::There(..) => "".into(),
             };
             field.marks(&self.theme, name, empty, &mut over);
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);

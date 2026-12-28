@@ -345,14 +345,14 @@ impl Bar {
         self.shows(&entry.workspace) && (self.new_work.is_some() || self.selection().is_some_and(|id| !helps(id)))
     }
 
-    /// Where the name of a workspace of the computer in front stands.
-    pub(in crate::app::sidebar) fn row_name(&self, id: &str) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
+    /// Where the name of a workspace of a computer stands.
+    pub(in crate::app::sidebar) fn row_name(&self, computer: &str, id: &str) -> Option<Rect> {
+        self.name_in(computer, |kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
     }
 
     /// And that of an agent's row, or of the piece of work it is first in.
-    pub(in crate::app::sidebar) fn agent_name(&self, id: u32) -> Option<Rect> {
-        self.name_in(|kind, entry| match kind {
+    pub(in crate::app::sidebar) fn agent_name(&self, computer: &str, id: u32) -> Option<Rect> {
+        self.name_in(computer, |kind, entry| match kind {
             Kind::Agent(_, _, at) => entry.agents[at].terminal == id,
             Kind::Helper(_, _, at) => entry.helpers[at].terminal == id,
             Kind::Entry(..) => entry.one().is_some_and(|first| first.terminal == id),
@@ -360,8 +360,8 @@ impl Bar {
         })
     }
 
-    fn name_in(&self, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
-        let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && wanted(place.kind, entry)))?;
+    fn name_in(&self, computer: &str, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
+        let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == computer && wanted(place.kind, entry)))?;
         let x = place.rect.x + self.px(WORDS - 5.);
         let top = if place.rect.height > self.px(36.) { 3. } else { 4. };
         Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })

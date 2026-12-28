@@ -7,6 +7,7 @@ use super::menu::{Menu, Offer, REVEAL};
 use super::*;
 use crate::app::projects::{Projects, Workspace};
 use crate::app::sidebar::{Action, Heading, Holds};
+use crate::rows::Row;
 
 impl Viewer {
     /// The menu of a project's heading: the project's, through its own
@@ -156,6 +157,45 @@ impl Viewer {
             menu.add(REVEAL, Offer::Reveal(folder.to_owned()));
         }
         self.editor_items(menu, Self::folder_target(folder));
+    }
+
+    /// What the row of a computer that is not in front offers as one of the
+    /// computer in front does: grey while that one does not answer.
+    pub(super) fn far_item(&self, menu: &mut Menu, computer: &str, title: &str, offer: Offer) {
+        menu.add(title, offer);
+        if !self.answers(computer) {
+            menu.key("Not connected");
+            menu.off();
+        }
+    }
+
+    /// A workspace of such a computer, as that told it, but for a project's own
+    /// folder.
+    fn far_workspace(&self, computer: &str, workspace: &str) -> Option<(&Bar, &Workspace)> {
+        let bar = self.list_named(computer).filter(|bar| bar.projects.ready)?;
+        Some((bar, bar.projects.find(workspace).filter(|ws| !ws.main())?))
+    }
+
+    pub(super) fn far_rename_item(&self, menu: &mut Menu, computer: &str, workspace: &str) {
+        if self.far_workspace(computer, workspace).is_some_and(|(bar, ws)| ws.temp || bar.projects.tasks) {
+            self.far_item(menu, computer, "Rename…", Offer::RenameThere(computer.to_owned(), Row::Workspace(workspace.to_owned())));
+        }
+    }
+
+    /// What takes it away there. What deletes asks on that computer.
+    pub(super) fn far_remove_item(&self, menu: &mut Menu, computer: &str, workspace: &str) {
+        let Some((bar, ws)) = self.far_workspace(computer, workspace) else { return };
+        menu.rule();
+        if ws.temp || ws.beside() {
+            let tabs = bar.tabs_in(&ws.id);
+            self.far_item(menu, computer, "Close", Offer::CloseThere(computer.to_owned(), Row::Workspace(ws.id.clone())));
+            if tabs > 1 && self.answers(computer) {
+                menu.key(&format!("{tabs} tabs"));
+            }
+        } else if ws.deletable {
+            self.far_item(menu, computer, "Delete…", Offer::DeleteThere(computer.to_owned(), ws.id.clone()));
+            menu.danger();
+        }
     }
 
     /// What takes it away, as its page says it: a workspace is deleted, a

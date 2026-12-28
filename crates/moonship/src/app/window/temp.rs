@@ -4,6 +4,7 @@ use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{self, Workspace};
 use crate::app::sidebar::Holds;
+use crate::rows::Row;
 
 /// The Terminal in a computer's answer to `temp FOLDER`; its refusal in its
 /// own words; and of an earlier Moonship, which does not know the word,
@@ -88,7 +89,7 @@ impl Viewer {
         if !bar.projects.workspaces.iter().any(|ws| (ws.temp || ws.beside()) && ws.id == workspace) {
             return;
         }
-        let ids: Vec<u32> = bar.ids().into_iter().filter(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace)).collect();
+        let ids = open_in(bar, workspace);
         let pages: Vec<u32> = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(workspace)).collect();
         for page in pages {
             self.close_page(view, page);
@@ -98,6 +99,38 @@ impl Viewer {
         }
         view.request_frame();
     }
+
+    /// Closes a conversation of a computer that is not in front, or all that is
+    /// open in such a row of it: the person stays where they are. A window of
+    /// its own that has it closes it as its own.
+    pub(super) fn close_there(&mut self, view: View, computer: &str, row: Row) {
+        let there = match &row {
+            Row::Terminal(id) => self.window_with(computer, *id),
+            Row::Workspace(id) => self.window_of(computer, id),
+        };
+        if let Some(there) = there {
+            let offer = match row {
+                Row::Terminal(id) => Offer::Close(id),
+                Row::Workspace(id) => Offer::CloseRow(id),
+            };
+            return self.lead(view, there, computer, move |there, view| there.take_offer(view, offer));
+        }
+        let Some(route) = self.route_of(computer) else { return };
+        let Some(bar) = self.fleet.bar(&route) else { return };
+        let ids = match row {
+            Row::Terminal(id) => bar.has_terminal(id).then_some(id).into_iter().collect(),
+            Row::Workspace(id) => open_in(bar, &id),
+        };
+        if !ids.is_empty() {
+            self.ask_to_close_there(&route, &ids);
+        }
+        view.request_frame();
+    }
+}
+
+/// The Terminals that are open in a workspace, its helpers among them.
+fn open_in(bar: &Bar, workspace: &str) -> Vec<u32> {
+    bar.ids().into_iter().filter(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace)).collect()
 }
 
 #[cfg(test)]

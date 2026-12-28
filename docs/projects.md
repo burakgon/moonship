@@ -583,10 +583,12 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
 - **Close** in the menu of a conversation's row closes it, as the cross of its
-  tab does. A tab you close can come back for eight seconds: **Undo** in the
-  window's corner, or **⇧⌘T**, puts it where it was, in its split and with its
-  helpers. Its program went on until then. What you wrote in a chat and did not
-  send goes into the project's drafts, and the line in the corner says so.
+  tab does. **Close** and **Rename…** are there for what is on another computer
+  too, and leave you where you are. A tab you close can come back for eight
+  seconds: **Undo** in the window's corner, or **⇧⌘T**, puts it where it was, in
+  its split and with its helpers. Its program went on until then. What you wrote
+  in a chat and did not send goes into the project's drafts, and the line in the
+  corner says so.
 - **Rename…** in the menu of a row changes its name, on its tab and over its chat
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.

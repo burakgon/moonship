@@ -35,12 +35,16 @@ pub(super) enum Offer {
     /// Where its row of the list is.
     RenameRow(u32),
     RenameWorkspace(String),
+    /// A row of the computer named first, which is not in front.
+    RenameThere(String, crate::rows::Row),
     /// The conversation in a Terminal is to go on in a project: of the
     /// computer in front, or of another one by its name.
     Turn(u32),
     TurnThere(String, u32),
     /// Closes all that is open in a folder without a project: by its id.
     CloseRow(String),
+    /// The same, or one conversation, of the computer named first.
+    CloseThere(String, crate::rows::Row),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
     /// The same of a workspace on the computer named first.
@@ -1091,17 +1095,20 @@ impl Viewer {
             return menu;
         }
         match action {
-            // What a row's computer can do is known once it is in front.
+            // The rest of what a row's computer can do is known once it is in
+            // front.
             ref away @ (Action::Open { ref computer, ref workspace, .. } | Action::Work { ref computer, ref workspace }) if *computer != self.connection.name() => {
                 let row = crate::rows::Row::Workspace(workspace.clone());
                 menu.caption(&bar.row_words(computer, &row));
                 menu.add("Open", Offer::List(away.clone()));
+                self.far_rename_item(&mut menu, computer, workspace);
                 if let Some(shell) = self.turnable_in(computer, workspace) {
                     self.turn_item(&mut menu, computer, shell);
                 }
                 self.tidy_items(&mut menu, computer, row, None);
                 menu.rule();
                 self.far_window_items(&mut menu, computer, workspace);
+                self.far_remove_item(&mut menu, computer, workspace);
             }
             Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => {
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -1150,19 +1157,25 @@ impl Viewer {
                 let row = crate::rows::Row::Terminal(terminal);
                 menu.caption(&bar.row_words(&computer, &row));
                 menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
+                self.far_item(&mut menu, &computer, "Rename…", Offer::RenameThere(computer.clone(), row.clone()));
                 self.turn_item(&mut menu, &computer, terminal);
-                if !self.tidy_items(&mut menu, &computer, row, None) {
-                    menu.rule();
-                    self.sleep_item(&mut menu, &[(computer, terminal)], 1);
+                let several = self.tidy_items(&mut menu, &computer, row.clone(), None);
+                menu.rule();
+                if !several {
+                    self.sleep_item(&mut menu, &[(computer.clone(), terminal)], 1);
                 }
+                self.far_item(&mut menu, &computer, "Close", Offer::CloseThere(computer.clone(), row));
             }
             Action::Helper { computer, terminal } => {
                 let here = computer == self.connection.name();
                 if here {
                     menu.caption(&bar.name(terminal));
                 }
-                menu.add("Open", Offer::List(Action::Helper { computer, terminal }));
-                if here {
+                menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
+                if !here {
+                    menu.rule();
+                    self.far_item(&mut menu, &computer, "Close", Offer::CloseThere(computer.clone(), crate::rows::Row::Terminal(terminal)));
+                } else {
                     menu.add("Keep as Its Own Tab", Offer::Detach(terminal));
                     menu.rule();
                     menu.keyed("Close", Offer::Close(terminal), Command::CloseTerminal);
@@ -1348,9 +1361,11 @@ impl Viewer {
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
             Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
+            Offer::RenameThere(computer, row) => self.rename_there(view, computer, row),
             Offer::Turn(id) if there(&id) => self.turn_into_project(view, id, None),
             Offer::TurnThere(computer, id) => self.turn_there(view, computer, id),
             Offer::CloseRow(id) => self.close_row(view, &id),
+            Offer::CloseThere(computer, row) => self.close_there(view, &computer, row),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::DeleteThere(computer, id) => self.go_to_computer(view, computer, computers::Then::Delete(id)),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),

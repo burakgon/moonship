@@ -95,6 +95,7 @@ impl Viewer {
         if self.renaming.as_ref().is_some_and(|renaming| here && match &renaming.what {
             Named::Tab(id) | Named::Row(id) => goes.has(*id),
             Named::Workspace(id) => goes.workspace(id),
+            Named::There(..) => false,
         }) {
             self.keep_name(view);
         }
@@ -181,7 +182,7 @@ impl Viewer {
         let pastes = matches!(matter, Matter::Paste { .. });
         let about = match matter {
             Matter::Paste { terminal: id, .. } | Matter::Form { id, .. } => here && goes.has(*id),
-            Matter::Close { ids, .. } => here && ids.iter().any(|&id| goes.has(id)),
+            Matter::Close { route: of, ids, .. } => of.same(route) && ids.iter().any(|&id| goes.has(id)),
             Matter::Rewind { route: of, terminal, .. } | Matter::SetUp { route: of, terminal } | Matter::Sleep { route: of, id: terminal, .. } => of.same(route) && goes.has(*terminal),
             Matter::Delete(deletion) => deletion.goes(route, goes),
             Matter::Ship(asking) => asking.connection.same(route) && goes.workspace(&asking.id),

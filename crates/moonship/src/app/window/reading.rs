@@ -48,7 +48,7 @@ impl Viewer {
             // show it too.
             Read::Rename(id, name) => {
                 if self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id)) {
-                    self.name_terminal(view, id, name);
+                    self.name_terminal(view, &self.connection.clone(), id, name);
                 }
             }
         }

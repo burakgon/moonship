@@ -164,7 +164,7 @@ fn a_conversation_of_another_computer_turns_from_the_menu_of_its_row() {
     app.back_to("local.Atlas");
     see(&mut app, "active-computer local ");
     let row = format!("agent studio.{chat}");
-    assert_eq!(app.menu_of(&row)[..2], ["Open", "Turn into Project…"]);
+    assert_eq!(app.menu_of(&row)[..3], ["Open", "Rename…", "Turn into Project…"]);
     app.choose("Turn into Project…");
     see(&mut app, "active-computer studio ");
     until(|| app.scene().contains("\nnew-workspace page ") && start_says(&mut app) == "Turn into Project");

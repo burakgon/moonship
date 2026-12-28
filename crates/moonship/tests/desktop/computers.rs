@@ -142,7 +142,7 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     let agent = agent_in(&pair.there, "Orbit", &[("working", "Reading", "Fix the list"), ("blocked:kind=question", "Which port?", "Fix the list")]);
     let name = format!("studio.{agent}");
     agent_reads(&mut app, &name, "working back now Fix the list | Reading");
-    assert_eq!(app.menu_of(&format!("agent {name}")), ["Open", "Mark as Done", "Snooze…", "Mute Notifications", "Put to Sleep"]);
+    assert_eq!(app.menu_of(&format!("agent {name}")), ["Open", "Rename…", "Mark as Done", "Snooze…", "Mute Notifications", "Put to Sleep", "Close"]);
     pair.there.ok(&["write", &agent, "\r"]);
     agent_reads(&mut app, &name, "waiting back now Fix the list | Which port?");
     app.back_to("local.Atlas");
@@ -157,6 +157,78 @@ fn the_agents_of_another_computer_have_rows_as_the_ones_here_and_lead_to_them() 
     let scene = app.scene();
     assert!(scene.lines().any(|line| line.starts_with("fold studio.Orbit ") && line.ends_with(" folded 1 waiting")), "{scene}");
     assert!(!scene.contains("\nfold local.Orbit ") && scene.contains("\nworkspace local.Orbit "), "{scene}");
+}
+
+/// What is on another computer is named and closed at its row as what is on
+/// this one, and taken back too, and the person stays where they are. What is
+/// on a branch there is deleted there, where that asks.
+#[test]
+fn a_row_of_another_computer_is_named_and_closed_while_this_one_stays_in_front() {
+    let pair = Pair::new();
+    list::two_workspaces(&pair.there);
+    let id = first_workspace(&pair.there.ok(&["projects", "list"])).to_owned();
+    let shared = pair.there.ok(&["projects", "share", &id, "Pick the colours"]);
+    let colours: String = shared.split(r#""terminal":"#).nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect();
+    pair.there.ok(&["write", &colours, "exec cat\r"]);
+    let mut app = both(&pair);
+    let agent = agent_in(&pair.there, "Orbit", &[("working", "Reading", "Fix the list")]);
+    let name = format!("studio.{agent}");
+    let stays = |app: &mut App| assert!(app.scene().contains("active-computer local ") && app.row("local.Orbit").is_some_and(|row| row.front), "{}", app.scene());
+    agent_reads(&mut app, &name, "working back now Fix the list | Reading");
+    // Its name is written where it stands, and is that computer's.
+    app.menu_of(&format!("agent {name}"));
+    app.choose("Rename…");
+    see(&mut app, "\nrename card ");
+    let (field, row) = (rect_of(&app.scene(), "rename card "), rect_of(&app.scene(), &format!("agent {name} ")));
+    assert!(field[0] >= row[0] && field[0] + field[2] <= row[0] + row[2] && field[1] >= row[1] && field[1] + field[3] <= row[1] + row[3], "{}", app.scene());
+    app.ask("commit Mend the list");
+    send_key(&mut app, 0x24, 0);
+    agent_reads(&mut app, &name, "working back now Mend the list | Reading");
+    stays(&mut app);
+    // Closed, Undo has it back for a while.
+    let close = |app: &mut App| {
+        assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Close"));
+        app.choose("Close");
+        until(|| agent_row(app, &name).is_none());
+        assert_eq!(closing::toasts(app), ["Closed “Mend the list” | Undo"]);
+        assert!(closing::lives(&pair.there, &agent));
+        stays(app);
+    };
+    close(&mut app);
+    closing::press_offer(&mut app);
+    until(|| agent_row(&mut app, &name).is_some());
+    stays(&mut app);
+    close(&mut app);
+    until(|| !closing::lives(&pair.there, &agent));
+    assert!(agent_row(&mut app, &name).is_none());
+    // Work of its own in the project's folder, named and closed as well. A
+    // program that runs there is asked about first.
+    see(&mut app, "\nworkspace studio.Pick_the_colours ");
+    let menu = app.menu_of("workspace studio.Pick_the_colours");
+    assert!(menu.contains(&"Rename…".to_owned()) && menu.last().is_some_and(|item| item == "Close"), "{menu:?}");
+    app.choose("Rename…");
+    see(&mut app, "\nrename card ");
+    app.ask("commit Choose the colours");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.row("studio.Choose_the_colours").is_some() && pair.there.ok(&["projects", "list"]).contains(r#""name":"Choose the colours""#));
+    app.menu_of("workspace studio.Choose_the_colours");
+    app.choose("Close");
+    see(&mut app, "\nclose card ");
+    assert!(app.scene().contains("\nclose-says Busy cat is still running.\n"), "{}", app.scene());
+    app.click("close cancel");
+    until(|| !app.scene().contains("\nclose card ") && app.row("studio.Choose_the_colours").is_some());
+    app.menu_of("workspace studio.Choose_the_colours");
+    app.choose("Close");
+    see(&mut app, "\nclose card ");
+    app.click("close confirm");
+    until(|| app.row("studio.Choose_the_colours").is_none());
+    stays(&mut app);
+    until(|| !closing::lives(&pair.there, &colours));
+    let menu = app.menu_of("workspace studio.Search");
+    assert!(menu.contains(&"Rename…".to_owned()) && menu.last().is_some_and(|item| item == "Delete…"), "{menu:?}");
+    app.choose("Delete…");
+    see(&mut app, "active-computer studio ");
+    see(&mut app, "\ndelete card ");
 }
 
 /// Whether the person let go of studio, by which its projects leave the list.

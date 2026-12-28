@@ -356,7 +356,8 @@ mod tests {
         // With the list there it is written in the row, as before.
         bar.hide(false);
         see(&mut bar, 1200);
-        assert_eq!(bar.name_place(&Named::Workspace("fix".into())).map(|(_, style)| style), Some(Style::Name));
+        let (row, style) = bar.name_place(&Named::Workspace("fix".into())).unwrap();
+        assert!(style == Style::Tab && row.y > name.y + name.height, "{row:?} {name:?}");
         assert!(bar.name_place(&Named::Workspace("notes".into())).is_none());
     }
 }

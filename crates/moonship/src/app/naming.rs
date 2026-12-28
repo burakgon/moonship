@@ -19,13 +19,15 @@ pub enum Named {
     /// A Terminal too, named where its row of the list is.
     Row(u32),
     Workspace(String),
+    /// A row of a computer that is not in front, by that one's name.
+    There(String, crate::rows::Row),
 }
 
 impl Named {
     pub fn terminal(&self) -> Option<u32> {
         match self {
             Named::Tab(id) | Named::Row(id) => Some(*id),
-            Named::Workspace(_) => None,
+            Named::Workspace(_) | Named::There(..) => None,
         }
     }
 }
@@ -118,6 +120,7 @@ impl Field {
         let what = match &renaming.what {
             Named::Tab(id) | Named::Row(id) => format!("terminal {id}"),
             Named::Workspace(id) => format!("workspace {id}"),
+            Named::There(computer, row) => format!("{computer} {}", row.word()),
         };
         let selected = if renaming.name.all_selected() { " selected" } else { "" };
         let place = if selected.is_empty() { renaming.name.describe() } else { String::new() };

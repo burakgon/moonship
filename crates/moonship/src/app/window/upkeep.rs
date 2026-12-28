@@ -375,9 +375,10 @@ pub(super) fn asked<T: Send + 'static>(view: View, connection: &Connection, args
 
 impl Viewer {
     /// The list has the new name at once. The computer's answer settles it.
-    pub(super) fn name_workspace(&mut self, view: View, id: String, name: String) {
+    pub(super) fn name_workspace(&mut self, view: View, route: &Connection, id: String, name: String) {
         let name = name.trim().to_owned();
-        let Some(bar) = &mut self.bar else { return };
+        let (here, size, scale) = (self.connection.same(route), self.size, self.glyphs.scale);
+        let Some(bar) = self.bar_of(route) else { return };
         let Some(ws) = bar.projects.workspaces.iter_mut().find(|ws| ws.id == id) else { return };
         // The very words it was begun with may be the name they want.
         if name.is_empty() || ws.name == name && ws.named {
@@ -386,8 +387,12 @@ impl Viewer {
         ws.name.clone_from(&name);
         // From now on it goes by that, whatever its conversation is called.
         ws.named = true;
-        bar.lay_out(self.size, self.glyphs.scale);
-        self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["rename".into(), id, name], |_| Some(()))));
+        if here {
+            bar.lay_out(size, scale);
+        } else {
+            self.update_groups(view);
+        }
+        self.upkeep.naming.push((route.clone(), asked(view, route, vec!["rename".into(), id, name], |_| Some(()))));
     }
 
     /// Asks what a workspace takes with it, and shows the question at once, in

@@ -22,8 +22,9 @@ pub(super) enum Matter {
     },
     /// The Terminals of a tab, with work in them, or with Helpers the user
     /// saw counted; or with something written in a chat that cannot be put
-    /// aside, which the user was told is `lost`.
-    Close { ids: Vec<u32>, helpers: Vec<u32>, lost: bool },
+    /// aside, which the user was told is `lost`. Of the computer at the end of
+    /// `route`, which need not be the one in front.
+    Close { route: Connection, ids: Vec<u32>, helpers: Vec<u32>, lost: bool },
     /// A conversation that is to go on in its other form, its agent at work.
     Form { id: u32, chat: bool },
     /// A workspace: its folder, or its place in the list.
@@ -138,8 +139,8 @@ impl Viewer {
     /// Closes Terminals as asked, now that the Core has told what runs in
     /// each: at once, unless that would end a program's work or leave
     /// Helpers behind; then the user is asked first, once for all of them.
-    pub(super) fn close_or_ask(&mut self, view: View, mut told: Vec<(u32, Option<(String, bool)>)>) {
-        let Some(bar) = &self.bar else { return };
+    pub(super) fn close_or_ask(&mut self, view: View, route: &Connection, mut told: Vec<(u32, Option<(String, bool)>)>) {
+        let Some(bar) = self.bar_of(route) else { return };
         told.retain(|(id, _)| bar.ids().contains(id));
         if told.is_empty() {
             return;
@@ -159,7 +160,7 @@ impl Viewer {
             }
         }
         if lines.is_empty() && helpers.is_empty() {
-            return self.close_terminals(view, &ids, &[], false);
+            return self.close_terminals(view, route, &ids, &[], false);
         }
         let title = ids.iter().map(|&id| bar.name(id)).collect::<Vec<_>>().join(" · ");
         let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
@@ -174,7 +175,7 @@ impl Viewer {
         // The question is answered before a file or a review has the keys
         // again.
         self.set_aside();
-        self.ask(view, Matter::Close { ids, helpers, lost: false }, question);
+        self.ask(view, Matter::Close { route: route.clone(), ids, helpers, lost: false }, question);
         self.place();
     }
 
@@ -182,8 +183,9 @@ impl Viewer {
     pub(super) fn check_closing(&mut self) {
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         let gone = match self.confirmation.as_mut().map(|asked| &mut asked.matter) {
-            Some(Matter::Close { ids, .. }) => {
-                ids.retain(there);
+            Some(Matter::Close { route, ids, .. }) => {
+                let bar = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
+                ids.retain(|id| bar.is_some_and(|bar| bar.ids().contains(id)));
                 ids.is_empty()
             }
             Some(Matter::Form { id, .. }) => !there(id),
@@ -322,9 +324,9 @@ impl Viewer {
                     }
                 }
             }
-            Matter::Close { ids, helpers, lost } => {
+            Matter::Close { route, ids, helpers, lost } => {
                 let with = lost || matches!(question.check, Some((_, true)));
-                self.close_terminals(view, &ids, if with { &helpers } else { &[] }, lost);
+                self.close_terminals(view, &route, &ids, if with { &helpers } else { &[] }, lost);
             }
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion, question),

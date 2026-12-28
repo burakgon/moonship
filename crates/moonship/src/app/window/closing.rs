@@ -190,13 +190,15 @@ impl Viewer {
         }
     }
 
-    /// Closes Terminals of the computer in front together, with `helpers` of
-    /// theirs: at once for the eye, and for good once the line that offers
-    /// them back goes. What was written in their chats goes into the drafts
-    /// of the project; where it cannot, the user is asked first, unless that
-    /// was `asked` already.
-    pub(super) fn close_terminals(&mut self, view: View, ids: &[u32], helpers: &[u32], asked: bool) {
-        let Some(bar) = &mut self.bar else { return };
+    /// Closes Terminals of a computer together, with `helpers` of theirs: at
+    /// once for the eye, and for good once the line that offers them back
+    /// goes. What was written in their chats goes into the drafts of the
+    /// project; where it cannot, the user is asked first, unless that was
+    /// `asked` already. From the row of a computer that is not in front too:
+    /// the user stays where they are, then and as they take it back.
+    pub(super) fn close_terminals(&mut self, view: View, route: &Connection, ids: &[u32], helpers: &[u32], asked: bool) {
+        let here = self.connection.same(route);
+        let Some(bar) = (if here { self.bar.as_mut() } else { self.fleet.bar_mut(route) }) else { return };
         let Some(&first) = ids.first() else { return };
         // One made a tab of its own while the question stood stays open.
         let theirs: Vec<u32> = ids.iter().flat_map(|&id| bar.helpers_of(id)).collect();
@@ -209,7 +211,7 @@ impl Viewer {
         let requests = requests.collect();
         // Those a Helper opened close before it, as their computer has it.
         let all: Vec<u32> = helpers.iter().rev().chain(ids).copied().collect();
-        let mut written = self.talks.written(&self.connection, bar, &all, |id| bar.drafts_go_to(id, &all));
+        let mut written = self.talks.written(route, bar, &all, |id| bar.drafts_go_to(id, &all));
         if let Err(why) = talk::put_aside(&mut written)
             && !asked
         {
@@ -217,23 +219,24 @@ impl Viewer {
             let words = Words { card: "close card", cancel: "cancel", accept: "confirm" };
             let question = Question::new(words, format!("Close “{name}”?"), lines, "Close");
             self.set_aside();
-            self.ask(view, confirm::Matter::Close { ids: ids.to_vec(), helpers, lost: true }, question);
+            self.ask(view, confirm::Matter::Close { route: route.clone(), ids: ids.to_vec(), helpers, lost: true }, question);
             return self.place();
         }
         let aside = written.iter().any(Written::is_aside);
-        let (front, stood) = (bar.focus(), bar.stood(&all));
+        let (front, mut stood) = (bar.focus(), bar.stood(&all));
+        stood.front = stood.front.filter(|_| here);
         bar.conceal(&all);
-        self.take_told(view);
+        self.show_list_of(view, route);
         // What came in front is what the user looks at now, for the computer
         // and its other screens too.
-        if let Some(bar) = &mut self.bar
+        if let Some(bar) = self.bar.as_mut().filter(|_| here)
             && let Some(now) = bar.focus().filter(|now| Some(*now) != front)
         {
             bar.wants_focus(now);
             let _ = self.requests.send((Request::Focus { id: now }, None));
         }
         let says = if aside { format!("{}. {ASIDE}", closed(&name)) } else { closed(&name) };
-        self.closings.held.push(Held { route: self.connection.clone(), name, says: (icon, says), what: What::Terminals { ids: all, requests }, stood, written });
+        self.closings.held.push(Held { route: route.clone(), name, says: (icon, says), what: What::Terminals { ids: all, requests }, stood, written });
         self.offer_last(view);
     }
 
