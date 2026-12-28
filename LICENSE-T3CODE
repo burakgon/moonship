@@ -17,6 +17,7 @@ and Kotlin. That is in
       crates/moonship/tests/markdown/growing.json
   what is a remark or an Insight in one
       crates/moonship/src/app/talk/apart.rs
+      mobile/Bridge/Sources/MoonshipBridge/ChatApart.swift
       crates/moonship/tests/markdown/cases.json, the cases of those in `more`
   lists and blocks of code in a field one writes in
       crates/moonship/src/app/multiline/

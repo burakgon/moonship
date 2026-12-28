@@ -151,6 +151,7 @@ final class VisualPages {
     @ObservationIgnored var opens: (DrawnPage) -> Void = { _ in }
 
     @ObservationIgnored private var pages = [String: VisualPage]()
+    @ObservationIgnored private var previews = [(code: String, page: VisualPage)]()
     /// The answers that a page was asked for by, each with whether its turn was over then.
     @ObservationIgnored private var asked = [String: [String: Bool]]()
     /// Those near to what is in sight, the nearest to its end first.
@@ -188,6 +189,16 @@ final class VisualPages {
         let page = VisualPage(file)
         pages[file] = page
         if let heights = heights[file] { page.knows(heights) }
+        return page
+    }
+
+    /// A page that an answer has as code, to be looked at: made of that code here. Of those that were looked at
+    /// some stay.
+    func preview(_ code: String) -> VisualPage {
+        if let at = previews.firstIndex(where: { $0.code == code }) { return previews[at].page }
+        let page = VisualPage("code \(UUID().uuidString)")
+        page.drawn = .init(stamp: page.file, html: VisualRules.sealed(code), runs: false, sealed: true)
+        previews = previews.suffix(7) + [(code, page)]
         return page
     }
 

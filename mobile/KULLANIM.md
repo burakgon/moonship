@@ -447,6 +447,23 @@ bekler, bu da uygulama kapanana kadar o konuşmanın sayfalarını çizer. **Kop
 ve **Yanıtla** yalnızca çevresindeki sözleri alır. Bunun için bilgisayarda
 Moonship 0.52 gerekir.
 
+Yanıtta kod olarak duran bir HTML sayfasının **Önizlemeyi Göster** düğmesi vardır
+(0.53): sayfa, kodunun yerinde göründüğü hâliyle durur. İçinde hiçbir betik
+çalışmaz, onun için hiçbir şey yüklenmez.
+
+Ajan, bilgisayarının tarayıcısında bir sayfayla çalışırken o sayfa sohbetin bir
+köşesinde küçük durur (0.53). Başka bir köşeye sürükleyin. Dokununca tarayıcı o
+sayfada açılır; **X** onu, ajan başka bir turda yeniden tarayıcıda çalışana kadar
+kaldırır. Alanın, bir kartın ya da son satırın üstüne gelmez.
+
+Aynı iş birkaç ajana verildiyse alanın üstünde bu söylenir (0.53).
+**Karşılaştır** her birinin neyi değiştirdiğini, son testlerini ve son yanıtını
+gösterir. **Bunu Tut** diğerlerinde ne olduğunu söyler, bir kez sorar ve onları
+arşivler: hiçbir şey silinmez, **Geri Al** onları geri getirir. Belleği azalan
+bir bilgisayarda çok bellek kullanan ajan da orada söylenir; o anda
+uyutulabiliyorsa yanında **Uykuya Al** durur. Birlikte başlayan alt ajanların hepsi
+tek bir **Durdur** ile durur.
+
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Büyüt** düğmesine dokununca bütün ekranda açılır, iki parmakla yaklaşır,

@@ -47,6 +47,9 @@ struct ChatAsked: Equatable {
             switch block {
             case .table(_, let head, let rows): ChatTable.least(head: head, rows: rows, size: cell)
             case .quote(let inside): widest(inside, cell: cell) + 13
+            case .callout(_, let inside): widest(inside, cell: cell) + 15.5
+            case .folded(_, _, let inside): widest(inside, cell: cell) + 22
+            case .notes(let notes): (notes.map { widest($0.blocks, cell: cell) }.max() ?? 0) + 24
             case .list(_, _, let items): (items.map { widest($0.blocks, cell: cell) }.max() ?? 0) + ChatType.mark + 8
             default: 0
             }

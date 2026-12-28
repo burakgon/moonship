@@ -90,6 +90,25 @@ import WebKit
         return Data(all)
     }
 
+    /// The whole document of a page somebody wrote as code, to be looked at: no script of it runs, and it reaches
+    /// no place and no file. The program makes those of a drawn page (`chat/visuals/document.rs`), and this is what
+    /// it says over one with a picture in it.
+    static func sealed(_ page: String) -> String {
+        """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline' data: blob:; font-src data: blob:; img-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; media-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+        <meta http-equiv="x-dns-prefetch-control" content="off">
+        <meta name="referrer" content="no-referrer">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style id="moonship-theme"></style>
+        <style>html{background:var(--background);color:var(--foreground);font:14px/1.5 var(--font-sans);-webkit-text-size-adjust:100%}body{margin:0}code,pre,kbd,samp{font-family:var(--font-mono)}</style>
+
+        """ + page
+    }
+
     // MARK: The scripts of ours
 
     /// In the page's own world, and in that of whatever it holds, before anything else runs there. A call

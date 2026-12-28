@@ -39,18 +39,7 @@ struct LinkedFile: Equatable {
 extension MarkdownBlock {
     /// The same with a link at each place where plain words name one of `files`.
     func linking(_ files: [LinkedFile]) -> Self {
-        func all(_ spans: [MarkdownSpan]) -> [MarkdownSpan] { spans.flatMap { $0.linking(files) } }
-        switch self {
-        case .paragraph(let spans): return .paragraph(all(spans))
-        case .heading(let level, let spans): return .heading(level: level, spans: all(spans))
-        case .quote(let blocks): return .quote(blocks.map { $0.linking(files) })
-        case .list(let ordered, let start, var items):
-            for at in items.indices { items[at].blocks = items[at].blocks.map { $0.linking(files) } }
-            return .list(ordered: ordered, start: start, items: items)
-        case .table(let align, let head, let rows):
-            return .table(align: align, head: head.map(all), rows: rows.map { $0.map(all) })
-        case .code, .formula, .rule, .page, .pictures: return self
-        }
+        each { $0.flatMap { $0.linking(files) } }
     }
 }
 

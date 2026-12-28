@@ -7,6 +7,10 @@ public struct MarkdownSpan: Equatable, Sendable {
     public var italic = false
     public var strike = false
     public var code = false
+    /// Lower and higher than the words beside it, underlined, marked, and small: what small HTML says of words.
+    public var sub = false, sup = false, under = false, mark = false, small = false
+    /// The name of a note at the foot of the answer (`MarkdownNote`), as `[^1]`: its link leads there.
+    public var note = false
     /// "" while the link is still being written.
     public var link: String?
     /// The formula it is, without its signs: its text has them, for where
@@ -15,6 +19,11 @@ public struct MarkdownSpan: Equatable, Sendable {
     /// The words of a picture, `![words](target)`: a link to it, where nothing
     /// shows it. One without words has its target for them.
     public var picture = false
+    /// The words of one that stands in a link, `[![Build](build.svg)](…)`: they lead where that does.
+    public var badge = false
+    /// Which of its line breaks were meant, and no line that was full: those after two blanks or a backslash, and
+    /// `<br>`. By their place in its text, in UTF-16.
+    public var breaks = [Int]()
 
     public init(
         _ text: String, bold: Bool = false, italic: Bool = false, strike: Bool = false, code: Bool = false,
@@ -32,7 +41,16 @@ public struct MarkdownSpan: Equatable, Sendable {
     /// Whether the two are read as one. A formula is always one of its own, and so is a picture.
     func sameStyle(_ other: Self) -> Bool {
         bold == other.bold && italic == other.italic && strike == other.strike && code == other.code
+            && sub == other.sub && sup == other.sup && under == other.under && mark == other.mark && small == other.small
             && link == other.link && formula == nil && other.formula == nil && !picture && !other.picture
+            && !note && !other.note && badge == other.badge
+    }
+
+    /// The same words with those of `other` behind them.
+    mutating func add(_ other: Self) {
+        let long = other.breaks.isEmpty ? 0 : text.utf16.count
+        breaks += other.breaks.map { $0 + long }
+        text += other.text
     }
 }
 
@@ -54,6 +72,12 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     /// `\]`: what stands between the signs, and all of it as written.
     case formula(text: String, written: String)
     case quote([MarkdownBlock])
+    /// A remark set apart from the words around it, by what it is.
+    case callout(MarkdownRemark, [MarkdownBlock])
+    /// A part that folds: its title, empty where it has none, whether it is open at first, and what is in it.
+    case folded(title: [MarkdownSpan], open: Bool, blocks: [MarkdownBlock])
+    /// What `[^1]: …` says for the `[^1]` in the words, where that was written.
+    case notes([MarkdownNote])
     case list(ordered: Bool, start: Int, items: [MarkdownItem])
     case rule
     /// Alignment per column: none, left, center or right.
@@ -70,9 +94,9 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
 public struct MarkdownPlace: Equatable, Sendable {
     public let from: Int
     public let to: Int
-    /// Those of the blocks in a quote, or in an item.
+    /// Those of the blocks in a quote, a remark, a part that folds, or in an item.
     public var blocks = [MarkdownPlace]()
-    /// Those of a list's items.
+    /// Those of a list's items, or of notes.
     public var items = [MarkdownPlace]()
 
     public var lines: ClosedRange<Int> { from...to }
@@ -89,7 +113,9 @@ public enum ChatMarkdown {
 
     /// Its words as one paragraph: the marks within a line are read, and
     /// nothing at a line's start makes a list or a heading of it.
-    public static func inline(_ text: String) -> [MarkdownSpan] { Spans(Array(text), pipes: []).read(open: false) }
+    public static func inline(_ text: String) -> [MarkdownSpan] {
+        MarkdownNotes.settled(Spans(Array(text), pipes: []).read(open: false))
+    }
 
     /// The lines of a text, as they are counted and quoted.
     public static func lines(_ source: String) -> [String] {
@@ -108,9 +134,14 @@ public enum ChatMarkdown {
         var lines = lines(source)
         if open, let last = lines.last {
             let marks = last.trimmingCharacters(in: .whitespaces)
-            if (1...2).contains(marks.count) && marks.allSatisfy({ "`~-*_+=".contains($0) }) { lines.removeLast() }
+            if (1...2).contains(marks.count) && marks.allSatisfy({ "`~-*_+=".contains($0) }) || MarkdownInsight.isBegun(last)
+                || MarkdownFolded.isBegun(last) || MarkdownNotes.isBegun(last)
+            {
+                lines.removeLast()
+            }
         }
-        return Blocks(lines: lines, first: first, open: open, depth: 0).read()
+        let read = Blocks(lines: lines, first: first, open: open, depth: 0).read()
+        return source.contains("[^") ? (MarkdownNotes.settled(read.blocks, open: open), read.places) : read
     }
 
     /// Its first words without their marks, in one line: for a row that says
@@ -154,12 +185,14 @@ public enum ChatMarkdown {
     }
 
     private static func words(_ blocks: [MarkdownBlock]) -> String {
-        func said(_ spans: [MarkdownSpan]) -> String { spans.map { $0.formula ?? $0.text }.joined() }
+        func said(_ spans: [MarkdownSpan]) -> String { spans.map { $0.note ? "" : $0.formula ?? $0.text }.joined() }
         return blocks.map { block in
             switch block {
             case .paragraph(let spans), .heading(_, let spans): said(spans)
             case .code(_, let text, _, _), .formula(let text, _): text
-            case .quote(let inside): words(inside)
+            case .quote(let inside), .callout(_, let inside): words(inside)
+            case .folded(let title, _, let inside): said(title) + " " + words(inside)
+            case .notes(let notes): words(notes.flatMap(\.blocks))
             // Its items stand under each other: in a line they need a sign between them.
             case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
             case .rule, .page, .pictures: ""
@@ -181,7 +214,8 @@ public struct MarkdownReading: Sendable {
 
     public mutating func blocks(of text: String, open: Bool = false) -> [MarkdownBlock] {
         if open == self.open, text == self.text { return blocks }
-        let kept = self.open && Self.isBegun(text, with: self.text) ? over : 0
+        // Which names in the words are those of notes is told by all of them.
+        let kept = self.open && Self.isBegun(text, with: self.text) && !text.contains("[^") ? over : 0
         let line = kept > 0 ? places[kept].from : 1
         let rest = kept > 0 ? Self.lines(of: text, from: line) : text
         let read = ChatMarkdown.placed(rest, open: open, first: line)
@@ -216,7 +250,7 @@ public struct MarkdownReading: Sendable {
 }
 
 /// The column where a line's text starts; a tab counts to the next multiple of four.
-private func spaces(_ line: String) -> Int {
+func spaces(_ line: String) -> Int {
     var column = 0
     for character in line {
         if character == " " {
@@ -231,11 +265,11 @@ private func spaces(_ line: String) -> Int {
 }
 
 /// The line without its leading spaces and tabs.
-private func text(of line: String) -> Substring { line.drop { $0 == " " || $0 == "\t" } }
-private func isBlank(_ line: String) -> Bool { line.allSatisfy { $0 == " " || $0 == "\t" } }
+func text(of line: String) -> Substring { line.drop { $0 == " " || $0 == "\t" } }
+func isBlank(_ line: String) -> Bool { line.allSatisfy { $0 == " " || $0 == "\t" } }
 /// The line without up to `count` columns of its leading space; a tab cut
 /// in two leaves the rest of its columns as spaces. Other tabs stay.
-private func dropping(_ count: Int, of line: String) -> String {
+func dropping(_ count: Int, of line: String) -> String {
     var column = 0
     var index = line.startIndex
     while index < line.endIndex, column < count {
@@ -355,13 +389,18 @@ private struct Blocks {
         guard closes(inner) == true else { return nil }
         let whole = written.joined(separator: "\n")
         let said = whole.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
-        return said.isEmpty ? nil : (.formula(text: said, written: whole), at + written.count)
+        // `\[!NOTE\]` is the mark of a remark, written so that it is none.
+        guard !said.isEmpty, pair == 0 || MarkdownRemark.marked("[\(said)]") == nil else { return nil }
+        return (.formula(text: said, written: whole), at + written.count)
     }
 
     func read() -> (blocks: [MarkdownBlock], places: [MarkdownPlace]) {
         var blocks = [MarkdownBlock]()
         var none = [0, 0]
         var places = [MarkdownPlace]()
+        // Where the parts that fold end, once it was looked for.
+        var folds: MarkdownFolded.Ends?
+        let isDeep = depth >= ChatMarkdown.deepest
         var at = 0
         while at < lines.count {
             let line = lines[at]
@@ -384,16 +423,67 @@ private struct Blocks {
             } else if rule(line) {
                 blocks.append(.rule)
                 at += 1
-            } else if depth < ChatMarkdown.deepest, quoted(line) != nil {
+            } else if !isDeep, let blanks = MarkdownInsight.begins(line, open: open && last) {
+                let (inner, next) = MarkdownInsight.lines(lines, from: at + 1, blanks: blanks, open: open)
+                let said = Blocks(lines: inner, first: from + 1, open: open && next == nil, depth: depth + 1).read()
+                blocks.append(.callout(.insight, said.blocks))
+                at = next ?? lines.count
+                inside = MarkdownPlace(from: from, to: first + at - 1, blocks: said.places)
+            } else if !isDeep, let part = MarkdownFolded(lines, at: at, &folds, open: open) {
+                at = part.next
+                if part.comes { continue }
+                let inner = Blocks(
+                    lines: part.lines, first: first + part.first, open: open && !part.isClosed, depth: depth + 1
+                ).read()
+                blocks.append(
+                    .folded(title: spans(Array(part.title), end: part.more), open: part.isOpen, blocks: inner.blocks))
+                inside = MarkdownPlace(from: from, to: first + at - 1, blocks: inner.places)
+                if let after = part.after, let place = inside {
+                    // What stands behind its end is a paragraph of its own.
+                    let rest = Blocks(lines: [after], first: place.to, open: open && at == lines.count, depth: depth + 1)
+                        .read()
+                    blocks += rest.blocks
+                    places += [place] + rest.places
+                    continue
+                }
+            } else if !isDeep, quoted(line) != nil {
                 var inner = [String]()
                 while at < lines.count, let rest = quoted(lines[at]) {
                     inner.append(rest)
                     at += 1
                 }
-                let quote = Blocks(lines: inner, first: from, open: open && at == lines.count, depth: depth + 1).read()
-                blocks.append(.quote(quote.blocks))
+                let isOpen = open && at == lines.count
+                let marked = inner.firstIndex { !isBlank($0) }
+                let remark = marked.flatMap { MarkdownRemark.marked(inner[$0]) }
+                // Its mark is not shown, nor while it is being written.
+                var skips = remark != nil ? marked.map { $0 + 1 } ?? 0 : 0
+                if isOpen, remark == nil, let marked, marked + 1 == inner.count, MarkdownRemark.half(inner[marked]) {
+                    skips = inner.count
+                }
+                let quote = Blocks(
+                    lines: Array(inner[skips...]), first: from + skips, open: isOpen, depth: depth + 1
+                ).read()
+                blocks.append(remark.map { .callout($0, quote.blocks) } ?? .quote(quote.blocks))
                 inside = MarkdownPlace(from: from, to: first + at - 1, blocks: quote.places)
-            } else if depth < ChatMarkdown.deepest, let mark = ListMark(line) {
+            } else if !isDeep, MarkdownNotes.begins(line) != nil {
+                var (notes, items) = ([MarkdownNote](), [MarkdownPlace]())
+                while at < lines.count, let note = MarkdownNotes.begins(lines[at]) {
+                    let (inner, next) = MarkdownNotes.lines(lines, at: at, says: note.says) { interrupts($0, &none) }
+                    let said = Blocks(
+                        lines: inner, first: first + at, open: open && next == lines.count, depth: depth + 1
+                    ).read()
+                    notes.append(MarkdownNote(name: note.name, blocks: said.blocks))
+                    items.append(MarkdownPlace(from: first + at, to: first + next - 1, blocks: said.places))
+                    at = next
+                    // The next may stand after an empty line.
+                    guard let then = (next..<lines.count).first(where: { !isBlank(lines[$0]) }),
+                        MarkdownNotes.begins(lines[then]) != nil
+                    else { break }
+                    at = then
+                }
+                blocks.append(.notes(notes))
+                inside = MarkdownPlace(from: from, to: items.last?.to ?? from, items: items)
+            } else if !isDeep, let mark = ListMark(line) {
                 let list = list(at, mark, &none)
                 blocks.append(list.block)
                 at = list.next
@@ -402,12 +492,18 @@ private struct Blocks {
                 blocks.append(table.block)
                 at = table.next
             } else {
-                var text = [String]()
+                var text = [Character]()
+                // Where a line ends that two blanks do not let go on.
+                var breaks = Set<Int>()
                 while at < lines.count, !isBlank(lines[at]), text.isEmpty || !interrupts(at, &none) {
-                    text.append(lines[at].trimmingCharacters(in: .whitespaces))
+                    if !text.isEmpty {
+                        if lines[at - 1].hasSuffix("  ") { breaks.insert(text.count) }
+                        text.append("\n")
+                    }
+                    text += lines[at].trimmingCharacters(in: .whitespaces)
                     at += 1
                 }
-                blocks.append(.paragraph(spans(Array(text.joined(separator: "\n")), end: at == lines.count)))
+                blocks.append(.paragraph(spans(text, breaks: breaks, end: at == lines.count)))
             }
             places.append(inside ?? MarkdownPlace(from: from, to: first + at - 1))
         }
@@ -415,8 +511,10 @@ private struct Blocks {
     }
 
     /// Inline spans; only the very end of the text is open.
-    private func spans(_ text: [Character], pipes: Set<Int> = [], end: Bool) -> [MarkdownSpan] {
-        Spans(text, pipes: pipes).read(open: open && end)
+    private func spans(
+        _ text: [Character], pipes: Set<Int> = [], breaks: Set<Int> = [], end: Bool
+    ) -> [MarkdownSpan] {
+        Spans(text, pipes: pipes, breaks: breaks).read(open: open && end)
     }
 
     private func spans(_ cell: Cell, end: Bool) -> [MarkdownSpan] { spans(cell.text, pipes: cell.pipes, end: end) }
@@ -424,7 +522,7 @@ private struct Blocks {
     /// Whether the line at `at` starts a block that ends a paragraph.
     private func interrupts(_ at: Int, _ none: inout [Int]) -> Bool {
         let line = lines[at]
-        if fence(at) != nil || formula(at, &none) != nil || heading(line) != nil || rule(line) { return true }
+        if fence(at) != nil || formula(at, &none) != nil || heading(line) != nil || rule(line) || apart(line) { return true }
         if depth < ChatMarkdown.deepest, quoted(line) != nil { return true }
         if depth < ChatMarkdown.deepest, let mark = ListMark(line), !mark.rest.isEmpty,
             !mark.ordered || mark.number == 1
@@ -432,6 +530,13 @@ private struct Blocks {
             return true
         }
         return tableHead(at) != nil
+    }
+
+    /// Whether a line begins what stands apart from the words, or a paragraph of its own where it does not come to be
+    /// that.
+    private func apart(_ line: String) -> Bool {
+        depth < ChatMarkdown.deepest
+            && (MarkdownInsight.interrupts(line) || MarkdownFolded.interrupts(line) || MarkdownNotes.begins(line) != nil)
     }
 
     private func quoted(_ line: String) -> String? {
@@ -460,6 +565,9 @@ private struct Blocks {
     }
 
     private func rule(_ line: String) -> Bool {
+        if line.contains("<") {
+            return ["<hr>", "<hr/>", "<hr />"].contains(line.trimmingCharacters(in: .whitespaces).lowercased())
+        }
         guard spaces(line) <= 3 else { return false }
         let marks = line.filter { $0 != " " && $0 != "\t" }
         guard marks.count >= 3, let mark = marks.first, "-*_".contains(mark) else { return false }
@@ -558,7 +666,7 @@ private struct Blocks {
     private func startsBlock(_ at: Int, _ none: inout [Int]) -> Bool {
         let line = lines[at]
         return fence(at) != nil || formula(at, &none) != nil || heading(line) != nil || rule(line)
-            || quoted(line) != nil || ListMark(line) != nil
+            || quoted(line) != nil || ListMark(line) != nil || apart(line)
     }
 
     // MARK: Tables
@@ -732,10 +840,13 @@ private struct Spans {
     /// Where the formula in a line that begins at each letter ends, 0 where
     /// none begins; empty for a text without any.
     private var formulas = [Int]()
+    /// Which of its line breaks were meant.
+    private let breaks: Set<Int>
 
     /// `pipes`: which of its letters are a `|` that was written `\|`.
-    init(_ text: [Character], pipes: Set<Int>) {
+    init(_ text: [Character], pipes: Set<Int>, breaks: Set<Int> = []) {
         self.text = text
+        self.breaks = breaks
         formulas = ends(pipes)
     }
 
@@ -855,7 +966,7 @@ private struct Spans {
         var merged = [MarkdownSpan]()
         for span in spans where !span.text.isEmpty {
             if let last = merged.last, last.sameStyle(span) {
-                merged[merged.count - 1].text += span.text
+                merged[merged.count - 1].add(span)
             } else {
                 merged.append(span)
             }
@@ -924,9 +1035,7 @@ private struct Spans {
 
     private func styled(_ style: MarkdownSpan, _ mark: Character, _ size: Int) -> MarkdownSpan {
         var style = style
-        if mark == "`" {
-            style.code = true
-        } else if mark == "~" {
+        if mark == "~" {
             style.strike = true
         } else {
             if size != 2 { style.italic = true }
@@ -937,31 +1046,22 @@ private struct Spans {
 
     // MARK: Tags
 
-    /// What of HTML is read (0.49), beside a line break and a comment: these in pairs, with nothing
-    /// in them but their name, each as the marks that it stands for. All else is text.
-    private static let tags: [(name: [Character], mark: Character, size: Int)] = [
-        ("b", "*", 2), ("strong", "*", 2), ("i", "*", 1), ("em", "*", 1), ("s", "~", 2), ("del", "~", 2),
-        ("code", "`", 1), ("kbd", "`", 1), ("samp", "`", 1),
-    ].map { (Array($0.0), $0.1, $0.2) }
-
     private enum Tag {
         /// Up to where a line break, or a comment, goes.
         case line(Int), comment(Int)
         /// What the two of a pair have between them, how it looks, and where the second one ends.
         case pair(Range<Int>, MarkdownSpan, Int)
-    }
-
-    /// Whether `name` stands at `at`, in any case, and `>` right behind it.
-    private func named(_ c: [Character], _ at: Int, _ name: [Character]) -> Bool {
-        let end = at + name.count
-        return end < c.count && c[end] == ">"
-            && zip(c[at..<end], name).allSatisfy { $0 == $1 || $0.isASCII && $0.lowercased() == String($1) }
+        /// The words of a picture, which lead to it, or stand in a link; and where its tag ends.
+        case picture(MarkdownSpan, Int)
     }
 
     /// The tag at the `<` that stands at `at`. `end`: the text ends where the stream does, and one
-    /// that nothing ends goes up to there. `none`: those that nothing ends from here on, -1 a comment.
-    private func tag(_ c: [Character], _ at: Int, _ style: MarkdownSpan, end: Bool, _ none: inout Set<Int>) -> Tag? {
-        if let line = ["br", "br/", "br /"].first(where: { named(c, at + 1, Array($0)) }) {
+    /// that nothing ends goes up to there. `none`: those that nothing ends from here on, -1 a comment, -2 a link.
+    /// `links`: these words are in no link.
+    private func tag(
+        _ c: [Character], _ at: Int, _ style: MarkdownSpan, links: Bool, end: Bool, _ none: inout Set<Int>
+    ) -> Tag? {
+        if let line = ["br", "br/", "br /"].first(where: { MarkdownTag.named(c, at + 1, $0) }) {
             // The line's end behind it in the source is the same one.
             var after = at + 2 + line.count
             while after < c.count, c[after] == " " { after += 1 }
@@ -974,23 +1074,41 @@ private struct Spans {
             if close == nil { none.insert(-1) }
             return close.map { .comment($0 + 3) } ?? (end ? .comment(c.count) : nil)
         }
-        guard let kind = Self.tags.firstIndex(where: { named(c, at + 1, $0.name) }) else { return nil }
-        let (name, mark, size) = Self.tags[kind]
-        let from = at + 2 + name.count, look = styled(style, mark, size)
-        let close = none.contains(kind) ? nil : (from..<c.count).first {
-            c[$0] == "<" && $0 + 1 < c.count && c[$0 + 1] == "/" && named(c, $0 + 2, name)
+        /// What is between it and the first `</name>` from `from` on, or, of one that is being written, up to the end.
+        func pair(_ from: Int, _ name: some Collection<Character>, _ kind: Int, _ look: MarkdownSpan) -> Tag? {
+            let close = none.contains(kind) ? nil : (from..<c.count).first {
+                c[$0] == "<" && $0 + 1 < c.count && c[$0 + 1] == "/" && MarkdownTag.named(c, $0 + 2, name)
+            }
+            if let close { return .pair(from..<close, look, close + 3 + name.count) }
+            none.insert(kind)
+            return end ? .pair(from..<c.count, look, c.count) : nil
         }
-        if let close { return .pair(from..<close, look, close + 3 + name.count) }
-        none.insert(kind)
-        return end ? .pair(from..<c.count, look, c.count) : nil
+        var look = style
+        if let (said, past) = MarkdownTag.said(c, at, "img") {
+            guard let target = MarkdownTag.target(said["src"]) else { return nil }
+            look.text = said["alt"]?.nonEmpty ?? target
+            // In a link it is the words of that.
+            if links { (look.link, look.picture) = (target, true) } else { look.badge = true }
+            return .picture(look, past)
+        }
+        if links, let (said, from) = MarkdownTag.said(c, at, "a") {
+            guard let target = MarkdownTag.target(said["href"]) else { return nil }
+            look.link = target
+            return pair(from, "a", -2, look)
+        }
+        guard let kind = MarkdownTag.pairs.firstIndex(where: { MarkdownTag.named(c, at + 1, $0.name) }) else { return nil }
+        let (name, looks) = MarkdownTag.pairs[kind]
+        looks(&look)
+        return pair(at + 2 + name.count, name, kind, look)
     }
 
-    /// Whether what a text that streams ends with is a tag half written.
-    private func half(_ c: [Character], _ at: Int) -> Bool {
-        var written = c[(at + 1)...].prefix(9)
-        if written.first == "/" { written.removeFirst() }
-        let begun = String(written).lowercased()
-        return (Self.tags.map { String($0.name) } + ["br/", "br /", "!--"]).contains { $0.hasPrefix(begun) }
+    /// Where the name of a note ends that stands at `at` in the words, as `[^1]`: a link of that name is one.
+    private func note(_ c: [Character], from: Int, _ at: Int, _ reach: inout Reach) -> Int? {
+        guard at + 1 < c.count, c[at + 1] == "^", case let close = reach.label[at + 1], close < c.count,
+            MarkdownNotes.isName(c[(at + 2)..<close]),
+            link(c, from: from, at, MarkdownSpan(""), depth: ChatMarkdown.deepest, image: false, end: false, &reach) == nil
+        else { return nil }
+        return close + 1
     }
 
     /// The spans of the part `c` of the text, which begins at `from`. `end`:
@@ -1000,12 +1118,13 @@ private struct Spans {
     ) -> [MarkdownSpan] {
         var out = [MarkdownSpan]()
         var plain = ""
+        var meant = [Int]()
         func flush() {
             guard !plain.isEmpty else { return }
             var span = style
-            span.text = plain
+            (span.text, span.breaks) = (plain, meant)
             out.append(span)
-            plain = ""
+            (plain, meant) = ("", [])
         }
         var reach = Reach(c)
         // Marks that nothing closed, and those that only more of them did:
@@ -1028,7 +1147,9 @@ private struct Spans {
                     plain.append(c[at + 1])
                     at += 2
                 } else if at + 1 < c.count, c[at + 1] == "\n" {
-                    at += 1
+                    meant.append(plain.utf16.count)
+                    plain.append("\n")
+                    at += 2
                 } else {
                     plain.append(character)
                     at += 1
@@ -1091,8 +1212,32 @@ private struct Spans {
                     plain.append(character)
                     at += 1
                 }
+            case "!" where !links && style.link != nil && at + 1 < c.count && c[at + 1] == "[":
+                if let one = link(c, from: from, at + 1, style, depth: depth, image: true, end: false, &reach),
+                    var shown = one.spans.first
+                {
+                    flush()
+                    (shown.link, shown.picture, shown.badge) = (style.link, false, true)
+                    out.append(shown)
+                    at = one.next
+                } else {
+                    plain.append(character)
+                    at += 1
+                }
             case "[" where links && depth < ChatMarkdown.deepest:
-                if let link = link(c, from: from, at, style, depth: depth, image: false, end: end, &reach) {
+                if let past = note(c, from: from, at, &reach) {
+                    flush()
+                    var span = style
+                    (span.text, span.note) = (String(c[(at + 2)..<(past - 1)]), true)
+                    span.link = MarkdownNotes.to + span.text
+                    out.append(span)
+                    at = past
+                } else if end, at + 1 < c.count, c[at + 1] == "^",
+                    at + 2 == c.count || MarkdownNotes.isName(c[(at + 2)...])
+                {
+                    // One that is being written.
+                    at = c.count
+                } else if let link = link(c, from: from, at, style, depth: depth, image: false, end: end, &reach) {
                     flush()
                     out += link.spans
                     at = link.next
@@ -1110,11 +1255,12 @@ private struct Spans {
                     span.link = span.text
                     out.append(span)
                     at = close + 1
-                } else if depth < ChatMarkdown.deepest, end, half(c, at) {
+                } else if depth < ChatMarkdown.deepest, end, MarkdownTag.half(c, at) {
                     at = c.count
-                } else if depth < ChatMarkdown.deepest, let tag = tag(c, at, style, end: end, &none) {
+                } else if depth < ChatMarkdown.deepest, let tag = tag(c, at, style, links: links, end: end, &none) {
                     switch tag {
                     case .line(let next):
+                        meant.append(plain.utf16.count)
                         plain.append("\n")
                         at = next
                     case .comment(let next):
@@ -1122,8 +1268,12 @@ private struct Spans {
                     case .pair(let inside, let look, let next):
                         flush()
                         out += parse(
-                            Array(c[inside]), from: from + inside.lowerBound, look, depth: depth + 1, links: links,
-                            end: end && inside.upperBound == c.count)
+                            Array(c[inside]), from: from + inside.lowerBound, look, depth: depth + 1,
+                            links: links && look.link == nil, end: end && inside.upperBound == c.count)
+                        at = next
+                    case .picture(let shown, let next):
+                        flush()
+                        out.append(shown)
                         at = next
                     }
                 } else {
@@ -1143,6 +1293,7 @@ private struct Spans {
                     at += 1
                 }
             default:
+                if !breaks.isEmpty, character == "\n", breaks.contains(from + at) { meant.append(plain.utf16.count) }
                 plain.append(character)
                 at += 1
             }
@@ -1227,4 +1378,8 @@ private struct Spans {
         }
         return (label(close, link: target), cursor + 1)
     }
+}
+
+extension String {
+    fileprivate var nonEmpty: String? { isEmpty ? nil : self }
 }

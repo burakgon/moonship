@@ -66,10 +66,16 @@ import UIKit
             (.block, String(repeating: "x+", count: 5000), .large),
         ] {
             let one = try await drawn(what, text)
-            #expect(one.drawn == nil && one.why == why, "\(text.prefix(40)): \(String(describing: one.why))")
+            // What is wrong in a line is told by what draws it.
+            let plain = if case .line(let at, let said) = one.why, !said.isEmpty { ChatDrawing.Why.line(at) } else { one.why }
+            #expect(one.drawn == nil && plain == why, "\(text.prefix(40)): \(String(describing: one.why))")
         }
         let english = Bundle(for: ChatDrawingsMarker.self)
         #expect(ChatDrawing.Why.line(3).words(bundle: english) == "Not drawn: line 3 could not be read.")
+        #expect(
+            ChatDrawing.Why.line(3, said: "unexpected edge.").words(bundle: english)
+                == "Not drawn: line 3 could not be read: unexpected edge.")
+        #expect(ChatDrawing.Why.slow.words(bundle: english) == "Not drawn: it took too long.")
         #expect(ChatDrawing.Why.kind.words(bundle: english) == "Not drawn: Moonship cannot draw this kind yet.")
         #expect(ChatDrawing.Why.large.words(bundle: english) == "Not drawn: it is too large.")
         #expect(ChatDrawing.Why.formula.words(bundle: english) == "Not drawn: this formula could not be read.")

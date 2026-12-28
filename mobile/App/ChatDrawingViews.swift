@@ -65,15 +65,16 @@ struct ChatDrawingButton: View {
 /// Why something is not drawn, and Try Again where that may help.
 struct ChatNotDrawn: View {
     let why: ChatDrawing.Why
+    var one: ChatDrawing?
 
     var body: some View {
         HStack(spacing: 4) {
             Text(verbatim: why.words()).chatFont(size: ChatType.small).foregroundStyle(Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("chat-not-drawn")
-            if why == .failed {
+            if why == .failed || why == .slow && one != nil {
                 Button {
-                    ChatDrawings.shared.tryAgain()
+                    if why == .slow, let one { ChatDrawings.shared.tryAgain(one) } else { ChatDrawings.shared.tryAgain() }
                 } label: {
                     Text("Try Again").chatFont(size: ChatType.small, weight: .semibold).padding(.horizontal, 6)
                         .frame(minHeight: 44).contentShape(.rect)
@@ -206,7 +207,7 @@ struct ChatFormula: View {
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         words
-                        if let why = one.why { ChatNotDrawn(why: why) }
+                        if let why = one.why { ChatNotDrawn(why: why, one: one) }
                     }
                 }
             }

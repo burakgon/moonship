@@ -2,6 +2,21 @@ import AVFAudio
 import MoonshipBridge
 import SwiftUI
 
+/// Why nothing of an answer is read.
+enum AloudLost: Equatable {
+    /// This device has no voice at all.
+    case voiceless
+    /// The voice that was asked never began.
+    case silent
+
+    var words: LocalizedStringResource {
+        switch self {
+        case .voiceless: "This could not be read aloud: this device has no voice of its own."
+        case .silent: "This could not be read aloud: no voice of this device began to read."
+        }
+    }
+}
+
 /// Who says the words of an answer. What it tells is told with the number of the words it was given.
 @MainActor protocol AloudVoice: AnyObject {
     /// Says these after those it was given before, `rate` times as fast as people talk.
@@ -33,7 +48,7 @@ import SwiftUI
     static let rates = [0.75, 1, 1.25, 1.5]
 
     let item: String
-    let speech: AloudSpeech
+    private(set) var speech: AloudSpeech
     private(set) var isPaused = false
     /// The voice takes its time to begin.
     private(set) var prepares = false
@@ -176,6 +191,19 @@ import SwiftUI
         return true
     }
 
+    /// The person folded or opened a part of it: what is to be read now is this. It goes on where it was, and ends
+    /// where that is folded away with all after it.
+    func reads(_ other: AloudSpeech) {
+        guard !ended else { return }
+        let place = speech.written(at, at + 1).first
+        guard let to = place.flatMap({ other.said(of: $0.path, at: $0.from) }) else {
+            speech = other
+            return end()
+        }
+        speech = other
+        if isPaused { at = to } else { reads(from: to) }
+    }
+
     /// The view goes along again.
     func back() {
         rests = .now
@@ -306,21 +334,28 @@ import SwiftUI
 
 extension ChatFeed {
     /// Whether an answer can be read aloud: it is whole, and has words.
-    func readsAloud(_ answer: ChatItem) -> Bool { within == nil && !answer.open && !answer.copied.isEmpty }
+    func readsAloud(_ answer: ChatItem) -> Bool { !answer.open && !answer.copied.isEmpty }
 
     /// Reads an answer aloud, and nothing else any more.
     func readAloud(_ answer: ChatItem) {
         let voice = PhoneVoice()
-        let speech = AloudSpeech(read.blocks(answer))
+        let blocks = read.blocks(answer)
+        // What is folded away is not read, and what a person opened is.
+        let told = { [drawings] in
+            AloudSpeech(blocks) { drawings.folds[.init(row: answer.id, path: $0)]?.isOpen }
+        }
+        let speech = told()
         // A picture alone says nothing.
         guard !speech.isEmpty else { return }
+        guard !AVSpeechSynthesisVoice.speechVoices().isEmpty else { return aloudFailed = .voiceless }
         let reading = AloudReading(answer.id, speech, rate: Preferences.shared.aloudRate, voice: voice) {
             [weak self] failed in
             self?.aloud = nil
-            self?.aloudFailed = failed
+            self?.aloudFailed = failed ? .silent : nil
         }
         voice.hears = reading
-        aloudFailed = false
+        drawings.folded = { [weak reading] row in if row == reading?.item { reading?.reads(told()) } }
+        aloudFailed = nil
         reading.begin()
         if !reading.ended { aloud = reading }
     }

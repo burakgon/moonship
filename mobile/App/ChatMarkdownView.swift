@@ -17,6 +17,7 @@ struct ChatMarkdownView: View {
 
     var body: some View {
         ChatBlocks(blocks: blocks, said: said, places: places).environment(\.drawingShare, share)
+            .environment(\.chatNotes, ChatNotes(blocks))
             .coordinateSpace(.named(PlanLines.column))
     }
 
@@ -146,6 +147,7 @@ struct ChatBlockView: View, Equatable {
     /// Where it stands among the blocks of its answer (`ChatPiece`).
     let path: [Int]
     @Environment(\.chatInset) private var inset
+    @Environment(\.chatLights) private var lights
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @ScaledMetric(relativeTo: .body) private var text = ChatType.text
 
@@ -178,7 +180,7 @@ struct ChatBlockView: View, Equatable {
             switch look == nil || open ? "" : lang.lowercased() {
             case "mermaid": ChatDiagram(text: text, said: said, path: path)
             case "math": ChatFormula(text: text, written: nil, said: said, path: path)
-            default: ChatCode(lang: lang, file: file, text: text, said: said, path: path)
+            default: ChatCode(lang: lang, file: file, text: text, said: said, open: open, path: path)
             }
         case .formula(let text, let written):
             ChatFormula(text: text, written: written, said: said, path: path)
@@ -188,6 +190,25 @@ struct ChatBlockView: View, Equatable {
                 ChatBlocks(blocks: blocks, said: said, places: place?.blocks ?? [], path: path)
                     .foregroundStyle(Ink.secondary)
                     .environment(\.chatInset, inset + 13).environment(\.chatInk, Ink.secondary)
+            }
+        case .callout(let kind, let blocks):
+            ChatRemark(kind: kind, said: said) {
+                ChatBlocks(blocks: blocks, places: place?.blocks ?? [], path: path).environment(\.chatInset, inset + 15.5)
+            }
+        case .folded(let title, let open, let blocks):
+            ChatFolded(
+                title: title, open: open, isLit: blocks.contains { $0.has(lights) }, said: said, path: path
+            ) {
+                ChatBlocks(blocks: blocks, places: place?.blocks ?? [], path: path + [1])
+                    .environment(\.chatInset, inset + 22)
+            }
+        case .notes(let notes):
+            ChatNotesFoot(notes: notes) { at in
+                ChatBlocks(
+                    blocks: notes[at].blocks,
+                    places: place.flatMap { $0.items.indices.contains(at) ? $0.items[at].blocks : nil } ?? [],
+                    path: path + [at])
+                    .environment(\.chatInset, inset + 24)
             }
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
@@ -241,7 +262,7 @@ struct ChatBlockView: View, Equatable {
 /// The words of a paragraph or a heading. They ask themselves for all that they are written by: what
 /// holds them is equal by what was said alone (`ChatBlockView`), and SwiftUI takes a closure that
 /// holds such a view for the one it had, whatever the text size or the words looked for are since.
-private struct ChatWritten<Shown: View>: View {
+struct ChatWritten<Shown: View>: View {
     let spans: [MarkdownSpan]
     var size = ChatType.text
     var weight = Font.Weight.regular
@@ -266,6 +287,7 @@ private struct ChatWritten<Shown: View>: View {
                     scale: scale, lights: lights),
                 !formulas.isEmpty)
         }
+        .modifier(ChatNotePress(isOn: spans.contains(where: \.note)))
     }
 }
 
@@ -290,14 +312,26 @@ enum ChatSpans {
         var result = AttributedString()
         for span in spans {
             var piece = AttributedString(span.text)
+            // Raised and lowered words are smaller, as small ones are.
+            let size = span.sub || span.sup || span.note ? size * 0.72 : span.small ? size * 0.85 : size
             var font: Font =
                 span.code
                 ? .system(size: size * 0.88, weight: weight, design: .monospaced) : .system(size: size, weight: weight)
+            if span.sup || span.note { piece.baselineOffset = size * 0.42 }
+            if span.sub { piece.baselineOffset = size * -0.16 }
             if span.bold { font = font.weight(weight == .regular ? .semibold : .bold) }
             if span.italic { font = font.italic() }
             piece.font = font
             if span.strike { piece.strikethroughStyle = .single }
+            if span.under { piece.underlineStyle = .single }
+            if span.mark { piece.backgroundColor = Ink.waiting.opacity(0.28) }
             if span.code { piece.backgroundColor = Color(rgb: theme.foreground).opacity(0.08) }
+            if span.note, let link = span.link, let url = ChatNotes.url(String(link.dropFirst(2))) {
+                piece.link = url
+                piece.foregroundColor = Ink.working
+                result += piece
+                continue
+            }
             if let link = span.link, !link.isEmpty, let url = ChatLink(link)?.url ?? ChatLink.outside(link) {
                 piece.link = url
                 piece.underlineStyle = .single
@@ -457,7 +491,8 @@ struct ChatTable: View {
     }
 
     var body: some View {
-        ChatFormulas(spans: (head + rows.joined()).flatMap(\.self)) { table($0) }
+        let spans = (head + rows.joined()).flatMap(\.self)
+        ChatFormulas(spans: spans) { table($0) }.modifier(ChatNotePress(isOn: spans.contains(where: \.note)))
     }
 
     private func table(_ formulas: [String: ChatDrawing]) -> some View {
@@ -509,10 +544,10 @@ extension MarkdownBlock {
         if case .heading = self { true } else { false }
     }
 
-    /// It is made of others: a quote or a list.
+    /// It is made of others: a quote, a remark, a part that folds, a list or the notes.
     var holdsBlocks: Bool {
         switch self {
-        case .quote, .list: true
+        case .quote, .list, .callout, .folded, .notes: true
         default: false
         }
     }
@@ -529,8 +564,8 @@ extension MarkdownBlock {
             case "math": [(.block, text)]
             default: []
             }
-        case .quote(let blocks): blocks.flatMap(\.drawings)
-        case .list(_, _, let items): items.flatMap { $0.blocks.flatMap(\.drawings) }
+        case .folded(let title, _, let blocks): title.compactMap(\.drawing) + blocks.flatMap(\.drawings)
+        case .quote, .callout, .list, .notes: inside.flatMap(\.block.drawings)
         case .code, .rule, .page, .pictures: []
         }
     }

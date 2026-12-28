@@ -36,9 +36,7 @@ public struct ShownPicture: Hashable, Sendable {
     private static func shows(_ block: MarkdownBlock) -> Bool {
         switch block {
         case .paragraph(let spans): spans.first { !$0.text.allSatisfy(\.isWhitespace) }?.picture == true
-        case .quote(let blocks): blocks.contains(where: shows)
-        case .list(_, _, let items): items.contains { $0.blocks.contains(where: shows) }
-        default: false
+        default: block.inside.contains { shows($0.block) }
         }
     }
 
@@ -47,6 +45,9 @@ public struct ShownPicture: Hashable, Sendable {
             switch block {
             case .paragraph(let spans): return alone(spans, told).map(MarkdownBlock.pictures) ?? block
             case .quote(let blocks): return .quote(placed(blocks, told))
+            case .callout(let of, let blocks): return .callout(of, placed(blocks, told))
+            case .folded(let title, let open, let blocks): return .folded(title: title, open: open, blocks: placed(blocks, told))
+            case .notes(let notes): return .notes(notes.map { MarkdownNote(name: $0.name, blocks: placed($0.blocks, told)) })
             case .list(let ordered, let start, var items):
                 for at in items.indices { items[at].blocks = placed(items[at].blocks, told) }
                 return .list(ordered: ordered, start: start, items: items)
@@ -109,9 +110,7 @@ public struct ShownPicture: Hashable, Sendable {
             switch block {
             case .pictures(let shown):
                 for one in shown { if case .there(let n) = one.is { all.insert(n) } }
-            case .quote(let blocks): all.formUnion(numbers(in: blocks))
-            case .list(_, _, let items): for item in items { all.formUnion(numbers(in: item.blocks)) }
-            default: break
+            default: all.formUnion(numbers(in: block.inside.map(\.block)))
             }
         }
         return all

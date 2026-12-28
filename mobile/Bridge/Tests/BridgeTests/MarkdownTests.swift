@@ -14,6 +14,8 @@ private struct Case: Sendable {
 /// that draw diagrams and formulas, which tell whether a fence is still open.
 private let cases = read("cases")
 private let drawn = read("drawn")
+/// Remarks, parts that fold, notes at the foot and small HTML.
+private let more = read("more")
 
 private func list(_ name: String) -> [[String: Any]] {
     let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -63,7 +65,11 @@ private func json(_ spans: [MarkdownSpan]) -> [[String: Any]] {
         var object: [String: Any] = [
             "text": span.text, "bold": span.bold, "italic": span.italic, "strike": span.strike, "code": span.code,
         ]
-        if let link = span.link { object["link"] = link }
+        for (name, has) in [
+            ("sub", span.sub), ("sup", span.sup), ("under", span.under), ("mark", span.mark), ("small", span.small),
+            ("note", span.note),
+        ] { object[name] = has }
+        if let link = span.link, !span.note { object["link"] = link }
         if let formula = span.formula { object["formula"] = formula }
         return object
     }
@@ -76,6 +82,13 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
     case .code(let lang, let text, let open, _): ["kind": "code", "lang": lang, "text": text, "open": open]
     case .formula(let text, _): ["kind": "formula", "text": text]
     case .quote(let blocks): ["kind": "quote", "blocks": blocks.map(json)]
+    case .callout(let of, let blocks): ["kind": "callout", "of": of.rawValue, "blocks": blocks.map(json)]
+    case .folded(let title, let open, let blocks):
+        title.isEmpty
+            ? ["kind": "folded", "open": open, "blocks": blocks.map(json)]
+            : ["kind": "folded", "title": json(title), "open": open, "blocks": blocks.map(json)]
+    case .notes(let notes):
+        ["kind": "notes", "notes": notes.map { ["name": $0.name, "blocks": $0.blocks.map(json)] as [String: Any] }]
     case .list(let ordered, let start, let items):
         [
             "kind": "list", "ordered": ordered, "start": ordered ? start as Any : false,
@@ -109,6 +122,13 @@ private func json(_ place: MarkdownPlace, _ block: MarkdownBlock) -> [String: An
     var object: [String: Any] = ["from": place.from, "to": place.to]
     switch block {
     case .quote(let blocks): object["blocks"] = zip(place.blocks, blocks).map { json($0, $1) }
+    case .callout(_, let blocks), .folded(_, _, let blocks):
+        if !blocks.isEmpty { object["blocks"] = zip(place.blocks, blocks).map { json($0, $1) } }
+    case .notes(let notes):
+        object["notes"] = zip(place.items, notes).map { place, note in
+            ["from": place.from, "to": place.to, "blocks": zip(place.blocks, note.blocks).map { json($0, $1) }]
+                as [String: Any]
+        }
     case .list(_, _, let items):
         object["items"] = zip(place.items, items).map { place, item in
             [
@@ -131,7 +151,7 @@ private func json(_ place: MarkdownPlace, _ block: MarkdownBlock) -> [String: An
     /// stands before them.
     @Test func aTextThatGrowsIsReadAsTheWholeOfIt() {
         let late = ["$$\n# x\ny\n$$\n\nz", "- a\n\n-", " b\n\n  c\n- d\n\ne", "```\na\n\nb\n\nc\n```", "| a |\n", "|---|\n| b |\n\nc"]
-        let whole = late.joined() + "\n\n" + (cases + drawn).map(\.md).joined(separator: "\n\n")
+        let whole = late.joined() + "\n\n" + (cases + drawn + more.filter { !$0.open }).map(\.md).joined(separator: "\n\n")
         var reading = MarkdownReading()
         var (said, at) = ("", whole.startIndex)
         var steps = 1
@@ -190,6 +210,35 @@ private func json(_ place: MarkdownPlace, _ block: MarkdownBlock) -> [String: An
     @Test(arguments: drawn.indices)
     func aCaseOfWhatIsDrawnReadsAsWritten(_ index: Int) throws {
         try reads(drawn[index]) { $0 }
+    }
+
+    @Test(arguments: more.indices)
+    func aCaseOfWhatStandsApartReadsAsWritten(_ index: Int) throws {
+        try reads(more[index]) { block in
+            var block = block
+            if block["kind"] as? String == "code" { block["open"] = nil }
+            return block
+        }
+    }
+
+    @Test func whatStandsApartIsOnTheLinesItWasWrittenOn() throws {
+        var told = 0
+        for item in list("more") {
+            guard let md = item["md"] as? String, let lines = item["lines"] as? [Any] else { continue }
+            let read = ChatMarkdown.placed(md)
+            #expect(NSArray(array: lines) == NSArray(array: zip(read.places, read.blocks).map { json($0, $1) }), "\(item["name"] ?? "")")
+            told += 1
+        }
+        #expect(told > 3 && more.count > 40)
+    }
+
+    /// A picture in a link is the words of that, as the badges of a project are written.
+    @Test func aBadgeIsTheWordsOfItsLink() {
+        let spans = ChatMarkdown.inline("[![Build](https://ci.example/b.svg)](https://ci.example) and [![](c.svg) Log](l.md)")
+        #expect(spans.map(\.text) == ["Build", " and ", "c.svg", " Log"])
+        #expect(spans.map(\.link) == ["https://ci.example", nil, "l.md", "l.md"])
+        #expect(spans.map(\.badge) == [true, false, true, false] && !spans.contains(where: \.picture))
+        #expect(ChatMarkdown.inline("![not a link").map(\.text) == ["![not a link"])
     }
 
     private func reads(_ item: Case, as told: ([String: Any]) -> [String: Any]) throws {

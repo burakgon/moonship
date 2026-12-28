@@ -254,6 +254,7 @@ struct ChatHelperPage: View {
     private var foot: some View {
         VStack(spacing: Measure.gap) {
             if !host.online { ComputerLine(host: host, id: "chat-helper-connect") }
+            ChatAloudLine(feed: feed)
             VStack(alignment: .leading, spacing: 3) {
                 stand
                 let facts = [String(localized: "Read only")] + (feed.work?.helperFacts ?? [])

@@ -29,12 +29,12 @@ struct ChatAloudLine: View {
     var body: some View {
         if let reading = feed.aloud {
             ChatAloudBar(reading: reading)
-        } else if feed.aloudFailed {
-            NoticeLine(Text("This could not be read aloud."), undo: nil)
+        } else if let why = feed.aloudFailed {
+            NoticeLine(Text(why.words), undo: nil)
                 .accessibilityIdentifier("chat-aloud-failed")
                 .task {
                     try? await Task.sleep(for: NoticeLine.shown)
-                    if !Task.isCancelled { feed.aloudFailed = false }
+                    if !Task.isCancelled { feed.aloudFailed = nil }
                 }
         }
     }
@@ -147,7 +147,12 @@ extension [MarkdownBlock] {
         let rest = path.dropFirst()
         switch self[first] {
         case .paragraph(let spans), .heading(_, let spans): return spans
-        case .quote(let inside): return inside.spans(at: rest)
+        case .quote(let inside), .callout(_, let inside): return inside.spans(at: rest)
+        case .folded(let title, _, let inside):
+            return rest.first == 0 ? title : inside.spans(at: rest.dropFirst())
+        case .notes(let notes):
+            guard let note = rest.first, notes.indices.contains(note) else { return [] }
+            return notes[note].blocks.spans(at: rest.dropFirst())
         case .list(_, _, let items):
             guard let item = rest.first, items.indices.contains(item) else { return [] }
             return items[item].blocks.spans(at: rest.dropFirst())

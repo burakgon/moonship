@@ -106,8 +106,8 @@ func codeThatNamesNoFileOfTheProjectStaysWords(code: String) {
         func spans(_ block: MarkdownBlock) -> [MarkdownSpan] {
             switch block {
             case .paragraph(let spans), .heading(_, let spans): spans
-            case .quote(let blocks): blocks.flatMap(spans)
-            case .list(_, _, let items): items.flatMap(\.blocks).flatMap(spans)
+            case .quote, .callout, .list, .notes: block.inside.map(\.block).flatMap(spans)
+            case .folded(let title, _, let blocks): title + blocks.flatMap(spans)
             case .table(_, let head, let rows): (head + rows.flatMap(\.self)).flatMap(\.self)
             case .code, .formula, .rule, .page, .pictures: []
             }

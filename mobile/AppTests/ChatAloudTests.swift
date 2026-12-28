@@ -71,6 +71,17 @@ import Testing
         #expect(ends.all == [true] && reading.prepares)
     }
 
+    @Test func whatWasOpenedMeanwhileIsReadToo() {
+        let reading = reads()
+        reading.reads(AloudSpeech(ChatMarkdown.blocks("One two three. Four five.\n\nSix.\n\nSeven.")))
+        #expect(voice.words.last == "Seven." && !reading.ended)
+        reading.end()
+    }
+
+    @Test func whyNothingIsReadIsSaid() {
+        #expect(String(localized: AloudLost.voiceless.words) != String(localized: AloudLost.silent.words))
+    }
+
     @Test func thereIsOneAtATime() {
         let first = reads()
         let second = reads()

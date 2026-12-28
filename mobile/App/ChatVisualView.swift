@@ -75,6 +75,36 @@ struct ChatVisualBlock: View {
     }
 }
 
+/// A page that an answer has as code, in the place of that: as high as it is, and sealed.
+struct ChatCodePage: View {
+    let text: String
+    let visuals: VisualPages
+    @Environment(\.theme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.chatWidth) private var width
+    @Environment(\.chatInset) private var inset
+    @Environment(\.isMeasured) private var isMeasured
+    @ScaledMetric(relativeTo: .body) private var letters = ChatType.text
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+
+    var body: some View {
+        let one = visuals.preview(text), stand = visuals.stand(one)
+        let _ = ChatDrawings.shared.note(one)
+        if case .why = stand {
+            ChatVisualCard(page: .init(file: one.file, title: "HTML"), stand: stand, computer: "") { visuals.tryAgain(one) }
+        } else {
+            let look = VisualLook.of(theme, contrast: contrast, letters: letters / ChatType.text)
+            let room = ChatType.room(width, measure: measure, inset: inset + 24)
+            ZStack {
+                if !isMeasured { VisualSlot(page: one, stand: stand, look: look, visuals: visuals) }
+            }
+            .frame(width: room, height: one.height(room, look))
+            .clipShape(.rect(cornerRadius: 8))
+            .accessibilityElement(children: .contain).accessibilityIdentifier("chat-code-page")
+        }
+    }
+}
+
 /// A page is on its way: that is said only where it takes more than a moment.
 private struct ChatVisualLate: View {
     @State private var isLate = false

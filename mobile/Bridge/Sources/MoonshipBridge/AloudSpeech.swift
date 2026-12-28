@@ -58,8 +58,10 @@ public struct AloudSpeech: Sendable {
     /// The most letters a voice is given at once.
     private static let part = 3500
 
-    /// What is said of an answer that reads as these blocks, and is whole.
-    public init(_ blocks: [MarkdownBlock]) {
+    /// What is said of an answer that reads as these blocks, and is whole. `isOpen`: whether a part of it that folds
+    /// is, by its way among the blocks, where its person opened or shut it.
+    public init(_ all: [MarkdownBlock], isOpen: (_ path: [Int]) -> Bool? = { _ in nil }) {
+        let blocks = Self.without(folded: all, [], isOpen)
         var prose = ""
         Self.prose(blocks, into: &prose)
         let language = AloudLanguages.of(prose)
@@ -69,17 +71,44 @@ public struct AloudSpeech: Sendable {
         (self.blocks, self.language) = (telling.said, language)
     }
 
+    /// The blocks without what is folded away, each where it was.
+    private static func without(
+        folded blocks: [MarkdownBlock], _ outer: [Int], _ isOpen: ([Int]) -> Bool?
+    ) -> [MarkdownBlock] {
+        blocks.enumerated().map { at, block in
+            let path = outer + [at]
+            switch block {
+            case .quote(let inside): return .quote(without(folded: inside, path, isOpen))
+            case .callout(let of, let inside): return .callout(of, without(folded: inside, path, isOpen))
+            case .folded(let title, let open, let inside):
+                let shown = isOpen(path) ?? open ? without(folded: inside, path + [1], isOpen) : []
+                return .folded(title: title, open: open, blocks: shown)
+            case .list(let ordered, let start, var items):
+                for n in items.indices { items[n].blocks = without(folded: items[n].blocks, path + [n], isOpen) }
+                return .list(ordered: ordered, start: start, items: items)
+            case .notes(var notes):
+                for n in notes.indices { notes[n].blocks = without(folded: notes[n].blocks, path + [n], isOpen) }
+                return .notes(notes)
+            default: return block
+            }
+        }
+    }
+
     /// The words of an answer that tell its language: all but code.
     private static func prose(_ blocks: [MarkdownBlock], into out: inout String) {
         func add(_ spans: [MarkdownSpan]) {
-            for span in spans where !span.code && span.formula == nil { out += span.text }
+            for span in spans where !span.code && !span.note && span.formula == nil { out += span.text }
             out += "\n"
         }
         for block in blocks {
             switch block {
             case .paragraph(let spans), .heading(_, let spans): add(spans)
             case .table(_, let head, let rows): for cell in head + rows.joined() { add(cell) }
-            case .quote(let inside): prose(inside, into: &out)
+            case .quote(let inside), .callout(_, let inside): prose(inside, into: &out)
+            case .folded(let title, _, let inside):
+                add(title)
+                prose(inside, into: &out)
+            case .notes(let notes): for note in notes { prose(note.blocks, into: &out) }
             case .list(_, _, let items): for item in items { prose(item.blocks, into: &out) }
             case .code, .formula, .rule, .page, .pictures: break
             }
@@ -189,10 +218,17 @@ private struct Telling {
             let path = outer + [at]
             switch block {
             case .paragraph(let spans), .heading(_, let spans):
-                var letters = spoken(spans, number(path))
+                var letters = spoken(spans, number(path), breaks: true)
                 unwrap(&letters)
                 tell(letters, [path])
-            case .quote(let inside): blocks(inside, path)
+            // What a remark is, as `[!NOTE]` says it, is not said, nor is the name of a note.
+            case .quote(let inside), .callout(_, let inside): blocks(inside, path)
+            case .folded(let title, _, let inside):
+                var letters = spoken(title, number(path + [0]), breaks: true)
+                unwrap(&letters)
+                tell(letters, [path + [0]])
+                blocks(inside, path + [1])
+            case .notes(let notes): for (number, note) in notes.enumerated() { blocks(note.blocks, path + [number]) }
             case .list(_, _, let items):
                 for (number, item) in items.enumerated() { blocks(item.blocks, path + [number]) }
             case .table(_, let head, let rows):
@@ -241,29 +277,42 @@ private struct Telling {
         span.link == nil && !span.code && span.formula == nil && !span.picture
     }
 
-    private func spoken(_ spans: [MarkdownSpan], _ path: Int) -> [Letter] {
+    /// A line break that was meant, until the lines of a paragraph are told apart.
+    private static let meant: UInt16 = 11
+
+    private func spoken(_ spans: [MarkdownSpan], _ path: Int, breaks: Bool = false) -> [Letter] {
         var (out, at, from) = ([Letter](), 0, 0)
-        while at < spans.count {
-            let first = spans[at]
-            var (end, written) = (at + 1, Units.of(first.text))
+        // A picture is not said, nor the name of a note: the words around it go on as if it was not there.
+        var all = [(span: MarkdownSpan, from: Int, words: Units)]()
+        for span in spans {
+            var words = Units.of(span.text)
+            if breaks { for at in span.breaks where words.indices.contains(at) { words[at] = Self.meant } }
+            if !span.picture, !span.badge, !span.note { all.append((span, from, words)) }
+            from += words.count
+        }
+        while at < all.count {
+            let first = all[at].span
+            var end = at + 1
             // Those of one link, and plain words beside each other, are read as one.
-            while end < spans.count, !first.picture, first.formula == nil,
+            while end < all.count, first.formula == nil,
                 first.link != nil
-                    ? spans[end].link == first.link && !spans[end].picture
-                    : Self.isPlain(first) && Self.isPlain(spans[end])
+                    ? all[end].span.link == first.link : Self.isPlain(first) && Self.isPlain(all[end].span)
             {
-                written += Units.of(spans[end].text)
                 end += 1
             }
-            let begins = from
-            at = end
-            from += written.count
-            if first.picture { continue }
-            let letters = written.enumerated().map {
-                Letter(sign: $1, path: path, from: begins + $0, to: begins + $0 + 1)
+            var written = Units()
+            var letters = [Letter]()
+            for one in all[at..<end] {
+                written += one.words
+                letters += one.words.enumerated().map {
+                    Letter(sign: $1, path: path, from: one.from + $0, to: one.from + $0 + 1)
+                }
             }
+            let begins = all[at].from
+            let ends = begins + all[at].words.count
+            at = end
             if let tex = first.formula {
-                formula(tex, path, begins, from, &out)
+                formula(tex, path, begins, ends, &out)
             } else if let link = first.link {
                 self.link(link, letters, &out)
             } else if Self.isPlain(first) {
@@ -370,7 +419,12 @@ private struct Telling {
     /// room on one goes on in the next.
     private func unwrap(_ letters: inout [Letter]) {
         var from = 0
-        for at in letters.indices where letters[at].sign.is("\n") {
+        for at in letters.indices where letters[at].sign.is("\n") || letters[at].sign == Self.meant {
+            if letters[at].sign == Self.meant {
+                letters[at] = Letter(sign: 10, path: letters[at].path, from: letters[at].from, to: letters[at].to)
+                from = at + 1
+                continue
+            }
             let line = letters[from..<at].map(\.sign).endTrimmed
             let isSmall = at + 1 < letters.count && letters[at + 1].sign.isLow
             if !line.isEmpty, isSmall || at - from >= Self.full, !AloudSentences.ended(line) {

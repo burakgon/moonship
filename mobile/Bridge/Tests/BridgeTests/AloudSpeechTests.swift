@@ -23,21 +23,34 @@ import Testing
     private func list(_ name: String) -> [[Any]] { Self.cases[name] as? [[Any]] ?? [] }
     private func speech(_ answer: String) -> AloudSpeech { AloudSpeech(ChatVisual.blocks(answer)) }
 
-    /// What this app's Markdown does not read, and so shows, and says, as it was written.
-    private static let unread: Set = [
-        "breaks that were meant, and a quote", "the kind of a note is not said", "a note with a list in it",
-        "an Insight without its rules and its name", "a part that is folded away by its title alone",
-        "a part that its person opened", "parts that begin open, one of which was shut",
-        "one without a title says nothing while it is shut", "small HTML, a picture in it and in a link",
-        "a note is said where it stands, and what only looks like the name of one as it is",
-        "footnotes without their marks",
-    ]
+    /// The ways to the parts that fold, in the order they are written.
+    private func folds(_ blocks: [MarkdownBlock], _ outer: [Int] = []) -> [[Int]] {
+        blocks.enumerated().flatMap { at, block -> [[Int]] in
+            let own: [[Int]] = if case .folded = block { [outer + [at]] } else { [] }
+            return own + block.inside.flatMap { way, inside in
+                // The way to a block ends with its number among those beside it.
+                folds([inside], outer + [at] + way.dropLast()).map { path in
+                    var path = path
+                    path[outer.count + way.count] = way.last ?? 0
+                    return path
+                }
+            }
+        }
+    }
 
     @Test func anAnswerIsSaidAsItIsShown() {
-        let answers = answers()
-        #expect(answers.count > 40 && Self.unread.isSubset(of: answers.map(\.name)))
-        for (name, md, said) in answers where !Self.unread.contains(name) {
-            #expect(speech(md).text == said, "\(name)")
+        let all = Self.cases["cases"] as? [[String: Any]] ?? []
+        #expect(all.count > 40)
+        for one in all {
+            guard let md = one["md"] as? String, let said = one["said"] as? String else { continue }
+            let blocks = ChatVisual.blocks(md)
+            let ways = folds(blocks)
+            var shut = [[Int]: Bool]()
+            for case let fold as [Any] in one["folds"] as? [Any] ?? [] {
+                guard let nth = fold.first as? Int, ways.indices.contains(nth) else { continue }
+                shut[ways[nth]] = fold.last as? Bool
+            }
+            #expect(AloudSpeech(blocks) { shut[$0] }.text == said, "\(one["name"] ?? "")")
         }
     }
 

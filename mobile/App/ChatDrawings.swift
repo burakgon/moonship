@@ -19,15 +19,22 @@ final class ChatDrawing: Identifiable, ChatGrows {
 
     /// Why one is not drawn.
     enum Why: Error, Equatable {
-        /// It could not be read, at this line where that is known.
-        case line(Int?)
+        /// It could not be read, at this line and for this, where that is known.
+        case line(Int?, said: String = "")
+        /// It took longer than one may: another time it may not.
+        case slow
         case kind, large, formula
         /// What draws them failed.
         case failed
 
         init(_ said: [String: Any]) {
             switch said["no"] as? String {
-            case "line": self = .line((said["line"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+            case "line":
+                let wrong = (said["said"] as? String ?? "").unicodeScalars
+                    .filter { $0.properties.generalCategory != .control }.prefix(Self.told)
+                self = .line(
+                    (said["line"] as? Int).flatMap { $0 > 0 ? $0 : nil }, said: String(String.UnicodeScalarView(wrong)))
+            case "slow": self = .slow
             case "kind": self = .kind
             case "large": self = .large
             case "formula": self = .formula
@@ -35,12 +42,21 @@ final class ChatDrawing: Identifiable, ChatGrows {
             }
         }
 
+        /// So much of what is wrong there is told at most.
+        private static let told = 200
+
         func words(bundle: Bundle = .main) -> String {
             switch self {
-            case .line(let line?): String(localized: "Not drawn: line \(line) could not be read.", bundle: bundle)
-            case .line(nil): String(localized: "Not drawn: this diagram could not be read.", bundle: bundle)
+            case .line(let line, let said) where !said.isEmpty:
+                // What is wrong there is told as what draws it says it.
+                (line.map { String(localized: "Not drawn: line \($0) could not be read", bundle: bundle) }
+                    ?? String(localized: "Not drawn: this diagram could not be read", bundle: bundle))
+                    + ": " + said.trimmingCharacters(in: ["."]) + (said.last.map("…!?".contains) == true ? "" : ".")
+            case .line(let line?, _): String(localized: "Not drawn: line \(line) could not be read.", bundle: bundle)
+            case .line(nil, _): String(localized: "Not drawn: this diagram could not be read.", bundle: bundle)
             case .kind: String(localized: "Not drawn: Moonship cannot draw this kind yet.", bundle: bundle)
             case .large: String(localized: "Not drawn: it is too large.", bundle: bundle)
+            case .slow: String(localized: "Not drawn: it took too long.", bundle: bundle)
             case .formula: String(localized: "Not drawn: this formula could not be read.", bundle: bundle)
             case .failed: String(localized: "Not drawn.", bundle: bundle)
             }
@@ -159,6 +175,19 @@ final class ChatDrawing: Identifiable, ChatGrows {
         case "pie": String(localized: "Pie chart")
         case "gitGraph": String(localized: "Git graph")
         case "mindmap": String(localized: "Mindmap")
+        case "timeline": String(localized: "Timeline")
+        case "journey": String(localized: "User journey")
+        case "quadrantChart": String(localized: "Quadrant chart")
+        case "xychart": String(localized: "XY chart")
+        case "requirement": String(localized: "Requirement diagram")
+        case "c4": String(localized: "C4 diagram")
+        case "sankey": String(localized: "Sankey diagram")
+        case "block": String(localized: "Block diagram")
+        case "packet": String(localized: "Packet diagram")
+        case "kanban": String(localized: "Kanban board")
+        case "architecture": String(localized: "Architecture diagram")
+        case "radar": String(localized: "Radar chart")
+        case "treemap": String(localized: "Treemap")
         default: String(localized: "Diagram")
         }
     }
@@ -237,6 +266,14 @@ final class ChatDrawing: Identifiable, ChatGrows {
         changed()
     }
 
+    /// The same for one that took too long: the others that did would hold up all that is still to be drawn.
+    func tryAgain(_ one: ChatDrawing) {
+        guard one.why == .slow, let colors = one.colors else { return }
+        one.forget()
+        ask(for: one, in: colors)
+        changed()
+    }
+
     func changed() { for list in lists.allObjects { list.redraw() } }
 
     /// Those that stand in what `then` lays out.
@@ -268,7 +305,7 @@ final class ChatDrawing: Identifiable, ChatGrows {
         // go on beside it.
         Task {
             try? await Task.sleep(for: Self.patience)
-            self.done(mine, asks, [.failure(.large)])
+            self.done(mine, asks, [.failure(.slow)])
         }
     }
 
@@ -314,4 +351,8 @@ final class ChatDrawing: Identifiable, ChatGrows {
 @MainActor @Observable
 final class ChatDrawingLook {
     var at: ChatDrawing?
+    /// What a person opened or shut of the answers.
+    @ObservationIgnored var folds = [ChatFoldPlace: ChatFoldState]()
+    /// Something of this row was folded or opened.
+    @ObservationIgnored var folded: (_ row: String) -> Void = { _ in }
 }

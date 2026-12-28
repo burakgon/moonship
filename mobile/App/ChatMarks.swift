@@ -27,8 +27,19 @@ struct ChatPiece: Equatable {
                 return [ChatPiece(path: path, words: words(spans), lead: inset)]
             case .code(_, let text, _, _), .formula(_, let text):
                 return [ChatPiece(path: path, words: text)]
-            case .quote(let blocks):
+            case .quote(let blocks), .callout(_, let blocks):
                 return of(blocks, path: path, inset: inset)
+            case .folded(let title, _, let blocks):
+                let name = title.isEmpty ? [] : [ChatPiece(path: path + [0], words: words(title), lead: inset)]
+                return name + of(blocks, path: path + [1], inset: inset)
+            case .notes(let notes):
+                return notes.enumerated().flatMap { number, note -> [ChatPiece] in
+                    var pieces = of(note.blocks, path: path + [number], inset: inset)
+                    guard !pieces.isEmpty else { return [] }
+                    pieces[0].lead = inset + "[\(note.name)] "
+                    if number > 0 { pieces[0].gap = .line }
+                    return pieces
+                }
             case .list(let ordered, let start, let items):
                 return items.enumerated().flatMap { number, item -> [ChatPiece] in
                     let mark = ordered ? "\(start + number). " : "- "

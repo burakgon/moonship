@@ -435,6 +435,27 @@ cannot hold a script to those, a page with one waits for **Show Page**, which
 draws those of its conversation until the app is closed. Copy and Reply take the
 words around it alone. The computer needs Moonship 0.52 for this.
 
+HTML that an answer has as code comes with **Show Preview** (0.53): the page as
+it looks, in the place of its code. No script runs in it and nothing is loaded
+for it. A remark, as a note or a warning, stands beside a bar in its colour;
+what an answer folds opens with a tap; and a tap on the small number of a note
+says that note, which stands at the foot too.
+
+While an agent works with a page in its computer's browser, that page stands
+small in a corner of the chat (0.53), with the last picture the agent took of
+it. Drag it to another corner. Tap it to open the browser there; **X** has it
+gone until the agent works in the browser in another turn. It never covers the
+field, a card or the last line.
+
+Over the field stand, one line each (0.53): that the agent takes much memory on
+a computer that is short of it, with **Put to Sleep** where that can be done now;
+that others were given the same task; and, where nothing else stands there, what
+the extensions of Pi say of themselves, which a tap shows whole. **Compare** lists
+the others with what each changed, its last tests and its last answer. **Keep
+This One** says what the others hold, asks once and archives them: nothing is
+deleted, and **Undo** brings them back. Sub-agents that began together have one
+**Stop** for all of them.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button

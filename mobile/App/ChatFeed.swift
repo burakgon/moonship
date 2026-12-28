@@ -145,7 +145,9 @@ final class ChatFeed {
     var problemWithSend: String?
     /// The answer of it that is read aloud, or that one could not be.
     var aloud: AloudReading?
-    var aloudFailed = false
+    var aloudFailed: AloudLost?
+    /// The turn whose page of the browser was put away, small as it stood over the chat.
+    var littleGone: String?
     /// What came of the last Stop.
     var stopping = ChatStopping()
     /// When the field's Send was pressed last, until the chat has said what came of that, and how
@@ -691,6 +693,7 @@ final class ChatFeed {
         stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
         if session.hello?.epoch != hello?.epoch {
             linked.forget()
+            drawings.folds = [:]
             visuals.askAnew()
             began = nil
             openBefore = []

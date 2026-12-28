@@ -11,10 +11,16 @@ struct ChatCode: View {
     var said: String?
     /// What it is the text of, where it can be drawn.
     var drawing: ChatDrawing?
+    /// Its fence is still to close.
+    var open = false
     var path = [Int]()
     @Environment(\.codeFiles) private var files
+    @Environment(\.chatRow) private var row
+    @Environment(\.chatPath) private var outer
+    @Environment(VisualPages.self) private var visuals: VisualPages?
+    @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @Environment(\.chatLights) private var lights
-    @Environment(\.openURL) private var open
+    @Environment(\.openURL) private var opens
     @ScaledMetric(relativeTo: .body) private var size = ChatType.code
 
     static func name(_ lang: String) -> String {
@@ -36,12 +42,23 @@ struct ChatCode: View {
         return file.split(separator: "/").last.flatMap { $0.contains(".") ? $0.split(separator: ".").last : nil }.map(String.init) ?? ""
     }
 
+    /// Whether code is a page of its own, from its first word on: a part of one is nothing to look at by itself.
+    static func isPage(_ lang: String, _ text: String) -> Bool {
+        guard ["html", "htm", "xhtml"].contains(lang.lowercased()) else { return false }
+        let start = text.drop(while: \.isWhitespace).prefix(14).lowercased()
+        return start == "<!doctype html" || start.hasPrefix("<html")
+    }
+
     private var kind: String { Self.name(Self.kind(lang, file: file)) }
 
     /// How much further in what a line goes on with stands: two letters.
     private var further: CGFloat { size * 1.2 }
 
     var body: some View {
+        // Whether the page is shown that this is the code of.
+        let page = !open && visuals != nil && Self.isPage(Self.kind(lang, file: file), text)
+            ? look?.fold(row, outer + path, false) : nil
+        let _ = page.map { ChatDrawings.shared.note($0) }
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 0) {
                 if !file.isEmpty {
@@ -59,30 +76,46 @@ struct ChatCode: View {
                     if let drawing, drawing.drawn != nil {
                         ChatDrawingButton(name: Text("Show Diagram"), symbol: "photo") { drawing.asText = false }
                     }
+                    if let page {
+                        ChatDrawingButton(
+                            name: page.isOpen ? Text("Show Source") : Text("Show Preview"),
+                            symbol: page.isOpen ? "chevron.left.forwardslash.chevron.right" : "eye"
+                        ) { page.isOpen.toggle() }
+                        .accessibilityIdentifier("chat-code-preview")
+                    }
                     ChatCopyButton(name: "Copy Code", words: text).padding(.trailing, -14)
                 }
                 .padding(.vertical, -14).layoutPriority(1)
             }
-            Text(CodeInk.words(text, lang: Self.kind(lang, file: file)).lit(lights))
-                .chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4)
-                .textRenderer(GoesOnFurther(by: further))
-                .modifier(ChatMarkable(path: path, words: text, further: further))
-                .fixedSize(horizontal: false, vertical: true)
-                .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
-                .background { if text.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
-                .padding(.trailing, further)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let why = drawing?.why { ChatNotDrawn(why: why) }
+            if let page, page.isOpen, let visuals {
+                ChatCodePage(text: text, visuals: visuals)
+            } else {
+                lines
+            }
+            if let why = drawing?.why { ChatNotDrawn(why: why, one: drawing) }
         }
         .padding(12)
         .background(Plane.raised, in: .rect(cornerRadius: 12))
+        .background { if page != nil { ChatDrawingMark() } }
+    }
+
+    private var lines: some View {
+        Text(CodeInk.words(text, lang: Self.kind(lang, file: file)).lit(lights))
+            .chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4)
+            .textRenderer(GoesOnFurther(by: further))
+            .modifier(ChatMarkable(path: path, words: text, further: further))
+            .fixedSize(horizontal: false, vertical: true)
+            .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
+            .background { if text.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
+            .padding(.trailing, further)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The file's name, which opens it where it is one of the project's.
     @ViewBuilder private var named: some View {
         if let url = files?.file(file)?.url {
             Button {
-                open(url)
+                opens(url)
             } label: {
                 Text(verbatim: file).padding(.vertical, 14).contentShape(.rect)
             }

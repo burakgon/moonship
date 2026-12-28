@@ -29,7 +29,8 @@ struct PlanLines {
     static func starts(_ blocks: [MarkdownBlock], _ places: [MarkdownPlace]) -> [Int] {
         zip(blocks, places).flatMap { block, place in
             switch block {
-            case .quote(let inside): starts(inside, place.blocks)
+            case .quote(let inside), .callout(_, let inside), .folded(_, _, let inside): starts(inside, place.blocks)
+            case .notes(let notes): zip(notes, place.items).flatMap { starts($0.blocks, $1.blocks) }
             case .list(_, _, let items): zip(items, place.items).flatMap { starts($0.blocks, $1.blocks) }
             default: [place.from]
             }
