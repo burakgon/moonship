@@ -60,7 +60,8 @@
 #   has an answer nobody read, is pinned or in front, and never all of them:
 #   the last written stays. One that comes to be any of these leaves the line.
 # - Pinned projects stand first, in the order their computer lists them, and
-#   pinned rows first in their project.
+#   pinned rows first in their project. A pin after its name says why it stands
+#   where its time does not put it.
 
 case	the last written stands on top, and so in each project
 project	a	3h	-

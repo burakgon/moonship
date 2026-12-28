@@ -132,6 +132,8 @@ pub enum Icon {
     Filter,
     /// A box to put away what is done with: archived.
     Archive,
+    /// Kept on top of the others: a pin, its needle down.
+    Pin,
     /// Talking instead of typing: a microphone on its stand.
     Mic,
     /// A page that plays sound, and one muted: a speaker, with its waves or
@@ -667,6 +669,11 @@ fn shape(icon: Icon) -> Vec<Part> {
             parts
         }
         Icon::Filter => vec![round([(2.4, 3.6), (13.6, 3.6), (9.4, 8.6), (9.4, 12.8), (6.6, 11.4), (6.6, 8.6), (2.4, 3.6)], 0.8)],
+        Icon::Pin => vec![
+            line([(5.2, 2.2), (10.8, 2.2)]),
+            round([(6.3, 2.2), (6.3, 6.4), (3.9, 9.4), (12.1, 9.4), (9.7, 6.4), (9.7, 2.2)], 0.7),
+            line([(8.0, 9.4), (8.0, 14.0)]),
+        ],
         Icon::Archive => vec![
             frame((2.0, 3.0), (12.0, 3.4), 1.0),
             round([(3.0, 6.4), (3.0, 13.0), (13.0, 13.0), (13.0, 6.4)], 1.2),
@@ -701,7 +708,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 92] = [
+    const ALL: [Icon; 93] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -777,6 +784,7 @@ mod tests {
         Icon::CupNever,
         Icon::Filter,
         Icon::Archive,
+        Icon::Pin,
         Icon::Mic,
         Icon::Speaker,
         Icon::SpeakerOff,

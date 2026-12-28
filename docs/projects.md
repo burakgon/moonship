@@ -589,7 +589,7 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.
 - **Pin to Top** keeps a project at the top of the list, and work at the top of
-  its project.
+  its project. A small pin after its name says that you put it there.
 - **Files** at the right has the files of the workspace. Choose one to read or
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`. Of several repositories each is a folder at the top, and
@@ -611,7 +611,7 @@ by when you last wrote in it.
 
 There is nothing to arrange. Each computer keeps when you last wrote in its
 projects, and every window and phone goes by that. **Pin to Top** in a project’s
-menu holds it above the others. [Why it works this
+menu holds it above the others, with a pin after its name. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
 
 A project you did not write in for twelve hours shuts into one line by itself: its

@@ -2414,6 +2414,46 @@ mod tests {
         assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Claude, Icon::Branch, Icon::Check, Icon::Clock]));
     }
 
+    /// What stands on top without its time saying so has a pin after its
+    /// name; and the branch of a project's own folder is told where one can
+    /// read it, not cut to a letter.
+    #[test]
+    fn a_pin_says_why_something_stands_on_top_and_a_branch_is_told_only_where_one_can_read_it() {
+        let long = "a-project-with-a-long-name";
+        let mut bar = listing(&[(long, "", long, "release-notes", &[]), (long, "/ws/one", "One", "one", &[1]), (long, "/ws/two", "Two", "two", &[2]), ("orbit", "", "orbit", "release-notes", &[3])]);
+        [1, 2, 3].iter().for_each(|&id| agent(&mut bar, id, "idle", "Ready"));
+        wrote(&mut bar, &[(1, 60), (2, 7200), (3, 30)]);
+        let theme = Theme::named("dark").unwrap();
+        let drawn = |bar: &mut Bar, what: fn(&Place) -> bool| {
+            shown(bar);
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            let line = |rect: Rect| {
+                let inside = |y: i32| (rect.y..rect.y + rect.height).contains(&y);
+                let words = marks.iter().filter_map(|mark| if let Mark::Label { text, y, .. } = mark { inside(*y).then(|| text.to_string()) } else { None });
+                let pins = marks.iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Pin, y, .. } if inside(*y))).count();
+                (words.collect::<Vec<_>>(), pins)
+            };
+            bar.list.places.iter().filter(|place| what(place)).map(|place| line(place.rect)).collect::<Vec<_>>()
+        };
+        let heads = |bar: &mut Bar| drawn(bar, |place| matches!(place.kind, Kind::Project(..)));
+        let rows = |bar: &mut Bar| drawn(bar, |place| matches!(place.kind, Kind::Entry(..))).into_iter().map(|(words, pins)| (words[1].clone(), pins)).collect::<Vec<_>>();
+        let says = |bar: &mut Bar, word: &str| heads(bar).into_iter().find(|(words, _)| words.iter().any(|one| one.contains(word))).unwrap();
+        assert_eq!(heads(&mut bar).iter().map(|(_, pins)| *pins).collect::<Vec<_>>(), [0, 0]);
+        assert_eq!(rows(&mut bar), [("One".to_owned(), 0), ("Two".to_owned(), 0)]);
+        // A short name leaves its branch room, a long one a letter or two.
+        assert!(says(&mut bar, "orbit").0.contains(&"release-notes".to_owned()));
+        assert!(!says(&mut bar, "a-project").0.iter().any(|word| word.starts_with("rel") || word.ends_with("notes")), "{:?}", heads(&mut bar));
+        // The project whose agent was written to longer ago is on top, and the
+        // older of its two rows.
+        bar.projects.pinned_roots.insert(format!("/code/{long}"));
+        bar.sidebar.pinned = vec![2];
+        let told = heads(&mut bar);
+        assert!(told[0].0.iter().any(|word| word.starts_with("a-project")), "{told:?}");
+        assert_eq!(told.iter().map(|(_, pins)| *pins).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(rows(&mut bar), [("Two".to_owned(), 1), ("One".to_owned(), 0)]);
+    }
+
     /// With several repositories each has a pull request: the row shows the
     /// one that wants a look, and its tip tells of all under its name.
     #[test]

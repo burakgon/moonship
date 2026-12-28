@@ -12,8 +12,13 @@ const USUAL_BRANCHES: [&str; 2] = ["main", "master"];
 const LOST: f64 = 0.5;
 const SHUT_TILE: f64 = 0.78;
 
-/// How wide a branch's mark is before its name.
+/// How wide a branch's mark is before its name, and the least of a long name
+/// that is worth reading: cut to a letter or two it says nothing.
 const BRANCH: f64 = 14.;
+const READABLE: f64 = 64.;
+
+/// The room of a small sign after a name.
+const AFTER: f64 = 17.;
 
 /// The room a computer's name keeps beside a long one of a project.
 const COMPUTER: f64 = 62.;
@@ -69,7 +74,9 @@ pub(super) struct Said<'a> {
     pub pull: Option<&'a crate::app::pull_marks::Mark>,
     /// Where the person put it: drawn back, with its mark at its end.
     put: Option<Put>,
-    /// Its alerts are muted: a sign after its name.
+    /// It stands over the others of its project because the person pinned it,
+    /// and its alerts are muted: a sign after its name for each.
+    pinned: bool,
     muted: bool,
     /// The pointer is over it: its buttons stand at its end.
     quick: bool,
@@ -397,12 +404,18 @@ impl Bar {
         let computer = says.computer;
         let screen = p.px(if entry.temp { 0. } else { 16. });
         let least = computer.map_or(0, |name| p.px(8.) + screen + (wide(Style::Note, name, self.scale) + p.px(3.)).min(p.px(COMPUTER)));
-        let mut room = end - x - least;
+        // Pinned it stands where its time does not put it: the pin says why.
+        let pinned = p.px(if entry.pinned { AFTER } else { 0. });
+        let mut room = end - x - least - pinned;
         if entry.project_windowed {
             room = self.beside_words(windowed::OWN, (Style::Name, entry.heading(), entry.shared), room, right - end);
         }
         let ink = if open || over || coming.is_some() { c.label } else { c.secondary };
-        let mut x = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..line }, Style::Name, ink, p) + p.px(8.);
+        let after = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..line }, Style::Name, ink, p);
+        if entry.pinned {
+            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..line }, Icon::Pin, 11., c.tertiary);
+        }
+        let mut x = after + pinned + p.px(8.);
         if let Some(computer) = computer.filter(|_| end - x > p.px(30.)) {
             let said = cut_middle(computer, end - x - screen, self.scale);
             let width = wide(Style::Note, &said, self.scale) + 1;
@@ -416,7 +429,7 @@ impl Bar {
             if end - x >= p.px(26.) {
                 p.text(Rect { x, width: end - x, ..line }, windowed::OWN, Style::Note, Align::Start, c.tertiary);
             }
-        } else if let Some(branch) = says.branch.filter(|_| end - x >= p.px(BRANCH + 30.)) {
+        } else if let Some(branch) = says.branch.filter(|branch| end - x - p.px(BRANCH) >= (wide(Style::Note, branch, self.scale) + 1).min(p.px(READABLE))) {
             let (at, room) = (x + p.px(BRANCH), end - x - p.px(BRANCH));
             p.sized(Rect { x, width: p.px(12.), ..line }, Icon::Branch, 11., c.tertiary);
             p.text(Rect { x: at, width: room, ..line }, &cut_middle(branch, room, self.scale), Style::Note, Align::Start, c.tertiary);
@@ -468,6 +481,7 @@ impl Bar {
                     apart: entry.apart && first.is_some_and(|first| !first.rings),
                     pull: self.pull_shown(&entry.workspace).filter(|_| entry.apart),
                     put: entry.put.map(|mark| mark.put),
+                    pinned: entry.lifted,
                     muted: entry.muted,
                     quick,
                     held: self.held_in(&entry.workspace),
@@ -490,6 +504,7 @@ impl Bar {
             apart: false,
             pull: None,
             put: entry.put_of(agent).filter(|_| own).map(|mark| mark.put),
+            pinned: own && agent.pinned,
             muted: own && muted,
             quick: quick && own,
             held: None,
@@ -556,15 +571,16 @@ impl Bar {
             taken = (end - right + p.px(46.)).max(0);
             end = right - p.px(46.);
         }
-        // Its branch's mark stands after its name, and muted a bell struck
-        // through.
-        let room = end - x - p.px(if said.apart { 17. } else { 0. } + if said.muted { 17. } else { 0. });
+        // After its name stand its branch's mark, a pin where it is pinned and,
+        // muted, a bell struck through.
+        let signs = [(said.apart, Icon::Branch), (said.pinned, Icon::Pin), (said.muted, Icon::Muted)];
+        let room = end - x - p.px(AFTER * signs.iter().filter(|(told, _)| *told).count() as f64);
         let room = said.elsewhere.map_or(room, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), room, taken));
         let ink = if rests && !said.front { c.secondary } else { c.label };
         let mut after = self.name_marks(said.name, said.shared, Rect { x, width: room, ..upper }, Style::Tab, ink, p);
-        for (_, icon) in [(said.apart, Icon::Branch), (said.muted, Icon::Muted)].into_iter().filter(|(told, _)| *told) {
+        for (_, icon) in signs.into_iter().filter(|(told, _)| *told) {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, icon, 11., c.tertiary);
-            after += p.px(17.);
+            after += p.px(AFTER);
         }
         let from = after + p.px(8.);
         if let Some(words) = said.elsewhere.filter(|_| end - from >= p.px(26.)) {
