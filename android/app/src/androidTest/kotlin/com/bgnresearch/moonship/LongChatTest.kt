@@ -30,14 +30,17 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 
-/** How much the app's main thread works for a conversation of 2,000 items: forty turns, the last at work with three hundred steps. It is on the app's own clock and with a real finger. What it
- * measures it says in the runner's output; it is asked for with `speed=yes`, for a number says something only beside another from the same device. */
+/** How much the app's main thread works for a conversation of 2,000 items: forty turns, the last at work with three hundred steps; `turns=105` makes it 5,000. It is on the app's own clock and with
+ * a real finger. What it measures it says in the runner's output; it is asked for with `speed=yes`, for a number says something only beside another from the same device. */
 internal class LongChatTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     /** What a reader of the screen has the app do for it is no part of this. */
     private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY)
     private lateinit var activity: ComponentActivity
     private lateinit var chat: ToldChat
+    private val turns = InstrumentationRegistry.getArguments().getString("turns")?.toInt() ?: 40
+    /** The one at work. */
+    private val last = "t${turns - 1}"
 
     @Before fun asked() = assumeTrue(InstrumentationRegistry.getArguments().getString("speed") == "yes")
     @After fun over() { if (::activity.isInitialized) main { activity.finish() } }
@@ -81,15 +84,15 @@ internal class LongChatTest {
         ByteArrayOutputStream().also { drawn.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    /** Forty turns, 2,000 items. The last one goes on. */
+    /** So many turns, of fifty items each. The last one goes on. */
     private fun conversation(): List<JSONObject> = buildList {
-        for (t in 0 until 40) {
+        for (t in 0 until turns) {
             val turn = "t$t"
-            val runs = t == 39
+            val runs = t == turns - 1
             add(item("u$t", "user", null).put("state", "sent").put("text", if (t % 5 == 4) (1..30).joinToString("\n") { "$it frames asked for by the pane behind, none of them seen" } else "Measure pane $t, and leave it out where nobody sees it").apply {
                 if (t % 3 == 2) put("files", JSONArray(List(2) { JSONObject().put("name", "pane-$t-$it.png").put("w", 1_200).put("h", 800).put("bytes", picture.size) }))
             })
-            add(item(turn, "turn", null).put("began", now - (40 - t) * 3_600_000L).apply { if (!runs) put("ms", 290_000 + t).put("end", "done").put("checkpoint", JSONObject().put("files", 3).put("add", 40).put("del", 12)) })
+            add(item(turn, "turn", null).put("began", now - (turns - t) * 3_600_000L).apply { if (!runs) put("ms", 290_000 + t).put("end", "done").put("checkpoint", JSONObject().put("files", 3).put("add", 40).put("del", 12)) })
             val steps = if (runs) 300 else 38
             for (n in 0 until steps) {
                 if (n % 12 == 5) add(item("h$t-$n", "thought", turn).put("text", "**The timer**\n\nIt asks for a frame whether anybody sees one or not.").put("ms", 8_000))
@@ -170,9 +173,9 @@ internal class LongChatTest {
             main { chat.room.type("") }
         }
         // Steps come and end, and each has a line of its own.
-        part("told") { measured("a step told", 40) { repeat(40) { n -> main { chat.tells(step("m$n", "t39", n * 6 + 2), more = working) }; Thread.sleep(120) } } }
+        part("told") { measured("a step told", 40) { repeat(40) { n -> main { chat.tells(step("m$n", last, n * 6 + 2), more = working) }; Thread.sleep(120) } } }
         val long = answer(1) + "\n\n" + answer(2) + "\n\n"
-        main { chat.tells(item("stream", "text", "t39").put("text", long).put("open", true), more = working) }
+        main { chat.tells(item("stream", "text", last).put("text", long).put("open", true), more = working) }
         Thread.sleep(500)
         fun streams(count: Int) = repeat(count) { n ->
             main { chat.grows("stream", if (n % 12 == 11) "a word.\n\n" else "some words ") }

@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -78,7 +81,12 @@ internal class ChatTaken(private val line: ChatLine, private val writing: ChatWr
     /** Whether the chat takes one that was not sent out again, and puts another in its place. */
     val again get() = line.state?.can?.contains("instead") == true
 
+    /** Bumps with each message that is to go now: whoever sends one sees it go, as one they write. */
+    var sends by mutableIntStateOf(0)
+        private set
+
     fun now(messages: List<ChatItem>) {
+        if (messages.size == 1 && !asks(messages[0])) sends++
         for (message in messages) if (!asks(message)) ask(message, false, { line.now(message.id) })
     }
 

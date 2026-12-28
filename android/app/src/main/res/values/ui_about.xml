@@ -13,6 +13,9 @@
     <string name="about_stop">Stop %1$s</string>
     <string name="about_todos">To-dos · %1$d/%2$d</string>
     <string name="about_shows">Show in Chat</string>
+    <string name="about_opens">Open Chats At</string>
+    <string name="opens_end">The End</string>
+    <string name="opens_said">Your Last Message</string>
     <plurals name="about_files">
         <item quantity="one">%d file changed</item>
         <item quantity="other">%d files changed</item>

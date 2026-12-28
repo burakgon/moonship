@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 
 /** Keeps what is read in its place while a row of a [list] that is laid out from its end, as a chat's is, takes another height: by itself all that stands over
  * the change would move. While the end is followed ([follows]) that is what is wanted. */
-internal class ListHold(private val list: LazyListState, private val follows: () -> Boolean) {
+internal class ListHold(private val list: LazyListState, private val top: TopHold? = null, private val follows: () -> Boolean) {
     /** Where the list stands. */
     var place: LayoutCoordinates? = null
 
@@ -38,14 +38,16 @@ internal class ListHold(private val list: LazyListState, private val follows: ()
 
     /** What keeps its upper edge is higher by so many pixels as it is laid out next. */
     fun grows(by: Int) {
+        val more = by - (top?.takes(by) ?: 0)
         // A list that is moving goes on: only what is over its end is asked for as a place of its own, which ends that.
-        val left = if (list.isScrollInProgress) by - list.dispatchRawDelta(by.toFloat()).roundToInt() else by
+        val left = if (list.isScrollInProgress && more != 0) more - list.dispatchRawDelta(more.toFloat()).roundToInt() else more
         if (left != 0) list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + left)
     }
 
     /** [rows] come in the place of those laid out, from the item [ahead] on, and what is read stays where it is: the topmost row in sight, or the next one that is
-     * left. By itself a list laid out from its end keeps the lowest. What moves it now goes on, and ends for no place. The key of the topmost where none is left. */
-    fun keep(rows: List<ChatRow>, ahead: Int): String? {
+     * left. By itself a list laid out from its end keeps the lowest, or the space under that ([sure]: then its hold is none). What moves it now goes on, and ends for no place. The key of the topmost
+     * where none is left. */
+    fun keep(rows: List<ChatRow>, ahead: Int, sure: Boolean = false): String? {
         val seen = list.layoutInfo
         val sight = seen.visibleItemsInfo.filter { it.offset + it.size > 0 && it.offset < seen.viewportEndOffset - seen.afterContentPadding }
         val top = sight.lastOrNull() ?: return null
@@ -58,7 +60,7 @@ internal class ListHold(private val list: LazyListState, private val follows: ()
         val from = places[own.key]
         val same = from != null && abs(from + ahead - own.index) <= NEAR && at - from == held.index - own.index &&
             sight.all { it.index !in own.index..held.index || rows.getOrNull(from + it.index - own.index)?.key == it.key }
-        if (!same && !list.isScrollInProgress) list.requestScrollToItem(at + ahead, -held.offset)
+        if ((sure || !same) && !list.isScrollInProgress) list.requestScrollToItem(at + ahead, -held.offset)
         return null
     }
 

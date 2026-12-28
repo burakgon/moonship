@@ -327,6 +327,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }
         row("shows") { ShowsRow() }
+        row("opens") { OpensRow() }
         if (changed) row("changes") {
             val review = t(R.string.about_review)
             FactRow(if (apart) review else pluralStringResource(R.plurals.about_files, files, files), if (apart) "" else review, "about-changes") {
@@ -629,6 +630,23 @@ private fun ShowsRow() {
         }
     }
 }
+
+/** Where a chat opens that nobody read in shortly before: one choice for every chat on this phone, too. */
+@Composable
+private fun OpensRow() {
+    val settings = prefs
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FactRow(t(R.string.about_opens), OPENS.firstOrNull { it.first == settings.chatOpens }?.let { t(it.second) }.orEmpty(), "chat-opens", sign = G.ChevronsUpDown) { open = true }
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = Measure.margin)) {
+            MenuPopup(open, { open = false }) {
+                group { for ((value, words) in OPENS) item(t(words), tag = "opens-$value", chosen = value == settings.chatOpens) { settings.chatOpens(value) } }
+            }
+        }
+    }
+}
+
+private val OPENS = listOf("end" to R.string.opens_end, "said" to R.string.opens_said)
 
 private val SHOWS = listOf(Shows.EVERYTHING to R.string.shows_everything, Shows.HIDE to R.string.shows_hide, Shows.MESSAGES to R.string.shows_messages)
 

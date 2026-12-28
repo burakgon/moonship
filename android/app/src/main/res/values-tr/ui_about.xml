@@ -13,6 +13,9 @@
     <string name="about_stop">Durdur: %1$s</string>
     <string name="about_todos">Yapılacaklar · %1$d/%2$d</string>
     <string name="about_shows">Sohbette Göster</string>
+    <string name="about_opens">Sohbet Açılınca</string>
+    <string name="opens_end">Sohbetin Sonu</string>
+    <string name="opens_said">Son Mesajınız</string>
     <plurals name="about_files">
         <item quantity="one">%d dosya değişti</item>
         <item quantity="other">%d dosya değişti</item>

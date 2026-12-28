@@ -49,6 +49,9 @@ class Preferences(context: Context) {
      * into one line) or messages (only what was said). One choice for every chat on this phone, which begins with what is short: a phone is not high. */
     var chatSteps by mutableStateOf(file.getString("chatSteps", null).takeIf { it in CHAT_STEPS } ?: "hide")
         private set
+    /** Where a chat opens that nobody read in shortly before: at its end, or at what was said last ("said"), with the answer to that under it. */
+    internal var chatOpens by mutableStateOf(file.getString("chatOpens", null).takeIf { it in CHAT_OPENS } ?: "end")
+        private set
     /** Whether the list of what an agent does stands open over the field: in every chat, until somebody folds it in one. */
     internal var todosOpen by mutableStateOf(file.getBoolean("todosOpen", false))
         private set
@@ -65,6 +68,12 @@ class Preferences(context: Context) {
         if (value !in CHAT_STEPS) return
         chatSteps = value
         file.edit { putString("chatSteps", value) }
+    }
+
+    internal fun chatOpens(value: String) {
+        if (value !in CHAT_OPENS) return
+        chatOpens = value
+        file.edit { putString("chatOpens", value) }
     }
 
     internal fun todosOpen(value: Boolean) {
@@ -98,6 +107,7 @@ class Preferences(context: Context) {
 
     internal companion object {
         val CHAT_STEPS = listOf("everything", "hide", "messages")
+        val CHAT_OPENS = listOf("end", "said")
         val LIST_FILTERS = listOf("all", "needs", "working", "today", "archived")
     }
 

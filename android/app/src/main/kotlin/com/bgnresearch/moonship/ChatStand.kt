@@ -9,6 +9,8 @@ import com.bgnresearch.moonship.bridge.ChatItem
 /** Where a conversation stands: at its newest words, which it follows, or where somebody reads further up. It is kept with the conversation, by what names a row,
  * for others come under it while nobody looks. Who comes back within [KEPT] is where they read; one that is opened, or come back to later, stands at its end. */
 internal class ChatStand(private val now: () -> Long = android.os.SystemClock::elapsedRealtime) {
+    /** What was said last, where that stands at the top while it is answered. */
+    val top = ChatTop(now)
     private var followed by mutableStateOf(true)
     /** The end is followed until somebody goes up, and again once it is reached. */
     var follows: Boolean
@@ -20,6 +22,13 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
                 unseen = false
             }
         }
+    /** The list goes along with its end. While something stands at the top it does not: there is space for what comes. */
+    val along get() = follows && top.row == null
+    /** Counts how often somebody came to it who had not been here shortly before. */
+    var visits by mutableIntStateOf(0)
+        private set
+    /** The one of these for which it is known where it opens. */
+    var placed = 0
     /** The last words of the conversation, by their place and how long they are, and those there were as the end was left. */
     private var newest = 0.0 to 0
     private var known = newest
@@ -55,9 +64,14 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     fun heard(items: List<ChatItem>, renewed: Boolean = false) {
         val last = items.lastOrNull { it.says }
         newest = (last?.at ?: 0.0) to (last?.text?.length ?: 0)
-        // Taken back, what comes next is new again.
-        if (follows || renewed || newest.first < known.first) known = newest
-        unseen = !follows && !renewed && (unseen || compareValuesBy(newest, known, { it.first }, { it.second }) > 0)
+        // The rows are named anew.
+        if (renewed && top.row != null) {
+            top.clear()
+            follows = true
+        }
+        // Taken back, what comes next is new again. Of the answer to what one said last one knows that it goes on.
+        if (follows || top.open || renewed || newest.first < known.first) known = newest
+        unseen = !follows && !top.open && !renewed && (unseen || compareValuesBy(newest, known, { it.first }, { it.second }) > 0)
     }
 
     /** Something in a [row] was pressed that opens or folds ([open]) under its line, which stays where it is, also at the end: that is left until all of it is laid out. */
@@ -84,7 +98,7 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     /** What was pressed is laid out, and the list stands so far from its end, where that is in sight: it is followed again where it is there still. */
     fun opened(end: Int?) {
         opens = false
-        if (end != null && end <= 1) follows = true
+        if (end != null && end <= 1 && !top.open) follows = true
     }
 
     /** A row in sight, and how far over the list's lower edge it begins. */
@@ -101,7 +115,8 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         if (by > 0) pages = 0
         if (!opens && end != null && (end <= 1 || end <= slack && (follows || by < 0))) {
             up = end
-            follows = true
+            // Until it is answered, what one said stays at the top, also for who comes to the end.
+            if (!top.open) follows = true
         } else {
             up = (up + by).coerceAtLeast(0)
             if (up > slack) follows = false
@@ -114,14 +129,25 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     }
 
     /** The row to stand at for who comes to it now; none is its end. */
-    val place: String? get() = row.takeIf { !follows && left.let { it == null || now() - it < KEPT } }
+    val place: String? get() = row.takeIf { !along && left.let { it == null || now() - it < KEPT } }
+
+    /** The row where somebody reads: nobody does further than in what stands at the top until they move the list. */
+    val reads: String? get() = place.takeUnless { top.holds }
 
     fun leaves() { left = now() }
 
     fun comes() {
-        if (place == null) follows = true
+        if (left != null && place == null) arrives()
         left = null
         seen = emptyList()
+    }
+
+    /** Somebody comes to it who did not read further up: it stands at its end. Where they were not here shortly before either, it may open elsewhere. */
+    fun arrives() {
+        if (left.let { it == null || now() - it >= KEPT }) visits++
+        left = null
+        follows = true
+        top.clear()
     }
 
     companion object {
