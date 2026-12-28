@@ -52,9 +52,10 @@ fn a_turn_that_failed_says_why_and_goes_on_with_another_model_chosen_there() {
     let scene = app.scene();
     let said: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-note n1 ")).collect();
     assert!(said.len() == 2 && said[0].ends_with(" Claude is overloaded at the moment.") && said[1].ends_with(" API Error: 529 Overloaded"), "{scene}");
-    // One button and the dots, in which the rest is.
+    // One button and the dots, in which the rest is, once the window knows
+    // that another model can be chosen here.
     let buttons = |scene: &str| scene.lines().filter_map(|line| line.strip_prefix("talk-note-button n1/")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
-    assert_eq!(buttons(&scene), ["Continue", "More"]);
+    until(|| buttons(&app.scene()) == ["Continue", "More"]);
     assert_eq!(app.menu_from("talk-note-button n1/more"), ["Choose Model…", "Copy What It Said"]);
     app.choose("Choose Model…");
     see(&mut app, "\nagent-picker fixed ");
@@ -95,8 +96,13 @@ fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away
     let limit = r#"{"until":7200000,"name":"5-hour limit","span":18000000}"#;
     let (_, mut app) = with_plans(&host, &failed(note, Some(limit)));
     app.ask("resize 1600 900");
-    // The button beside it tells until when, and it what the other has left.
-    until(|| app.scene().contains(" | Work's 5-hour limit is used up. Personal has 90% left.\n"));
+    // The button beside it tells until when, and it what the other has left:
+    // in how many words lies with the letters of this computer.
+    let says = |scene: &str| scene.lines().find(|line| line.starts_with("profiles going ")).and_then(|line| Some(line.split_once(" | ")?.1.to_owned())).unwrap_or_default();
+    until(|| {
+        let said = says(&app.scene());
+        said.contains("5-hour limit") && said.ends_with(" used up. Personal has 90% left.")
+    });
     let scene = app.scene();
     let names = |scene: &str| scene.lines().filter(|line| line.starts_with("button profiles-going-")).filter_map(|line| Some(line.split_once(" | ")?.1.to_owned())).collect::<Vec<_>>();
     let until_when = names(&scene)[0].strip_prefix("Go On at ").unwrap_or_else(|| panic!("{scene}")).to_owned();
@@ -107,11 +113,12 @@ fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away
     app.ask("resize 700 700");
     app.still();
     let scene = app.scene();
-    let (field, last) = (rect_of(&scene, "talk-composer "), rect_of(&scene, "button profiles-going-more "));
-    assert!(last[0] + last[2] <= field[0] + field[2] && names(&scene).len() >= 2, "{scene}");
+    let (line, last) = (rect_of(&scene, "talk-notice "), rect_of(&scene, "button profiles-going-more "));
+    assert!(last[0] + last[2] <= line[0] + line[2] && names(&scene).len() >= 2, "{scene}");
     app.ask("resize 1280 800");
     app.still();
-    assert!(app.scene().contains(&format!(" | Work's 5-hour limit is used up until {until_when}.\n")), "{}", app.scene());
+    let said = says(&app.scene());
+    assert!(said.contains("5-hour limit") && said.contains(" used up"), "{}", app.scene());
     let snooze = format!("Snooze Until {until_when}");
     assert_eq!(app.menu_from("button profiles-going-more"), ["Continue with Another Agent…", snooze.as_str(), "Copy What It Said"]);
     app.choose(&snooze);

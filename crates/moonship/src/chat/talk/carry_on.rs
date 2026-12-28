@@ -186,11 +186,15 @@ impl Talk {
 
     /// What a press on the button asks for, in place of `request`: a message,
     /// or that the conversation is compacted. None where it is no such press.
-    /// It counts for as long as the note has the button.
+    /// It counts for as long as the note has the button; going on also for as
+    /// long as a failure has anything else that helps. A client does that by
+    /// itself, signs the account in or has another model chosen, and then
+    /// goes on by the same note.
     pub(super) fn carries_on(&mut self, request: &J) -> Option<Result<J, String>> {
         let action = request.str("action").filter(|action| request.str("do") == Some("act") && [GO, COMPACT].contains(action))?;
         let note = request.str("id").and_then(|id| self.item(id)).unwrap_or_default();
-        if !note.arr("actions").iter().chain(note.get("action")).any(|offered| offered.str("id") == Some(action)) {
+        let offered = note.arr("actions").iter().chain(note.get("action")).any(|offered| offered.str("id") == Some(action));
+        if !offered && !(action == GO && helps(&note)) {
             return Some(Err("It went on already.".to_owned()));
         }
         let asks = if action == GO { J::obj().with("do", "send").with("text", self.words()) } else { J::obj().with("do", "compact") };
@@ -328,6 +332,35 @@ mod tests {
         d.sent.clear();
         assert!(t.request(&person(), &request(r#"{"key":"k2","do":"act","id":"n1","action":"carry-on"}"#), &mut d).contains(r#""ok":true"#));
         assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// A client signs the account in, has another model chosen or waits until
+    /// the plan starts anew, and then goes on by the note that has a button
+    /// for that alone: once, and only for as long as nothing else was said.
+    #[test]
+    fn a_failure_mended_by_a_client_goes_on_by_its_note_and_once() {
+        for (kind, offers) in [(Kind::SignIn, &["sign-in", "other-account"][..]), (Kind::Model, &["other-model"]), (Kind::Limit, &["other-account"])] {
+            for said in [false, true] {
+                let (mut t, mut d) = (talk(&format!("mended-{kind:?}-{said}")), Taker::default());
+                d.turns = true;
+                t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+                t.apply(Event::Set(Failed::new(kind, "It failed.").on(J::obj().with("id", "n1"))), &mut d);
+                t.apply(Event::Ended("failed"), &mut d);
+                t.publish_state();
+                assert_eq!(offered(&t), offers);
+                if said {
+                    t.request(&person(), &request(r#"{"key":"k2","do":"send","text":"Once more"}"#), &mut d);
+                    t.publish_state();
+                }
+                d.sent.clear();
+                let press = |key: &str, action: &str| request(&format!(r#"{{"key":"{key}","do":"act","id":"n1","action":"{action}"}}"#));
+                // That it is compacted is only ever asked for by its button.
+                assert!(t.request(&person(), &press("k3", "compact"), &mut d).contains("It went on already."));
+                assert_eq!(t.request(&person(), &press("k4", "carry-on"), &mut d).contains(r#""ok":true"#), !said, "{kind:?}");
+                assert!(t.request(&person(), &press("k5", "carry-on"), &mut d).contains("It went on already."), "{kind:?}");
+                assert_eq!(d.sent, if said { vec![] } else { vec![WORDS] }, "{kind:?}");
+            }
+        }
     }
 
     /// The failures there, by their notes, and what each offers.

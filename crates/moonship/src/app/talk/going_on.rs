@@ -16,6 +16,7 @@ use super::view::{Talk, Want};
 use crate::app::card::Paint;
 use crate::app::icons::Icon;
 use crate::app::look::{self, Kind, State};
+use crate::app::new_tab::capital_first;
 use crate::app::page::{self, Lit, Notice, NoticeLaid, Part, Tone};
 use crate::app::sidebar::Rect;
 use crate::app::theme::Theme;
@@ -191,6 +192,10 @@ impl Talk {
         };
         let mut words = Vec::new();
         let which = PlanStop { case: Case::UsedUp, until: None, ..stop.clone() }.long(now, &whose, &clock);
+        // In the fewest words that still name the limit.
+        let brief = format!("{} used up.", if stop.limit == "usage limit" { "Plan".to_owned() } else { capital_first(&stop.limit) });
+        // Its button tells the time: with little room the words need not.
+        let timed = matches!(controls.first(), Some((Press::At, _)));
         match (&plan.fallback, plan.left) {
             // Which limit it waits for.
             _ if case == Case::GoesOn => words.push(format!("{which} {long}")),
@@ -198,18 +203,18 @@ impl Talk {
             // rather than the time, where a button beside it tells that.
             (Some(to), Some(left)) if controls.iter().any(|(press, _)| *press == Press::Carry) => {
                 words.push(format!("{long} {to} has {left}% left."));
-                if matches!(controls.first(), Some((Press::At, _))) {
-                    words.push(format!("{which} {to} has {left}% left."));
+                if timed {
+                    words.extend([&which, &brief].map(|said| format!("{said} {to} has {left}% left.")));
                 }
             }
             _ => {}
         }
-        // Its button tells the time: the shortest words need not.
-        let short = match controls.first() {
-            Some((Press::At, _)) => "Plan used up.".to_owned(),
-            _ => format!("{}.", stop.line(now, &clock)),
-        };
-        words.extend([long, short]);
+        if timed {
+            words.extend([long, brief, "Plan used up.".to_owned()]);
+            words.dedup();
+        } else {
+            words.extend([long, format!("{}.", stop.line(now, &clock))]);
+        }
         (words, matches!(case, Case::Anew | Case::Passed), controls)
     }
 
@@ -506,10 +511,18 @@ mod tests {
             talk.followed = followed;
             let (words, ready, _) = talk.going_forms();
             assert!(talk.going_shown() && !ready);
-            assert_eq!(words, [format!("Work's 5-hour limit is used up until {at}. Personal has 62% left."), "Work's 5-hour limit is used up. Personal has 62% left.".to_owned(), format!("Work's 5-hour limit is used up until {at}."), "Plan used up.".to_owned()]);
+            let until = format!("Work's 5-hour limit is used up until {at}.");
+            let whole = format!("{until} Personal has 62% left.");
+            let fewer = ["Work's 5-hour limit is used up. Personal has 62% left.", "5-hour limit used up. Personal has 62% left.", until.as_str(), "5-hour limit used up.", "Plan used up."];
+            assert_eq!((words[0].as_str(), &words[1..]), (whole.as_str(), &fewer.map(str::to_owned)[..]));
             assert!(talk.going_tip(Press::Carry).ends_with(" It has 62% left."), "{}", talk.going_tip(Press::Carry));
             assert_eq!(names(&talk), [format!("Go On at {at}"), "Continue with Personal".to_owned()]);
         }
+        // One whose name says no more than that is its plan.
+        let mut talk = stopped("used-up", "", NOTE);
+        hears(&mut talk, &[format!(r#"{{"state":{{"phase":"quiet","can":["go-on"],"planStop":{{"case":"used-up","until":{},"limit":"usage limit"}}}}}}"#, UNTIL * 1000)]);
+        let until = format!("Work's plan is used up until {at}.");
+        assert_eq!(talk.going_forms().0[1..], ["Work's plan is used up. Personal has 62% left.", "Plan used up. Personal has 62% left.", until.as_str(), "Plan used up."]);
         // What the computer of a chat reads, where nothing was stopped yet.
         let mut talk = chat();
         assert!(!talk.going_shown());
@@ -612,7 +625,15 @@ mod tests {
         }
         seen.dedup();
         let (all, _, _) = talk.going_forms();
-        assert_eq!(seen, [(all[3].clone(), 1), (all[3].clone(), 2), (all[2].clone(), 2), (all[1].clone(), 2), (all[0].clone(), 2)]);
+        let last = all.len() - 1;
+        let told: Vec<(usize, usize)> = seen.iter().map(|(words, controls)| (all.iter().position(|form| form == words).unwrap(), *controls)).collect();
+        assert_eq!((told.first(), told.last()), (Some(&(last, 1)), Some(&(0, 2))), "{seen:?}");
+        // More with more room, and never less again. Of two about as long one
+        // may never be seen: how wide each is lies with the letters.
+        assert!(told.windows(2).all(|two| two[1].0 <= two[0].0 && two[1].1 >= two[0].1) && told.len() >= last, "{seen:?}");
+        for telling in ["5-hour limit used up.", "5-hour limit used up. Personal has 62% left.", "Work's 5-hour limit is used up. Personal has 62% left."] {
+            assert!(seen.iter().any(|(words, _)| words == telling), "{telling}: {seen:?}");
+        }
     }
 
     #[test]

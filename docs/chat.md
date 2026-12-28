@@ -1030,8 +1030,9 @@ program's clock. One read back from a record that does not say has none.
             the same as `{"do":"go-on","at":"reset"}` (in `action` as `continue-at-reset`), are the program's; a client does the
             others itself: `sign-in`, `other-account` (Continue with Another Agent…, the other profiles of the same agent first),
             `other-model` (opens this chat's list of models) and `terminal` (Show Terminal). One of before 0.51 that sends such a
-            press is answered with what to do instead. All of them are taken away as soon as anything is said, and `failure`
-            stays. That a plan is used up is never read from an agent's prose.
+            press is answered with what to do instead. A client that did one of those goes on by the same note: `carry-on` is
+            taken for as long as a failure has any of its `actions`, also where it is none of them. All of them are taken away
+            as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
             nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
