@@ -285,7 +285,7 @@ pub struct Settings {
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
-    /// Where a chat stands once something was sent there (0.51).
+    /// Where a chat stands once something was sent there (0.52).
     pub after_sending: AfterSending,
     /// The keys a person gave commands, a line each, in the order of the
     /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.

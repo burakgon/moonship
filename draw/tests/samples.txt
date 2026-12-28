@@ -1846,12 +1846,12 @@ shape 0 223 10 130 of 5 #a78bfaff #7c3aedff none
 shape 630 0 10 179 of 5 #fbbf24ff #b45309ff none
 shape 630 206 10 114 of 5 #fb7185ff #be123cff none
 shape 630 347 10 33 of 5 #4cc3f5ff #0369a1ff none
-word 16 98 14 at 0 #e8e8edff #1d1d1fff "Coal\n60"
-word 331 174 14 at 0 #e8e8edff #1d1d1fff "Electricity\n100"
-word 16 288 14 at 0 #e8e8edff #1d1d1fff "Gas\n40"
-word 624 90 14 at 2 #e8e8edff #1d1d1fff "Homes\n55"
-word 624 263 14 at 2 #e8e8edff #1d1d1fff "Industry\n35"
-word 624 364 14 at 2 #e8e8edff #1d1d1fff "Losses\n10"
+word 16 98 14 at 0 #e8e8edff #1d1d1fff "Coal 60"
+word 331 174 14 at 0 #e8e8edff #1d1d1fff "Electricity 100"
+word 16 288 14 at 0 #e8e8edff #1d1d1fff "Gas 40"
+word 624 90 14 at 2 #e8e8edff #1d1d1fff "Homes 55"
+word 624 263 14 at 2 #e8e8edff #1d1d1fff "Industry 35"
+word 624 364 14 at 2 #e8e8edff #1d1d1fff "Losses 10"
 == block-01-plain
 block 274 91 0
 shape 6 6 82 30 of 10 #17191dff #fdfdfdff #586eabff #6c84c6ff
@@ -1982,31 +1982,31 @@ shape 39 86 2 2 of 6 #e8e8edff #1d1d1fff #e8e8edff #1d1d1fff
 shape 34 86 2 2 of 6 #e8e8edff #1d1d1fff #e8e8edff #1d1d1fff
 word 52 30 14 at 1 #e8e8edff #1d1d1fff "Server"
 == radar-01-plain
-radar 440 426 0
-shape 186 186 68 68 of 6 none #4d4d50ff #b3b3b4ff
-shape 152 152 136 136 of 6 none #4d4d50ff #b3b3b4ff
-shape 118 118 204 204 of 6 none #4d4d50ff #b3b3b4ff
-shape 84 84 272 272 of 6 none #4d4d50ff #b3b3b4ff
-shape 50 50 340 340 of 6 none #4d4d50ff #b3b3b4ff
-shape 220 50 0 170 of 2 none #586eabff #6c84c6ff
-word 220 38 14 at 1 #aaaaaeff #59595bff "Math"
-shape 220 135 147 85 of 2 none #586eabff #6c84c6ff
-word 378 129 14 at 0 #aaaaaeff #59595bff "Science"
-shape 220 220 147 85 of 2 none #586eabff #6c84c6ff
-word 378 321 14 at 0 #aaaaaeff #59595bff "English"
-shape 220 220 0 170 of 2 none #586eabff #6c84c6ff
-word 220 412 14 at 1 #aaaaaeff #59595bff "History"
-shape 73 220 147 85 of 2 none #586eabff #6c84c6ff
-word 62 321 14 at 2 #aaaaaeff #59595bff "Geography"
-shape 73 135 147 85 of 2 none #586eabff #6c84c6ff
-word 62 129 14 at 2 #aaaaaeff #59595bff "Art"
-shape 69 76 304 264 of 8 #2f458547 #c3d3ff47 #7d9bffff #2f62f0ff
-shape 66 100 298 257 of 8 #17635a47 #a7ece047 #2dd4bfff #0f766eff
-shape 385 55 12 12 of 5 #2f458547 #c3d3ff47 #7d9bffff #2f62f0ff
-word 401 65 14 at 0 #e8e8edff #1d1d1fff "Ada"
-shape 385 75 12 12 of 5 #17635a47 #a7ece047 #2dd4bfff #0f766eff
-word 401 85 14 at 0 #e8e8edff #1d1d1fff "Can"
-word 220 10 14 at 1 #e8e8edff #1d1d1fff bold "Grades"
+radar 542 426 0
+shape 210 186 68 68 of 6 none #4d4d50ff #b3b3b4ff
+shape 176 152 136 136 of 6 none #4d4d50ff #b3b3b4ff
+shape 142 118 204 204 of 6 none #4d4d50ff #b3b3b4ff
+shape 108 84 272 272 of 6 none #4d4d50ff #b3b3b4ff
+shape 74 50 340 340 of 6 none #4d4d50ff #b3b3b4ff
+shape 244 50 0 170 of 2 none #586eabff #6c84c6ff
+word 244 38 14 at 1 #aaaaaeff #59595bff "Math"
+shape 244 135 147 85 of 2 none #586eabff #6c84c6ff
+word 402 129 14 at 0 #aaaaaeff #59595bff "Science"
+shape 244 220 147 85 of 2 none #586eabff #6c84c6ff
+word 402 321 14 at 0 #aaaaaeff #59595bff "English"
+shape 244 220 0 170 of 2 none #586eabff #6c84c6ff
+word 244 412 14 at 1 #aaaaaeff #59595bff "History"
+shape 96 220 147 85 of 2 none #586eabff #6c84c6ff
+word 86 321 14 at 2 #aaaaaeff #59595bff "Geography"
+shape 96 135 147 85 of 2 none #586eabff #6c84c6ff
+word 86 129 14 at 2 #aaaaaeff #59595bff "Art"
+shape 92 76 304 264 of 8 #2f458547 #c3d3ff47 #7d9bffff #2f62f0ff
+shape 90 100 298 257 of 8 #17635a47 #a7ece047 #2dd4bfff #0f766eff
+shape 491 55 12 12 of 5 #2f458547 #c3d3ff47 #7d9bffff #2f62f0ff
+word 507 65 14 at 0 #e8e8edff #1d1d1fff "Ada"
+shape 491 75 12 12 of 5 #17635a47 #a7ece047 #2dd4bfff #0f766eff
+word 507 85 14 at 0 #e8e8edff #1d1d1fff "Can"
+word 244 10 14 at 1 #e8e8edff #1d1d1fff bold "Grades"
 == treemap-01-plain
 treemap 636 331 0
 shape 8 8 368 315 of 5 #11111299 #ededee99 #586eab66 #6c84c666

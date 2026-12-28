@@ -70,7 +70,8 @@ def main():
             assert said["w"] > 0 and said["h"] > 0 and said["items"], (name, said)
             drawn[said["kind"]] = drawn.get(said["kind"], 0) + 1
     assert set(drawn) == KINDS, drawn
-    assert refused == ["flow-19-long"] + [f"formula-x{n}" for n in ("1-bad", "2-unknown", "3-empty", "5-incl", "6-input", "7-def")], refused
+    # One with a group is told as its text until what draws it can lay it out.
+    assert refused == ["flow-19-long", "architecture-01-plain"] + [f"formula-x{n}" for n in ("1-bad", "2-unknown", "3-empty", "5-incl", "6-input", "7-def")], refused
     assert ask("diagram", "flowchart LR\n" + "a-->b\n" * 11_000)["no"] == "large"
     assert ask("diagram", "zenuml\n  title Reach")["no"] == "kind"
     assert shut_off(proc.pid), "the helper is not shut off"
