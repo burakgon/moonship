@@ -645,8 +645,7 @@ impl Pattern {
             }
             *work = work.checked_sub(now.all.len() + 1)?;
             next.begin(self.steps.len());
-            for n in 0..now.all.len() {
-                let (step, start) = now.all[n];
+            for &(step, start) in &now.all {
                 if best.is_some_and(|(first, _)| start > first) {
                     break;
                 }
