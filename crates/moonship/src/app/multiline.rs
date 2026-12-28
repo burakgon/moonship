@@ -2,6 +2,7 @@
 //! font, line breaks and scroll offset for drawing, IME and pointer input.
 pub(super) mod code;
 mod lists;
+mod marks;
 pub(super) mod pieces;
 
 use super::{
@@ -70,6 +71,8 @@ struct Layout {
     /// written, and as they are drawn.
     told: Rc<Vec<Piece>>,
     laid: Vec<Laid>,
+    /// What of it looks as it will read.
+    marks: Vec<marks::Shown>,
 }
 
 #[derive(Debug)]
@@ -197,7 +200,7 @@ impl Layout {
             .saturating_sub(1)
     }
     fn among(&self) -> Among<'_> {
-        Among { text: &self.text, laid: &self.laid, style: self.style.unwrap_or(Style::Entry) }
+        Among { text: &self.text, laid: &self.laid, style: self.style.unwrap_or(Style::Entry), marks: &self.marks }
     }
     fn x(&self, i: usize, pos: usize) -> f64 {
         let r = &self.rows[i];
@@ -426,7 +429,9 @@ impl Editor {
                     let by = f.composing.len() + heard.len();
                     laid.piece.at = laid.piece.at.start + by..laid.piece.at.end + by;
                 }
-                let rows = Among { text: &text, laid: &laid, style }.lines(room);
+                // A message to an agent is Markdown.
+                let marks = if style == Style::Body { marks::of(&text) } else { Vec::new() };
+                let rows = Among { text: &text, laid: &laid, style, marks: &marks }.lines(room);
                 *cached = Layout {
                     text,
                     room: a.r.width,
@@ -435,6 +440,7 @@ impl Editor {
                     style: Some(style),
                     told,
                     laid,
+                    marks,
                 };
                 self.reveal.set(true);
             }
@@ -919,8 +925,33 @@ impl Editor {
             let x = l.x(i, stretch.start()).round() as i32;
             let r = Rect { x: r.x + x, width: (r.width - x).max(0), ..r };
             match stretch {
-                Stretch::Letters(at) => p.text(r, &l.text[at], self.look.style, Align::Start, ink),
+                Stretch::Letters(at) if l.marks.is_empty() => p.text(r, &l.text[at], self.look.style, Align::Start, ink),
+                Stretch::Letters(at) => self.paint_marked(p, Rect { x: r.x - x, width: r.width + x, ..r }, (l, i), at, ink, theme),
                 Stretch::Thing(laid) => pieces::paint(p, r, laid, self.look.style, self.over.get() == Some(laid.piece.at.start), theme),
+            }
+        }
+    }
+    /// Letters of which some look as they will read.
+    fn paint_marked(&self, p: &mut Paint<'_, '_>, r: Rect, (l, i): (&Layout, usize), of: Range<usize>, ink: Rgb, theme: &Theme) {
+        use marks::Ink;
+        for (at, shown) in marks::within(&l.marks, of) {
+            let (x, end) = (l.x(i, at.start).round() as i32, l.x(i, at.end).round() as i32);
+            let place = Rect { x: r.x + x, width: (r.width - x).max(0), ..r };
+            let color = match shown.map(|shown| shown.ink) {
+                Some(Ink::Sign) => theme.chrome.tertiary,
+                Some(Ink::Link) if ink == theme.chrome.label => theme.accent(),
+                Some(Ink::Struck) => theme.chrome.secondary,
+                _ => ink,
+            };
+            if shown.is_some_and(|shown| shown.ink == Ink::Dot) {
+                let side = p.px(4.5);
+                let middle = r.y + (r.height + p.px(1.)) / 2;
+                p.fill(Rect { x: r.x + (x + end - side) / 2, y: middle - side / 2, width: side, height: side }, 2.25, tint(color, 0xff));
+                continue;
+            }
+            p.text(place, &l.text[at], shown.map_or(self.look.style, |shown| shown.style), Align::Start, color);
+            if shown.is_some_and(|shown| shown.ink == Ink::Struck) {
+                p.fill(Rect { y: r.y + r.height / 2, width: end - x, height: p.px(1.).max(1), ..place }, 0., tint(color, 0xff));
             }
         }
     }

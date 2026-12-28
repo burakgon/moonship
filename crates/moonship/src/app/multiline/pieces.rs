@@ -4,6 +4,7 @@
 //! reads the message; how they are drawn, gone through and taken away goes by
 //! the whole of it.
 
+use super::marks::{self, Shown};
 use crate::app::{
     agents::limits,
     card::{Paint, tint},
@@ -118,6 +119,8 @@ pub struct Among<'a> {
     pub text: &'a str,
     pub laid: &'a [Laid],
     pub style: Style,
+    /// What of its words looks otherwise than in that.
+    pub marks: &'a [Shown],
 }
 
 /// A stretch of a line: letters, or a thing.
@@ -165,10 +168,18 @@ impl<'a> Among<'a> {
         let (mut wide, mut at) = (0., of.start);
         for laid in self.things(&of) {
             let thing = &laid.piece.at;
-            wide += self.style.wide(&self.text[at..thing.start.max(at)]) + if thing.end <= of.end { laid.wide } else { 0. };
+            wide += self.letters(at..thing.start.max(at)) + if thing.end <= of.end { laid.wide } else { 0. };
             at = thing.end.min(of.end);
         }
-        wide + self.style.wide(&self.text[at..of.end])
+        wide + self.letters(at..of.end)
+    }
+
+    /// The same of letters alone.
+    fn letters(&self, of: Range<usize>) -> f64 {
+        if self.marks.is_empty() {
+            return self.style.wide(&self.text[of]);
+        }
+        marks::within(self.marks, of).map(|(at, shown)| shown.map_or(self.style, |shown| shown.style).wide(&self.text[at])).sum()
     }
 
     /// Where one step to the right from `at` leads: over a letter with all
@@ -342,7 +353,7 @@ mod tests {
         let pieces = [thing(text, "@src/app/multiline/pieces.rs", "pieces.rs"), thing(text, "@a/very/long/way/of/folders/to/it.rs", "it.rs")];
         for room in [40., 90., 140., 260., 900.] {
             let laid = laid(&pieces, Style::Body, room);
-            let among = Among { text, laid: &laid, style: Style::Body };
+            let among = Among { text, laid: &laid, style: Style::Body, marks: &[] };
             let rows = among.lines(room);
             assert_eq!(rows.iter().map(|row| &text[row.clone()]).collect::<String>(), text);
             for row in &rows {
@@ -353,7 +364,7 @@ mod tests {
             }
         }
         let laid = laid(&pieces, Style::Body, 900.);
-        let among = Among { text, laid: &laid, style: Style::Body };
+        let among = Among { text, laid: &laid, style: Style::Body, marks: &[] };
         assert!(among.wide(0..text.len()) < Style::Body.wide(text));
         assert_eq!(among.lines(900.).len(), 1);
     }
@@ -361,7 +372,7 @@ mod tests {
     /// The lines of words alone are what they were.
     #[test]
     fn words_alone_break_behind_their_blanks() {
-        let among = |text: &'static str| Among { text, laid: &[], style: Style::Body };
+        let among = |text: &'static str| Among { text, laid: &[], style: Style::Body, marks: &[] };
         let shown = |text: &'static str, room: f64| among(text).lines(room).into_iter().map(|row| &text[row]).collect::<Vec<_>>();
         assert_eq!(shown("one\n\ntwo\n", 400.), ["one", "", "two", ""]);
         let wide = Style::Body.wide("Skip the frames ");
@@ -375,7 +386,7 @@ mod tests {
         let text = "See @src/a.rs é!";
         let pieces = [thing(text, "@src/a.rs", "a.rs")];
         let laid = laid(&pieces, Style::Body, 300.);
-        let among = Among { text, laid: &laid, style: Style::Body };
+        let among = Among { text, laid: &laid, style: Style::Body, marks: &[] };
         let mut at = 0;
         let steps: Vec<usize> = std::iter::from_fn(|| (at < text.len()).then(|| { at = among.next(at); at })).collect();
         assert_eq!(steps, [1, 2, 3, 4, 13, 14, 16, 17]);
