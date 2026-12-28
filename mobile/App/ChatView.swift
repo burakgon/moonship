@@ -440,8 +440,13 @@ struct ChatRowView: View {
             if let clone = item.clone {
                 ChatCloneLine(host: host, place: clone.repository, folder: clone.folder, there: true) {}
                     .accessibilityIdentifier("chat-cloned")
+            } else if let failed = ChatFailed(item) {
+                ChatFailedNote(
+                    item: item, failed: failed, feed: feed, host: host, terminal: terminal,
+                    whole: feed.opened.contains("whole-" + item.id)
+                ) { toggle("whole-" + item.id) }
             } else {
-                ChatNote(item: item, feed: feed)
+                ChatNote(item: item, feed: feed, host: host, terminal: terminal)
             }
         case .ask(let item):
             ChatAskLine(
@@ -1541,6 +1546,8 @@ private struct ChatPlanned: View {
 struct ChatNote: View {
     let item: ChatItem
     let feed: ChatFeed
+    let host: Computer
+    let terminal: Terminal
     @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
@@ -1569,6 +1576,15 @@ struct ChatNote: View {
         }
     }
 
+    /// A plain one is quiet, as the window has it.
+    static func ink(_ item: ChatItem) -> Color {
+        switch item["tone"]?.string {
+        case "bad": Ink.failedText
+        case "warn": Ink.waitingText
+        default: Ink.secondary
+        }
+    }
+
     /// What more there is to say: the end of what failed, say.
     static func more(_ item: ChatItem) -> String? {
         item["more"]?.string.flatMap { $0.isEmpty ? nil : ChatWords.sentences($0) }
@@ -1576,6 +1592,7 @@ struct ChatNote: View {
 
     var body: some View {
         let words = Self.words(item)
+        let offers = feed.offers(of: item, on: host, in: terminal)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: ChatType.gap) {
                 if let sign = Self.sign(item) {
@@ -1583,11 +1600,7 @@ struct ChatNote: View {
                         .alignmentGuide(.firstTextBaseline) { [mark] in $0[VerticalAlignment.center] + mark * 0.32 }
                 }
                 Text(AttributedString(words).lit(lights)).chatFont(size: ChatType.line)
-                    .foregroundStyle(
-                        // A plain one is quiet, as the window has it.
-                        item["tone"]?.string == "bad"
-                            ? Ink.failedText : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary
-                    )
+                    .foregroundStyle(Self.ink(item))
                     // What went wrong is looked for elsewhere, or told to somebody.
                     .modifier(ChatMarkable(path: [0], words: words))
             }
@@ -1596,12 +1609,13 @@ struct ChatNote: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(ChatMarkable(path: [1], words: more))
             }
-            if !Self.actions(item).isEmpty {
+            if !offers.isEmpty {
                 // In a row where they fit, else one under the other.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { buttons }
-                    VStack(alignment: .leading, spacing: 8) { buttons }
+                    HStack(spacing: 8) { buttons(offers) }
+                    VStack(alignment: .leading, spacing: 8) { buttons(offers) }
                 }
+                .disabled(feed.answering.contains(item.id))
             }
         }
     }
@@ -1615,19 +1629,13 @@ struct ChatNote: View {
         }
     }
 
-    private var buttons: some View {
-        ForEach(Self.actions(item), id: \.id) { action in
-            // "Show Terminal" is the app's own: the view turns, nothing is sent.
-            Button(action.id == "terminal" ? String(localized: "Show Terminal") : ChatWords.local(action.name)) {
-                if action.id == "terminal" { return feed.showTerminal() }
-                // Undo of a going back also takes its words from the field.
-                if action.id == "undo" { return feed.undoRewind(note: item.id) }
-                feed.choose(action.id, under: item.id)
-            }
-            .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
-            // Nobody can wake an agent while its computer is away.
-            .disabled(action.id == "wake" && !feed.ready)
-            .accessibilityIdentifier("note-action-" + action.id)
+    private func buttons(_ offers: [(id: String, name: String)]) -> some View {
+        ForEach(offers, id: \.id) { action in
+            Button(action.name) { feed.act(action.id, under: item) }
+                .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
+                // Nobody can wake an agent while its computer is away.
+                .disabled(action.id == "wake" && !feed.ready)
+                .accessibilityIdentifier("note-action-" + action.id)
         }
     }
 }

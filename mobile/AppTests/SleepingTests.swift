@@ -489,9 +489,8 @@ import XCTest
         #expect(talk.asked("option").map { $0["value"] as? String } == ["edits"])
     }
 
-    /// That it goes on at its plan's reset stands over the field while it
-    /// sleeps, and is taken back there. That its plan is used up its Terminal
-    /// says itself.
+    /// That its plan is used up stands over the field while it sleeps, and
+    /// that it goes on at the reset, which is taken back there.
     @Test func thatASleeperGoesOnLaterIsSaidAndTakenBack() async throws {
         let talk = try await ScriptedChat(follows: true)
         defer { talk.end() }
@@ -503,8 +502,8 @@ import XCTest
             ["planStop": ["case": now, "until": reset, "limit": "5-hour limit"], "usedUp": ["until": reset]]
         }
         talk.plan(told("used-up"))
-        try await talk.until { talk.feed.state?["usedUp"] != nil }
-        #expect(!talk.shows("chat-going-now"))
+        try await talk.until { talk.shows("chat-going-now") }
+        #expect(talk.label("chat-going-which")?.hasSuffix(ChatWords.local("5-hour limit")) == true)
         talk.plan(told("goes-on").merging(["goOn": ["at": reset]]) { $1 })
         try await talk.until { talk.shows("chat-going-off") }
         try await talk.press("chat-going-off")

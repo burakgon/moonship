@@ -355,6 +355,21 @@ import Testing
         #expect(marks([.terminal(2)], muted: ["2"]) == ["1", "3", "id-Skip", "none", "none", "2"])
         #expect(marks([.workspace("id-Look")]) == ["1", "id-Skip", "none", "none", "id-Look/2", "id-Look/3"])
         #expect(marks(muted: ["id-Look"]) == ["1", "2/id-Look", "3/id-Look", "id-Skip", "none", "none"])
+        // From its own page a conversation goes by the same row. One of several on a branch has none:
+        // the others would go with it.
+        func pages(_ put: [MarkedRow] = []) -> [String] {
+            _ = marks(put)
+            return (1...5).map { host.row(of: $0)?.word ?? "none" }
+        }
+        #expect(pages() == ["1", "2", "3", "none", "none"])
+        #expect(pages([.workspace("id-Look")]) == ["1", "id-Look", "id-Look", "none", "none"])
+        // Alone there it is the branch's row; one that another opened has its opener's.
+        host.facts[5] = nil
+        #expect(pages() == ["1", "2", "3", "id-Skip", "id-Skip"])
+        host.layout.parents[3] = 2
+        #expect(host.row(of: 3) == nil)
+        host.layout.list = nil
+        #expect(host.row(of: 1) == nil)
     }
 
     /// A project's name leads back to the conversation in front there, where

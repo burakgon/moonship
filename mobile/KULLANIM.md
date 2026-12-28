@@ -241,6 +241,16 @@ gidene kadar kalır. Oturum açmanız istenen bir sayfanın önce tam adresi ve
 sitesinin adı gösterilir. **Sayfayı Aç** onu kendi tarayıcınızda açar,
 **Bitti** de sunucuya orada işinizin bittiğini bildirir.
 
+Yarıda kalan bir tur, nedenini tek cümleyle söyler; işe yarayacak olan da
+yanında durur: **Giriş Yap**, **Sürdür**, **Özetle**, **Model Seç…** ya da
+**Başka Bir Ajanla Sürdür…**, yalnızca yapılabilecek olanlar. Ajanın kendi
+sözleri altında daha küçük yazar, dokununca tümü açılır. Bir plan dolduğunda
+alanın üstündeki kart bunun kimin planı ve hangi sınırı olduğunu, ne zaman
+yenileneceğini söyler. **14:00’te Sürdür** ajanın o saatte bir kez kendisinin
+devam etmesini sağlar, telefon yanınızda olmasa da; **Şununla Sürdür…** hemen
+başka bir hesapla ya da ajanla devam eder; **14:00 Olana Kadar Ertele** de
+konuşmayı o süre boyunca listeden kaldırır.
+
 Konuşmanın son satırı ajanın şu an ne yaptığını ve bunun ne kadardır sürdüğünü
 söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır. Ajan bir
 yapılacaklar listesi tutuyorsa liste, hangi adımda olduğu ve ne kadarının

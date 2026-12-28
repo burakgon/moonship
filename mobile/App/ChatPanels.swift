@@ -311,6 +311,11 @@ struct ChatSheets: ViewModifier {
             ) { sheet in
                 switch sheet {
                 case .continueWith: ChatContinueSheet(host: host, terminal: terminal, feed: feed)
+                case .elsewhere: ChatContinueSheet(host: host, terminal: terminal, feed: feed, others: true)
+                case .model:
+                    ChatStartsWith(
+                        host: host, feed: feed, agent: feed.program(on: host, in: terminal),
+                        account: feed.account(on: host, in: terminal))
                 case .access: ChatAccessSheet(feed: feed)
                 case .shows: ChatShowsSheet(feed: feed)
                 case .note: PlanNoteSheet(terminal: terminal, feed: feed)

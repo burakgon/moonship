@@ -1051,7 +1051,9 @@ final class ChatFeed {
         items.reserveCapacity(all.count)
         // What a part of Moonship gave says that itself: no note over it does.
         let given = Set(all.lazy.filter { $0.part != nil }.map { $0.id + "-task" })
-        for item in all where given.isEmpty || !given.contains(item.id) {
+        // Nor does the note of a limit while the card over the field says it, with what can be done.
+        let stopped = planStands(state) ? all.last { ChatFailed($0)?.limit != nil }?.id : nil
+        for item in all where (given.isEmpty || !given.contains(item.id)) && item.id != stopped {
             if let step = item["in"]?.string { inside[step, default: []].append(item) } else { items.append(item) }
         }
         // What is thought now is the line that says what the agent does. Until it has words that
@@ -1565,6 +1567,8 @@ enum ChatShows: String, CaseIterable, Identifiable {
 enum ChatSheet: Identifiable, Equatable {
     case panel(ChatPanel)
     case about, running, continueWith, access, shows, note
+    /// Who else goes on with a conversation whose own agent cannot, and the models it can choose from.
+    case elsewhere, model
     /// What ran in a turn, by its id, and all that one step printed, by its own.
     case ran(String), output(String)
     /// A long paste in the field, and what a choice of the question would look like.
@@ -1585,6 +1589,8 @@ enum ChatSheet: Identifiable, Equatable {
         case .about: "about"
         case .running: "running"
         case .continueWith: "continue"
+        case .elsewhere: "elsewhere"
+        case .model: "model"
         }
     }
 }

@@ -389,7 +389,7 @@ private struct ChatFormRow: View {
             HStack(spacing: Measure.gap) {
                 if over {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: field.name).accessibilityHidden(true)
+                        Text(verbatim: field.name).foregroundStyle(Ink.secondary).accessibilityHidden(true)
                         picker.labelsHidden()
                     }
                     Spacer(minLength: 0)

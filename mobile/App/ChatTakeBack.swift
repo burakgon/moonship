@@ -261,12 +261,16 @@ struct ChatContinueSheet: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
+    /// The account that has it cannot go on: it is not among them.
+    var others = false
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
 
     private var profiles: [AgentProfile] {
-        (host.agentProfiles ?? []).filter { !$0.hidden && host.canChat($0.agent) }
+        others
+            ? feed.others(on: host, in: terminal)
+            : (host.agentProfiles ?? []).filter { !$0.hidden && host.canChat($0.agent) }
     }
 
     var body: some View {

@@ -96,8 +96,6 @@ struct ChatComposer<Over: View>: View {
     }
     /// Nothing goes while a file for it is read.
     private var waits: Bool { feed.reading > 0 }
-    /// The model and effort, from "/model": the third form of the picker.
-    @State private var startsWith = false
     /// Full Access, asked once before it is given.
     @State private var askingFull: ChatAccess.Choice?
     /// The field is in a narrow pane.
@@ -133,12 +131,7 @@ struct ChatComposer<Over: View>: View {
     private var empty: Bool { ChatAsk.words(text) == nil && attached.isEmpty && feed.extras.empty }
 
     /// The agent of the chat, as its marks go by: claude, codex, agy.
-    private var agent: String {
-        host.facts[terminal.id].flatMap(AgentName.maker)?.program ?? ChatStart.agent(feed.hello?.agent ?? "")
-    }
-
-    /// The account the chat runs in, for the model's sheet.
-    private var account: String { ChatStart.account(host.layout.profiles[terminal.id], agent: agent) }
+    private var agent: String { feed.program(on: host, in: terminal) }
 
     private var access: ChatAccess? { ChatAccess(feed.state) }
 
@@ -230,9 +223,6 @@ struct ChatComposer<Over: View>: View {
             #endif
         }
         .task(id: [needs.map(String.init), feed.hello?.chat]) { if let needs { await load(needs) } }
-        .sheet(isPresented: $startsWith) {
-            ChatStartsWith(host: host, feed: feed, agent: agent, account: account)
-        }
         .alert(
             Text("Give \(feed.agentName) Full Access?"),
             isPresented: Binding(get: { askingFull != nil }, set: { if !$0 { askingFull = nil } }),
@@ -563,6 +553,7 @@ struct ChatComposer<Over: View>: View {
         let shownWord = focused.wrappedValue || narrow || size.isAccessibilitySize ? nil : word
         let model = ChatStart.option(feed.state, "model")
         let shownModel = model.flatMap { $0["shown"]?.string ?? $0["value"]?.string }.map(ChatWords.local)
+        let account = feed.account(on: host, in: terminal)
         let profile = host.agentProfiles?.first { $0.id == account }
         let full = feed.state?.context.flatMap { ChatCount.nearlyFull(used: $0.used, of: $0.of) }
         let nearly = full.map { _ in String(localized: "The conversation is nearly full") }
@@ -669,7 +660,7 @@ struct ChatComposer<Over: View>: View {
                 ChatOutbox.Entry(
                     key: UUID().uuidString, text: words, when: after ? "after" : "now", plan: plan.on ? nil : plan.id))
             words = ""
-        case .model: startsWith = true
+        case .model: feed.sheet = .model
         case .fork:
             if let at = feed.lastWholeTurn,
                 let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: nil)

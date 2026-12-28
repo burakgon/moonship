@@ -269,6 +269,15 @@ recordings, and what you allowed. Tap a run for all it printed, and the other
 commands to see them in their turn. This is read from what the agent ran, not
 from what it says. A computer with an older Moonship tells nothing of it.
 
+A turn that failed says why in one sentence, with what helps beside it:
+**Sign In**, **Continue**, **Compact**, **Choose Model…** or **Continue with
+Another Agent…**, each only where it can be done. What the agent itself said of
+it stands smaller under that, all of it at a tap. While a plan is used up, a
+card over the field says whose it is, which limit and until when. **Go On at
+14:00** has the agent go on then, once, also with the phone away; **Continue
+With…** goes on now with another account or agent; and **Snooze Until 14:00**
+takes the conversation out of the list for so long.
+
 When an agent asks whether to start on its plan, tap a line of the plan and
 write what it should know about that; a tap on another line in the sheet
 takes those between along. The notes wait under their lines on this phone,

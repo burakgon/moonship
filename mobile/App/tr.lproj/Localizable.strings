@@ -559,6 +559,7 @@
 "Worked for %@" = "%@ çalıştı";
 "Working for %@" = "Çalışıyor · %@";
 "Your %@ is used up until %@." = "%1$@ doldu; %2$@ olunca yenilenir.";
+"Your %@ is used up." = "%@ doldu.";
 "edited %lld files" = "%lld dosya düzenledi";
 "edited 1 file" = "1 dosya düzenledi";
 "fetched %lld pages" = "%lld sayfa getirdi";
@@ -1237,6 +1238,8 @@
 "Delete %@?" = "%@ silinsin mi?";
 "Plan used up" = "Plan doldu";
 "Renews at %@" = "%@ yenilenir";
+"Reset time unknown" = "Yenilenme zamanı bilinmiyor";
+"Snooze Until %@" = "%@ Olana Kadar Ertele";
 "%@ is not connected" = "%@ bağlı değil";
 "Connecting to %@" = "%@ ile bağlantı kuruluyor";
 "Connecting to %lld computers" = "%lld bilgisayarla bağlantı kuruluyor";

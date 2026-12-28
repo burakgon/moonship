@@ -131,11 +131,14 @@ public struct PlanStop: Equatable, Sendable {
         self.limit = Self.called(limit)
     }
 
+    /// What one is called that has no name of its own.
+    public static let unnamed = "usage limit"
+
     /// The name of a limit as told, at most 48 bytes, else "usage limit".
     static func called(_ name: String) -> String {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            return "usage limit"
+            return unnamed
         }
         var cut = String.UnicodeScalarView()
         var bytes = 0
@@ -169,6 +172,11 @@ public struct PlanStop: Equatable, Sendable {
             case (nil, false, nil): .usedUp
             }
         self.init(case: known, until: known == .goesOn ? going : until ?? going, limit: "")
+    }
+
+    /// The limit that stopped a turn, as its note tells it (`failure`, 0.51).
+    public init(failure told: ChatValue) {
+        self.init(case: .usedUp, until: Self.seconds(told["until"]?.number), limit: told["name"]?.string ?? "")
     }
 
     private static func seconds(_ ms: Double?) -> UInt64? {

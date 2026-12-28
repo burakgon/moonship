@@ -884,6 +884,14 @@ enum PlanStopWords {
         return Date(timeIntervalSince1970: Double(Int64(clamping: at) - ahead))
     }
 
+    /// The button that has it go on then: "Go On at 12:54".
+    static func goOn(at: UInt64, now: UInt64) -> String { String(localized: "Go On at \(read(at, now: now))") }
+
+    /// A time as it is read in a sentence: "12:58'de".
+    static func read(_ at: UInt64, now: UInt64) -> String {
+        ResetWords.when(date(at, now: now), now: .now, zone: .current, locale: .current)
+    }
+
     /// A row's line: "Goes on at 12:54", "Plan used up", "Plan started anew
     /// at 09:34".
     static func line(_ stop: PlanStop, now: UInt64, phone: Date = .now, words: ChatWords = .shared) -> String {
@@ -953,16 +961,21 @@ enum PlanStopWords {
 }
 
 /// The agent can't go on: it isn't signed in, or its plan is used up. On the
-/// plane above the field, unless the agent's own note already says it with
-/// its action.
+/// plane above the field, unless a note of it already offers what helps.
 struct ChatBlocked: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
     var folded = false
     var unfold: (() -> Void)?
-    /// "continue" went: a second tap sends no second one.
+    /// The words went: a second tap sends no second one.
     @State private var sent = false
+    @Environment(Fleet.self) private var fleet
+
+    /// What is sent to have it go on. After a bare "continue" Claude Code goes on with the
+    /// smaller model that it had fallen back to.
+    static let words =
+        "Continue where you left off. Retry with the same models you were using, including for subagents."
 
     /// What stops it, if anything does.
     enum Block: Equatable {
@@ -974,18 +987,14 @@ struct ChatBlocked: View {
     }
 
     static func block(host: Computer, terminal: Terminal, feed: ChatFeed) -> Block? {
-        func noted(_ action: String) -> Bool {
-            feed.items.contains { $0.kind == "note" && $0["action"]?["id"]?.string == action }
+        func noted(_ helps: String...) -> Bool {
+            feed.items.contains { $0.kind == "note" && ChatNote.actions($0).contains { helps.contains($0.id) } }
         }
-        // Its plan stopped it, and nothing runs or asks. A Terminal says so
-        // itself, but not that the conversation is to go on at the reset.
-        let quiet = !["working", "asking", "compacting", "stopping", "starting"].contains(feed.state?.phase ?? "")
-        let usedUp = terminal.followed ? nil : feed.state?["usedUp"].flatMap { $0.object == nil ? nil : $0 }
         let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
-        if feed.state?["signin"]?.bool == true, !noted("signin") { return .signIn }
-        if quiet, usedUp != nil || feed.state?.goOn != nil { return .going }
+        if feed.state?["signin"]?.bool == true, !noted("signin", "sign-in") { return .signIn }
+        if feed.planStands { return .going }
         if feed.state?.can.contains("move") != true, let limit, let until = limit["until"]?.number,
-            until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
+            until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset", "go-on")
         {
             return .before(name: ChatWords.local(limit["name"]?.string ?? ""), until: until)
         }
@@ -1009,9 +1018,7 @@ struct ChatBlocked: View {
                 .needsYou, text: Text("\(name) is not signed in on this computer."),
                 actionTitle: Text("Sign In in Terminal"), actionID: "chat-blocked-action"
             ) {
-                // Signing in happens in the agent's own program: the chat goes on as a Terminal for it.
-                if feed.state?["follows"]?.bool == true { return feed.showTerminal() }
-                Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
+                feed.signIn()
             }
         case .going: goingOn
         case .before(let limit, let until):
@@ -1026,7 +1033,8 @@ struct ChatBlocked: View {
     /// While its plan is used up (0.29), on one line: that it is, when it
     /// renews, and two ways on: going on at the reset, and Continue With
     /// another profile. Once set to go on, Don't Go On; once it started
-    /// anew, Go On Now; where it could not go on, why.
+    /// anew, Go On Now; where it could not go on, why. Until it renews there
+    /// is nothing to do here: its row can leave the list for so long.
     @ViewBuilder private var goingOn: some View {
         let plan = profile.map { $0.name.isEmpty ? $0.agentTitle : $0.name }
         let stop = feed.state.flatMap { PlanStop(state: $0.fields) }
@@ -1035,10 +1043,6 @@ struct ChatBlocked: View {
         let until = stop?.until.flatMap { $0 > now ? $0 : nil }
         let can = feed.state?.can.contains("go-on") == true
         let clock = { (at: UInt64) in PlanStopWords.when(at, now: now) }
-        // The card's own line and way on say the time as it is read: "12:58'de".
-        let read = { (at: UInt64) in
-            ResetWords.when(PlanStopWords.date(at, now: now), now: .now, zone: .current, locale: .current)
-        }
         let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
         let (long, presses) = stop.map { Self.going($0, whose: whose, now: now, can: can, clock: clock) } ?? ("", [.carry])
         let state = stop?.caseAt(now)
@@ -1048,7 +1052,13 @@ struct ChatBlocked: View {
             case .goesOn?, .anew?: stop.map { PlanStopWords.line($0, now: now) } ?? long
             default: long
             }
-        let carries = (presses.contains(.carry) || presses.contains(.at)) && feed.lastWholeTurn != nil
+        let waits = state == .usedUp || state == .goesOn
+        // Which of its limits that is, and whose: each account has a plan of its own.
+        let limit = stop.flatMap { $0.limit == PlanStop.unnamed ? nil : ChatWords.local($0.limit) }
+        let which = waits ? [plan, limit].compactMap(\.self).joined(separator: " · ") : ""
+        let carries =
+            (presses.contains(.carry) || presses.contains(.at)) && feed.lastWholeTurn != nil
+            && (fallback != nil || !feed.others(on: host, in: terminal).isEmpty)
         // One way on takes another's place as it is pressed.
         let stand = Self.stand(state)
         let taken = { (way: @escaping () -> Void) -> () -> Void in { if feed.stood == stand { way() } } }
@@ -1056,16 +1066,22 @@ struct ChatBlocked: View {
         let carry = taken(carryOn)
         AskPlane(
             sign: .limit, title: Text(verbatim: title),
-            trailing: state == .usedUp ? until.map { Text("Renews at \(read($0))") } : nil,
+            trailing: state != .usedUp
+                ? nil
+                : until.map { Text("Renews at \(PlanStopWords.read($0, now: now))") } ?? Text("Reset time unknown"),
             folded: folded, unfold: unfold
         ) {
+            if !which.isEmpty {
+                Text(verbatim: which).font(.footnote).foregroundStyle(Ink.secondary)
+                    .accessibilityIdentifier("chat-going-which")
+            }
             switch state {
             case .usedUp?:
                 if let until, can {
                     // Goes on by itself once the plan renews.
                     pair(
                         carry: carries ? carry : nil,
-                        main: String(localized: "Go On at \(read(until))"),
+                        main: PlanStopWords.goOn(at: until, now: now),
                         id: "chat-going-at", act: taken { feed.ask(["do": "go-on", "at": "reset"]) })
                 } else {
                     pair(
@@ -1089,6 +1105,15 @@ struct ChatBlocked: View {
                         .accessibilityIdentifier("chat-going-carry")
                 }
             }
+            if waits, let until, let row = host.row(of: terminal.id), host.putAway(row) == nil {
+                let time = PlanStopWords.when(until, now: now)
+                Button("Snooze Until \(time)") {
+                    taken { fleet.snooze(row, on: host, for: Int(until - now), until: time, in: terminal) }()
+                }
+                .buttonStyle(.plain).font(.footnote).multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .accessibilityIdentifier("chat-going-snooze")
+            }
         }
         .task(id: stand) {
             (feed.stood, sent) = (nil, false)
@@ -1104,7 +1129,7 @@ struct ChatBlocked: View {
         guard !sent else { return }
         sent = true
         let asked = feed.ask(
-            feed.session.seen(["do": "send", "text": "continue", "files": [String](), "when": "now"]))
+            feed.session.seen(["do": "send", "text": Self.words, "files": [String](), "when": "now"]))
         Task { if await !asked.value { sent = false } }
     }
 
@@ -1141,7 +1166,7 @@ struct ChatBlocked: View {
                 host.openAgent(words: words)
             }
         } else {
-            feed.sheet = .continueWith
+            feed.sheet = .elsewhere
         }
     }
 

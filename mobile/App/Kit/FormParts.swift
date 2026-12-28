@@ -147,8 +147,9 @@ struct FieldRow: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         if over || type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
-                configuration.label
-                configuration.content
+                // In the ink of what it stands over it would read as its first line.
+                configuration.label.foregroundStyle(type.isAccessibilitySize ? Color.primary : Ink.secondary)
+                configuration.content.foregroundStyle(Color.primary)
             }
         } else {
             LabeledContent {

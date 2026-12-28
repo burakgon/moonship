@@ -212,8 +212,9 @@ extension ChatFeed {
         }
     }
 
-    /// One of the choices under a note of the conversation's program.
+    /// One of the choices under a note of the conversation's program, once until that has heard it.
     func choose(_ action: String, under note: String) {
+        guard answering.insert(note).inserted else { return }
         // What did not come is read again by the phone it is tried again on.
         let again = action == "copy-again"
         if again {
@@ -221,10 +222,12 @@ extension ChatFeed {
             bringing.begins(uncopied(in: note, of: trust), of: trust)
         }
         Task {
+            defer { answering.remove(note) }
             do {
                 try await session.request(["do": "act", "id": note, "action": action])
             } catch {
                 if again { bringing.ends() }
+                if case ChatFailure.refused(let why) = error { problemWithSend = why }
             }
         }
     }

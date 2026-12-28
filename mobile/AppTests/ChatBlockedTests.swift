@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite(.serialized) struct ChatBlockedTests {
     /// Go On at the reset, Don't Go On and Go On Now stand in one place, one
     /// after the other: the second tap of a double one is none of the next,
-    /// and "continue" goes once.
+    /// and what is sent to go on goes once.
     @Test func aSecondTapOnAWayOnIsNoneOfTheNext() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
@@ -41,7 +41,7 @@ import Testing
         try await talk.press("chat-going-now")
         try await Task.sleep(for: .milliseconds(200))
         #expect(talk.asked("send").count == before + 2)
-        #expect(talk.asked("send").last?["text"] as? String == "continue")
+        #expect(talk.asked("send").last?["text"] as? String == ChatBlocked.words)
     }
 
     /// In the largest text the word at a card's end took the whole line: the
