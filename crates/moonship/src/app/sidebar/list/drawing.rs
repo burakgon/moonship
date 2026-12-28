@@ -78,6 +78,9 @@ pub(super) struct Said<'a> {
     /// and its alerts are muted: a sign after its name for each.
     pinned: bool,
     muted: bool,
+    /// Words wait in its field; and how many of its sub-agents are at work.
+    draft: bool,
+    team: u32,
     /// The pointer is over it: its buttons stand at its end.
     quick: bool,
     /// What Git waits on in its folder, as "2 conflicts", and in which color
@@ -101,7 +104,7 @@ fn faint(marks: &mut [Mark<'_>], left: f64, ground: Rgb) {
 }
 
 /// How wide a text is that is not among those the list has measured.
-fn wide(style: Style, text: &str, scale: f64) -> i32 {
+pub(super) fn wide(style: Style, text: &str, scale: f64) -> i32 {
     (style.wide(text) * scale).ceil() as i32
 }
 
@@ -489,6 +492,8 @@ impl Bar {
                     put: entry.put.map(|mark| mark.put),
                     pinned: entry.lifted,
                     muted: entry.muted,
+                    draft: first.is_some_and(|first| self.tells_draft(kind, first)),
+                    team: first.map_or(0, |first| first.stands.agents),
                     quick,
                     held: self.held_in(&entry.workspace),
                     elsewhere: entry.elsewhere,
@@ -512,6 +517,8 @@ impl Bar {
             put: entry.put_of(agent).filter(|_| own).map(|mark| mark.put),
             pinned: own && agent.pinned,
             muted: own && muted,
+            draft: self.tells_draft(kind, agent),
+            team: agent.stands.agents,
             quick: quick && own,
             held: None,
             elsewhere: entry.elsewhere.filter(|_| entry.temp),
@@ -553,14 +560,16 @@ impl Bar {
             p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..upper }, icon, side, ink);
             end -= p.px(23.);
         }
+        let team = self.team_rect(said.team, r, upper);
         let width = wide(Style::Age, age, self.scale) + 1;
         // In a narrow list the time of what is at work goes before its name is
-        // cut to a few letters.
+        // cut to a few letters; and anywhere for the number of its sub-agents.
         let left = end - width - p.px(8.) - x;
-        if said.line.is_none() && !age.is_empty() && (rests || left >= self.wide(Style::Tab, said.name).min(p.px(NAME))) {
+        if said.line.is_none() && team.is_none() && !age.is_empty() && (rests || left >= self.wide(Style::Tab, said.name).min(p.px(NAME))) {
             p.text(Rect { x: end - width, width, ..upper }, age, Style::Age, Align::End, c.tertiary);
             end -= width + p.px(8.);
         }
+        end = team.map_or(end, |team| team.x);
         end = crate::app::pull_marks::draw(said.pull, upper, end, theme, p);
         if let Some((held, ink)) = said.held {
             let width = self.wide(Style::Note, held) + 1;
@@ -568,16 +577,21 @@ impl Bar {
             end -= width + p.px(8.);
         }
         // Under the pointer its buttons, Snooze and Done, take the place of
-        // all that.
+        // all that but the number, which stands beside them.
         let mut taken = 0;
         if said.quick {
+            let buttons = team.map_or(right - p.px(46.), |team| team.x);
             p.marks.truncate(drawn);
-            taken = (end - right + p.px(46.)).max(0);
-            end = right - p.px(46.);
+            taken = (end - buttons).max(0);
+            end = buttons;
         }
-        // After its name stand its branch's mark, a pin where it is pinned and,
-        // muted, a bell struck through.
-        let signs = [(said.apart, Icon::Branch), (said.pinned, Icon::Pin), (said.muted, Icon::Muted)];
+        if let Some(team) = team {
+            self.team_marks(said.team, team, c.tertiary, p);
+        }
+        // After its name stand its branch's mark, a pin where it is pinned,
+        // muted a bell struck through, and a pencil where words wait in its
+        // field.
+        let signs = [(said.apart, Icon::Branch), (said.pinned, Icon::Pin), (said.muted, Icon::Muted), (said.draft, Icon::Pencil)];
         let room = end - x - p.px(AFTER * signs.iter().filter(|(told, _)| *told).count() as f64);
         let room = said.elsewhere.map_or(room, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), room, taken));
         let ink = if rests && !said.front { c.secondary } else { c.label };

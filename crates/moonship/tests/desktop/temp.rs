@@ -10,7 +10,7 @@ fn temp_row(app: &mut App) -> Option<String> {
 
 /// What its row tells of it under the pointer, where the row itself has its
 /// name alone.
-fn tip(app: &mut App, row: &str) -> String {
+pub(super) fn tip(app: &mut App, row: &str) -> String {
     let (x, y) = app.center_of(row);
     app.ask(&format!("mouse move 0 {x} {y}"));
     app.ask("tip").trim().trim_start_matches("ok ").replace("\\n", "\n")

@@ -18,6 +18,7 @@ pub mod kept;
 pub(in crate::app::sidebar) mod layout;
 mod onward;
 mod recent;
+mod stands;
 #[cfg(test)]
 mod stays;
 mod windowed;
@@ -152,6 +153,8 @@ pub struct Agent {
     pub(super) muted: bool,
     /// Whether they pinned its tab.
     pinned: bool,
+    /// What its chat says of itself: a draft, sub-agents at work.
+    pub(super) stands: crate::rows::Stands,
 }
 
 impl Agent {
@@ -1107,6 +1110,7 @@ impl Bar {
             touched,
             muted,
             pinned: self.sidebar.pinned.contains(&id),
+            stands: self.chat_stands(id),
         }
     }
 
@@ -1787,7 +1791,8 @@ impl Bar {
                 let who = entry.one().and_then(|first| self.agent_there(group, first)).unwrap_or_default();
                 let pulls = self.pulls_told(&entry.workspace).unwrap_or_default();
                 let does = together(&[if who == does { "" } else { &who }, does]);
-                [together(&[&entry.tip(false), held(entry.lifted)]).as_str(), &does, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+                let stands = entry.one().map_or_else(String::new, |first| self.stands_tip(kind, first));
+                [together(&[&entry.tip(false), held(entry.lifted), &stands]).as_str(), &does, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
             }
             Kind::Agent(_, _, at) => {
                 let (group, entry) = self.list.entry(kind)?;
@@ -1795,11 +1800,12 @@ impl Bar {
                 // Without a project it says in which folder it is.
                 let folder = if entry.temp { entry.folder.as_str() } else { "" };
                 let window = entry.elsewhere.filter(|_| entry.temp).unwrap_or_default();
-                self.agent_tip(group, agent, &[folder, window, held(agent.pinned && entry.each())])
+                self.agent_tip(group, agent, &[folder, window, held(agent.pinned && entry.each()), &self.stands_tip(kind, agent)])
             }
             Kind::Helper(_, _, at) => {
                 let (group, entry) = self.list.entry(kind)?;
-                self.agent_tip(group, entry.helpers.get(at)?, &[])
+                let helper = entry.helpers.get(at)?;
+                self.agent_tip(group, helper, &[&self.stands_tip(kind, helper)])
             }
             Kind::Arrow(at, first) => {
                 let (_, entry) = self.list.entry(kind)?;
@@ -1996,6 +2002,7 @@ impl Bar {
         }
         out.push('\n');
         self.describe_tidy(out);
+        self.describe_stands(out);
     }
 
     /// A place of the list for a test: what it is, of which computer and what

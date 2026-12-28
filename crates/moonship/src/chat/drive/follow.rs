@@ -1135,6 +1135,10 @@ impl Driver for Follow {
         self.over
     }
 
+    fn minds(&mut self, at_work: bool) {
+        self.watch.minds(at_work);
+    }
+
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
         self.looked_at(count > 0);
@@ -1618,6 +1622,28 @@ mod turns {
             assert!(follow.over() && lived <= Duration::from_secs(ends) && lived >= Duration::from_secs(ends - 70), "{lived:?}");
             assert!(served.len() <= 33, "{} turns", served.len());
         }
+    }
+
+    /// The row of its Terminal says in every list how many sub-agents are at
+    /// work: it looks on for that with nobody there, every few seconds and
+    /// however long they take, and ends as any other once they are done.
+    #[test]
+    fn nobody_there_and_sub_agents_at_work_it_looks_on_and_ends_once_they_are_done() {
+        let core = Arc::new(Mutex::new(Core::Tells("busy")));
+        let mut follow = follower(&core, Instant::now());
+        follow.clients(1);
+        follow.minds(true);
+        follow.clients(0);
+        let left = Instant::now();
+        let hours = Duration::from_secs(2 * 3600);
+        let served = turns(&mut follow, left, left + hours);
+        assert!(!follow.over());
+        let longest = served.windows(2).map(|two| two[1] - two[0]).max().unwrap();
+        assert!(longest <= Duration::from_secs(6) && served.len() <= 2 * 3600 / 5 + 10, "{} turns, {longest:?} at most between two", served.len());
+        follow.minds(false);
+        let next = follow.wake().unwrap();
+        turns(&mut follow, next, left + hours + Duration::from_secs(120));
+        assert!(follow.over());
     }
 
     #[test]

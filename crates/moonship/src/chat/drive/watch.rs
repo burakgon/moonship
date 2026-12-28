@@ -22,6 +22,9 @@ const ALONE: Duration = Duration::from_secs(60);
 /// Meanwhile it looks once in [`ALONE`] whether its Terminal is still there,
 /// and holds what it read.
 const LINGERS: Duration = Duration::from_secs(30 * 60);
+/// How often it looks with nobody there while sub-agents are at work: the row
+/// of its Terminal says how many.
+const MINDS: Duration = Duration::from_secs(5);
 /// Why a message was not typed: its Terminal was closed.
 pub const CLOSED: &str = "The Terminal was closed.";
 /// Why a message was not typed: the Core was out of reach for too long.
@@ -173,6 +176,9 @@ pub struct Watch {
     /// Something is ordered there for later: it does not end for want of a
     /// client.
     stays: bool,
+    /// Sub-agents are at work there: it looks on for its row, and does not end
+    /// before they do.
+    minds: bool,
     alone: Option<Instant>,
     /// A client was there.
     came: bool,
@@ -223,7 +229,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false }
+        Watch { terminal, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false, minds: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -262,9 +268,11 @@ impl Watch {
         // Asked again soon for a client the Core answers; else each time a
         // while later, up to a second: a pause after this ask began, and
         // half of one at least after it ended, however long it waited. Once
-        // in a minute where nobody was there for that long.
+        // in a minute where nobody was there for that long, more often for
+        // the number in its row.
         self.pause = match heard {
             Some(_) if self.clients > 0 => EVERY,
+            Some(_) if self.minds && !self.busy => MINDS,
             _ if self.unseen(now) && !self.busy => self.alone_for,
             _ => (self.pause * 2).clamp(EVERY, SLOWEST),
         };
@@ -516,7 +524,7 @@ impl Watch {
             (self.next, self.pause) = (self.next.min(now), EVERY);
         }
         (self.served, self.busy) = (now, busy);
-        (self.clients > 0 || busy || self.unseen(now)) && now >= self.next
+        (self.clients > 0 || busy || self.minds || self.unseen(now)) && now >= self.next
     }
 
     /// Asks the Core again at `at`.
@@ -527,6 +535,14 @@ impl Watch {
     /// Whether something is ordered there for later.
     pub fn stays(&mut self, ordered: bool) {
         self.stays = ordered;
+    }
+
+    /// Whether sub-agents are at work there.
+    pub fn minds(&mut self, at_work: bool) {
+        if at_work && !self.minds && self.clients == 0 {
+            self.next = self.next.min(Instant::now() + MINDS);
+        }
+        self.minds = at_work;
     }
 
     /// Whether nobody has been there for a minute, with nothing ordered for
@@ -541,18 +557,18 @@ impl Watch {
     }
 
     /// Whether the last client has been gone for long enough, with nothing
-    /// ordered for later.
+    /// ordered for later and no sub-agent at work.
     pub fn left(&self, now: Instant) -> bool {
-        !self.stays && self.alone.is_some_and(|since| now >= since + self.stays_for())
+        !self.stays && !self.minds && self.alone.is_some_and(|since| now >= since + self.stays_for())
     }
 
     /// When the follower looks again, always after its last turn: at the
-    /// next ask while a client is there or something waits; else at the
-    /// next look whether its Terminal is still there, or when the last
-    /// client has been gone for long enough. Once that is past and it stays
-    /// for something of its own, a while later.
+    /// next ask while a client is there, something waits or sub-agents work;
+    /// else at the next look whether its Terminal is still there, or when the
+    /// last client has been gone for long enough. Once that is past and it
+    /// stays for something of its own, a while later.
     pub fn wake(&self) -> Instant {
-        let Some(since) = self.alone.filter(|_| !self.busy) else { return self.next };
+        let Some(since) = self.alone.filter(|_| !self.busy && !self.minds) else { return self.next };
         let looks = self.next.max(since + self.alone_for).min(since + self.stays_for());
         if looks > self.served { looks } else { self.served + SLOWEST }
     }

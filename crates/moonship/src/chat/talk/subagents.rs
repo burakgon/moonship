@@ -50,6 +50,11 @@ impl Subagents {
         item
     }
 
+    /// How many are at work.
+    pub fn count(&self) -> u32 {
+        self.at_work.len() as u32
+    }
+
     /// An item that was put at `when`.
     pub fn note(&mut self, item: &J, when: f64) {
         if let Some(one) = item.str("in").and_then(|step| self.at_work.get_mut(step)) {

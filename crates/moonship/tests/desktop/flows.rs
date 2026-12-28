@@ -109,6 +109,8 @@ mod onward;
 mod recents;
 #[path = "row_drops.rs"]
 mod row_drops;
+#[path = "stands.rs"]
+mod stands;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

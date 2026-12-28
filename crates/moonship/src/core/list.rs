@@ -638,6 +638,18 @@ impl Core {
                     self.wrote(id, now);
                     done("true")
                 }
+                // All that a chat says of itself for the row of its Terminal,
+                // each time that is another than before (0.51): `draft` where
+                // something in its field was never sent, `agents=N` while so
+                // many sub-agents are at work.
+                ["chat", id, says @ ..] => {
+                    let id: u32 = id.parse().map_err(|_| format!("not a number: {id}"))?;
+                    own(self, &Row::Terminal(self.layout.tab_of(id)), "speak for the chat of another Terminal")?;
+                    if !self.terminals.contains_key(&id) {
+                        return Err(format!("no terminal {id}"));
+                    }
+                    done(&self.list.rows.stands(id, crate::rows::Stands::read(says.iter().copied())).to_string())
+                }
                 // A client tells the kinds it knows (0.31); one that does not
                 // is told of the first kinds alone, its count with them.
                 ["notifications"] => self.notices_told(crate::notifications::MOST, None),

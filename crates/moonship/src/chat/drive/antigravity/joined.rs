@@ -806,6 +806,10 @@ impl Driver for Joined {
         self.over
     }
 
+    fn minds(&mut self, at_work: bool) {
+        self.watch.minds(at_work);
+    }
+
     fn clients(&mut self, count: usize) {
         self.watch.clients(count);
     }

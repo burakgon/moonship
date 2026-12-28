@@ -467,6 +467,12 @@ impl Driver for Asleep {
         }
     }
 
+    fn minds(&mut self, at_work: bool) {
+        if let Some(inner) = &mut self.inner {
+            inner.minds(at_work);
+        }
+    }
+
     fn holds(&mut self, held: bool) {
         if std::mem::replace(&mut self.holds, held) != held && self.phase == Phase::Asleep {
             self.tell("");

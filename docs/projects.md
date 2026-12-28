@@ -652,6 +652,12 @@ answer or a failure you have not looked at. Once you have, its row is as any oth
 and the chat still says what went wrong and what helps. What an agent does just now
 is in the row’s tip, with its branch and its issue.
 
+A small pencil after a name says that words wait there which you did not send: in
+the field of its chat, a file or a quote too, from whichever device, or at Claude
+Code’s own prompt. The row in front has none, for you see them. A star with a
+number says how many sub-agents of the conversation are at work now. Of a
+conversation in its agent’s terminal both are known once you had its chat open.
+
 All that is in a project stands one step in under its name. What stands before a
 name says what it is:
 
@@ -1470,7 +1476,12 @@ the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,
 TERMINAL` marks a conversation at rest as unread, until somebody looks at it or
 says `seen` of it; its status is told as `done` until then, by which a window and
 a phone of before show it too. `keep ROW on` keeps every rule from marking a row
-as Done, and `keep ROW off` lets them; `rows` has those under `kept`. A phone that has a chat
+as Done, and `keep ROW off` lets them; `rows` has those under `kept`. The program of
+a chat says of its own Terminal how it stands each time that changes, `chat
+TERMINAL [draft] [agents=N]`: `draft` while something waits unsent in its field, or
+in the prompt of the agent it follows, and how many of its sub-agents are at work;
+`rows` has those under `chats`. A draft is told on once such a program has ended, and
+after a restart. A phone that has a chat
 open as its answer comes says `seen TERMINAL` (0.40): the answer is new no more
 and its notification is read, while the front, and with it each window, stays
 where it is. A Core of before answers `Failed` to that word, and the answer
@@ -1524,7 +1535,8 @@ Helper is told counts for the one that opened it too. It is kept in the file
 workspace or the project is there.
 
 Since 0.51 there follow, always, lines that say something of a row, a count first,
-and the awake flag once more: `kept ROW` for each that no rule marks as Done. A
+and the awake flag once more: `kept ROW` for each that no rule marks as Done,
+`draft TERMINAL` and `agents TERMINAL N` for what its chat says of itself. A
 reader passes by a line whose first word it does not know. A window offers **Mark
 as Unread** and **Never Mark as Done by Itself** where a computer tells this part.
 

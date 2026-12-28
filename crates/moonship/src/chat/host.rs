@@ -22,6 +22,7 @@ mod opening;
 mod held;
 mod front;
 mod turning;
+mod stands;
 mod wrote;
 
 /// The longest line either side may send.
@@ -286,6 +287,8 @@ pub struct Host {
     opens: opening::Opens,
     /// It goes to another folder, or comes back.
     turning: turning::Turning,
+    /// What its row says of it in every list.
+    stands: stands::Teller,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
     idle: u32,
@@ -319,6 +322,7 @@ impl Host {
             taking,
             opens: opening::Opens::default(),
             turning: turning::Turning::default(),
+            stands: stands::Teller::default(),
             talk,
             driver,
             show,
@@ -804,6 +808,7 @@ impl Host {
         if self.talk.take_wrote() {
             wrote::tell(&self.path);
         }
+        self.stands.tell(&self.path, self.talk.stands());
         // The answers the panels waited for go to whoever asked.
         for (key, line) in self.talk.take_later() {
             let Some(fd) = self.later.remove(&key) else { continue };
@@ -1154,6 +1159,11 @@ impl Drop for Host {
             }
         }
         self.talk.forget_unsent();
+        // A Terminal goes on without the chat that followed it, until the
+        // next one says how it stands: with what is kept for that.
+        if self.driver.follows() {
+            self.stands.last(&self.path, self.talk.leaves_behind());
+        }
         self.let_go();
     }
 }

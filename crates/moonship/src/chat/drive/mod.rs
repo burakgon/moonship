@@ -693,6 +693,10 @@ pub trait Driver {
     /// what follows it in a Terminal does not end before that for want of
     /// somebody who looks.
     fn stays(&mut self, _ordered: bool) {}
+    /// Whether sub-agents of it are at work. The row of its Terminal tells how
+    /// many in every list, so what follows it there looks on with nobody in
+    /// the chat, and does not end before they do.
+    fn minds(&mut self, _at_work: bool) {}
     /// Whether the agent began with other MCP servers than the person's list
     /// gives it now, and takes them only as it begins: it rests before the
     /// next message then, where nothing runs, and begins with these.

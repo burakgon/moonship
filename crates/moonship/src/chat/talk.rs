@@ -39,6 +39,7 @@ mod pulls;
 mod ran;
 mod replies;
 mod sight;
+mod stands;
 mod subagents;
 mod there;
 pub use there::STAYED;
@@ -1613,6 +1614,7 @@ impl Talk {
     /// that did not wake is not sent then, and waits no more.
     pub fn rouse(&mut self, driver: &mut dyn Driver) {
         driver.stays(self.goes_on_later());
+        driver.minds(self.subagents.count() > 0);
         driver.holds(self.held.is_some() && !self.queue().is_empty() || self.held_by_folder() && self.lined().is_empty());
         // One that is changed, or put back, waits as one that was sent now.
         let edited = std::mem::take(&mut self.edited_since) && driver.blocked();

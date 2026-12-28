@@ -146,6 +146,11 @@ pub struct Rows {
     /// Keeper's Terminals wait as `waiting` does.
     kept: BTreeSet<Row>,
     waiting_kept: BTreeSet<u32>,
+    /// What the chat of each Terminal says of itself, where it says anything.
+    /// Of one of another Keeper's its draft alone waits as `waiting` does:
+    /// that is kept with the conversation.
+    stands: BTreeMap<u32, Stands>,
+    waiting_drafts: BTreeSet<u32>,
     /// When the person last looked at each row: what "Mine today" and a
     /// row untouched for days are measured by.
     touched: BTreeMap<Row, u64>,
@@ -234,10 +239,21 @@ impl Rows {
         self.kept.contains(row)
     }
 
-    /// What else is told of the rows, a line each: a word, and the row it is
-    /// about.
+    /// What the chat of a Terminal says of itself now: whether that is news.
+    pub fn stands(&mut self, id: u32, stands: Stands) -> bool {
+        let before = if stands == Stands::default() { self.stands.remove(&id) } else { self.stands.insert(id, stands) };
+        let changed = before.unwrap_or_default() != stands;
+        if changed {
+            self.changed();
+        }
+        changed
+    }
+
+    /// What else is told of the rows, a line each: a word, the row it is
+    /// about, and what there is to say of it.
     pub fn said(&self) -> Vec<String> {
-        self.kept.iter().map(|row| kept_line(&row.word())).collect()
+        let kept = self.kept.iter().map(|row| kept_line(&row.word()));
+        kept.chain(self.stands.iter().flat_map(|(&id, stands)| stands.lines(id))).collect()
     }
 
     /// Notes that the person looked at a row at `now`. Whether that is
@@ -298,7 +314,7 @@ impl Rows {
     /// Forgets what is of workspaces, Terminals and projects that are no
     /// more: `workspace`, `terminal` and `project` say which are.
     pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool, project: impl Fn(&str) -> bool) {
-        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len(), rows.kept.len());
+        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len(), rows.kept.len(), rows.stands.len());
         let before = kept(self);
         self.marks.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
@@ -312,6 +328,7 @@ impl Rows {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
         });
+        self.stands.retain(|id, _| terminal(*id));
         self.touched.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
@@ -343,6 +360,12 @@ impl Rows {
         for old in std::mem::take(&mut self.waiting_kept) {
             if let Some(&new) = opened.get(&old) {
                 self.kept.insert(Row::Terminal(new));
+            }
+        }
+        for old in std::mem::take(&mut self.waiting_drafts) {
+            // A chat that runs there by now said it itself.
+            if let Some(&new) = opened.get(&old) {
+                self.stands.entry(new).or_insert(Stands { draft: true, ..Stands::default() });
             }
         }
         // One of which nothing was known stays so: it was not made now.
@@ -496,8 +519,10 @@ impl Rows {
             for ((kind, key), times) in &self.times {
                 Wrote { kind: *kind, key: key.clone(), wrote: times.wrote, looked: times.looked }.write(&mut w);
             }
-            // Since 0.51 the rows no rule marks as Done.
+            // Since 0.51 the rows no rule marks as Done, and what the chats
+            // say of themselves.
             w.strs(&self.kept.iter().map(Row::word).collect::<Vec<_>>());
+            w.strs(&self.stands.iter().map(|(id, stands)| format!("{id} {}", stands.words().join(" "))).collect::<Vec<_>>());
         }
         w.finish()
     }
@@ -549,11 +574,24 @@ impl Rows {
                 _ => drop(rows.times.insert((kind, key), times)),
             }
         }
-        for word in if rows.keeps_times { r.strs().unwrap_or_default() } else { Vec::new() } {
+        // Of a file of before 0.51 neither is there.
+        let kept = if rows.keeps_times { r.strs() } else { None };
+        let stands = kept.as_ref().and_then(|_| r.strs());
+        for word in kept.into_iter().flatten() {
             match Row::parse(&word) {
                 Some(Row::Terminal(id)) if theirs != owner => drop(rows.waiting_kept.insert(id)),
                 Some(row) => drop(rows.kept.insert(row)),
                 None => {}
+            }
+        }
+        for line in stands.into_iter().flatten() {
+            let mut words = line.split(' ');
+            let Some(id) = words.next().and_then(|id| id.parse().ok()) else { continue };
+            let stands = Stands::read(words);
+            if theirs == owner {
+                rows.stands.insert(id, stands);
+            } else if stands.draft {
+                rows.waiting_drafts.insert(id);
             }
         }
         Some(rows)
@@ -586,7 +624,9 @@ impl Rows {
             .collect();
         let words = |of: &BTreeSet<Row>| of.iter().map(|row| quoted(&row.word())).collect::<Vec<_>>().join(",");
         let kept = if self.kept.is_empty() { String::new() } else { format!(r#","kept":[{}]"#, words(&self.kept)) };
-        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]{kept}}}"#, rows.join(","), words(&self.muted))
+        let chats: Vec<String> = self.stands.iter().map(|(id, stands)| format!(r#"{{"terminal":{id},"draft":{},"agents":{}}}"#, stands.draft, stands.agents)).collect();
+        let chats = if chats.is_empty() { String::new() } else { format!(r#","chats":[{}]"#, chats.join(",")) };
+        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]{kept}{chats}}}"#, rows.join(","), words(&self.muted))
     }
 }
 
@@ -629,6 +669,53 @@ fn read_mark(r: &mut Reader) -> Option<Mark> {
 /// How the lists are told that nothing but the person marks a row as Done.
 pub fn kept_line(word: &str) -> String {
     format!("kept {word}")
+}
+
+/// What the chat of a Terminal says of itself for its row, beside how its
+/// agent goes (0.51).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Stands {
+    /// Words, quotes or files stand in its field that were never sent; or
+    /// words in the prompt of the agent in its Terminal.
+    pub draft: bool,
+    /// How many of its sub-agents are at work.
+    pub agents: u32,
+}
+
+impl Stands {
+    /// As its program tells it.
+    pub fn words(self) -> Vec<String> {
+        let agents = (self.agents > 0).then(|| format!("agents={}", self.agents));
+        self.draft.then(|| "draft".to_owned()).into_iter().chain(agents).collect()
+    }
+
+    /// What it told: a word that is not known here is passed over.
+    pub fn read<'a>(words: impl IntoIterator<Item = &'a str>) -> Stands {
+        words.into_iter().fold(Stands::default(), |stands, word| match word.split_once('=') {
+            None if word == "draft" => Stands { draft: true, ..stands },
+            Some(("agents", count)) => Stands { agents: count.parse().unwrap_or(0), ..stands },
+            _ => stands,
+        })
+    }
+
+    /// How the lists are told it of Terminal `id`: a line for each.
+    pub fn lines(self, id: u32) -> impl Iterator<Item = String> {
+        let agents = (self.agents > 0).then(|| format!("agents {id} {}", self.agents));
+        self.draft.then(|| format!("draft {id}")).into_iter().chain(agents)
+    }
+
+    /// What those lines say of Terminal `id`.
+    pub fn told(said: &[String], id: u32) -> Stands {
+        said.iter().filter_map(|line| {
+            let mut words = line.split(' ');
+            let word = words.next()?;
+            (words.next()?.parse() == Ok(id)).then_some((word, words.next()))
+        }).fold(Stands::default(), |stands, line| match line {
+            ("draft", _) => Stands { draft: true, ..stands },
+            ("agents", Some(count)) => Stands { agents: count.parse().unwrap_or(0), ..stands },
+            _ => stands,
+        })
+    }
 }
 
 /// Bumped only when what an older version reads would be misread.
@@ -993,7 +1080,7 @@ mod tests {
         // A file of before has none, and a version of before reads what it
         // knew of this one; cut anywhere behind that it is all there.
         assert!(Rows::decode(&plain, owner).unwrap().kept.is_empty());
-        let theirs = plain.len() - 4;
+        let theirs = plain.len() - 8;
         assert_eq!(bytes[4..theirs], plain[4..theirs]);
         for end in theirs..bytes.len() {
             let mut cut = bytes[..end].to_vec();
@@ -1010,6 +1097,47 @@ mod tests {
         later.forget(|_| false, |_| true, |_| true);
         assert!(later.revision() != before && later.kept == BTreeSet::from([Row::Terminal(12)]));
         assert!(later.keep(Row::Terminal(12), false) && later.said().is_empty());
+    }
+
+    #[test]
+    fn what_a_chat_says_of_itself_is_told_and_its_draft_waits_for_its_restore() {
+        let owner = (40, 7);
+        let mut rows = Rows::new(owner);
+        rows.begin_times();
+        let plain = rows.encode();
+        // As its program tells it, and as the lists are told; a word of a
+        // later one is passed over.
+        let both = Stands { draft: true, agents: 3 };
+        assert_eq!(both.words(), ["draft", "agents=3"]);
+        assert_eq!(Stands::read(["draft", "later", "sings=2", "agents=3"]), both);
+        assert_eq!((Stands::read([]), Stands::read(["agents=many"])), Default::default());
+        assert!(rows.stands(3, both) && rows.stands(5, Stands { agents: 1, ..Stands::default() }) && rows.stands(8, Stands { draft: true, agents: 0 }));
+        let before = rows.revision();
+        assert!(!rows.stands(3, both) && !rows.stands(9, Stands::default()) && rows.revision() == before);
+        assert_eq!(rows.said(), ["draft 3", "agents 3 3", "agents 5 1", "draft 8"]);
+        assert!(rows.json().ends_with(r#""muted":[],"chats":[{"terminal":3,"draft":true,"agents":3},{"terminal":5,"draft":false,"agents":1},{"terminal":8,"draft":true,"agents":0}]}"#), "{}", rows.json());
+        assert_eq!([3, 5, 8, 30].map(|id| Stands::told(&rows.said(), id)), [both, Stands { agents: 1, ..Stands::default() }, Stands { draft: true, agents: 0 }, Stands::default()]);
+        assert_eq!(Stands::told(&["draft".into(), "agents 3".into(), "kept 3".into(), "draft /code/3".into()], 3), Stands::default());
+        // It is there again for the Terminals that go on.
+        let bytes = rows.encode();
+        assert_eq!(Rows::decode(&bytes, owner).unwrap().stands, rows.stands);
+        assert!(Rows::decode(&plain, owner).unwrap().stands.is_empty());
+        for end in plain.len() - 4..bytes.len() {
+            let mut cut = bytes[..end].to_vec();
+            cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
+            assert!(Rows::decode(&cut, owner).unwrap().stands.is_empty(), "{end}");
+        }
+        // After a reboot nobody works, and a draft is found by the new number;
+        // a chat that runs there by then said itself how it stands.
+        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert!(later.said().is_empty());
+        later.stands(12, both);
+        later.renumber(&BTreeMap::from([(3, 12), (5, 13), (8, 14)]));
+        assert_eq!(later.said(), ["draft 12", "agents 12 3", "draft 14"]);
+        let before = later.revision();
+        later.forget(|_| true, |id| id == 14, |_| true);
+        assert!(later.revision() != before && later.said() == ["draft 14"]);
+        assert!(later.stands(14, Stands::default()) && later.said().is_empty());
     }
 
     #[test]

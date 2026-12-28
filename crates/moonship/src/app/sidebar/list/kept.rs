@@ -369,6 +369,7 @@ fn agent_from(fields: &mut Fields<'_>) -> Option<Agent> {
         touched: Some(times.looked).filter(|&looked| looked > 0),
         muted,
         pinned,
+        stands: Default::default(),
     })
 }
 

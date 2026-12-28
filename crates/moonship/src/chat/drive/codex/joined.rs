@@ -2132,6 +2132,12 @@ impl Driver for Joined {
         }
     }
 
+    fn minds(&mut self, at_work: bool) {
+        if let Holder::Terminal { watch, .. } = &mut self.holder {
+            watch.minds(at_work);
+        }
+    }
+
     /// Before a message goes: the server reads the folder as its
     /// conversation begins, and a repository that joined the project since
     /// comes with the next turn.

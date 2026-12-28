@@ -148,6 +148,37 @@ fn one_at_rest_is_marked_as_unread_until_it_is_looked_at_and_no_other_is() {
     assert_eq!(told(&host, &agent), "idle");
 }
 
+#[test]
+fn a_chat_says_how_it_stands_and_a_program_speaks_for_no_other() {
+    let host = Host::new();
+    let chat = host.ok(&["open", "--", "cat"]);
+    let row = |id: &str, draft: bool, agents: u32| format!(r#"{{"terminal":{id},"draft":{draft},"agents":{agents}}}"#);
+    let told = |rows: &[String]| {
+        let chats = if rows.is_empty() { String::new() } else { format!(r#","chats":[{}]"#, rows.join(",")) };
+        host.ok(&["list", "rows"]) == format!(r#"{{"version":1,"rows":[],"muted":[]{chats}}}"#)
+    };
+    assert!(told(&[]));
+    // A word of a later version is passed over.
+    assert_eq!(host.ok(&["list", "chat", &chat, "draft", "agents=2", "later=1"]), r#"{"done":true}"#);
+    assert!(told(&[row(&chat, true, 2)]));
+    assert_eq!(host.ok(&["list", "chat", &chat, "draft", "agents=2"]), r#"{"done":false}"#);
+    assert_eq!(host.ok(&["list", "chat", &chat, "agents=1"]), r#"{"done":true}"#);
+    assert!(told(&[row(&chat, false, 1)]));
+    assert!(host.fails(&["list", "chat", "99", "draft"]).contains("no terminal 99"));
+    // The chat of a Terminal says it of that alone.
+    let answered = host.0.join("answered");
+    let line = format!("{inside} list chat {chat} draft > '{at}' 2>&1; {inside} list chat $MOONSHIP_TERMINAL draft >> '{at}' 2>&1; exec cat", inside = inside(&host), at = answered.display());
+    let own = host.ok(&["open", "--", "sh", "-c", &line]);
+    until(|| told(&[row(&chat, false, 1), row(&own, true, 0)]));
+    let answered = std::fs::read_to_string(&answered).unwrap();
+    assert!(answered.contains("speak for the chat of another Terminal"), "{answered}");
+    // With its Terminal it is gone.
+    host.ok(&["close", &chat]);
+    until(|| told(&[row(&own, true, 0)]));
+    assert_eq!(host.ok(&["list", "chat", &own]), r#"{"done":true}"#);
+    assert!(told(&[]));
+}
+
 /// How the lists of windows and phones are told Terminal `id` is.
 fn told(host: &Host, id: &str) -> String {
     let mut child = host.command(&["sidebar"]).stdout(std::process::Stdio::piped()).spawn().unwrap();

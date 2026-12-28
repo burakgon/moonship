@@ -499,6 +499,10 @@ impl Driver for Setup {
         self.inner.stays(ordered);
     }
 
+    fn minds(&mut self, at_work: bool) {
+        self.inner.minds(at_work);
+    }
+
     fn outdated(&mut self) -> bool {
         self.inner.outdated()
     }
