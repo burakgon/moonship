@@ -360,6 +360,7 @@ This is about the repository %s, in %s.
 this agent’s turn ended.
 the project folder changed.
 What to do is in this file.
+API Error:
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
 That names no agent to update.

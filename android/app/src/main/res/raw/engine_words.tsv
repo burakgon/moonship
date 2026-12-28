@@ -2345,3 +2345,106 @@ Choose another name.	Başka bir ad seçin.
 Say on the project’s page where it is now.	Şimdi nerede olduğunu projenin sayfasında söyleyin.
 That project is not in the list any more.	O proje artık listede değil.
 A shell goes to the project of the folder it stands in, and to no other.	Kabuk, bulunduğu klasörün projesine gider, başkasına değil.
+The answer reached the greatest length it may have.	Yanıt, olabileceği en büyük uzunluğa ulaştı.
+The turn reached the greatest number of steps it may have.	Tur, atabileceği en çok adıma ulaştı.
+The turn reached the greatest number of steps it may have: %s	Tur, atabileceği en çok adıma ulaştı: %s
+The model turned this request down.	Model bu isteği geri çevirdi.
+%s could not finish this turn.	%s bu turu tamamlayamadı.
+%1$s could not finish this turn: %2$s	%1$s bu turu tamamlayamadı: %2$s
+Pi is not signed in to %s.	Pi’de %s için giriş yapılmamış.
+Pi is not signed in to the provider of this model.	Pi’de bu modelin sağlayıcısı için giriş yapılmamış.
+usage limit	kullanım sınırı
+monthly limit	aylık sınır
+weekly %s limit	haftalık %s sınırı
+weekly limit of this model	bu modelin haftalık sınırı
+extra usage limit	ek kullanım sınırı
+%1$s reached its weekly %2$s limit	%1$s haftalık %2$s sınırına ulaştı
+%s reached its weekly limit of this model	%s bu modelin haftalık sınırına ulaştı
+%s reached its extra usage limit	%s ek kullanım sınırına ulaştı
+Your 5-hour limit is used up until %s.	5 saatlik sınırınız doldu; %s olunca yenilenir.
+Your 5-hour limit is used up.	5 saatlik sınırınız doldu.
+Your weekly limit is used up until %s.	Haftalık sınırınız doldu; %s olunca yenilenir.
+Your weekly limit is used up.	Haftalık sınırınız doldu.
+Your weekly limit of this model is used up until %s.	Bu modeldeki haftalık sınırınız doldu; %s olunca yenilenir.
+Your weekly limit of this model is used up.	Bu modeldeki haftalık sınırınız doldu.
+Your weekly %1$s limit is used up until %2$s.	Haftalık %1$s sınırınız doldu; %2$s olunca yenilenir.
+Your weekly %s limit is used up.	Haftalık %s sınırınız doldu.
+Your monthly limit is used up until %s.	Aylık sınırınız doldu; %s olunca yenilenir.
+Your monthly limit is used up.	Aylık sınırınız doldu.
+Your extra usage limit is used up until %s.	Ek kullanım sınırınız doldu; %s olunca yenilenir.
+Your extra usage limit is used up.	Ek kullanım sınırınız doldu.
+Your %1$s is used up until %2$s.	%1$s doldu; %2$s olunca yenilenir.
+Your %s is used up.	%s doldu.
+Sign In	Giriş Yap
+Continue with Another Agent…	Başka Bir Ajanla Sürdür…
+Choose Model…	Model Seç…
+Type /login in Pi’s Terminal, then send again.	Pi’nin Terminal’inde /login yazın, sonra yeniden gönderin.
+Sign in to %s in a Terminal, then send again.	Bir Terminal’de %s için giriş yapın, sonra yeniden gönderin.
+Sign in to the agent in a Terminal, then send again.	Bir Terminal’de ajan için giriş yapın, sonra yeniden gönderin.
+Choose another agent for this conversation in its menu.	Bu konuşma için menüsünden başka bir ajan seçin.
+Choose another model beside the field, then send again.	Alanın yanından başka bir model seçin, sonra yeniden gönderin.
+Open its Terminal to see what stands there.	Orada ne yazdığını görmek için Terminal’ini açın.
+%s needs usage credits, which this account does not have.	%s için kullanım kredisi gerekiyor; bu hesapta yok.
+This needs usage credits, which this account does not have.	Bunun için kullanım kredisi gerekiyor; bu hesapta yok.
+A conversation this long needs usage credits, which this account does not have.	Bu kadar uzun bir konuşma için kullanım kredisi gerekiyor; bu hesapta yok.
+This model needs usage credits, which this account does not have.	Bu model için kullanım kredisi gerekiyor; bu hesapta yok.
+A conversation this long	Bu kadar uzun bir konuşma
+This model	Bu model
+This account has no credit left.	Bu hesapta kredi kalmadı.
+Claude could not be reached from this computer.	Claude’a bu bilgisayardan ulaşılamadı.
+The answer of Claude’s service broke off or could not be read.	Claude hizmetinin yanıtı yarıda kesildi ya da okunamadı.
+This account’s plan cannot be used now: it may have ended, or a payment is due.	Bu hesabın planı şu an kullanılamıyor: sona ermiş ya da ödemesi gecikmiş olabilir.
+Anthropic has put this account on hold.	Anthropic bu hesabı askıya aldı.
+Anthropic wants this account to be verified first.	Anthropic önce bu hesabın doğrulanmasını istiyor.
+The cloud account Claude Code uses here gave no valid sign-in.	Claude Code’un burada kullandığı bulut hesabının oturumu geçerli değil.
+The service Claude Code goes through here did not take its key.	Claude Code’un burada kullandığı aracı hizmet, anahtarını kabul etmedi.
+The API key Claude Code uses here is not valid.	Claude Code’un burada kullandığı API anahtarı geçerli değil.
+Claude does not have this model, or this account may not use it.	Claude’da bu model yok ya da bu hesap onu kullanamıyor.
+The pictures and files of this conversation are too much for one request.	Bu konuşmanın resimleri ve dosyaları tek bir istek için çok fazla.
+What was sent last is too long for one request.	Son gönderilen, tek bir istek için çok uzun.
+Claude is overloaded at the moment.	Claude şu an çok yoğun.
+Claude takes fewer requests at the moment.	Claude şu an daha az istek alıyor.
+It is not your plan’s limit.	Bu, planınızın sınırı değil.
+Claude’s safeguards stopped this answer.	Claude’un güvenlik önlemleri bu yanıtı durdurdu.
+A picture in this conversation could not be used.	Bu konuşmadaki bir resim kullanılamadı.
+The conversation is too long for one request.	Konuşma tek bir istek için çok uzun.
+Claude called its tools in a way that could not be read, several times.	Claude araçlarını birkaç kez okunamayan bir biçimde çağırdı.
+Claude called its tools in a way that could not be read, several times: %s	Claude araçlarını birkaç kez okunamayan bir biçimde çağırdı: %s
+What this turn may use is used up.	Bu turun kullanabileceği miktar tükendi.
+What this turn may use is used up: %s	Bu turun kullanabileceği miktar tükendi: %s
+Claude could not give its answer in the form it was asked for.	Claude yanıtını istenen biçimde veremedi.
+Claude could not give its answer in the form it was asked for: %s	Claude yanıtını istenen biçimde veremedi: %s
+A tool this turn waited for is no longer there.	Bu turun beklediği bir araç artık yok.
+A tool this turn waited for is no longer there: %s	Bu turun beklediği bir araç artık yok: %s
+Claude Code could not begin this turn.	Claude Code bu tura başlayamadı.
+Claude Code could not begin this turn: %s	Claude Code bu tura başlayamadı: %s
+The conversation was full again right after it was compacted.	Konuşma özetlendikten hemen sonra yeniden doldu.
+The conversation was full again right after it was compacted: %s	Konuşma özetlendikten hemen sonra yeniden doldu: %s
+The model ended this turn with an error.	Model bu turu bir hatayla bitirdi.
+The model ended this turn with an error: %s	Model bu turu bir hatayla bitirdi: %s
+Codex does not have this model, or this account may not use it.	Codex’te bu model yok ya da bu hesap onu kullanamıyor.
+Codex’s service could not be reached from this computer.	Codex hizmetine bu bilgisayardan ulaşılamadı.
+The connection to Codex’s service broke off.	Codex hizmetiyle bağlantı koptu.
+OpenAI’s safeguards stopped this turn.	OpenAI’ın güvenlik önlemleri bu turu durdurdu.
+Codex could not shut a command into its sandbox on this computer.	Codex bu bilgisayarda bir komutu korumalı alanına alamadı.
+%s’s service did not allow this request.	%s hizmeti bu isteğe izin vermedi.
+The model’s service did not allow this request.	Modelin hizmeti bu isteğe izin vermedi.
+%s did not allow this request.	%s bu isteğe izin vermedi.
+%s’s service does not have this model, or this account may not use it.	%s hizmetinde bu model yok ya da bu hesap onu kullanamıyor.
+The model’s service does not have this model, or this account may not use it.	Hizmette bu model yok ya da bu hesap onu kullanamıyor.
+%s does not have this model, or this account may not use it.	%s bu modeli sunmuyor ya da bu hesap onu kullanamıyor.
+%s’s service takes no more requests at the moment.	%s hizmeti şu an daha fazla istek almıyor.
+The model’s service takes no more requests at the moment.	Modelin hizmeti şu an daha fazla istek almıyor.
+%s takes no more requests at the moment.	%s şu an daha fazla istek almıyor.
+%1$s’s service failed (%2$s).	%1$s hizmeti hata verdi (%2$s).
+The model’s service failed (%s).	Modelin hizmeti hata verdi (%s).
+%1$s failed (%2$s).	%1$s hata verdi (%2$s).
+%s’s service failed.	%s hizmeti hata verdi.
+%s’s service refused this request.	%s hizmeti bu isteği reddetti.
+%1$s’s service refused this request: %2$s	%1$s hizmeti bu isteği reddetti: %2$s
+The model’s service refused this request.	Modelin hizmeti bu isteği reddetti.
+The model’s service refused this request: %s	Modelin hizmeti bu isteği reddetti: %s
+%s refused this request.	%s bu isteği reddetti.
+%s’s service	%s hizmeti
+The model’s service	Modelin hizmeti
+What waits goes one by one, or as one.	Bekleyenler ya tek tek ya da tek bir mesaj olarak gider.
