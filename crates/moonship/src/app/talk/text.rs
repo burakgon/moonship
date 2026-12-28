@@ -553,7 +553,7 @@ pub const SAID: Look = Look { style: Style::Body, line: 21., ink: Ink::Label };
 pub const THOUGHT: Look = Look { style: Style::Quiet, line: 20., ink: Ink::Secondary };
 
 /// Room a code span keeps each side of its words, in points.
-const CODE_PAD: f64 = 5.;
+pub(super) const CODE_PAD: f64 = 5.;
 
 /// Breaks spans into lines `room` points wide, from `top`; the lines.
 pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &mut Vec<Line>) -> f64 {
@@ -718,11 +718,18 @@ pub fn blocks(blocks: &[Block], room: f64, ink: Ink) -> Laid {
 /// The same, its diagrams and formulas drawn as `drawings` says.
 pub fn with(blocks: &[Block], room: f64, ink: Ink, drawings: drawing::Set) -> Laid {
     let mut laid = Laid { drawings, ..Laid::default() };
-    let mut y = 0.;
-    put(blocks, room, 0., &mut y, ink, &mut laid);
-    laid.height = y;
-    laid.widest = laid.lines.iter().map(|l| l.x + l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
+    more(&mut laid, false, blocks, room, ink);
     laid
+}
+
+/// Lays `blocks` out under what is laid out already: `after` other blocks, or
+/// as the first.
+pub fn more(laid: &mut Laid, after: bool, blocks: &[Block], room: f64, ink: Ink) {
+    let before = laid.lines.len();
+    let mut y = laid.height + blocks.first().filter(|_| after).map_or(0., gap);
+    put(blocks, room, 0., &mut y, ink, laid);
+    laid.height = y;
+    laid.widest = laid.lines[before..].iter().map(|l| l.x + l.runs.last().map_or(0., |r| r.x + r.width)).fold(laid.widest, f64::max);
 }
 
 fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {

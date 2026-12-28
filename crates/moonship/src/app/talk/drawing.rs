@@ -795,11 +795,21 @@ pub fn markdown(source: &str, open: bool, room: f64, ink: Ink, texts: &HashSet<u
 
 /// The same of an answer's blocks.
 pub fn laid(blocks: &[markdown::Block], room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
-    let mut laid = text::with(blocks, room, ink, Set { texts: Some(texts.clone()), ..Set::default() });
-    if laid.drawings.ones.iter().any(|used| used.one.list().is_some()) {
-        laid.drawings.taller = laid.height - text::blocks(blocks, room, ink).height;
-    }
+    let mut laid = Laid { drawings: Set { texts: Some(texts.clone()), ..Set::default() }, ..Laid::default() };
+    more(&mut laid, false, blocks, room, ink);
     laid
+}
+
+/// Lays more blocks of it out under those it has: `after` others, or as the
+/// first.
+pub fn more(laid: &mut Laid, after: bool, blocks: &[markdown::Block], room: f64, ink: Ink) {
+    let (top, known) = (laid.height, laid.drawings.ones.len());
+    text::more(laid, after, blocks, room, ink);
+    if laid.drawings.ones[known..].iter().any(|used| used.one.list().is_some()) {
+        let mut written = Laid { height: top, ..Laid::default() };
+        text::more(&mut written, after, blocks, room, ink);
+        laid.drawings.taller += laid.height - written.height;
+    }
 }
 
 /// A line that one takes alone, about the middle of its room.

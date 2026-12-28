@@ -113,9 +113,16 @@ pub fn parse(text: &str, open: bool) -> Vec<Block> {
 
 /// The same, and where each was written.
 pub fn placed(text: &str, open: bool) -> (Vec<Block>, Vec<Place>) {
+    placed_from(text, 0, open)
+}
+
+/// The blocks `text` has from byte `from` on, where a line begins: what is in
+/// them lies where it does in the whole, and their lines are counted from
+/// there.
+pub fn placed_from(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Place>) {
     let mut lines = vec![];
-    let mut at = 0;
-    for (n, l) in text.split('\n').enumerate() {
+    let mut at = from;
+    for (n, l) in text[from..].split('\n').enumerate() {
         lines.push(Line { text: l.strip_suffix('\r').unwrap_or(l).to_owned(), at, n });
         at += l.len() + 1;
     }

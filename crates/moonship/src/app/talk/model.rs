@@ -382,6 +382,15 @@ impl Conversation {
         Some(self.rev)
     }
 
+    /// Counts a change of item `id` that nobody told: more of it is shown.
+    pub fn touch(&mut self, id: &str) {
+        if let Some(&at) = self.index.get(id) {
+            self.rev += 1;
+            self.version += 1;
+            self.items[at].rev = self.rev;
+        }
+    }
+
     /// The first item held without a gap up to the end: a page is asked for
     /// from here. Asked for from the first held, everything between a turn
     /// told anew and the last items would never come.

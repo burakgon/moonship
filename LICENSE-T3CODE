@@ -8,6 +8,9 @@ and Kotlin. That is in
   what a line over several steps names, and a script inside a command
       crates/moonship/src/app/talk/feed/stretch.rs
       crates/moonship/src/app/talk/embedded.rs
+  where an answer may be cut that is still being written
+      crates/moonship/src/app/talk/growing.rs
+      crates/moonship/tests/markdown/growing.json
   lists and blocks of code in a field one writes in
       crates/moonship/src/app/multiline/
       android/app/src/main/kotlin/com/bgnresearch/moonship/FieldLists.kt

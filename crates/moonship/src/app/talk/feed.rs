@@ -728,6 +728,10 @@ pub struct Cache {
     latest: HashMap<String, (String, String)>,
     /// Whether pictures sent can be read here, to be shown as themselves.
     pub thumbs: bool,
+    /// The answers that are being written, as far as they are finished, and
+    /// how far they are shown.
+    growing: super::growing::Growing,
+    pub pace: super::pace::Pace,
 }
 
 /// A plan as it is laid out alone, with where its lines are then, and the
@@ -784,7 +788,15 @@ impl Cache {
         {
             return laid.clone();
         }
-        let laid = Rc::new(lay(item, how, texts));
+        let shown = self.pace.shown(&item.id, item.str("text"));
+        let laid = Rc::new(match how {
+            Lay::Markdown(room) if item.open() && !super::paths::named(item) => self.growing.laid(&key, shown, room, Ink::Label, texts),
+            Lay::Thought(room) if item.open() => self.growing.laid(&key, shown, room, Ink::Secondary, texts),
+            _ => {
+                self.growing.done(&key);
+                lay(item, how, texts)
+            }
+        });
         self.laid.insert(key, (item.rev, w, laid.clone()));
         laid
     }
@@ -822,6 +834,7 @@ impl Cache {
             self.laid.retain(|key, _| used.contains(key));
         }
         self.noted.retain(|id, _| used.contains(&(id.clone(), 0)));
+        self.growing.keep(used);
     }
 }
 

@@ -168,6 +168,11 @@ pub fn told(item: &Item) -> bool {
     item.j.arr(NAMED).last().is_some_and(|last| last.flag("all"))
 }
 
+/// Whether files that `item` names were told.
+pub fn named(item: &Item) -> bool {
+    !item.j.arr(NAMED).is_empty()
+}
+
 /// Makes links of the words in `blocks` that name the files of `item`.
 pub fn link(blocks: &mut [Block], item: &Item) {
     let to = |file: &J| {

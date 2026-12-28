@@ -23,6 +23,7 @@ mod feed;
 mod find;
 mod forms;
 mod going_on;
+mod growing;
 mod landed;
 mod left_off;
 pub(crate) mod pictures;
@@ -39,6 +40,7 @@ mod now;
 mod drafts;
 pub(crate) mod panel;
 mod paths;
+mod pace;
 mod place;
 mod plan_lines;
 mod plan_notes;
@@ -181,6 +183,9 @@ pub(crate) struct Talks {
     pub return_waits: bool,
     /// The window is the one in front: what its chats show is seen.
     pub in_front: bool,
+    /// And what is written in them may come word by word: the system asks for
+    /// no less motion.
+    pub even: bool,
     /// What other parts put in the fields of chats not yet made, by their
     /// Terminal (0.29).
     fills: Vec<(Connection, u32, Fill)>,
@@ -475,6 +480,7 @@ impl Talks {
         self.closed |= talks.len() < before;
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
+            talk.even = visible && self.even;
             if talk.poll() {
                 redraw |= visible;
                 self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. })));

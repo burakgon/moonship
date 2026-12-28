@@ -36,10 +36,11 @@ its own](../draw/Cargo.lock), and these crates:
 Some of how a chat reads what an agent writes, and is written in, is as [T3 Code](https://github.com/pingdotgg/t3code)
 or [Orca](https://github.com/stablyai/orca) does it, written anew in Rust,
 Swift and Kotlin, with the cases their tests have: how the output of a command
-is shown, what lists and blocks of code do as one writes them in a field, what
-is left out of dictated words, how a page is drawn into an answer. No code of
-theirs is in the build but those rules and tables, and nothing is fetched. Both
-are under the MIT License: [LICENSE-T3CODE](../LICENSE-T3CODE) and
+is shown, where an answer may be cut that is still being written, so that only
+its end is read anew, what lists and blocks of code do as one writes them in a
+field, what is left out of dictated words, how a page is drawn into an answer.
+No code of theirs is in the build but those rules and tables, and nothing is
+fetched. Both are under the MIT License: [LICENSE-T3CODE](../LICENSE-T3CODE) and
 [LICENSE-ORCA](../LICENSE-ORCA), which name the files, go with every package.
 
 ### The iPhone and iPad app

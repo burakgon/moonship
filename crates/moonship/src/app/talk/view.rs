@@ -424,6 +424,9 @@ pub struct Talk {
     /// were ticked, and what of them is on its way (0.50).
     pub(super) brings: Option<super::asking::Behind>,
     pub(super) bringing: Vec<String>,
+    /// Whether somebody looks on as its answers are written, and the words may
+    /// come one after another.
+    pub even: bool,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -630,6 +633,7 @@ impl Talk {
             panel_pointer: None,
             panel_tip: None,
             marking: None,
+            even: false,
         }
     }
 
@@ -789,9 +793,9 @@ impl Talk {
             self.look_came();
         }
         let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() || again || drawn;
-        let Some(line) = &self.line else { return made };
-        let heard = line.take();
-        if heard.is_empty() { made } else { self.hear(heard) }
+        let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
+        let told = if heard.is_empty() { made } else { self.hear(heard) };
+        self.writes_on() | told
     }
 
     /// What its program said since it was heard last, in its order; whether
@@ -900,6 +904,7 @@ impl Talk {
             self.find.iter_mut().for_each(super::find::Find::renew);
             self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "find")));
             self.pictures.renew();
+            self.cache.pace = Default::default();
             super::takeback::opened(self);
         }
         self.follow_ask();
@@ -1821,6 +1826,7 @@ impl Talk {
             self.look_came();
         }
         self.plans.begin();
+        self.cache.pace.seen.set(false);
         p.fill(frame.room, 0., tint(t.background, 0xff));
         if self.marking.is_some() || self.looks() {
             let (frame, _size) = &frame.usual();
@@ -1921,6 +1927,9 @@ impl Talk {
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
                 p.marks.push(Mark::Clip(Some(frame.feed)));
+            }
+            if let Body::Text { laid } | Body::Thought { laid } = &row.body {
+                self.cache.pace.veil(&row.id, laid, p, t, (x, y), frame.feed);
             }
         }
         for row in built.rows.iter().skip(first).filter(|row| self.landed.as_ref().is_some_and(|(id, _)| *id == row.id)).take(1) {
