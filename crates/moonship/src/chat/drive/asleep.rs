@@ -678,6 +678,10 @@ impl Driver for Asleep {
         self.inner()?.profile()
     }
 
+    fn comes_back(&self) -> bool {
+        self.inner().is_some_and(Driver::comes_back)
+    }
+
     fn goes_on_elsewhere(&mut self) {
         if let Some(inner) = self.inner_mut() {
             inner.goes_on_elsewhere();

@@ -39,7 +39,7 @@ pub(super) fn fitted(model: &mut RenderSemanticModel) -> bool {
             for node in &mut m.requirements {
                 held(&mut node.name);
                 [&mut node.requirement_id, &mut node.risk, &mut node.verify_method, &mut node.node_type].into_iter().for_each(relabel_line);
-                relabel(&mut node.text);
+                relabel_line(&mut node.text);
             }
             for element in &mut m.elements {
                 held(&mut element.name);
@@ -71,8 +71,12 @@ pub(super) fn fitted(model: &mut RenderSemanticModel) -> bool {
         }
         RenderSemanticModel::Sankey(m) => {
             // What flows is told by the names of what it flows between.
-            m.graph.nodes.iter_mut().map(|node| &mut node.id).for_each(held);
-            m.graph.links.iter_mut().flat_map(|link| [&mut link.source, &mut link.target]).for_each(held);
+            let name = |name: &mut String| {
+                *name = name.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+                held(name);
+            };
+            m.graph.nodes.iter_mut().map(|node| &mut node.id).for_each(name);
+            m.graph.links.iter_mut().flat_map(|link| [&mut link.source, &mut link.target]).for_each(name);
         }
         RenderSemanticModel::XyChart(m) => {
             let m = &mut m.semantic;
@@ -88,7 +92,7 @@ pub(super) fn fitted(model: &mut RenderSemanticModel) -> bool {
             }
         }
         RenderSemanticModel::Block(m) => {
-            m.semantic.blocks_flat.iter_mut().map(|block| &mut block.label).chain(m.semantic.edges.iter_mut().map(|edge| &mut edge.label)).for_each(relabel);
+            m.semantic.blocks_flat.iter_mut().map(|block| &mut block.label).chain(m.semantic.edges.iter_mut().map(|edge| &mut edge.label)).for_each(relabel_line);
         }
         RenderSemanticModel::Packet(m) => m.title.iter_mut().chain(m.packet.iter_mut().flatten().map(|block| &mut block.label)).for_each(relabel_line),
         RenderSemanticModel::Kanban(m) => {

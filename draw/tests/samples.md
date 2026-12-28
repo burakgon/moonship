@@ -914,6 +914,20 @@ architecture-beta
     disk2:T -- B:db
 ```
 
+## architecture-02-free
+
+```mermaid
+architecture-beta
+    service db(database)[Database]
+    service disk1(disk)[Storage]
+    service disk2(disk)[Backup]
+    service server(server)[Server]
+
+    db:L -- R:server
+    disk1:T -- B:server
+    disk2:T -- B:db
+```
+
 ## radar-01-plain
 
 ```mermaid

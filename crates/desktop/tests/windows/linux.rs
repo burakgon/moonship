@@ -459,7 +459,7 @@ fn a_window_that_went_answers_with_nothing() {
         view.serve(DOCK, false),
         view.retitle(7, "New Terminal"),
         view.check(7, true),
-        view.choose_files("Choose", "Open"),
+        view.choose_files("Choose", "Open", false),
         view.choose_folder("Choose", "Open"),
         view.compose("´", 1),
         view.commit("words"),
@@ -836,7 +836,7 @@ fn a_folder_is_for_the_window_that_asked() {
     // SAFETY: the desktop's own dialog, a live window.
     let close = |title| unsafe { gtk_window_close(native(title)) };
     one.view().choose_folder("A Folder", "Open").unwrap();
-    other.view().choose_files("Some Files", "Open").unwrap();
+    other.view().choose_files("Some Files", "Open", false).unwrap();
     assert!(until(|| titled("A Folder").is_some() && titled("Some Files").is_some()));
     // Each window goes on under its own.
     heard.0.borrow_mut().clear();

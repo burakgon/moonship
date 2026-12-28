@@ -191,7 +191,7 @@ impl Talk {
             "stopping" if self.stuck => {
                 let name = self.head.str("name").unwrap_or("The agent");
                 let then = match self.told.flag("follows") {
-                    true if self.told.arr("can").iter().any(|can| can.as_str() == Some(super::HARD)) => "Stop again ends it, and what it runs in the background. Then this conversation opens again.",
+                    true if self.told.arr("can").iter().any(|can| can.as_str() == Some(super::HARD)) => "Stop again ends it, and what it runs in the background. Then it opens again.",
                     true => "Stop again presses Esc once more.",
                     false => "Stop again ends it, and what it runs in the background.",
                 };
@@ -334,7 +334,7 @@ mod tests {
         for (told, then) in [
             (r#"{"can":["stop"]}"#, "Stop again ends it, and what it runs in the background."),
             (r#"{"follows":true,"can":["stop"]}"#, "Stop again presses Esc once more."),
-            (r#"{"follows":true,"can":["stop","hard"]}"#, "Stop again ends it, and what it runs in the background. Then this conversation opens again."),
+            (r#"{"follows":true,"can":["stop","hard"]}"#, "Stop again ends it, and what it runs in the background. Then it opens again."),
         ] {
             t.told = request(told);
             assert_eq!(now(&mut t).0, format!("Claude Code has not stopped yet. {then}"));

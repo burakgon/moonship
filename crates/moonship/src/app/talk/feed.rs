@@ -2811,7 +2811,8 @@ mod tests {
 
     /// Refused as nobody could check what it deletes, it says so at its end,
     /// and not that somebody did not allow it. Where there is no room for
-    /// all of that the reason stays; opened, it says whose word it was.
+    /// all of that the reason stays; opened, it shows what its line cut off and
+    /// says whose word it was.
     #[test]
     fn a_step_nobody_could_check_says_that_and_not_that_it_was_not_allowed() {
         let step = |more: &str| format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{{"id":"r","kind":"step","turn":"t","at":2,"verb":"run","title":"Not run","what":"rm -rf \"$DIR\"/*","state":"refused"{more}}}]}}"#);
@@ -2819,7 +2820,7 @@ mod tests {
         for (more, width, said, under) in [
             ("", 900., "not allowed", vec![]),
             (OURS, 900., "refused · could not be checked", vec!["Claude Code could not check it."]),
-            (OURS, 230., "could not be checked", vec!["Claude Code could not check it."]),
+            (OURS, 230., "could not be checked", vec!["$ rm -rf \"$DIR\"/*", "Claude Code could not check it."]),
         ] {
             let c = conversation(&[&step(more)]);
             let mut opened = Opened::default();

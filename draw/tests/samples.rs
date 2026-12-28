@@ -153,9 +153,9 @@ fn the_words_of_a_label_are_drawn_as_they_are_meant() {
         ("你好世界", "你好世界"),
         ("costs $5 or $$6", "costs $5 or $$6"),
     ];
-    // Not in Mermaid either: a name of an entity has no "%", and what a tag
-    // says stands as it is.
-    let not_there = [("entity", "50% done"), ("tag", "<strong>Bold</strong> and <i>slant</i>")];
+    // Not in Mermaid either: a name of an entity has no "%", what a tag says
+    // stands as it is, and so does what a flow is between, of ASCII alone.
+    let not_there = [("entity", "50% done"), ("tag", "<strong>Bold</strong> and <i>slant</i>"), ("flow", "one<br>two<br/>three"), ("flow", "<strong>Bold</strong> and <i>slant</i>"), ("flow", "say #quot;hi#quot;"), ("flow", "🚀 go ✅"), ("flow", "İşi çöz ğı"), ("flow", "你好世界")];
     let mut lost = vec![];
     for (place, source) in places {
         for (written, meant) in labels.into_iter().filter(|(written, _)| !not_there.contains(&(place, *written))) {

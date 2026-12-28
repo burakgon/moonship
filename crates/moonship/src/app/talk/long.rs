@@ -100,6 +100,10 @@ pub(super) mod drawn {
         talk.show_found(&frame);
         talk.paint(&frame, &mut Paint { marks: &mut Vec::new(), scale: frame.scale }, &DARK, 0);
         talk.older(&frame);
+        // It looks again at once where what was just asked for says so.
+        if talk.turns_stand() | talk.earlier_stands() {
+            talk.paint(&frame, &mut Paint { marks: &mut Vec::new(), scale: frame.scale }, &DARK, 0);
+        }
     }
 
     pub fn chat(lines: &[String]) -> Talk {

@@ -140,13 +140,16 @@ pub fn draw(text: &str, now: Option<i64>, theme: &Theme, widths: Arc<Widths>, wi
             }
         }
     }
-    metadata.effective_config = config(&metadata.effective_config, &metadata.diagram_type, family, &fitted, &control)?;
+    metadata.effective_config = config(&metadata.effective_config, &metadata.diagram_type, family, &fitted, theme, &control)?;
     let open = InputResourcePolicy::for_profile(ResourceProfile::Interactive);
     let facts = if matches!(model, RenderSemanticModel::Flowchart(_)) { merman_model::presentation::PresentationContext::None } else { facts };
     let diagram = PresentationDiagram::try_from_frozen(metadata, model, facts, &open, &control)
         .map_err(|_| Why::Slow)?
         .map_err(|_| Why::Kind)?;
-    let native = ThemeCompiler::new().compile_json(theme.document().to_string().as_bytes(), None).map_err(|_| Why::Broken)?;
+    // The words on a line of these two have the ground under them: the list
+    // cannot leave the line out behind them.
+    let under = family == DiagramFamilyId::REQUIREMENT || family == DiagramFamilyId::BLOCK;
+    let native = ThemeCompiler::new().compile_json(theme.document(under).to_string().as_bytes(), None).map_err(|_| Why::Broken)?;
     let measures = widths.clone();
     let measure = move |text: &str, style: &merman_render::text::TextStyle| {
         let bold = style.font_weight.as_deref().is_some_and(heavy);
@@ -218,7 +221,7 @@ fn undrawn(error: &merman_render::Error) -> Why {
 /// How large a kind is that takes the room it is given whatever is in it: as
 /// wide as a chat has room for, its words as large as those of the others,
 /// and all of it to be seen at once. A diagram may say otherwise.
-const SIZES: [(&str, u32); 11] = [
+const SIZES: [(&str, u32); 13] = [
     ("quadrantChart.chartWidth", 420),
     ("quadrantChart.chartHeight", 420),
     ("xyChart.width", 640),
@@ -227,6 +230,9 @@ const SIZES: [(&str, u32); 11] = [
     ("sankey.height", 380),
     ("radar.width", 340),
     ("radar.height", 340),
+    // Room for the names beside it: what they leave of it is cut off.
+    ("radar.marginLeft", 160),
+    ("radar.marginRight", 160),
     ("treemap.nodeWidth", 64),
     ("treemap.nodeHeight", 36),
     ("packet.bitWidth", 19),
@@ -234,7 +240,7 @@ const SIZES: [(&str, u32); 11] = [
 
 /// The settings its layout and its lines need, over those the diagram asks
 /// for; its colours are the theme's in any case.
-fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, fitted: &Fitted, control: &OperationControl) -> Result<PresentationConfig, Why> {
+fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, fitted: &Fitted, theme: &Theme, control: &OperationControl) -> Result<PresentationConfig, Why> {
     let mut values = asked.as_config().clone();
     let owns = |path: &str| asked.explicit_config_owns_path(path);
     if !owns("look") {
@@ -247,9 +253,10 @@ fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, fitte
     if let Some(wrap) = fitted.wrap {
         values.set_value("flowchart.wrappingWidth", wrap.into());
     }
-    // Its links fade from one color into the other, which a list has not.
-    if values.get_str("sankey.linkColor").is_none_or(|color| color == "gradient") {
-        values.set_value("sankey.linkColor", "source".into());
+    // Its links fade from one color into the other, which a list has not, also
+    // where they are to have the color of what they come from or go to.
+    if values.get_str("sankey.linkColor").is_none_or(|color| ["gradient", "source", "target"].contains(&color)) {
+        values.set_value("sankey.linkColor", format!("#{:06x}", theme.edge() >> 8).into());
     }
     for (path, size) in SIZES.into_iter().filter(|(path, _)| !owns(path)) {
         values.set_value(path, size.into());
@@ -1199,7 +1206,8 @@ impl Making<'_> {
 
     #[allow(clippy::too_many_arguments)]
     fn word(&mut self, text: &str, at: [f64; 2], anchor: DrawTextAnchor, baseline: DrawTextBaseline, style: &DrawTextStyle, room: Option<f64>, place: &Place) {
-        let text = said(text);
+        // What is written under a name stands beside it here: a word is one line.
+        let text = said(text).replace('\n', " ");
         if text.trim().is_empty() {
             return;
         }

@@ -2609,7 +2609,7 @@ mod tests {
             finder.rows.iter().filter_map(|row| if let Row::Setting(at) = row { Some(finder.settings[*at].name.clone()) } else { None }).collect::<Vec<_>>()
         };
         assert_eq!(settings("font size"), ["Terminal text size"]);
-        assert_eq!(settings("font")[..2], ["Font", "Terminal text size"]);
+        assert_eq!(settings("font")[..2], ["Font", "Code font"]);
         // The chats' has the shorter name, which both hold.
         assert_eq!(settings("text size"), ["Text size", "Terminal text size"]);
         assert!(settings("agents open as").contains(&"Agents open as".to_owned()));

@@ -704,7 +704,7 @@ mod tests {
             r#"{"id":"x","kind":"text","turn":"t","at":19,"text":"Each frame:\n\n1. the frame\n2. *the* frame\n\n| frame | what a frame of this many words is about |\n|---|---|\n| a frame | frame |\n\n```rust\nlet frame = frame();\n```"}"#,
             r#"{"id":"x2","kind":"text","turn":"t","at":19.2,"text":"A frame first.\n\n<details><summary>What the frame has</summary>\n\nThe frame, `a frame` and\n\n<details open><summary>the frame in it</summary>\n\nOne frame.\n\n</details>\n\n</details>\n\n::moonship-visual{file=\"frame-7c1e.html\" title=\"Each frame by its time\"}\n\n<details><summary>And another</summary>\n\nIts frame.\n\n</details>\n\nThe last frame[^1].\n\n[^1]: A frame of a note."}"#,
             r#"{"id":"u3","kind":"user","at":19.4,"state":"sent","text":"- **frame** one\n- a `frame` two\n\n```\nthe frame <b>\n```\n\n1) the_frame_"}"#,
-            &format!(r#"{{"id":"n3","kind":"note","at":19.6,"tone":"bad","failure":{{"kind":"server"}},"text":"The frame could not be sent.","more":"frame error 1\n{}","actions":[]}}"#, (2..=9).map(|n| format!("frame error {n}, and {long}")).collect::<Vec<_>>().join("\n")),
+            &format!(r#"{{"id":"n3","kind":"note","at":19.6,"tone":"bad","failure":{{"kind":"server"}},"text":"The frame could not be sent.","more":"frame error 1\n{}","actions":[]}}"#, (2..=9).map(|n| format!("frame error {n}, and {long}")).collect::<Vec<_>>().join("\\n")),
             r#"{"id":"w","kind":"user","at":20,"state":"waiting","text":"One frame more"}"#,
         ])
     }

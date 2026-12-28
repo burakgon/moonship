@@ -431,6 +431,18 @@ impl Setup {
 }
 
 impl Driver for Setup {
+    fn profile(&self) -> Option<String> {
+        self.inner.profile()
+    }
+
+    fn goes_on_elsewhere(&mut self) {
+        self.inner.goes_on_elsewhere();
+    }
+
+    fn comes_back(&self) -> bool {
+        self.inner.comes_back()
+    }
+
     fn busy(&self) -> bool {
         matches!(self.phase, Phase::Starting | Phase::Running { .. }) || self.inner.busy()
     }

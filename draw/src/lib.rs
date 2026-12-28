@@ -161,7 +161,7 @@ impl Theme {
     }
 
     /// The theme as merman reads one.
-    pub(crate) fn document(&self) -> Value {
+    pub(crate) fn document(&self, under: bool) -> Value {
         let hex = |c: Color| format!("#{:06x}", c >> 8);
         let border = self.border();
         let white = 0xffff_ffff;
@@ -190,7 +190,7 @@ impl Theme {
             },
             "form": {
                 "density": "balanced", "radius": 8, "container_radius": 10, "stroke_width": 1.25, "connector_width": 1.5,
-                "edge_style": "curved", "marker_style": "filled", "edge_label_bg": "transparent", "elevation": "flat",
+                "edge_style": "curved", "marker_style": "filled", "edge_label_bg": if under { "canvas" } else { "transparent" }, "elevation": "flat",
                 "chart": { "gridlines": true, "bar_radius": 4, "line_markers": true, "pie_gap_px": 1.5, "pie_opacity": 1.0 },
             },
             "appearances": { name: {
