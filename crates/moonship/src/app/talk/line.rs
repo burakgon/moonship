@@ -86,6 +86,11 @@ impl Line {
         Self::with(view, route, terminal, follow, 1)
     }
 
+    /// The same for who only wants to know how it ended: its last few items.
+    pub fn end(view: View, route: &Connection, terminal: u32, follow: bool) -> Line {
+        Self::with(view, route, terminal, follow, 20)
+    }
+
     fn with(view: View, route: &Connection, terminal: u32, follow: bool, last: usize) -> Line {
         let shared = Arc::new(Shared {
             heard: Mutex::default(),

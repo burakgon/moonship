@@ -80,7 +80,7 @@ pub use talk::{part_of, sender};
 pub use talk::{OTHER, begins};
 /// What a request is known by, and what a message with no words is told: a
 /// window asks so whether one it sent before was taken.
-pub use talk::{NO_WORDS, valid_key};
+pub use talk::{NO_WORDS, RESTARTED, valid_key};
 pub mod trust;
 
 use crate::projects::begin::{first, place};

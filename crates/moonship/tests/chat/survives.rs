@@ -2,7 +2,7 @@
 //! stand in no other file. `tools/survives.sh` runs them with the others, and
 //! `tools/test-restart.py` those that need a computer of their own.
 use super::claude::{log, send, STAND_IN};
-use super::follow::{claude_terminal, say, told_of};
+use super::follow::{claude_terminal, records, say, told_of, tool, user};
 use super::*;
 use crate::asleep::{files, state, Claude};
 
@@ -271,6 +271,59 @@ fn a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_th
     begun.ms.reboot();
     begun.opens();
     begun.came_back_after_an_end();
+}
+
+/// Three at work as the computer restarted, and one that was not: a chat, one in
+/// which a message waited, and Claude Code in its Terminal. Nothing goes on
+/// before the press in the list, and by that each does once.
+#[test]
+fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
+    const GO_ON: &str = "Go on where you left off.";
+    let ms = person();
+    let beside = claude_terminal(&ms);
+    let exe = ms.dir.join("moonship");
+    let mut chats = Vec::new();
+    for says in ["wait for me", "wait for me", "hello"] {
+        let chat = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+        let (mut client, _) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, says);
+        client.until(|l| l.contains(if says == "hello" { "You said: hello" } else { r#""text":"Working""# }));
+        if chats.len() == 1 {
+            let waits = client.ask(&format!(r#"{{"do":"send","text":"{WAITS}","when":"after"}}"#));
+            assert!(waits.contains(r#""ok":true"#), "{waits}");
+        }
+        chats.push(chat);
+    }
+    records(&ms, "step", &[user("u-run", "Run it", "01:00"), tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30 && echo late"}"#, "01:01")]);
+    say(&ms, &beside, "status working", "told", 1);
+    say(&ms, &beside, "append step", "appended", 1);
+    wait("all to work", || {
+        let status = ms.ok(&["status"]);
+        wanted([&beside, &chats[0], &chats[1]].iter().all(|id| status.contains(&format!("{id}\tworking\t"))), || status)
+    });
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    let mut app = AppWindow::open_app(&ms);
+    app.ask("resize 1280 800");
+    let offered = shows(&mut app, "the offer", |scene| scene.contains("Continue 3 Cut-Off Chats"));
+    assert!(offered.lines().any(|line| line.starts_with("button others ")) && offered.contains("\nbutton others-away "), "{offered}");
+    let cut = ms.ok(&["list", "rows"]);
+    let cut: Vec<&str> = cut.split_once(r#""cut":["#).unwrap().1.split(']').next().unwrap().split(',').collect();
+    assert_eq!(cut.len(), 3, "{cut:?}");
+    let went = |words: &str| log(&ms).lines().filter(|line| line.starts_with(&format!("turn {words}"))).count();
+    let there = |ms: &Moonship| cut.iter().map(|id| ms.ok(&["read", id])).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ").matches(&format!("Terminal answer to: {GO_ON}")).count();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (0, 0, 0), "something began by itself: {}", log(&ms));
+    assert_eq!(app.ask("click-on button others"), "ok");
+    wait("each to go on", || wanted((went(GO_ON), went(WAITS), there(&ms)) == (1, 1, 1), || format!("{} {}", log(&ms), app.ask("describe"))));
+    wait("none to be told as cut off", || {
+        let rows = ms.ok(&["list", "rows"]);
+        wanted(!rows.contains(r#""cut":"#), || rows)
+    });
+    shows(&mut app, "that all went on", |scene| !scene.contains("Cut-Off Chats") && !scene.contains("\nbutton others-away "));
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (1, 1, 1), "{}", log(&ms));
 }
 
 /// Codex, Pi and OpenCode as far as a restart goes: each tells by itself how

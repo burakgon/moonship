@@ -1,7 +1,9 @@
 //! The line about Moonship on the other computers, over the one that tells
 //! of this computer's own: how many have an older one, which a press on it
 //! updates, then how that goes. And where that has nothing to tell, the
-//! computers whose agents do not know Moonship yet. Its × puts it away.
+//! computers whose agents do not know Moonship yet. Before all that it offers
+//! to go on with the conversations that were cut off as every program ended.
+//! Its × puts it away.
 use super::super::{
     card::{Paint, tint},
     computers::Others,
@@ -55,7 +57,7 @@ impl Bar {
         let side = self.px(26.);
         let away = Rect { x: line.x + line.width - self.px(2.) - side, y: line.y + (line.height - side) / 2, width: side, height: side };
         let mut fixed = vec![(line, Action::Others)];
-        if matches!(others, Others::Behind(_) | Others::Refused(_) | Others::Lack(_)) {
+        if matches!(others, Others::Behind(_) | Others::Refused(_) | Others::Lack(_) | Others::Cut(_)) {
             fixed.push((away, Action::OthersAway));
         }
         fixed
@@ -65,6 +67,7 @@ impl Bar {
         match action {
             Action::Others => self.others().map(Others::tip),
             Action::OthersAway if matches!(self.others(), Some(Others::Lack(_))) => Some("Do not ask again. Settings › Agents still offers it.".to_owned()),
+            Action::OthersAway if matches!(self.others(), Some(Others::Cut(_))) => Some("Leave them as they are. Each still has its own Continue.".to_owned()),
             Action::OthersAway => Some("Put this away until the next version".to_owned()),
             _ => None,
         }
@@ -105,6 +108,9 @@ impl Bar {
             Others::Updated(_) => (Icon::Check, theme.accent()),
             Others::Refused(_) => (Icon::Problem, c.status[4]),
             Others::Lack(_) => (Icon::Agent, theme.accent()),
+            Others::Cut(_) => (Icon::Play, theme.accent()),
+            Others::Carrying(..) => (Icon::Spinner(self.spin), theme.accent()),
+            Others::WentOn(_) => (Icon::Check, theme.accent()),
         };
         p.fill(r, 9., tint(ink, if over { 0x38 } else { 0x22 }));
         p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, icon, ink);

@@ -294,6 +294,7 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["seen"], 2, Need::Person("mark an answer seen")),
     line(Request::LIST_TAG, &["unseen"], 2, Need::Person("mark an answer unread")),
     line(Request::LIST_TAG, &["keep"], 3, Need::Person("keep a row from being marked as Done")),
+    line(Request::LIST_TAG, &["cut"], 2, Need::Person("leave what was cut off")),
     line(Request::LIST_TAG, &["done"], 2, Need::Own("put away another Terminal's row")),
     line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
     line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
@@ -1017,6 +1018,7 @@ mod tests {
         for how in ["on", "off"] {
             assert_eq!(need(&Request::List(words(&["keep", "3", how]))), Need::Person("keep a row from being marked as Done"));
         }
+        assert_eq!(need(&Request::List(words(&["cut", "leave"]))), Need::Person("leave what was cut off"));
         assert_eq!(need(&Request::List(words(&["chat", "3", "draft", "agents=2"]))), Need::Own("speak for the chat of another Terminal"));
         assert_eq!(need(&Request::Profiles { words: Vec::new() }), Need::Anyone);
         assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));

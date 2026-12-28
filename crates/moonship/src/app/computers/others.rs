@@ -2,7 +2,8 @@
 //! to date on all of them with one press: at the head of their list, in the
 //! Sidebar, on the Agents page and in Search, everywhere in the same words.
 //! And what the Sidebar says of the computers whose agents do not know
-//! Moonship yet.
+//! Moonship yet, and before all that of the conversations that were cut off
+//! as every program on their computer ended, as at a restart.
 use super::{Link, Machine, visible};
 
 impl Machine {
@@ -26,6 +27,9 @@ pub fn update_words(names: &[String]) -> String {
     }
 }
 
+/// Of so many conversations the names are told.
+const NAMED: usize = 8;
+
 /// How Moonship on the other computers stands, as the Sidebar says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Others {
@@ -40,6 +44,12 @@ pub enum Others {
     /// Agents of these, "local" being this one, have nothing of Moonship's:
     /// a press asks whether to set them up.
     Lack(Vec<String>),
+    /// These conversations were cut off: a press goes on with all of them.
+    Cut(Vec<String>),
+    /// These are gone on with, and so many of them are through.
+    Carrying(usize, Vec<String>),
+    /// All of these went on.
+    WentOn(Vec<String>),
 }
 
 /// What setting these up says: "Set Up Your Agents", "Set Up Agents on
@@ -66,6 +76,15 @@ impl Others {
             Others::Refused(names) => [format!("{} computers were not updated", names.len()), format!("{} were not updated", names.len())],
             Others::Lack(names) if names.len() == 1 => twice(set_up_words(names)),
             Others::Lack(names) => [set_up_words(names), "Set Up Agents".into()],
+            Others::Cut(names) if names.len() == 1 => twice(format!("Continue “{}”", visible(&names[0]))),
+            Others::Cut(names) => [format!("Continue {} Cut-Off Chats", names.len()), format!("Continue {} Chats", names.len())],
+            Others::Carrying(_, names) if names.len() == 1 => twice(format!("Continuing “{}”…", visible(&names[0]))),
+            Others::Carrying(over, names) => {
+                let at = (over + 1).min(names.len());
+                [format!("Continuing {at} of {} chats…", names.len()), format!("Continuing {at} of {}…", names.len())]
+            }
+            Others::WentOn(names) if names.len() == 1 => twice(format!("“{}” goes on", visible(&names[0]))),
+            Others::WentOn(names) => twice(format!("{} chats go on", names.len())),
         }
     }
 
@@ -85,15 +104,26 @@ impl Others {
     }
 
     fn names(&self) -> &[String] {
-        let (Others::Behind(names) | Others::Going(_, names) | Others::Updated(names) | Others::Refused(names) | Others::Lack(names)) = self;
-        names
+        match self {
+            Others::Behind(names) | Others::Going(_, names) | Others::Updated(names) | Others::Refused(names) | Others::Lack(names) => names,
+            Others::Cut(names) | Others::Carrying(_, names) | Others::WentOn(names) => names,
+        }
     }
 
     /// What it says under the pointer: which they are.
     pub fn tip(&self) -> String {
         let this = |name: &String| if name == "local" { crate::app::agents::this_place().to_owned() } else { visible(name) };
         let names = self.names().iter().map(this).collect::<Vec<_>>().join(", ");
+        // Of so many the first few are named.
+        let few = |names: &[String]| {
+            let more = names.len().saturating_sub(NAMED);
+            let said = names.iter().take(NAMED).map(|name| visible(name)).collect::<Vec<_>>().join("\n");
+            if more > 0 { format!("{said}\nand {more} more") } else { said }
+        };
         match self {
+            Others::Cut(names) if names.len() == 1 => format!("{}\nIt was at work when Moonship or its computer restarted, and goes on where it left off.", few(names)),
+            Others::Cut(names) => format!("{}\nThey were at work when Moonship or their computer restarted, and go on where they left off.", few(names)),
+            Others::Carrying(_, names) | Others::WentOn(names) => few(names),
             Others::Behind(_) => format!("Moonship {} for {names}. What runs there goes on.", env!("CARGO_PKG_VERSION")),
             Others::Going(..) => format!("Moonship on {names}. See how each goes."),
             Others::Updated(_) => format!("Moonship on {names}"),
@@ -123,7 +153,13 @@ mod tests {
             (Others::Refused(three.clone()), "3 computers were not updated".into(), "3 were not updated"),
             (Others::Lack(names(&["local"])), "Set Up Your Agents".into(), "Set Up Your Agents"),
             (Others::Lack(names(&["studio"])), "Set Up Agents on studio".into(), "Set Up Agents on studio"),
-            (Others::Lack(three), "Set Up Agents on 3 Computers".into(), "Set Up Agents"),
+            (Others::Lack(three.clone()), "Set Up Agents on 3 Computers".into(), "Set Up Agents"),
+            (Others::Cut(names(&["Mend the parser"])), "Continue “Mend the parser”".into(), "Continue “Mend the parser”"),
+            (Others::Cut(three.clone()), "Continue 3 Cut-Off Chats".into(), "Continue 3 Chats"),
+            (Others::Carrying(0, names(&["Mend the parser"])), "Continuing “Mend the parser”…".into(), "Continuing “Mend the parser”…"),
+            (Others::Carrying(1, three.clone()), "Continuing 2 of 3 chats…".into(), "Continuing 2 of 3…"),
+            (Others::Carrying(3, three.clone()), "Continuing 3 of 3 chats…".into(), "Continuing 3 of 3…"),
+            (Others::WentOn(three), "3 chats go on".into(), "3 chats go on"),
         ] {
             assert_eq!(others.words(), [whole, short.to_owned()]);
         }
@@ -139,6 +175,7 @@ mod tests {
             (Others::Updated(long.clone()), "the-workshop-over… is updated"),
             (Others::Refused(long.clone()), "the-workshop-over… not updated"),
             (Others::Lack(long.clone()), "Set Up Agents on the-wo…"),
+            (Others::Cut(long.clone()), "Continue “the-workshop…”"),
         ] {
             assert_eq!(others.fitting(within(cut.chars().count())), cut);
             assert_eq!(others.fitting(within(80)), others.words()[0]);

@@ -1401,12 +1401,18 @@ impl Core {
                 continue;
             }
             let through = profile.filter(|_| resumed.is_some()).map(|_| through);
+            // It comes back in its conversation and goes on with nothing by
+            // itself: the lists tell that it was cut off in what it did.
+            let cut = resumed.is_some() && matches!(saved.since_of(old), Some((layout::Phase::Works | layout::Phase::Asks, _)));
             let (program, folder, told) = resumed.unwrap_or_else(|| (argv.to_vec(), folder, None));
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 if let Some(name) = &lasting {
                     self.layout.set_program(id, name.clone());
                 }
                 self.returned.extend(told.map(|told| (id, told)));
+                if cut {
+                    self.list.rows.cut_off(id);
+                }
                 opened.insert(old, id);
                 ids.push(id);
             }

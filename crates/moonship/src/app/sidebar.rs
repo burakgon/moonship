@@ -55,7 +55,7 @@ use super::starts;
 use super::browser_pane::{Dock, Place, Was};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, Heading, How, NO_PROJECT, Notice, Recent, State, kept};
+pub use list::{Action, CutOff, Group, Heading, How, NO_PROJECT, Notice, Recent, State, kept};
 pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;

@@ -38,6 +38,17 @@ pub(super) struct Shown {
     members: HashMap<(String, u32), Vec<Member>>,
 }
 
+/// A conversation that was at work as every program on its computer ended: by
+/// that computer and its Terminal, what it is called, and whether its chat
+/// follows an agent there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutOff {
+    pub computer: String,
+    pub terminal: u32,
+    pub name: String,
+    pub follow: bool,
+}
+
 impl List {
     /// The agent a row is of, where it says of itself how it stands. The number
     /// of its sub-agents and each of them are of the row they stand at.
@@ -108,6 +119,21 @@ impl Bar {
         let there = !self.rings(id) && self.facts.get(&id).is_some_and(|facts| facts.exited.is_none());
         let said = self.sidebar.said.as_deref().filter(|_| there);
         said.map_or(Stands::default(), |said| Stands::told(said, id))
+    }
+
+    /// Whether the agent in Terminal `id` was at work as every program there
+    /// ended, and has not gone on since.
+    pub(super) fn was_cut(&self, id: u32) -> bool {
+        self.sidebar.said.as_deref().is_some_and(|said| crate::rows::cut_told(said, id))
+    }
+
+    /// The conversations of all computers that were cut off so, in the order
+    /// of the list: those that stand in it, of the computers that answer.
+    pub fn cut_off(&self) -> Vec<CutOff> {
+        let groups = self.list.groups.iter().filter(|group| group.connected());
+        let rows = groups.flat_map(|group| group.rows.iter().filter(|entry| !entry.archived).map(move |entry| (group, entry)));
+        let agents = rows.flat_map(|(group, entry)| entry.agents.iter().filter(|agent| agent.cut && entry.put_of(agent).is_none()).map(move |agent| (group, agent)));
+        agents.map(|(group, agent)| CutOff { computer: group.name.clone(), terminal: agent.terminal, name: agent.name.clone(), follow: !agent.chats }).collect()
     }
 
     /// Whether a row tells that words wait in its field: not the one in front,
@@ -366,5 +392,32 @@ mod tests {
             let buttons = bar.list.places.iter().filter(|place| matches!(place.kind, Kind::Quick(..))).map(|place| place.rect.x).min().unwrap();
             assert!(rest.1.1 <= rest.0.0 && rest.0.1 <= buttons, "{wide}: {rest:?} {buttons}");
         }
+    }
+
+    /// Those that stand in the list, of all computers that answer: none that
+    /// its person put away, and none that went on.
+    #[test]
+    fn those_cut_off_are_offered_for_as_long_as_they_stand_in_the_list_and_have_not_gone_on() {
+        use crate::app::computers::Others;
+        use crate::rows::{Mark, Put, Told, Why};
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
+        for (id, name) in [(1, "Mend the parser"), (2, "Read the tests"), (3, "Plan the week"), (4, "Name the colours")] {
+            agent(&mut bar, id, "idle", "");
+            bar.facts.get_mut(&id).unwrap().title = name.into();
+        }
+        shown(&mut bar);
+        assert!(bar.cut_off().is_empty());
+        bar.sidebar.said = Some(vec!["draft 1".into(), "cut 1".into(), "cut 2".into(), "cut 4".into(), "cut 30".into()]);
+        bar.sidebar.list = Told { marks: vec![(Row::Terminal(4), Mark { put: Put::Done, at: 100, why: Why::Person })], ..Told::default() };
+        shown(&mut bar);
+        let names = |bar: &Bar| bar.cut_off().into_iter().map(|cut| (cut.computer, cut.terminal, cut.name, cut.follow)).collect::<Vec<_>>();
+        assert_eq!(names(&bar), [("local".to_owned(), 1, "Mend the parser".to_owned(), true), ("local".to_owned(), 2, "Read the tests".to_owned(), true)]);
+        // The line that offers it can be put away, and fits a narrow list.
+        assert!(bar.tell_others(Some(Others::Cut(bar.cut_off().into_iter().map(|cut| cut.name).collect()))));
+        assert!(bar.describe().lines().any(|line| line.starts_with("button others ") && line.ends_with("Continue 2 Cut-Off Chats")));
+        assert!(bar.fixed().iter().any(|(_, action)| *action == Action::OthersAway));
+        bar.sidebar.said = Some(vec!["cut 2".into()]);
+        shown(&mut bar);
+        assert_eq!(names(&bar).len(), 1);
     }
 }

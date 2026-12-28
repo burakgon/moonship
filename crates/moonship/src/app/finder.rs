@@ -76,6 +76,9 @@ pub enum Goal {
     /// Update Moonship on the computers that have an older one, as the head
     /// of their list does.
     Computers,
+    /// Go on with all conversations that were cut off, as the line at the foot
+    /// of the list does.
+    CutOff,
 }
 
 impl Goal {
@@ -525,6 +528,27 @@ impl Listed {
     /// The same of Moonship on the computers that have an older one.
     pub fn with_computers(self, updates: Option<(String, String)>) -> Self {
         self.with_update(Goal::Computers, "Computers", updates, "computers moonship", "bilgisayar")
+    }
+
+    /// And the conversations that were cut off, while there are any: what
+    /// going on with all of them is called, and which they are.
+    pub fn with_cut_off(mut self, cut: Option<(String, String)>) -> Self {
+        if let Some((name, which)) = cut {
+            let words = [fold(&name), fold("continue all chats conversations go on"), fold(&format!("{which} restart interrupted resume devam et sürdür kesilen sohbet"))];
+            self.commands.push(Entry {
+                goal: Goal::CutOff,
+                face: Face::Icon(Icon::Play),
+                name,
+                aside: which,
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+                group: "Chats",
+            });
+        }
+        self
     }
 
     fn with_update(mut self, goal: Goal, group: &'static str, update: Option<(String, String)>, of: &str, more: &str) -> Self {

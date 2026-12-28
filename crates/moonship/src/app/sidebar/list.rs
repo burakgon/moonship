@@ -25,6 +25,7 @@ mod windowed;
 pub(super) use drawers::Drawer;
 pub(super) use drawing::tile_marks;
 pub use recent::Recent;
+pub use stands::CutOff;
 use drawers::{Times, ago};
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
@@ -155,6 +156,9 @@ pub struct Agent {
     pinned: bool,
     /// What its chat says of itself: a draft, sub-agents at work.
     pub(super) stands: crate::rows::Stands,
+    /// It was at work as every program on its computer ended, and has not gone
+    /// on since.
+    cut: bool,
     /// Its chat is what runs in its Terminal, and none that follows an agent
     /// there.
     chats: bool,
@@ -1143,6 +1147,7 @@ impl Bar {
             muted,
             pinned: self.sidebar.pinned.contains(&id),
             stands: self.chat_stands(id),
+            cut: self.was_cut(id),
             chats: self.chat_of(id).is_some(),
         }
     }

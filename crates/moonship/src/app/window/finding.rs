@@ -106,7 +106,7 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
+        let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_cut_off(self.search_cut_off()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
         Some(listed.with_repositories_of(self.repositories_go_to()))
     }
 
@@ -119,7 +119,7 @@ impl Viewer {
         }
         self.beyond.edition.hash(&mut hash);
         self.windows_unfit().iter().for_each(|command| (*command as isize).hash(&mut hash));
-        (self.search_updates(), self.search_elsewhere(), self.search_computers()).hash(&mut hash);
+        (self.search_updates(), self.search_elsewhere(), self.search_computers(), self.search_cut_off()).hash(&mut hash);
         // Which agents another computer has it may tell on its own.
         if self.connection.remote() {
             agents::OFFERED.map(|agent| self.connection.available(agent)).hash(&mut hash);
@@ -389,6 +389,7 @@ impl Viewer {
             Goal::Updates => self.update_all_agents(view),
             Goal::Elsewhere => self.use_account_elsewhere(view),
             Goal::Computers => self.update_computers(view),
+            Goal::CutOff => self.go_on_with_all(view),
             // Found, Changes only shows: its keys alone put it away again.
             Goal::Command(Command::Review) => {
                 self.leave_pages(view);

@@ -231,6 +231,7 @@ impl Core {
             // It works by what it was begun with.
             if phase == Some(Phase::Works) {
                 self.list.begun.remove(&id);
+                self.list.rows.went_on(id);
             }
             let Some(keys) = self.list.typed.get(&id) else { continue };
             let by = keys.at.elapsed() < BY && match phase {

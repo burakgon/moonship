@@ -151,6 +151,11 @@ pub struct Rows {
     /// that is kept with the conversation.
     stands: BTreeMap<u32, Stands>,
     waiting_drafts: BTreeSet<u32>,
+    /// The Terminals whose agent was at work as every program here ended, and
+    /// that came back in its conversation without going on: until it works
+    /// again, or the person is through with that.
+    cut: BTreeSet<u32>,
+    waiting_cut: BTreeSet<u32>,
     /// When the person last looked at each row: what "Mine today" and a
     /// row untouched for days are measured by.
     touched: BTreeMap<Row, u64>,
@@ -249,11 +254,35 @@ impl Rows {
         changed
     }
 
+    /// The agent of Terminal `id` was at work as every program here ended.
+    pub fn cut_off(&mut self, id: u32) {
+        self.cut.insert(id);
+        self.changed();
+    }
+
+    /// It works again.
+    pub fn went_on(&mut self, id: u32) {
+        if self.cut.remove(&id) {
+            self.changed();
+        }
+    }
+
+    /// The person leaves all that were cut off as they are: whether any was.
+    pub fn leave_cut(&mut self) -> bool {
+        let any = !self.cut.is_empty();
+        if any {
+            self.cut.clear();
+            self.changed();
+        }
+        any
+    }
+
     /// What else is told of the rows, a line each: a word, the row it is
     /// about, and what there is to say of it.
     pub fn said(&self) -> Vec<String> {
         let kept = self.kept.iter().map(|row| kept_line(&row.word()));
-        kept.chain(self.stands.iter().flat_map(|(&id, stands)| stands.lines(id))).collect()
+        let cut = self.cut.iter().map(|id| format!("{CUT} {id}"));
+        kept.chain(self.stands.iter().flat_map(|(&id, stands)| stands.lines(id))).chain(cut).collect()
     }
 
     /// Notes that the person looked at a row at `now`. Whether that is
@@ -314,7 +343,7 @@ impl Rows {
     /// Forgets what is of workspaces, Terminals and projects that are no
     /// more: `workspace`, `terminal` and `project` say which are.
     pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool, project: impl Fn(&str) -> bool) {
-        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len(), rows.kept.len(), rows.stands.len());
+        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len(), rows.kept.len(), rows.stands.len(), rows.cut.len());
         let before = kept(self);
         self.marks.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
@@ -329,6 +358,7 @@ impl Rows {
             Row::Terminal(id) => terminal(*id),
         });
         self.stands.retain(|id, _| terminal(*id));
+        self.cut.retain(|id| terminal(*id));
         self.touched.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
@@ -368,6 +398,8 @@ impl Rows {
                 self.stands.entry(new).or_insert(Stands { draft: true, ..Stands::default() });
             }
         }
+        let cut = std::mem::take(&mut self.waiting_cut);
+        self.cut.extend(cut.iter().filter_map(|old| opened.get(old)));
         // One of which nothing was known stays so: it was not made now.
         let mut waiting = std::mem::take(&mut self.waiting_times);
         for (old, new) in opened {
@@ -519,10 +551,11 @@ impl Rows {
             for ((kind, key), times) in &self.times {
                 Wrote { kind: *kind, key: key.clone(), wrote: times.wrote, looked: times.looked }.write(&mut w);
             }
-            // Since 0.51 the rows no rule marks as Done, and what the chats
-            // say of themselves.
+            // Since 0.51 the rows no rule marks as Done and what the chats say
+            // of themselves, since 0.52 which were cut off.
             w.strs(&self.kept.iter().map(Row::word).collect::<Vec<_>>());
             w.strs(&self.stands.iter().map(|(id, stands)| format!("{id} {}", stands.words().join(" "))).collect::<Vec<_>>());
+            w.strs(&self.cut.iter().map(u32::to_string).collect::<Vec<_>>());
         }
         w.finish()
     }
@@ -577,6 +610,7 @@ impl Rows {
         // Of a file of before 0.51 neither is there.
         let kept = if rows.keeps_times { r.strs() } else { None };
         let stands = kept.as_ref().and_then(|_| r.strs());
+        let cut = stands.as_ref().and_then(|_| r.strs());
         for word in kept.into_iter().flatten() {
             match Row::parse(&word) {
                 Some(Row::Terminal(id)) if theirs != owner => drop(rows.waiting_kept.insert(id)),
@@ -594,6 +628,8 @@ impl Rows {
                 rows.waiting_drafts.insert(id);
             }
         }
+        let cut = cut.into_iter().flatten().filter_map(|id| id.parse::<u32>().ok());
+        if theirs == owner { rows.cut.extend(cut) } else { rows.waiting_cut.extend(cut) }
         Some(rows)
     }
 
@@ -626,7 +662,9 @@ impl Rows {
         let kept = if self.kept.is_empty() { String::new() } else { format!(r#","kept":[{}]"#, words(&self.kept)) };
         let chats: Vec<String> = self.stands.iter().map(|(id, stands)| format!(r#"{{"terminal":{id},"draft":{},"agents":{}}}"#, stands.draft, stands.agents)).collect();
         let chats = if chats.is_empty() { String::new() } else { format!(r#","chats":[{}]"#, chats.join(",")) };
-        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]{kept}{chats}}}"#, rows.join(","), words(&self.muted))
+        let cut: Vec<String> = self.cut.iter().map(u32::to_string).collect();
+        let cut = if cut.is_empty() { String::new() } else { format!(r#","cut":[{}]"#, cut.join(",")) };
+        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]{kept}{chats}{cut}}}"#, rows.join(","), words(&self.muted))
     }
 }
 
@@ -669,6 +707,14 @@ fn read_mark(r: &mut Reader) -> Option<Mark> {
 /// How the lists are told that nothing but the person marks a row as Done.
 pub fn kept_line(word: &str) -> String {
     format!("kept {word}")
+}
+
+/// The word of a line that says a Terminal's agent was cut off (0.52).
+const CUT: &str = "cut";
+
+/// Whether the lines a list was told say so of Terminal `id`.
+pub fn cut_told(said: &[String], id: u32) -> bool {
+    said.iter().any(|line| line.strip_prefix(CUT).and_then(|rest| rest.strip_prefix(' ')?.parse::<u32>().ok()) == Some(id))
 }
 
 /// What the chat of a Terminal says of itself for its row, beside how its
@@ -1049,9 +1095,9 @@ mod tests {
         // A chat takes the place of the Terminal it goes on from.
         later.goes_on(13, 20);
         assert_eq!((later.times(Place::Terminal, "13"), later.times(Place::Terminal, "20")), (None, Some((130, 130))));
-        // Cut anywhere it reads as what is whole of it, or as nothing; the two
+        // Cut anywhere it reads as what is whole of it, or as nothing; the
         // parts that come after these are told of below.
-        for end in 0..bytes.len() - 8 {
+        for end in 0..bytes.len() - 12 {
             let mut cut = bytes[..end].to_vec();
             if end > 4 {
                 let len = (end as u32 - 4).to_le_bytes();
@@ -1080,14 +1126,14 @@ mod tests {
         // A file of before has none, and a version of before reads what it
         // knew of this one; cut anywhere behind that it is all there.
         assert!(Rows::decode(&plain, owner).unwrap().kept.is_empty());
-        let theirs = plain.len() - 8;
+        let theirs = plain.len() - 12;
         assert_eq!(bytes[4..theirs], plain[4..theirs]);
         for end in theirs..=bytes.len() {
             let mut cut = bytes[..end].to_vec();
             cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
             let read = Rows::decode(&cut, owner).unwrap();
-            // Whole with the part behind it, or without.
-            let whole = end >= bytes.len() - 4;
+            // Whole with the parts behind it, or without.
+            let whole = end >= bytes.len() - 8;
             assert!(read.keeps_times() && read.kept == if whole { rows.kept.clone() } else { BTreeSet::new() }, "{end}");
         }
         // After a reboot another Keeper's Terminal 3 is no longer this one.
@@ -1124,7 +1170,7 @@ mod tests {
         let bytes = rows.encode();
         assert_eq!(Rows::decode(&bytes, owner).unwrap().stands, rows.stands);
         assert!(Rows::decode(&plain, owner).unwrap().stands.is_empty());
-        for end in plain.len() - 4..bytes.len() {
+        for end in plain.len() - 8..bytes.len() - 4 {
             let mut cut = bytes[..end].to_vec();
             cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
             assert!(Rows::decode(&cut, owner).unwrap().stands.is_empty(), "{end}");
@@ -1140,6 +1186,36 @@ mod tests {
         later.forget(|_| true, |id| id == 14, |_| true);
         assert!(later.revision() != before && later.said() == ["draft 14"]);
         assert!(later.stands(14, Stands::default()) && later.said().is_empty());
+    }
+
+    #[test]
+    fn one_cut_off_is_told_until_it_works_again_and_over_the_next_restart_too() {
+        let owner = (40, 7);
+        let mut rows = Rows::new(owner);
+        rows.begin_times();
+        for id in [3, 5, 30] {
+            rows.cut_off(id);
+        }
+        assert_eq!(rows.said(), ["cut 3", "cut 5", "cut 30"]);
+        assert!(cut_told(&rows.said(), 3) && !cut_told(&rows.said(), 4) && !cut_told(&["cut".into(), "cut off".into(), "cuts 4".into()], 4));
+        assert!(rows.json().ends_with(r#","cut":[3,5,30]}"#), "{}", rows.json());
+        let before = rows.revision();
+        rows.went_on(4);
+        assert_eq!(rows.revision(), before);
+        rows.went_on(5);
+        assert!(rows.revision() != before && !cut_told(&rows.said(), 5));
+        // It is there again for the Terminals that go on, and after a reboot
+        // for those that came back.
+        let bytes = rows.encode();
+        assert_eq!(Rows::decode(&bytes, owner).unwrap().said(), ["cut 3", "cut 30"]);
+        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert!(later.said().is_empty());
+        later.cut_off(14);
+        later.renumber(&BTreeMap::from([(3, 12), (4, 14)]));
+        assert_eq!(later.said(), ["cut 12", "cut 14"]);
+        later.forget(|_| true, |id| id == 14, |_| true);
+        assert_eq!(later.said(), ["cut 14"]);
+        assert!(later.leave_cut() && later.said().is_empty() && !later.leave_cut());
     }
 
     #[test]

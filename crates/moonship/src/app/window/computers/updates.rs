@@ -104,7 +104,7 @@ impl Fleet {
 
 impl Viewer {
     /// Has the Sidebar say how Moonship on the other computers stands.
-    pub(super) fn tell_others(&mut self, view: View) {
+    pub(in crate::app::window) fn tell_others(&mut self, view: View) {
         let waits = self.updater.as_ref().is_some_and(|updater| updater.stage().target().is_some());
         let itself: Vec<String> = behind(&self.fleet.machines(&self.connection)).into_iter().filter(|name| self.moonship_comes_itself(name)).collect();
         let others = self.fleet.others(&self.connection, waits, &itself, Instant::now());
@@ -114,10 +114,11 @@ impl Viewer {
             card.others = others.clone();
             view.request_frame();
         }
-        // One line at a time: a newer Moonship comes first, of this
-        // computer's too.
+        // One line at a time: what was cut off comes first, then a newer
+        // Moonship, of this computer's too.
         let lack = self.lack_set_up(Instant::now()).filter(|_| !waits);
-        if self.bar.as_mut().is_some_and(|bar| bar.tell_others(others.or(lack))) {
+        let cut = self.cut_told(Instant::now());
+        if self.bar.as_mut().is_some_and(|bar| bar.tell_others(cut.or(others).or(lack))) {
             view.request_frame();
         }
     }
@@ -158,7 +159,8 @@ impl Viewer {
             Some(Others::Going(..) | Others::Updated(_)) => self.open_computers(view, None),
             Some(Others::Refused(names)) => self.open_computers(view, names.first().map(String::as_str)),
             Some(Others::Lack(_)) => self.ask_about_agents(view),
-            None => {}
+            Some(Others::Cut(_)) => self.go_on_with_all(view),
+            Some(Others::Carrying(..) | Others::WentOn(_)) | None => {}
         }
     }
 
@@ -167,6 +169,7 @@ impl Viewer {
     pub(super) fn put_others_away(&mut self, view: View) {
         match self.bar.as_ref().and_then(Bar::others).cloned() {
             Some(Others::Lack(names)) => self.put_lack_away(view, &names),
+            Some(Others::Cut(_)) => self.leave_cut(view),
             _ => {
                 self.fleet.updates.round.clear();
                 self.fleet.updates.away = Some(true);

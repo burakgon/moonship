@@ -1484,7 +1484,9 @@ a chat says of its own Terminal how it stands each time that changes, `chat
 TERMINAL [draft] [agents=N]`: `draft` while something waits unsent in its field, or
 in the prompt of the agent it follows, and how many of its sub-agents are at work;
 `rows` has those under `chats`. A draft is told on once such a program has ended, and
-after a restart. A phone that has a chat
+after a restart. Since 0.52 an agent that was at work, or asked, as every program
+ended and that came back in its conversation is under `cut` in `rows` until it works
+again; `cut leave` lets go of all of them as they are. A phone that has a chat
 open as its answer comes says `seen TERMINAL` (0.40): the answer is new no more
 and its notification is read, while the front, and with it each window, stays
 where it is. A Core of before answers `Failed` to that word, and the answer
@@ -1539,7 +1541,8 @@ workspace or the project is there.
 
 Since 0.51 there follow, always, lines that say something of a row, a count first,
 and the awake flag once more: `kept ROW` for each that no rule marks as Done,
-`draft TERMINAL` and `agents TERMINAL N` for what its chat says of itself. A
+`draft TERMINAL` and `agents TERMINAL N` for what its chat says of itself, since
+0.52 `cut TERMINAL` for one that was cut off and has not gone on since. A
 reader passes by a line whose first word it does not know. A window offers **Mark
 as Unread** and **Never Mark as Done by Itself** where a computer tells this part.
 

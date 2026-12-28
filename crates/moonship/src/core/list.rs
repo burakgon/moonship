@@ -727,6 +727,9 @@ impl Core {
                     }
                     done(&self.list.rows.keep(row, *how == "on").to_string())
                 }
+                // Those that were at work as every program here ended are left
+                // as they are, each with its own Continue (0.52).
+                ["cut", "leave"] => done(&self.list.rows.leave_cut().to_string()),
                 // Marked as unread by the person (0.51): it waits to be
                 // looked at as an answer nobody read does, and rings nothing.
                 // One that works, asks or failed says that instead.
@@ -835,7 +838,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone] | unseen TERMINAL | keep ROW on|off | front TERMINAL for TERMINAL".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone] | unseen TERMINAL | keep ROW on|off | cut leave | front TERMINAL for TERMINAL".into()),
             })
         })();
         // Kept and told as the turn ends.

@@ -678,6 +678,6 @@ impl Bar {
                 }
                 kind => self.row_says(kind, false).is_some_and(|said| turns(said.state)),
             }) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_)))
-                || matches!(self.others(), Some(crate::app::computers::Others::Going(..))))
+                || matches!(self.others(), Some(crate::app::computers::Others::Going(..) | crate::app::computers::Others::Carrying(..))))
     }
 }

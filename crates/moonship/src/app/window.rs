@@ -110,6 +110,7 @@ mod behind;
 mod recents;
 mod row_drops;
 mod teams;
+mod cut;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -682,6 +683,7 @@ fn open(
         helpers: Default::default(),
         talks: Default::default(),
         teams: Default::default(),
+        cut_offs: Default::default(),
         voice: Default::default(),
         voice_remote: None,
         notebooks: Notebooks::default(),
@@ -1461,6 +1463,8 @@ pub(super) struct Viewer {
     talks: super::talk::Talks,
     /// Who is at work in the conversations whose sub-agents the list shows.
     teams: super::talk::teams::Teams,
+    /// The conversations that were cut off, while they are gone on with.
+    cut_offs: cut::CutOffs,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
     /// The computer and the service a key typed next is for.
@@ -1730,6 +1734,7 @@ impl Handler for Viewer {
             view.request_frame();
         }
         self.tend_teams(view);
+        self.tend_cut_offs(view);
         // A picture that was to be opened before it was here.
         self.chat_wants(view);
         // What the chats' answers ask of the window (0.29, taking back).
