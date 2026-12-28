@@ -281,6 +281,16 @@ bir ajan da size soru sorabilir: “Codex soruyor: Hangi renk?”. **Göster** k
 açar: kendi sözlerinizle yanıtlar, sohbetine gider ya da onu durdurursunuz.
 Sohbetin alanına yazdıklarınız yine kendi ajanınıza gider.
 
+Claude Code ile bir konuşmanın tamamı başka yerde devam edebilir. Sohbetin **…**
+menüsündeki ya da bir sınırın durdurduğu yerdeki **Work olarak Devam Et…**, bir
+kopyasını başka bir hesabınızla açar; **studio Üzerinde Devam Et…** onu koduyla
+birlikte başka bir bilgisayara götürür. Önce nelerin gittiği, nelerin kaldığı ve
+neye mal olduğu söylenir; anahtar içerebilecek bir dosya, siz birlikte
+göndermedikçe kalır. Alanın üstünde ne kadar yol aldığı **Burada Kalsın** ile,
+ardından nerede devam ettiği **Aç** ile durur. İlk konuşmaya bundan sonra
+yazdığınız bir kez sorulur, çünkü diğerinin ondan haberi olmaz. Başka bir
+bilgisayara ihtiyaç duyan ajan da bunu sizden isteyebilir.
+
 Yarıda kalan bir tur, nedenini tek cümleyle söyler; işe yarayacak olan da
 yanında durur: **Giriş Yap**, **Sürdür**, **Özetle**, **Model Seç…** ya da
 **Başka Bir Ajanla Sürdür…**, yalnızca yapılabilecek olanlar. Ajanın kendi

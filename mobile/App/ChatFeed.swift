@@ -188,6 +188,7 @@ final class ChatFeed {
     let keys = ChatKeys()
     /// What was done here of what waits elsewhere, and of what Helpers ask.
     let around = ChatAroundHere()
+    let moving = ChatMoving()
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
     var commands = [ChatCommand]()
@@ -1835,6 +1836,8 @@ enum ChatSheet: Identifiable, Equatable {
     case pasted(UUID), choice(ChatPreview.Look)
     /// The form that a server asks to be filled in, by its card.
     case form(String)
+    /// Before all of the chat goes on elsewhere.
+    case carry(ChatCarryAsk)
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
@@ -1843,6 +1846,7 @@ enum ChatSheet: Identifiable, Equatable {
         case .pasted(let file): "pasted-" + file.uuidString
         case .choice(let look): "choice-" + look.ask
         case .form(let ask): "form-" + ask
+        case .carry(let ask): "carry-" + ask.id
         case .access: "access"
         case .shows: "shows"
         case .note: "note"
@@ -1892,6 +1896,7 @@ extension ChatFeed {
         followForms()
         followKeys()
         followAround()
+        followMoving()
     }
 
     /// The question the agent asks now: what was chosen and written for it

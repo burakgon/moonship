@@ -148,6 +148,7 @@ struct ChatAroundLines: View {
         let waits = feed.elsewhere
         let asks = feed.helperAsks
         if host.online {
+            ChatCarryLine(host: host, terminal: terminal, feed: feed)
             ForEach(Array(waits.prefix(Self.most).enumerated().reversed()), id: \.element.id) { at, one in
                 let more = at == Self.most - 1 ? waits.count - Self.most : 0
                 line(one, more: more)

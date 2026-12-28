@@ -267,6 +267,15 @@ in turn: “Codex asks: Which colour?”. **Show** opens its card, where you ans
 in your own words, go to its own chat or stop it; what you write in the chat's
 field still goes to your own agent.
 
+All of a conversation with Claude Code can go on elsewhere. **Continue as Work…**
+in the chat's **…**, or where a limit stopped it, opens a copy of it under another
+account of yours; **Continue on studio…** takes it to another computer, with its
+code as it is. It says first what goes along, what stays and what it costs, and
+a file that may hold a key stays unless you send it along. Over the field stands
+how far it is, with **Keep It Here**, and then where it goes on, with **Open**.
+What you send in the first one after that is asked about once, since the other
+does not hear of it. An agent that needs another computer can ask you for this.
+
 The last line of a conversation says what the agent does now and for how long.
 What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it

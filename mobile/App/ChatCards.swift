@@ -1175,14 +1175,22 @@ struct ChatBlocked: View {
     /// The profile that goes on in its place, or one the person chooses.
     private var carryWords: String {
         guard let fallback else { return String(localized: "Continue With…") }
+        if goesWhole(fallback) { return String(localized: "Continue as \(fallback.name.nilIfEmpty ?? fallback.title)…") }
         return String(
             localized:
                 "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)…"
         )
     }
 
+    /// All of it can go on there, not a summary of it.
+    private func goesWhole(_ other: AgentProfile) -> Bool {
+        feed.accounts(on: host, in: terminal).contains { $0.id == other.id }
+    }
+
     private func carryOn() {
-        if let fallback {
+        if let fallback, goesWhole(fallback) {
+            feed.sheet = .carry(.account(fallback.id, limit: true))
+        } else if let fallback {
             if let at = feed.lastWholeTurn,
                 let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
             {

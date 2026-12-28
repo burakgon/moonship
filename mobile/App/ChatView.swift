@@ -86,6 +86,7 @@ struct ChatView: View {
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))
+        .modifier(ChatSendHereQuestion(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSetUpQuestion(feed: feed))
         // One pressed in a sheet is shown over that.
         .fullScreenCover(item: Binding(get: { feed.sheet == nil ? feed.looking : nil }, set: { feed.looking = $0 })) {

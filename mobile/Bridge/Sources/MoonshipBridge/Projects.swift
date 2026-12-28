@@ -454,7 +454,7 @@ public struct ProjectRequest: Sendable {
     var readOnly: Bool {
         switch args.first {
         case "list", "ship", "bases", "files", "conversations", "pulls", "pull-page", "pull-log": true
-        case "places", "look", "check", "left", "left-file", "coming", "turn-look", "locate": true
+        case "places", "look", "check", "left", "left-file", "coming", "turn-look", "locate", "carry-look": true
         case "actions", "ports": args.count == 2
         // Of a person's own on GitHub; those of a project by its folder.
         case "repositories": args.dropFirst().first?.hasPrefix("--") == true

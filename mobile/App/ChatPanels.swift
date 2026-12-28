@@ -284,6 +284,7 @@ struct ChatMenuItems: View {
                     }
                 }
             }
+            ChatCarryItems(host: host, terminal: terminal, feed: feed)
             Button("Continue with Another Agent…", systemImage: "arrow.turn.up.right") { feed.sheet = .continueWith }
                 .accessibilityIdentifier("chat-menu-continue")
         }
@@ -327,6 +328,7 @@ struct ChatSheets: ViewModifier {
                     if let file = feed.attached.first(where: { $0.id == id }) { ChatPastedSheet(feed: feed, file: file) }
                 case .choice(let look): ChatPreviewSheet(feed: feed, look: look)
                 case .form(let ask): ChatFormSheet(feed: feed, ask: ask)
+                case .carry(let ask): ChatCarrySheet(host: host, terminal: terminal, feed: feed, ask: ask)
                 case .panel, .about: EmptyView()
                 }
             }

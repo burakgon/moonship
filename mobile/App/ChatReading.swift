@@ -411,7 +411,7 @@ extension ChatSheet {
         switch self {
         case .panel, .about: true
         case .running, .continueWith, .elsewhere, .model, .access, .shows, .note: false
-        case .ran, .output, .pasted, .choice, .form: false
+        case .ran, .output, .pasted, .choice, .form, .carry: false
         }
     }
 }

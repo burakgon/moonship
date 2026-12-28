@@ -825,6 +825,8 @@ struct ChatComposer<Over: View>: View {
         // the agent's own commands is no such no, and waits its turn.
         if feed.answerWithField() { return }
         guard let chat = terminal.conversation else { return }
+        // It goes on elsewhere: that one does not hear of what is said here.
+        if feed.asksWhere(after: after) { return feed.sentOff = nil }
         feed.sendField(after: after, chat: chat)
     }
 }
