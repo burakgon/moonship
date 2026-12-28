@@ -1147,7 +1147,9 @@ impl Viewer {
                 let folder = bar.workspace_of(terminal).filter(|ws| ws.temp);
                 self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
                 self.turn_item(&mut menu, &computer, terminal);
-                let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
+                // One that was pinned, as on a phone, is let go here too.
+                let unpin = bar.pinned(terminal).then(|| ("Unpin", Offer::Pin(vec![terminal], false)));
+                let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), unpin);
                 if let Some(ws) = folder {
                     self.loose_items(&mut menu, ws);
                 }

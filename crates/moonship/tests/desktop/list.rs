@@ -294,6 +294,31 @@ fn a_terminal_pinned_elsewhere_lifts_its_row_and_leaves_the_last_tab_in_front() 
     until(|| app.menu_of(&format!("workspace local.{below}")).contains(&"Pin to Top".to_owned()));
 }
 
+/// A conversation in a project's own folder that was pinned elsewhere, as on a
+/// phone, stands over the others for it, and is let go at its own row: that of
+/// its project goes by the project's own pin.
+#[test]
+fn a_conversation_that_is_pinned_is_let_go_at_its_row() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let says = |name: &str| format!("printf '\\033]0;{name}\\007\\033]7501;state=idle:app=codex\\007'; exec cat");
+    let begin = |name: &str| {
+        a_second_later();
+        assert!(host.command(&["open", "--", "sh", "-c", &says(name)]).current_dir(host.0.join("Orbit")).output().unwrap().status.success());
+    };
+    ["First", "Second"].iter().for_each(|name| begin(name));
+    let mut app = window(&host, "1280 800");
+    let order = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("agent local.")?.split(' ').next().map(str::to_owned)).collect::<Vec<_>>();
+    until(|| order(&mut app) == ["2", "1"]);
+    assert!(!app.menu_of("agent local.1").contains(&"Unpin".to_owned()));
+    host.ok(&["pin", "1"]);
+    until(|| order(&mut app) == ["1", "2"]);
+    assert!(!app.menu_of("workspace local.Orbit").contains(&"Unpin".to_owned()));
+    assert!(app.menu_of("agent local.1").contains(&"Unpin".to_owned()));
+    app.choose("Unpin");
+    until(|| order(&mut app) == ["2", "1"]);
+}
+
 #[test]
 fn a_row_tells_a_question_from_a_guess_and_leads_to_who_asks() {
     let host = Client::new();

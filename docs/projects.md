@@ -593,7 +593,8 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.
 - **Pin to Top** keeps a project at the top of the list, and work at the top of
-  its project. A small pin after its name says that you put it there.
+  its project. A small pin after its name says that you put it there, and
+  **Unpin** in the menu of its row lets it go.
 - **Files** at the right has the files of the workspace. Choose one to read or
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`. Of several repositories each is a folder at the top, and
