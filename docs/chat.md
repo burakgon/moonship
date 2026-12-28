@@ -2051,6 +2051,15 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      wrote nothing yet; an error in plain words where its
                                                                      record is gone ("What this sub-agent said and did is
                                                                      no longer on this computer.")
+    {"key","do":"agents"}                                            (0.52) every sub-agent the conversation had → {"re",
+                                                                     "agents":[ITEM…],"more"?:true}: their steps as items,
+                                                                     the one that began last first, at most 200. One that
+                                                                     another began has that one's step as `in`; a Claude
+                                                                     Code in a Terminal is not asked for it, the notes it
+                                                                     keeps are read, and such a step is in no page. What
+                                                                     becomes of any of them is told by `set`, for as long
+                                                                     as a client is there. An older program answers with an
+                                                                     error: a client then lists those it holds
 
     {"key","do":"find","words":"redirect","before"?:ID}              (0.49, where `hello` has "find") the items that say these
                                                                      words, the newest first → {"re","found":[{"id",

@@ -20,6 +20,7 @@ pub mod helper;
 pub mod join;
 pub mod joins;
 pub mod dialect;
+pub mod nested;
 pub mod open;
 pub mod pi;
 pub mod prompt;
@@ -826,6 +827,11 @@ pub trait Driver {
     /// (0.51), or that of the `member` of the run it is.
     fn side(&mut self, _step: &J, _member: Option<&str>) -> side::Lies {
         side::Lies::Inside
+    }
+    /// Where all sub-agents of the conversation are written down (0.52), where
+    /// the chat may not be told of those that others began.
+    fn sub_agents(&mut self) -> Option<nested::All> {
+        None
     }
     /// Once the agent it follows in a Terminal sleeps: its watch over that
     /// Terminal, and what the Core told. It rests from then on, with all it

@@ -1167,6 +1167,12 @@ impl Transcript {
         self.known.iter().find(|(_, (_, steps))| steps.iter().any(|(known, _)| known == step)).map(|(task, (_, steps))| (task.as_str(), steps.as_slice()))
     }
 
+    /// The steps each sub-agent of the conversation worked for, by Claude's
+    /// names for them.
+    pub fn sub_agents(&self) -> HashMap<String, Vec<(String, f64)>> {
+        self.known.iter().map(|(task, (_, steps))| (task.clone(), steps.clone())).collect()
+    }
+
     /// Claude goes on by itself where no turn runs, for `why`: that is said
     /// where a message of the person would stand, with the `step` whose work
     /// came back.

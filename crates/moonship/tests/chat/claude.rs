@@ -794,6 +794,9 @@ fn long_lines_broken_bytes_frames_it_never_heard_of_and_sub_agents_go_through() 
     assert!(grep.is_some() && grep < found && page.matches(r#""in":"toolu_task""#).count() == 2 && !page.contains("The sub-agent found them.") && page.contains(r#""more":false"#), "{page}");
     let before = client.ask(&format!(r#"{{"do":"page","in":"toolu_task","before":"{}"}}"#, field(&page[page.rfind(r#"{"id":"#).unwrap()..], "id").unwrap()));
     assert!(before.contains("toolu_grep") && !before.contains("Found 2 callers."), "{before}");
+    // It is all there is on the list of them, without what lies in it.
+    let list = client.ask(r#"{"do":"agents"}"#);
+    assert!(list.contains(r#""agents":[{"id":"toolu_task""#) && list.matches(r#""kind":"#).count() == 1 && !list.contains(r#""more""#), "{list}");
     send(&mut client, "stream");
     let stream = quiet(&mut client);
     let step = stream.lines().rfind(|l| l.contains(r#""id":"toolu_run""#)).unwrap();

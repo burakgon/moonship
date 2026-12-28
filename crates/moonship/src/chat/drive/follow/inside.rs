@@ -150,7 +150,7 @@ impl Follow {
 }
 
 /// The end of the file at `path`.
-fn end_of(path: &Path) -> Option<Vec<u8>> {
+pub(in crate::chat::drive) fn end_of(path: &Path) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(size.saturating_sub(END))).ok()?;
@@ -162,7 +162,7 @@ fn end_of(path: &Path) -> Option<Vec<u8>> {
 /// What the last answer in the `end` of a sub-agent's record says of it: its
 /// kind, the model that gives it, how hard that thinks, and the tokens it
 /// holds.
-fn answered(end: &[u8]) -> J {
+pub(in crate::chat::drive) fn answered(end: &[u8]) -> J {
     let answer = |line: &[u8]| {
         let head = &line[..line.len().min(256)];
         let record = (!head.starts_with(b"{\"type\":\"api-request")).then(|| std::str::from_utf8(line).ok().and_then(J::parse_agent)).flatten()?;

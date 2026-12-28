@@ -14,6 +14,7 @@ use super::{several, unseen};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod agents;
 mod anew;
 pub use anew::{BY_A_PERSON, NEW, OTHER};
 mod back;
@@ -2502,11 +2503,11 @@ impl Talk {
         };
         let request = instead.as_ref().unwrap_or(request);
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "visual" | "look" | "kin" | "brief" | "export");
+        let reads = matches!(what, "page" | "item" | "agents" | "find" | "commands" | "picture" | "visual" | "look" | "kin" | "brief" | "export");
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "agents" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
             Err(A_PERSONS.to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -2581,6 +2582,15 @@ impl Talk {
                     }
                 }
                 "page" => self.page(request),
+                "agents" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.agents(&key, driver) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 "find" => self.find(request),
                 "item" => self.whole_item(request),
                 "picture" => self.picture(request),

@@ -33,7 +33,7 @@ mod chosen;
 mod fills;
 pub mod goes;
 mod hard;
-mod inside;
+pub(super) mod inside;
 mod kept;
 mod left;
 pub mod line;
@@ -1249,6 +1249,11 @@ impl Driver for Follow {
 
     fn side(&mut self, step: &J, _member: Option<&str>) -> super::side::Lies {
         self.lies(step)
+    }
+
+    fn sub_agents(&mut self) -> Option<super::nested::All> {
+        let kept = super::side::folder(self.path.as_ref()?);
+        Some(super::nested::All { kept, folder: self.told.folder.clone(), steps: self.reader.sub_agents() })
     }
 
     /// What Claude Code wrote down last is read, and what is on its way to

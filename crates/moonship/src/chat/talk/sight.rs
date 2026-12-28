@@ -100,6 +100,11 @@ impl Marks {
         Marks { inside, lies, stays, goes, joins: kind == "turn" && item.get(JOINS).is_some(), back, met: met(item), went, verb }
     }
 
+    /// A sub-agent's step.
+    pub fn agent(&self) -> bool {
+        matches!(self.met, Some(Met::Agent))
+    }
+
     /// What marks an item that lies in step `step`: never 0.
     pub fn lies_in(step: &str) -> u64 {
         step.bytes().fold(0xcbf2_9ce4_8422_2325, |mark, byte| (mark ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)) | 1

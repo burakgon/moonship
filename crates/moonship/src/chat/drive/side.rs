@@ -341,7 +341,7 @@ impl Side {
 
 /// Which of the `steps` a sub-agent worked for as something of `when` came
 /// about.
-fn step_at(steps: &[(String, f64)], when: f64) -> Option<&str> {
+pub(super) fn step_at(steps: &[(String, f64)], when: f64) -> Option<&str> {
     steps.iter().rev().find(|(_, began)| *began <= when + 1.0).or(steps.first()).map(|(step, _)| step.as_str())
 }
 

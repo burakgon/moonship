@@ -9,6 +9,7 @@ use super::super::drive::Driver;
 use super::super::drive::claude::tools::{self, AGENT};
 use super::super::drive::side::{self, Lies, Place, Side};
 use super::super::{pictures, printed, ran};
+use super::agents::Others;
 use super::sight::Marks;
 use super::{ITEM_BYTES, J, OUT_KEPT, PAGE_BYTES, PAGE_MAX, SET_BYTES, Talk, bounded, now, tail, unread, wire};
 use std::sync::mpsc;
@@ -43,6 +44,8 @@ pub(super) struct Within {
     first: Vec<String>,
     /// A sub-agent's step was told anew: one that rested may go on.
     stirred: bool,
+    /// Those that others began, for the list of all.
+    pub others: Others,
 }
 
 /// A conversation that a client has open.
@@ -80,7 +83,12 @@ impl Open {
 impl Within {
     pub fn wake(&self) -> Option<Instant> {
         let due = |open: &Open| if matches!(open.is, Is::Read { .. }) { Some(Instant::now() + READS) } else { open.due };
-        self.open.iter().filter_map(due).min()
+        self.open.iter().filter_map(due).chain(self.others.wake()).min()
+    }
+
+    /// Whether item `id` is one of a conversation that is open.
+    pub fn has(&self, id: &str) -> bool {
+        self.find(id).is_some()
     }
 
     fn side(&self, at: usize) -> Option<&Side> {
@@ -122,7 +130,7 @@ impl Talk {
     /// has open.
     pub(super) fn item_or_within(&mut self, id: &str) -> Option<J> {
         self.item(id).or_else(|| {
-            let (open, at) = self.within.find(id)?;
+            let Some((open, at)) = self.within.find(id) else { return self.other(id) };
             self.ready(open, at)
         })
     }
@@ -275,17 +283,20 @@ impl Talk {
 
     /// The turn step `step` came in and its place, also of one that lies in
     /// another's conversation.
-    fn around_step(&self, step: &str) -> Option<(Option<String>, f64)> {
+    pub(super) fn around_step(&self, step: &str) -> Option<(Option<String>, f64)> {
         let (mut step, mut further) = (step.to_owned(), 0.0);
         // A conversation may have its own step in it, or two have each
-        // other's: more than are open at once lie in no other.
-        for _ in 0..=self.within.open.len() {
+        // other's: more than are known lie in no other.
+        for _ in 0..=self.within.open.len() + self.within.others.many() {
             if let Some(&index) = self.ids.get(&step) {
                 let entry = &self.entries[index];
                 return Some((entry.turn.clone(), entry.at + further));
             }
-            let (open, at) = self.within.find(&step)?;
-            step = self.within.side(open)?.item(at)?.str("in").map(str::to_owned)?;
+            let (item, at) = match self.within.find(&step) {
+                Some((open, at)) => (self.within.side(open)?.item(at)?, at),
+                None => (self.within.others.get(&step)?.clone(), 0),
+            };
+            step = item.str("in").map(str::to_owned)?;
             further += (at + 1) as f64 * 1e-6;
         }
         None
@@ -295,13 +306,14 @@ impl Talk {
     fn works(&self, steps: &[(String, f64)]) -> bool {
         let state = |step: &str| match self.memory(step) {
             Some(item) => item.str("state") == Some("doing"),
-            None => self.within.find(step).and_then(|(open, at)| self.within.side(open)?.item(at)).is_some_and(|item| item.str("state") == Some("doing")),
+            None => self.within.find(step).and_then(|(open, at)| self.within.side(open)?.item(at)).or_else(|| self.other(step)).is_some_and(|item| item.str("state") == Some("doing")),
         };
         steps.iter().any(|(step, _)| state(step))
     }
 
     /// Looks at what came to the conversations that are open, and tells it.
     pub fn look_within(&mut self, now: Instant, driver: &mut dyn Driver) {
+        self.look_at_agents(now, driver);
         if self.within.open.is_empty() {
             return;
         }
@@ -462,6 +474,7 @@ impl Talk {
             return item;
         }
         self.within.stirred = true;
+        self.within.others.stirred(Instant::now());
         if let Some(mut agent) = item.str("id").and_then(|id| self.item(id)).and_then(|old| old.get(AGENT).cloned()) {
             for (key, value) in item.get(AGENT).map(J::members).unwrap_or_default() {
                 agent.set(key, value.clone());
@@ -504,6 +517,7 @@ impl Talk {
     pub fn looked_at(&mut self, count: usize) {
         if count == 0 {
             self.within.open.clear();
+            self.forget_agents();
         }
     }
 }

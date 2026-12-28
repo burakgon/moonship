@@ -1758,6 +1758,10 @@ impl Driver for Claude {
         side::lies(&record, &self.folder, step, Some(&name), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
     }
 
+    fn sub_agents(&mut self) -> Option<super::nested::All> {
+        Some(super::nested::All { kept: side::folder(&transcript(&self.session)?), folder: self.folder.clone(), ..Default::default() })
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         let mut fds = self.process.as_ref().map(Process::fds).unwrap_or_default();
         fds.extend(self.shell_fds());

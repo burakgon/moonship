@@ -232,6 +232,39 @@ fn a_sub_agents_whole_conversation_in_a_terminal_is_read_once_a_client_asks_and_
     assert!(client.ask(r#"{"do":"page","in":"toolu_none"}"#).contains("There is no such item."));
 }
 
+/// Those that sub-agents began themselves stand in no record of the
+/// conversation: Claude Code's notes beside theirs say who began which.
+#[test]
+fn the_list_of_sub_agents_in_a_terminal_has_those_that_others_began_and_goes_on() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let folder = super::gone_back::transcript(&ms, &super::gone_back::began_with(&ms)).with_extension("").join("subagents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, more: &str, records: &[String]| {
+        let records = records.iter().map(|record| record.replacen(r#""isSidechain":false"#, &format!(r#""isSidechain":true,"agentId":"{name}""#), 1) + "\n").collect::<String>();
+        std::fs::write(folder.join(format!("agent-{name}.jsonl")), records).unwrap();
+        std::fs::write(folder.join(format!("agent-{name}.meta.json")), format!(r#"{{"agentType":"Explore",{more}}}"#)).unwrap();
+    };
+    let says = |uuid: &str, words: &str, at: &str| tool(uuid, "x", "x", "{}", at).replacen(r#"{"type":"tool_use","id":"x","name":"x","input":{}}"#, &format!(r#"{{"type":"text","text":"{words}"}}"#), 1);
+    let launched = r#"{"parentUuid":"before","isSidechain":false,"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_look","type":"tool_result","content":"Launched."}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a1b2","resolvedModel":"claude-haiku-5-5"},"uuid":"r-look","timestamp":"2026-12-16T15:01:02.000Z"}"#;
+    write("a1b2", r#""description":"Look around","toolUseId":"toolu_look""#, &[user("s0", "Look at all of it.", "01:02")]);
+    let count = r#""description":"Count them","toolUseId":"toolu_deep","parentAgentId":"a1b2","requestShape":"background""#;
+    write("c3d4", count, &[user("d0", "Count", "01:06")]);
+    records(&ms, "look", &[user("u-look", "Look", "01:00"), tool("a-look", "toolu_look", "Agent", r#"{"description":"Look around","prompt":"Look at all of it.","run_in_background":true}"#, "01:01"), launched.to_owned()]);
+    // One that worked before anybody read this may have gone with its Claude.
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "append look", "appended", 1);
+    client.until(|l| item(l, "toolu_look").is_some_and(|step| step.contains(r#""opens":true"#)));
+    let list = client.ask(r#"{"do":"agents"}"#);
+    let (deep, look) = (item(&list, "toolu_deep").unwrap(), item(&list, "toolu_look").unwrap());
+    assert!(deep.contains(r#""in":"toolu_look""#) && deep.contains(r#""what":"Count them""#) && deep.contains(r#""state":"doing""#) && !list.contains("c3d4"), "{list}");
+    assert!(list.find(r#"{"id":"toolu_deep""#) < list.find(r#"{"id":"toolu_look""#) && look.contains(r#""state":"doing""#), "{list}");
+    // Its end is told to whoever has the list.
+    write("c3d4", &format!(r#"{count},"finished":true"#), &[user("d0", "Count", "01:06"), says("d1", "There are three.", "01:07")]);
+    let ended = client.until(|l| item(l, "toolu_deep").is_some_and(|step| step.contains(r#""state":"done""#))).pop().unwrap();
+    assert!(ended.contains(r#""came":"There are three.""#) && ended.contains(r#""ms":1000"#), "{ended}");
+}
+
 /// One that a window started runs below no Keeper: who speaks to it is asked
 /// of the Core all the same, as for a chat's own program.
 #[test]

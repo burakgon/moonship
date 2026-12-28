@@ -700,6 +700,10 @@ impl Driver for Setup {
         self.inner.side(step, member)
     }
 
+    fn sub_agents(&mut self) -> Option<super::nested::All> {
+        self.inner.sub_agents()
+    }
+
     fn can_go_back(&self) -> bool {
         self.inner.can_go_back()
     }
