@@ -164,6 +164,8 @@ pub(super) fn plan_note(item: &Item) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Chip {
     pub name: String,
+    /// What it is and how large, "PDF · 2.4 MB", behind its name.
+    pub about: String,
     pub picture: bool,
     /// Where the chat's computer keeps it; empty where it was not said.
     pub path: String,
@@ -179,6 +181,14 @@ pub struct Chip {
     /// than are shown.
     pub thumb: bool,
     pub more: usize,
+}
+
+/// What a file sent is, by the end of its name, and how large it is, as far
+/// as that was told.
+fn what_it_is(name: &str, bytes: Option<f64>) -> String {
+    let end = std::path::Path::new(name).extension().and_then(|end| end.to_str()).filter(|end| (1..=5).contains(&end.len()) && end.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let size = bytes.filter(|bytes| *bytes >= 1.).map(|bytes| crate::app::attached::bytes(bytes as u64));
+    end.map(str::to_ascii_uppercase).into_iter().chain(size).collect::<Vec<_>>().join(" · ")
 }
 
 /// A file chip's height, and the room between chips.
@@ -1494,12 +1504,16 @@ impl<'a> Builder<'a> {
                     }
                     for f in files.iter().filter(|f| !readable(f) && !is_told(f)) {
                         let name = f.str("name").unwrap_or("file").to_owned();
-                        let w = (11. + 15. + 8. + text::wide(Style::Entry, &name) + 12.).min(room);
+                        let about = what_it_is(&name, f.num("bytes"));
+                        let behind = if about.is_empty() { 0. } else { 8. + text::wide(Style::Entry, &about) };
+                        let full = 11. + 15. + 8. + text::wide(Style::Entry, &name) + 12.;
+                        // Its name first, where there is no room for both.
+                        let (about, w) = if full + behind <= room { (about, full + behind) } else { (String::new(), full.min(room)) };
                         if x > 0. && x + w > room {
                             (x, y) = (0., y + CHIP + CHIP_GAP);
                         }
                         let picture = f.str("type").is_some_and(|t| t.starts_with("image/"));
-                        chips.push(Chip { name, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: CHIP, ..Chip::default() });
+                        chips.push(Chip { name, about, picture, path: f.str("path").unwrap_or_default().to_owned(), x, y, width: w, height: CHIP, ..Chip::default() });
                         x += w + CHIP_GAP;
                         widest = widest.max(x - CHIP_GAP);
                     }
@@ -2279,6 +2293,13 @@ mod tests {
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_file_sent_says_what_it_is_and_how_large() {
+        for (name, bytes, says) in [("Plan.pdf", Some(2_400_000.), "PDF · 2.4 MB"), ("notes", Some(900.), "900 bytes"), ("a.md", None, "MD"), (".env", None, ""), ("x.some-thing", None, "")] {
+            assert_eq!(what_it_is(name, bytes), says, "{name}");
+        }
     }
 
     #[test]

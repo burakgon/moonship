@@ -3581,7 +3581,11 @@ fn paint_chips(chips: &[feed::Chip], p: &mut Paint<'_, '_>, t: &Theme, (x, y): (
         }
         p.fill(r, 10., tint(c.label, 0x14));
         p.sized(Rect { x: r.x + px(11.), width: px(15.), ..r }, if chip.picture { Icon::Picture } else { Icon::File }, 15., c.secondary);
-        p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
+        let words = Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r };
+        p.text(words, &chip.name, Style::Entry, Align::Start, c.label);
+        if !chip.about.is_empty() {
+            p.text(words, &chip.about, Style::Entry, Align::End, c.secondary);
+        }
     }
 }
 
