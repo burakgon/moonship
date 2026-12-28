@@ -1,6 +1,9 @@
 //! Input, menu and display events shared by the two window adapters.
 use std::ffi::CStr;
 
+#[path = "heard.rs"]
+pub mod heard;
+
 /// `NSEventModifierFlags`: which modifiers are down. The low bits tell the
 /// left key from the right one.
 pub mod modifiers {
@@ -201,6 +204,9 @@ pub enum Event {
     /// The window entered or left native full screen, where its title bar
     /// and traffic lights hide.
     FullScreen(bool),
+    /// A screen reader presses what the window told of by this key
+    /// ([`heard::Heard::key`]).
+    Heard(String),
 }
 
 /// What a page that is drawn in the view itself tells.

@@ -117,6 +117,7 @@ mod row_drops;
 mod teams;
 mod cut;
 mod called;
+mod heard;
 mod kin;
 mod round;
 
@@ -702,6 +703,7 @@ fn open(
         stopping: None,
         helpers: Default::default(),
         talks: Default::default(),
+        hearing: Default::default(),
         teams: Default::default(),
         cut_offs: Default::default(),
         called: Default::default(),
@@ -1493,6 +1495,8 @@ pub(super) struct Viewer {
     helpers: super::helpers::Helpers,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
+    /// What a screen reader hears of the window.
+    hearing: heard::Reader,
     /// Who is at work in the conversations whose sub-agents the list shows.
     teams: super::talk::teams::Teams,
     /// The conversations that were cut off, while they are gone on with.
@@ -2818,7 +2822,11 @@ impl Viewer {
                 }
                 None => {}
             },
-            Event::Frame => super::page::on_screen(|| self.draw(view)),
+            Event::Frame => {
+                super::page::on_screen(|| self.draw(view));
+                self.tend_reader(view);
+            }
+            Event::Heard(key) => self.press_heard(view, &key),
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
                 if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing && self.let_go(view) {
@@ -3500,6 +3508,7 @@ impl Viewer {
     fn deliver_alert(&mut self, route: &Connection, alert: Alert) {
         // What rings is as the settings say of its kind and its workspace.
         let Some((alert, ways)) = self.alert_ways(route, &alert) else { return };
+        self.say_elsewhere(route, &alert);
         let sound = self.settings.sounds && ways.has(crate::notifications::Ways::SOUND);
         let own = sound && self.settings.rings.sound().is_some();
         let away = Alert { sound: alert.sound, ids: self.not_in_front(route, &alert.ids) };
@@ -5328,6 +5337,29 @@ impl Viewer {
             ["focus", how @ ("in" | "out")] => {
                 view.focus(*how == "in");
                 reply(Ok(()));
+            }
+            // As a screen reader hears the window: that one does, what there
+            // is, what was spoken, and a press by it.
+            ["reader", "on"] => {
+                self.hearing.hears = true;
+                view.request_frame();
+                reply(Ok(()));
+            }
+            ["reader", "tells"] => {
+                let all: Vec<String> = self.heard_now().iter().map(ToString::to_string).collect();
+                reply_text(&all.join("\n"));
+            }
+            ["reader", "said"] => reply_text(&self.hearing.said.join("\n")),
+            ["reader", "press", ..] => {
+                let name = line.strip_prefix("reader press ").unwrap_or_default();
+                let key = self.heard_now().into_iter().find(|heard| heard.name.starts_with(name) && self.hearing.presses(&heard.key)).map(|heard| heard.key);
+                match key {
+                    Some(key) => {
+                        self.press_heard(view, &key);
+                        reply(Ok(()));
+                    }
+                    None => reply(Err(format!("nothing is called {name}"))),
+                }
             }
             ["visible", how @ ("on" | "off")] => {
                 view.visible(*how == "on");

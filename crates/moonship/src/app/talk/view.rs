@@ -469,6 +469,8 @@ pub struct Talk {
     pub hover: Option<Hit>,
     /// The keyboard in the conversation, and what it is at there.
     pub(super) walk: super::stops::Walk,
+    /// What of it a screen reader was told.
+    pub(super) spoken: super::heard::Said,
     /// The item the pointer is over, where it can be copied; and what was
     /// copied last, which says so for a moment.
     pub over: Option<String>,
@@ -822,6 +824,7 @@ impl Talk {
             notices_said: vec![],
             hover: None,
             walk: super::stops::Walk::default(),
+            spoken: Default::default(),
             over: None,
             copied: None,
             pressed_below: None,

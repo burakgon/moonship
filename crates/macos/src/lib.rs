@@ -29,6 +29,7 @@ pub mod objc;
 pub mod plist;
 pub mod pdf;
 pub mod png;
+pub mod reader;
 pub mod snap;
 pub mod sound;
 pub mod speech;
@@ -51,6 +52,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         appkit::CALLBACKS,
         appkit::DELEGATE_CALLBACKS,
         notify::SIGNATURES,
+        reader::SIGNATURES,
         notify::DELEGATE_CALLBACKS,
         aloud::SIGNATURES,
         snap::SIGNATURES,

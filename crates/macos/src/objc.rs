@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn objc_autoreleasePoolPop(pool: *mut c_void);
     fn objc_retain(object: Id) -> Id;
     fn objc_release(object: Id);
+    fn objc_autorelease(object: Id) -> Id;
     fn object_getClass(object: Id) -> Id;
 }
 
@@ -494,6 +495,16 @@ impl Drop for Retained {
         // SAFETY: this holds a reference, which it gives up.
         unsafe { objc_release(self.id()) }
     }
+}
+
+/// An object that lives for as long as the pool of whoever asked, as what a
+/// method gives back does.
+///
+/// # Safety
+/// `object` must be nil or a live object.
+pub unsafe fn autoreleased(object: Id) -> Id {
+    // SAFETY: a live object, retained here for the pool to let go of.
+    unsafe { objc_autorelease(objc_retain(object)) }
 }
 
 /// Runs `f` in an autorelease pool: what is autoreleased in it is released

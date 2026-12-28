@@ -40,6 +40,7 @@ mod forms;
 mod goes_with;
 mod going_on;
 mod growing;
+pub(crate) mod heard;
 mod helpers;
 mod html;
 mod in_front;
@@ -1352,6 +1353,36 @@ impl Talks {
     pub fn walks(&self, route: &Connection, bar: &Bar) -> Option<bool> {
         let id = self.target(route, bar, None)?.id;
         self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).map(Talk::walks)
+    }
+
+    /// What a screen reader is told of each chat that shows, and what a press
+    /// by it does: the Terminal it is of, and what is pressed there.
+    pub fn heard(&mut self, route: &Connection, bar: &Bar, scale: f64) -> Vec<(desktop::window::heard::Heard, Option<(u32, heard::Pressed)>)> {
+        let shown: Vec<Shown> = self.shown(route, bar).filter(|shown| self.covers(route, bar, shown.id)).copied().collect();
+        let mut all = vec![];
+        let _size = size::held();
+        for shown in shown {
+            let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == shown.id && t.route.same(route)) else { continue };
+            let frame = Self::frame(talk, &shown, scale);
+            all.extend(talk.heard(&frame).into_iter().map(|(heard, does)| (heard, does.map(|does| (shown.id, does)))));
+        }
+        all
+    }
+
+    /// Does what a press by a screen reader in the chat of `terminal` is for.
+    pub fn press_heard(&mut self, view: View, route: &Connection, bar: &Bar, scale: f64, (terminal, what): &(u32, heard::Pressed)) {
+        let Some(shown) = self.shown(route, bar).find(|shown| shown.id == *terminal).copied() else { return };
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == shown.id && t.route.same(route)) else { return };
+        let frame = Self::frame(talk, &shown, scale);
+        let _size = size::held();
+        talk.press_heard(&frame, what);
+        Self::hand_over(view, talk, &mut self.wants);
+    }
+
+    /// What is new in the chat in front, as a screen reader is to say it.
+    pub fn news(&mut self, route: &Connection, bar: &Bar, how: crate::settings::Speaks, now: Instant) -> Vec<String> {
+        let Some(id) = self.target(route, bar, None).map(|shown| shown.id) else { return vec![] };
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)).map(|talk| talk.news(how, now)).unwrap_or_default()
     }
 
     /// The whole path of a file the agent of `terminal` named, and whether a

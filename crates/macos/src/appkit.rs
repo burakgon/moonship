@@ -1014,6 +1014,11 @@ impl View {
         self.0
     }
 
+    /// How many pixels a point has in it now.
+    pub(crate) fn points(self) -> f64 {
+        state_of(self.0).size.get().2.max(0.1)
+    }
+
     /// Run a browser action on this window's main thread.
     pub fn browser(self, action: &str) -> Result<String, String> {
         crate::browser::call(self.0, action)
@@ -2338,6 +2343,7 @@ struct State {
     held_keys: RefCell<Vec<(u16, usize)>>,
     /// The window leaves full screen to be put away once it has.
     goes: Cell<bool>,
+    reader: Rc<crate::reader::Reader>,
 }
 
 /// Hears nothing: the handler of a view whose window closed.
@@ -2379,6 +2385,7 @@ impl State {
             every_key: Cell::new(false),
             held_keys: RefCell::new(Vec::new()),
             goes: Cell::new(false),
+            reader: Rc::default(),
             layout: RefCell::new(None),
             minimized: Cell::new(false),
             pretended: RefCell::new(None),
@@ -3128,6 +3135,18 @@ callbacks! {
     fn perform_drag_operation(sender: Id) -> bool = Protocol c"NSDraggingDestination" c"performDragOperation:";
     fn copy(sender: Id) = Instance c"NSTextView" c"copy:";
     fn view_did_change_effective_appearance() = Instance c"NSView" c"viewDidChangeEffectiveAppearance";
+    fn read_children() -> Id = Instance c"NSView" c"accessibilityChildren";
+    fn read_is_element() -> bool = Instance c"NSView" c"isAccessibilityElement";
+    fn read_role() -> Id = Instance c"NSView" c"accessibilityRole";
+    fn read_focused() -> Id = Instance c"NSView" c"accessibilityFocusedUIElement";
+    fn read_hit(point: CGPoint) -> Id = Instance c"NSView" c"accessibilityHitTest:";
+}
+
+use crate::reader::{children as read_children, focused as read_focused, hit as read_hit, is_element as read_is_element, view_role as read_role};
+
+/// What the view told the system of what it draws.
+pub(crate) fn reader_of(view: Id) -> Rc<crate::reader::Reader> {
+    state_of(view).reader.clone()
 }
 
 /// The view's class, defined the first time it is asked for.

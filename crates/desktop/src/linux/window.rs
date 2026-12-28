@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 mod events;
 pub use events::*;
 mod input;
+mod reader;
 
 type Source = extern "C" fn(Ptr) -> i32;
 /// GLib's `GValue`: what kind of thing it holds, and that. And its number for
@@ -255,6 +256,7 @@ struct State {
     /// The window it was shown behind, and when, where the desktop may have
     /// given it the keys all the same.
     behind: Cell<Option<(View, Instant)>>,
+    reader: reader::Reader,
 }
 
 /// Has a window at hand for as long as this is held, and after it the one
@@ -697,6 +699,7 @@ impl Window {
                 drag_clicks: Cell::new(0),
                 moving: Cell::new(false),
                 behind: Cell::default(),
+                reader: reader::Reader::default(),
             });
             OPEN.with_borrow_mut(|open| open.push((view.0, s.clone())));
             connect(native, c"close-request", close as *const ());

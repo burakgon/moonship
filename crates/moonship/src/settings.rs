@@ -3,6 +3,10 @@
 //! name, `=` and a value; `#` begins a comment; a later line wins, but where
 //! each says one of several: keys, and the lines of a list ([`LISTED`]).
 
+mod chosen;
+
+pub use chosen::{Choice, Chosen, Opens, Speaks};
+
 use crate::app::updater::Mode;
 use desktop::window::OptionKey;
 use std::fmt;
@@ -51,7 +55,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 76] = [
+pub const NAMES: [&str; 81] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -79,6 +83,8 @@ pub const NAMES: [&str; 76] = [
     "chat-names",
     // How the words of the chats look beside their size (0.52): `app/talk/looks.rs`.
     "chat-line-height", "chat-contrast", "chat-code-font", "chat-code-size",
+    // One of a few words each (0.53): `settings/chosen.rs`.
+    "chat-opens-at", "screen-reader-speaks", "compact-while-idle", "summaries-ahead", "check-spelling",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -287,6 +293,8 @@ pub struct Settings {
     pub return_waits: bool,
     /// Where a chat stands once something was sent there (0.52).
     pub after_sending: AfterSending,
+    /// Those that are one of a few words (0.53).
+    pub chosen: Chosen,
     /// The keys a person gave commands, a line each, in the order of the
     /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.
     pub keybinds: Vec<String>,
@@ -356,6 +364,7 @@ impl Default for Settings {
             send_with: SendWith::Return,
             return_waits: false,
             after_sending: AfterSending::End,
+            chosen: Chosen::default(),
             keybinds: Vec::new(),
             ghostty_keys: false,
             go_on: false,
@@ -583,6 +592,7 @@ impl Settings {
             "after-sending" => {
                 self.after_sending = AfterSending::named(value).ok_or_else(|| format!("after-sending is end, stay or top, not {value:?}"))?;
             }
+            name if let Some(choice) = Choice::named(name) => self.chosen.set(choice, value)?,
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             "next-after-done" => {
                 self.next_after_done = match value {
@@ -655,6 +665,7 @@ impl Settings {
             "send-with" => self.send_with = now.send_with,
             "return-while-working" => self.return_waits = now.return_waits,
             "after-sending" => self.after_sending = now.after_sending,
+            name if let Some(choice) = Choice::named(name) => self.chosen.keep(choice, &now.chosen),
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
             "unchecked-deletions" => self.refuses_unchecked = now.refuses_unchecked,
@@ -725,6 +736,9 @@ impl fmt::Display for Settings {
         }
         if self.after_sending != AfterSending::End {
             writeln!(f, "after-sending = {}", self.after_sending.word())?;
+        }
+        for (name, word) in self.chosen.lines() {
+            writeln!(f, "{name} = {word}")?;
         }
         // Off until somebody turns them on: likewise.
         for (name, on) in [("window-picture", self.window_picture), ("window-picture-words", self.window_words)] {

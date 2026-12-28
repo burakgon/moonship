@@ -34,7 +34,7 @@ use super::{
 use crate::agents;
 use crate::letters::folded;
 use crate::network::joining::Access;
-use crate::settings::{self, AfterSending, Problem, SendWith, Settings};
+use crate::settings::{self, AfterSending, Choice, Problem, SendWith, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -99,6 +99,8 @@ pub enum Part {
     Return,
     /// Where one reads in a chat as one sends.
     AfterSending,
+    /// One of a few words (0.53).
+    Chosen(Choice),
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
     /// What becomes of a deletion Claude Code cannot check.
@@ -280,6 +282,7 @@ enum Row {
     SendWith,
     Return,
     AfterSending,
+    Chosen(Choice),
     GoOn,
     Unchecked,
     WindowPicture,
@@ -478,7 +481,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Names", &[Row::Names]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize, Row::Reads(Reads::Line), Row::Reads(Reads::Contrast), Row::Reads(Reads::Font), Row::Reads(Reads::Code)]), ("When a Plan Stops", &[Row::GoOn]), ("Pictures of Windows", &[Row::WindowPicture, Row::WindowWords]), ("Claude Code", &[Row::Unchecked])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending, Row::Chosen(Choice::Spelling), Row::Chosen(Choice::Opens)]), ("Names", &[Row::Names]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize, Row::Reads(Reads::Line), Row::Reads(Reads::Contrast), Row::Reads(Reads::Font), Row::Reads(Reads::Code)]), ("When a Plan Stops", &[Row::GoOn]), ("Pictures of Windows", &[Row::WindowPicture, Row::WindowWords]), ("Claude Code", &[Row::Unchecked, Row::Chosen(Choice::Idle), Row::Chosen(Choice::Ahead)]), ("Accessibility", &[Row::Chosen(Choice::Speaks)])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -655,7 +658,7 @@ impl Row {
             },
             // No desktop of Linux's lets an app hold a key of every other's,
             // or read their windows.
-            Row::WindowPicture | Row::WindowWords => cfg!(target_os = "macos"),
+            Row::WindowPicture | Row::WindowWords | Row::Chosen(Choice::Spelling) => cfg!(target_os = "macos"),
             _ => true,
         }
     }
@@ -687,6 +690,7 @@ impl Row {
             Row::SendWith => "Send with",
             Row::Return => "While an agent works, a message",
             Row::AfterSending => "After you send, a chat",
+            Row::Chosen(choice) => choice.label(),
             Row::GoOn => "Chats go on at a reset",
             Row::Unchecked => "When it can’t check a deletion",
             Row::WindowPicture => "Add a window from every app",
@@ -764,6 +768,7 @@ impl Row {
             Row::SendWith => "send key return enter command control cmd ctrl newline new line",
             Row::Return => "return enter send queue wait turn steer while working busy",
             Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position message on top beginning of the answer",
+            Row::Chosen(choice) => choice.search(),
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
             Row::Unchecked => "claude code delete rm remove dangerous refuse ask permission full access auto unattended",
             Row::WindowPicture => "window picture screenshot snapshot screen capture hotkey global keys any app safari figma add to chat screen recording permission",
@@ -847,6 +852,7 @@ impl Row {
             Row::SendWith => send_with_line(settings.send_with).into(),
             Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
             Row::AfterSending => after_sending_line(settings.after_sending).into(),
+            Row::Chosen(choice) => choice.line(settings.chosen.word(choice)).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Unchecked => unchecked_line(settings.refuses_unchecked).into(),
             Row::WindowPicture => window_line(&shortcuts::now()),
@@ -981,6 +987,7 @@ impl Row {
             "send-with" => Row::SendWith,
             "return-while-working" => Row::Return,
             "after-sending" => Row::AfterSending,
+            name if let Some(choice) = Choice::named(name) => Row::Chosen(choice),
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
             "go-on-at-reset" => Row::GoOn,
@@ -1039,6 +1046,7 @@ impl Row {
             Part::SendWith => Row::SendWith,
             Part::Return => Row::Return,
             Part::AfterSending => Row::AfterSending,
+            Part::Chosen(choice) => Row::Chosen(choice),
             Part::GoOn => Row::GoOn,
             Part::Unchecked => Row::Unchecked,
             Part::WindowPicture | Part::Allow(Access::Screens) => Row::WindowPicture,
@@ -1289,6 +1297,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::SendWith => send_with_line(SendWith::named(value)?).into(),
         Part::Return => return_line(value == "waits", talk::send_held()),
         Part::AfterSending => after_sending_line(AfterSending::named(value)?).into(),
+        Part::Chosen(choice) => choice.line(value).into(),
         Part::Unchecked => unchecked_line(value == "refuse").into(),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
@@ -1539,7 +1548,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::AfterSending | Part::Unchecked | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::AfterSending | Part::Chosen(_) | Part::Unchecked | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Reads(Reads::Font, _)) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -2075,6 +2084,7 @@ impl SettingsScreen {
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
             Part::AfterSending => AfterSending::ALL.into_iter().map(|after| (after_sending_label(after).to_owned(), after == settings.after_sending, "after-sending", after.word().to_owned())).collect(),
+            Part::Chosen(choice) => choice.words().iter().map(|(word, label)| ((*label).to_owned(), settings.chosen.word(choice) == *word, choice.name(), (*word).to_owned())).collect(),
             Part::Unchecked => [(false, "ask"), (true, "refuse")]
                 .into_iter()
                 .map(|(refuses, value)| (unchecked_label(refuses).to_owned(), refuses == settings.refuses_unchecked, "unchecked-deletions", value.to_owned()))
@@ -2203,6 +2213,7 @@ impl SettingsScreen {
             Part::SendWith => send_with_label(settings.send_with).into(),
             Part::Return => return_label(settings.return_waits).into(),
             Part::AfterSending => after_sending_label(settings.after_sending).into(),
+            Part::Chosen(choice) => settings.chosen.label(choice).into(),
             Part::Unchecked => unchecked_label(settings.refuses_unchecked).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
@@ -2484,6 +2495,7 @@ impl SettingsScreen {
                     Row::SendWith => controls.push(pop(Part::SendWith)),
                     Row::Return => controls.push(pop(Part::Return)),
                     Row::AfterSending => controls.push(pop(Part::AfterSending)),
+                    Row::Chosen(choice) => controls.push(pop(Part::Chosen(choice))),
                     Row::Unchecked => controls.push(pop(Part::Unchecked)),
                     Row::Language => controls.push(pop(Part::Language)),
                     Row::TalkKey => controls.push(pop(Part::TalkKey)),
@@ -2736,6 +2748,7 @@ impl SettingsScreen {
                     Row::SendWith => vec![Part::SendWith],
                     Row::Return => vec![Part::Return],
                     Row::AfterSending => vec![Part::AfterSending],
+                    Row::Chosen(choice) => vec![Part::Chosen(choice)],
                     Row::Unchecked => vec![Part::Unchecked],
                     Row::GoOn => vec![Part::GoOn],
                     Row::WindowPicture => std::iter::once(Part::WindowPicture).chain(window_wants(Access::Screens, now.settings).map(|_| Part::Allow(Access::Screens))).collect(),
@@ -3755,6 +3768,7 @@ impl SettingsScreen {
                 Part::SendWith => "send-with".to_owned(),
                 Part::Return => "return-while-working".to_owned(),
                 Part::AfterSending => "after-sending".to_owned(),
+                Part::Chosen(choice) => choice.name().to_owned(),
                 Part::Unchecked => "unchecked-deletions".to_owned(),
                 Part::GoOn => "go-on-at-reset".to_owned(),
                 Part::WindowPicture => "window-picture".to_owned(),

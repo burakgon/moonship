@@ -15,6 +15,7 @@ pub mod by_keys;
 mod cases;
 mod drawers;
 mod drawing;
+mod heard;
 pub mod kept;
 pub(in crate::app::sidebar) mod layout;
 mod onward;
