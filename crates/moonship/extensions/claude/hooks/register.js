@@ -203,8 +203,8 @@ async function prompt($, takes) {
 // is for a grid.
 function context({ context: { tokens, window, breakdown } }) {
     if (!breakdown) return { tokens, window };
-    const { categories, memoryFiles, totalTokens, rawMaxTokens, model, isAutoCompactEnabled, autoCompactThreshold } = breakdown;
-    return { tokens, window, breakdown: { categories, memoryFiles, totalTokens, rawMaxTokens, model, isAutoCompactEnabled, autoCompactThreshold } };
+    const { categories, memoryFiles, totalTokens, rawMaxTokens, model, isAutoCompactEnabled, autoCompactThreshold, autocompactSource } = breakdown;
+    return { tokens, window, breakdown: { categories, memoryFiles, totalTokens, rawMaxTokens, model, isAutoCompactEnabled, autoCompactThreshold, autocompactSource } };
 }
 
 // What is refused while a turn runs is tried again until `until`: the prompt

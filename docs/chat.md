@@ -2103,7 +2103,16 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      "tokens","later"?}],"files"?:[{"path","shown",
                                                                      "tokens","link"?}]}: what fills it by kind, as
                                                                      Claude Code counts it; `later`: loaded when it is
-                                                                     used; `link`: below. With "room": {"re","used"?,
+                                                                     used; `link`: below. `compacts` is where it compacts
+                                                                     by itself, a little before a size, and beside it
+                                                                     stand since 0.51 the `sizes` ([150000,200000,…]) one
+                                                                     may choose for the model, with the `size` that was
+                                                                     chosen, none where Claude Code goes by the model:
+                                                                     `/autocompact 300k` or `/autocompact auto`, sent as a
+                                                                     message, counts at once. Or `variable`, the name of
+                                                                     the one that says it instead, which no choice changes;
+                                                                     neither from a Claude Code that does not tell. With
+                                                                     "room": {"re","used"?,
                                                                      "of"?,"usage"?}, as the state has them now, no
                                                                      `kinds` and nothing where none was told yet; the
                                                                      agent is not asked and not started for it

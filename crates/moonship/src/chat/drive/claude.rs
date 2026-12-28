@@ -9,6 +9,7 @@ pub mod cut;
 mod forms;
 mod guess;
 pub mod narration;
+mod nears;
 mod parity;
 pub(super) mod questions;
 mod servers;

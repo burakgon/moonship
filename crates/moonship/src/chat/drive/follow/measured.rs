@@ -78,7 +78,7 @@ impl Follow {
                     } else if let Some(at) = self.measured.looks.iter().position(|(look, _)| *look == n) {
                         let key = self.measured.looks.remove(at).1;
                         let told = said.as_ref().ok().and_then(|context| context.get("breakdown"));
-                        let told = told.map(|kinds| context(kinds, &self.told.folder)).ok_or_else(|| "Claude Code could not do that.".into());
+                        let told = told.map(|kinds| context(kinds, &self.told.folder, self.measured.window)).ok_or_else(|| "Claude Code could not do that.".into());
                         self.events.push(Event::Answer(key, told));
                     } else if !self.prompt_said(n, &said) {
                         self.mod_changed(Some((n, &said)), now);

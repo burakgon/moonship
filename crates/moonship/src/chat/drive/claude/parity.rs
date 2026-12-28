@@ -169,7 +169,7 @@ impl Claude {
             }
             Ok(match what {
                 "mcp" => mcp_servers(&answer),
-                "context" => context(&answer, &self.folder),
+                "context" => context(&answer, &self.folder, self.window),
                 "signin" => {
                     let mut told = J::obj();
                     if let Some(url) = answer.str("authUrl") {
@@ -493,8 +493,9 @@ fn mcp_servers(answer: &J) -> J {
     J::obj().with("servers", J::Arr(servers))
 }
 
-/// What fills Claude Code's context, as `/context` tells it.
-pub(in crate::chat::drive) fn context(answer: &J, folder: &str) -> J {
+/// What fills Claude Code's context, as `/context` tells it; `holds` is how
+/// much the model holds, where that is known.
+pub(in crate::chat::drive) fn context(answer: &J, folder: &str, holds: Option<f64>) -> J {
     let used = answer.num("totalTokens").unwrap_or(0.0);
     let of = answer.num("rawMaxTokens").filter(|n| *n > 0.0).or(answer.num("maxTokens")).unwrap_or(0.0);
     let kinds: Vec<J> = answer
@@ -517,6 +518,7 @@ pub(in crate::chat::drive) fn context(answer: &J, folder: &str) -> J {
         && let Some(at) = answer.num("autoCompactThreshold")
     {
         told.set("compacts", at);
+        super::nears::tell(&mut told, answer, holds);
     }
     let files: Vec<J> = answer
         .arr("memoryFiles")
@@ -582,10 +584,10 @@ mod tests {
         assert_eq!(rows[2].str("why"), Some("spawn ENOENT"));
         // Nothing, or something else, is an empty list and no panic.
         assert!(mcp_servers(&J::parse("[1,2]").unwrap()).arr("servers").is_empty());
-        let told = context(&J::parse(r#"{"totalTokens":84000,"maxTokens":200000,"categories":[{"name":"System  prompt","tokens":3000},{"name":"Free space"},{"name":"MCP tools","tokens":9000,"isDeferred":true}],"isAutoCompactEnabled":true,"autoCompactThreshold":167000}"#).unwrap(), "/p");
+        let told = context(&J::parse(r#"{"totalTokens":84000,"maxTokens":200000,"categories":[{"name":"System  prompt","tokens":3000},{"name":"Free space"},{"name":"MCP tools","tokens":9000,"isDeferred":true}],"isAutoCompactEnabled":true,"autoCompactThreshold":167000}"#).unwrap(), "/p", None);
         assert_eq!((told.num("used"), told.num("of"), told.num("compacts")), (Some(84000.0), Some(200000.0), Some(167000.0)));
         assert_eq!(told.arr("kinds").iter().filter_map(|k| k.str("name")).collect::<Vec<_>>(), ["System prompt", "MCP tools"]);
-        assert!(context(&J::Null, "/p").arr("kinds").is_empty());
+        assert!(context(&J::Null, "/p", None).arr("kinds").is_empty());
     }
 
     #[test]

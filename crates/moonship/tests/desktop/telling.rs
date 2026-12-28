@@ -72,6 +72,23 @@ fn a_claude_code_in_its_terminal_shows_what_fills_it_as_in_a_chat_of_its_own_and
 }
 
 #[test]
+fn near_which_size_claude_code_compacts_by_itself_is_chosen_in_context_and_sent_as_its_own_command() {
+    let looks = r#"{"after":0,"looks":{"context":{"used":30000,"of":1000000,"kinds":[{"name":"System prompt","tokens":10000}],"compacts":967000,"sizes":[150000,200000,300000,500000]}}}"#;
+    let host = Client::new();
+    let (id, mut app) = chat(&host, "claude", "Claude Code", &format!("{looks}\n{{\"after\":0,\"state\":{{\"can\":[\"queue\",\"context\"],\"form\":\"chat\",\"context\":{{\"used\":30000,\"of\":1000000}}}}}}"));
+    app.ask("commit Look at the tests, too");
+    app.click("talk-dock room");
+    assert_eq!(says(&mut app, "context"), ["30.0k of 1.0M used · 3%", "System prompt | 10.0k · 1%", "Messages | 20.0k · 2%", "Free | 970k · 97%", "Compacts by itself | at 967k [Change…]"]);
+    app.click("parity-act-change");
+    assert_eq!(says(&mut app, "context")[4..], ["Compacts by itself | at 967k", "As it nears", "Claude Code keeps this for the model, and recommends Automatic."]);
+    app.click("parity-act-near:300k");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""text":"/autocompact 300k""#));
+    // What stood in the field is still there, and the conversation in front.
+    let scene = app.scene();
+    assert!(!scene.contains("\nparity-panel-context ") && scene.lines().any(|line| line.starts_with("talk-composer ") && line.ends_with(" Look at the tests, too")), "{scene}");
+}
+
+#[test]
 fn context_typed_where_the_agent_tells_none_is_refused_and_stays_in_the_field() {
     let host = Client::new();
     let (id, mut app) = chat(&host, "cline", "Cline", "{\"after\":0,\"commands\":[{\"name\":\"/newtask\",\"about\":\"Begin a new task\"}]}\n{\"after\":0,\"state\":{\"can\":[\"stop\",\"queue\"],\"form\":\"chat\"}}");

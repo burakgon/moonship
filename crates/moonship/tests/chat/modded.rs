@@ -116,6 +116,8 @@ fn the_chat_tells_how_full_the_context_is_after_each_answer_and_what_fills_it() 
     client.until(|l| holds(l, 23000));
     let looked = client.ask(r#"{"do":"look","at":"context"}"#);
     assert!(looked.contains(r#""used":4000,"of":200000,"kinds":[{"name":"System prompt","tokens":3000}"#) && looked.contains(r#""files":[{"path":""#), "{looked}");
+    // Where it compacts by itself, and near which sizes it may instead.
+    assert!(looked.contains(r#""compacts":167000,"sizes":[100000,150000]"#), "{looked}");
     // Compacted it holds less at once: the mod tells of it after the next
     // answer. The transcript has that before the Terminal tells that it is
     // quiet again, and until then it begins no other conversation.

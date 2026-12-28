@@ -49,6 +49,7 @@ const breakdown = () => ({
     model: "claude-opus-5-6",
     isAutoCompactEnabled: true,
     autoCompactThreshold: 167000,
+    autocompactSource: "settings",
     mcpTools: [{ name: "a", serverName: "b", tokens: 1 }],
 });
 const context = () => ({ ...(now.tokens === undefined ? {} : { tokens: now.tokens, percent: 1 }), window: 200000 });

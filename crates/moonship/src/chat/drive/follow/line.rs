@@ -510,9 +510,10 @@ mod tests {
         assert_eq!(code.answer().unwrap().text(), r#"{"tokens":41000,"window":200000}"#);
         code.asks(r#"{"do":"context","whole":true}"#, 9000.);
         let whole = code.answer().unwrap();
-        let told = crate::chat::drive::claude::context(whole.get("breakdown").unwrap(), "/home/lab");
+        let told = crate::chat::drive::claude::context(whole.get("breakdown").unwrap(), "/home/lab", None);
         assert_eq!((told.num("used"), told.num("of"), told.num("compacts"), told.str("model")), (Some(50000.), Some(200000.), Some(167000.), Some("claude-opus-5-6")));
         assert_eq!((told.arr("kinds").len(), told.arr("files").len()), (2, 1));
+        assert_eq!((told.num("size"), told.arr("sizes").len()), (Some(200000.), 4));
         assert!(whole.get("breakdown").unwrap().get("gridRows").is_none());
     }
 

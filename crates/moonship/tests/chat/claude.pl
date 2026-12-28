@@ -627,7 +627,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $told = $context->();
             $told->{breakdown} = {
                 categories => [{ name => 'System prompt', tokens => 3000 }, { name => 'Messages', tokens => 1000 }, { name => 'Free space', tokens => 196000 }],
-                memoryFiles => [{ path => "$ENV{HOME}/CLAUDE.md", type => 'Project', tokens => 40 }], totalTokens => 4000, rawMaxTokens => 200000, model => $models[$model][2], isAutoCompactEnabled => JSON::PP::true, autoCompactThreshold => 167000,
+                memoryFiles => [{ path => "$ENV{HOME}/CLAUDE.md", type => 'Project', tokens => 40 }], totalTokens => 4000, rawMaxTokens => 200000, model => $models[$model][2], isAutoCompactEnabled => JSON::PP::true, autoCompactThreshold => 167000, autocompactSource => 'model-default',
             } if $asked->{whole};
             return $answers->(ok => $told);
         }
