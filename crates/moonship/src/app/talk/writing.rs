@@ -701,6 +701,9 @@ impl Talk {
         if let Some(changed) = super::takeback::answered(self, request, answer).or_else(|| super::kin::answered(self, request, answer)) {
             return changed;
         }
+        if self.plan_saved(request, answer) {
+            return false;
+        }
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
         // An answer to the panel's request is the panel's.

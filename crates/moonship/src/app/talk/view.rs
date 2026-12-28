@@ -703,6 +703,12 @@ pub enum Want {
     /// (0.52).
     Aloud(super::aloud::Asks),
     /// What one that goes on elsewhere asks (0.52).
+    /// The scheduled task that sent a message, by its id; and a page of
+    /// Moonship's browser a step worked with, by its number (0.53).
+    Task(String),
+    ShowPage(u32),
+    /// What came of saving a plan in the project (0.53).
+    PlanFile(u32, super::under::PlanFile),
     Carried(super::carried::Ask),
     /// The press the window is at is for the page that stands in this place.
     PressPage(u32),

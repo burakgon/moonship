@@ -45,6 +45,7 @@ mod not_sent;
 pub use going_on::reset_came;
 pub use going_on::WORDS;
 pub mod now;
+mod plan_file;
 mod pulls;
 mod ran;
 mod remembers;
@@ -1851,7 +1852,6 @@ impl Talk {
                 self.put(item.with("at", at).with("turn", J::Null));
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
-            Event::Prints { step, text, before } => self.prints(&step, &text, before),
             Event::App { step, call } => {
                 let (agent, session) = (self.head.str("agent").unwrap_or_default(), driver.conversation());
                 let session = session.as_deref().or(self.head.str("session")).unwrap_or_default();
@@ -1860,6 +1860,7 @@ impl Talk {
                     self.apply(Event::Set(crate::chat::visuals::apps::item(&step, &line).with("turn", turn)), driver);
                 }
             }
+            Event::Prints { step, text, before } => self.prints(&step, &text, before),
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => {
                 self.came_after_all(&id);
@@ -2248,7 +2249,7 @@ impl Talk {
         // every chat tells of itself (0.29, `asked`). A Helper's agent is
         // told what it reads by Moonship, anew for each message.
         if !self.helper {
-            can.extend(["status", "kin", "brief", "export"].map(J::from));
+            can.extend(["status", "kin", "brief", "export", plan_file::SAVE].map(J::from));
         }
         let files = matches!(self.head.str("agent").filter(|_| !self.helper), Some("claude" | "codex"));
         if files {
@@ -2580,6 +2581,7 @@ impl Talk {
                     self.brief(&key, request);
                     return String::new();
                 }
+                plan_file::SAVE if !self.helper => self.save_plan(request),
                 "export" if !self.helper => match self.export(&key, request) {
                     Some(result) => result,
                     None => return String::new(),

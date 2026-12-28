@@ -39,6 +39,8 @@ pub struct Action {
 pub const COPY: &str = "copy";
 /// write: its first lines, quoted in the field.
 pub const REPLY: &str = "reply";
+/// Of a plan: a file of it in the project's folder (0.53).
+const SAVE_PLAN: &str = "save-plan";
 /// Of a plan that takes notes: the one deleted last is there again.
 const NOTE_BACK: &str = "note-back";
 
@@ -72,6 +74,9 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     // Further actions go here, each with an id of its own part.
     if says {
         all.push(Action { id: REPLY.into(), icon: Icon::Chat, words: Some("Reply".into()), tip: "Quote it in the field to answer it".into() });
+    }
+    if item.j.flag("plan") && super::takeback::can(conv, SAVE_PLAN) {
+        all.push(Action { id: SAVE_PLAN.into(), icon: Icon::File, words: Some("Save to Project".into()), tip: "Keep the plan as a file in this folder".into() });
     }
     all.extend(super::takeback::actions(conv, item, under));
     all.retain(|a| !a.id.is_empty());
@@ -135,6 +140,7 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
     match id {
         COPY => talk.copy_item(item),
         REPLY => talk.reply(item),
+        SAVE_PLAN => talk.save_plan(item, false),
         NOTE_BACK => talk.bring_note_back(),
         _ => super::takeback::press(talk, item, id),
     }
@@ -179,6 +185,8 @@ fn message(conv: &Conversation, item: &Item) -> Option<Message> {
     let (of, item) = match item.kind.as_str() {
         "user" => (Of::Said, item),
         "note" => (Of::Note, item),
+        // A plan is one of its own, whatever its turn came to.
+        "text" if item.inside.is_none() && item.j.flag("plan") => (Of::Answer, item),
         // Any words of a turn: the menu of what it came to, as its row.
         "text" if item.inside.is_none() => {
             let last = item.turn.as_ref().and_then(|turn| conv.items.iter().rfind(|i| i.kind == "text" && i.inside.is_none() && i.turn.as_ref() == Some(turn)));
@@ -196,7 +204,47 @@ fn message(conv: &Conversation, item: &Item) -> Option<Message> {
     Some(Message { of, item: item.id.clone(), words, agent, actions })
 }
 
+/// What came of saving a plan, for the window to say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlanFile {
+    /// It is there now: its name and the folder's.
+    Saved(String, String),
+    /// Another file of that name is: the question before it goes.
+    There { item: String, name: String, folder: String },
+    Failed(String),
+}
+
+impl Talk {
+    fn save_plan(&mut self, item: &str, over: bool) {
+        self.ask(crate::chat::js::J::obj().with("do", SAVE_PLAN).with("id", item).with("over", over));
+    }
+
+    /// The answer to that, if `request` was one.
+    pub(super) fn plan_saved(&mut self, request: &crate::chat::js::J, answer: &crate::chat::js::J) -> bool {
+        if request.str("do") != Some(SAVE_PLAN) {
+            return false;
+        }
+        let said = |key: &str| answer.str(key).unwrap_or_default().to_owned();
+        let came = match answer.str("error") {
+            Some(why) => PlanFile::Failed(why.to_owned()),
+            None if answer.flag("there") => PlanFile::There { item: request.str("id").unwrap_or_default().to_owned(), name: said("name"), folder: said("in") },
+            None => PlanFile::Saved(said("name"), said("in")),
+        };
+        self.wants.push(Want::PlanFile(self.terminal, came));
+        true
+    }
+}
+
 impl super::Talks {
+    /// The plan of `item` in place of the file that is there: the person said
+    /// so.
+    pub fn save_plan_over(&mut self, route: &Connection, terminal: u32, item: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.save_plan(item, true);
+        }
+    }
+
+
     /// The message `item` of the chat of `terminal`, for its menu.
     pub fn message(&self, route: &Connection, terminal: u32, item: &str) -> Option<Message> {
         let talks = self.talks.borrow();

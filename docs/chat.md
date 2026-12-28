@@ -2215,6 +2215,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint",
                                                                      "from"?,"path"?,"short"?}]}: `about` is all that it
+    {"key","do":"save-plan","id":ITEM,"over"?:true}                  (0.53, where `can` has "save-plan") the plan of an item
+                                                                     with `plan` as a file into the chat's folder, named
+                                                                     after its heading → {"re","name":"add-a-login.md",
+                                                                     "in":"orbit"}. Where another file has the name nothing
+                                                                     is written and `"there":true` says so: `over` writes
+                                                                     over it, which a client asks the person first
                                                                      says of itself, `from` whose it is, "project", "you",
                                                                      "plugin NAME" or "agent" (its own), `path` the file
                                                                      that says what it does, `short` what the agent's own

@@ -2312,6 +2312,9 @@ impl Viewer {
                     self.put_to_sleep(view, &[agent], true);
                 }
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
+                super::talk::Want::Task(id) => self.open_task(view, id, Some("show")),
+                super::talk::Want::ShowPage(page) => self.show_page_of(view, page),
+                super::talk::Want::PlanFile(id, came) => self.plan_file(view, id, came),
                 super::talk::Want::Compare(id) => self.compare(view, id),
                 super::talk::Want::KeepOne(id) => self.keep_this_one(view, id),
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),

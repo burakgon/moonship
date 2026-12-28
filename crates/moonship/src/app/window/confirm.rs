@@ -79,6 +79,9 @@ pub(super) enum Matter {
     /// The work of one of several agents on a task is to be kept, and the
     /// others go out of the list.
     Keep(super::abreast::Keeping),
+    /// The plan `item` of the chat of a Terminal takes the place of a file of
+    /// the project (0.53).
+    PlanOver { route: Connection, terminal: u32, item: String },
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -358,6 +361,7 @@ impl Viewer {
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion, question),
             Matter::Keep(keeping) => self.keep_now(view, keeping),
+            Matter::PlanOver { route, terminal, item } => self.talks.save_plan_over(&route, terminal, &item),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),

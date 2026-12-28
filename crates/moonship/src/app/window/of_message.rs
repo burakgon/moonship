@@ -8,7 +8,8 @@ use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::talk::{Does, Hit, Want};
 use crate::app::talk::pulls::{self, numbers};
-use crate::app::talk::under::{Message, Of};
+use crate::app::question::{Question, Tone, Words};
+use crate::app::talk::under::{Message, Of, PlanFile};
 
 /// The word of the one that is not the row's.
 const REPEAT: &str = "repeat-as-task";
@@ -101,6 +102,24 @@ impl Viewer {
         if message.of == Of::Answer && let Some(title) = self.reads_item(terminal, &message.item) {
             menu.add(title, Offer::Message(terminal, message.item.clone(), super::aloud::ALOUD.into()));
         }
+    }
+
+    /// What came of saving a plan in the project (0.53).
+    pub(super) fn plan_file(&mut self, view: View, terminal: u32, came: PlanFile) {
+        match came {
+            PlanFile::Saved(name, folder) => self.toast(view, Some(crate::app::icons::Icon::File), format!("Saved as {name} in {folder}."), None),
+            PlanFile::Failed(why) => self.toast_failed(view, why),
+            PlanFile::There { item, name, folder } => {
+                let words = Words { card: "plan question", cancel: "cancel", accept: "replace" };
+                let line = format!("There is a {name} in {folder} already, with something else in it. The plan takes its place, and what it says now is gone.");
+                let mut question = Question::new(words, format!("Replace {name}?"), vec![(Tone::Plain, line)], "Replace");
+                question.hesitate();
+                self.set_aside();
+                self.ask(view, super::confirm::Matter::PlanOver { route: self.connection.clone(), terminal, item }, question);
+                self.place();
+            }
+        }
+        view.request_frame();
     }
 
     /// What was chosen in a message's menu.
