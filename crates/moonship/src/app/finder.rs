@@ -17,6 +17,8 @@ use super::{
 };
 use super::conversations::{Conversation, Conversations};
 use super::looked;
+mod gathered;
+use gathered::Gathered;
 use super::said::{Place, Saying};
 use super::servers::Servers;
 use crate::bridge::preview::Server;
@@ -162,14 +164,23 @@ impl Scope {
     }
 }
 
-/// Where the conversations of the computer in front belong: the folders of
-/// the project in front, and the project of each folder a workspace has.
+/// Where conversations belong: the folders of the project in front, and what
+/// each computer knows of the folders and the profiles there, the one in
+/// front first.
 #[derive(Default, PartialEq)]
 pub struct Belongs {
     pub here: Vec<String>,
+    pub known: Vec<Known>,
+}
+
+/// What a computer knows of where its conversations belong.
+#[derive(Clone, Default, PartialEq)]
+pub struct Known {
+    pub computer: String,
+    /// The project of each folder a workspace has.
     pub projects: Vec<(String, String)>,
-    /// The profiles of that computer by their ids, each with its title: a
-    /// conversation another account keeps is named by it.
+    /// Its profiles by their ids, each with its title: a conversation
+    /// another account keeps is named by it.
     pub profiles: Vec<(String, String)>,
 }
 
@@ -178,11 +189,27 @@ impl Belongs {
         self.here.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')))
     }
 
+    fn known(&self, computer: &str) -> Option<&Known> {
+        self.known.iter().find(|known| known.computer == computer)
+    }
+
     /// Its project's name: a workspace's there, else its folder's own.
-    fn project<'a>(&'a self, folder: &'a str) -> &'a str {
-        let named = self.projects.iter().find(|(there, _)| there == folder).map(|(_, project)| project.as_str());
+    fn project<'a>(&'a self, computer: &str, folder: &'a str) -> &'a str {
+        let named = self.known(computer).and_then(|known| known.projects.iter().find(|(there, _)| there == folder)).map(|(_, project)| project.as_str());
         named.unwrap_or_else(|| folder.rsplit('/').find(|name| !name.is_empty()).unwrap_or(folder))
     }
+
+    /// Whose it is: its profile's title, else its agent's.
+    fn whose(&self, computer: &str, conversation: &Conversation) -> &str {
+        let profile = self.known(computer).and_then(|known| known.profiles.iter().find(|(id, _)| *id == conversation.profile));
+        profile.map_or(crate::conversations::title(&conversation.agent), |(_, title)| title.as_str())
+    }
+}
+
+/// The branch a conversation was on, where that tells it from another: not
+/// the one most work of a project is on.
+fn branch_told(branch: &str) -> Option<&str> {
+    Some(branch).filter(|branch| !branch.is_empty() && !matches!(*branch, "main" | "master"))
 }
 
 /// A workspace, a tab or a command, with the words it is found by.
@@ -272,6 +299,9 @@ enum Row {
     Command(usize),
     Server(usize),
     Conversation(usize),
+    /// The computer that has the conversations under it, by its place among
+    /// those asked.
+    Computer(usize),
     /// A message found in a conversation.
     Said(usize),
     Setting(usize),
@@ -357,12 +387,14 @@ pub struct Finder {
     /// What listens on each connected computer, the one in front first:
     /// none before they are looked for.
     servers: Vec<Servers>,
-    /// Those of the computer in front, once asked for, where it has them;
-    /// the rows of the project in front first.
-    conversations: Option<Conversations>,
+    /// Those of every computer that has them, once asked for; the rows of
+    /// the project in front first.
+    conversations: Gathered,
     talks: Vec<Entry>,
     /// How many of them are of the project in front.
     talks_here: usize,
+    /// Where those begin of a computer that told its own late, and which.
+    talks_late: Vec<(usize, usize)>,
     belongs: Belongs,
     rows: Vec<Row>,
     pub scope: Scope,
@@ -575,9 +607,10 @@ impl Finder {
             commands: listed.commands,
             names: None,
             servers: Vec::new(),
-            conversations: None,
+            conversations: Gathered::default(),
             talks: vec![],
             talks_here: 0,
+            talks_late: vec![],
             belongs: Belongs::default(),
             rows: vec![],
             scope,
@@ -644,7 +677,8 @@ impl Finder {
             if self.servers.first().is_some_and(Servers::failed) {
                 self.servers.clear();
             }
-            self.conversations.take_if(|talks| talks.error.is_some());
+            self.conversations.forget_failed();
+            self.take_talks();
             self.files_asked = self.names.as_ref().is_some_and(|names| names.failed.is_none());
             self.said.clear();
             self.take_hits();
@@ -656,7 +690,7 @@ impl Finder {
     /// Whether something that the tab shown lists has not come yet.
     fn waits(&self) -> bool {
         let servers = self.servers.iter().any(Servers::waits);
-        let talks = self.conversations.as_ref().is_some_and(Conversations::waits) || self.saying_waits();
+        let talks = self.conversations.waits() || self.saying_waits();
         match self.scope {
             Scope::Commands => false,
             Scope::Servers => servers,
@@ -686,6 +720,7 @@ impl Finder {
         self.scope = scope;
         self.hover = None;
         self.list.reset();
+        self.settle_talks();
         self.find();
         true
     }
@@ -792,6 +827,7 @@ impl Finder {
         HERE_ONLY.store(here, Ordering::Relaxed);
         self.list.reset();
         self.ask_saying(view);
+        self.settle_talks();
         self.find();
     }
 
@@ -828,8 +864,7 @@ impl Finder {
             let Some(found) = &said.found else { continue };
             let computer = if at == 0 { String::new() } else { format!(" · {}", called(said.route().name())) };
             for (c, told) in &found.talks {
-                let profile = if at == 0 { self.belongs.profiles.iter().find(|(id, _)| *id == c.profile).map(|(_, title)| title.as_str()) } else { None };
-                let agent = profile.unwrap_or_else(|| crate::conversations::title(&c.agent));
+                let agent = self.belongs.whose(said.route().name(), c);
                 let end = match (c.terminal, c.elsewhere()) {
                     (Some(_), _) => "Open".to_owned(),
                     (None, true) => "Running".to_owned(),
@@ -875,56 +910,79 @@ impl Finder {
         true
     }
 
-    pub fn with_conversations(mut self, conversations: Conversations) -> Self {
-        self.conversations = Some(conversations);
+    /// The conversations of these computers are found, the one in front
+    /// first: `ask` asks one that was not asked yet, as one that came since.
+    /// Whether they are others than before.
+    pub fn list_conversations(&mut self, view: View, routes: &[Connection], ask: impl FnMut(&Connection) -> Conversations) -> bool {
+        let near = self.near();
+        if !self.conversations.follow(routes, ask) {
+            return false;
+        }
+        // Until then those of other projects are held back.
+        view.waker().wake_after(PATIENCE);
         self.take_talks();
-        self.find();
-        self
+        self.find_again(near);
+        true
     }
 
-    /// Whether what is typed may be a conversation's, and they were not
-    /// asked for yet.
-    pub fn wants_conversations(&self) -> bool {
-        self.scope == Scope::Everything && self.conversations.is_none() && !self.typed().is_empty()
+    /// Whether the conversations are to be asked for now: what is typed may
+    /// be one's, or their tab shows; and of a computer that came since, once
+    /// they were. Their own tab asks whatever the computer in front is known
+    /// to keep, so that one that cannot tell says why.
+    pub fn wants_conversations(&self, has: bool) -> bool {
+        match self.scope {
+            _ if self.conversations.asked() => true,
+            Scope::Conversations => true,
+            Scope::Everything => has && !self.typed().is_empty(),
+            Scope::Commands | Scope::Servers => false,
+        }
     }
 
-    /// Whether its tab shows the conversations, and they were not asked
-    /// for yet: they are, whatever the computer is known to keep, so that
-    /// one that cannot tell says why.
-    pub fn lacks_conversations(&self) -> bool {
-        self.scope == Scope::Conversations && self.conversations.is_none()
+    /// Puts the conversations a computer told late where they belong, as
+    /// the rows are others now anyway.
+    fn settle_talks(&mut self) {
+        if self.conversations.settle() {
+            self.take_talks();
+        }
     }
 
-    /// The rows of the conversations that came: those of the project in
-    /// front first, each group newest first, as the computer tells them.
+    /// The rows of the conversations that came, as they are listed.
     fn take_talks(&mut self) {
-        let Some(conversations) = &self.conversations else { return };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let (here, elsewhere): (Vec<&Conversation>, Vec<&Conversation>) = conversations.rows.iter().partition(|c| self.belongs.here(&c.folder));
-        self.talks_here = here.len();
-        let belongs = &self.belongs;
-        let entry = |c: &Conversation, other: bool| {
-            let agent = belongs.profiles.iter().find(|(id, _)| *id == c.profile).map_or(crate::conversations::title(&c.agent), |(_, title)| title.as_str());
-            let project = belongs.project(&c.folder);
+        let order = self.conversations.order(&self.belongs);
+        let entry = |(at, (of, c)): (usize, &(usize, &Conversation))| {
+            let computer = self.conversations.computer(*of);
+            let (agent, project) = (self.belongs.whose(computer, c), self.belongs.project(computer, &c.folder));
             let end = match (c.terminal, c.elsewhere()) {
                 (Some(_), _) => "Open".to_owned(),
                 (None, true) => "Running".to_owned(),
                 (None, false) => super::shipping::age(now, c.used / 1000),
             };
-            Entry {
-                goal: Goal::Resume(conversations.route.clone(), c.clone(), None),
+            // Of the project in front it says that nowhere, nor of the
+            // computer in front.
+            let mut beside = vec![agent];
+            beside.extend(Some(project).filter(|_| at >= order.here));
+            beside.extend(branch_told(&c.branch));
+            beside.extend(Some(called(computer)).filter(|_| *of > 0));
+            let mut place = beside.join(" ");
+            if at < order.here {
+                place = format!("{place} {project}");
+            }
+            Some(Entry {
+                goal: Goal::Resume(self.conversations.route(*of)?.clone(), (*c).clone(), None),
                 face: Face::Icon(Icon::agent(&c.agent)),
                 name: c.title.clone(),
-                aside: if other { format!("{agent} · {project}") } else { agent.to_owned() },
+                aside: beside.join(" · "),
                 end,
                 state: Default::default(),
                 inferred: false,
-                words: [fold(&c.title), fold(&format!("{agent} {project}")), fold(&c.folder)],
+                words: [fold(&c.title), fold(&place), fold(&c.folder)],
                 tab: false,
                 group: "",
-            }
+            })
         };
-        let talks: Vec<Entry> = here.iter().map(|c| entry(c, false)).chain(elsewhere.iter().map(|c| entry(c, true))).collect();
+        let talks = order.rows.iter().enumerate().filter_map(entry).collect();
+        (self.talks_here, self.talks_late) = (order.here, order.late);
         self.talks = talks;
     }
 
@@ -945,7 +1003,7 @@ impl Finder {
         for servers in &mut self.servers {
             came |= servers.poll();
         }
-        if self.conversations.as_mut().is_some_and(Conversations::poll) {
+        if self.conversations.poll() {
             self.take_talks();
             came = true;
         }
@@ -1023,12 +1081,16 @@ impl Finder {
             let typed = prefixed(&typed).1;
             let words: Vec<String> = fold(&typed.replace('"', " ")).split_whitespace().map(str::to_owned).collect();
             let found: Vec<usize> = (0..self.talks.len()).filter(|&at| !only_here || at < self.talks_here).filter(|&at| words.is_empty() || self.talks[at].grade(&words).is_some()).collect();
-            let here = found.iter().filter(|&&at| at < self.talks_here).count();
-            // A head only where there are both.
-            for (at, &row) in found.iter().enumerate() {
-                if at == here && here > 0 {
-                    self.rows.push(Row::Head("Other projects"));
+            // A head only where there are both; and one over those that came
+            // from a computer once the others showed.
+            let mut under = None;
+            for row in found {
+                let of = self.talks_late.iter().rev().find(|(from, _)| row >= *from).map(|&(_, computer)| computer);
+                let group = (row >= self.talks_here, of);
+                if under.is_some_and(|under| under != group) || under.is_none() && of.is_some() {
+                    self.rows.push(of.map_or(Row::Head("Other projects"), Row::Computer));
                 }
+                under = Some(group);
                 self.rows.push(Row::Conversation(row));
             }
             if !words.is_empty() && !self.hits.is_empty() {
@@ -1125,7 +1187,7 @@ impl Finder {
     fn lay_out(&self, size: (usize, usize), scale: f64) -> super::picker::Layout {
         // Of a message found, who said it and where stands under its line.
         let high = |row: &Row| match row {
-            Row::Head(_) => High::Head,
+            Row::Head(_) | Row::Computer(_) => High::Head,
             Row::Said(_) => High::Two,
             _ => High::Row,
         };
@@ -1225,6 +1287,7 @@ impl Finder {
                     names.ask(parse_file(&self.list.text.value));
                 }
                 self.ask_saying(view);
+                self.settle_talks();
                 self.find();
                 Outcome::Stay
             }
@@ -1256,7 +1319,7 @@ impl Finder {
     /// can have more than one that was found.
     fn leads(&self, row: Row) -> Option<(Cow<'_, Goal>, &str)> {
         let goal = match row {
-            Row::Head(_) | Row::Kind(_) => return None,
+            Row::Head(_) | Row::Computer(_) | Row::Kind(_) => return None,
             Row::Place(at) => Cow::Borrowed(&self.places.get(at)?.goal),
             Row::Command(at) => Cow::Borrowed(&self.commands.get(at)?.goal),
             Row::Conversation(at) => Cow::Borrowed(&self.talks.get(at)?.goal),
@@ -1329,6 +1392,7 @@ impl Finder {
         };
         match self.rows[at] {
             Row::Head(name) => Item { face: Face::None, name: name.into(), aside: "".into(), end: "".into(), ink: None, state: None },
+            Row::Computer(of) => Item { face: Face::None, name: called(self.conversations.computer(of)).into(), aside: "".into(), end: "".into(), ink: None, state: None },
             Row::Place(at) => entry(&self.places[at]),
             // Their tab lists them under their menus' names, until something
             // is typed: a row is its name and its keys, and what else it
@@ -1387,7 +1451,7 @@ impl Finder {
                 None if self.away => AWAY,
                 None => LOOKING,
             },
-            Scope::Conversations => match &self.conversations {
+            Scope::Conversations => match self.conversations.front() {
                 None if self.away => AWAY,
                 None => LOOKING,
                 Some(Conversations { error: Some(reason), .. }) => reason,
@@ -1461,9 +1525,9 @@ impl Finder {
         self.said.iter().filter_map(|said| Some((said.route().name(), said.found.as_ref()?.looked.as_ref(), said.short()))).collect()
     }
 
-    /// What the computer in front lacks to list every conversation.
+    /// What the computers lack to list every conversation.
     fn lacks(&self) -> Vec<String> {
-        self.conversations.as_ref().and_then(|talks| Some(talks.looked.as_ref()?.lacks(talks.route.name()))).unwrap_or_default()
+        self.conversations.lacks()
     }
 
     /// What a list with no rows says under [`Self::note`]: whose
@@ -1474,7 +1538,7 @@ impl Finder {
             return Vec::new();
         }
         if self.scope == Scope::Conversations {
-            let failed = self.conversations.as_ref().is_none_or(|talks| talks.error.is_some()) || self.said.first().is_some_and(|said| said.error.is_some());
+            let failed = self.conversations.front().is_none_or(|talks| talks.error.is_some()) || self.said.first().is_some_and(|said| said.error.is_some());
             if failed || self.typed().is_empty() {
                 return if failed { Vec::new() } else { self.lacks() };
             }
@@ -1585,6 +1649,14 @@ impl Finder {
             };
             return Some([said.error.clone()?, format!("{computer} was not searched"), PART.into()]);
         }
+        // A computer that could not list its conversations, where another did.
+        if self.scope == Scope::Conversations
+            && !self.rows.is_empty()
+            && let Some((computer, why)) = self.conversations.failed()
+        {
+            let short = format!("Nothing of {} is listed", looked::called(computer));
+            return Some([why.to_owned(), short, "Not all listed".into()]);
+        }
         // Files are found in All, unless a sign keeps it to another kind.
         let files = self.scope == Scope::Everything && typed && !self.typed().starts_with(['>', '@', '?', '#', ':']);
         if let Some((name, failed)) = self.names.as_ref().and_then(|names| names.failed.as_ref()).filter(|_| files) {
@@ -1597,13 +1669,20 @@ impl Finder {
         if self.rows.is_empty() {
             return None;
         }
-        // The list as it is before anything is typed.
         let untold = |says: Vec<String>| (!says.is_empty()).then(|| [says.join(" "), PART.into(), PART.into()]);
-        if !typed {
-            return if self.scope == Scope::Conversations { untold(self.lacks()) } else { None };
+        // The list as it is before anything is typed: of conversations it
+        // says whose are missing.
+        if !typed && self.scope != Scope::Conversations {
+            return None;
         }
         if self.slow {
             return Some([LOOKING; 3].map(str::to_owned));
+        }
+        if !typed {
+            return match self.offline_says() {
+                Some([_, whole]) => Some([format!("{whole}: not listed"), whole, "Not all listed".into()]),
+                None => untold(self.lacks()),
+            };
         }
         // What a computer that is not connected has is missing from the rows.
         match self.offline_says() {
@@ -2067,9 +2146,10 @@ mod tests {
             commands: commands(false, &[]),
             names: None,
             servers: Vec::new(),
-            conversations: None,
+            conversations: Gathered::default(),
             talks: vec![],
             talks_here: 0,
+            talks_late: vec![],
             belongs: Belongs::default(),
             rows: vec![],
             scope: Scope::Everything,
@@ -2093,7 +2173,24 @@ mod tests {
 
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false }
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new() }
+    }
+
+    impl Finder {
+        /// Once these computers told their conversations, the one in front
+        /// first.
+        fn with_conversations(mut self, told: Vec<Conversations>) -> Finder {
+            self.conversations = Gathered::of(told);
+            self.take_talks();
+            self.find();
+            self
+        }
+    }
+
+    /// Where those of this computer belong, with Orbit in front.
+    fn belongs(projects: &[(&str, &str)], profiles: &[(&str, &str)]) -> Belongs {
+        let pairs = |of: &[(&str, &str)]| of.iter().map(|(one, other)| ((*one).to_owned(), (*other).to_owned())).collect();
+        Belongs { here: vec!["/w/orbit".into()], known: vec![Known { computer: "local".into(), projects: pairs(projects), profiles: pairs(profiles) }] }
     }
 
     /// The conversations of a computer, newest first, with the project
@@ -2115,9 +2212,8 @@ mod tests {
             talk("Smaller previews", "antigravity", "/w/orbits", None, false),
         ];
         told.rows.extend((1..=8).map(|n| talk(&format!("Picker step {n}"), "claude", "/w/atlas", None, false)));
-        let belongs = Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())], ..Default::default() };
-        finder.belong(belongs);
-        finder = finder.with_conversations(told);
+        finder.belong(belongs(&[("/w/atlas", "Atlas")], &[]));
+        finder = finder.with_conversations(vec![told]);
         finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
         finder.find();
         finder
@@ -2149,7 +2245,7 @@ mod tests {
 
     #[test]
     fn a_conversation_another_account_keeps_is_named_by_its_profile_and_found_by_it() {
-        let listed = |typed: &str, profiles: Vec<(String, String)>| {
+        let listed = |typed: &str, profiles: &[(&str, &str)]| {
             let mut finder = finder("");
             finder.scope = Scope::Conversations;
             finder.places.clear();
@@ -2158,17 +2254,17 @@ mod tests {
             told.rows = vec![talk("Mine", "claude", "/w/orbit", None, false), talk("Theirs", "claude", "/w/orbit", None, false), talk("Elsewhere", "claude", "/w/atlas", None, false)];
             told.rows[1].profile = "claude@work".into();
             told.rows[2].profile = "claude@work".into();
-            finder.belong(Belongs { here: vec!["/w/orbit".into()], profiles, ..Default::default() });
-            finder = finder.with_conversations(told);
+            finder.belong(belongs(&[], profiles));
+            finder = finder.with_conversations(vec![told]);
             finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
             finder.find();
             shown(&finder)
         };
-        let work = || vec![("claude@work".to_owned(), "Claude Code · Work".to_owned())];
-        assert_eq!(listed("", work()), ["Mine | Claude Code | 3h", "Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
-        assert_eq!(listed("work", work()), ["Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
+        let work = &[("claude@work", "Claude Code · Work")];
+        assert_eq!(listed("", work), ["Mine | Claude Code | 3h", "Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
+        assert_eq!(listed("work", work), ["Theirs | Claude Code · Work | 3h", "Other projects |  | ", "Elsewhere | Claude Code · Work · atlas | 3h"]);
         // A profile its computer does not list: by its agent's name.
-        assert_eq!(listed("", vec![])[1], "Theirs | Claude Code | 3h");
+        assert_eq!(listed("", &[])[1], "Theirs | Claude Code | 3h");
     }
 
     #[test]
@@ -2180,18 +2276,113 @@ mod tests {
         assert_eq!(found[..2], ["Flaky bridge test | Claude Code · crates | Open", "Picker drawing | Claude Code · atlas | 3h"]);
         // The user went to the second one.
         finder.list.follow(1);
-        let belongs = || Belongs { here: vec!["/w/orbit".into()], projects: vec![("/w/atlas".into(), "Atlas".into())], ..Default::default() };
-        assert!(finder.belong(belongs()));
+        let orbit = || belongs(&[("/w/atlas", "Atlas")], &[]);
+        assert!(finder.belong(orbit()));
         assert_eq!(shown(&finder)[..4], shown(&talking("", Scope::Conversations))[..4]);
         assert_eq!(finder.item(finder.list.went_to().unwrap(), None).name, "Picker drawing");
         // The same again changes nothing.
-        assert!(!finder.belong(belongs()));
-        // Asked for as soon as something is typed, and once.
+        assert!(!finder.belong(orbit()));
+        // Asked for as soon as something is typed, where the computer in
+        // front has any; and from then on of one that comes to answer.
         let mut finder = super::tests::finder("");
-        assert!(!finder.wants_conversations());
+        assert!(!finder.wants_conversations(true));
         finder.list.text = super::super::text_field::TextField::new("socket".into(), false);
-        assert!(finder.wants_conversations());
-        assert!(!finder.with_conversations(Conversations::default()).wants_conversations());
+        assert!(finder.wants_conversations(true) && !finder.wants_conversations(false));
+        finder.show(Scope::Servers);
+        assert!(!finder.wants_conversations(true));
+        finder.show(Scope::Conversations);
+        assert!(finder.wants_conversations(false));
+        finder = finder.with_conversations(vec![Conversations::default()]);
+        finder.show(Scope::Commands);
+        assert!(finder.wants_conversations(false));
+    }
+
+    /// What studio told: beside what this computer did in [`talking`].
+    fn of_studio() -> Conversations {
+        let studio = Connection::new(Some(crate::bridge::Destination::other("studio")), false);
+        let mut told = Conversations::told(studio, vec![talk("Tidal charts", "codex", "/srv/notes", None, false), talk("Older charts", "claude", "/w/orbit", Some(7), false)]);
+        // One between those of this computer, and one before all of them.
+        told.rows[0].used -= 60_000;
+        told.rows[0].branch = "fix/tides".into();
+        told.rows[1].used -= 7_200_000;
+        told.rows[1].branch = "main".into();
+        told
+    }
+
+    #[test]
+    fn the_conversations_of_every_computer_are_one_list_by_when_they_were_used_last() {
+        let mut finder = talking("", Scope::Conversations);
+        let here = std::mem::take(finder.conversations.front_mut());
+        finder = finder.with_conversations(vec![here, of_studio()]);
+        let found = shown(&finder);
+        // The project in front is on the computer in front: its folder
+        // elsewhere is another's. A branch says what the project's own does
+        // not, and the computer is said where it is not the one in front.
+        assert_eq!(found[2..5], ["Other projects |  | ", "Picker drawing | Claude Code · Atlas | 3h", "Smaller previews | Antigravity · orbits | 3h"]);
+        assert_eq!(found[found.len() - 2..], ["Tidal charts | Codex · notes · fix/tides · studio | 3h", "Older charts | Claude Code · orbit · studio | Open"]);
+        // Found by each word a row says, and by its folder.
+        let mut found_by = |typed: &str| {
+            type_in(&mut finder, typed);
+            names(&finder)
+        };
+        for typed in ["tides", "studio codex", "notes charts", "srv"] {
+            assert_eq!(found_by(typed), ["Tidal charts"], "{typed}");
+        }
+        assert_eq!(found_by("studio"), ["Tidal charts", "Older charts"]);
+        assert!(found_by("main").is_empty());
+        // It leads to its own computer.
+        type_in(&mut finder, "tidal");
+        let Some((goal, _)) = finder.leads(finder.rows[0]) else { panic!() };
+        assert!(matches!(goal.as_ref(), Goal::Resume(route, one, None) if route.name() == "studio" && one.title == "Tidal charts"));
+        // A profile is named as its own computer calls it.
+        let mut with = belongs(&[("/w/atlas", "Atlas")], &[]);
+        with.known.push(Known { computer: "studio".into(), projects: vec![("/srv/notes".into(), "Field Notes".into())], profiles: vec![("codex@work".into(), "Codex · Work".into())] });
+        finder.belong(with);
+        type_in(&mut finder, "field notes");
+        assert_eq!(shown(&finder), ["Tidal charts | Codex · Field Notes · fix/tides · studio | 3h"]);
+    }
+
+    #[test]
+    fn a_computer_that_tells_its_conversations_late_has_them_after_the_others_until_something_is_typed() {
+        let (sent, answer) = mpsc::channel();
+        let mut finder = talking("", Scope::Conversations);
+        let here = std::mem::take(finder.conversations.front_mut());
+        let told = of_studio();
+        let mut waiting = Conversations::waiting(answer);
+        (waiting.route, waiting.asked) = (told.route.clone(), Instant::now().checked_sub(PATIENCE));
+        let before = shown(&finder);
+        finder = finder.with_conversations(vec![here, waiting]);
+        // It takes long: what the others told shows, and where it does not
+        // answer that is said beside the tabs.
+        assert_eq!(shown(&finder), before);
+        assert!(finder.waits());
+        finder.list.follow(4);
+        sent.send(Ok((told.rows.clone(), None))).unwrap();
+        let near = finder.near();
+        assert!(finder.conversations.poll());
+        finder.take_talks();
+        finder.find_again(near);
+        let found = shown(&finder);
+        assert_eq!(found[..before.len()], before, "No row moved.");
+        assert_eq!(found[before.len()..], ["studio |  | ", "Tidal charts | Codex · notes · fix/tides · studio | 3h", "Older charts | Claude Code · orbit · studio | Open"]);
+        assert_eq!(finder.list.went_to(), Some(4));
+        // Once something is typed they are among the others.
+        finder.show(Scope::Everything);
+        finder.show(Scope::Conversations);
+        assert!(!shown(&finder).iter().any(|row| row.starts_with("studio |")));
+        assert_eq!(shown(&finder).len(), before.len() + 2);
+        // One that cannot tell its own is said beside what the others told.
+        let mut unread = Conversations::told(told.route.clone(), vec![]);
+        unread.error = Some("studio does not answer.".into());
+        let here = std::mem::take(finder.conversations.front_mut());
+        finder = finder.with_conversations(vec![here, unread]);
+        assert_eq!(finder.told(), Some(["studio does not answer.", "Nothing of studio is listed", "Not all listed"].map(str::to_owned)));
+        // So is one that is not connected.
+        let here = std::mem::take(finder.conversations.front_mut());
+        finder = finder.with_conversations(vec![here]);
+        assert_eq!(finder.told(), None);
+        finder.set_others(vec!["studio".into()], false);
+        assert_eq!(finder.told(), Some(["studio is not connected: not listed", "studio is not connected", "Not all listed"].map(str::to_owned)));
     }
 
     #[test]
@@ -2548,7 +2739,7 @@ mod tests {
         finder.show(Scope::Conversations);
         let mut none = Conversations::default();
         none.looked = looked;
-        finder.with_conversations(none)
+        finder.with_conversations(vec![none])
     }
 
     #[test]
@@ -2576,7 +2767,7 @@ mod tests {
         // The list before anything is typed lacks them too.
         let mut listed = talking("", Scope::Conversations);
         assert_eq!(told(&listed), None);
-        listed.conversations.as_mut().unwrap().looked = Some(looked_through(&[], true));
+        listed.conversations.front_mut().looked = Some(looked_through(&[], true));
         assert_eq!(told(&listed), part(NEEDS));
         listed.show(Scope::Everything);
         assert_eq!(told(&listed), None);
@@ -2736,16 +2927,16 @@ mod tests {
         type_in(&mut finder, "zz");
         // Conversations that are read still, as others answered already.
         let (sent, answer) = mpsc::channel();
-        finder.conversations = Some(Conversations::waiting(answer));
+        finder.conversations = Gathered::of(vec![Conversations::waiting(answer)]);
         assert_eq!(finder.note(), "Looking…");
         finder.show(Scope::Conversations);
         assert_eq!(finder.note(), "Looking…");
         drop(sent);
-        assert!(finder.conversations.as_mut().unwrap().poll());
+        assert!(finder.conversations.poll());
         assert_eq!(finder.note(), "Could not read the conversations.");
         // The computer in front is away: nothing is asked of it, and none
         // is not said of what only it knows.
-        finder.conversations = None;
+        finder.conversations = Gathered::default();
         assert_eq!(finder.note(), "Looking…");
         assert!(finder.set_away(true) && !finder.set_away(true));
         assert_eq!(finder.note(), "This computer is not connected");
@@ -2870,7 +3061,7 @@ mod tests {
         finder.show(Scope::Conversations);
         assert!(!finder.describe(size, scale).contains("search-chip"));
         // With one: This Project and Everything at the row's right.
-        finder.belong(Belongs { here: vec!["/w/orbit".into()], ..Belongs::default() });
+        finder.belong(belongs(&[], &[]));
         let layout = finder.lay_out(size, scale);
         let tabs = finder.tabs_laid(&layout, scale);
         let (whole, each) = tabs.chips.clone().unwrap();

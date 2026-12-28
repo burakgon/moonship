@@ -1976,12 +1976,8 @@ impl Viewer {
             id: task.session.clone(),
             title: task.name.clone(),
             folder: task.folder.clone(),
-            used: 0,
             chat: task.chat,
-            running: false,
-            terminal: None,
-            profile: String::new(),
-            journal: false,
+            ..Default::default()
         };
         self.resume_conversation(view, self.connection.clone(), conversation, None);
     }

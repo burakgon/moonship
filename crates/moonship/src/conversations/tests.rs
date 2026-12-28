@@ -109,6 +109,39 @@ fn claude_codes_title_is_the_last_it_gave_and_its_folder_the_first_named_as_its_
 }
 
 #[test]
+fn a_conversation_says_the_branch_it_was_on_where_its_agent_writes_it_down() {
+    let home = Home::new("branch");
+    let orbit = home.folder("Orbit");
+    let claude = home.0.join("claude");
+    let on = |branch: &str, line: String| line.replacen(r#""type":"#, &format!(r#""gitBranch":{},"type":"#, quoted(branch)), 1);
+    // The last it was on, whatever was said about others.
+    home.claude(&orbit, ONE, &[
+        on("main", person(&orbit, "Fix the flaky bridge test")),
+        on("fix/köprü", record("assistant", &orbit, r#","message":{"content":[{"type":"text","text":"It says \"gitBranch\":\"wrong\" there."}]}"#)),
+        titled_line("ai-title", "aiTitle", "Flaky bridge"),
+    ]);
+    // Between two branches, and in no repository, there is none.
+    home.claude(&orbit, TWO, &[on("main", person(&orbit, "Look at the tag")), on("HEAD", record("assistant", &orbit, ""))]);
+    home.claude(&orbit, THREE, &[person(&orbit, "Sort the notes")]);
+    let branches = |found: &[Conversation]| found.iter().map(|c| c.branch.clone()).collect::<Vec<_>>();
+    assert_eq!(branches(&read("claude", &claude)), ["fix/köprü", "", ""]);
+    // Codex says where it began, behind what it was told to be.
+    let codex = home.0.join("codex");
+    let ids = ["01a285bf-0c60-7511-a102-89437ce62cbb", "01a285da-3580-7511-a102-89437ce62cbd"];
+    let long = "\\\"branch\\\":\\\"wrong\\\" ".repeat(4000);
+    for (id, git) in [(ids[0], r#","git":{"commit_hash":"0a1b","branch":"rename-socket","repository_url":"https://example.com/o.git"}"#), (ids[1], "")] {
+        let first = format!(r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":{},"base_instructions":{{"text":"{long}"}}{git}}}}}"#, quoted(&orbit));
+        assert!(first.len() > 64 << 10);
+        home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-40-{id}.jsonl"), &format!("{first}\n{{}}\n"));
+    }
+    home.write("codex/session_index.jsonl", &ids.map(|id| format!(r#"{{"id":"{id}","thread_name":"Named","updated_at":"2026-12-17T17:43:45.411739Z"}}"#)).join("\n"));
+    assert_eq!(branches(&read("codex", &codex)), ["rename-socket", ""]);
+    // It is told last, for a reader that knows it.
+    let told = J::parse(&read("claude", &claude)[0].json(true, None)).unwrap();
+    assert_eq!(told.str("branch"), Some("fix/köprü"));
+}
+
+#[test]
 fn what_no_person_said_and_what_a_program_ran_are_not_offered() {
     let home = Home::new("left-out");
     let orbit = home.folder("Orbit");
@@ -528,7 +561,7 @@ fn another_accounts_conversations_are_listed_with_the_profile_that_keeps_them_an
 
 #[test]
 fn a_conversation_is_told_with_where_it_is_open() {
-    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, running: true, profile: String::new(), file: PathBuf::new(), journal: None };
+    let c = Conversation { agent: "claude", id: ONE.into(), title: "Fix \"it\" 🚀".into(), folder: "/w/o".into(), used: 1_797_000_000_000, branch: String::new(), running: true, profile: String::new(), file: PathBuf::new(), journal: None };
     assert_eq!(c.json(true, Some(4)), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000,"chat":true,"running":true,"terminal":4}}"#));
     assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));

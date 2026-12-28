@@ -266,7 +266,7 @@ mod tests {
     use super::*;
 
     fn told(agent: &'static str, id: &str, folder: &str, used: u64) -> Conversation {
-        Conversation { agent, id: id.into(), title: id.into(), folder: folder.into(), used, running: false, profile: String::new(), file: PathBuf::from(format!("/r/{id}.jsonl")), journal: None }
+        Conversation { agent, id: id.into(), title: id.into(), folder: folder.into(), used, branch: String::new(), running: false, profile: String::new(), file: PathBuf::from(format!("/r/{id}.jsonl")), journal: None }
     }
 
     fn moved(agent: &str, id: &str, of: &[&str]) -> Moved {

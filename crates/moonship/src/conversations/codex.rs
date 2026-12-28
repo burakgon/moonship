@@ -2,18 +2,18 @@
 //! line whenever one is named, the last of an id counting; programs' (`codex
 //! exec`) and sub-agents' are not there. Its record, under the day it was
 //! begun, says on its first line where it works.
-use super::{Conversation, Held, Memo, MOST};
+use super::{Conversation, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// How much of the index is read, from its end: the newest are there.
 const INDEX: u64 = 1 << 20;
 
 /// How much of a record's first line is read: its folder is near its
-/// beginning, in a line of tens of kilobytes.
-const HEAD: u64 = 8 << 10;
+/// beginning, in a line of tens of kilobytes, and at its end the branch.
+const HEAD: u64 = 256 << 10;
 
 /// Its own folder: `CODEX_HOME`, else `~/.codex`.
 pub(super) fn home() -> Option<PathBuf> {
@@ -46,9 +46,9 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
         .into_iter()
         .filter_map(|(id, (_, name))| {
             let record = records.get(&id)?;
-            let (folder, _) = memo.of(record, |_| Some((folder(record)?, String::new())))?;
+            let Told { folder, branch, .. } = memo.of(record, |_| begun(record))?;
             let used = std::fs::metadata(record).ok()?.modified().ok().map_or(0, super::ms);
-            Some(Conversation { agent: "codex", title: super::titled(&name)?, id, folder, used, running: false, profile: String::new(), file: record.clone(), journal: None })
+            Some(Conversation { agent: "codex", title: super::titled(&name)?, id, folder, branch, used, running: false, profile: String::new(), file: record.clone(), journal: None })
         })
         .collect()
 }
@@ -60,18 +60,16 @@ fn index(home: &Path) -> String {
     super::last_lines(&path, len, INDEX).join("\n")
 }
 
-/// Where a conversation works: the first `cwd` of its record's first line,
-/// the session's. None for a session Codex made for its own reviewer, which
-/// is no conversation of the person's: its record says so, whatever its
-/// name (`thread_source` "guardian_review", from a sub-agent "guardian",
-/// protocol.rs `SessionMeta`), and Codex's own list leaves it out.
-fn folder(record: &Path) -> Option<String> {
-    let mut file = std::fs::File::open(record).ok()?;
-    file.seek(SeekFrom::Start(0)).ok()?;
-    let mut head = Vec::new();
-    file.take(HEAD).read_to_end(&mut head).ok()?;
-    let head = String::from_utf8_lossy(&head);
-    let line = head.split('\n').next()?;
+/// Where a conversation works, the first `cwd` of its record's first line,
+/// the session's, and the branch it was begun on. None for a session Codex
+/// made for its own reviewer, which is no conversation of the person's: its
+/// record says so, whatever its name (`thread_source` "guardian_review",
+/// from a sub-agent "guardian", protocol.rs `SessionMeta`), and Codex's own
+/// list leaves it out.
+fn begun(record: &Path) -> Option<Told> {
+    let mut line = Vec::new();
+    BufReader::new(std::fs::File::open(record).ok()?.take(HEAD)).read_until(b'\n', &mut line).ok()?;
+    let line = String::from_utf8_lossy(&line);
     if !line.contains(r#""type":"session_meta""#) {
         return None;
     }
@@ -80,7 +78,11 @@ fn folder(record: &Path) -> Option<String> {
     if told("thread_source").as_deref() == Some("guardian_review") || line[payload..].contains(r#""source":{"subagent":{"other":"guardian"}}"#) {
         return None;
     }
-    super::strings(&line[payload..], "cwd").next().filter(|cwd| cwd.starts_with('/'))
+    let folder = super::strings(&line[payload..], "cwd").next().filter(|cwd| cwd.starts_with('/'))?;
+    // What Codex was told to be may hold such words too: Git's own come
+    // behind it.
+    let branch = line.rfind(r#""git":{"#).and_then(|git| super::strings(&line[git..], "branch").next()).unwrap_or_default();
+    Some(Told { folder, branch, ..Told::default() })
 }
 
 /// Where a Codex that runs by itself holds the lock of the conversation it

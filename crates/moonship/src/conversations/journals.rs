@@ -79,7 +79,7 @@ fn read(path: &Path, told: fn(&str) -> Option<&'static str>) -> Option<Chat> {
 
 /// The conversation chat `id` is, as its journal at `path` tells it.
 fn conversation(id: &str, chat: Chat, path: PathBuf, used: u64) -> Conversation {
-    Conversation { agent: chat.agent, id: id.to_owned(), title: chat.title, folder: chat.folder, used, running: false, profile: chat.profile, file: PathBuf::new(), journal: Some(path) }
+    Conversation { agent: chat.agent, id: id.to_owned(), title: chat.title, folder: chat.folder, used, branch: String::new(), running: false, profile: chat.profile, file: PathBuf::new(), journal: Some(path) }
 }
 
 /// Adds the chats kept in `folders`: one of its own for each that no agent

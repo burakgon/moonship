@@ -773,7 +773,7 @@ mod tests {
         let one = |id: &str, words: &str| {
             let file = home.0.join(format!("{id}.jsonl"));
             std::fs::write(&file, format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{words}\"}}}}\n")).unwrap();
-            Conversation { agent: "codex", id: id.into(), title: "T".into(), folder: "/".into(), used: 5, running: false, profile: String::new(), file, journal: None }
+            Conversation { agent: "codex", id: id.into(), title: "T".into(), folder: "/".into(), used: 5, branch: String::new(), running: false, profile: String::new(), file, journal: None }
         };
         let all = vec![one("a", "Fix the queue"), one("b", "Draw the picker"), one("c", "And the queue?")];
         let ask = |from: usize| {
@@ -836,7 +836,7 @@ mod tests {
         let home = Made::new("broken");
         let file = home.0.join("opencode.db");
         std::fs::write(&file, "no database at all, but for its name").unwrap();
-        let one = |agent: &'static str, id: &str, file: &Path| Conversation { agent, id: id.into(), title: "T".into(), folder: "/".into(), used: 5, running: false, profile: String::new(), file: file.to_owned(), journal: None };
+        let one = |agent: &'static str, id: &str, file: &Path| Conversation { agent, id: id.into(), title: "T".into(), folder: "/".into(), used: 5, branch: String::new(), running: false, profile: String::new(), file: file.to_owned(), journal: None };
         let talk = home.0.join("talk.jsonl");
         std::fs::write(&talk, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"the queue\"}}\n").unwrap();
         let all = vec![one("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", &file), one("codex", "x", &talk)];

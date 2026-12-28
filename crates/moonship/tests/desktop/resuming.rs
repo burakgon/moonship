@@ -58,11 +58,16 @@ fn made_up(host: &Client) -> (String, String, String) {
 
 /// The window, its agents opening as chats.
 fn window(host: &Client) -> App {
+    window_on(host, "local.Orbit")
+}
+
+/// The same, once this row of its list is in front.
+fn window_on(host: &Client, row: &str) -> App {
     fs::create_dir_all(host.0.join("config")).unwrap();
     fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 860");
-    until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
+    until(|| app.row(row).is_some_and(|row| row.front) && app.scene().contains("\npane 1 "));
     app
 }
 
@@ -273,6 +278,59 @@ fn one_that_runs_elsewhere_says_so_and_starts_nothing_and_an_empty_home_says_so_
     let _ = elsewhere.kill();
     let _ = elsewhere.wait();
     assert!(started(&host.0).is_empty(), "{}", started(&host.0));
+}
+
+#[test]
+fn the_conversations_of_every_computer_are_in_one_list_and_each_goes_on_on_its_own() {
+    let pair = Pair::new();
+    let (_, atlas, _) = made_up(&pair.there);
+    claude(&pair.here.0);
+    let notes = folder(&pair.here, "Notes");
+    terminal_in(&pair.here, "Notes", "Shell");
+    claude_conversation(&pair.here.0, &notes, HELD, "Sort the notes", "Sort the notes", now() - 60 * MINUTE);
+    let field = folder(&pair.here, "Field");
+    claude_conversation(&pair.here.0, &field, AGY, "Draw the map", "Draw the map", now() - 60 * MINUTE);
+    let mut app = window_on(&pair.here, "local.Notes");
+    until(|| app.row("studio.Orbit").is_some());
+    app.ask("command 83");
+    // The project in front first; then all others by when they were used,
+    // each with its computer where that is another.
+    let rows = [
+        "*Sort the notes | Claude Code | 1h",
+        "[Other projects]",
+        "Flaky bridge test | Claude Code · Orbit · studio | 12m",
+        "Draw the map | Claude Code · Field | 1h",
+        "Rename the socket | Codex · Orbit · studio | 3h",
+        "Picker drawing | Claude Code · Atlas · studio | 2d",
+        "Smaller previews | Antigravity · Atlas · studio | 5w",
+    ];
+    assert_eq!(listed(&mut app, 7), rows);
+    maybe_save_frame(&mut app, &pair.here.0, "resume-from-every-computer");
+    // One is found by its computer and its agent, and goes on there: that
+    // computer comes in front.
+    app.ask("commit studio claude picker");
+    until(|| app.picks() == ["*Picker drawing | Claude Code · Atlas · studio | 2d"]);
+    send_key(&mut app, RIGHT, 0);
+    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
+    app.choose("Resume in a Terminal");
+    until(|| started(&pair.there.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
+    see(&mut app, "active-computer studio ");
+    assert!(started(&pair.here.0).is_empty(), "{}", started(&pair.here.0));
+    // Return on one that is open leads to its tab, and nothing starts twice.
+    app.ask("command 83");
+    app.ask("commit sort the notes");
+    until(|| app.picks().len() == 1);
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "active-computer local ");
+    until(|| open_in(&pair.here, HELD).is_some());
+    app.ask("command 83");
+    app.ask("commit picker drawing");
+    until(|| app.picks() == ["*Picker drawing | Claude Code · Atlas · studio | Open"]);
+    let tabs = pair.there.ok(&["layout"]).matches("tab ").count();
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "active-computer studio ");
+    assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), tabs);
+    assert_eq!(started(&pair.there.0).lines().count(), 1, "{}", started(&pair.there.0));
 }
 
 #[test]

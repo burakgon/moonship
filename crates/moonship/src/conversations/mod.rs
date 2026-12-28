@@ -41,6 +41,9 @@ pub struct Conversation {
     pub title: String,
     /// Where it works: its agent finds it only there.
     pub folder: String,
+    /// The branch that folder was on then, where its agent writes it down:
+    /// the last Claude Code told, the one Codex began on.
+    pub branch: String,
     /// When it was last used, in milliseconds since 1970.
     pub used: u64,
     /// A live process holds it: an agent's program, wherever that runs.
@@ -160,12 +163,21 @@ pub fn title(agent: &str) -> &'static str {
     self::agent(agent).map(|agent| agent.title).or_else(|| journals::title(agent)).unwrap_or_default()
 }
 
+/// What an agent's file says of its conversation: where it works, what it is
+/// called and the branch it was on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Told {
+    folder: String,
+    title: String,
+    branch: String,
+}
+
 /// What was read of each file, by its path, while its length and
-/// modification time stay the same: its folder and title, or of a journal
-/// what it tells of its chat; or that it is none to offer.
+/// modification time stay the same: what it says of its conversation, or of
+/// a journal what it tells of its chat; or that it is none to offer.
 #[derive(Default)]
 pub struct Memo {
-    files: Kept<(String, String)>,
+    files: Kept<Told>,
     chats: Kept<journals::Chat>,
     /// Whether an agent's database could not be read, the last time.
     unread: bool,
@@ -186,8 +198,8 @@ impl<T> Default for Kept<T> {
 }
 
 impl Memo {
-    /// The folder and the title `read` makes of the file at `path`.
-    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<(String, String)>) -> Option<(String, String)> {
+    /// What `read` makes of the file at `path`.
+    fn of(&mut self, path: &Path, read: impl FnOnce(u64) -> Option<Told>) -> Option<Told> {
         self.files.of(path, read)
     }
 
@@ -437,6 +449,9 @@ impl Conversation {
         }
         if !self.profile.is_empty() {
             text += &format!(r#","profile":{}"#, quoted(&self.profile));
+        }
+        if !self.branch.is_empty() {
+            text += &format!(r#","branch":{}"#, quoted(&self.branch));
         }
         text + "}"
     }

@@ -3,7 +3,7 @@ use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::conversations::Conversation;
 use crate::app::projects::Repository;
-use crate::app::finder::{Entry, Finder, Folder, Goal, Listed, Outcome, Scope, Starts, called};
+use crate::app::finder::{Entry, Finder, Folder, Goal, Known, Listed, Outcome, Scope, Starts, called};
 use crate::app::said::Place;
 use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
@@ -25,8 +25,9 @@ pub(super) fn answers(command: Command) -> bool {
 #[derive(Default)]
 pub(super) struct Beyond {
     places: Vec<Entry>,
-    /// Those that keep conversations.
+    /// Those that keep conversations, and where those belong.
     routes: Vec<Connection>,
+    pub(super) known: Vec<Known>,
     offline: Vec<String>,
     edition: u64,
 }
@@ -73,9 +74,10 @@ impl Viewer {
     fn beyond(&self, own: &str) -> Beyond {
         let front = self.bar.as_ref().filter(|bar| bar.projects.conversations && !self.connection.stale()).map(|_| self.connection.clone());
         let routes = front.into_iter().chain(self.others_with_talks()).filter(|route| route.name() != own).collect();
+        let known = self.belongs().known.into_iter().filter(|known| known.computer != own).collect();
         let (mut offline, _) = self.fleet.unlisted(&self.connection);
         offline.retain(|name| name != own);
-        Beyond { places: Listed::places(self.searched().filter(|(name, _)| *name != own)), routes, offline, edition: self.search_edition() }
+        Beyond { places: Listed::places(self.searched().filter(|(name, _)| *name != own)), routes, known, offline, edition: self.search_edition() }
     }
 
     fn see_beyond(&mut self, view: View, beyond: Beyond) {
@@ -87,7 +89,7 @@ impl Viewer {
 
     /// The computers whose workspaces Search lists: those that answer, the
     /// one in front first.
-    fn searched(&self) -> impl Iterator<Item = (&str, &Bar)> {
+    pub(super) fn searched(&self) -> impl Iterator<Item = (&str, &Bar)> {
         let front = self.connection.name();
         self.bar.iter().map(move |bar| (front, bar)).chain(self.fleet.ready_bars().filter(move |(name, _)| *name != front))
     }
@@ -164,9 +166,9 @@ impl Viewer {
         }
     }
 
-    /// The computers asked what was said in their conversations, once
-    /// something is typed in All or in Conversations: the one in front, and
-    /// the others that answer and keep any.
+    /// The computers asked for their conversations, and what was said in
+    /// them once something is typed in All or in Conversations: the one in
+    /// front, and the others that answer and keep any.
     fn keep_talks(&self) -> Vec<Connection> {
         std::iter::once(self.connection.clone()).chain(self.others_with_talks()).chain(self.beyond.routes.iter().cloned()).collect()
     }
@@ -304,17 +306,20 @@ impl Viewer {
         true
     }
 
-    /// Asks for the conversations once something is typed, where the
-    /// computer in front is known to have them.
+    /// Asks the computers for their conversations once their tab shows, or
+    /// something is typed where the one in front is known to have them; and
+    /// then each that comes to answer while Search is open.
     fn ask_for_conversations(&mut self, view: View) {
         let has = self.bar.as_ref().is_some_and(|bar| bar.projects.conversations);
-        // Their own tab asks whatever the computer is known to keep, so
-        // that one that cannot tell says why.
-        let asks = self.finding.as_ref().is_some_and(|finder| finder.lacks_conversations() || has && finder.wants_conversations());
-        if asks {
-            let conversations = self.read_conversations(view);
-            self.finding = self.finding.take().map(|finder| finder.with_conversations(conversations));
+        if !self.finding.as_ref().is_some_and(|finder| finder.wants_conversations(has)) {
+            return;
         }
+        let routes = self.keep_talks();
+        let Some(mut finder) = self.finding.take() else { return };
+        if finder.list_conversations(view, &routes, |route| self.read_conversations(view, route)) {
+            view.request_frame();
+        }
+        self.finding = Some(finder);
     }
 
     pub(super) fn put_search_away(&mut self, view: View) {

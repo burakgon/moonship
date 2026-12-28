@@ -3,31 +3,35 @@
 use super::*;
 use crate::app::conversations::{Conversation, Conversations};
 use super::menu::{Menu, Offer};
-use crate::app::finder::Belongs;
+use crate::app::finder::{Belongs, Known};
 use crate::app::projects;
 
 impl Viewer {
-    /// Asks the computer in front for its conversations, unless it is known
-    /// to have none to tell.
-    pub(super) fn read_conversations(&self, view: View) -> Conversations {
-        let able = self.bar.as_ref().is_none_or(|bar| !bar.projects.ready || bar.projects.conversations);
+    /// Asks a computer for its conversations: the one in front unless it is
+    /// known to have none to tell. The others are known to have some.
+    pub(super) fn read_conversations(&self, view: View, route: &Connection) -> Conversations {
+        let able = !route.same(&self.connection) || self.bar.as_ref().is_none_or(|bar| !bar.projects.ready || bar.projects.conversations);
         let waker = view.waker();
-        Conversations::new(self.connection.clone(), able, move || waker.wake())
+        Conversations::new(route.clone(), able, move || waker.wake())
     }
 
-    /// Where the conversations of the computer in front belong: those of
-    /// the project in front come first.
+    /// Where conversations belong, of the computer in front and of every
+    /// other that answers: those of the project in front come first.
     pub(super) fn belongs(&self) -> Belongs {
         let Some(bar) = &self.bar else { return Belongs::default() };
-        let projects = bar.projects.saved().flat_map(|ws| bar.projects.held_in(ws).map(|folder| (folder.to_owned(), ws.project.clone()))).collect();
         let front = bar.focus().and_then(|id| bar.projects.workspace(bar.root(id)));
         let here = front.map(|front| {
             let mut folders: Vec<String> = bar.projects.workspaces.iter().filter(|ws| ws.root == front.root).flat_map(|ws| bar.projects.held_in(ws).map(str::to_owned)).collect();
             folders.push(front.root.clone());
             folders
         });
-        let profiles = bar.projects.profiles.iter().flatten().map(|profile| (profile.id.clone(), profile.title.clone())).collect();
-        Belongs { here: here.unwrap_or_default(), projects, profiles }
+        let known = |(computer, bar): (&str, &Bar)| Known {
+            computer: computer.to_owned(),
+            projects: bar.projects.saved().flat_map(|ws| bar.projects.held_in(ws).map(|folder| (folder.to_owned(), ws.project.clone()))).collect(),
+            profiles: bar.projects.profiles.iter().flatten().map(|profile| (profile.id.clone(), profile.title.clone())).collect(),
+        };
+        let known = self.searched().map(known).chain(self.beyond.known.iter().cloned()).collect();
+        Belongs { here: here.unwrap_or_default(), known }
     }
 
     /// Whether it goes on as a chat: its computer says it can, and it is
@@ -36,8 +40,9 @@ impl Viewer {
         conversation.chat && self.program_for(&conversation.agent, chat).starts_with("chat:")
     }
 
-    /// The tab that has it, or one where it goes on: nothing is started
-    /// twice, nor one that runs elsewhere. Whether one is on its way now.
+    /// The tab that has it, or one where it goes on, on its computer, which
+    /// comes in front: nothing is started twice, nor one that runs
+    /// elsewhere. Whether one is on its way now.
     pub(super) fn resume_conversation(&mut self, view: View, route: Connection, conversation: Conversation, chat: Option<bool>) -> bool {
         if let Some(there) = self.window_of_conversation(&route, &conversation) {
             self.lead(view, there, route.name(), move |there, view| {
@@ -46,7 +51,8 @@ impl Viewer {
             });
             return false;
         }
-        if !route.same(&self.connection) {
+        if !route.same(&self.connection) && !self.activate(view, route.name(), None) {
+            self.no_answer(view, route.name());
             return false;
         }
         if let Some(terminal) = conversation.terminal {

@@ -277,14 +277,8 @@ impl Viewer {
                     let conversation = crate::app::conversations::Conversation {
                         agent,
                         id: session,
-                        title: String::new(),
-                        folder: String::new(),
-                        used: 0,
                         chat: true,
-                        running: false,
-                        terminal: None,
-                        profile: String::new(),
-                        journal: false,
+                        ..Default::default()
                     };
                     self.resume_conversation(view, route, conversation, Some(true));
                 }

@@ -4,14 +4,17 @@ use super::connection::Connection;
 use super::looked::Looked;
 use crate::chat::js::J;
 use std::sync::mpsc;
+use std::time::Instant;
 
 /// One conversation, as `projects conversations` tells it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Conversation {
     pub agent: String,
     pub id: String,
     pub title: String,
     pub folder: String,
+    /// The branch it was on, where its agent writes that down (0.51).
+    pub branch: String,
     /// When it was last used, in milliseconds since 1970.
     pub used: u64,
     /// It can go on as a chat there.
@@ -46,6 +49,10 @@ pub struct Conversations {
     pending: Option<mpsc::Receiver<Result<Told, String>>>,
     pub error: Option<String>,
     pub route: Connection,
+    /// When its computer was asked.
+    pub asked: Option<Instant>,
+    /// It told them once those of the others showed: they come after them.
+    pub late: bool,
 }
 
 impl Conversations {
@@ -66,7 +73,7 @@ impl Conversations {
             }
         });
         match worker {
-            Ok(_) => Self { pending: Some(rx), route, ..Self::default() },
+            Ok(_) => Self { pending: Some(rx), route, asked: Some(Instant::now()), ..Self::default() },
             Err(_) => Self { error: Some("Could not read the conversations.".into()), route, ..Self::default() },
         }
     }
@@ -88,10 +95,18 @@ impl Conversations {
         self.pending.is_some()
     }
 
+}
+
+#[cfg(test)]
+impl Conversations {
     /// As they are while their computer reads them.
-    #[cfg(test)]
     pub fn waiting(answer: mpsc::Receiver<Result<Told, String>>) -> Self {
         Self { pending: Some(answer), ..Self::default() }
+    }
+
+    /// As they are once their computer told these.
+    pub fn told(route: Connection, rows: Vec<Conversation>) -> Self {
+        Self { route, rows, ..Self::default() }
     }
 }
 
@@ -119,6 +134,7 @@ pub fn row(row: &J) -> Option<Conversation> {
         id: text("id")?,
         title: text("title").filter(|title| !title.is_empty())?,
         folder: text("folder")?,
+        branch: text("branch").unwrap_or_default(),
         used: row.num("used").filter(|n| *n >= 0.0)? as u64,
         chat: row.flag("chat"),
         running: row.flag("running"),
@@ -137,7 +153,7 @@ mod tests {
         let body = r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"Fix \"it\" 🚀","folder":"/w","used":5,"chat":true,"running":true,"terminal":3,"later":1},{"agent":"codex","id":"b","title":"","folder":"/w","used":4},{"agent":"codex","id":"c","title":"Bad\u001b[2J","folder":"/w","used":4},{"agent":"antigravity","id":"d","title":"Draw","folder":"/v","used":2}]}"#;
         let (rows, looked) = read(body).unwrap();
         assert_eq!((rows.len(), looked), (2, None));
-        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false });
+        assert_eq!(rows[0], Conversation { agent: "claude".into(), id: "a".into(), title: "Fix \"it\" 🚀".into(), folder: "/w".into(), used: 5, chat: true, running: true, terminal: Some(3), profile: String::new(), journal: false, branch: String::new() });
         assert!(!rows[0].elsewhere() && !rows[1].chat && !rows[1].running && rows[1].terminal.is_none());
         // One another account keeps is told with its profile.
         let (theirs, _) = read(r#"{"version":1,"conversations":[{"agent":"claude","id":"a","title":"x","folder":"/w","used":5,"profile":"claude@work"}]}"#).unwrap();

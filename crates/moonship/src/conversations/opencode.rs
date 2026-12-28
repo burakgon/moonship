@@ -359,7 +359,7 @@ fn conversation(id: &str, title: Option<String>, folder: &str, used: Option<f64>
     }
     let title = title.unwrap_or_else(|| "A conversation of OpenCode's".to_owned());
     let used = used.filter(|u| u.is_finite() && *u >= 0.0).map_or(0, |u| u as u64);
-    Some(Conversation { agent: "opencode", id: id.to_owned(), title, folder: folder.to_owned(), used, running: false, profile: String::new(), file: PathBuf::new(), journal: None })
+    Some(Conversation { agent: "opencode", id: id.to_owned(), title, folder: folder.to_owned(), used, branch: String::new(), running: false, profile: String::new(), file: PathBuf::new(), journal: None })
 }
 
 /// Its conversations as an OpenCode before its database kept them: a

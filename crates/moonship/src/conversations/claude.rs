@@ -5,7 +5,7 @@
 //! into that name. Its title is what Claude Code last called it, near the
 //! file's end. Files can be hundreds of megabytes: only their beginning and
 //! their end are read.
-use super::{Conversation, Held, Memo, MOST};
+use super::{Conversation, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::HashSet;
 use std::path::Path;
@@ -43,15 +43,15 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
     files
         .into_iter()
         .filter_map(|(modified, path, name, id)| {
-            let (folder, title) = memo.of(&path, |len| kept(&path, len, &name))?;
-            Some(Conversation { agent: "claude", id, title, folder, used: modified.map_or(0, super::ms), running: false, profile: String::new(), file: path, journal: None })
+            let Told { folder, title, branch } = memo.of(&path, |len| kept(&path, len, &name))?;
+            Some(Conversation { agent: "claude", id, title, folder, branch, used: modified.map_or(0, super::ms), running: false, profile: String::new(), file: path, journal: None })
         })
         .collect()
 }
 
-/// Its folder and its title, if it is one to offer: a person said
-/// something in it, and no program ran it for itself (`claude -p`).
-fn kept(path: &Path, len: u64, name: &str) -> Option<(String, String)> {
+/// What it says of itself, if it is one to offer: a person said something in
+/// it, and no program ran it for itself (`claude -p`).
+fn kept(path: &Path, len: u64, name: &str) -> Option<Told> {
     let mut head = Head::default();
     let mut at = 0;
     let mut rest = String::new();
@@ -74,30 +74,37 @@ fn kept(path: &Path, len: u64, name: &str) -> Option<(String, String)> {
         head.folder = super::strings(&rest, "cwd").find(|cwd| turns_into(cwd, name));
     }
     let folder = head.folder?;
-    let [custom, ai, agent, prompt] = titles(path, len);
+    let ([custom, ai, agent, prompt], branch) = titles(path, len);
     let said = head.said.or_else(|| prompt.clone().filter(|prompt| !prompt.trim().is_empty()))?;
     let title = [custom, ai, agent, prompt, Some(said)].into_iter().flatten().find_map(|text| super::titled(&text))?;
-    Some((folder, title))
+    Some(Told { folder, title, branch })
 }
 
 /// What the conversation kept at `path` was named: by a person, else by
 /// Claude Code, which does so as its first message is answered.
 pub(crate) fn named(path: &Path) -> Option<String> {
-    let [custom, ai, agent, _] = titles(path, std::fs::metadata(path).ok()?.len());
+    let ([custom, ai, agent, _], _) = titles(path, std::fs::metadata(path).ok()?.len());
     [custom, ai, agent].into_iter().flatten().find_map(|text| super::titled(&text))
 }
 
-/// What its end tells of `TITLES`, the last of each.
-fn titles(path: &Path, len: u64) -> [Option<String>; 4] {
+/// What its end tells of `TITLES`, the last of each; and the branch it was on
+/// last. Where no branch was, in no repository or between two, its records say
+/// nothing or `HEAD`.
+fn titles(path: &Path, len: u64) -> ([Option<String>; 4], String) {
     let mut told: [Option<String>; 4] = Default::default();
+    let mut branch = String::new();
     for line in super::last_lines(path, len, TAIL) {
+        // Each record says it, near its end or its beginning.
+        if let Some(on) = super::strings(&line, "gitBranch").last().filter(|on| !on.is_empty()) {
+            branch = if on == "HEAD" { String::new() } else { on };
+        }
         for (at, (prefix, key)) in TITLES.iter().enumerate() {
             if line.starts_with(prefix) && let Some(value) = J::parse_agent(&line).and_then(|record| record.str(key).map(str::to_owned)) {
                 told[at] = Some(value);
             }
         }
     }
-    told
+    (told, branch)
 }
 
 /// The lines near its end that name it, in the order they count: the name

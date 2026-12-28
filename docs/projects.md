@@ -731,14 +731,23 @@ way](adr/0064-a-workspace-is-in-one-window-and-one-of-the-windows-is-the-main-on
 
 **Resume a Conversation…** in the **+** beside the tabs, in the File menu
 (**⌘Y**) or in **⌘P** lists the conversations Claude Code, Codex, Pi,
-OpenCode and Antigravity keep on the computer in front, and the chats you had
-there with Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid, newest first:
-those of the project in front, then those of other projects. Type to find one
-by its title. **⌘P** finds them with the rest, also by what was said in them,
-by you or by the agent, and a press on such a line opens the conversation at
-those words.
+OpenCode and Antigravity keep on every connected computer, and the chats you
+had there with Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid: those of
+the project in front, then those of all other projects in one list, the last
+used first. Each row says its agent, or the profile that keeps it, its
+project, the branch it was on, where that is not `main` or `master` and Claude
+Code or Codex wrote it down, and its computer, where that is not the one in
+front. Type any of these, or a word of its title, to find it: `studio codex`
+has those of Codex on studio. What was said in them, by you or by the agent,
+is found too, in **⌘P** as well, and a press on such a line opens the
+conversation at those words.
 
-- **Return** resumes it in its own folder, in a new tab of the workspace there.
+A computer that is not connected, or that cannot list its own, is named beside
+the tabs. One that takes long has its own after all others, under its name,
+until you type.
+
+- **Return** resumes it on its computer, which comes in front, in its own
+  folder, in a new tab of the workspace there.
   In a folder that is no project it goes on [without
   one](#work-without-a-project). It comes as a chat where its agent can and
   **Agents open as** in Settings says **Chat**, else in a terminal with the

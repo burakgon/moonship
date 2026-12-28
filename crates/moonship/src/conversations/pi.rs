@@ -3,7 +3,7 @@
 //! conversation and the folder, then a line for each entry. The first
 //! message titles it, unless it was named (`session_info`); the file's time
 //! says when it was used last.
-use super::{Conversation, Held, Memo, MOST};
+use super::{Conversation, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -38,8 +38,8 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
     files
         .into_iter()
         .filter_map(|(path, used, id)| {
-            let (folder, title) = memo.of(&path, |len| said(&path, len, &id))?;
-            Some(Conversation { agent: "pi", id, title, folder, used, running: false, profile: String::new(), file: path, journal: None })
+            let Told { folder, title, branch } = memo.of(&path, |len| said(&path, len, &id))?;
+            Some(Conversation { agent: "pi", id, title, folder, branch, used, running: false, profile: String::new(), file: path, journal: None })
         })
         .collect()
 }
@@ -53,7 +53,7 @@ fn id_of(path: &Path) -> Option<String> {
 
 /// Where it works and what it is called: none of one whose header says
 /// another conversation, or that has no message of the person's.
-fn said(path: &Path, len: u64, id: &str) -> Option<(String, String)> {
+fn said(path: &Path, len: u64, id: &str) -> Option<Told> {
     let head = super::bytes(path, 0, HEAD)?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.split('\n');
@@ -77,7 +77,7 @@ fn said(path: &Path, len: u64, id: &str) -> Option<(String, String)> {
         .filter(|line| line.contains(r#""session_info""#))
         .filter_map(|line| J::parse_agent(line))
         .find_map(|entry| entry.str("name").and_then(super::titled));
-    Some((folder, named.or(first)?))
+    Some(Told { folder, title: named.or(first)?, ..Told::default() })
 }
 
 /// Pi holds no file open while it works on a conversation: none is known
