@@ -21,7 +21,7 @@ extension Computer {
         return ListComputer(
             rows: rows, loose: projects.loose, coming: projects.coming, arrived: projects.arrived, facts: facts,
             layout: layout,
-            selected: selected, starts: projects.starts, names: names, last: last, user: profile.endpoint.user,
+            selected: selected, marked: markedUnread, starts: projects.starts, names: names, last: last, user: profile.endpoint.user,
             profiles: titles, colours: Dictionary(colours, uniquingKeysWith: { first, _ in first }),
             usual: projects.usual, now: clock(), ahead: clockOffset ?? 0)
     }
@@ -65,7 +65,8 @@ extension Computer {
 
     func state(of id: TerminalID) -> WorkspaceState {
         let plan = facts[id].flatMap { $0.attentionStatus == "error" ? layout.list?.plans[id] : nil }
-        return ListComputer.state(facts[id], unseen: layout.unseen, plan: plan, now: clock())
+        return ListUnread.sign(
+            ListComputer.state(facts[id], unseen: layout.unseen, plan: plan, now: clock()), markedUnread.contains(id))
     }
 
     /// Whether a Terminal's conversation waits for its plan: its Status is

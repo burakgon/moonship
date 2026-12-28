@@ -105,6 +105,7 @@ extension WorkspaceList {
         let open = entry.row.terminals.filter { host.terminals[$0] != nil }
         if let mark { RowMarkItems(host: host, row: mark, marking: marking, grouped: !flat) { ask(host, mark) } }
         Section {
+            UnreadItem(host: host, terminals: open)
             pinItem(open.filter(host.layout.pins.contains), open.first, on: host)
             if let item = entry.row.workspace { renameItem(item, on: host) }
             if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
@@ -131,7 +132,10 @@ extension WorkspaceList {
     ) -> some View {
         if host.online {
             if let mark { RowMarkItems(host: host, row: mark, marking: marking, grouped: !flat) { ask(host, mark) } }
-            Section { TurnItem(host: host, terminal: id, flat: flat) }
+            Section {
+                UnreadItem(host: host, terminals: [id])
+                TurnItem(host: host, terminal: id, flat: flat)
+            }
             if host.terminals[id] != nil {
                 Section {
                     pinItem(pins, on: host)

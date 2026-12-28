@@ -350,6 +350,18 @@ final class Computer: Identifiable {
     /// The Terminals of which its computer was told that they were looked at,
     /// for as long as it still has them as new.
     @ObservationIgnored private var toldSeen = Set<TerminalID>()
+    /// Those that a person marked as unread here (`ListUnread`).
+    @ObservationIgnored private var keptUnread: Set<TerminalID>?
+    var markedUnread: Set<TerminalID> {
+        get {
+            access(keyPath: \.markedUnread)
+            if let keptUnread { return keptUnread }
+            let kept = ListUnread.read(self)
+            keptUnread = kept
+            return kept
+        }
+        set { withMutation(keyPath: \.markedUnread) { keptUnread = newValue } }
+    }
     @ObservationIgnored private var selectionCheck: Task<Void, Never>?
     @ObservationIgnored private var recent: [TerminalID] = []
     @ObservationIgnored private var lastRoute = 0
@@ -1670,6 +1682,7 @@ final class Computer: Identifiable {
 
     private func select(_ id: TerminalID, document: UUID?) {
         guard let terminal = terminals[id] else { return }
+        markUnread(id, false)
         // Tapping the active tab is also an explicit choice. The pending
         // terminal can finish opening in the background.
         selectedTerminal?.pendingOpen = nil

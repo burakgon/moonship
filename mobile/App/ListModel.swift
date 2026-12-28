@@ -38,6 +38,8 @@ enum WorkspaceState: Int, Comparable {
     var layout: Sidebar
     /// The Terminal open here.
     var selected: TerminalID?
+    /// Those that a person marked as unread.
+    var marked = Set<TerminalID>()
     var starts: [Starting] = []
     /// What a project is called here, by its folder, where two of one name
     /// need more to tell them apart.
@@ -96,7 +98,9 @@ enum WorkspaceState: Int, Comparable {
     }
 
     func state(of id: TerminalID) -> WorkspaceState {
-        lost ? .quiet : Self.state(facts[id], unseen: layout.unseen, plan: plan(id), now: now)
+        guard !lost else { return .quiet }
+        return ListUnread.sign(
+            Self.state(facts[id], unseen: layout.unseen, plan: plan(id), now: now), marked.contains(id))
     }
 
     /// What its computer told of a Terminal's conversation waiting for its
