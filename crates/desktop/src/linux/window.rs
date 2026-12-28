@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "../../due.rs"]
+mod due;
 #[path = "../../events.rs"]
 mod events;
 pub use events::*;
@@ -147,14 +149,14 @@ pub struct Waker {
 }
 
 /// Which of a window's wakers asked for the wake on its way: the first made
-/// of them, by its `since`. `NOBODY` while none is.
+/// of them, by its `since`. `NOBODY` while none is. And the later ones.
 #[derive(Debug)]
-struct Oldest(AtomicUsize);
+struct Oldest(AtomicUsize, due::Later);
 const NOBODY: usize = usize::MAX;
 
 impl Default for Oldest {
     fn default() -> Oldest {
-        Oldest(AtomicUsize::new(NOBODY))
+        Oldest(AtomicUsize::new(NOBODY), due::Later::default())
     }
 }
 
@@ -354,7 +356,8 @@ extern "C" fn woken(waker: Ptr) -> i32 {
 }
 extern "C" fn woken_later(waker: Ptr) -> i32 {
     // SAFETY: the one `wake_after` gave, which comes back once.
-    let waker = unsafe { Box::from_raw(waker.cast::<Waker>()) };
+    let (waker, at) = *unsafe { Box::from_raw(waker.cast::<(Waker, Instant)>()) };
+    waker.asked.1.came(waker.since, at);
     waker.arrive();
     0
 }
@@ -368,12 +371,13 @@ impl Waker {
         }
     }
     pub fn wake_after(&self, delay: Duration) {
-        let delay = delay.as_millis().clamp(1, u32::MAX as u128) as u32;
+        let Some((delay, at)) = self.asked.1.asks(self.since, delay, Instant::now()) else { return };
+        let delay = delay.as_micros().div_ceil(1000).clamp(1, u32::MAX as u128) as u32;
         unsafe {
-            g_timeout_add(delay, woken_later, self.sent());
+            g_timeout_add(delay, woken_later, Box::into_raw(Box::new((self.clone(), at))).cast());
         }
     }
-    /// For GLib to hand back to one of the two above.
+    /// For GLib to hand back to `woken`.
     fn sent(&self) -> Ptr {
         Box::into_raw(Box::new(self.clone())).cast()
     }

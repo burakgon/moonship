@@ -10,7 +10,7 @@ use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::block::{BlockPtr, HeapBlock};
 use crate::cf::{self, Cf};
@@ -39,6 +39,8 @@ unsafe impl Encode for *mut NSRange {
 /// `NSNotFound`: no position.
 const NOT_FOUND: usize = isize::MAX as usize;
 
+#[path = "../../desktop/due.rs"]
+mod due;
 #[path = "../../desktop/events.rs"]
 mod events;
 pub use events::*;
@@ -2176,6 +2178,7 @@ struct Wake {
     /// The view, which only the main thread touches: null for none.
     view: usize,
     asked: Oldest,
+    later: due::Later,
     /// What is woken with its window since that handed its wakes on, in the
     /// order it did. Only the main thread asks for it.
     handed: Mutex<Vec<Waker>>,
@@ -2227,12 +2230,14 @@ impl Waker {
         if self.wake.view == 0 {
             return;
         }
+        let Some((delay, at)) = self.wake.later.asks(self.since, delay, Instant::now()) else { return };
+        let sent = Box::into_raw(Box::new((self.clone(), at))).cast();
         // SAFETY: the main queue lives forever; the context is one the
         // function takes back.
-        unsafe { crate::dispatch::main_after(delay, self.sent(), woken_later) }
+        unsafe { crate::dispatch::main_after(delay, sent, woken_later) }
     }
 
-    /// For the main queue to hand back to one of the two below.
+    /// For the main queue to hand back to `woken`.
     fn sent(&self) -> *mut c_void {
         Box::into_raw(Box::new(self.clone())).cast()
     }
@@ -2265,7 +2270,8 @@ impl Waker {
 
 extern "C" fn woken_later(context: *mut c_void) {
     // SAFETY: the one `wake_after` gave, which comes back once.
-    let waker = unsafe { Box::from_raw(context.cast::<Waker>()) };
+    let (waker, at) = *unsafe { Box::from_raw(context.cast::<(Waker, Instant)>()) };
+    waker.wake.later.came(waker.since, at);
     waker.arrive();
 }
 
