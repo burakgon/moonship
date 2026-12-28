@@ -1698,6 +1698,7 @@ impl Handler for Viewer {
             view.request_frame();
         }
         self.talks.return_waits = self.settings.return_waits;
+        self.talks.sending_stays = self.settings.sending_stays;
         self.talks.in_front = self.in_front(view);
         self.talks.even = self.talks.in_front && self.turning && !native::less_motion();
         self.take_page_quote(view);

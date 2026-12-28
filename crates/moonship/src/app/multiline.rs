@@ -640,6 +640,20 @@ impl Editor {
         self.offset
             .set((self.offset.get() - by).clamp(0., (l.rows.len() as f64 - a.page()).max(0.)));
     }
+    /// Shows the lines a page further up or down, with the cursor where it is.
+    /// Whether there were more that way.
+    pub fn page(&self, up: bool, rect: Rect, scale: f64) -> bool {
+        let a = self.area(rect, scale);
+        let rows = self.layout(a).0.rows.len();
+        let was = self.offset.get();
+        let to = (was + (a.page() - 1.).max(1.) * if up { -1. } else { 1. }).clamp(0., (rows as f64 - a.page()).max(0.));
+        // Less than a pixel is its end.
+        let more = (to - was).abs() * f64::from(a.line) > 1.;
+        if more {
+            self.offset.set(to);
+        }
+        more
+    }
     pub fn mouse(&mut self, m: &Mouse, rect: Rect, scale: f64) -> bool {
         if m.button != 0 {
             return false;

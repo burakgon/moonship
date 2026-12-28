@@ -51,7 +51,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 67] = [
+pub const NAMES: [&str; 68] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -69,6 +69,9 @@ pub const NAMES: [&str; 67] = [
     "next-after-done",
     // Whether agents draw pages into their answers (0.51).
     "chat-pages",
+    // Whether somebody who reads further up in a chat stays there as they
+    // send (0.51).
+    "after-sending",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -231,6 +234,9 @@ pub struct Settings {
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
+    /// Whether somebody who reads further up in a chat stays there as they
+    /// send, rather than going to its end (0.51).
+    pub sending_stays: bool,
     /// The keys a person gave commands, a line each, in the order of the
     /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.
     pub keybinds: Vec<String>,
@@ -287,6 +293,7 @@ impl Default for Settings {
             chat_text_size: 14,
             send_with: SendWith::Return,
             return_waits: false,
+            sending_stays: false,
             keybinds: Vec::new(),
             ghostty_keys: false,
             go_on: false,
@@ -505,6 +512,13 @@ impl Settings {
                     _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
                 };
             }
+            "after-sending" => {
+                self.sending_stays = match value {
+                    "end" => false,
+                    "stay" => true,
+                    _ => return Err(format!("after-sending is end or stay, not {value:?}")),
+                };
+            }
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             "next-after-done" => {
                 self.next_after_done = match value {
@@ -561,6 +575,7 @@ impl Settings {
             "chat-text-size" => self.chat_text_size = now.chat_text_size,
             "send-with" => self.send_with = now.send_with,
             "return-while-working" => self.return_waits = now.return_waits,
+            "after-sending" => self.sending_stays = now.sending_stays,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
@@ -623,6 +638,9 @@ impl fmt::Display for Settings {
         }
         if !self.chat_pages {
             writeln!(f, "chat-pages = off")?;
+        }
+        if self.sending_stays {
+            writeln!(f, "after-sending = stay")?;
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
@@ -1237,6 +1255,16 @@ mod tests {
         // Or while one line is written alone.
         let (settings, problems) = Settings::parse("send-with = return-for-one-line\n", &Settings::default());
         assert!(problems.is_empty() && settings.send_with == SendWith::OneLine && settings.to_string().contains("\nsend-with = return-for-one-line\n"), "{problems:?}");
+    }
+
+    #[test]
+    fn who_sends_goes_to_the_end_until_it_is_set_to_stay_where_they_read() {
+        assert!(!Settings::default().sending_stays && !Settings::default().to_string().contains("after-sending"));
+        let (settings, problems) = Settings::parse("after-sending = stay\n", &Settings::default());
+        assert!(problems.is_empty() && settings.sending_stays && settings.to_string().contains("\nafter-sending = stay\n"), "{problems:?}");
+        let (settings, problems) = Settings::parse("after-sending = top\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "after-sending is end or stay, not \"top\"" && settings.sending_stays, "{problems:?}");
+        assert!(!Settings::parse("after-sending = end\n", &settings).0.sending_stays);
     }
 
     #[test]

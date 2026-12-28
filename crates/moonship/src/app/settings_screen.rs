@@ -91,6 +91,8 @@ pub enum Part {
     SendWith,
     /// What a message sent while its agent works does.
     Return,
+    /// Where one reads in a chat as one sends.
+    AfterSending,
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
     /// The Shortcuts page, where each command's keys are changed; and
@@ -259,6 +261,7 @@ enum Row {
     Steps,
     SendWith,
     Return,
+    AfterSending,
     GoOn,
     Writer,
     PullWatch,
@@ -452,7 +455,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -656,6 +659,7 @@ impl Row {
             Row::Steps => "Chats show",
             Row::SendWith => "Send with",
             Row::Return => "While an agent works, a message",
+            Row::AfterSending => "After you send, a chat",
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
@@ -727,6 +731,7 @@ impl Row {
             Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
             Row::SendWith => "send key return enter command control cmd ctrl newline new line",
             Row::Return => "return enter send queue wait turn steer while working busy",
+            Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position",
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
             Row::Shortcuts => "keys keyboard shortcuts keybindings bindings hotkeys commands",
             Row::Ghostty => "ghostty keys keybind config terminal shared",
@@ -804,6 +809,7 @@ impl Row {
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
             Row::SendWith => send_with_line(settings.send_with).into(),
             Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
+            Row::AfterSending => after_sending_line(settings.sending_stays).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
@@ -930,6 +936,7 @@ impl Row {
             "pull-tell" => Row::PullTell,
             "send-with" => Row::SendWith,
             "return-while-working" => Row::Return,
+            "after-sending" => Row::AfterSending,
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
             "go-on-at-reset" => Row::GoOn,
@@ -982,6 +989,7 @@ impl Row {
             Part::Steps => Row::Steps,
             Part::SendWith => Row::SendWith,
             Part::Return => Row::Return,
+            Part::AfterSending => Row::AfterSending,
             Part::GoOn => Row::GoOn,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
@@ -1212,6 +1220,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
         Part::SendWith => send_with_line(SendWith::named(value)?).into(),
         Part::Return => return_line(value == "waits", talk::send_held()),
+        Part::AfterSending => after_sending_line(value == "stay").into(),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
         Part::Dark => match value.rsplit('/').next()? {
@@ -1388,6 +1397,16 @@ fn return_line(waits: bool, held: bool) -> String {
     }
 }
 
+/// Where a chat stands after one sends from further up in it, as the menu says
+/// it; and in a sentence.
+fn after_sending_label(stays: bool) -> &'static str {
+    if stays { "Stays where you read" } else { "Goes to the end" }
+}
+
+fn after_sending_line(stays: bool) -> &'static str {
+    if stays { "A chat read further up stays there as you send. At its end you still see the answer come." } else { "A chat read further up goes to its end as you send, to show the answer as it comes." }
+}
+
 fn updates_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Download => "Install by Themselves",
@@ -1430,7 +1449,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::AfterSending | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1959,6 +1978,10 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
+            Part::AfterSending => [(false, "end"), (true, "stay")]
+                .into_iter()
+                .map(|(stays, value)| (after_sending_label(stays).to_owned(), stays == settings.sending_stays, "after-sending", value.to_owned()))
+                .collect(),
             Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
             Part::RenewedWhen => crate::notifications::RenewedWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.renewed_when, "renewed-when", when.word().to_owned())).collect(),
             Part::ResetsWhen => crate::notifications::ResetsWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.resets_when, "resets-when", when.word().to_owned())).collect(),
@@ -2081,6 +2104,7 @@ impl SettingsScreen {
             Part::Section(section) => section.title().into(),
             Part::SendWith => send_with_label(settings.send_with).into(),
             Part::Return => return_label(settings.return_waits).into(),
+            Part::AfterSending => after_sending_label(settings.sending_stays).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
             Part::Projects => "Show".into(),
@@ -2347,6 +2371,7 @@ impl SettingsScreen {
                     Row::Projects => controls.push(button(Part::Projects)),
                     Row::SendWith => controls.push(pop(Part::SendWith)),
                     Row::Return => controls.push(pop(Part::Return)),
+                    Row::AfterSending => controls.push(pop(Part::AfterSending)),
                     Row::Language => controls.push(pop(Part::Language)),
                     Row::TalkKey => controls.push(pop(Part::TalkKey)),
                     Row::Silence => controls.push(pop(Part::Silence)),
@@ -2594,6 +2619,7 @@ impl SettingsScreen {
                     Row::PullTell => vec![Part::PullTell],
                     Row::SendWith => vec![Part::SendWith],
                     Row::Return => vec![Part::Return],
+                    Row::AfterSending => vec![Part::AfterSending],
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
                     Row::Ghostty => vec![Part::Ghostty],
@@ -3598,6 +3624,7 @@ impl SettingsScreen {
                 Part::Licences => "licences".to_owned(),
                 Part::SendWith => "send-with".to_owned(),
                 Part::Return => "return-while-working".to_owned(),
+                Part::AfterSending => "after-sending".to_owned(),
                 Part::GoOn => "go-on-at-reset".to_owned(),
                 Part::Shortcuts => "shortcuts".to_owned(),
                 Part::Ghostty => "ghostty-keys".to_owned(),

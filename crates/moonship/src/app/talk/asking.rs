@@ -814,6 +814,7 @@ impl Talk {
         let why = self.not_taken.take();
         self.composer.warning.take_if(|said| why.as_ref() == Some(said));
         let key = self.ask(request);
+        self.has_sent();
         if !words.is_empty() {
             self.keep_sent(key, J::obj().with("text", words));
             self.composer.clear();

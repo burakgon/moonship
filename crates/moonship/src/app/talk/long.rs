@@ -102,7 +102,7 @@ pub(super) mod drawn {
         talk.older(&frame);
     }
 
-    fn chat(lines: &[String]) -> Talk {
+    pub fn chat(lines: &[String]) -> Talk {
         let mut talk = Talk::made(Default::default(), &Default::default(), 1, None, false);
         hears(&mut talk, lines);
         draw(&mut talk);
@@ -374,8 +374,13 @@ pub(super) mod drawn {
                     let rows: Vec<_> = built.rows.iter().map(|row| (row.id.clone(), row.part, row.y.round() as i64, words(row))).collect();
                     (rows, talk.follow, talk.selection.clone())
                 };
-                assert_eq!(stands(&a), stands(&b), "seed {seed}, round {round}");
                 assert!((a.top - b.top).abs() < 0.5, "seed {seed}, round {round}: {} and {}", a.top, b.top);
+                let (mine, all) = (stands(&a), stands(&b));
+                if let Some(k) = (0..mine.0.len().max(all.0.len())).find(|&k| mine.0.get(k) != all.0.get(k)) {
+                    let near = |talk: &Talk| talk.built.as_ref().unwrap().1.near.clone();
+                    panic!("seed {seed}, round {round}, row {k}: {:?}, not {:?}; near {:?} and {:?} at {} after {lines:?}", mine.0.get(k), all.0.get(k), near(&a), near(&b), a.top);
+                }
+                assert_eq!((mine.1, mine.2), (all.1, all.2), "seed {seed}, round {round}");
             }
         }
     }

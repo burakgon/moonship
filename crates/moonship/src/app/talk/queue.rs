@@ -349,7 +349,7 @@ impl Talk {
                 }
             }
         }
-        self.follow_end();
+        self.has_sent();
     }
 
     /// What a press on Send All Now does, for its tip.

@@ -313,6 +313,10 @@ pub struct Talk {
     pub(super) place: super::place::Place,
     /// How many items it held as it was looked last at which can go.
     pub(super) kept: usize,
+    /// What moves the view by itself.
+    pub(super) moving: Option<super::moving::Moving>,
+    /// Who sends from further up goes on reading there.
+    pub(super) sending_stays: bool,
     pub(super) paths: super::paths::Paths,
     pub(super) numbers: super::pulls::numbers::Numbers,
     pub(super) pages: super::visual::Pages,
@@ -526,6 +530,9 @@ pub(super) const TERMINAL: &str = "terminal";
 /// That of a note about a file that was not copied: once more (0.50).
 pub(super) const COPY_AGAIN: &str = "copy-again";
 
+/// The one of a note that says it could not start, which starts it again.
+const START_AGAIN: &str = "start-again";
+
 /// What a chat asks the window to do.
 #[derive(Debug, Clone)]
 pub enum Want {
@@ -696,6 +703,8 @@ impl Talk {
             follow: true,
             place: Default::default(),
             kept: 0,
+            moving: None,
+            sending_stays: false,
             told: 0.,
             paths: Default::default(),
             numbers: Default::default(),
@@ -1265,6 +1274,9 @@ impl Talk {
         let end = (height - room).max(start);
         if self.follow {
             self.top = end;
+        } else if self.place.goes_to_top() {
+            self.top = start;
+            self.place.go_to_top(self.conv.more);
         }
         self.settle_note(room, end);
         self.top = self.top.clamp(start, end);
@@ -1312,12 +1324,19 @@ impl Talk {
         }
     }
 
-    /// Scrolls by `dy` points; following again at the end.
+    /// Scrolls by `dy` points.
     pub fn scroll(&mut self, frame: &Frame, dy: f64) {
+        self.moving = None;
+        self.moves(frame, -dy);
+    }
+
+    /// Goes on by so many points, up for less than none; following again at
+    /// the end.
+    pub(super) fn moves(&mut self, frame: &Frame, by: f64) {
         let (_, end) = self.settle(frame);
         // Somebody who moves on by themself is taken nowhere any more.
         self.reading.bring = None;
-        self.top = (self.top - dy).clamp(-self.under_card(frame), end);
+        self.top = (self.top + by).clamp(-self.under_card(frame), end);
         self.follow = end - self.top <= 1.;
         if self.follow {
             self.reading.at_end(&self.conv);
@@ -1326,25 +1345,33 @@ impl Talk {
     }
 
     pub fn follow_end(&mut self) {
-        self.follow = true;
+        (self.follow, self.moving) = (true, None);
         self.reading.at_end(&self.conv);
+    }
+
+    /// The person sent something, or answered: they see what comes of it,
+    /// unless they are to stay where they read. One at the end stays there.
+    pub(super) fn has_sent(&mut self) {
+        if !self.sending_stays {
+            self.follow_end();
+        }
     }
 
     /// Shows content point `y` at the top of the feed, a little below it.
     pub(super) fn show_at(&mut self, y: f64) {
-        self.follow = false;
+        (self.follow, self.moving) = (false, None);
         self.place.moved();
         self.top = (y - 12.).max(0.);
     }
 
+    /// To the beginning of the conversation: as long as older items come, it
+    /// goes on there with them.
     pub fn scroll_top(&mut self, frame: &Frame) {
-        self.follow = false;
+        (self.follow, self.moving) = (false, None);
         self.top = -self.under_card(frame);
+        self.reading.bring = None;
         self.place.moved();
-    }
-
-    pub fn page_by(&mut self, frame: &Frame, pages: f64) {
-        self.scroll(frame, pages * frame.height() * 0.85);
+        self.place.go_to_top(self.conv.more);
     }
 
     /// Whether there are older items to ask for, and somebody to ask.
@@ -1362,7 +1389,7 @@ impl Talk {
             return;
         }
         let near = (1.25 * frame.height()).max(700.);
-        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.back_is_far() || self.find_page().is_some_and(|(page, _)| page);
+        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.place.goes_to_top() || self.back_is_far() || self.find_page().is_some_and(|(page, _)| page);
         if !far && !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
             return;
         }
@@ -1772,6 +1799,10 @@ impl Talk {
                     }
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
+                        // It starts, with the first message.
+                        if action == START_AGAIN {
+                            self.has_sent();
+                        }
                     }
                     Act::Copy(id) => self.copy_item(id),
                     Act::CopyOut(id) => self.copy_out(id),
@@ -1885,7 +1916,7 @@ impl Talk {
     /// What the pointer went on choosing, in the text or in the message's
     /// field, stays as it is now.
     pub fn end_selecting(&mut self) {
-        self.selecting = None;
+        (self.selecting, self.moving) = (None, None);
         self.choose_no_lines();
         self.field().field.dragging = false;
     }
@@ -1893,6 +1924,15 @@ impl Talk {
     /// The words or the lines go on by words or lines, and what the press
     /// took stays in.
     pub fn mouse_drag(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
+        let chooses = self.choose_on(frame, x, y);
+        if chooses {
+            self.pulls(frame, x, y);
+        }
+        chooses
+    }
+
+    /// The same, as the conversation goes on under a pointer that is held.
+    pub(super) fn choose_on(&mut self, frame: &Frame, x: f64, y: f64) -> bool {
         let (height, _) = self.settle(frame);
         let y = y.clamp(f64::from(frame.feed.y), f64::from(frame.feed.y + frame.feed.height - 1));
         if self.choose_to(self.origin(frame, height), frame.scale, y) {
@@ -1917,6 +1957,7 @@ impl Talk {
     }
 
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
+        self.moving = None;
         self.note_left();
         if self.chose_lines() {
             return;

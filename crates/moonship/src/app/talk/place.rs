@@ -41,6 +41,8 @@ pub(super) struct Place {
     back: Option<Back>,
     /// Since when the end is read.
     ended: Option<Instant>,
+    /// Somebody goes to the beginning, which is still to come.
+    to_top: bool,
 }
 
 /// A row that stays where it is as the rows are laid out next.
@@ -68,7 +70,16 @@ struct Back {
 impl Place {
     /// The person moved the view.
     pub fn moved(&mut self) {
-        (self.pages, self.back) = (0, None);
+        (self.pages, self.back, self.to_top) = (0, None, false);
+    }
+
+    /// They go to the beginning, while more `comes`.
+    pub fn go_to_top(&mut self, comes: bool) {
+        self.to_top = comes;
+    }
+
+    pub fn goes_to_top(&self) -> bool {
+        self.to_top
     }
 
     /// Whether what was pressed is to stay where it is.

@@ -55,7 +55,7 @@ impl Talk {
             GoesOn::Held => J::obj().with("do", "go"),
             GoesOn::Turn { note, .. } => J::obj().with("do", "act").with("id", note).with("action", CARRY_ON),
         });
-        self.follow_end();
+        self.has_sent();
         true
     }
 

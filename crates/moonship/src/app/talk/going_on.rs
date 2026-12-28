@@ -397,6 +397,7 @@ impl Talk {
                     None => J::obj().with("do", "send").with("text", WORDS).with("files", J::Arr(vec![])).with("when", "now"),
                 };
                 self.ask(ask);
+                self.has_sent();
             }
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::More => {

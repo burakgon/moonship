@@ -781,13 +781,17 @@ impl Talk {
             }
         }
         (a.said, a.told, a.unheard) = (None, true, false);
-        let id = ask.id.clone();
+        let (id, none) = (ask.id.clone(), answers.members().is_empty());
         self.answer_sent = Some(Instant::now());
         let mut request = J::obj().with("do", "answer").with("ask", id).with("answers", answers);
         if !notes.members().is_empty() {
             request.set("notes", notes);
         }
         self.ask(request);
+        // Whom none of it was for only put the card away.
+        if !none {
+            self.has_sent();
+        }
     }
 
     /// Whether a key alone would choose or answer in the question shown.

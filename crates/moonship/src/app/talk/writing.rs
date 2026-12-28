@@ -1064,7 +1064,7 @@ impl Talk {
         }
         self.composer.keep();
         self.say_draft(true);
-        self.follow_end();
+        self.has_sent();
         self.went = Some(Instant::now());
         true
     }
@@ -1214,7 +1214,7 @@ impl Talk {
             request.set("instead", id);
         }
         self.ask(request);
-        self.follow_end();
+        self.has_sent();
     }
 
     /// Whether a press on what stands under message `id` is the second of a
@@ -1478,7 +1478,7 @@ impl Talk {
         let Some((id, _)) = self.queued().first().cloned() else { return };
         if self.can("move") {
             self.ask(J::obj().with("do", "now").with("id", id));
-            self.follow_end();
+            self.has_sent();
         }
     }
 
@@ -2371,7 +2371,7 @@ impl Talk {
             Press::Undo => self.undo(),
             Press::SendNow(id) => {
                 self.ask(J::obj().with("do", "now").with("id", id));
-                self.follow_end();
+                self.has_sent();
             }
             Press::ClearAll => {
                 let all: Vec<String> = self.queued().into_iter().map(|(id, _)| id).collect();
@@ -2424,6 +2424,7 @@ impl Talk {
             }
             Press::Go => {
                 self.ask(J::obj().with("do", "go"));
+                self.has_sent();
             }
             Press::Offer => self.take_offer(),
             Press::Unsent => self.move_here(),

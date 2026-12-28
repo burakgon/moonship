@@ -46,6 +46,7 @@ mod long;
 pub(crate) mod looking;
 mod marking;
 mod messages;
+mod moving;
 pub mod markdown;
 pub(crate) mod mentions;
 mod menu;
@@ -212,6 +213,9 @@ pub(crate) struct Talks {
     /// Return makes a message wait its turn while the agent works, as the
     /// settings say.
     pub return_waits: bool,
+    /// Who sends from further up in a chat goes on reading there, as the
+    /// settings say.
+    pub sending_stays: bool,
     /// The window is the one in front: what its chats show is seen.
     pub in_front: bool,
     /// And what is written in them may come word by word: the system asks for
@@ -546,6 +550,10 @@ impl Talks {
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             talk.even = visible && self.even;
+            if visible && talk.moves_on() {
+                view.request_frame();
+                redraw = true;
+            }
             if talk.poll() | talk.sends_once_ready() {
                 redraw |= visible;
                 self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..))));
@@ -558,6 +566,7 @@ impl Talks {
                 }
             }
             talk.composer.return_waits = self.return_waits;
+            talk.sending_stays = self.sending_stays;
             if talk.route.same(route) {
                 talk.beside = bar.stands_beside(talk.terminal, talk.folder()).map(|at| at.folder).collect();
                 let project = project_of(route, bar, talk.terminal, talk.composer.project.clone());
@@ -1074,11 +1083,7 @@ impl Talks {
                 }
                 // Close Tab closes the chat's own small card alone.
                 Command::CloseTerminal if talk.reading.card_open() => talk.reading.close(),
-                // The list of what goes on has them while it is open.
-                Command::PageUp if talk.page_list(&frame, 1.) => {}
-                Command::PageDown if talk.page_list(&frame, -1.) => {}
-                Command::PageUp => talk.page_by(&frame, 1.),
-                Command::PageDown => talk.page_by(&frame, -1.),
+                Command::PageUp | Command::PageDown => talk.page_by(&frame, *n == Command::PageUp as isize, None, desktop::window::less_motion()),
                 Command::PreviousMessage => {
                     talk.step_message(false);
                 }
@@ -1092,6 +1097,7 @@ impl Talks {
                 _ => return None,
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.renaming.is_some() => talk.rename_key(view, k),
+            Event::Key(k) if talk.page_key(&frame, k, scale, desktop::window::less_motion()) => {}
             Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && talk.reading.card_open() => talk.reading.close(),
             // The card about the conversation, open: a number pressed for it
             // puts it away, and answers nothing under it.
@@ -1341,6 +1347,7 @@ impl Talks {
                 talk.takes_helps(bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 let _size = size::held();
+                talk.move_on(&frame, talk.focused);
                 talk.show_found(&frame);
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
                 if talk.says_away() {

@@ -452,7 +452,7 @@ struct Pulled {
 /// How many rows a second the history goes, on if positive, under a pointer
 /// held so many rows past the edge: at a pace to stop at a row by there, and
 /// the faster the further out.
-fn pull_pace(past: f64) -> f64 {
+pub(super) fn pull_pace(past: f64) -> f64 {
     if past == 0.0 { 0.0 } else { past.signum() * (12.0 + 14.0 * past.abs()).min(160.0) }
 }
 
