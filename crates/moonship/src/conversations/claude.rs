@@ -123,6 +123,13 @@ const TITLES: [(&str, &str); 4] = [
     (r#"{"type":"last-prompt","lastPrompt":"#, "lastPrompt"),
 ];
 
+/// What a line of its record says it is called, and whether its person said
+/// so, where it is one of those that do.
+pub(crate) fn called(line: &str) -> Option<(bool, String)> {
+    let (at, (_, key)) = TITLES[..2].iter().enumerate().find(|(_, (prefix, _))| line.starts_with(prefix))?;
+    Some((at == 0, super::titled(J::parse_agent(line)?.str(key)?)?))
+}
+
 /// What its beginning tells.
 #[derive(Default)]
 struct Head {

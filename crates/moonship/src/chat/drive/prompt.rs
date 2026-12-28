@@ -320,6 +320,13 @@ pub fn said_to(screen: &Screen, command: &str) -> Option<String> {
     rows[typed + 1..].iter().find_map(|row| row.trim_start().strip_prefix('⎿').map(|said| said.trim().to_owned()))
 }
 
+/// The row over the prompt, where Claude Code says at the right what came of
+/// a command while an answer runs.
+pub fn over(screen: &Screen) -> Option<String> {
+    let (above, _) = rules(screen)?;
+    Some(row(screen, above.checked_sub(1)?, 0).0.trim().to_owned())
+}
+
 /// What stands under the line, broken over rows in a narrow Terminal.
 fn under(screen: &Screen, below: usize) -> String {
     let rows: Vec<String> = (below + 1..screen.size().1 as usize).map(|at| row(screen, at, 0).0).collect();

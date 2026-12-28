@@ -662,6 +662,8 @@ STATE:
                                           of its own what it guesses once a turn a person began is over (0.51), until
                                           the next message or turn: a client shows it in its own empty field, where one
                                           key or touch takes it
+     "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
+                                          does. Not told of a Helper
      "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
                                           failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
                                           `turn` items neither `began` nor `ms`. Its options are "model", always
@@ -2313,6 +2315,29 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      beside the model, `shown` ("Fast", "Ultracode")
                                                                      while on, kept in the head by their names, and hold
                                                                      for this conversation and its copies alone
+    {"key","do":"name","text":"Mend the parser"}                     what this conversation is called (0.52), where `can`
+                                                                     has "name", which it has once something was said in
+                                                                     it. The answer has the `name` it goes by then, at
+                                                                     most 120 letters in one line. An agent that keeps
+                                                                     names is given it and has it in its own list:
+                                                                     Claude Code its own title, in a Terminal by
+                                                                     `/rename`, also while an answer runs; Codex and Pi
+                                                                     as their own programs do. Refused there, all stays
+                                                                     as it was. Of another agent the journal keeps it,
+                                                                     `"named":true` in the head, and what that agent
+                                                                     calls the conversation later is no other name.
+                                                                     A new conversation in the same chat has none
+    {"key","do":"name","anew":true,"how"?,"profile"?}                → {"re","name","by":"Claude Code"}: a name made of
+                                                                     what was said since the conversation began, by the
+                                                                     program that writes commit messages for this person,
+                                                                     beside the conversation and with no tool. Nothing
+                                                                     goes by it before it is sent back as `text`. `how`
+                                                                     is what the person wants of every name, `profile`
+                                                                     whose program writes it: without, that of the
+                                                                     conversation itself, so that what was said goes to
+                                                                     no other account, and for an agent that writes
+                                                                     nothing beside a conversation the first here that
+                                                                     does. It may take two and a half minutes
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
                                                                      (0.29), and of Pi (0.38): a new conversation
                                                                      begins, said by a note;

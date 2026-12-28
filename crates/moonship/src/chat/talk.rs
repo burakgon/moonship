@@ -19,6 +19,7 @@ pub use anew::{BY_A_PERSON, NEW, OTHER};
 mod back;
 mod before;
 mod beside;
+mod called;
 mod carry_on;
 mod carried;
 mod find;
@@ -411,6 +412,8 @@ pub struct Talk {
     pub helper: bool,
     /// The pictures each answer names, by its text, as last looked at.
     named: HashMap<String, Named>,
+    /// The names given to an agent that has not answered yet, by the request.
+    naming: Vec<(String, String)>,
     /// Of what waits, the messages sent since the queue is held, which wait
     /// for the agent alone: what holds the others does not hold these.
     past: Vec<String>,
@@ -611,6 +614,7 @@ impl Talk {
             outside_git: false,
             helper: false,
             named: HashMap::new(),
+            naming: Vec::new(),
             past: Vec::new(),
             wrote: false,
             edited: Vec::new(),
@@ -947,8 +951,8 @@ impl Talk {
     }
 
     /// What the conversation is called: as its agent names it, or a person
-    /// did there, else by the first thing a person said in it, which is
-    /// kept until another begins in this chat. Nothing before that.
+    /// did, else by the first thing a person said in it, which is kept until
+    /// another begins in this chat. Nothing before that.
     pub fn title(&mut self) -> Option<&str> {
         if self.head.str("title").is_none()
             && let Some(said) = self.first_said()
@@ -1884,6 +1888,7 @@ impl Talk {
             }
             Event::Chosen(id, value) => self.chosen(id, &J::Str(value)),
             Event::Head(change) => {
+                let change = self.but_its_name(change);
                 // An agent that went on from where it went back to cannot
                 // undo that any more, whatever it went on with.
                 let over = self.head.str("before").is_some() && change.get("before") == Some(&J::Null);
@@ -1899,6 +1904,7 @@ impl Talk {
                 if let Err(refusal) = &result {
                     self.plan_refused(&key, &refusal.why);
                 }
+                let result = self.named_there(&key, result);
                 self.later.answer(&key, result, driver.given());
             }
             // The program's own, which asked for it (`host::takeback`).
@@ -2166,6 +2172,9 @@ impl Talk {
         if files {
             can.push(J::from("rules"));
         }
+        if self.can_be_named() {
+            can.push(J::from("name"));
+        }
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
@@ -2184,6 +2193,8 @@ impl Talk {
         }
         if self.helper {
             state.set("helper", true);
+        } else if let Some(title) = self.head.str("title") {
+            state.set("title", title);
         }
         state.set("form", self.told.str("form").unwrap_or("chat"));
         self.tell_onward(&mut state);
@@ -2460,6 +2471,10 @@ impl Talk {
                     }
                 }
                 "option" => self.option(request, driver),
+                "name" => match self.name(&key, request, driver) {
+                    Some(result) => result,
+                    None => return String::new(),
+                },
                 // One for another folder is not in the record yet.
                 "now" if self.helper && request.str("id").is_some_and(|id| self.for_another(id)) => self.send_now(request, driver),
                 // Its place and its words are the record's: taken out of it,
@@ -3536,6 +3551,8 @@ mod tests {
         woken: usize,
         /// It types in a Terminal, and tells as a message goes.
         types: bool,
+        /// It keeps names of its conversations.
+        pub(in crate::chat::talk) names: bool,
     }
 
     impl Taker {
@@ -3564,7 +3581,10 @@ mod tests {
         fn takes_a_moment(&self, _what: &str) -> bool {
             self.moment
         }
-        fn asks(&mut self, key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
+        fn asks(&mut self, key: &str, what: &str, _request: &J) -> Result<Option<J>, String> {
+            if what == "name" && !self.names {
+                return Err(super::super::asked::NOT_HERE.into());
+            }
             self.asked.push(key.to_owned());
             Ok(None)
         }

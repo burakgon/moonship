@@ -93,6 +93,17 @@ impl Later {
     /// Runs `look`, at `what`, off the program's loop; its result answers
     /// `key`.
     pub(super) fn job(&mut self, what: &'static str, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
+        self.begin(what, key, keep, LATE, look);
+    }
+
+    /// The same for what takes longer than a look, as an agent that writes
+    /// something beside the conversation: given up after `patience`, and not
+    /// kept.
+    pub(super) fn long(&mut self, what: &'static str, key: &str, patience: Duration, work: impl FnOnce() -> Result<J, String> + Send + 'static) {
+        self.begin(what, key, false, patience, work);
+    }
+
+    fn begin(&mut self, what: &'static str, key: &str, keep: bool, patience: Duration, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
         self.stuck.retain(|job| job.heard.try_recv() == Err(mpsc::TryRecvError::Empty));
         if self.stuck.iter().any(|job| job.what == what) {
             self.done.push((key.to_owned(), line(key, Err(SLOW.into())), false));
@@ -103,7 +114,7 @@ impl Later {
             let _ = tell.send(look());
         });
         match spawned {
-            Ok(_) => self.jobs.push(Job { what, key: key.to_owned(), keep, heard, until: Instant::now() + LATE }),
+            Ok(_) => self.jobs.push(Job { what, key: key.to_owned(), keep, heard, until: Instant::now() + patience }),
             Err(_) => self.done.push((key.to_owned(), line(key, Err("Moonship could not look now. Try again.".into())), false)),
         }
     }

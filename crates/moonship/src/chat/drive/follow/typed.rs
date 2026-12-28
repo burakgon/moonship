@@ -78,10 +78,7 @@ impl Line {
             (At::In, _) => return None,
             (At::Out, _) => Next::Never(open::unsent()),
             (At::Shows, _) => self.shown(screen),
-            (_, Stands::Empty) => {
-                (self.at, self.looks) = (At::Shows, 0);
-                Next::Type(format!("\x1b[200~{}\x1b[201~", self.line).into_bytes())
-            }
+            (_, Stands::Empty) => self.types(),
             (At::Looks, Stands::Words) if prompt(screen).is_some_and(|prompt| prompt.stays()) => Next::Never(open::unsent()),
             (At::Looks, Stands::Words) => {
                 (self.at, self.looks) = (At::Aside, 0);
@@ -91,6 +88,11 @@ impl Line {
             (At::Aside, _) if self.looks < LOOKS => Next::Wait,
             (At::Aside, _) => Next::Never(open::unsent()),
         })
+    }
+
+    fn types(&mut self) -> Next {
+        (self.at, self.looks) = (At::Shows, 0);
+        Next::Type(format!("\x1b[200~{}\x1b[201~", self.line).into_bytes())
     }
 
     /// Return, once the line shows. A long one may show its end alone, or a
@@ -185,6 +187,40 @@ impl Errand for Compact {
             },
             _ => Next::Wait,
         }
+    }
+}
+
+/// `/rename`, with the name: Claude Code takes it at once, also while an
+/// answer runs, and says so under the line, or at the prompt's side then.
+#[derive(Debug)]
+pub(super) struct Rename {
+    line: Line,
+    name: String,
+}
+
+/// How it says that the conversation has its name.
+const NAMED: &str = "Session renamed to: ";
+
+impl Rename {
+    /// None where a line cannot hold the name.
+    pub(super) fn new(name: &str) -> Option<Rename> {
+        let line = format!("/rename {name}");
+        (closed(&line) == line && line.chars().count() <= LINE).then(|| Rename { line: Line::new(line), name: name.to_owned() })
+    }
+}
+
+impl Errand for Rename {
+    fn next(&mut self, screen: &Screen) -> Next {
+        if self.line.at == At::Looks && prompt::stands(screen) == Stands::Works {
+            let empty = prompt(screen).is_some_and(|prompt| prompt.draft.is_empty());
+            return if empty { self.line.types() } else { Next::Later(open::unsent()) };
+        }
+        if let Some(next) = self.line.next(screen) {
+            return next;
+        }
+        let under = prompt::said_to(screen, &self.line.line).is_some_and(|said| said.starts_with(NAMED));
+        let over = || prompt::over(screen).is_some_and(|said| said.contains(&format!("{NAMED}{}", self.name)));
+        if under || over() { Next::Done } else { Next::Wait }
     }
 }
 
@@ -489,6 +525,25 @@ mod tests {
         // Others are put aside already: they would be lost.
         let two = screen(&["\x1b[2m◐ medium · /effort · draft stashed", RULE, "❯ half a thought", RULE]);
         assert_eq!(Command::clear(&[]).unwrap().next(&two), Next::Never(open::unsent()));
+    }
+
+    /// Nobody waits for an answer to end to name its conversation; words that
+    /// stand in the prompt meanwhile cannot be put aside.
+    #[test]
+    fn a_name_goes_in_also_while_an_answer_runs_and_is_there_once_claude_code_says_so() {
+        let mut rename = Rename::new("Mend the parser").unwrap();
+        goes_in(&mut rename, "/rename Mend the parser");
+        waits(&mut rename, &quiet(), 3);
+        let said = screen(&["❯ /rename Mend the parser", "  ⎿  Session renamed to: Mend the parser", RULE, "❯ ", RULE, "  ⏸ manual mode on"]);
+        assert_eq!(rename.next(&said), Next::Done);
+        let works = |over: &str, draft: &str| screen(&[over, RULE, &format!("❯ {draft}"), RULE, "  ⏸ manual mode on · esc to interrupt"]);
+        let mut rename = Rename::new("Ünlü “ad” — şöyle").unwrap();
+        assert_eq!(rename.next(&works("", "half a thought")), Next::Later(open::unsent()));
+        assert_eq!(keys(rename.next(&works("", ""))), "\x1b[200~/rename Ünlü “ad” — şöyle\x1b[201~");
+        assert_eq!(keys(rename.next(&works("", "/rename Ünlü “ad” — şöyle"))), "\r");
+        assert_eq!(rename.next(&works("        Session renamed to: Mend the parser", "")), Next::Wait);
+        assert_eq!(rename.next(&works("        Session renamed to: Ünlü “ad” — şöyle", "")), Next::Done);
+        assert!(Rename::new(&"a".repeat(LINE)).is_none(), "Claude Code makes a mark of a longer line");
     }
 
     #[test]

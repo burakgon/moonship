@@ -136,3 +136,98 @@ fn an_antigravity_in_a_terminal_is_called_by_the_first_message_of_what_it_shows(
     say(&ms, &id, "something else", "• You said: something else", 1);
     called(&ms, &id, "something else");
 }
+
+/// The name a person gives a conversation is its agent's, where that keeps
+/// names; of another the chat keeps it. Either way it is found by it once
+/// its tab is closed.
+#[test]
+fn a_name_one_gives_a_conversation_is_its_agents_too_and_stays_once_its_tab_is_closed() {
+    let ms = agents();
+    std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+    for (program, words) in [("claude", super::claude::STAND_IN), ("codex", include_str!("shared.pl")), ("pi", include_str!("pi.pl")), ("agy", include_str!("acp.pl"))] {
+        write_program(&ms.dir.join("bin").join(program), words.as_bytes());
+    }
+    for agent in ["claude", "codex", "pi", "antigravity"] {
+        let (id, mut client) = chat(&ms, &["--agent", agent]);
+        // There is nothing yet to be named.
+        let early = client.ask(r#"{"do":"name","text":"Too early"}"#);
+        assert!(early.contains("It has a name once something was said in it."), "{agent}: {early}");
+        send(&mut client, "hello there");
+        turn(&mut client, "done");
+        let name = format!("Mend the parser with {agent}");
+        let told = client.ask_lines(&format!(r#"{{"do":"name","text":"  Mend the   parser with {agent}\n"}}"#));
+        assert!(told.last().unwrap().contains(&format!(r#""ok":true,"name":"{name}""#)), "{agent}: {told:#?}");
+        client.told(&told, |line| line.contains(r#""state":{"phase""#) && line.contains(&format!(r#""title":"{name}""#)) && line.contains(r#""name""#));
+        called(&ms, &id, &name);
+        // What its agent makes up later is no other name.
+        send(&mut client, "titled Something else");
+        turn(&mut client, "done");
+        called(&ms, &id, &name);
+        let (_, session) = kept(&ms, &id);
+        drop(client);
+        ms.ok(&["close", &id]);
+        let list = ms.ok(&["projects", "conversations"]);
+        assert!(list.contains(&name), "{agent}: {list}");
+        let (resumed, _client) = chat(&ms, &["--agent", agent, "--resume", &session]);
+        called(&ms, &resumed, &name);
+    }
+    // One its agent refuses changes nothing, and is said.
+    let (id, mut client) = chat(&ms, &["--agent", "claude"]);
+    send(&mut client, "hello there");
+    turn(&mut client, "done");
+    std::fs::write(ms.dir.join("home/unnamed"), "").unwrap();
+    let refused = client.ask(r#"{"do":"name","text":"Mend it"}"#);
+    assert!(refused.contains("no space left on device"), "{refused}");
+    called(&ms, &id, "hello there");
+}
+
+/// In a conversation that goes on in its Terminal Claude Code's own program
+/// is told, also while an answer runs, and what a person calls it there the
+/// chat goes by as well.
+#[test]
+fn a_name_goes_into_claude_codes_own_program_and_comes_from_there() {
+    let ms = agents();
+    let id = super::follow::claude_terminal(&ms);
+    super::follow::boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let named = |client: &mut Client, name: &str| {
+        let told = client.ask_lines(&format!(r#"{{"do":"name","text":"{name}"}}"#));
+        assert!(told.last().unwrap().contains(&format!(r#""ok":true,"name":"{name}""#)), "{told:#?}");
+        client.told(&told, |line| line.contains(&format!(r#""title":"{name}""#)));
+        assert_eq!(super::claude::log(&ms).matches(&format!("rename {name}\n")).count(), 1);
+    };
+    // Words that stand in its prompt are put aside for it, and back again.
+    ms.ok(&["write", &id, "half a thought"]);
+    super::follow::shows(&ms, &id, "❯ half a thought");
+    named(&mut client, "Mend the parser");
+    super::follow::shows(&ms, &id, "❯ half a thought");
+    ms.ok(&["write", &id, "\x15"]);
+    say(&ms, &id, "status working", "told", 1);
+    client.until(|line| line.contains(r#""phase":"working""#));
+    named(&mut client, "Mend the “lexer”");
+    say(&ms, &id, "status idle", "told", 2);
+    // Its person names it there.
+    ms.ok(&["write", &id, "/rename Son satır düşüyor\r"]);
+    client.until(|line| line.contains(r#""title":"Son satır düşüyor""#));
+}
+
+/// The agent that writes commit messages for this person makes a name of
+/// what was said, and the conversation has it only once it is sent back.
+#[test]
+fn a_name_is_made_of_what_was_said_and_changes_nothing_until_it_is_sent_back() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let (id, mut client) = chat(&ms, &["--agent", "claude"]);
+    send(&mut client, "hello there");
+    turn(&mut client, "done");
+    let failed = client.ask(r#"{"do":"name","anew":true}"#);
+    assert!(failed.contains(r#""error":""#), "{failed}");
+    std::fs::write(ms.dir.join("home/writes"), "Name: “Son satır düşüyor”.\n\nIt is about the parser.").unwrap();
+    let made = client.ask(r#"{"do":"name","anew":true,"how":"Begin with the file"}"#);
+    assert!(made.contains(r#""name":"Son satır düşüyor","by":"Claude Code""#), "{made}");
+    let given = std::fs::read_to_string(ms.dir.join("home/given")).unwrap();
+    assert!(given.contains("PERSON:\nhello there") && given.contains("AGENT:\nYou said: hello there") && given.contains("Begin with the file"), "{given}");
+    called(&ms, &id, "hello there");
+    assert!(client.ask(r#"{"do":"name","text":"Son satır düşüyor"}"#).contains(r#""ok":true"#));
+    called(&ms, &id, "Son satır düşüyor");
+}

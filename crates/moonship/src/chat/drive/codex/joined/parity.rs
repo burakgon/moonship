@@ -102,6 +102,10 @@ impl Joined {
                 }
                 self.call("thread/shellCommand", thread().with("command", line), For::Look(key.to_owned(), "done"));
             }
+            // As `/rename` does there: every client of it hears of it.
+            ("name", _) => {
+                self.call("thread/name/set", thread().with("name", request.str("text").unwrap_or_default()), For::Look(key.to_owned(), "done"));
+            }
             ("review", _) => {
                 if self.session.is_empty() {
                     return Err("Say something to Codex first: a review runs in its conversation.".into());

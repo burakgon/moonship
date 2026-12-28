@@ -1,10 +1,11 @@
 //! What a client chooses in the chat of a conversation that goes on in its
 //! Terminal: the model, how hard it thinks, what Claude Code may do unasked,
-//! and Compact. Claude Code's own program takes each as from a person's keys
-//! ([`super::typed`]), one at a time, while it is quiet; Compact by Moonship's
-//! mod where that is there. What holds is read from what it writes down and
-//! from what stands beside its prompt: a person chooses there as well.
-use super::typed::{Choice, Compact, Pick, Round, free};
+//! Compact, and what the conversation is called. Claude Code's own program
+//! takes each as from a person's keys ([`super::typed`]), one at a time, while
+//! it is quiet; Compact by Moonship's mod where that is there, and a name also
+//! while an answer runs. What holds is read from what it writes down and from
+//! what stands beside its prompt: a person chooses there as well.
+use super::typed::{Choice, Compact, Pick, Rename, Round, free};
 use super::way::Way;
 use super::*;
 use crate::chat::drive::alone::{Errand, Went};
@@ -34,13 +35,15 @@ enum What {
     Mode(String),
     /// With what the summary should keep.
     Compact(String),
+    /// What the conversation is to be called.
+    Name(String),
 }
 
 impl What {
     /// Why it is not done, where nobody can say more.
     fn not(&self) -> Refusal {
         match self {
-            What::Compact(_) => open::in_the_terminal(),
+            What::Compact(_) | What::Name(_) => open::in_the_terminal(),
             _ => open::choose_there(),
         }
     }
@@ -51,7 +54,7 @@ impl What {
             What::Model(value) => Some(("model", value)),
             What::Effort(value) => Some(("effort", value)),
             What::Mode(value) => Some(("mode", value)),
-            What::Compact(_) => None,
+            What::Compact(_) | What::Name(_) => None,
         }
     }
 
@@ -59,6 +62,7 @@ impl What {
     fn works(&self) -> Refusal {
         match self {
             What::Compact(_) => "Compact once it is quiet.".into(),
+            What::Name(_) => "Something else goes into the Terminal now. Try again in a moment.".into(),
             _ => open::works(),
         }
     }
@@ -246,6 +250,7 @@ impl Follow {
             What::Effort(level) => self.reader.effort.as_ref() == Some(level),
             What::Mode(mode) => self.reader.mode.as_ref() == Some(mode),
             What::Compact(_) => false,
+            What::Name(name) => self.reader.called.person() == Some(name),
         }
     }
 
@@ -301,6 +306,7 @@ impl Follow {
         let value = request.str("value").unwrap_or_default().to_owned();
         let what = match (what, id) {
             ("compact", _) => What::Compact(request.str("words").unwrap_or_default().to_owned()),
+            ("name", _) => What::Name(request.str("text").unwrap_or_default().to_owned()),
             (_, "model") => What::Model(value.clone()),
             (_, "effort") => What::Effort(value.clone()),
             (_, "mode") => What::Mode(value.clone()),
@@ -308,7 +314,8 @@ impl Follow {
         };
         let said = match self.told.status.as_str() {
             _ if self.is_so(&what) && self.chosen.changes.is_empty() => Some(Ok(J::obj())),
-            "working" => Some(Err(what.works())),
+            // A name is taken while an answer runs, too.
+            "working" if !matches!(what, What::Name(_)) => Some(Err(what.works())),
             "blocked" => Some(Err(open::asks())),
             _ => None,
         };
@@ -348,7 +355,9 @@ impl Follow {
             return self.chosen.changes.push_front(change);
         };
         let went = way.tick(&mut self.watch, &mut self.line, self.told.pid, now);
-        self.went(change, went);
+        // Its record may say so before the screen is read again.
+        let named = matches!(change.what, What::Name(_)) && self.is_so(&change.what);
+        self.went(change, if named { Went::Done } else { went });
     }
 
     /// What the mod said to what it was asked with number `n`, or that it
@@ -397,6 +406,10 @@ impl Follow {
                 Box::new(Choice::new(Pick::Effort(level.clone())))
             }
             What::Mode(mode) => Box::new(Round::new(mode)),
+            What::Name(name) => {
+                not("/rename")?;
+                Box::new(Rename::new(name).ok_or_else(|| what.not())?)
+            }
             What::Compact(words) => {
                 let mut asks = J::obj().with("do", "compact");
                 if !words.trim().is_empty() {
@@ -424,7 +437,7 @@ impl Follow {
                 self.chosen.enters(mode, None);
                 self.reader.enters(mode.clone());
             }
-            What::Compact(_) => {}
+            What::Compact(_) | What::Name(_) => {}
         }
         self.chosen.again();
         self.tell_state();

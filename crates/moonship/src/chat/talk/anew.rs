@@ -33,7 +33,7 @@ pub(super) struct Begins {
 impl Talk {
     /// From which of its items on the conversation is the one that goes on:
     /// behind the last line that says another began.
-    fn begun(&self) -> usize {
+    pub(super) fn begun(&self) -> usize {
         let line = |e: &Entry| e.kind == "note" && self.item(&e.id).is_some_and(|item| begins(&item));
         self.entries.iter().rposition(line).map_or(0, |at| at + 1)
     }
@@ -57,7 +57,7 @@ impl Talk {
             line.set("of", NEW);
         }
         if line.str("id").is_none_or(|id| !self.ids.contains_key(id)) {
-            self.set_head("title", J::Null);
+            self.goes_by_none();
             self.secrets_end();
         }
     }

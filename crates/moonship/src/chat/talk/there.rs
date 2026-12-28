@@ -126,7 +126,7 @@ impl Talk {
             }
         }
         self.settle_back();
-        self.set_head("title", J::Null);
+        self.goes_by_none();
         self.secrets_end();
         self.draft_goes_on();
         self.since = at.unwrap_or(self.next_at);

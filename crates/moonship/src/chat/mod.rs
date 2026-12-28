@@ -47,6 +47,7 @@ pub(crate) use host::{MOVED_ON, STAYS};
 pub mod failed;
 pub(crate) mod form;
 mod lost;
+mod naming;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;

@@ -59,6 +59,17 @@ logged('parent', getppid());
 logged('mark', $ENV{MOONSHIP_CHAT} // '', 'token', defined $ENV{OSC7577_TOKEN} ? 'yes' : 'no');
 # Whether it may show its list of sessions, as the variable that turns it off has it.
 logged('list', $ENV{CLAUDE_CODE_DISABLE_AGENT_VIEW} // 'unsaid');
+# Asked to write something beside every conversation, it answers with what stands in `writes` of its home, once it
+# kept what it was given in `given`.
+if ("@ARGV" =~ /--output-format json --no-session-persistence/) {
+    my $given = join '', <STDIN>;
+    open my $to, '>', "$ENV{HOME}/given" or die "given: $!"; print $to $given; close $to;
+    open my $from, '<:encoding(UTF-8)', "$ENV{HOME}/writes" or exit 1;
+    print $json->encode({ type => 'result', subtype => 'success', is_error => JSON::PP::false, result => join('', <$from>) }), "\n";
+    exit 0;
+}
+# What the conversation is called, as its person wants it, at the end of its record.
+sub calls { my $name = JSON::PP->new->utf8->allow_nonref->encode($_[0]); open my $to, '>>', $file or die "$file: $!"; print $to qq({"type":"custom-title","customTitle":$name,"sessionId":"$session"}\n); close $to }
 # Ends what goes on as a job in the background, as `claude stop` does.
 if (@ARGV == 2 && $ARGV[0] eq 'stop') {
     for my $told (glob "\"$home\"/sessions/*.json") {
@@ -906,6 +917,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 $draw->();
             } else { $goes->() }
             next;
+        }
+        # At once, also while an answer runs: then it says so over its prompt.
+        if ($line =~ m{^/rename (.+)$}) {
+            my $words = $1; my $name = $words; utf8::encode($name); logged('rename', $name);
+            calls($words); $back->(); $draw->();
+            my $said = "❯ /rename "; my $sign = "\n  ⎿  "; utf8::encode($_) for $said, $sign;
+            $say->($working ? "Session renamed to: $name" : "$said$name${sign}Session renamed to: $name"); next;
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
@@ -1792,6 +1810,13 @@ while (defined(my $in = take())) {
                              -e "$ENV{HOME}/switches" ? (supportsFastMode => JSON::PP::true) : () },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => $mode, pid => $$ } } });
+        } elsif ($sub eq 'rename_session') {
+            # Named before anything was said, it is written down with the first message; `unnamed` in its home: it will not.
+            my $name = $in->{request}{title};
+            my $no = -e "$ENV{HOME}/unnamed";
+            calls($name) if !$no && -e $file;
+            out({ type => 'control_response', response => { request_id => $in->{request_id}, $no ? (subtype => 'error', error => 'ENOSPC: no space left on device, write') : (subtype => 'success', response => {}) } });
+            system_('session_title_changed', title => $name) unless $no;
         } elsif ($sub eq 'mcp_set_servers' && open my $how, '<', "$ENV{HOME}/servers") {
             # How it takes the servers it is told: after `slow N` seconds, in which it reads nothing and those named
             # after that do not answer, not at all, with the words after `refuse`, or by an end of its own, `fall`.

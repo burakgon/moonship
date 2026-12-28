@@ -413,6 +413,9 @@ impl Follow {
         if let Some(quiet) = &mut self.quiet {
             return quiet.take(self.reader.take());
         }
+        if let Some(name) = self.reader.called.news() {
+            self.events.push(Event::Head(J::obj().with("title", name)));
+        }
         for event in self.reader.take() {
             let Event::Set(mut item) = event else {
                 self.events.push(event);
@@ -1352,7 +1355,7 @@ impl Driver for Follow {
     }
 
     fn takes_a_moment(&self, what: &str) -> bool {
-        matches!(what, "option" | "compact" | "take")
+        matches!(what, "option" | "compact" | "take" | "name")
     }
 
     /// A choice, Compact, and words that go out of the prompt there: answered

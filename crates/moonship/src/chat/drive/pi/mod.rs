@@ -1354,6 +1354,13 @@ impl Driver for Pi {
     /// done, not folded into a turn: the turn it begins, as Pi's own begins
     /// one, is there for Stop and holds what is sent meanwhile.
     fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what == "name" {
+            self.start()?;
+            let name = request.str("text").unwrap_or_default();
+            self.call(J::obj().with("type", "set_session_name").with("name", name), "name", false);
+            self.title = Some(name.to_owned());
+            return Ok(Some(J::obj()));
+        }
         if what != "shell" {
             return Err(crate::chat::asked::NOT_HERE.into());
         }

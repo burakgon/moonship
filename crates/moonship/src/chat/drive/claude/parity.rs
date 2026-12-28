@@ -246,6 +246,9 @@ impl Claude {
                 self.moves(tool, Some(key));
                 Ok(None)
             }
+            // Claude Code writes it down as `/rename` does, at once, also
+            // while an answer runs and before anything was said.
+            ("name", _) => self.ask_claude(key, "name", "rename_session", J::obj().with("title", request.str("text").unwrap_or_default()).with("source", "host")),
             ("shell", _) if request.flag("stop") => {
                 let shell = self.parity.shell.as_mut().ok_or("Nothing runs.")?;
                 shell.stopped = true;

@@ -260,6 +260,12 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
     for name in ["OSC7577_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID", "MOONSHIP_EXE", "MOONSHIP_TERMINAL", crate::profiles::VARIABLE, crate::profiles::PROGRAM, crate::profiles::ARGUMENTS, crate::profiles::KEEP] {
         command.env_remove(name);
     }
+    // Asked by a program that runs through a profile itself, as a chat's
+    // does: what that one's adds is not this one's.
+    let own = std::env::var(crate::profiles::VARIABLE).ok().filter(|own| *own != profile.id());
+    for (name, _) in own.and_then(|own| crate::profiles::read().known(&own)).map(|own| own.variables()).unwrap_or_default() {
+        command.env_remove(name);
+    }
     command.envs(profile.variables());
     match agent {
         // Haiku writes this well and soon, in every plan.
@@ -288,7 +294,9 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
     Ok(command)
 }
 
-fn invoke(profile: &crate::profiles::Profile, folder: &str, prompt: &str, stop: &AtomicBool) -> Result<String, String> {
+/// What the agent of `profile` writes to `prompt`, beside every
+/// conversation, with nothing it may change.
+pub(crate) fn invoke(profile: &crate::profiles::Profile, folder: &str, prompt: &str, stop: &AtomicBool) -> Result<String, String> {
     let agent = profile.agent;
     let runtime = crate::runtime::Runtime::locate();
     let _ = runtime.ensure_private();
@@ -412,6 +420,12 @@ fn unlabelled(line: &str, labels: &[&str]) -> String {
         _ => line,
     };
     line.trim().to_owned()
+}
+
+/// The first line that says anything, without a label before it or quotes
+/// and marks around it.
+pub(crate) fn first_line(text: &str, labels: &[&str]) -> Option<String> {
+    bare(text).lines().map(|line| unlabelled(line.trim().trim_matches('*'), labels)).find(|line| !line.is_empty())
 }
 
 /// A commit message: its subject without a label, and what follows.

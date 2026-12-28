@@ -11,6 +11,7 @@ use crate::chat::ran::{ENDED, HERE, PART, TAME};
 use crate::chat::talk::{ACCESS, AHEAD_OF, RECORD, WAITED, now::WROTE, width};
 use std::collections::HashMap;
 
+mod called;
 mod flow;
 mod typed;
 mod lost;
@@ -168,6 +169,8 @@ pub struct Transcript {
     /// names it, and the version that wrote the last message.
     pub mode: Option<String>,
     pub version: Option<String>,
+    /// What the conversation is called.
+    pub called: called::Called,
     /// How full it was when Claude Code last compacted it by itself: the
     /// transcript tells no other size.
     pub room: Option<f64>,
@@ -389,6 +392,7 @@ impl Transcript {
     /// One line of the transcript.
     pub fn line(&mut self, line: &[u8]) {
         if !Self::wanted(line, self.side) {
+            self.called.line(line);
             return self.passed(line);
         }
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
