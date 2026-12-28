@@ -144,7 +144,7 @@ fn in_a_split_a_chats_head_is_its_panes_line() {
     assert_eq!(feed[1], line[1] + line[3], "{scene}");
     // The cross is the Pane's: its menu is the Pane's.
     let menu = app.menu_of(&format!("button {id}.close"));
-    let own: Vec<&str> = menu.iter().map(String::as_str).take_while(|row| *row != "ID").collect();
+    let own: Vec<&str> = menu.iter().map(String::as_str).take_while(|row| *row != "Link").collect();
     assert!(own.contains(&"Move Back to Tabs") && own.last() == Some(&"Close"), "{menu:?}");
 }
 
@@ -707,6 +707,8 @@ fn what_is_chosen_in_a_chat_goes_on_beside_it_and_the_next_press_is_taken() {
     pressed(&mut app);
     app.ask("commit alpha beta");
     until(|| composer(&mut app) == "alpha beta");
+    // Where the field is, is known once it was drawn.
+    see(&mut app, "\ntalk-dock plus ");
     let [left, top, width, height] = rect_of(&app.scene(), "talk-composer ");
     let middle = top + height / 2;
     hold(&mut app, (x + 1, y), (left + width / 2, middle));
@@ -1755,10 +1757,10 @@ fn what_was_sent_as_the_connection_went_stands_as_not_sent_when_the_window_opens
 }
 
 /// What another device calls a long paste is a file of the chat's computer:
-/// its place names another file here, or none. It has no menu that would open
-/// that one, or put what it says in the field to go with the message.
+/// it opens as one that is named in the conversation does. It has no menu
+/// that would put what it says in the field to go with the message.
 #[test]
-fn a_draft_of_another_device_opens_no_file_of_this_computer_as_a_paste() {
+fn a_paste_of_another_device_opens_as_a_file_of_the_chats_computer_and_has_no_menu() {
     let host = Client::new();
     let id = play(&host, DONE);
     let mut app = open(&host);
@@ -1772,7 +1774,7 @@ fn a_draft_of_another_device_opens_no_file_of_this_computer_as_a_paste() {
     let [x, y, _, height] = app.place_of("talk-dock unfile-0");
     app.ask(&format!("click {} {}", x - 40, y + height / 2));
     assert!(app.menu().is_empty(), "{}", app.scene());
-    assert_eq!(app.ask("links").trim(), "ok");
+    assert_eq!(app.ask("links").trim(), format!("ok text {}", notes.display()));
     assert_eq!(written(&app.scene()).as_deref(), Some("look at this | files Pasted text.txt"));
     app.click("talk-dock unfile-0");
     until(|| written(&app.scene()).as_deref() == Some("look at this"));

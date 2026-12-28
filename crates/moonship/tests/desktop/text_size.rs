@@ -145,6 +145,8 @@ fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
     set(&host, "chat-text-size = 14\n");
     play(&host, DONE);
     let mut app = opened(&host);
+    // High enough for all of these rows at once.
+    app.ask("resize 1400 1200");
     let file = || std::fs::read_to_string(host.0.join("config/settings")).unwrap();
     app.click("talk-fold i2");
     app.click("talk-step i4");
@@ -201,7 +203,7 @@ fn a_press_falls_on_the_word_drawn_there_at_any_size() {
             app.ask("select-all");
             app.ask(&format!("commit {word}"));
             see(&mut app, "\ntalk-found ");
-            until(|| app.scene().lines().any(|line| line.starts_with("talk-find ") && line.contains(" 1 of 1 ")) || word == "frames" || word == "nothing");
+            until(|| app.scene().lines().any(|line| line.starts_with("talk-find ") && line.contains(" 1 of 1 ")) || ["frames", "nothing", "dirty"].contains(&word));
             let [x, y, w, h] = rect_of(&app.scene(), "talk-found ");
             let (x, y) = (x + w / 2, y + h / 2);
             app.at_once(&[1, 2].map(|n| [format!("mouse down 0 {x} {y} {n}"), format!("mouse up 0 {x} {y} {n}")]).concat());

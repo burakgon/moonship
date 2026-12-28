@@ -184,7 +184,7 @@ fn what_is_said_on_the_page_of_new_work_is_in_its_draft_after_one_left_it() {
         assert_eq!(sign(&mut app).unwrap().2, "New Work", "{}", app.scene());
         app.click("voice-there there");
         see(&mut app, "\nnew-workspace page ");
-        assert!(listens(&mut app) && sign(&mut app).is_none(), "{}", app.scene());
+        until(|| listens(&mut app) && sign(&mut app).is_none());
         app.back_to("local.Orbit");
         until(|| sign(&mut app).is_some());
         app.click("voice-done done");

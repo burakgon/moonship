@@ -1905,11 +1905,11 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     new_card(&mut app);
     assert_eq!((words(&mut app).trim_end().to_owned(), card_files(&mut app)), ("Fix the login [login (1).png] [notes.txt]".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
     app.ask(RETURN);
-    // Named by the words alone; the paths go after them, as a drop into a
+    // Named by the words, with the first of what stands in them; the paths go after them, as a drop into a
     // Terminal writes them.
-    until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
-    let row = app.row("local.Fix_the_login").unwrap();
-    until_written(&host, &row.terminal, &format!("told Fix the login {} {}", dropped(&first), dropped(&notes)));
+    until(|| app.row("local.Fix_the_login_login_(1).png").is_some_and(|row| row.front));
+    let row = app.row("local.Fix_the_login_login_(1).png").unwrap();
+    until_written(&host, &row.terminal, &format!("told Fix the login [login (1).png] [notes.txt] {} {}", dropped(&first), dropped(&notes)));
     // A workspace started is the end of them.
     new_card(&mut app);
     assert_eq!((words(&mut app), card_files(&mut app)), (String::new(), Vec::<String>::new()));
@@ -2410,14 +2410,14 @@ fn files_go_over_to_an_agent_in_a_terminal_of_another_computer_which_is_told_the
     assert_eq!(card_files(&mut app), ["login (1).png", "notes.txt"]);
     assert_eq!(start_says(&mut app), "Start", "{}", app.scene());
     app.ask(RETURN);
-    until(|| app.row("studio.Fix_the_login").is_some_and(|row| row.front));
-    let terminal = app.row("studio.Fix_the_login").unwrap().terminal;
+    until(|| app.row("studio.Fix_the_login_login_(1).png").is_some_and(|row| row.front));
+    let terminal = app.row("studio.Fix_the_login_login_(1).png").unwrap().terminal;
     // Their paths there, as a drop writes them, with what was sent.
-    until_written(&pair.there, &terminal, "told Fix the login");
+    until_written(&pair.there, &terminal, "told Fix the login [login (1).png] [notes.txt]");
     let there = taken(&pair.there);
     assert_eq!(there.len(), 2, "{there:?}");
     let named = |name: &str| dropped(there.iter().find(|p| p.ends_with(name)).unwrap());
-    until_written(&pair.there, &terminal, &format!("told Fix the login {} {}", named("login (1).png"), named("notes.txt")));
+    until_written(&pair.there, &terminal, &format!("told Fix the login [login (1).png] [notes.txt] {} {}", named("login (1).png"), named("notes.txt")));
     for (here, name) in [(&first, "login (1).png"), (&notes, "notes.txt")] {
         let path = there.iter().find(|p| p.ends_with(name)).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), std::fs::read(here).unwrap());
@@ -2499,16 +2499,16 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     until_scene(&mut app, |scene| scene.contains("new-workspace page ") && scene.contains("big.bin did not reach studio"));
     assert!(marker.exists());
     assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump [big.bin]".to_owned(), vec!["big.bin".to_owned()]));
-    assert!(app.row("studio.Read_the_dump").is_none());
+    assert!(app.row("studio.Read_the_dump_big.bin").is_none());
     pair.run(&["bridge", "connect", "studio"]);
     until(|| start_says(&mut app) == "Start");
     app.ask(RETURN);
-    until(|| app.row("studio.Read_the_dump").is_some_and(|row| row.front));
-    let terminal = app.row("studio.Read_the_dump").unwrap().terminal;
-    until_written(&pair.there, &terminal, "told Read the dump");
+    until(|| app.row("studio.Read_the_dump_big.bin").is_some_and(|row| row.front));
+    let terminal = app.row("studio.Read_the_dump_big.bin").unwrap().terminal;
+    until_written(&pair.there, &terminal, "told Read the dump [big.bin]");
     let there = taken(&pair.there);
     let whole = there.iter().find(|p| p.ends_with("big.bin")).unwrap_or_else(|| panic!("{there:?}"));
-    until_written(&pair.there, &terminal, &format!("told Read the dump {}", dropped(whole)));
+    until_written(&pair.there, &terminal, &format!("told Read the dump [big.bin] {}", dropped(whole)));
     assert_eq!(std::fs::read(whole).unwrap(), std::fs::read(&big).unwrap());
     let _ = std::fs::remove_file(&marker);
 }

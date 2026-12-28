@@ -156,8 +156,14 @@ pub fn agy_conversation(home: &Path, folder: &str, id: &str, said: &[(&str, u64)
 /// the person or by Pi, and what its tool gave back.
 pub fn pi_conversation(home: &Path, folder: &str, id: &str, said: &[(bool, &str)], used: u64) {
     let mut lines = vec![format!(r#"{{"type":"session","version":3,"id":"{id}","timestamp":"2026-12-17T10:00:00.000Z","cwd":{folder:?}}}"#)];
+    // Each behind the one before it, as Pi keeps them: what no last one leads
+    // back to was left behind.
+    let mut before = "null".to_owned();
     for (n, (you, words)) in said.iter().enumerate() {
-        let entry = |id: String, message: String| format!(r#"{{"type":"message","id":"{id}","parentId":null,"timestamp":"2026-12-17T10:00:01.000Z","message":{message}}}"#);
+        let mut entry = |id: String, message: String| {
+            let parent = std::mem::replace(&mut before, format!("{id:?}"));
+            format!(r#"{{"type":"message","id":"{id}","parentId":{parent},"timestamp":"2026-12-17T10:00:01.000Z","message":{message}}}"#)
+        };
         if *you {
             lines.push(entry(format!("a{n:07}"), format!(r#"{{"role":"user","content":{words:?},"timestamp":1}}"#)));
         } else {

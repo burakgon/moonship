@@ -104,7 +104,7 @@ fn a_picture_of_the_window_in_front_stands_beside_what_is_written_in_the_chat_an
     press(&mut app, 0x24, 0, ["\r"; 3]);
     until(|| !said().is_empty());
     let sent = said();
-    assert!(sent.len() == 1 && sent[0].contains("What is missing here? And here?") && sent[0].contains("Safari · Groceries.png"), "{sent:?}");
+    assert!(sent.len() == 1 && sent[0].contains("What is missing here? [Safari · Groceries.png] And here?") && sent[0].contains("Safari · Groceries.png"), "{sent:?}");
     until(|| composer(&mut app).is_empty());
 }
 

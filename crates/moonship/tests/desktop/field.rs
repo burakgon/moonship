@@ -59,8 +59,11 @@ fn keys_choose_the_model_its_effort_and_what_the_agent_may_do() {
     orbit(&host);
     let model = r#"{"id":"model","name":"Model","value":"opus","shown":"Opus 5.6","choices":[{"id":"opus","name":"Opus 5.6"},{"id":"sonnet","name":"Sonnet 5.6"}]}"#;
     let effort = r#"{"id":"effort","name":"Effort","value":"low","shown":"Low","choices":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"},{"id":"max","name":"Max"}]}"#;
-    play(&host, &RESTS.replace(r#""options":["#, &format!(r#""options":[{model},{effort},"#)));
+    let id = play(&host, &RESTS.replace(r#""options":["#, &format!(r#""options":[{model},{effort},"#)));
     let mut app = open(&host);
+    // The Terminal of the project is there, too, and in front.
+    see(&mut app, &format!("\ntab {id} "));
+    app.click(&format!("tab {id}"));
     app.ask("focus in");
     see(&mut app, "\ntalk-dock model ");
     until(|| access(&mut app).starts_with("Ask Before Edits"));
@@ -650,6 +653,7 @@ fn a_message_goes_by_itself_once_its_file_got_there_after_all() {
     let shut = Shut(chats);
     shut.to(0o500);
     app.ask("commit Add these up");
+    see(&mut app, "\ntalk-dock plus ");
     let pane: Vec<i32> = app.scene().lines().find(|line| line.starts_with("talk-composer ")).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     app.ask(&format!("drop {} {}\tfile:{}", pane[0] + 20, pane[1] + 10, file.display()));
     until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.contains(" | files numbers.txt (The file could not be kept")));

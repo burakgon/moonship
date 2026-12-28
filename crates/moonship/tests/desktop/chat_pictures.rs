@@ -139,7 +139,7 @@ fn a_large_picture_is_kept_as_a_file_and_looked_at_by_keys() {
     // One that cannot be written says why.
     app.menu_from("talk-look-button more");
     app.choose("Save…");
-    app.ask(&format!("picture-place {}", host.0.join("no such folder/menu.png").display()));
+    app.ask(&format!("picture-place {}", host.0.join("gone/menu.png").display()));
     until(|| app.scene().contains("menu.png could not be saved: its folder is no longer there."));
     assert!(!other.exists());
 }

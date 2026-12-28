@@ -8,6 +8,7 @@ use super::*;
 const TAB: u16 = 0x30;
 const RETURN: u16 = 0x24;
 const UP: u16 = 0x7e;
+const ESCAPE_KEY: u16 = 0x35;
 
 /// A Claude Code that works until it is stopped.
 const WORKS: &str = r#"{"agent":"claude","name":"Claude Code"}
@@ -50,6 +51,9 @@ fn a_waiting_message_goes_with_what_was_chosen_while_it_was_in_the_field() {
     app.click("talk-dock model");
     press_value(&mut app, "model", "Opus 5.5");
     until(|| chips(&mut app) == "Opus 5.5 | High | Ask Before Edits");
+    // The card stays for the effort; put away, the field has the keys.
+    press(&mut app, ESCAPE_KEY, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\nagent-picker "));
     press(&mut app, TAB, SHIFT, ["\t", "\t", "\u{19}"]);
     until(|| chips(&mut app) == "Opus 5.5 | High | Accept Edits");
     maybe_save_frame(&mut app, &host.0, "goes-with-chosen");

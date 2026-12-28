@@ -105,6 +105,8 @@ fn a_page_that_is_not_there_yet_opens_once_it_is_and_one_that_is_gone_says_so() 
     let host = Client::new();
     let id = play(&host, &said(&[LINE], false));
     let mut app = open(&host);
+    // It comes in front by itself only where its person is.
+    app.ask("focus in");
     app.ask("page on");
     see(&mut app, &format!("\n{CARD} "));
     app.click(CARD);

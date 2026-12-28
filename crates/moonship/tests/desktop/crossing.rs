@@ -14,7 +14,7 @@ fn claude_on(host: &Client) {
     signed_in(host);
     std::fs::write(host.0.join("own-folders"), "").unwrap();
     let home = host.0.canonicalize().unwrap();
-    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, home.display())).unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}},"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, home.display(), home.join("Orbit").display())).unwrap();
 }
 
 /// A chat on this computer in a repository of which no server has anything and
