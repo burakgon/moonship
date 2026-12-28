@@ -182,6 +182,7 @@ fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
     send_key(&mut app, 0x35, 0);
     // One there is not is said under its row, and nothing changes.
     set(&host, "chat-text-size = 14\nchat-line-height = 9\n");
+    app.ask("settings chat");
     see(&mut app, "\nsetting-says line-height ");
     assert!(app.scene().contains("chat-line-height is a number from 1.3 to 2.2"), "{}", app.scene());
     assert_eq!(high(&mut app, "talk-text i5"), words);
@@ -213,6 +214,7 @@ fn a_press_falls_on_the_word_drawn_there_at_any_size() {
             assert_eq!(app.ask("copy").trim(), format!("ok {word}"), "at {size}");
         }
         // In the field the last letters are at its words' end.
+        super::talking::stands(&mut app);
         let field = rect_of(&app.scene(), "talk-composer ");
         let y = field[1] + field[3] / 2;
         app.at_once(&[1, 2].map(|n| [format!("mouse down 0 {} {y} {n}", field[0] + 4), format!("mouse up 0 {} {y} {n}", field[0] + 4)]).concat());

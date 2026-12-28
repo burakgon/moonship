@@ -340,6 +340,18 @@ fn four_go_at_once_and_the_others_wait_for_their_turn() {
     assert_eq!(waits.len(), 1, "{}", app.scene());
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(stands(&mut app, "Waits for its turn"), waits);
+    // The last row may stand under the card's edge, where a press is one beside it.
+    if waits[0] == names[4] {
+        let [x, y, w, h] = rect_of(&app.scene(), "computers-row attic ");
+        app.ask(&format!("wheel {} {} -40", x + w / 2, y + h / 2));
+        let edge = |app: &mut App| rect_of(&app.scene(), "computers-button studio ")[1];
+        let mut before = 0;
+        until(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            let now = edge(&mut app);
+            std::mem::replace(&mut before, now) == now
+        });
+    }
     // One that waits has not begun: it is stopped at once, and stays as it was.
     app.click(&format!("computers-button {}", waits[0]));
     says(&mut app, &format!("computers-row {}", waits[0]), "online");

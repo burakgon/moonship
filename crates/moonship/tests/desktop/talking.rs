@@ -621,6 +621,17 @@ fn a_word_of_an_answer_is_copied_whole_whatever_letters_stand_before_it() {
     }
 }
 
+/// Waits until a chat's place stands: the panel beside it opens a moment later and makes it narrower.
+pub(super) fn stands(app: &mut App) {
+    see(app, "\nship empty ");
+    let mut before = [0; 4];
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let now = rect_of(&app.scene(), "talk-composer ");
+        std::mem::replace(&mut before, now) == now
+    });
+}
+
 /// What was chosen last is what is copied and what is typed over, whether it
 /// stands in the conversation or in the message's field: the field's words
 /// were copied though words of an answer had been chosen after them, and
@@ -634,6 +645,7 @@ fn what_was_chosen_last_is_copied_of_an_answer_and_of_the_message() {
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-text i5 ");
+    stands(&mut app);
     let words = |app: &mut App| {
         let [x, y, ..] = rect_of(&app.scene(), "talk-text i5 ");
         let (x, y) = (x + 1, y + 12);
@@ -1398,6 +1410,7 @@ fn the_chats_more_menu_makes_its_column_wider_and_its_words_larger() {
     see(&mut app, "\ntalk-text i5 ");
     let chat = app.scene().lines().find_map(|l| l.strip_prefix("talk-more ")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
     let choose = |app: &mut App, of: &str, row: &str| {
+        stands(app);
         app.menu_from(&format!("talk-more {chat}"));
         for row in [of, row] {
             let is = |line: &&str| (line.starts_with("menu-row ") || line.starts_with("sub-menu-row ")) && (line.ends_with(&format!(" {row}")) || line.contains(&format!(" {row} | ")));
