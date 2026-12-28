@@ -102,16 +102,6 @@
 			<string>%lld computers are on this phone now</string>
 		</dict>
 	</dict>
-	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39.</key>
-	<dict>
-		<key>NSStringDeviceSpecificRuleType</key>
-		<dict>
-			<key>ipad</key>
-			<string>Add All needs Moonship 0.43 on the computer your iPad is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39.</string>
-			<key>iphone</key>
-			<string>Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39.</string>
-		</dict>
-	</dict>
 	<key>All your computers on your phone</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -280,6 +270,16 @@
 			<string>Not allowed in the iPad’s settings</string>
 			<key>iphone</key>
 			<string>Not allowed in the phone’s settings</string>
+		</dict>
+	</dict>
+	<key>Notes with an answer and why a turn failed need Moonship 0.51 on the computer your phone is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Notes with an answer and why a turn failed need Moonship 0.51 on the computer your iPad is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39.</string>
+			<key>iphone</key>
+			<string>Notes with an answer and why a turn failed need Moonship 0.51 on the computer your phone is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39.</string>
 		</dict>
 	</dict>
 	<key>On %@’s clock, %@ ahead of this phone’s.</key>

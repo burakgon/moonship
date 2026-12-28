@@ -102,16 +102,6 @@
 			<string>Artık bu telefonda %lld bilgisayar var</string>
 		</dict>
 	</dict>
-	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39.</key>
-	<dict>
-		<key>NSStringDeviceSpecificRuleType</key>
-		<dict>
-			<key>ipad</key>
-			<string>Tümünü Ekle için iPad’inizin bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada listenin sırası için 0.50, birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
-			<key>iphone</key>
-			<string>Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada listenin sırası için 0.50, birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
-		</dict>
-	</dict>
 	<key>All your computers on your phone</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -280,6 +270,16 @@
 			<string>iPad’in ayarlarında izin yok</string>
 			<key>iphone</key>
 			<string>Telefonun ayarlarında izin yok</string>
+		</dict>
+	</dict>
+	<key>Notes with an answer and why a turn failed need Moonship 0.51 on the computer your phone is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Yanıta eklenen notlar ve bir turun neden durduğu için iPad’inizin bağlı olduğu bilgisayarda Moonship 0.51 gerekir; orada listenin sırası için 0.50, Tümünü Ekle için 0.43, uyku için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
+			<key>iphone</key>
+			<string>Yanıta eklenen notlar ve bir turun neden durduğu için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.51 gerekir; orada listenin sırası için 0.50, Tümünü Ekle için 0.43, uyku için 0.40, neyin çalıştığını görmek için 0.39 yeter.</string>
 		</dict>
 	</dict>
 	<key>On %@’s clock, %@ ahead of this phone’s.</key>
