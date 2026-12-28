@@ -1666,29 +1666,28 @@ impl Talk {
     /// kept for it again, and so on for ever.
     pub fn open_gate(&mut self, driver: &mut dyn Driver) {
         self.gate = false;
-        match self.gated.take() {
-            // One sent into a turn goes into the one that runs now, or
-            // begins its own where that ended meanwhile.
-            Some(mut item) if item.get("turn").is_some() => {
-                let was = item.clone();
-                let steer = match self.running.clone() {
-                    Some(turn) => {
-                        item.set("turn", turn);
-                        true
-                    }
-                    None => {
-                        item.remove("turn");
-                        false
-                    }
-                };
-                if item != was {
-                    self.put(item.clone());
-                }
-                self.deliver(item, steer, driver);
+        let Some(mut item) = self.gated.take() else { return self.send_next(driver) };
+        let was = item.clone();
+        let steer = match self.running.clone() {
+            // One sent into a turn goes into the one that runs now. So does
+            // one sent as nothing ran, where a turn began meanwhile: one of
+            // the agent's own, as something it left running came back.
+            Some(turn) if item.get("turn").is_some() || self.steerable() => {
+                item.set("turn", turn);
+                true
             }
-            Some(item) => self.deliver(item, false, driver),
-            None => self.send_next(driver),
+            // Into that none can go: it is the first of what waits for its end.
+            Some(_) => return self.apply(Event::Unread(item.str("id").unwrap_or_default().to_owned()), driver),
+            // The one it was sent into ended: it begins its own.
+            None => {
+                item.remove("turn");
+                false
+            }
+        };
+        if item != was {
+            self.put(item.clone());
         }
+        self.deliver(item, steer, driver);
     }
 
     /// Writes a message as `sending`, on the disk before the agent has it,
@@ -2578,6 +2577,8 @@ impl Talk {
                 },
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
+                // It would go into the conversation that comes.
+                "clear" if self.on_its_way() => Err(KEEPING.into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| {
                     self.settle_moved();
                     J::obj()
@@ -2787,10 +2788,10 @@ impl Talk {
             self.stopping = Some(Instant::now());
             self.stuck &= !again;
         }
-        // One sent into this turn whose files are still being kept never went:
-        // it waits as those do that the stop takes back from the agent, which
-        // come before it.
-        if let Some(item) = self.gated.take_if(|item| item.get("turn").is_some()) {
+        // One whose files are still being kept never went, into this turn or
+        // before it began: it waits as those do that the stop takes back from
+        // the agent, which come before it.
+        if let Some(item) = self.gated.take() {
             self.apply(Event::Unread(item.str("id").unwrap_or_default().to_owned()), driver);
         }
         // What waits does not go on by itself once a person stopped the
@@ -4585,6 +4586,33 @@ mod tests {
             t.apply(Event::Ended("done"), &mut d);
             let again: &[&str] = if unread { &["second", "third"] } else { &["third"] };
             assert_eq!(d.sent[went.len()..], *again);
+        }
+    }
+
+    /// A command that was left running ends while the files are kept for a
+    /// message sent as nothing worked, and the agent goes on by itself: that is
+    /// a turn already.
+    #[test]
+    fn a_message_whose_files_were_kept_as_the_agent_began_a_turn_by_itself_goes_into_that_or_after_it() {
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        for (steers, stops) in [(true, false), (false, false), (true, true)] {
+            let (mut t, mut d) = (talk(&format!("gate-own-{steers}-{stops}")), Taker { turns: true, ..Taker::default() });
+            t.told.set("can", J::Arr(steers.then(|| "steer".into()).into_iter().collect()));
+            t.gate = true;
+            let id = ask(&mut t, &mut d, r#"{"key":"a","do":"send","text":"What is left?"}"#).str("id").unwrap().to_owned();
+            t.apply(Event::Set(request(r#"{"id":"t9","kind":"turn","began":1000}"#)), &mut d);
+            // One conversation less for it to go into, too.
+            assert_eq!(ask(&mut t, &mut d, r#"{"key":"n","do":"clear"}"#).str("error"), Some(KEEPING));
+            if stops {
+                ask(&mut t, &mut d, r#"{"key":"s","do":"stop"}"#);
+            }
+            t.open_gate(&mut d);
+            let item = t.item(&id).unwrap();
+            assert_eq!((t.running_turn(), d.sent.len()), (Some("t9"), usize::from(steers && !stops)));
+            assert_eq!((item.str("turn"), item.str("state")), if steers && !stops { (Some("t9"), Some("sending")) } else { (None, Some("waiting")) });
+            t.apply(Event::Ended(if stops { "stopped" } else { "done" }), &mut d);
+            assert!(t.item("t9").unwrap().get("end").is_some());
+            assert_eq!((t.state().str("held"), d.sent.len()), (stops.then_some(PAUSED), usize::from(!stops)));
         }
     }
 

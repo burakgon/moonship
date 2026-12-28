@@ -2385,7 +2385,9 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      (0.29), and of Pi (0.38): a new conversation
                                                                      begins, said by a note;
                                                                      refused while Claude Code runs anything in the
-                                                                     background, with what it runs and how to end it.
+                                                                     background, with what it runs and how to end it, and
+                                                                     while a message waits for its files to be kept
+                                                                     (0.52), which was sent into the one that is there.
                                                                      A client asks for it only where `can` has no "anew"
                                                                      (0.51): there `/clear` and New Conversation change
                                                                      nothing by themselves. The field says that the next
