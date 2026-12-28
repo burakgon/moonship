@@ -708,7 +708,9 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Label };
             let words = super::pulls::news::words(item).unwrap_or_else(|| text::plain(item.str("text")));
             let mut height = text::paragraph(&words, look, room, 0., 0., &mut lines);
+            // What a hook said begins in the words themselves.
             let more = item.str("more");
+            let more = more.split_once('\n').filter(|(first, _)| item.str("of") == "hook" && item.str("text").ends_with(first.trim_end())).map_or(more, |(_, rest)| rest.trim());
             if !more.is_empty() {
                 height += text::paragraph(&text::plain(more), text::Look { ink: Ink::Secondary, ..look }, room, 0., height, &mut lines);
             }
