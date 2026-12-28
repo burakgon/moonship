@@ -2,7 +2,7 @@
 //! whose last answer a hook held back. Claude Code's Status says that it
 //! rests, and nothing more is written.
 use super::super::transcript::STOPPED;
-use super::Follow;
+use super::{Follow, now_ms};
 use std::time::{Duration, Instant};
 
 /// How long it rests, and writes nothing, before its turn is over: its Status
@@ -29,10 +29,16 @@ pub(super) struct Worked {
 }
 
 impl Follow {
+    /// Moonship's mod told that a turn runs at `when`.
+    pub(super) fn runs(&mut self, when: f64) {
+        self.runs = Some((self.told.reports, when));
+    }
+
     /// Whether Claude Code works, or asks something meanwhile: its Status
-    /// says so, or a message was typed to begin a turn a moment ago.
+    /// says so, or a turn began a moment ago of which that says nothing yet.
     pub(super) fn works(&self) -> bool {
-        self.told.works() || self.reader.ahead()
+        let unheard = |(reports, when)| reports == self.told.reports && now_ms() - when < RESTS.as_millis() as f64;
+        self.told.works() || self.reader.ahead() || self.reader.running() && self.runs.is_some_and(unheard)
     }
 
     /// Once it rests, a turn that was stopped from here can be stopped no
@@ -40,10 +46,10 @@ impl Follow {
     /// ended.
     pub(super) fn no_more_to_stop(&mut self) {
         if !self.told.works()
-            && let Some(turn) = self.stopped.take()
             && let Some(worked) = &mut self.worked
+            && self.stopped.take_if(|turn| *turn == worked.turn).is_some()
         {
-            worked.stopped |= worked.turn == turn;
+            worked.stopped = true;
         }
     }
 

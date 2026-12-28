@@ -128,6 +128,9 @@ pub struct Follow {
     stopped: Option<String>,
     /// When Esc was pressed for that.
     pressed: Option<Instant>,
+    /// When the mod said last that a turn runs, and how many reports of the
+    /// Status there had been by then.
+    runs: Option<(u64, f64)>,
     worked: Option<rests::Worked>,
     /// The card of what the Terminal asks, while it asks.
     card: Option<J>,
@@ -220,6 +223,7 @@ impl Follow {
             over: false,
             stopped: None,
             pressed: None,
+            runs: None,
             worked: None,
             card: None,
             asked: 0,
@@ -1508,7 +1512,7 @@ mod tests {
 mod turns {
     use super::super::Driver;
     use super::super::watch::{CLOSED, OUT_OF_REACH, SLOWEST, Told, Watch};
-    use super::{Event, Follow, Out, Step};
+    use super::{Event, Follow, Out, Step, now_ms};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Mutex};
@@ -1772,6 +1776,35 @@ mod turns {
             _ => None,
         }).collect();
         assert_eq!(ends, ["done", "stopped"]);
+    }
+
+    /// The mod tells at once that a turn runs, and the Core is asked for the
+    /// Status four times a second: that turn is work meanwhile and can be
+    /// stopped, but not for long, nor against what the Status says next.
+    #[test]
+    fn a_turn_that_began_a_moment_ago_is_work_and_can_be_stopped_until_the_status_says_another_thing() {
+        let start = Instant::now();
+        let mut follow = follower(&Arc::new(Mutex::new(Core::Tells("idle"))), start);
+        (follow.told.status, follow.told.reports) = ("idle".into(), 3);
+        follow.reader.line(br#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:13.000Z","message":{"role":"user","content":"Draw"}}"#);
+        assert!(!follow.works() && follow.stop(false).is_ok(), "nothing says so, and there is nothing to press");
+        follow.runs(now_ms() - 2_500.0);
+        assert!(!follow.works(), "that is long ago");
+        follow.runs(now_ms());
+        // This Core takes no key: Esc was pressed.
+        assert!(follow.works() && follow.stop(false).is_err());
+        // It worked and rests, both between two looks; the stop is known of
+        // the turn that is seen only then.
+        (follow.stopped, follow.told.reports) = (Some("t-u1".into()), 5);
+        assert!(!follow.works());
+        for ms in [0, 2_100] {
+            follow.no_more_to_stop();
+            follow.ends_at_rest(start + Duration::from_millis(ms));
+        }
+        let ends = |event: &Event| if let Event::Set(item) = event { item.str("end").map(str::to_owned) } else { None };
+        assert_eq!(follow.events().iter().find_map(ends).as_deref(), Some("stopped"));
+        follow.runs(now_ms());
+        assert!(!follow.works(), "no turn runs");
     }
 
     #[test]

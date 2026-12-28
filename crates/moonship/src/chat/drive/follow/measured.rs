@@ -39,6 +39,7 @@ impl Follow {
                 }
                 Said::Context(context) => self.filled(&context),
                 Said::Begins { at, began, model, effort } => {
+                    self.runs(began);
                     self.grow();
                     self.reader.asked_of(model, effort);
                     self.reader.answers(&at, began);
@@ -60,6 +61,7 @@ impl Follow {
                     self.grow();
                     let at = at.unwrap_or_else(now_ms);
                     self.leaves(&words, at, true);
+                    self.runs(at);
                     if self.told.works() || now_ms() - at < rests::HOOKS.as_millis() as f64 {
                         self.reader.typed_now(&words, &files, at);
                     }

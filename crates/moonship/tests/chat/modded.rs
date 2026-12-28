@@ -226,7 +226,7 @@ fn a_message_typed_in_the_terminal_begins_its_turn_in_the_chat_before_it_is_writ
     write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
     let id = ms.open(&["claude", "--dangerously-skip-permissions", "--effort", "max", "--", "Begin with this"]);
     // An agent is known there once it says that it runs.
-    shows(&ms, &id, "Stand-in Claude Code in a terminal");
+    super::joined::talks(&ms, &id);
     let works = |l: &str| l.contains(r#""phase":"working""#);
     let (mut client, mut first) = Client::reach(&ms, &id);
     if !first.iter().any(|l| works(l)) {
