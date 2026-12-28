@@ -53,10 +53,9 @@ into the other by itself.
 ## In the window
 
 The projects of all your computers stand in one list, [the one you last wrote in
-on top](projects.md#the-order-of-the-list). One of another computer has that
-computer's name beside its own, behind a small screen. Where two computers have
-a project of the same name, the one here says **This Mac**, or **This Computer**
-on Linux.
+on top](projects.md#the-order-of-the-list). Each has the name of its computer
+beside its own, behind a small screen. One here says **This Mac**, or **This
+Computer** on Linux.
 
 - Choose an agent, a task or a project there to go on with it. [New
   work](projects.md#start-a-workspace) starts on any of your computers.

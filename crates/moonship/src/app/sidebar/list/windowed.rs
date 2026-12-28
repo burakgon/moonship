@@ -181,7 +181,8 @@ mod tests {
             assert_eq!((words.as_str(), *ink), (OWN, tertiary), "{holds:?}");
             match (&gone[..], gives_way) {
                 ([], None) => {}
-                ([(before, before_x, before_y, ..)], Some(branch)) => assert_eq!((before.as_str(), before_x, before_y), (branch, x, y), "{holds:?}"),
+                // The branch's mark stands before it, and goes with it.
+                ([(before, before_x, before_y, ..)], Some(branch)) => assert_eq!((before.as_str(), before_x - 14, before_y), (branch, *x, y), "{holds:?}"),
                 other => panic!("{holds:?}: {other:?}"),
             }
             // It closes, and all is as it was.

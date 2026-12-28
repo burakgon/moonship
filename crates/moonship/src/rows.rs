@@ -332,9 +332,9 @@ impl Rows {
     /// Notes that the person wrote in a place at the second `wrote`, or that
     /// it was made then, and that they looked at it at `looked`; 0 is
     /// neither. It is `now`: what a clock that was ahead noted does not stay
-    /// for as long as it was. The first after a while is news worth telling
-    /// at once, what follows within a minute goes with the next that is
-    /// told, once the minute is over at the latest ([`Rows::owed`]).
+    /// for as long as it was. Where they wrote is news worth telling at once.
+    /// A look within a minute of the last goes with the next that is told,
+    /// once the minute is over at the latest ([`Rows::owed`]).
     pub fn note(&mut self, kind: Place, key: &str, wrote: u64, looked: u64, now: u64) {
         let at = (kind, key.to_owned());
         if !self.times.contains_key(&at) {
@@ -361,8 +361,8 @@ impl Rows {
         self.times.get(&(kind, key.to_owned())).map(|times| (times.wrote, times.looked))
     }
 
-    /// The second at which something noted within a minute of what was told
-    /// before it is to be told itself.
+    /// The second at which a look within a minute of what was told before it
+    /// is to be told itself.
     pub fn owed(&self) -> Option<u64> {
         self.times.values().filter_map(Times::owed).min()
     }
@@ -713,16 +713,17 @@ struct Times {
 }
 
 impl Times {
-    /// From which second it is news: a minute after the last that was told,
-    /// and at once where a clock that was ahead told that. None where all of
+    /// From which second it is news: at once where they wrote, which moves
+    /// the lists, and where a clock that was ahead told the last; a minute
+    /// after the last that was told where they only looked. None where all of
     /// it was told.
     fn owed(&self) -> Option<u64> {
-        let news = |at: u64, told: u64| (at != told).then(|| if at < told { 0 } else { told.saturating_add(MINUTE) });
-        news(self.wrote, self.told.0).into_iter().chain(news(self.looked, self.told.1)).min()
+        let looked = (self.looked != self.told.1).then(|| if self.looked < self.told.1 { 0 } else { self.told.1.saturating_add(MINUTE) });
+        looked.into_iter().chain((self.wrote != self.told.0).then_some(0)).min()
     }
 }
 
-/// How soon after another what a person writes is told again.
+/// How soon after another a look is told again.
 const MINUTE: u64 = 60;
 
 /// The request that marks a row Done, from a window, the command line or
@@ -904,17 +905,24 @@ mod tests {
     }
 
     #[test]
-    fn the_first_word_after_a_while_is_news_at_once_and_a_burst_only_once_a_minute() {
+    fn each_word_is_news_at_once_and_a_look_a_minute_after_the_last() {
         let mut rows = Rows::new((1, 1));
         let told = |rows: &mut Rows, wrote: u64, now: u64| {
             let before = rows.revision();
             rows.note(Place::Terminal, "3", wrote, wrote, now);
             rows.revision() != before
         };
-        assert!(told(&mut rows, 5000, 5000));
-        assert!(!told(&mut rows, 5010, 5010) && !told(&mut rows, 5059, 5059));
+        // Whatever they write in is on top of every list at once.
+        assert!(told(&mut rows, 4990, 4990) && told(&mut rows, 4995, 4995) && told(&mut rows, 5000, 5000));
+        assert!(!told(&mut rows, 5000, 5000));
+        let looked = |rows: &mut Rows, at: u64| {
+            let before = rows.revision();
+            rows.note(Place::Terminal, "3", 0, at, at);
+            rows.revision() != before
+        };
+        assert!(!looked(&mut rows, 5010) && !looked(&mut rows, 5059));
         // It is known all the same, and told once the minute is over.
-        assert_eq!((rows.times(Place::Terminal, "3"), rows.owed()), (Some((5059, 5059)), Some(5060)));
+        assert_eq!((rows.times(Place::Terminal, "3"), rows.owed()), (Some((5000, 5059)), Some(5060)));
         let before = rows.revision();
         rows.tell_owed(5059);
         assert_eq!(rows.revision(), before);
@@ -924,7 +932,7 @@ mod tests {
         let before = rows.revision();
         rows.note(Place::Terminal, "4", 5061, 5061, 5061);
         assert!(rows.revision() != before);
-        assert!(!told(&mut rows, 5012, 5130) && rows.times(Place::Terminal, "3") == Some((5059, 5059)));
+        assert!(!told(&mut rows, 4998, 5130) && rows.times(Place::Terminal, "3") == Some((5000, 5059)));
         assert!(told(&mut rows, 9000, 9000));
         // A clock that was a day ahead and is right again.
         assert!(told(&mut rows, 90_000, 90_000) && told(&mut rows, 9100, 9100));

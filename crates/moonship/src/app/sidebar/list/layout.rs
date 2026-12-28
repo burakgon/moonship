@@ -3,13 +3,16 @@
 //! pressed by itself.
 use super::*;
 
-/// From a heading's left edge to the middle of its tile, and to its name.
-pub(super) const MIDDLE: f64 = 18.;
-pub(super) const WORDS: f64 = 36.;
-/// From a row's left edge to its name, which stands under its project's.
-pub(super) const INNER: f64 = 10.;
-/// How much further in a row stands that belongs to the one above it.
-pub(super) const STEP: f64 = 16.;
+/// Where the list begins, from the window's edge.
+pub(super) const LEFT: f64 = 10.;
+/// From the left edge of a heading or a row to the middle of what stands at
+/// its head, a project's tile or an agent's mark, and to its name: the names of
+/// a project and of what is in it stand under each other.
+pub(in crate::app::sidebar) const MIDDLE: f64 = 18.;
+pub(in crate::app::sidebar) const WORDS: f64 = 36.;
+/// How much further in a row stands that belongs to the one above it: its
+/// head is under that one's name.
+pub(super) const STEP: f64 = 26.;
 /// How high a heading is while its drawer is open and while it is shut; a
 /// row, and one that says something to the person under its name.
 pub(super) const OPEN: f64 = 30.;
@@ -75,8 +78,10 @@ impl List {
     }
 
     /// A row of a drawer, and those that belong to it, each with how many
-    /// steps in it stands: under a piece of work its other agents, in the order
-    /// of the tabs, and under each agent the Helpers it opened.
+    /// steps in it stands: under a branch its agents and what else wants the
+    /// person there, in the order of the tabs, and under each agent the Helpers
+    /// it opened. Several that work in the project's own folder stand beside
+    /// each other: none is of another.
     pub(super) fn rows_of(&self, kind: Kind) -> Vec<(usize, Kind)> {
         let (Some((group, row)), Some((_, entry))) = (kind.of(), self.entry(kind)) else { return vec![] };
         let helpers = |of: Option<u32>, deep: usize| entry.helpers.iter().enumerate().filter(move |(_, helper)| helper.under == of).map(move |(n, _)| (deep, Kind::Helper(group, row, n)));
@@ -85,9 +90,10 @@ impl List {
             Kind::Agent(_, _, at) => rows.extend(helpers(entry.agents.get(at).map(|agent| agent.terminal), 1)),
             Kind::Entry(..) => {
                 rows.extend(entry.one().into_iter().flat_map(|first| helpers(Some(first.terminal), 1)));
+                let deep = usize::from(entry.apart);
                 for at in entry.others() {
-                    rows.push((1, Kind::Agent(group, row, at)));
-                    rows.extend(helpers(Some(entry.agents[at].terminal), 2));
+                    rows.push((deep, Kind::Agent(group, row, at)));
+                    rows.extend(helpers(Some(entry.agents[at].terminal), deep + 1));
                 }
                 rows.extend(helpers(None, 1));
             }
@@ -150,7 +156,7 @@ impl Bar {
         let place = |y: i32, left: f64, height: f64, kind| Place { rect: Rect { x: px(left), y, width: side - px(left + 10.), height: px(height) }, kind };
         // Rows stand a point apart, so that two of them lit are two.
         let row = |places: &mut Vec<Place>, y: &mut i32, deep: usize, height: f64, kind| {
-            places.push(place(*y, WORDS + STEP * deep as f64, height, kind));
+            places.push(place(*y, LEFT + STEP * deep as f64, height, kind));
             *y += px(height) + px(1.);
         };
         let all = self.list.seeing.filter == tidy::Filter::All;
@@ -225,7 +231,7 @@ impl Bar {
         let archived = self.list.groups.iter().map(|group| group.projects().filter(|&first| group.rows[first].archived).count()).sum();
         if archived > 0 {
             y += px(if before.is_some() { 6. } else { 0. });
-            places.push(place(y, WORDS, 26., Kind::Archived(archived)));
+            places.push(place(y, LEFT, 26., Kind::Archived(archived)));
             y += px(27.);
         }
         // No project anywhere yet: the way to the first, as soon as the
@@ -340,7 +346,7 @@ impl Bar {
 
     fn name_in(&self, wanted: impl Fn(Kind, &Entry) -> bool) -> Option<Rect> {
         let place = self.list.places.iter().find(|place| self.list.entry(place.kind).is_some_and(|(group, entry)| group.name == self.list.active && wanted(place.kind, entry)))?;
-        let x = place.rect.x + self.px(INNER - 5.);
+        let x = place.rect.x + self.px(WORDS - 5.);
         let top = if place.rect.height > self.px(36.) { 3. } else { 4. };
         Some(Rect { x, y: place.rect.y + self.px(top), width: place.rect.x + place.rect.width - self.px(8.) - x, height: self.px(20.) })
     }

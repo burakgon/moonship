@@ -46,3 +46,7 @@ An order by hand is right on the day it is made. A person works in one project t
 - **A pin stays**, the one way to hold a project on top.
 - **`restore.projects.order` stays as it is on each computer**, and `projects list` tells the rows in that order, with `added` where a person once arranged them: for older windows and phones, which show the list as it is told, and for a project's automatic colour. Nothing changes it any more but what is added and removed. A group that stood in it gave its place to its projects.
 - **`projectOrder` and `groups` are not told any more**, so that an older window or phone offers no dragging and no groups. One that asks all the same reads that they left with 0.50.
+
+## Addendum, 2026-12-28 (0.50.1): by the last word at every moment, and never by a look
+
+A window and a phone no longer let the order stand while a person is at them, and a shell counts by the last command that was typed at it, not by the last look (ADR-0024). So the order is the same on every screen at every moment, which it was not while each held its own.

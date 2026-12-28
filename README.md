@@ -32,7 +32,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png">
-  <img src="docs/images/hero-light.png" alt="Moonship. At the left the projects of two computers in one list: under each its agents, each with the name of its conversation and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the four files it changed, under the words for a commit.">
+  <img src="docs/images/hero-light.png" alt="Moonship. At the left the projects of two computers in one list, each with the name of its computer: under it its agents, each with its maker’s mark, the name of its conversation and how it goes. One of them waits for an answer. In the middle Claude Code at work. At the right the four files it changed, under the words for a commit.">
 </picture>
 
 > Apollo landed on the Moon with 4 kilobytes of memory. Moonship is made in that spirit: every byte has a reason, and the default answer is no.

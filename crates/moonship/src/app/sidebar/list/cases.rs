@@ -1,8 +1,8 @@
 //! What the list shows of each case of docs/cases/list.txt, and what a press
 //! on it opens. The tests of the phones read the same file.
+use super::drawing::Lead;
 use super::tests::listing;
 use super::*;
-use crate::app::new_tab::Profile;
 use crate::layout::Layout;
 use crate::rows::Wrote;
 
@@ -57,10 +57,6 @@ impl Computer {
             bar.projects.workspaces.iter_mut().find(|ws| ws.id == id).unwrap()
         }
         match (kind, words) {
-            ("usual", &[agent]) => {
-                let agent = crate::agents::Agent::offered(agent).unwrap();
-                bar.projects.profiles = Some(vec![Profile { id: "usual".into(), agent, title: agent.title().into(), ..Profile::default() }]);
-            }
             ("workspace", &[id, project, name, branch, terminals]) => {
                 let root = format!("/code/{project}");
                 let folder = if name == project { root.clone() } else { format!("/ws/{id}") };
@@ -168,7 +164,7 @@ fn rows(bar: &Bar) -> Vec<String> {
     let line = |place: &Place| -> Option<String> {
         let (group, entry) = bar.list.entry(place.kind)?;
         let number = |pull: Option<&crate::app::pull_marks::Mark>| pull.map(|mark| mark.number.to_string()).unwrap_or_default();
-        let deep = ((f64::from(place.rect.x) - layout::WORDS) / layout::STEP).max(0.).to_string();
+        let deep = ((f64::from(place.rect.x) - layout::LEFT) / layout::STEP).to_string();
         let words = match place.kind {
             Kind::Project(at, first) => {
                 let says = bar.head_says(at, first);
@@ -192,9 +188,17 @@ fn rows(bar: &Bar) -> Vec<String> {
                     _ => "helper",
                 };
                 let state = if group.lost() { "lost" } else { says.state.word() };
-                // An agent by the word it has for itself.
-                let mark = says.mark.map(|(who, ..)| crate::agents::Agent::offered(who).map_or_else(|| who.to_owned(), |agent| agent.word().to_owned()));
-                vec![deep, what.into(), says.name.into(), state.into(), says.age.into(), says.line.unwrap_or_default().into(), mark.unwrap_or_default(), number(says.pull)]
+                let mark = match says.lead {
+                    // By the word it has for itself.
+                    Lead::Agent(who, ..) => {
+                        let word = crate::agents::Agent::offered(who).map_or(who, |agent| agent.word());
+                        format!("{word}{}", if says.apart { "+branch" } else { "" })
+                    }
+                    Lead::Branch => "branch".into(),
+                    Lead::Shell => "shell".into(),
+                    Lead::None => String::new(),
+                };
+                vec![deep, what.into(), says.name.into(), state.into(), says.age.into(), says.line.unwrap_or_default().into(), mark, number(says.pull)]
             }
             _ => return None,
         };

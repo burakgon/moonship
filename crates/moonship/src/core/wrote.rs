@@ -8,7 +8,7 @@
 //! each message and each answer that it came (`List ["wrote", TERMINAL]`).
 //! What is typed in an agent's own program may be half a line, or a word
 //! that is for the program alone: it counts once the agent works by it. In a
-//! shell nothing is written to anyone: they looked at it.
+//! shell a command counts, as soon as they give it.
 use super::*;
 use crate::rows::{Place, Row};
 
@@ -22,13 +22,11 @@ pub(super) struct Keys {
     second: u64,
     /// The agent asked as it was typed, so that any key may answer it.
     asked: bool,
-    /// There was no agent, so that it may begin one.
-    shell: bool,
 }
 
 impl Core {
-    /// The person wrote to the agent in Terminal `id` at the second `at`, or
-    /// began it.
+    /// The person wrote to the agent in Terminal `id` at the second `at`, gave
+    /// its shell a command, or began it.
     pub(super) fn wrote(&mut self, id: u32, at: u64) {
         self.note(id, at, at);
         self.went_on(id);
@@ -100,7 +98,8 @@ impl Core {
 
     /// What was opened and made for `client` just now. An agent and a
     /// workspace stand by when they were made, whoever made them; their
-    /// project is written in where a person did.
+    /// project is written in where a person did, also where they opened a
+    /// shell in it.
     pub(super) fn began(&mut self, client: RawFd) {
         let (opened, made) = (std::mem::take(&mut self.list.opened), self.projects.take_made());
         if opened.is_empty() && made.is_empty() {
@@ -109,8 +108,7 @@ impl Core {
         let (now, person) = (seconds(), self.of_a_person(client));
         for id in made {
             self.list.rows.note(Place::Workspace, &id, now, 0, now);
-            // What is in no project stands there by its agents and by when
-            // it was looked at.
+            // What is in no project stands there by its agents and shells.
             if person && !self.projects.is_temp(&id) {
                 self.note_project(&id, now, now);
             }
@@ -118,9 +116,8 @@ impl Core {
         for (id, agent) in opened {
             let agent = agent || self.resuming.contains_key(&id);
             match (agent, person) {
-                (true, true) => self.wrote(id, now),
+                (_, true) => self.wrote(id, now),
                 (true, false) => self.made(id, now),
-                (false, true) => self.looked(id, now),
                 (false, false) => {}
             }
         }
@@ -143,25 +140,26 @@ impl Core {
         let asked = phase == Some(Phase::Asks);
         let says = asked || sleep::returns(bytes);
         // A command in a shell, whoever has it run.
-        if says && phase.is_none() {
+        let command = says && phase.is_none();
+        if command {
             self.went_on(id);
         }
         let looked = self.list.rows.times(Place::Terminal, &id.to_string()).is_some_and(|(_, looked)| looked <= now && now < looked + 60);
         if (!says && looked) || !self.who_asks(client).person() {
             return;
         }
-        if says && phase == Some(Phase::Works) {
+        if command || says && phase == Some(Phase::Works) {
             return self.wrote(id, now);
         }
         self.looked(id, now);
         if says {
-            self.list.typed.insert(id, Keys { at: Instant::now(), second: now, asked, shell: phase.is_none() });
+            self.list.typed.insert(id, Keys { at: Instant::now(), second: now, asked });
         }
     }
 
     /// Once a turn, with the Terminals that changed: what was typed is what
-    /// their agents work by, or began them; and what was noted within a
-    /// minute of what the lists were told is told, once that is over.
+    /// their agents work by, or began them; and a look within a minute of what
+    /// the lists were told is told, once that is over.
     pub(super) fn tend_wrote(&mut self, changed: &[u32], due: bool) {
         let now = seconds();
         if !self.list.rows.keeps_times() {
@@ -185,9 +183,8 @@ impl Core {
             let by = keys.at.elapsed() < BY && match phase {
                 Some(Phase::Works) => true,
                 // It asked and goes on, also where a No lets it rest.
-                Some(Phase::Rests) => keys.asked || keys.shell,
-                Some(Phase::Asks | Phase::Failed) => keys.shell,
-                Some(Phase::Ended) | None => false,
+                Some(Phase::Rests) => keys.asked,
+                Some(Phase::Asks | Phase::Failed | Phase::Ended) | None => false,
             };
             if by {
                 let second = keys.second;

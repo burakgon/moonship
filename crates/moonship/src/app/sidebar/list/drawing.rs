@@ -1,7 +1,8 @@
-//! How the list is drawn: the names of projects and of what is in them in one
-//! column, at the right end how it goes or how long ago the person last wrote
-//! there, and anything else only where it is not as usual.
-use super::layout::{INNER, MIDDLE, OPEN, SIGNED, WORDS};
+//! How the list is drawn: a project by its tile, its name and its computer;
+//! under its name what is in it, each with what it is at its head, an agent's
+//! mark or a branch's; and at the right end how it goes or how long ago the
+//! person last wrote there.
+use super::layout::{MIDDLE, OPEN, SIGNED, WORDS};
 use super::*;
 
 /// The branches most projects are on: those are not told.
@@ -10,6 +11,9 @@ const USUAL_BRANCHES: [&str; 2] = ["main", "master"];
 /// How strong what does not answer is drawn, and the tile of a shut project.
 const LOST: f64 = 0.5;
 const SHUT_TILE: f64 = 0.78;
+
+/// How wide a branch's mark is before its name.
+const BRANCH: f64 = 14.;
 
 /// The room a computer's name keeps beside a long one of a project.
 const COMPUTER: f64 = 62.;
@@ -32,6 +36,21 @@ pub(super) struct Head<'a> {
     pub pull: Option<&'a crate::app::pull_marks::Mark>,
 }
 
+/// What stands at the head of a row, and says what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lead<'a> {
+    /// A conversation: its agent's own word and mark, and the colour of its
+    /// account where that is not the one new work starts with there.
+    Agent(&'a str, Icon, Option<usize>),
+    /// A branch of its own, whose conversations stand under it if there are
+    /// several, or where none is open.
+    Branch,
+    /// Shells alone.
+    Shell,
+    /// Nothing is open there, or is not yet.
+    None,
+}
+
 /// What a row under a project says.
 pub(super) struct Said<'a> {
     pub name: &'a str,
@@ -42,9 +61,10 @@ pub(super) struct Said<'a> {
     inferred: bool,
     /// Since when it goes so, or when the person last wrote there.
     pub age: &'a str,
-    /// Its agent, where that is not the usual one or in another account: its
-    /// mark, and the colour of that.
-    pub mark: Option<(&'a str, Icon, Option<usize>)>,
+    pub lead: Lead<'a>,
+    /// It is a conversation on a branch of its own: the branch's mark stands
+    /// after its name.
+    pub apart: bool,
     pub pull: Option<&'a crate::app::pull_marks::Mark>,
     /// Where the person put it: drawn back, with its mark at its end.
     put: Option<Put>,
@@ -217,7 +237,7 @@ impl Bar {
             p.fill(r, 9., c.hover);
         }
         let ink = if over { c.secondary } else { c.tertiary };
-        let (x, end) = (r.x + p.px(INNER), r.x + r.width - p.px(10.));
+        let (x, end) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
         let width = wide(Style::Note, words, self.scale).min(end - x - p.px(15.));
         p.text(Rect { x, width: width + 1, ..r }, words, Style::Note, Align::Start, ink);
         if let Some(arrow) = arrow {
@@ -254,19 +274,14 @@ impl Bar {
         at.x + room.min(wide)
     }
 
-    /// The computer a project is on, as its heading says it: where that is not
-    /// the one here, and here too where another one has a project of that name.
-    /// What is in no project is of its computer, and says it wherever there is
-    /// more than one.
-    pub(super) fn computer_of(&self, at: usize, first: usize) -> Option<&str> {
+    /// The computer a project is on, as its heading says it wherever the list
+    /// holds more than one: of the one here too.
+    pub(super) fn computer_of(&self, at: usize) -> Option<&str> {
         let group = self.list.groups.get(at)?;
-        let entry = group.rows.get(first)?;
         if group.name != "local" {
             return Some(&group.name);
         }
-        let mut others = self.list.groups.iter().enumerate().filter(|(other, group)| *other != at && group.listed()).map(|(_, group)| group);
-        let alike = |group: &Group| group.projects().map(|first| &group.rows[first]).any(|other| !other.temp && (!other.archived || self.list.archived) && other.heading() == entry.heading());
-        if entry.temp { others.next().is_some() } else { others.any(alike) }.then_some(HERE)
+        self.list.groups.iter().enumerate().any(|(other, group)| other != at && group.listed()).then_some(HERE)
     }
 
     /// The branch of a project's own folder, where it is not a usual one.
@@ -275,10 +290,12 @@ impl Bar {
     }
 
     /// How many rows of work a project's drawer has, those included that were
-    /// not written in for long. Its Helpers go with who opened them.
+    /// not written in for long. Its Helpers go with who opened them, and a
+    /// branch with its conversations.
     pub(super) fn count_in(&self, at: usize, first: usize) -> usize {
         let rows = self.list.drawer(at, first).map(|drawer| drawer.rows.as_slice()).unwrap_or_default();
-        rows.iter().flat_map(|&row| self.list.rows_of(row)).filter(|(_, kind)| !matches!(kind, Kind::Helper(..))).count()
+        let branches = |kind: Kind| matches!(kind, Kind::Entry(..)) && self.list.entry(kind).is_some_and(|(_, entry)| entry.branches());
+        rows.iter().flat_map(|&row| self.list.rows_of(row)).filter(|&(_, kind)| !matches!(kind, Kind::Helper(..)) && !branches(kind)).count()
     }
 
     /// "3 more", on the line of a project's older rows.
@@ -302,14 +319,14 @@ impl Bar {
             age: if open || sign.is_some() || entry.coming.is_some() { "" } else { &entry.whole_ago },
             sign,
             count: Some(self.count_in(at, first)).filter(|&count| count > 1 && !open),
-            computer: self.computer_of(at, first),
+            computer: self.computer_of(at),
             branch: self.branch_told(entry),
             pull: self.pull_shown(&entry.workspace).filter(|_| open && entry.own && !entry.temp && entry.coming.is_none()),
         }
     }
 
     /// A project: its tile, or the arrow that opens and shuts its drawer, its
-    /// name, its computer and its branch where they are not the usual ones.
+    /// name, its computer and its branch, as far as there is room.
     /// Shut it tells how many are in it and what asks most there, or how long
     /// ago the person last wrote there; one that is on its way how far it is.
     fn heading_marks(&self, place: &Place, hovered: Option<Kind>, theme: &Theme, p: &mut Paint<'_, '_>) {
@@ -395,8 +412,10 @@ impl Bar {
             if end - x >= p.px(26.) {
                 p.text(Rect { x, width: end - x, ..line }, windowed::OWN, Style::Note, Align::Start, c.tertiary);
             }
-        } else if let Some(branch) = says.branch.filter(|branch| wide(Style::Note, branch, self.scale) <= end - x) {
-            p.text(Rect { x, width: end - x, ..line }, branch, Style::Note, Align::Start, c.tertiary);
+        } else if let Some(branch) = says.branch.filter(|_| end - x >= p.px(BRANCH + 30.)) {
+            let (at, room) = (x + p.px(BRANCH), end - x - p.px(BRANCH));
+            p.sized(Rect { x, width: p.px(12.), ..line }, Icon::Branch, 11., c.tertiary);
+            p.text(Rect { x: at, width: room, ..line }, &cut_middle(branch, room, self.scale), Style::Note, Align::Start, c.tertiary);
         }
         if let Some(why) = self.list.second(place.kind) {
             let x = r.x + p.px(WORDS);
@@ -410,26 +429,39 @@ impl Bar {
         let line = self.list.second(kind);
         let quick = over && !group.lost() && self.list.row_of(kind).is_some();
         let front = self.in_front(kind);
-        fn mark(agent: &Agent) -> Option<(&str, Icon, Option<usize>)> {
-            (agent.unusual || agent.hue.is_some()).then_some((&agent.who, agent.icon, agent.hue))
+        fn lead(agent: &Agent) -> Lead<'_> {
+            // A program that wants the person is no agent.
+            if agent.rings { Lead::Shell } else { Lead::Agent(&agent.who, agent.icon, agent.hue) }
         }
         let agent = match kind {
             Kind::Agent(_, _, at) => entry.agents.get(at)?,
             Kind::Helper(_, _, at) => entry.helpers.get(at)?,
             _ => {
                 // A piece of work goes as its first agent does. With one alone
-                // the person was there when they were last in any tab of it.
+                // the person was there when they were last in any tab of it. The
+                // agents of a branch that has several each say it themselves.
                 let first = entry.one();
-                let (state, inferred, age) = first.map_or((entry.state, entry.inferred, &entry.age), |first| (first.state, first.inferred, &first.age));
+                let (state, inferred, age) = match first {
+                    Some(first) => (first.state, first.inferred, &first.age),
+                    None if entry.branches() => (State::Quiet, false, &entry.age),
+                    None => (entry.state, entry.inferred, &entry.age),
+                };
                 let ago = first.filter(|_| !entry.alone()).map_or(&entry.ago, |first| &first.ago);
+                let lead = match first {
+                    Some(first) => lead(first),
+                    None if entry.apart => Lead::Branch,
+                    None if entry.last.is_some() => Lead::Shell,
+                    None => Lead::None,
+                };
                 return Some(Said {
                     name: &entry.name,
                     shared: entry.shared,
                     line,
                     state,
                     inferred,
-                    age: if state.signed() { age } else { ago },
-                    mark: first.and_then(mark),
+                    age: if entry.branches() { "" } else if state.signed() { age } else { ago },
+                    lead,
+                    apart: entry.apart && first.is_some_and(|first| !first.rings),
                     pull: self.pull_shown(&entry.workspace).filter(|_| entry.apart),
                     put: entry.put.map(|mark| mark.put),
                     muted: entry.muted,
@@ -440,8 +472,9 @@ impl Bar {
                 });
             }
         };
-        // An agent of a piece of work is put away and muted with it.
-        let own = entry.own && matches!(kind, Kind::Agent(..));
+        // An agent of a branch is put away and muted with it.
+        let own = entry.each() && matches!(kind, Kind::Agent(..));
+        let muted = agent.muted || entry.muted && !entry.own;
         Some(Said {
             name: &agent.name,
             shared: agent.shared,
@@ -449,10 +482,11 @@ impl Bar {
             state: agent.state,
             inferred: agent.inferred,
             age: if agent.state.signed() { &agent.age } else { &agent.ago },
-            mark: mark(agent),
+            lead: lead(agent),
+            apart: false,
             pull: None,
-            put: agent.put.filter(|_| own).map(|mark| mark.put),
-            muted: own && agent.muted,
+            put: entry.put_of(agent).filter(|_| own).map(|mark| mark.put),
+            muted: own && muted,
             quick: quick && own,
             held: None,
             elsewhere: entry.elsewhere.filter(|_| entry.temp),
@@ -460,16 +494,16 @@ impl Bar {
         })
     }
 
-    /// A row under a project: its name under the project's own, at its right
-    /// end how it goes or how long ago it was. One at rest steps back behind
-    /// those with news.
+    /// A row under a project: what it is at its head, under the project's tile,
+    /// then its name, and at its right end how it goes or how long ago it was.
+    /// One at rest steps back behind those with news.
     fn row_marks(&self, said: &Said, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
         // One put away steps back as one at rest does, unless it asks: a
         // question stays in sight with its mark.
         let asks = said.state == State::Waiting;
         let rests = !said.state.signed() || said.put.is_some() && !asks;
-        let (x, right) = (r.x + p.px(INNER), r.x + r.width - p.px(10.));
+        let (x, right) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
         let upper = if said.line.is_some() { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
         // A snoozed one tells when it comes back, in place of how long ago it
         // was.
@@ -480,6 +514,16 @@ impl Bar {
         let age = if until.is_empty() { said.age } else { until.as_str() };
         let put = tidy::put_icon(said.put).filter(|_| !asks).map(|icon| (icon, 13., c.tertiary));
         let sign = put.or_else(|| said.state.icon(said.inferred, self.spin, theme).filter(|_| said.state.signed()).map(|(icon, ink)| (icon, 15., ink)));
+        let quiet = if rests && !said.front { c.tertiary } else { c.secondary };
+        let head = match said.lead {
+            Lead::Agent(_, icon, hue) => Some((icon, 15., hue.map_or(quiet, |hue| theme.hue(hue).0))),
+            Lead::Branch => Some((Icon::Branch, 14., quiet)),
+            Lead::Shell => Some((Icon::Prompt, 14., quiet)),
+            Lead::None => None,
+        };
+        if let Some((icon, side, ink)) = head {
+            p.sized(Rect { x: r.x + p.px(MIDDLE - 7.5), width: p.px(15.), ..upper }, icon, side, ink);
+        }
         let drawn = p.marks.len();
         let mut end = right;
         if let Some((icon, side, ink)) = sign {
@@ -493,10 +537,6 @@ impl Bar {
         if said.line.is_none() && !age.is_empty() && (rests || left >= self.wide(Style::Tab, said.name).min(p.px(NAME))) {
             p.text(Rect { x: end - width, width, ..upper }, age, Style::Age, Align::End, c.tertiary);
             end -= width + p.px(8.);
-        }
-        if let Some((_, icon, hue)) = said.mark {
-            p.sized(Rect { x: end - p.px(14.), width: p.px(14.), ..upper }, icon, 14., hue.map_or(c.tertiary, |hue| theme.hue(hue).0));
-            end -= p.px(22.);
         }
         end = crate::app::pull_marks::draw(said.pull, upper, end, theme, p);
         if let Some((held, ink)) = said.held {
@@ -512,13 +552,14 @@ impl Bar {
             taken = (end - right + p.px(46.)).max(0);
             end = right - p.px(46.);
         }
-        // Muted, a bell struck through stands after its name.
-        let room = end - x - p.px(if said.muted { 17. } else { 0. });
+        // Its branch's mark stands after its name, and muted a bell struck
+        // through.
+        let room = end - x - p.px(if said.apart { 17. } else { 0. } + if said.muted { 17. } else { 0. });
         let room = said.elsewhere.map_or(room, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), room, taken));
         let ink = if rests && !said.front { c.secondary } else { c.label };
         let mut after = self.name_marks(said.name, said.shared, Rect { x, width: room, ..upper }, Style::Tab, ink, p);
-        if said.muted {
-            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Muted, 11., c.tertiary);
+        for (_, icon) in [(said.apart, Icon::Branch), (said.muted, Icon::Muted)].into_iter().filter(|(told, _)| *told) {
+            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, icon, 11., c.tertiary);
             after += p.px(17.);
         }
         let from = after + p.px(8.);

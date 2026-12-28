@@ -71,8 +71,8 @@ pub(super) fn works_in(app: &mut App, pair: &Pair, name: &str, id: &str, text: &
 }
 
 /// The projects of all computers stand in one list by when each was last
-/// written in or looked at, and the keys for rows count them from its top: by
-/// those one goes from one to the other, and nothing moves meanwhile.
+/// written in, and the keys for rows count them from its top: by those one
+/// goes from one to the other, and going there moves nothing.
 #[test]
 fn the_projects_of_all_computers_are_one_list_whose_rows_the_keys_count_also_in_a_shut_drawer() {
     let pair = Pair::new();
@@ -84,7 +84,7 @@ fn the_projects_of_all_computers_are_one_list_whose_rows_the_keys_count_also_in_
     app.ask("resize 1280 800");
     let list = [("local.Orbit", "2"), ("studio.Orbit", "2"), ("local.Atlas", "1"), ("studio.Atlas", "1")];
     until(|| rows(&mut app) == list.map(|(name, _)| name) && app.scene().contains("\npane "));
-    // Each that has a namesake says on which computer it is.
+    // Each says on which computer it is.
     let scene = app.scene();
     let on = |name: &str| scene.lines().find_map(|line| line.strip_prefix(&format!("heading {name} "))).map(|line| line.rsplit(' ').next().unwrap().to_owned());
     let here = if cfg!(target_os = "macos") { "This_Mac" } else { "This_Computer" };
@@ -99,12 +99,17 @@ fn the_projects_of_all_computers_are_one_list_whose_rows_the_keys_count_also_in_
     app.ask("command 31");
     works_in(&mut app, &pair, "local.Orbit", "2", "still-here");
     assert_eq!(rows(&mut app), list.map(|(name, _)| name));
-    // With their drawers shut they keep their numbers.
+    // What one begins there puts it on top, and with its drawer shut it is
+    // counted as before.
+    super::list::a_second_later();
     let agent = agent_in(&pair.there, "Atlas", &[("idle", "Ready", "Second look")]);
     see(&mut app, &format!("\nagent studio.{agent} "));
+    until(|| rows(&mut app) == ["studio.Atlas", "local.Orbit", "studio.Orbit", "local.Atlas"]);
     app.click("fold studio.Atlas");
     until(|| !app.scene().contains(&format!("\nagent studio.{agent} ")));
     app.ask("command 30");
+    works_in(&mut app, &pair, "local.Atlas", "1", "the-fourth");
+    app.ask("command 27");
     works_in(&mut app, &pair, "studio.Atlas", "1", "in-a-shut-one");
 }
 
@@ -358,7 +363,10 @@ fn a_press_on_a_row_of_a_computer_whose_way_is_being_renewed_goes_there_once_it_
         let gate = cut_off(&mut app, &pair);
         assert_eq!((rows(&mut app), app.ask("badge")), before);
         match way {
-            "number" => drop(app.ask("command 29")),
+            "number" => {
+                let at = before.0.iter().position(|name| name == "studio.Orbit").unwrap();
+                drop(app.ask(&format!("command {}", 27 + at)));
+            }
             "agent" => app.click(&row),
             _ => drop(app.ask("show-waiting-agent")),
         }

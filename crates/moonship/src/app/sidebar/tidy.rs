@@ -227,7 +227,7 @@ impl Bar {
         let ws = self.workspace_id(focus)?.to_owned();
         let group = self.list.groups.iter().find(|group| group.name == self.list.active)?;
         let entry = group.rows.iter().find(|entry| entry.workspace == ws)?;
-        let row = match entry.own {
+        let row = match entry.each() && entry.put.is_none() {
             // A project's own folder is its heading: only an agent of it
             // is a row.
             true => {
@@ -246,7 +246,7 @@ impl Bar {
         let group = self.list.groups.iter().find(|group| group.name == computer)?;
         group.rows.iter().find_map(|entry| match row {
             Row::Workspace(id) if entry.workspace == *id => entry.put,
-            Row::Terminal(id) => entry.agents.iter().find(|agent| agent.terminal == *id).and_then(|agent| agent.put),
+            Row::Terminal(id) => entry.agents.iter().find(|agent| agent.terminal == *id).and_then(|agent| entry.put_of(agent)),
             _ => None,
         })
     }
@@ -259,7 +259,7 @@ impl Bar {
             Row::Workspace(id) if entry.workspace == *id && !entry.own => Some((row.clone(), entry.muted)),
             Row::Terminal(id) => {
                 let agent = entry.agents.iter().find(|agent| agent.terminal == *id)?;
-                Some(if entry.own { (row.clone(), agent.muted) } else { (Row::Workspace(entry.workspace.clone()), entry.muted) })
+                Some(if entry.own || entry.each() && !entry.muted { (row.clone(), agent.muted) } else { (Row::Workspace(entry.workspace.clone()), entry.muted) })
             }
             _ => None,
         })
@@ -334,8 +334,8 @@ impl Bar {
         let block = group.rows.get(first..).unwrap_or_default();
         let root = block.first().map(|entry| entry.root.clone()).unwrap_or_default();
         for entry in block.iter().take_while(|entry| entry.root == root) {
-            if entry.own {
-                entry.agents.iter().for_each(|agent| add(agent.put));
+            if entry.each() {
+                entry.agents.iter().for_each(|agent| add(entry.put_of(agent)));
             } else {
                 add(entry.put);
             }
@@ -367,8 +367,8 @@ impl Bar {
                 Kind::Agent(group, row, at) => (group, row, Some(at)),
                 _ => continue,
             };
-            // A task with several agents is put away by its own row.
-            if at.is_some() && self.list.entry(place.kind).is_some_and(|(_, entry)| !entry.own) {
+            // A branch with several agents is put away by its own row.
+            if at.is_some() && self.list.entry(place.kind).is_some_and(|(_, entry)| !entry.each()) {
                 continue;
             }
             if self.list.row_of(place.kind).is_none() || self.list.groups.get(group).is_none_or(|group| !group.connected()) {
@@ -537,7 +537,7 @@ impl Bar {
             Row::Workspace(id) => group.rows.iter().find(|entry| entry.workspace == id && !entry.own && entry.start.is_none()).map(|_| Row::Workspace(id)),
             Row::Terminal(id) => {
                 let entry = group.rows.iter().find(|entry| entry.start.is_none() && entry.coming.is_none() && entry.agents.iter().any(|agent| agent.terminal == id))?;
-                Some(if entry.own { Row::Terminal(id) } else { Row::Workspace(entry.workspace.clone()) })
+                Some(if entry.each() && entry.put.is_none() { Row::Terminal(id) } else { Row::Workspace(entry.workspace.clone()) })
             }
         }
     }

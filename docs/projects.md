@@ -586,7 +586,8 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   its program went on until then. What you wrote in a chat and did not send
   goes into the project's drafts, and the line in the corner says so.
 - **Rename…** in the menu of a row changes its name, on its tab and over its chat
-  too. The folder and the branch keep theirs.
+  too. The folder and the branch keep theirs. The row of a branch with several
+  conversations and each of those have a name of their own.
 - **Pin to Top** keeps a project at the top of the list, and work at the top of
   its project.
 - **Files** at the right has the files of the workspace. Choose one to read or
@@ -598,9 +599,10 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 ## The order of the list
 
 A project stands where you last wrote in it, the newest first: your message to a
-chat, your answer to a question, words you type at an agent in a terminal, and
-the work you begin. What an agent does moves nothing, nor does a scheduled task.
-A project with terminals alone counts by when you last looked at it.
+chat, your answer to a question, words you type at an agent in a terminal, a
+command you give a shell, and what you begin. What you write in is on top at
+once. What an agent does moves nothing, nor does a scheduled task, nor a look:
+going to a project leaves it where it is.
 
 There is nothing to arrange. Each computer keeps when you last wrote in its
 projects, and every window and phone goes by that. **Pin to Top** in a project’s
@@ -613,19 +615,29 @@ long as something in it works, asks you, failed or has an answer you have not
 read. In an open one, two or more rows that are as old as that are under one line
 at its foot, such as **6 more**. A press on it shows them.
 
-Nothing moves, opens or shuts by itself while you are there: a project that is
-shut tells with a sign that something in it needs you, and a press on the sign goes
-there. The order is made anew once nobody touched the window for an hour, so what
-you come back to is in the order of now. Only a project you write in while it is
-shut comes to the top at once, open.
-Open or shut one yourself with its arrow, and it stays where it is: shut until you
-write there, or open for twelve hours, also after a restart.
+No project shuts by itself while you are there, only once nobody touched the
+window for an hour. One that is shut tells with a sign that something in it needs
+you, and a press on the sign goes there. Open or shut one yourself with its arrow,
+and it stays so: shut until you write there, or open for twelve hours, also after
+a restart.
 
 A row says what its conversation is called, and at its end how it goes or how long
 ago you wrote there. A second line stands under it only for a question, an answer
 you have not read, and a failure. What an agent does just now is in the row’s tip,
-with its branch and its issue. The branch of a project’s own folder stands beside
-its name where it is not `main` or `master`.
+with its branch and its issue.
+
+What stands before a name says what it is:
+
+- **The mark of an agent**: a conversation with it. Those in the project’s own
+  folder stand beside each other, however they were opened. A small branch after
+  the name says that the conversation works on a branch of its own.
+- **A branch**: a branch with several conversations, or with none yet. They stand
+  one step in under it.
+- **A prompt**: terminals without an agent, in a folder of their own.
+
+With several computers each project says which one it is on, this one too. The
+branch of a project’s own folder stands beside its name where it is not `main` or
+`master`.
 
 What you do without a project stands under **No Project**, one for each computer,
 while there is any. A project that is still being cloned has its place from the
@@ -1380,7 +1392,8 @@ for all that is in no project; a reader passes by another kind. A workspace and
 an agent’s Terminal are told as written in when they were made, whoever made
 them. What counts is a message to a chat, an answer to a question, an approval or
 a plan, of which the chat’s own program says `wrote TERMINAL` to its Core; a
-Return typed at an agent in a Terminal that works, or works within 15 seconds;
+Return typed at an agent in a Terminal that works, or works within 15 seconds; one
+typed at a shell (0.50.1);
 the key by which one that asked goes on; and what a person begins. What a
 Helper is told counts for the one that opened it too. It is kept in the file
 `list` beside Restore’s with the rows put away, for as long as the Terminal, the

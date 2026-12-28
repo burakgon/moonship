@@ -236,7 +236,8 @@ fn write(all: &[Told], dated: bool) -> String {
             line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).end(&mut out);
             for agent in &entry.agents {
                 let line = Line::new("agent").number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
-                line.flags(&[agent.unusual, agent.rings, agent.muted, agent.pinned]).end(&mut out);
+                // The first was whether its mark is told (0.50.0): it always is.
+                line.flags(&[true, agent.rings, agent.muted, agent.pinned]).end(&mut out);
             }
         }
     }
@@ -344,12 +345,11 @@ fn agent_from(fields: &mut Fields<'_>) -> Option<Agent> {
     let shared: usize = fields.number()?;
     let hue: Option<usize> = fields.maybe()?;
     let (times, put) = (fields.times()?, fields.put()?);
-    let [unusual, rings, muted, pinned] = fields.flags()?;
+    let [_, rings, muted, pinned] = fields.flags()?;
     Some(Agent {
         terminal,
         icon: Icon::agent(&who),
         who,
-        unusual,
         hue: hue.map(|hue| hue % HUES),
         rings,
         shared: alike_in(&name, shared),

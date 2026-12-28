@@ -4,6 +4,7 @@
 //! runs it had and how its last one went. A press opens the last run's
 //! conversation. What it reads is the tasks part's (`TaskRows`); the
 //! window tells it here as lines.
+use super::list::layout::{MIDDLE, WORDS};
 use super::*;
 
 /// A task as its row draws it.
@@ -101,11 +102,11 @@ impl Bar {
         if over {
             p.fill(r, 9., c.hover);
         }
-        let (x, end) = (r.x + p.px(10.), r.x + r.width - p.px(10.));
+        let (x, end) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
         let upper = if task.failed { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
-        p.sized(Rect { x: end - p.px(15.), width: p.px(15.), ..upper }, Icon::Clock, 14., c.tertiary);
+        p.sized(Rect { x: r.x + p.px(MIDDLE - 7.5), width: p.px(15.), ..upper }, Icon::Clock, 14., c.tertiary);
         let count = (Style::Age.wide(&task.count) * self.scale).ceil() as i32 + 1;
-        let counted = Rect { x: end - p.px(23.) - count, width: count, ..upper };
+        let counted = Rect { x: end - count, width: count, ..upper };
         p.text(counted, &task.count, Style::Age, Align::End, c.tertiary);
         p.text(Rect { x, width: (counted.x - p.px(8.) - x).max(0), ..upper }, &task.name, Style::Tab, Align::Start, if over { c.label } else { c.secondary });
         if task.failed {

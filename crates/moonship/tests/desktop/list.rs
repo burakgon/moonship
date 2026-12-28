@@ -202,12 +202,14 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     app.menu_of("workspace local.Orbit");
     app.choose(FOLDER_WINDOW);
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("Orbit").canonicalize().unwrap().display()));
-    app.menu_of("workspace local.Orbit");
-    app.choose("Pin to Top");
+    // It is on top by the tab that was opened there, under one that is pinned.
     until(|| rows(&mut app) == ["Orbit", "Atlas"]);
-    assert!(!app.menu_of("workspace local.Orbit").contains(&"Pin to Top".to_owned()));
-    app.choose("Unpin");
+    app.menu_of("workspace local.Atlas");
+    app.choose("Pin to Top");
     until(|| rows(&mut app) == ["Atlas", "Orbit"]);
+    assert!(!app.menu_of("workspace local.Atlas").contains(&"Pin to Top".to_owned()));
+    app.choose("Unpin");
+    until(|| rows(&mut app) == ["Orbit", "Atlas"]);
 }
 
 /// A Terminal that is pinned lifts its row over the others of its project,
@@ -284,18 +286,21 @@ fn two_agents_in_tabs_of_one_folder_each_have_a_row_that_tells_what_they_do() {
     let (one, two) = (format!("local.{first}"), format!("local.{second}"));
     agent_reads(&mut app, &one, "working back now Fix the list | Reading list.rs");
     agent_reads(&mut app, &two, "quiet back now Second look | Ready");
-    // The one begun last on top, and the shell is not among them. While
-    // somebody is at the window nothing moves, whatever is said to one of
-    // them and whatever it asks.
+    // The one begun last on top, and the shell is not among them. What a
+    // person writes to is on top at once, also while they are at the window;
+    // what an agent asks moves nothing, nor does a look.
     let agents = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("agent ")?.split(' ').next()).map(str::to_owned).collect::<Vec<_>>();
     app.hold_list();
     assert_eq!(agents(&mut app), [&two[..], &one], "{}", app.scene());
     host.ok(&["write", &first, "\r"]);
     agent_reads(&mut app, &one, "waiting back now Fix the list | Allow edit to list.rs?");
-    assert_eq!(agents(&mut app), [&two[..], &one], "{}", app.scene());
+    until(|| agents(&mut app) == [&one[..], &two]);
+    app.click(&format!("agent {two}"));
+    see(&mut app, &format!("\npane {second} "));
     app.click(&format!("agent {one}"));
     see(&mut app, &format!("\npane {first} "));
     agent_reads(&mut app, &one, "waiting front now Fix the list | Allow edit to list.rs?");
+    assert_eq!(agents(&mut app), [&one[..], &two], "{}", app.scene());
     // It goes by the name a person gives it, from its row or its tab.
     let items = app.menu_of(&format!("agent {two}"));
     assert!(items.contains(&"Rename…".to_owned()) && items.contains(&"Close".to_owned()), "{items:?}");

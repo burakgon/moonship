@@ -9938,8 +9938,6 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
     let mut app = AppWindow::open_app(&ms);
     assert_eq!(app.ask("resize 900 700"), "ok");
     app.describe_until(|d| d.find("pane", &shells[0]).is_some() && d.find("workspace", "local.agent").is_some());
-    // The pointer moves: what is written to the agent does not lift it.
-    assert_eq!(app.ask("mouse move 0 1200 900"), "ok");
     // Not asked to turn in a test, it draws nothing of itself.
     app.settles();
     assert_eq!(app.ask("animate on"), "ok");
@@ -9980,6 +9978,11 @@ fn a_working_agents_arc_turns_while_it_is_in_sight_and_nothing_is_drawn_for_one_
         app.click_at(away);
         app.describe_until(|d| d.find("edge", "sidebar").is_some() == shown);
         if shown { turns(&mut app) } else { app.settles() }
+    }
+    // What is written in after it stands over it.
+    std::thread::sleep(Duration::from_millis(1100));
+    for shell in &shells {
+        ms.ok(&["write", shell, "\r"]);
     }
     assert_eq!(app.ask("resize 900 360"), "ok");
     app.describe_until(|d| d.find("workspace", "local.agent").is_some_and(|row| row[1] >= 720));

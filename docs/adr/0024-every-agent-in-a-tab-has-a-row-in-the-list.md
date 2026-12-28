@@ -55,3 +55,14 @@ What was turned down:
 - **The person's own order, with drawers that shut in place**: what one comes back to was in sight on a quiet day, and on a busy one less than half of the time.
 - **The order made anew at every message**: the best in sight, and rows would change places under the pointer five times as often, always while the person works.
 - **The computers' headings, with this order under each**: what was just written in on another computer would stand under everything of this one.
+
+## Addendum, 2026-12-28 (0.50.1): the order never waits, and a row says what it is
+
+The list of 0.50 was tried with made-up projects of one computer. On the first evening with four computers and some twenty projects its person could not tell a branch from a conversation, nor which computer a project was on, and found projects on top that they had not touched for days. Four of the rules above were wrong:
+
+- **The order does not wait for an hour in which nobody touched the window.** A window that is used all day kept the order it had begun with, and what came meanwhile, such as the times of a computer that had just been updated, stood on top of it whatever its age. The order is now that of the last words, always. What a person writes in goes to the top at once, which is where they look for it. Only drawers still wait for that hour before they shut: a row must not go away under a hand.
+- **A look counts for nothing.** A project with terminals alone went by when it was last looked at, so that going to it made it "now". A command typed at its shell counts, as words typed at an agent do.
+- **Every conversation shows its agent, and every project its computer** where the list has more than one, this one too. To leave out what is usual made each row a riddle: nothing before a name could mean the usual agent, a branch, or a terminal.
+- **Conversations in a project's own folder stand beside each other**, each by its own time, however they were opened: the second one a step in under the first looked like a part of it. Only a branch with several has a row of its own, with the sign of a branch, and they stand a step in under it. That row and each of them have a name of their own.
+
+A change to the list is from now on looked at with a list like its person's before it is released: several computers, projects of all ages, several conversations in one folder.

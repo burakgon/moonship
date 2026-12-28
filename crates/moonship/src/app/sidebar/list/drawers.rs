@@ -6,7 +6,9 @@ use super::*;
 use crate::app::sidebar::order::{self, Hand};
 
 /// When the person last wrote somewhere and last looked at it, by this
-/// computer's clock: 0 where that is not known.
+/// computer's clock: 0 where they never did, or nobody knows. The list goes by
+/// what they wrote alone; which conversation of a project comes in front, also
+/// by what they looked at.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Times {
     pub wrote: u64,
@@ -18,9 +20,10 @@ impl Times {
         Times { wrote: self.wrote.max(other.wrote), looked: self.looked.max(other.looked) }
     }
 
-    /// What a row says how long ago it was.
-    pub fn last(self) -> u64 {
-        if self.wrote > 0 { self.wrote } else { self.looked }
+    /// A computer that does not tell when they wrote knows when they were at
+    /// a row: that is the best there is.
+    fn guessed(at: u64) -> Times {
+        Times { wrote: at, looked: at }
     }
 }
 
@@ -86,32 +89,13 @@ impl Group {
             }
         }
         for entry in &mut self.rows {
-            entry.ago = ago(now, entry.times.last());
-            entry.whole_ago = ago(now, entry.whole_time());
+            entry.ago = ago(now, entry.times.wrote);
+            entry.whole_ago = ago(now, entry.whole.wrote);
             let helpers = entry.helpers.iter_mut().map(|helper| &mut helper.agent);
             for agent in entry.agents.iter_mut().chain(helpers) {
-                agent.ago = ago(now, agent.times.last());
+                agent.ago = ago(now, agent.times.wrote);
             }
         }
-        // Where no agent is, a look counts as well as a word.
-        for first in self.projects().collect::<Vec<_>>() {
-            if self.shells(first) {
-                let whole = self.rows[first].whole;
-                self.rows[first].whole_ago = ago(now, whole.wrote.max(whole.looked));
-            }
-        }
-    }
-
-    /// Whether what is open of a project has no agent in it.
-    fn shells(&self, first: usize) -> bool {
-        let block = self.block(first);
-        block.iter().any(|entry| entry.last.is_some()) && block.iter().all(|entry| entry.agents.is_empty() && entry.start.is_none())
-    }
-}
-
-impl Entry {
-    fn whole_time(&self) -> u64 {
-        self.whole.last()
     }
 }
 
@@ -138,7 +122,7 @@ impl Bar {
             return self.wrote(Of::Terminal, &id.to_string());
         }
         let since = || self.sidebar.since.iter().find(|(terminal, _)| *terminal == id).map(|(_, since)| *since);
-        Times { wrote: 0, looked: self.sidebar.list.touched(&Row::Terminal(self.root(id))).or_else(since).unwrap_or(0) }
+        Times::guessed(self.sidebar.list.touched(&Row::Terminal(self.root(id))).or_else(since).unwrap_or(0))
     }
 
     /// And of a workspace: at the latest when it was the last of its own.
@@ -147,7 +131,7 @@ impl Bar {
         if self.sidebar.tells_wrote {
             return self.wrote(Of::Workspace, &ws.id).or_later(own);
         }
-        self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(own, |looked| Times { wrote: 0, looked })
+        self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(own, Times::guessed)
     }
 
     /// Tells each row when a person last wrote anywhere in its project.
@@ -178,17 +162,17 @@ impl Bar {
         let mut lines = Vec::new();
         let mut add = |kind: Kind, key: String, times: Times, pinned: bool| {
             let alive = self.list.state_of(kind).signed();
-            lines.push((kind, order::Line { key, wrote: times.wrote, looked: times.looked, alive, front: self.in_front(kind), pinned }));
+            lines.push((kind, order::Line { key, wrote: times.wrote, alive, front: self.in_front(kind), pinned }));
         };
         for (row, entry) in (first..).zip(group.block(first)).filter(|(_, entry)| !self.task_hides(at, entry)) {
-            if !entry.own || entry.temp && entry.agents.is_empty() {
+            if !entry.each() || entry.temp && entry.agents.is_empty() {
                 let empty = !entry.temp && entry.start.is_none() && entry.agents.is_empty() && entry.state == State::Quiet;
                 if away(entry.put) && !(hides_empty && empty) {
                     add(Kind::Entry(at, row), entry.key(), entry.times, entry.lifted);
                 }
                 continue;
             }
-            for (n, agent) in entry.agents.iter().enumerate().filter(|(_, agent)| away(agent.put)) {
+            for (n, agent) in entry.agents.iter().enumerate().filter(|(_, agent)| away(entry.put_of(agent))) {
                 add(Kind::Agent(at, row, n), format!("t{}", agent.terminal), agent.times, agent.pinned);
             }
             // One whose opener has no row stands for itself.
@@ -202,13 +186,12 @@ impl Bar {
     /// The rows of a project that were put away, the last written to first.
     pub(super) fn put_away(&self, at: usize, first: usize) -> Vec<Kind> {
         let mut lines = self.lines(at, first, true);
-        lines.sort_by_key(|(_, line)| std::cmp::Reverse(line.time()));
+        lines.sort_by_key(|(_, line)| std::cmp::Reverse(line.wrote));
         lines.into_iter().map(|(kind, _)| kind).collect()
     }
 
-    /// Takes in what every computer tells now: where its projects stand, and
-    /// which drawers are open. While somebody uses the window that holds but
-    /// for what they write in.
+    /// Takes in what every computer tells now: where its projects stand, the
+    /// last written in on top, and which drawers are open.
     pub(super) fn take_order(&mut self) {
         let now = crate::core::seconds();
         let (mut told, mut found) = (Vec::new(), HashMap::new());
@@ -225,9 +208,7 @@ impl Bar {
                     key: key.clone(),
                     pinned: entry.pinned,
                     wrote: entry.whole.wrote,
-                    looked: entry.whole.looked,
                     rows: lines.into_iter().map(|(_, line)| line).collect(),
-                    shells: group.shells(first),
                 });
                 found.insert(key, (at, first, kinds));
             }
@@ -267,12 +248,12 @@ impl Bar {
     }
 
     /// The person uses the window: a key, a press, a scroll or the pointer
-    /// that moves. From now on everything stays where it stands, for as long
+    /// that moves. From now on no drawer shuts under their hands, for as long
     /// as an hour does not pass without one. `aims` is a press, which was
     /// meant for what is under it: nothing moves for it.
     ///
-    /// Whether the list is laid out anew: a computer that slept made no order
-    /// meanwhile, and whoever comes back finds the one of now.
+    /// Whether the list is laid out anew: a computer that slept looked at no
+    /// drawer meanwhile, and whoever comes back finds them as they are now.
     pub fn touch(&mut self, aims: bool) -> bool {
         const MISSED: u64 = 60;
         let now = crate::core::seconds();
@@ -416,32 +397,37 @@ mod tests {
     }
 
     #[test]
-    fn nothing_moves_under_a_hand_and_whoever_comes_back_finds_the_order_of_now() {
+    fn what_they_write_in_is_on_top_at_once_and_no_drawer_shuts_under_a_hand() {
         let mut bar = two();
         assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit", "agent 1"]);
-        // Somebody writes in the lower one, and uses the window meanwhile.
+        // They write in the lower one, while they use the window.
         bar.touch(false);
         wrote(&mut bar, &[(1, 5), (2, 60)]);
-        assert_eq!(names(&mut bar), ["workspace atlas", "agent 2", "workspace orbit", "agent 1"]);
-        // An hour without a hand on it: it is made anew as time goes by, and
-        // the window hears that something moved.
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "workspace atlas", "agent 2"]);
+        // Half a day after they wrote in it one is still open under their
+        // hands, and shut once no hand was on the window for an hour: the
+        // window hears that something moved.
         let now = crate::core::seconds();
+        wrote(&mut bar, &[(1, 5), (2, 50_000)]);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "workspace atlas", "agent 2"]);
         bar.list.order.touch(now - 3601);
         assert!(bar.order_moves());
         bar.lay_out((1280, 1200), 1.);
-        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "workspace atlas", "agent 2"]);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "workspace atlas"]);
         assert!(!bar.order_moves());
         // The computer slept for as long: the first move of the pointer finds
         // what is so now, but a press goes to what was under it.
         wrote(&mut bar, &[(1, 5), (2, 1)]);
         bar.list.taken = now - 7200;
         assert!(!bar.touch(true));
-        assert_eq!(bar.list.drawers.iter().map(|drawer| drawer.key.as_str()).collect::<Vec<_>>(), ["local\t/code/orbit", "local\t/code/atlas"]);
+        let open = |bar: &Bar| bar.list.drawers.iter().map(|drawer| (drawer.key.clone(), drawer.open)).collect::<Vec<_>>();
+        let (orbit, atlas) = ("local\t/code/orbit".to_owned(), "local\t/code/atlas".to_owned());
+        assert_eq!(open(&bar), [(orbit.clone(), true), (atlas.clone(), false)]);
         bar.list.order.touch(now - 3601);
         bar.list.taken = now - 7200;
         assert!(bar.touch(false));
-        assert_eq!(bar.list.drawers.iter().map(|drawer| drawer.key.as_str()).collect::<Vec<_>>(), ["local\t/code/atlas", "local\t/code/orbit"]);
-        // From then on it holds again.
+        assert_eq!(open(&bar), [(atlas, true), (orbit, true)]);
+        // From then on they hold again.
         assert!(!bar.touch(false));
     }
 

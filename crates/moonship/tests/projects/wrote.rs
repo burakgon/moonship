@@ -84,7 +84,7 @@ fn inside(host: &Host) -> String {
 }
 
 #[test]
-fn what_a_person_types_at_an_agent_counts_once_it_works_by_it_and_a_shell_is_only_looked_at() {
+fn what_a_person_types_at_an_agent_counts_once_it_works_by_it_and_a_command_in_a_shell_at_once() {
     let host = Host::new();
     let began = now();
     let (repo, workspace, terminal) = begun(&host);
@@ -121,14 +121,18 @@ fn what_a_person_types_at_an_agent_counts_once_it_works_by_it_and_a_shell_is_onl
     let typed = later();
     host.ok(&["write", &agent, "y"]);
     of_all(typed, "an answer by a key");
-    // A shell of the project: looked at, and nothing written to anybody.
+    // A shell of the project that they open is where they are now; and so it
+    // is with a command they give it, but not with words that wait there.
     let opened = later();
     let shell = integer(&host.ok(&["projects", "open", &workspace]), "terminal").to_string();
-    host.ok(&["write", &shell, "echo so''mething\r"]);
-    until(|| host.ok(&["read", &shell]).contains("something"));
-    let (at_shell, in_project) = (at(&host, TERMINAL, &shell).unwrap(), at(&host, PROJECT, root).unwrap());
-    assert!(at_shell.0 == 0 && at_shell.1 >= opened, "{at_shell:?}");
-    assert!(in_project.0 < opened && in_project.1 >= opened, "{in_project:?}");
+    until(|| wrote(&host, TERMINAL, &shell) >= opened && wrote(&host, PROJECT, root) >= opened);
+    let waits = later();
+    host.ok(&["write", &shell, "echo so''mething"]);
+    until(|| host.ok(&["read", &shell]).contains("echo so''mething"));
+    assert!(wrote(&host, TERMINAL, &shell) < waits && wrote(&host, PROJECT, root) < waits, "{:?}", told(&host));
+    let typed = later();
+    host.ok(&["write", &shell, "\r"]);
+    until(|| wrote(&host, TERMINAL, &shell) >= typed && wrote(&host, PROJECT, root) >= typed);
     // An agent begun in it by its command is one they began.
     let typed = later();
     host.ok(&["write", &shell, &format!("sh '{}'\r", host.0.join("bin/codex").display())]);
@@ -141,14 +145,16 @@ fn what_an_agent_does_or_begins_is_nothing_a_person_wrote() {
     let host = Host::new();
     let (repo, workspace, terminal) = begun(&host);
     let root = repo.to_str().unwrap();
-    let before = told(&host);
-    let since = later();
     // An agent that works by itself and rests again.
     let alone = format!("ALONE=1 sh '{}'", host.0.join("bin/codex").display());
     let by_itself = format!("printf '\\033]7501;state=idle:app=test-agent\\007'; until [ -e go ]; do sleep 0.05; done; {} open -- sh -c \"{alone}\" > opened; {} write {terminal} 'From another agent\r'; {} projects share {workspace} Second --agent codex > shared; exec cat", inside(&host), inside(&host), inside(&host));
     let opener = host.command(&["open", "--", "sh", "-c", &by_itself]).current_dir(&repo).output().unwrap();
     let opener = String::from_utf8(opener.stdout).unwrap().trim().to_owned();
     is(&host, opener.parse().unwrap(), "idle");
+    // The Terminal with the first of them was opened by a person.
+    until(|| wrote(&host, PROJECT, root) >= wrote(&host, TERMINAL, &opener) && wrote(&host, TERMINAL, &opener) > 0);
+    let before = told(&host);
+    let since = later();
     std::fs::write(repo.join("go"), "").unwrap();
     until(|| std::fs::read_to_string(repo.join("shared")).is_ok_and(|text| text.contains("terminal")));
     let read = |name: &str| std::fs::read_to_string(repo.join(name)).unwrap();
@@ -163,7 +169,6 @@ fn what_an_agent_does_or_begins_is_nothing_a_person_wrote() {
     }
     for (kind, key, wrote, _) in before {
         let now = at(&host, kind, &key).unwrap();
-        // The project was looked at as the person opened a Terminal of it.
         assert_eq!(now.0, wrote, "{kind} {key}");
     }
     // The workspace the agent made stands by when it was made too.

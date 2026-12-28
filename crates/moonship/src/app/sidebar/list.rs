@@ -15,7 +15,7 @@ mod cases;
 mod drawers;
 mod drawing;
 pub mod kept;
-mod layout;
+pub(in crate::app::sidebar) mod layout;
 mod windowed;
 pub(super) use drawers::Drawer;
 pub(super) use drawing::tile_marks;
@@ -116,12 +116,11 @@ impl State {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub terminal: u32,
-    /// Who it is, by its program or its own word; and its mark, which stands
-    /// in its row where it is not the one new work starts with there. Where
-    /// it runs in another account than that, its mark has that one's colour.
+    /// Who it is, by its program or its own word; and its mark, which leads
+    /// its row. Where it runs in another account than new work does there, its
+    /// mark has that one's colour.
     who: String,
     icon: Icon,
-    unusual: bool,
     hue: Option<usize>,
     /// It is no agent: another program that only wants the user.
     rings: bool,
@@ -199,8 +198,8 @@ pub struct Entry {
     /// Its branch, or the project it belongs to.
     aside: String,
     folder: String,
-    /// It works in a folder of its own, and not in its project's: the pull
-    /// request of its branch is told on its row.
+    /// It works in a folder of its own, and not in its project's: on a branch
+    /// of its own, whose mark and pull request its row tells.
     apart: bool,
     /// The issue it works on, as its branch or its name tells it: "#31".
     issue: String,
@@ -281,15 +280,40 @@ impl Entry {
         self.inferred
     }
 
+    /// Whether several conversations are in it. A program that is no agent
+    /// and wants the person is none.
+    fn several(&self) -> bool {
+        self.agents.iter().filter(|agent| !agent.rings).count() > 1
+    }
+
+    /// Whether its row is that of its branch alone, with a row for each of
+    /// its conversations one step in under it: on a branch of its own, where
+    /// there are several.
+    pub(super) fn branches(&self) -> bool {
+        self.apart && !self.own && self.several()
+    }
+
+    /// Whether it has no row itself but where nothing is in it: what works in
+    /// a project's own folder stands there by itself, each by its own time,
+    /// also where several were opened as one piece of work.
+    pub(super) fn each(&self) -> bool {
+        self.own || !self.apart && self.several()
+    }
+
     /// The agent whose row is that of the workspace itself: a piece of work
-    /// goes by its first one.
+    /// goes by its first one, where its row is not its branch's.
     fn one(&self) -> Option<&Agent> {
-        self.agents.first().filter(|_| !self.own)
+        self.agents.first().filter(|_| !self.each() && !self.branches())
     }
 
     /// The agents that have rows of their own beside it, by their places.
     fn others(&self) -> std::ops::Range<usize> {
-        usize::from(!self.own).min(self.agents.len())..self.agents.len()
+        usize::from(self.one().is_some())..self.agents.len()
+    }
+
+    /// Where an agent of it was put: with all of it, or by itself.
+    pub(super) fn put_of(&self, agent: &Agent) -> Option<Placed> {
+        self.put.or(agent.put)
     }
 
     /// Whether a press on its row leads back to where the person was in it:
@@ -464,8 +488,8 @@ impl Group {
         // A piece of work is as late as its row says; of several agents in it
         // each has its own time beside that.
         let last = agents.max_by_key(|(entry, agent)| {
-            let row = if entry.own { agent.times } else { entry.times.or_later(agent.times) };
-            (entry.put.is_none() && agent.put.is_none(), row.wrote, row.looked, agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))
+            let row = if entry.each() { agent.times } else { entry.times.or_later(agent.times) };
+            (entry.put_of(agent).is_none(), row.wrote, row.looked, agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))
         });
         let open = || self.block(first).iter().rev().filter(|entry| entry.last.is_some()).max_by_key(|entry| (entry.put.is_none(), entry.times.looked, entry.times.wrote));
         last.map(|(_, agent)| agent.terminal).or_else(|| open()?.last)
@@ -794,7 +818,7 @@ impl List {
 
     /// The row a place is, as the person puts it away: a task's workspace,
     /// also from the row of an agent of it, or an agent in a project's own
-    /// folder.
+    /// folder, if it was not put away with others.
     pub(super) fn row_of(&self, kind: Kind) -> Option<(String, Row)> {
         let (group, entry) = self.entry(kind)?;
         if entry.start.is_some() || entry.coming.is_some() {
@@ -802,19 +826,12 @@ impl List {
         }
         let row = match kind {
             Kind::Entry(..) if !entry.own => Row::Workspace(entry.workspace.clone()),
-            Kind::Agent(_, _, at) if entry.own => Row::Terminal(entry.agents.get(at)?.terminal),
+            Kind::Agent(_, _, at) if entry.each() && entry.put.is_none() => Row::Terminal(entry.agents.get(at)?.terminal),
             Kind::Agent(..) => Row::Workspace(entry.workspace.clone()),
             _ => return None,
         };
         Some((group.name.clone(), row))
     }
-}
-
-/// What new work starts with somewhere: its agent, as a person knows it, and
-/// its profile, where the computer lists those.
-struct Usual {
-    agent: &'static str,
-    profile: Option<String>,
 }
 
 /// The first letters of a project's name: of its first two words, or the
@@ -863,6 +880,12 @@ fn hues(projects: &projects::Projects) -> HashMap<&str, usize> {
 /// Whether a workspace is its project's own folder.
 pub(super) fn own(ws: &Workspace) -> bool {
     ws.main() || ws.name == ws.project
+}
+
+/// What the row of a branch is called that has one beside its agents': as a
+/// person called that work, or else by the branch.
+pub(super) fn branch_name(ws: &Workspace) -> &str {
+    if ws.named || ws.branch.is_empty() { &ws.name } else { &ws.branch }
 }
 
 /// How much two names have in common from the start.
@@ -1023,8 +1046,9 @@ impl Bar {
         !named && !self.conversation(id) && self.agent(id).is_none_or(|facts| facts.inferred)
     }
 
-    /// An agent as its row has it. `usual` is what new work starts with there.
-    fn agent_row(&self, id: u32, usual: &Usual) -> Agent {
+    /// An agent as its row has it. `usual` is the profile that new work starts
+    /// with there.
+    fn agent_row(&self, id: u32, usual: Option<&str>) -> Agent {
         let (name, state) = (self.name(id).into_owned(), self.state(id));
         let facts = self.facts.get(&id);
         let ended = facts.is_some_and(|facts| facts.exited.is_some());
@@ -1045,8 +1069,7 @@ impl Bar {
             terminal: id,
             who: who.to_owned(),
             icon: Icon::agent(who),
-            unusual: crate::app::new_workspace::agent_title(who).is_some_and(|title| title != usual.agent),
-            hue: self.profile_of(id).filter(|profile| usual.profile.as_ref() != Some(&profile.id)).and_then(|profile| profile.colour),
+            hue: self.profile_of(id).filter(|profile| usual != Some(profile.id.as_str())).and_then(|profile| profile.colour),
             rings: self.rings(id),
             name,
             shared: 0,
@@ -1062,13 +1085,6 @@ impl Bar {
             muted,
             pinned: self.sidebar.pinned.contains(&id),
         }
-    }
-
-    /// What new work starts with in a workspace's project.
-    fn usual(&self, ws: Option<&Workspace>) -> Usual {
-        let profile = self.projects.opens_on(ws);
-        let listed = profile.as_ref().and_then(|id| self.projects.profiles.as_ref()?.iter().find(|profile| profile.id == *id));
-        Usual { agent: listed.map_or(crate::agents::Agent::Claude, |profile| profile.agent).title(), profile }
     }
 
     /// A Helper is listed while it works, asks something or has an answer
@@ -1190,7 +1206,7 @@ impl Bar {
             Stage::Stopping => (State::Working, "Stopping…".to_owned()),
             Stage::Cloning => (State::Working, percent.map_or_else(|| "Cloning…".into(), |percent| format!("Cloning… {percent}%"))),
         };
-        let mut agents: Vec<_> = one.terminal.filter(|&id| self.has_terminal(id)).map(|id| self.agent_row(id, &self.usual(None))).into_iter().collect();
+        let mut agents: Vec<_> = one.terminal.filter(|&id| self.has_terminal(id)).map(|id| self.agent_row(id, self.projects.opens_on(None).as_deref())).into_iter().collect();
         for agent in &mut agents {
             // What its agent asks once the folder is there says more.
             if agent.state != State::Waiting {
@@ -1291,6 +1307,14 @@ impl Bar {
         if self.abbreviate(root) == "~" { "~".into() } else { letters(project) }
     }
 
+    /// Whether the branch a workspace is on has a row for itself, since several
+    /// conversations are on it, each with its own.
+    pub(super) fn spreads(&self, ws: &Workspace) -> bool {
+        let tab = |id: u32| self.sidebar.contains(id) && self.parent(id).is_none_or(|parent| !ws.terminals.contains(&parent));
+        let talks = ws.terminals.iter().filter(|&&id| tab(id) && self.followed(id) && !self.rings(id));
+        !ws.temp && !own(ws) && ws.folder != ws.root && talks.count() > 1
+    }
+
     fn entry(&self, ws: &Workspace, hue: usize, own: bool, order: &HashMap<u32, usize>) -> Entry {
         let mut open: Vec<_> = ws.terminals.iter().copied().filter(|&id| self.sidebar.contains(id)).collect();
         open.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
@@ -1303,10 +1327,11 @@ impl Bar {
         let speaks = open.iter().copied().filter(|&id| !all_asleep || sleeps(id)).max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
         let leaving = self.leaving.contains(&ws.id);
-        let usual = self.usual(Some(ws).filter(|ws| !ws.temp));
+        let usual = self.projects.opens_on(Some(ws).filter(|ws| !ws.temp));
+        let usual = usual.as_deref();
         // Those a Helper opened are among its opener's already.
         let tabs: Vec<_> = open.iter().copied().filter(|&id| self.parent(id).is_none_or(|parent| !open.contains(&parent))).collect();
-        let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id, &usual)).collect();
+        let mut agents: Vec<_> = tabs.iter().copied().filter(|&id| !leaving && self.followed(id)).map(|id| self.agent_row(id, usual)).collect();
         // The piece of work goes by its first agent, and no other program is
         // one for wanting the user.
         agents.sort_by_key(|agent| agent.rings);
@@ -1322,7 +1347,7 @@ impl Bar {
                 let mut openers = std::iter::successors(self.parent(id), |&opener| self.parent(opener));
                 let under = openers.find(|&opener| agents.iter().any(|agent| agent.terminal == opener));
                 // It is put away, muted and pinned with its opener.
-                Helper { under, agent: Agent { put: None, touched: None, muted: false, pinned: false, ..self.agent_row(id, &usual) } }
+                Helper { under, agent: Agent { put: None, touched: None, muted: false, pinned: false, ..self.agent_row(id, usual) } }
             })
             .collect::<Vec<_>>();
         let asks = |state: State| usize::from(state >= State::PlanNeedsYou);
@@ -1342,6 +1367,7 @@ impl Bar {
             hue,
             name: match agents.first() {
                 _ if main => called.clone(),
+                _ if self.spreads(ws) => branch_name(ws).to_owned(),
                 Some(first) if !first.rings && !ws.temp => first.name.clone(),
                 _ => ws.name.clone(),
             },
@@ -1576,6 +1602,9 @@ impl Bar {
                         rows.extend(folder.filter(|folder| !rows.contains(folder)));
                     }
                     Kind::Entry(..) => rows.push(kind),
+                    // One whose agents each have a row counts where the first
+                    // of those is.
+                    Kind::Agent(group, row, _) if row != drawer.first => rows.extend(Some(Kind::Entry(group, row)).filter(|work| !rows.contains(work))),
                     _ => {}
                 }
             }
@@ -1694,10 +1723,10 @@ impl Bar {
                 let task = self.tasks.get(task)?;
                 together(&[&task.name, &task.count, &task.last])
             }
-            Kind::Project(at, first) => {
+            Kind::Project(at, _) => {
                 let (group, entry) = self.list.entry(kind)?;
                 let mut tip = entry.tip(true);
-                if let Some(computer) = self.computer_of(at, first) {
+                if let Some(computer) = self.computer_of(at) {
                     tip = together(&[&tip, computer]);
                 }
                 // What it says while its computer does not answer, and while it
@@ -1961,7 +1990,7 @@ impl Bar {
                 };
                 let how = if group.lost() { "lost" } else if self.list.opened.contains(&(at, first)) { "open" } else { "shut" };
                 let said = if entry.whole_ago.is_empty() { "-" } else { &entry.whole_ago };
-                Some(format!("{line}\n{} {how} {said} {}", of("heading")?, self.computer_of(at, first).map_or_else(|| "-".to_owned(), word)))
+                Some(format!("{line}\n{} {how} {said} {}", of("heading")?, self.computer_of(at).map_or_else(|| "-".to_owned(), word)))
             }),
             Kind::Entry(..) => self.list.entry(place.kind).map(|(group, entry)| match entry.start {
                 Some(id) => format!("starting {}.{id} {rect} {} {} | {}", group.name, entry.state.word(), entry.name, entry.line),
@@ -2221,8 +2250,8 @@ mod tests {
         let rows = shown(&mut bar);
         let placed: Vec<_> = rows.iter().map(|(name, x, height, _)| (name.as_str(), *x, *height)).collect();
         // The project's own folder is its heading, and what is in it stands in
-        // one column. A second line is for what is said to the person.
-        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 36, 28), ("workspace Flaky_test", 36, 42), ("agent 1", 36, 28), ("agent 4", 36, 28), ("agent 6", 36, 28)]);
+        // one column with it. A second line is for what is said to the person.
+        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 10, 28), ("workspace Flaky_test", 10, 42), ("agent 1", 10, 28), ("agent 4", 10, 28), ("agent 6", 10, 28)]);
         assert_eq!(rows[3].3, "quiet front - Claude Code | Looks right");
         assert_eq!(rows[4].3, "quiet back - Codex | ");
         assert_eq!(rows[5].3, "quiet back - Claude Code | Ended");
@@ -2336,7 +2365,7 @@ mod tests {
         sleeps(&mut bar, 2, ASLEEP, "Fixed the test");
         let told = |bar: &Bar| {
             let group = Group { name: "local".into(), status: "local".into(), rows: bar.entries(), ..Group::local() };
-            let flaky = group.rows.iter().find(|row| row.name == "Flaky test").unwrap();
+            let flaky = group.rows.iter().find(|row| row.workspace == "id-Flaky test").unwrap();
             (flaky.state, flaky.line.clone(), flaky.terminal, group.sum(0).state, group.sum(0).wants)
         };
         assert_eq!(told(&bar), (State::Asleep, "Asleep · Fixed the test".into(), Some(3), State::Asleep, None));
@@ -2347,7 +2376,7 @@ mod tests {
         agent(&mut bar, 3, "working", "Building");
         assert_eq!(told(&bar), (State::Working, "Building".into(), Some(3), State::Working, None));
         agent(&mut bar, 3, "blocked", "Which port?");
-        let entry = bar.entries().iter().position(|row| row.name == "Flaky test").unwrap();
+        let entry = bar.entries().iter().position(|row| row.workspace == "id-Flaky test").unwrap();
         assert_eq!(told(&bar), (State::Waiting, "Which port?".into(), Some(3), State::Waiting, Some((entry, Some(3)))));
         // A project without an agent does not sleep: it rests.
         let rows = bar.entries();
@@ -2373,10 +2402,10 @@ mod tests {
             (words, icons)
         };
         let (still, signs) = drawn(&bar);
-        assert_eq!((still.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), signs), (vec!["#128", "Flaky test"], vec![Icon::Spinner(0), Icon::Close]));
-        // Under the pointer its buttons stand there.
+        assert_eq!((still.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), signs), (vec!["#128", "Flaky test"], vec![Icon::Claude, Icon::Spinner(0), Icon::Close, Icon::Branch]));
+        // Under the pointer its buttons stand there; what it is stays told.
         bar.pointer = middle(&bar, "workspace local.Flaky_test");
-        assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Check, Icon::Clock]));
+        assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Claude, Icon::Branch, Icon::Check, Icon::Clock]));
     }
 
     /// With several repositories each has a pull request: the row shows the
@@ -2481,7 +2510,8 @@ mod tests {
         (1..=100).for_each(|id| agent(&mut bar, id, "idle", ""));
         // All of them rest but for those told: nobody wrote there for a day.
         let since = |told: &[(u32, u64)]| -> Vec<(u32, u64)> {
-            (1..=100).map(|id| told.iter().find(|one| one.0 == id).copied().unwrap_or((id, 86_400 + 60 * u64::from(id)))).collect()
+            let rest = (1..=100).map(|id| (id, 86_400 + 60 * u64::from(id))).filter(|(id, _)| told.iter().all(|one| one.0 != *id));
+            rest.chain(told.iter().copied()).collect()
         };
         let lit = |bar: &Bar| {
             let row = bar.list.places.iter().find(|place| bar.in_front(place.kind))?.rect;
@@ -2520,23 +2550,24 @@ mod tests {
         bar.projects.index();
         agent(&mut bar, 200, "working", "Reading");
         bar.look_at(200);
+        wrote(&mut bar, &since(&[(90, 9), (50, 5), (200, 0)]));
         shown(&mut bar);
         assert_eq!(lit(&bar), Some(true));
         bar.starting.clear();
         shown(&mut bar);
         assert_eq!((bar.list.scroll, lit(&bar)), (0., Some(true)));
-        // An hour without a hand on it: whoever comes back finds the list made
-        // anew at what is in front.
+        // An hour without a hand on it: whoever comes back finds the list at
+        // what is in front.
         assert!(bar.scroll_list(-1500., true));
         bar.list.order.touch(crate::core::seconds() - 3601);
-        wrote(&mut bar, &since(&[(90, 9), (50, 5), (7, 1)]));
+        wrote(&mut bar, &since(&[(90, 9), (50, 5), (200, 2), (7, 1)]));
         assert!(bar.order_moves());
         shown(&mut bar);
         assert_eq!(lit(&bar), Some(true));
     }
 
     #[test]
-    fn a_piece_of_work_is_one_row_and_its_other_agents_stand_a_step_in_under_it() {
+    fn work_with_one_agent_is_one_row_and_a_branch_with_several_has_its_own_with_each_a_step_in_under_it() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1, 2]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);
         agent(&mut bar, 1, "working", "Reading retry.rs");
         assert_eq!(names(&mut bar), ["workspace orbit", "workspace Flaky_test", "workspace Plain"]);
@@ -2548,17 +2579,18 @@ mod tests {
         agent(&mut bar, 3, "working", "Second opinion");
         let rows = |bar: &mut Bar| shown(bar).into_iter().map(|(name, x, height, _)| (name, x, height)).collect::<Vec<_>>();
         let row = |name: &str, x, height| (name.to_owned(), x, height);
-        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 36, 28), row("helper 3", 52, 28)]);
-        // The first of two is the row of the work itself, with what it says to
-        // the person; the other stands under it, and so does a Helper under
-        // the one that opened it.
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 10, 28), row("helper 3", 36, 28)]);
+        // With two of them the branch has a row for itself, by its own name,
+        // which says nothing to the person. They stand under it, and a Helper
+        // under the one that opened it.
         agent(&mut bar, 2, "blocked", "Which port?");
-        let under = [row("workspace Flaky_test", 36, 28), row("helper 3", 52, 28), row("agent 2", 52, 42), row("workspace Plain", 36, 28)];
+        let under = [row("workspace ms/flaky-test", 10, 28), row("agent 1", 36, 28), row("helper 3", 62, 28), row("agent 2", 36, 42), row("workspace Plain", 10, 28)];
         assert_eq!(rows(&mut bar)[1..], under);
-        // A press on each leads to its own.
-        assert_eq!((press(&bar, "workspace local.Flaky_test"), press(&bar, "agent local.2")), (open("Flaky test", Some(1)), goes_to(2)));
+        // A press on each leads to its own, and one on the branch to the one
+        // they were in last.
+        assert_eq!((press(&bar, "workspace local.ms/flaky-test"), press(&bar, "agent local.1"), press(&bar, "agent local.2")), (open("Flaky test", Some(1)), goes_to(1), goes_to(2)));
         agent(&mut bar, 1, "blocked", "Allow edit?");
-        assert_eq!(rows(&mut bar)[1], row("workspace Flaky_test", 36, 42));
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace ms/flaky-test", 10, 28), row("agent 1", 36, 42)]);
     }
 
     #[test]
@@ -2913,10 +2945,9 @@ mod tests {
         let scene = bar.describe();
         let told = |kind: &str, at: usize| scene.lines().filter(|line| line.starts_with(kind)).map(|line| line.split(' ').nth(at).unwrap()).collect::<Vec<_>>();
         assert_eq!(told("workspace ", 1), ["workbench.orbit", "local.orbit", "workbench.ingest", "local.atlas"]);
-        // Each project of another computer says which it is on; one here only
-        // where another has one of its name too.
+        // Each says which computer it is on, this one too.
         let here = word(HERE);
-        assert_eq!(told("heading ", 8), ["workbench", &here, "workbench", "-"]);
+        assert_eq!(told("heading ", 8), ["workbench", &here, "workbench", &here]);
         // The same number on two computers is two places.
         let rows: Vec<_> = (0..4).map(|n| bar.row_action(n).unwrap()).collect();
         assert_eq!(rows[0], Action::Open { computer: "workbench".into(), workspace: "id-orbit".into(), terminal: Some(2) });
@@ -3016,7 +3047,7 @@ mod tests {
         let (row, words) = drawn(&mut bar, long, "blocked", asks);
         // Each has the row's whole width but for the sign.
         assert_eq!((row.height, words.len()), (42, 2));
-        assert!(words[0].1 > row.width - 50 && words[1].1 > row.width - 25 && words[1].0 == asks, "{row:?} {words:?}");
+        assert!(words[0].1 > row.width - 75 && words[1].1 > row.width - 50 && words[1].0 == asks, "{row:?} {words:?}");
         let (x, y) = middle(&bar, "helper local.2").unwrap();
         assert_eq!(bar.list_tip(x, y), Some(format!("{long} · Claude Code · {asks}").into()));
     }
@@ -3149,17 +3180,14 @@ mod tests {
 
     #[test]
     fn a_conversation_has_one_name_in_its_row_on_its_tab_and_over_its_chat() {
-        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/fix", "Fix the scroll of the long list", "ms/fix", &[2, 3])]);
-        [2, 3].iter().for_each(|&id| agent(&mut bar, id, "idle", ""));
-        wrote(&mut bar, &[(2, 60), (3, 120)]);
-        bar.facts.get_mut(&3).unwrap().title = "Read the notes".into();
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/w/fix", "Fix the scroll of the long list", "ms/fix", &[2])]);
+        agent(&mut bar, 2, "idle", "");
+        wrote(&mut bar, &[(2, 60)]);
         let named = |bar: &mut Bar, name: &str| {
             let row = format!("workspace {}", name.replace(' ', "_"));
             assert!(names(bar).contains(&row), "{row}: {:?}", names(bar));
             assert_eq!((bar.name(2), bar.terminal_title(2)), (name.into(), name.into()));
             assert_eq!(bar.name_held(&Holds::Workspace(bar.projects.workspaces[1].id.clone())).as_deref(), Some(name));
-            // The other agent of the work goes by its own.
-            assert_eq!(bar.name(3), "Read the notes");
         };
         // What it was asked for first, until its conversation has a title.
         named(&mut bar, "Fix the scroll of the long list");
@@ -3172,11 +3200,34 @@ mod tests {
         bar.facts.get_mut(&2).unwrap().title = "The list keeps its place".into();
         (bar.projects.workspaces[1].name, bar.projects.workspaces[1].named) = ("Scrolling".into(), true);
         named(&mut bar, "Scrolling");
+        // A second conversation there: the branch has a row, which has that
+        // name, and each of them its own, on its tab as in the list.
+        bar.projects.workspaces[1].terminals.push(3);
+        bar.projects.index();
+        bar.sidebar.rows.push(Node::Terminal(3));
+        agent(&mut bar, 3, "idle", "");
+        bar.facts.get_mut(&3).unwrap().title = "Read the notes".into();
+        let work = bar.projects.workspaces[1].id.clone();
+        let several = |bar: &mut Bar, name: &str| {
+            let rows: Vec<_> = bar.entries().into_iter().filter(|entry| entry.workspace == work).flat_map(|entry| [entry.name].into_iter().chain(entry.agents.into_iter().map(|agent| agent.name))).collect();
+            assert_eq!(rows, [name, "The list keeps its place", "Read the notes"]);
+            assert_eq!((bar.name(2), bar.name(3)), ("The list keeps its place".into(), "Read the notes".into()));
+            assert_eq!(bar.name_held(&Holds::Workspace(work.clone())).as_deref(), Some(name));
+            // A new name for one of them is not the branch's, nor the other
+            // way round.
+            assert_eq!((bar.named_with(2), bar.named_with(3), bar.first_agent(&work, false)), (None, None, None));
+        };
+        several(&mut bar, "Scrolling");
+        bar.projects.workspaces[1].named = false;
+        several(&mut bar, "ms/fix");
+        bar.projects.workspaces[1].named = true;
+        bar.projects.workspaces[1].terminals.pop();
+        bar.projects.index();
+        bar.sidebar.rows.pop();
         // An earlier version kept that at the tab.
         bar.facts.get_mut(&2).unwrap().name = "Long list".into();
         named(&mut bar, "Long list");
         assert_eq!(bar.named_with(2), Some(("id-Fix the scroll of the long list".into(), true)));
-        assert_eq!(bar.named_with(3), None);
     }
 
     #[test]

@@ -2512,7 +2512,7 @@ impl Bar {
             seen.clear();
             for id in members.drain(..) {
                 let Some(f) = self.facts.get(&id) else { continue };
-                if f.conversation || !f.name.is_empty() || self.leads(id).is_some_and(|ws| ws.named) {
+                if f.conversation || !f.name.is_empty() || self.leads(id).is_some_and(|ws| ws.named && !self.spreads(ws)) {
                     continue;
                 }
                 let title = self.untitled(id);
@@ -2551,14 +2551,15 @@ impl Bar {
 
     /// What a Terminal is called, in its row of the list, on its tab and over
     /// its chat alike: the name a person gave it, or the work it is the first
-    /// agent of; else what it is called by itself.
+    /// agent of, where that has no row of its own; else what it is called by
+    /// itself.
     pub fn name(&self, id: u32) -> Cow<'_, str> {
         if let Some(title) = self.browsers.title(id) {
             return Cow::Borrowed(title);
         }
         match self.facts.get(&id) {
             Some(facts) if !facts.name.is_empty() => Cow::Borrowed(&facts.name),
-            _ if let Some(ws) = self.leads(id).filter(|ws| ws.named) => Cow::Borrowed(&ws.name),
+            _ if let Some(ws) = self.leads(id).filter(|ws| ws.named && !self.spreads(ws)) => Cow::Borrowed(&ws.name),
             _ => self.untitled(id),
         }
     }
@@ -2625,9 +2626,13 @@ impl Bar {
     }
 
     /// What a piece of work is called in the list and on its first tab, by its
-    /// id: what a new name takes the place of.
+    /// id: what a new name takes the place of. A branch that has a row beside
+    /// its agents' has that one's name, and they have their own.
     pub fn work_name(&self, workspace: &str) -> Option<String> {
         let ws = self.projects.find(workspace)?;
+        if self.spreads(ws) {
+            return Some(list::branch_name(ws).to_owned());
+        }
         let first = self.first_in(ws).filter(|_| !ws.temp && !list::own(ws));
         Some(first.map_or_else(|| ws.name.clone(), |id| self.name(id).into_owned()))
     }
@@ -2636,7 +2641,7 @@ impl Bar {
     /// whether that Terminal has a name of its own, which would stand before
     /// the new one.
     pub fn named_with(&self, id: u32) -> Option<(String, bool)> {
-        let ws = self.leads(id).filter(|ws| !ws.temp)?;
+        let ws = self.leads(id).filter(|ws| !ws.temp && !self.spreads(ws))?;
         Some((ws.id.clone(), self.facts.get(&id).is_some_and(|facts| !facts.name.is_empty())))
     }
 
@@ -2647,10 +2652,10 @@ impl Bar {
         self.sidebar.tells_wrote
     }
 
-    /// The first agent of a piece of work; or where it is `named` by itself,
-    /// that alone.
+    /// The first agent of a piece of work that has one name with it; or where it
+    /// is `named` by itself, that alone.
     pub fn first_agent(&self, workspace: &str, named: bool) -> Option<u32> {
-        let first = self.projects.find(workspace).filter(|ws| !list::own(ws)).and_then(|ws| self.first_in(ws))?;
+        let first = self.projects.find(workspace).filter(|ws| !list::own(ws) && !self.spreads(ws)).and_then(|ws| self.first_in(ws))?;
         (!named || self.facts.get(&first).is_some_and(|facts| !facts.name.is_empty())).then_some(first)
     }
 

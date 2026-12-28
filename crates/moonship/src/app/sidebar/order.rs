@@ -1,10 +1,11 @@
 //! In which order the list stands, and which of its drawers are open: by
-//! when the person last wrote, made anew only while nobody uses the window.
-//! It knows no computer and draws nothing: `docs/cases/order.txt` says what
-//! it does, and the iPhone and Android do the same.
+//! when the person last wrote. It knows no computer and draws nothing:
+//! `docs/cases/order.txt` says what it does, and the iPhone and Android do
+//! the same.
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-/// Untouched for so long, the order is made anew.
+/// Untouched for so long, drawers may shut and open by themselves.
 const PAUSE: u64 = 3600;
 /// For so long after the person last wrote there a drawer stands open, and
 /// a row is no older one.
@@ -18,13 +19,10 @@ pub struct Told {
     /// Its computer and its folder: one name for good.
     pub key: String,
     pub pinned: bool,
-    /// When the person last wrote in it and last looked at it, by this
-    /// computer's clock: 0 where that is not known.
+    /// When the person last wrote in it, by this computer's clock: 0 where
+    /// they never did, or nobody knows.
     pub wrote: u64,
-    pub looked: u64,
     pub rows: Vec<Line>,
-    /// It has Terminals open and no agent.
-    pub shells: bool,
 }
 
 /// A piece of work or an agent in it.
@@ -32,7 +30,6 @@ pub struct Told {
 pub struct Line {
     pub key: String,
     pub wrote: u64,
-    pub looked: u64,
     /// It works, asks, failed, or has an answer nobody read.
     pub alive: bool,
     pub front: bool,
@@ -61,22 +58,18 @@ pub enum Hand {
 #[derive(Clone, Debug, Default)]
 struct Drawer {
     open: bool,
-    pinned: bool,
+    /// When they had last written there, as it was told last.
     wrote: u64,
-    rows: Vec<String>,
-    /// When each row was last written in, as it was told last.
-    last: HashMap<String, u64>,
-    /// Those that are pinned, as it was told last.
-    pinned_rows: HashSet<String>,
+    /// The rows it had then, and those of them that are under the line.
+    known: HashSet<String>,
     older: HashSet<String>,
-    /// Nothing goes under the line until the order is made again.
+    /// Nothing is under the line until the drawers are looked at again.
     all: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Order {
     touched: Option<u64>,
-    places: Vec<String>,
     drawers: HashMap<String, Drawer>,
     hands: HashMap<String, Hand>,
 }
@@ -85,25 +78,19 @@ fn since(time: u64, now: u64) -> bool {
     time > 0 && now.saturating_sub(time) < FRESH
 }
 
-impl Told {
-    /// When it was last written in, as far as that is known.
-    pub fn time(&self) -> u64 {
-        match (self.wrote, self.looked) {
-            (0, looked) => looked,
-            (wrote, looked) if self.shells => wrote.max(looked),
-            (wrote, _) => wrote,
-        }
+impl Line {
+    /// Whether it may go under the line of the older ones.
+    fn older(&self, now: u64) -> bool {
+        !self.alive && !self.front && !self.pinned && !since(self.wrote, now)
     }
 }
 
-impl Line {
-    pub fn time(&self) -> u64 {
-        if self.wrote > 0 { self.wrote } else { self.looked }
-    }
-
-    fn stays(&self) -> bool {
-        self.alive || self.front || self.pinned
-    }
+/// The last written on top. Where two were written in at once the one their
+/// computer lists first stands first: the sort keeps the order of equals.
+pub fn sorted(rows: &[Line]) -> Vec<&Line> {
+    let mut rows: Vec<&Line> = rows.iter().collect();
+    rows.sort_by_key(|row| (!row.pinned, Reverse(row.wrote)));
+    rows
 }
 
 impl Order {
@@ -116,12 +103,13 @@ impl Order {
         self.hands.iter()
     }
 
-    /// The person uses the window: from now on the order holds.
+    /// The person uses the window: from now on no drawer shuts under their
+    /// hands.
     pub fn touch(&mut self, now: u64) {
         self.touched = Some(now);
     }
 
-    /// Whether the order is free to be made anew.
+    /// Whether drawers may shut and open by themselves.
     pub fn free(&self, now: u64) -> bool {
         self.touched.is_none_or(|at| now.saturating_sub(at) >= PAUSE)
     }
@@ -151,177 +139,72 @@ impl Order {
 
     /// Takes in what the computers tell now, and says what the list shows.
     pub fn take(&mut self, now: u64, told: &[Told]) -> Vec<Shown> {
-        let by: HashMap<&str, &Told> = told.iter().map(|one| (one.key.as_str(), one)).collect();
-        self.drawers.retain(|key, _| by.contains_key(key.as_str()));
-        if self.free(now) {
-            self.make(now, told);
-        } else {
-            self.hold(now, told, &by);
-        }
-        self.places
-            .iter()
-            .filter_map(|key| {
-                let (drawer, told) = (self.drawers.get(key)?, by.get(key.as_str())?);
-                let (rows, older) = drawer.shown(told);
-                Some(Shown { key: key.clone(), open: drawer.open, rows, older })
-            })
-            .collect()
-    }
-
-    /// Makes it anew: every place, every drawer, every line of older rows.
-    fn make(&mut self, now: u64, told: &[Told]) {
-        // Where two were written in at once the one their computer lists
-        // first stands first: the sort keeps the order of equals.
-        let mut places: Vec<&Told> = told.iter().filter(|one| !one.pinned).collect();
-        places.sort_by_key(|one| std::cmp::Reverse(one.time()));
-        self.places = told.iter().filter(|one| one.pinned).chain(places).map(|one| one.key.clone()).collect();
-        for one in told {
-            let drawer = self.begin(now, one);
+        let free = self.free(now);
+        let mut before = std::mem::take(&mut self.drawers);
+        let mut places: Vec<&Told> = told.iter().collect();
+        // Pinned ones as their computer lists them.
+        places.sort_by_key(|one| (!one.pinned, Reverse(if one.pinned { 0 } else { one.wrote })));
+        let show = |one: &Told| {
+            let rows = sorted(&one.rows);
+            let drawer = match before.remove(&one.key).filter(|_| !free) {
+                Some(drawer) => self.hold(now, one, &rows, drawer),
+                None => self.begin(now, one, &rows),
+            };
+            let (rows, older) = drawer.shown(&rows);
+            let shown = Shown { key: one.key.clone(), open: drawer.open, rows, older };
             self.drawers.insert(one.key.clone(), drawer);
-        }
+            shown
+        };
+        places.into_iter().map(show).collect()
     }
 
-    /// A drawer as it is when the order is made.
-    fn begin(&mut self, now: u64, told: &Told) -> Drawer {
-        let hand = self.hands.get(&told.key).copied();
-        let open = match hand {
-            Some(Hand::Shut(at)) if told.wrote <= at => false,
-            Some(Hand::Opened(at)) if since(at, now) => true,
+    /// A drawer as it is at first, and again once nobody used the window for
+    /// a while.
+    fn begin(&mut self, now: u64, told: &Told, rows: &[&Line]) -> Drawer {
+        let open = match self.hands.get(&told.key) {
+            Some(Hand::Shut(at)) if told.wrote <= *at => false,
+            Some(Hand::Opened(at)) if since(*at, now) => true,
             _ => {
                 self.hands.remove(&told.key);
-                since(told.time(), now) || told.rows.iter().any(|row| row.alive || row.front)
+                since(told.wrote, now) || rows.iter().any(|row| row.alive || row.front)
             }
         };
-        let mut rows: Vec<&Line> = told.rows.iter().collect();
-        rows.sort_by_key(|row| (!row.pinned, std::cmp::Reverse(row.time())));
-        let older = rows.iter().skip(1).filter(|row| !row.stays() && !since(row.time(), now)).map(|row| row.key.clone()).collect();
-        Drawer {
-            open,
-            pinned: told.pinned,
-            wrote: told.wrote,
-            last: rows.iter().map(|row| (row.key.clone(), row.wrote)).collect(),
-            pinned_rows: rows.iter().filter(|row| row.pinned).map(|row| row.key.clone()).collect(),
-            rows: rows.iter().map(|row| row.key.clone()).collect(),
-            older,
-            all: false,
-        }
+        // Never all of them: the last written stays.
+        let older = rows.iter().skip(1).filter(|row| row.older(now)).map(|row| row.key.clone()).collect();
+        Drawer { open, wrote: told.wrote, known: rows.iter().map(|row| row.key.clone()).collect(), older, all: false }
     }
 
-    /// Keeps every place, but for what the person writes in and what was
-    /// not there before.
-    fn hold(&mut self, now: u64, told: &[Told], by: &HashMap<&str, &Told>) {
-        let mut up = Vec::new();
-        for one in told {
-            let Some(drawer) = self.drawers.get_mut(&one.key) else { continue };
-            if one.wrote > drawer.wrote {
-                drawer.wrote = one.wrote;
-                if !drawer.open {
-                    // Written in, a shut drawer is as good as new.
-                    self.hands.remove(&one.key);
-                    drawer.open = true;
-                    drawer.all = false;
-                    up.push(one.key.clone());
-                }
+    /// The same while they use it: it neither shuts nor opens, and nothing
+    /// goes under its line, but for what they write in and what is new.
+    fn hold(&mut self, now: u64, told: &Told, rows: &[&Line], mut drawer: Drawer) -> Drawer {
+        if told.wrote > drawer.wrote {
+            drawer.wrote = told.wrote;
+            // Long ago it is no news: a computer that did not tell it before
+            // does so once it has a new version, or answers again.
+            if !drawer.open && since(told.wrote, now) {
+                self.hands.remove(&told.key);
+                (drawer.open, drawer.all) = (true, false);
             }
-            drawer.hold(now, one);
         }
-        // Pinned or unpinned it is placed as one that was not there.
-        let moved: HashSet<String> = told.iter().filter(|one| self.drawers.get(&one.key).is_none_or(|drawer| drawer.pinned != one.pinned)).map(|one| one.key.clone()).collect();
-        self.places.retain(|key| by.contains_key(key.as_str()) && !moved.contains(key));
-        for one in told.iter().filter(|one| moved.contains(&one.key)) {
-            match self.drawers.get_mut(&one.key) {
-                Some(drawer) => drawer.pinned = one.pinned,
-                None => {
-                    let drawer = self.begin(now, one);
-                    self.drawers.insert(one.key.clone(), drawer);
-                }
-            }
-            self.place(one, told, by);
+        for row in rows.iter().filter(|row| row.older(now) && !drawer.known.contains(&row.key)) {
+            drawer.older.insert(row.key.clone());
         }
-        for key in up {
-            let Some(one) = by.get(key.as_str()).filter(|one| !one.pinned) else { continue };
-            self.places.retain(|place| *place != one.key);
-            let at = self.pins(by);
-            self.places.insert(at, one.key.clone());
-        }
-    }
-
-    fn pins(&self, by: &HashMap<&str, &Told>) -> usize {
-        self.places.iter().take_while(|key| by.get(key.as_str()).is_some_and(|one| one.pinned)).count()
-    }
-
-    /// Before the first one that is older; a pinned one where its computer
-    /// lists it among those.
-    fn place(&mut self, one: &Told, told: &[Told], by: &HashMap<&str, &Told>) {
-        let pins = self.pins(by);
-        let at = if one.pinned {
-            let nth = |key: &str| told.iter().position(|other| other.key == key);
-            self.places[..pins].iter().position(|key| nth(key) > nth(&one.key)).unwrap_or(pins)
-        } else {
-            let older = |key: &String| by.get(key.as_str()).is_some_and(|other| other.time() < one.time());
-            self.places[pins..].iter().position(older).map_or(self.places.len(), |at| pins + at)
-        };
-        self.places.insert(at, one.key.clone());
+        drawer.known = rows.iter().map(|row| row.key.clone()).collect();
+        let still = |key: &String| rows.iter().skip(1).any(|row| row.key == *key && row.older(now));
+        drawer.older.retain(still);
+        drawer
     }
 }
 
 impl Drawer {
-    /// Takes in its rows while the order holds.
-    fn hold(&mut self, now: u64, told: &Told) {
-        let by: HashMap<&str, &Line> = told.rows.iter().map(|row| (row.key.as_str(), row)).collect();
-        self.rows.retain(|key| by.contains_key(key.as_str()));
-        for row in &told.rows {
-            let before = self.last.insert(row.key.clone(), row.wrote);
-            let turned = if row.pinned { self.pinned_rows.insert(row.key.clone()) } else { self.pinned_rows.remove(&row.key) };
-            if before.is_some() && turned {
-                // Pinned or unpinned it is placed as one that was not there.
-                self.older.remove(&row.key);
-                self.rows.retain(|key| *key != row.key);
-                self.place(row, &by);
-            } else if before.is_none() {
-                self.place(row, &by);
-                if !row.stays() && !since(row.time(), now) && self.rows.first() != Some(&row.key) {
-                    self.older.insert(row.key.clone());
-                }
-            } else if self.older.contains(&row.key) && before.is_some_and(|before| row.wrote > before) {
-                self.older.remove(&row.key);
-                self.rows.retain(|key| *key != row.key);
-                let at = self.pins(&by);
-                self.rows.insert(at, row.key.clone());
-            } else if row.stays() {
-                self.older.remove(&row.key);
-            }
-        }
-        self.last.retain(|key, _| by.contains_key(key.as_str()));
-        self.pinned_rows.retain(|key| by.contains_key(key.as_str()));
-        self.older.retain(|key| by.contains_key(key.as_str()));
-        // Without the row that stood over it the line has all there is.
-        if let Some(first) = self.rows.first().filter(|_| self.older.len() == self.rows.len()) {
-            self.older.remove(first);
-        }
-    }
-
-    fn pins(&self, by: &HashMap<&str, &Line>) -> usize {
-        self.rows.iter().take_while(|key| by.get(key.as_str()).is_some_and(|row| row.pinned)).count()
-    }
-
-    fn place(&mut self, row: &Line, by: &HashMap<&str, &Line>) {
-        let from = if row.pinned { 0 } else { self.pins(by) };
-        let to = if row.pinned { self.pins(by) } else { self.rows.len() };
-        let older = |key: &String| by.get(key.as_str()).is_some_and(|other| other.time() < row.time());
-        let at = self.rows[from..to].iter().position(older).map_or(to, |at| from + at);
-        self.rows.insert(at, row.key.clone());
-    }
-
     /// Its rows, those under the line at the end, and how many those are.
-    fn shown(&self, told: &Told) -> (Vec<String>, usize) {
-        debug_assert_eq!(self.rows.len(), told.rows.len());
-        let (older, mut rows): (Vec<String>, Vec<String>) = self.rows.iter().cloned().partition(|key| !self.all && self.older.contains(key));
-        if older.len() < FEWEST {
-            return (self.rows.clone(), 0);
+    fn shown(&self, rows: &[&Line]) -> (Vec<String>, usize) {
+        let key = |row: &&Line| row.key.clone();
+        let (under, over): (Vec<&Line>, Vec<&Line>) = rows.iter().partition(|row| !self.all && self.older.contains(&row.key));
+        if under.len() < FEWEST {
+            return (rows.iter().map(key).collect(), 0);
         }
-        rows.extend(older.iter().cloned());
-        (rows, older.len())
+        (over.iter().chain(&under).map(key).collect(), under.len())
     }
 }
 
@@ -375,13 +258,19 @@ mod tests {
             }
             match words[..] {
                 ["case", name] => (order, told, now, case, cases) = (Order::default(), vec![], START, name, cases + 1),
-                ["project", key, wrote, looked, what] => told.push(Told { key: key.into(), wrote: ago(wrote, now), looked: ago(looked, now), pinned: what == "pin", shells: what == "shells", rows: vec![] }),
-                ["row", project, key, wrote, looked, what] => {
-                    let mut row = Line { key: key.into(), wrote: ago(wrote, now), looked: ago(looked, now), ..Line::default() };
+                ["project", key, wrote, what] => told.push(Told { key: key.into(), wrote: ago(wrote, now), pinned: what == "pin", rows: vec![] }),
+                ["row", project, key, wrote, what] => {
+                    let mut row = Line { key: key.into(), wrote: ago(wrote, now), ..Line::default() };
                     set(&mut row, what);
                     let one = find(&mut told, project);
                     told[one].wrote = told[one].wrote.max(row.wrote);
                     told[one].rows.push(row);
+                }
+                ["tells", project, key, wrote] => {
+                    let one = find(&mut told, project);
+                    let at = ago(wrote, now);
+                    told[one].rows.iter_mut().find(|row| row.key == key).unwrap().wrote = at;
+                    told[one].wrote = told[one].wrote.max(at);
                 }
                 ["new"] => {}
                 ["wait", time] => now += now - ago(time, now),
@@ -391,7 +280,7 @@ mod tests {
                     let row = told[one].rows.iter_mut().find(|row| row.key == key).unwrap();
                     // Two of one second are one after the other.
                     now += 1;
-                    (row.wrote, row.looked, told[one].wrote) = (now, now, now);
+                    (row.wrote, told[one].wrote) = (now, now);
                 }
                 ["is", project, key, what] => {
                     let one = find(&mut told, project);
@@ -434,12 +323,12 @@ mod tests {
         assert!(cases >= 25 && seen >= 35, "{cases} cases, {seen} lists");
     }
 
-    /// Somebody who pins a row is at the window, where the order holds: they
-    /// see it go to the top of its project at once, also from under the line
-    /// of the older ones, and back to its time as they unpin it.
+    /// Somebody who pins a row sees it go to the top of its project at once,
+    /// also from under the line of the older ones, and back to its time as
+    /// they unpin it.
     #[test]
     fn a_row_that_is_pinned_or_unpinned_moves_at_once() {
-        let case = "case\ta pin moves a row at once\nproject\ta\t10m\t10m\t-\nrow\ta\ta1\t10m\t10m\t-\nrow\ta\ta2\t20m\t20m\t-\nrow\ta\ta3\t2d\t2d\t-\nrow\ta\ta4\t3d\t3d\t-\n\
+        let case = "case\ta pin moves a row at once\nproject\ta\t10m\t-\nrow\ta\ta1\t10m\t-\nrow\ta\ta2\t20m\t-\nrow\ta\ta3\t2d\t-\nrow\ta\ta4\t3d\t-\n\
             touch\nlist\ta=a1,a2,+2\nis\ta\ta4\tpin\nlist\ta=a4,a1,a2,a3\nis\ta\ta2\tpin\nlist\ta=a2,a4,a1,a3\nis\ta\ta4\t-\nlist\ta=a2,a1,a3,a4\n";
         assert_eq!(runs(case), (1, 4));
     }
