@@ -21,13 +21,15 @@ pub(super) enum Hard {
     Asked(Instant),
     /// Its program is being ended, and then woken; or why it is not.
     Ends(Receiver<Result<(), String>>),
+    /// It was ended, which the Core has yet to tell.
+    Ended,
 }
 
 impl Hard {
     /// When it is looked at next.
     pub(super) fn wake(&self) -> Option<Instant> {
         match self {
-            Hard::No => None,
+            Hard::No | Hard::Ended => None,
             Hard::Asked(at) => Some(*at + HEARS),
             Hard::Ends(_) => Some(Instant::now() + LOOKS),
         }
@@ -72,13 +74,14 @@ impl Follow {
     /// Looks what became of it.
     pub(super) fn stopping_hard(&mut self, now: Instant) {
         match &self.hard {
-            Hard::No => {}
+            Hard::No | Hard::Ended => {}
             Hard::Asked(_) if !self.works() => self.hard = Hard::No,
             Hard::Asked(at) if now < *at + HEARS => {}
             Hard::Asked(_) => self.hard = Hard::Ends(ends(self.watch.terminal)),
             // That it sleeps is heard as of any other.
             Hard::Ends(came) => match came.try_recv() {
-                Err(TryRecvError::Empty) | Ok(Ok(())) => {}
+                Err(TryRecvError::Empty) => {}
+                Ok(Ok(())) => self.hard = Hard::Ended,
                 Err(TryRecvError::Disconnected) => self.hard = Hard::No,
                 Ok(Err(why)) => {
                     self.hard = Hard::No;
@@ -87,6 +90,11 @@ impl Follow {
                 }
             },
         }
+    }
+
+    /// Whether its program is being ended for a Stop, or was right now.
+    pub(super) fn is_ending(&self) -> bool {
+        matches!(self.hard, Hard::Ends(_) | Hard::Ended)
     }
 
     /// Its program is gone, and was ended for that: what it had at work is
@@ -186,6 +194,17 @@ mod tests {
         reader.says_it_came_back();
         assert_eq!(notes(&mut reader), ["Claude Code did not hear Stop, so it was ended and this conversation opened again."]);
         assert!(!reader.comes_back());
+        // Back before anybody saw it gone, it says the same.
+        let (tell, came) = channel();
+        tell.send(Ok(())).unwrap();
+        drop(tell);
+        reader.hard = Hard::Ends(came);
+        reader.stopping_hard(Instant::now());
+        reader.stopping_hard(Instant::now());
+        reader.moved(&Told { pid: reader.told.pid - 1, ..reader.told.clone() });
+        reader.says_it_came_back();
+        assert_eq!(notes(&mut reader), ["Claude Code did not hear Stop, so it was ended and this conversation opened again."]);
+        assert!(!reader.comes_back() && matches!(reader.hard, Hard::No));
         let (tell, came) = channel();
         tell.send(Err("It has begun to work.".to_owned())).unwrap();
         reader.hard = Hard::Ends(came);

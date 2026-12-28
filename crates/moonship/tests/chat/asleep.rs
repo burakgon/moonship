@@ -614,7 +614,7 @@ fn a_claude_code_that_hears_no_stop_is_ended_and_comes_back_in_its_conversation(
     let there = ms.ok(&["layout"]);
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
     let stuck = client.until(|l| l.contains(r#""hard""#)).pop().unwrap();
-    assert!(stuck.contains("Claude Code has not stopped yet. Stop again ends it, and what it runs in the background. Then this conversation opens again."), "{stuck}");
+    assert!(stuck.contains("Claude Code has not stopped yet. Stop again ends it, and what it runs in the background. Then it opens again."), "{stuck}");
     assert_eq!(Agent::Claude.starts(&ms).len(), 1);
     let mut lines = client.ask_lines(r#"{"do":"stop","hard":true}"#);
     assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:?}");
@@ -624,7 +624,8 @@ fn a_claude_code_that_hears_no_stop_is_ended_and_comes_back_in_its_conversation(
     assert!(starts.len() == 2 && starts[1].contains("--resume "), "{starts:?}");
     assert_eq!(ms.ok(&["layout"]), there);
     // Nobody is told that it sleeps, nor asked to wake it.
-    assert_eq!(states(&back, "asleep", "of"), ["waking"], "{back}");
+    // Where it is back at once, not even that it wakes.
+    assert!(states(&back, "asleep", "of").iter().all(|of| of == "waking"), "{back}");
     assert_eq!(states(&back, "t-u-both", "end"), ["stopped"], "{back}");
     for step in ["toolu_look", "toolu_run"] {
         assert_eq!(states(&back, step, "state").last().map(String::as_str), Some("stopped"), "{back}");

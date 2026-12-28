@@ -289,6 +289,29 @@ impl Follow {
         follow
     }
 
+    /// Its program ended, and the same conversation opens again in another.
+    fn fell_asleep(&mut self) {
+        self.grow();
+        self.landed(Instant::now());
+        // What it left open has ended, too: it does not sleep in a turn, and
+        // what went on in the background went with it.
+        if !self.ended_hard() {
+            self.reader.finish("done");
+            self.reader.outlived(f64::INFINITY);
+        }
+        self.tell();
+        self.none_changed(FELL_ASLEEP);
+        self.none_shown(FELL_ASLEEP);
+        self.none_measured();
+        self.none_raced();
+        for out in std::mem::take(&mut self.out).into_iter().rev().filter(|out| out.step != Step::Returns) {
+            if out.step == Step::Lands { self.unsure(out.id) } else { self.events.push(Event::Unread(out.id)) }
+        }
+        if let Some(card) = self.card.take() {
+            self.events.push(Event::Set(card.with("state", "gone")));
+        }
+    }
+
     /// Claude Code runs in process `pid`: what is known of that one.
     fn runs_as(&mut self, pid: i32) {
         self.told.pid = pid;
@@ -420,11 +443,16 @@ impl Follow {
     /// It does, and is the same for whoever has it open: what it said last
     /// where it was is read first, and nothing is read anew.
     fn moved(&mut self, told: &Told) {
-        self.grow();
-        self.none_changed(ELSEWHERE);
-        self.none_shown(ELSEWHERE);
-        self.none_measured();
-        self.none_raced();
+        // Ended as it heard no Stop, it runs again before anybody saw it gone.
+        if self.is_ending() {
+            self.fell_asleep();
+        } else {
+            self.grow();
+            self.none_changed(ELSEWHERE);
+            self.none_shown(ELSEWHERE);
+            self.none_measured();
+            self.none_raced();
+        }
         self.none_to_allow();
         let mut chosen = std::mem::take(&mut self.chosen);
         chosen.elsewhere();
@@ -709,6 +737,7 @@ impl Follow {
                 self.comes(now);
                 self.beside(now);
                 self.heard(told);
+                self.says_it_came_back();
                 self.landed(now);
                 self.never_heard(now);
                 self.look();
@@ -1270,25 +1299,7 @@ impl Driver for Follow {
     /// it is over: a message not sent yet goes back, one sent may have come.
     fn slept(&mut self) -> Option<(Watch, Told)> {
         let slept = self.watch.slept()?;
-        self.grow();
-        self.landed(Instant::now());
-        // What it left open has ended, too: it does not sleep in a turn, and
-        // what went on in the background went with it.
-        if !self.ended_hard() {
-            self.reader.finish("done");
-            self.reader.outlived(f64::INFINITY);
-        }
-        self.tell();
-        self.none_changed(FELL_ASLEEP);
-        self.none_shown(FELL_ASLEEP);
-        self.none_measured();
-        self.none_raced();
-        for out in std::mem::take(&mut self.out).into_iter().rev().filter(|out| out.step != Step::Returns) {
-            if out.step == Step::Lands { self.unsure(out.id) } else { self.events.push(Event::Unread(out.id)) }
-        }
-        if let Some(card) = self.card.take() {
-            self.events.push(Event::Set(card.with("state", "gone")));
-        }
+        self.fell_asleep();
         Some(slept)
     }
 
