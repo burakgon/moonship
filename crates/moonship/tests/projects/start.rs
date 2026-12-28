@@ -11,7 +11,7 @@ exec /bin/cat
 "#;
 
 fn recorded(host: &Host, terminal: u64) -> String {
-    until(|| host.0.join(format!("{terminal}.ready")).is_file());
+    until(|| filled(&host.0.join(format!("{terminal}.ready"))));
     fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap()
 }
 

@@ -269,19 +269,19 @@ fn a_sidebar_follower_hears_a_branch_switch_while_the_same_workspace_stays_open(
     there.ok(&["projects", "open", field(&saved, "id")]);
     here.bridge_to(&there);
     let mut follower = here.client(19, &[]);
+    // Of something else, as of the shell that has just begun, it may hear too.
+    let next = |follower: &mut Client, before| std::iter::repeat_with(|| follower.projects_revision()).find(|&revision| revision != before).unwrap();
     let mut revision = follower.projects_revision();
     for name in ["tools/verify", "next", "return"] {
         git(&folder, &["switch", "-c", name]);
-        let switched = follower.projects_revision();
-        assert_ne!(switched, revision);
-        revision = switched;
+        revision = next(&mut follower, revision);
         let list = here.ok(&["--on", "studio", "projects", "list"]);
         assert_eq!(field(&list, "branch"), name);
         assert_eq!(field(&list, "id"), field(&saved, "id"));
         assert!(list.contains(r#""terminals":[1]"#));
     }
     there.ok(&["write", "1", "git -c core.hooksPath=/dev/null switch -c in-terminal\r"]);
-    assert_ne!(revision, follower.projects_revision());
+    next(&mut follower, revision);
     assert_eq!(field(&here.ok(&["--on", "studio", "projects", "list"]), "branch"), "in-terminal");
 }
 

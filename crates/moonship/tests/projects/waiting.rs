@@ -111,7 +111,7 @@ fn screen(host: &Host, terminal: u64) -> String {
 #[track_caller]
 fn runs(host: &Host, terminal: u64) -> String {
     let ready = host.0.join(format!("{terminal}.ready"));
-    assert!(comes(|| ready.is_file()), "it never started: {}", screen(host, terminal));
+    assert!(comes(|| filled(&ready)), "it never started: {}", screen(host, terminal));
     fs::read_to_string(ready).unwrap().trim_end().to_owned()
 }
 

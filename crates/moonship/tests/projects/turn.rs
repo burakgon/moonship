@@ -11,7 +11,11 @@ fn parts(list: &str) -> (&str, &str) {
 fn shell_in(host: &Host, folder: &std::path::Path) -> String {
     let made = host.command(&["projects", "temp"]).current_dir(folder).output().unwrap();
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    integer(&String::from_utf8(made.stdout).unwrap(), "terminal").to_string()
+    let shell = integer(&String::from_utf8(made.stdout).unwrap(), "terminal").to_string();
+    // On a busy computer it is asked about before it has gone there.
+    let now = format!(r#""now":"{}""#, folder.canonicalize().unwrap().display());
+    until(|| host.ok(&["projects", "turn-look", &shell]).contains(&now));
+    shell
 }
 
 fn own(folder: &std::path::Path) -> String {

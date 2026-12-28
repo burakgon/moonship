@@ -72,7 +72,7 @@ fn a_key_makes_its_project_once_however_often_it_is_asked() {
     let said: Vec<String> = std::thread::scope(|scope| (0..4).map(|_| scope.spawn(|| host.ok(&["projects", "begin", &key(7), &order]))).collect::<Vec<_>>().into_iter().map(|one| one.join().unwrap()).collect());
     assert!(said.iter().all(|one| *one == said[0]), "{said:?}");
     let terminal = integer(&said[0], "terminal");
-    until(|| host.0.join(format!("{terminal}.ready")).is_file());
+    until(|| filled(&host.0.join(format!("{terminal}.ready"))));
     assert_eq!(fs::read_to_string(host.0.join(format!("{terminal}.args"))).unwrap(), "--\0Draw the orbit\0");
     // Also after the Core began anew, and with other words beside the key.
     host.ok(&["handoff"]);
@@ -184,7 +184,7 @@ fn a_folder_is_added_itself_where_only_the_git_of_a_home_is_around_it() {
     let add = |n: u32, folder: &str| {
         let made = host.ok(&["projects", "begin", &key(n), &format!(r#"{{"kind":"add","folder":"~/{folder}","start":{{"agent":"claude","words":"Look"}}}}"#)]);
         let ready = home.join(format!("{}.ready", integer(&made, "terminal")));
-        until(|| fs::read_to_string(&ready).is_ok_and(|said| said.ends_with('\n')));
+        until(|| filled(&ready));
         // The list has it by the folder that its start is in.
         assert_eq!(fs::read_to_string(ready).unwrap().trim_end(), field(&made, "folder"), "{made}");
         field(&made, "folder").to_owned()

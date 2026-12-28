@@ -239,6 +239,12 @@ fn until(ready: impl FnMut() -> bool) {
     assert!(comes(ready), "it never came");
 }
 
+/// A line that a program writes into a file is there to its end: the file
+/// itself is there a moment before.
+fn filled(file: &std::path::Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|said| said.ends_with('\n'))
+}
+
 fn git(folder: &std::path::Path, args: &[&str]) {
     let out = Command::new("/usr/bin/git")
         .env_clear()
