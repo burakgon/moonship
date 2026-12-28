@@ -90,6 +90,22 @@ import Testing
         #expect(said(asked("I wait.", whole) + woke(2, "So.", over.merging(["end": "stopped"]) { $1 }))[1] == "stopped 90000, 31 steps, 1 failed")
     }
 
+    /// Once another conversation has begun in the same chat, or one of before goes on there, nothing the agent does
+    /// belongs to a turn above that line, whatever was told of it: that waits for nothing, and has its own time.
+    @Test(arguments: ["new", "other"]) func aLineOfAnotherConversationEndsWhatIsOne(_ of: String) {
+        let waits: [String: Any] = ["waits": ["agents": 1, "since": 17_000], "keeps": ["x1"]]
+        let told = waits.merging(["whole": ["turns": 3, "ms": 34_000, "steps": 4]]) { $1 }
+        let line: [String: Any] = ["id": "l", "kind": "note", "at": 15, "of": of, "tone": "plain", "text": "From here on it is another."]
+        let above = ["Mend the search", "done 16000, 2 steps", "I wait for the reports.", "foot t1 x1", "From here on it is another."]
+        let all = asked("I wait for the reports.", told) + [line] + woke(2, "The same as mine.", over) + woke(3, Self.long, over(keeps: "x3"))
+        #expect(said(all) == above + ["done 14000, 2 steps", Self.long, "foot t3 x3"])
+        let items = all.compactMap(ChatItem.init(json:))
+        #expect(ChatTogether.all(with: "t1", in: items) == ["t1"])
+        #expect(ChatTogether.all(with: "t3", in: items) == ["t2", "t3"])
+        // Nothing came after the line yet: what stands above it is over.
+        #expect(said(asked("I wait for the reports.", waits) + [line]) == above)
+    }
+
     /// An answer stays whatever was said after it, and what the agent went on for stands between the two.
     @Test func anAnswerStaysWhateverWasSaidAfterIt() {
         let all =

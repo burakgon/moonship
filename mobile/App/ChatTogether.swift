@@ -21,13 +21,16 @@ struct ChatTogether {
     private(set) var went = [String: Went]()
     /// The message that an item came after there.
     private(set) var after = [String: String]()
+    /// Those under which another conversation begins, and of these the ones that were told as one with turns of it.
+    private var left = Set<String>()
+    private var parted = Set<String>()
 
     /// Before the id of such a message: that what followed it stands open.
     static let part = "went-"
 
     /// Of the items of a conversation without those inside of a step.
     init(_ items: [ChatItem]) {
-        var named = [String: String]()
+        var named = [String: String](), above = [String: String]()
         var why = [String]()
         for item in items {
             switch item.kind {
@@ -35,11 +38,17 @@ struct ChatTogether {
                 let joins = item["joins"]?.string
                 let group = joins ?? item.id
                 let first = named[group] ?? item.id
+                if let above = above[group] { parted.insert(above) }
                 (named[group], self.first[item.id]) = (first, first)
                 parts[first, default: []].append(item)
                 if joins != nil { for note in why { whys[note] = item.id } }
                 why = []
             case "note" where Self.isWhy(item): why.append(item.id)
+            // What is above is not in the agent's mind any more: nothing it does from here on belongs to that.
+            case "note" where Self.isAnother(item):
+                left.formUnion(named.values)
+                above.merge(named) { $1 }
+                (named, why) = ([:], [])
             case "user" where item.state != "waiting": why = []
             default: break
             }
@@ -61,6 +70,12 @@ struct ChatTogether {
     /// Whether a note says for what a turn began that no message began.
     static func isWhy(_ item: ChatItem) -> Bool { item.kind == "note" && item["of"]?.string == "why" && item.turn == nil }
 
+    /// Whether a note is the line under which another conversation begins, or one of before goes on, in the same
+    /// chat.
+    static func isAnother(_ item: ChatItem) -> Bool {
+        item.kind == "note" && ["new", "other"].contains(item["of"]?.string ?? "")
+    }
+
     /// What the items of a turn fold with: one that is over by the first of those it is one with, one that runs
     /// by itself.
     func unit(_ turn: ChatItem) -> String { turn["end"] == nil ? turn.id : first[turn.id] ?? turn.id }
@@ -70,10 +85,8 @@ struct ChatTogether {
 
     /// All that are one with a turn, itself among them.
     static func all(with turn: String, in items: [ChatItem]) -> [String] {
-        let turns = items.filter { $0.kind == "turn" }
-        guard let own = turns.last(where: { $0.id == turn }) else { return [turn] }
-        let first = own["joins"]?.string ?? own.id
-        return turns.filter { $0.id == first || $0["joins"]?.string == first }.map(\.id)
+        let together = Self(items.filter { $0.kind == "turn" || isAnother($0) })
+        return together.first[turn].map { together.turns($0).map(\.id) } ?? [turn]
     }
 
     /// What has to be open for an item of a turn that is over to be in sight: the turn, and what followed the
@@ -88,7 +101,7 @@ struct ChatTogether {
     func goesOn(_ first: String) -> Bool {
         let turns = turns(first)
         guard let begins = turns.first, begins["end"] != nil else { return false }
-        return begins["waits"] != nil || turns.last?["end"] == nil
+        return begins["waits"] != nil && !left.contains(first) || turns.last?["end"] == nil
     }
 
     /// What the line over all of them says, as of one turn: how it ended and how long it took, how many steps
@@ -99,8 +112,9 @@ struct ChatTogether {
     ) -> (turn: ChatItem, steps: Int, failed: Int) {
         let over = (parts[turn.id] ?? []).filter { $0["end"] != nil }
         guard !over.isEmpty else { return (turn, held(turn.id).count, 0) }
-        // As the program sums them up, unless one is over that this does not count yet.
-        let whole = turn["whole"].flatMap { $0["turns"]?.int ?? 0 >= over.count ? $0 : nil }
+        // As the program sums them up, unless one is over that this does not count yet, or it counts some that are
+        // of another conversation.
+        let whole = turn["whole"].flatMap { $0["turns"]?.int ?? 0 >= over.count && !parted.contains(turn.id) ? $0 : nil }
         let steps = whole?["steps"]?.int ?? over.reduce(0) { $0 + ($1["steps"]?.int ?? left[$1.id] ?? held($1.id).count) }
         let failed =
             if let whole, whole["steps"] != nil {
