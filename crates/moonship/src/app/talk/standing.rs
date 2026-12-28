@@ -34,7 +34,7 @@ pub(super) fn short(name: &str, most: usize) -> String {
         return format!("Always for {}", last(rest.rsplit_once(" from this ").map_or(rest, |(place, _)| place)));
     }
     if let Some(rest) = on("allow reading from ") {
-        let (place, here) = scope(rest);
+        let (place, here) = scope(rest.rsplit_once(" from this ").map_or(rest, |(place, _)| place));
         return format!("Allow Reading {}{here}", last(place));
     }
     if let Some(rest) = on("allow all edits") {
@@ -157,7 +157,12 @@ fn scope(rest: &str) -> (&str, &'static str) {
 
 /// The name of a folder or a file, without the way to it.
 fn last(place: &str) -> &str {
-    let place = place.trim().trim_end_matches("/**").trim_end_matches('/');
+    let whole = place.trim();
+    let place = whole.trim_end_matches("/**").trim_end_matches('/');
+    // All of the disk, whose name is that alone.
+    if place.is_empty() && whole.starts_with('/') {
+        return "/";
+    }
     place.rsplit('/').next().filter(|last| !last.is_empty()).unwrap_or(place)
 }
 
@@ -208,6 +213,12 @@ mod tests {
             ("Yes, allow all edits during this session (shift+tab)", "Allow All Edits in This Chat"),
             ("Yes, allow all edits in src/app/ during this session (shift+tab)", "Allow All Edits in app in This Chat"),
             ("Yes, allow reading from /private/tmp/labs/rig during this session", "Allow Reading rig in This Chat"),
+            ("Yes, allow reading from Downloads/ from this project", "Allow Reading Downloads"),
+            // The whole disk is the furthest of all, and says so.
+            ("Yes, and always allow access to / from this project", "Always for /"),
+            ("Yes, allow reading from /** during this session", "Allow Reading / in This Chat"),
+            ("Yes, allow all edits in / during this session", "Allow All Edits in / in This Chat"),
+            ("Allow changes in / in this chat", "Allow Changes in / in This Chat"),
             ("Yes, and always allow in this conversation for commands that start with 'sleep'", "Allow sleep in This Chat"),
             ("Yes, and always allow for commands that start with 'sleep' (Persist to settings.json)", "Always for sleep"),
             ("Always allow npm test in this chat", "Allow npm test in This Chat"),
@@ -252,6 +263,7 @@ mod tests {
             ("Always Allow npm test in This Chat", "Allowed npm test in this chat"),
             ("Yes, allow all edits during this session (shift+tab)", "Allowed all edits in this chat"),
             ("Allow changes in ~/Developer/notes in this chat", "Allowed changes in notes in this chat"),
+            ("Yes, allow reading from / during this session", "Allowed reading / in this chat"),
             ("Always allow this command in this chat", "Allowed this command in this chat"),
             ("Yes, and switch to auto mode · auto mode handles these prompts for you", "Allowed, on in Auto"),
             ("Allow in this chat", "Allowed in this chat"),
