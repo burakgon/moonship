@@ -120,10 +120,11 @@ come says why, or that you stopped it.
 Hold a project for **New Work…**, for **Pin to Top**, which keeps it above the
 others, and for **Archive**, which takes it out of the list into **Archived**
 at its end, with **Restore**. The computer keeps both for every window and
-phone. The search field finds workspaces, tabs, open files, conversations and
-computers. Swipe a row right for Done, left for Snooze or Archive: a
-conversation in the project's folder goes by itself, a branch with all that is
-on it. A long press also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
+phone. A small pin after a name says what you keep on top: a project, or work
+that stands first in its project. The search field finds workspaces, tabs, open
+files, conversations and computers. Swipe a row right for Done, left for Snooze
+or Archive: a conversation in the project's folder goes by itself, a branch with
+all that is on it. A long press also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
 and Delete…, or for a project's own folder Remove from Moonship….
 
 An agent that is done holds its memory for as long as its tab is open. **Put

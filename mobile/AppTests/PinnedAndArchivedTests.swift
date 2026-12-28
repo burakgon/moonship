@@ -97,6 +97,32 @@ import Testing
         #expect(stands(try computer(rows)) == "orbit a1 w:2 atlas a3 lumen a4 a5 kite a6")
     }
 
+    /// Nothing else says why one stands over others that were written in later:
+    /// a pin after its name does, and after that of nothing else, also where
+    /// its computer does not answer. VoiceOver says it right after the name.
+    @Test func aPinSaysWhatStandsOnTopBecauseThePersonPutItThere() throws {
+        var rows = four
+        rows[4] = row("kite", nil, [6], #""pinned":true"#)
+        let told = drawers(try computer(rows, pins: [2, 5]), [:])
+        let kept = KeptList(told).drawers(
+            on: Self.id, called: "Studio", at: Date(timeIntervalSince1970: TimeInterval(Self.clock)))
+        let pinned = String(localized: "Pinned")
+        for drawers in [told, kept] {
+            let page = ListPage(drawers, ListOrder.fresh(drawers, at: Self.clock))
+            let names = page.rows.map { row -> String in
+                let (drawer, work) = (page.drawers[row.drawer], row.kind.isWork)
+                let (name, spoken) = work ? (page.look(row).name, page.look(row).spoken) : (drawer.name, drawer.spoken)
+                let pin = work ? page.look(row).pinned : drawer.pinned
+                #expect(spoken.hasPrefix(name + ", " + pinned) == pin && spoken.contains(pinned) == pin, "\(spoken)")
+                return name + (pin ? "*" : "")
+            }
+            #expect(
+                names == [
+                    "kite*", "Agent 6", "orbit", "Agent 2*", "Agent 1", "atlas", "Agent 3", "lumen", "Agent 5*", "Agent 4",
+                ])
+        }
+    }
+
     @Test func anArchivedProjectLeavesTheListForOneLineAtItsEnd() throws {
         var rows = four
         rows[0] = row("orbit", nil, [1], #""archived":true"#)

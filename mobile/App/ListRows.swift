@@ -66,8 +66,11 @@ struct ListMetrics {
     /// So much a computer's name keeps beside a long one of a project, and with
     /// its sign.
     var place: CGFloat { 62 * min(scale, 1.5) + ComputerSign.width(line) + ComputerSign.gap }
-    /// With less room than so a branch is not told beside them.
-    var branch: CGFloat { 36 * min(scale, 1.5) + line + ComputerSign.gap }
+    /// With less room than so a branch is not told beside them: cut to a letter
+    /// or two it says nothing.
+    var branch: CGFloat { 64 * min(scale, 1.5) + line + ComputerSign.gap }
+    /// Between a name and a small sign after it.
+    let near: CGFloat = 5
 }
 
 /// The sign of an agent: its maker's mark, in one ink, the app's spark for any
@@ -175,6 +178,17 @@ struct ComputerSign: View {
     }
 }
 
+/// The pin after the name of what a person keeps on top: nothing else says why
+/// it stands over others that they wrote in later.
+struct PinSign: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "pin").font(.system(size: size * 0.8)).frame(width: size, height: size)
+            .foregroundStyle(Ink.tertiary).accessibilityHidden(true)
+    }
+}
+
 /// The square at the start of a drawer: a project's letters in its colours,
 /// or for what is no project the sign of what it is.
 struct DrawerTile: View {
@@ -194,9 +208,9 @@ struct DrawerTile: View {
     }
 }
 
-/// What a drawer is called: its project, and beside that its computer and its
-/// branch where either is told. A long name gives way to the computer's, which
-/// is cut in its middle, and the branch to both.
+/// What a drawer is called: its project, with a pin where that is pinned, and
+/// beside it its computer and its branch where either is told. A long name gives
+/// way to the computer's, which is cut in its middle, and the branch to both.
 struct DrawerName: View {
     let drawer: ListDrawer
     let open: Bool
@@ -204,9 +218,12 @@ struct DrawerName: View {
     @Environment(\.dynamicTypeSize) private var type
 
     private var name: some View {
-        Text(verbatim: drawer.name)
-            .font(.system(size: open ? size.project : size.name, weight: open ? .semibold : .medium))
-            .foregroundStyle(open ? Ink.bright : Ink.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: size.near) {
+            Text(verbatim: drawer.name)
+                .font(.system(size: open ? size.project : size.name, weight: open ? .semibold : .medium))
+                .foregroundStyle(open ? Ink.bright : Ink.secondary)
+            if drawer.pinned { PinSign(size: size.line) }
+        }
     }
 
     /// The name of its computer, with the sign of one, which alone says of a
@@ -321,19 +338,19 @@ struct PullNumber: View {
     }
 }
 
-/// What stands at the head of a row, under its project's tile, and says what it
-/// is.
+/// What stands at the head of a row, under the name of its project, and says
+/// what it is.
 enum RowHead: Equatable {
-    /// A conversation: the program its agent's mark goes by, none where the app
-    /// has no mark for it, and the colour of its profile where that is not the
-    /// one new work starts with there.
+    /// A conversation, from the moment it was asked for: the program its agent's
+    /// mark goes by, none where the app has no mark for it, and the colour of
+    /// its profile where that is not the one new work starts with there.
     case agent(String?, hue: Int?)
     /// A branch of its own, whose conversations stand under it if there are
     /// several, or where none is open.
     case branch
     /// Shells alone, or another program that wants the person.
     case shell
-    /// Nothing is open there, or is not yet.
+    /// Nothing is open there.
     case none
 }
 
@@ -344,6 +361,8 @@ struct RowLook {
     /// It is a conversation on a branch of its own: that one's mark stands
     /// after its name.
     var apart = false
+    /// The person keeps it on top of its project: a pin stands after its name.
+    var pinned = false
     /// How much of its name another one's there begins with too.
     var shared = 0
     var state = WorkspaceState.quiet
@@ -364,7 +383,8 @@ struct RowLook {
     /// What VoiceOver calls it.
     var spoken: String {
         let on = branch.map { $0 == name ? String(localized: "Branch") : String(localized: "on \($0)") }
-        return [name, maker == name ? nil : maker, on, pull.map(PullMark.spoken)].compactMap { $0 }
+        let kept = pinned ? String(localized: "Pinned") : nil
+        return [name, kept, maker == name ? nil : maker, on, pull.map(PullMark.spoken)].compactMap { $0 }
             .joined(separator: ", ")
     }
 
@@ -389,8 +409,6 @@ struct WorkRow: View {
     private var named: CGFloat { look.helper ? size.helperWords : size.name }
     private var signed: CGFloat { look.helper ? size.helperSign : size.sign }
     private var start: CGFloat { size.start(look.deep) }
-    /// Between a name and the mark of its branch.
-    private static let near: CGFloat = 5
 
     var body: some View {
         let large = type.isAccessibilitySize
@@ -437,11 +455,12 @@ struct WorkRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     name.lineLimit(2)
                     if !look.line.isEmpty { line.lineLimit(3) }
-                    if !look.state.rests || look.age != nil || look.apart || look.pull != nil {
+                    if !look.state.rests || look.age != nil || look.apart || look.pinned || look.pull != nil {
                         HStack(spacing: size.apart) {
                             sign
                             age
                             fork
+                            pin
                             pull
                         }
                     }
@@ -473,11 +492,13 @@ struct WorkRow: View {
         }
     }
 
-    /// The name, which gives way to the mark of its branch after it.
+    /// The name, which gives way to the signs after it: that of its branch, and
+    /// a pin.
     private var called: some View {
-        HStack(spacing: Self.near) {
+        HStack(spacing: size.near) {
             name.lineLimit(1).truncationMode(cut)
             fork
+            pin
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -496,11 +517,13 @@ struct WorkRow: View {
     @ViewBuilder private var fork: some View {
         if look.apart { ListMark(program: nil, branch: true, size: size.fork).foregroundStyle(Ink.tertiary) }
     }
+    @ViewBuilder private var pin: some View { if look.pinned { PinSign(size: size.fork) } }
     @ViewBuilder private var pull: some View { if let pull = look.pull { PullNumber(note: pull, size: size) } }
 
     /// The room the name has before all that is after it, but for the age.
     private var room: CGFloat {
-        let ends = (look.state.rests ? 0 : signed + size.apart) + (look.apart ? size.fork + Self.near : 0)
+        let small = CGFloat([look.apart, look.pinned].count { $0 }) * (size.fork + size.near)
+        let ends = (look.state.rests ? 0 : signed + size.apart) + small
         let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
         return size.width - size.words(look.deep) - size.outside - size.inside - ends - pull
     }

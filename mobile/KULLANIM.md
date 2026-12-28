@@ -126,7 +126,9 @@ durdurduğunuzu söyler.
 Bir projeye uzun basınca **Yeni İş…**, onu ötekilerin üstünde tutan **En Üste
 Sabitle** ve listenin sonundaki **Arşivlenenler** satırına koyan **Arşivle**
 çıkar; **Geri Yükle** oradan geri getirir. Bilgisayar ikisini de bütün
-pencereler ve telefonlar için tutar. Arama alanı çalışma alanlarını, sekmeleri,
+pencereler ve telefonlar için tutar. Bir adın ardındaki küçük raptiye onu üstte
+sizin tuttuğunuzu söyler: ötekilerin üstünde bir proje ya da projesinin başında
+bir iş. Arama alanı çalışma alanlarını, sekmeleri,
 açık dosyaları, konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca
 **Bitti**, sola kaydırınca **Ertele** ve **Arşivle** çıkar: projenin
 klasöründeki bir konuşma tek başına, bir dal içindekilerin hepsiyle kalkar.

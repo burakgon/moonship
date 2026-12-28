@@ -61,7 +61,8 @@ struct ListDrawer: Identifiable {
     var item: ProjectWorkspace? { own ?? entries.lazy.compactMap(\.row.workspace).first }
     /// What VoiceOver calls it: its project, that one's computer and its branch.
     var spoken: String {
-        [name, computer, branch.map { String(localized: "on \($0)") }].compactMap { $0 }.joined(separator: ", ")
+        [name, pinned ? String(localized: "Pinned") : nil, computer, branch.map { String(localized: "on \($0)") }]
+            .compactMap { $0 }.joined(separator: ", ")
     }
     /// Whether there is anything in it to be shown.
     var holds: Bool { kind == .shells || !blocks.isEmpty }
@@ -176,6 +177,8 @@ struct ListRow: Identifiable {
     /// its name.
     var deep = 0
     var id: String
+    /// The person keeps it on top of its project, with all that belongs to it.
+    var pinned = false
     /// Of a heading.
     var door = Door.none
     /// Put away: it stands under its project's Done or Snoozed line, or on
@@ -313,12 +316,13 @@ extension ListComputer {
         if entry.each, !entry.agents.isEmpty || entry.place == .own {
             let agents = entry.agents.enumerated().map { n, agent in
                 let away = whole ?? put(.terminal(agent.id))
-                let rows = [row(.agent(n), 1, "a\(agent.id)", away)] + helpers(2, away) { $0.under == agent.id }
+                var rows = [row(.agent(n), 1, "a\(agent.id)", away)] + helpers(2, away) { $0.under == agent.id }
+                rows[0].pinned = isPinned(agent.id)
                 return ListBlock(
                     line: .init(
                         key: "a\(agent.id)", wrote: agent.time.wrote, alive: alive(rows),
                         front: selected != nil && rows.contains { ListPage.terminal(of: $0, entry) == selected },
-                        pinned: isPinned(agent.id)),
+                        pinned: rows[0].pinned),
                     rows: rows, put: away)
             }
             // One that a shell opened stands for itself, too.
@@ -335,6 +339,7 @@ extension ListComputer {
         let key = entry.start.map { "s" + $0.id.uuidString } ?? "w" + entry.id.base64EncodedString()
         let one = entry.one?.id
         var rows = [row(entry.place == .loose ? .folder : .task, 1, key, whole)]
+        rows[0].pinned = entry.pinned
         rows += helpers(2, whole) { $0.under == one && one != nil }
         // Under a branch stand its agents, and what else wants the person there.
         let deep = entry.apart ? 2 : 1
@@ -679,6 +684,8 @@ extension ListPage {
         if let agent {
             look.head = agent.talks ? .agent(agent.mark, hue: agent.hue) : .shell
             look.maker = agent.maker
+        } else if let asked = entry.asked {
+            (look.head, look.maker) = (asked.head, asked.maker)
         } else {
             look.head = entry.apart ? .branch : entry.last == nil ? .none : .shell
         }
@@ -686,6 +693,7 @@ extension ListPage {
             look.branch = ReviewSource.visible(branch)
             look.apart = agent?.talks == true
         }
+        look.pinned = row.pinned
         look.shared = agent?.shared ?? 0
         look.state = its?.state ?? entry.state
         look.line = its?.said ?? entry.said

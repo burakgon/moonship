@@ -600,9 +600,8 @@ import Testing
 
 extension ListOrder {
     /// How drawers stand at the start of a window that nobody has touched.
-    fileprivate static func fresh(_ drawers: [ListDrawer]) -> [Shown] {
+    static func fresh(_ drawers: [ListDrawer], at now: UInt64 = UInt64(Date.now.timeIntervalSince1970)) -> [Shown] {
         var order = ListOrder()
-        let now = UInt64(Date.now.timeIntervalSince1970)
         return order.take(now, drawers.map { drawer in drawer.told { time, _ in time } })
     }
 }

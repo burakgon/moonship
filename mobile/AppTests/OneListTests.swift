@@ -1,5 +1,5 @@
-import Foundation
 import MoonshipBridge
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -45,6 +45,29 @@ import Testing
                 #expect(room(deep) > room(0) * 0.6, "\(scale) in \(width): \(room(deep)) of \(room(0))")
             }
         }
+    }
+
+    /// The branch of a project's own folder is told beside its name where one can
+    /// read it: all of it, or so much of a long one as says something.
+    @Test func aBranchIsToldOnlyWhereOneCanReadIt() throws {
+        let size = ListMetrics(scale: 1)
+        /// How a heading is drawn in so much room, else in as much as it needs.
+        func drawn(_ branch: String?, in width: CGFloat? = nil) throws -> UIImage {
+            var drawer = ListDrawer(id: "orbit", host: UUID(), kind: .project, root: "/code/orbit", name: "orbit")
+            (drawer.computer, drawer.branch) = ("Studio", branch)
+            let name = DrawerName(drawer: drawer, open: true, size: size)
+            return try #require(ImageRenderer(content: name.frame(width: width, alignment: .leading)).uiImage)
+        }
+        func told(_ branch: String, in width: CGFloat) throws -> Bool {
+            try drawn(branch, in: width).pngData() != drawn(nil, in: width).pngData()
+        }
+        let least = try drawn(nil).size.width + size.gap + size.line + ComputerSign.gap + 64
+        let long = "a-branch-with-quite-a-long-name"
+        #expect(try drawn(long).size.width > least + 40)
+        #expect(try !told(long, in: least - 2) && told(long, in: least + 2))
+        let short = try drawn("ui").size.width
+        #expect(short < least - 20)
+        #expect(try !told("ui", in: short - 2) && told("ui", in: short + 2))
     }
 
     /// Typed without the marks of its letters a word finds the one that has them, and what an
@@ -465,6 +488,43 @@ import Testing
         #expect(try hues([:]) == [nil, nil], "The agent's own has no colour")
         #expect(try hues([1: "claude@work", 2: "claude@work"]) == [green, nil], "Notes starts with it")
         #expect(try hues([1: "claude@work"], last: "claude@work") == [nil, nil])
+    }
+
+    /// New work has the mark of its agent from the moment it was asked for, as
+    /// it will once that is there, and keeps it where it could not be started.
+    /// A Terminal alone has a shell's.
+    @Test func newWorkHasTheMarkOfItsAgentFromTheFirstMoment() throws {
+        let source = try ProjectCatalog(
+            reading: Data(
+                #"""
+                {"version":1,"agents":[],"workspaces":[{"id":"w1","root":"/orbit","project":"orbit","name":"orbit",
+                "folder":"/orbit","branch":"main","terminals":[],"git":true}]}
+                """#.utf8)
+        ).workspaces[0]
+        func look(_ agent: String, title: String? = nil, failure: String? = nil) throws -> RowLook {
+            var order = StartOrder(
+                computer: UUID(), source: source, ask: StartAsk(), agent: agent, place: .main, tasks: true)
+            order.profile = title.map {
+                AgentProfile(id: agent, agent: String(agent.prefix { $0 != "@" }), title: $0)
+            }
+            let start = Starting(order)
+            start.failure = failure
+            var list = ListComputer(rows: [], facts: [:], layout: Sidebar())
+            (list.starts, list.colours, list.usual) = ([start], ["claude": 1, "claude@work": 3], ["": "claude"])
+            let drawers = list.drawers(on: UUID(), called: "Studio")
+            let page = ListPage(drawers, ListOrder.fresh(drawers))
+            let row = page.rows.first { $0.kind.isWork }
+            return page.look(try #require(row))
+        }
+        #expect(try look("claude", title: "Claude Code").head == .agent("claude", hue: nil))
+        let work = try look("claude@work", title: "Claude Code · Work")
+        #expect(work.head == .agent("claude", hue: 3) && work.maker == "Claude Code · Work" && work.state == .working)
+        // A computer that tells no profiles is asked for the program.
+        let failed = try look("agy", failure: "There is no room left.")
+        #expect(failed.head == .agent("agy", hue: nil) && failed.maker == "Antigravity" && failed.state == .failed)
+        #expect(try look("kimi").head == .agent(nil, hue: nil), "One that the app has no mark for")
+        let shell = try look("")
+        #expect(shell.head == .shell && shell.maker == nil)
     }
 
     @Test func aNameFromATaskEndsBeforeItsLittleWords() {

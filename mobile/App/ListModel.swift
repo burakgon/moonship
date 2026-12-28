@@ -250,14 +250,30 @@ enum WorkspaceState: Int, Comparable {
         let said = state.tells && !silent ? line : ""
         if line == name || line.isEmpty { line = maker.flatMap { $0 == name ? nil : $0 } ?? "" }
         let (since, time) = (ago(id, now: now), time(of: id))
-        let profile = layout.profiles[id] ?? mark
-        let other = profile != usual[root] ?? usual[""]
         return ListAgent(
-            id: id, mark: mark, maker: maker, hue: other ? profile.flatMap { colours[$0] } : nil, name: name,
+            id: id, mark: mark, maker: maker, hue: hue(of: layout.profiles[id] ?? mark, in: root), name: name,
             line: ReviewSource.visible(line), said: ReviewSource.visible(said), ago: since,
             age: age(state, since: since, time, now: now), time: time, state: state,
             talks: facts[id].map(OneName.isAgent) == true,
             stopped: facts[id]?.stopped == true, sleeps: facts[id]?.sleep.off == true)
+    }
+
+    /// The colour of a profile, where that is not the one new work starts with
+    /// in the project at `root`.
+    private func hue(of profile: String?, in root: String) -> Int? {
+        profile == usual[root] ?? usual[""] ? nil : profile.flatMap { colours[$0] }
+    }
+
+    /// What stands at the head of the row of one that was asked for, and what
+    /// that is called: as it will be once it is there.
+    private func asked(_ order: StartOrder) -> (head: RowHead, maker: String?) {
+        guard !order.agent.isEmpty else { return (.shell, nil) }
+        let program = AgentName.mark(order.profile?.agent ?? order.agent)
+        let hue = hue(of: order.profile?.id ?? program, in: order.source.root)
+        return (
+            .agent(AgentName.interactive.contains(program) ? program : nil, hue: hue),
+            order.profile?.title ?? AgentName.title(program)
+        )
     }
 
     /// Those a Helper opened, and theirs, in the order of the list.
@@ -320,6 +336,7 @@ enum WorkspaceState: Int, Comparable {
                 hue: hues[source.root] ?? 0, line: start.failure.map(words.sentences) ?? String(localized: "Starting…"),
                 state: start.failure == nil ? .working : .failed)
             entry.said = start.failure == nil ? "" : entry.line
+            entry.asked = asked(start.order)
             let last = entries.lastIndex { $0.root == source.root }
             (entry.lifted, entry.archived) = last.map { (entries[$0].lifted, entries[$0].archived) } ?? (false, false)
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
@@ -590,8 +607,10 @@ struct ListEntry: Identifiable {
     }
 
     let row: Projects.Row
-    /// One on its way, or one that failed to start.
+    /// One on its way, or one that failed to start, and by whom its row goes
+    /// until it is there: a shell is nobody's.
     var start: Starting?
+    var asked: (head: RowHead, maker: String?)?
     var id: Data { start.map { Data($0.id.uuidString.utf8) } ?? row.id }
     let place: Place
     /// The folder of its project, "" for none, and what that is called.

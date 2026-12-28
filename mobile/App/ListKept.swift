@@ -13,6 +13,8 @@ struct KeptList: Codable, Equatable {
         var hue: Int?
         let talks: Bool
         let time: Wrote
+        /// It stands first in its project, by a row of its own.
+        var pinned: Bool?
     }
 
     struct Entry: Codable, Equatable {
@@ -56,10 +58,13 @@ struct KeptList: Codable, Equatable {
         self.drawers = drawers.filter { $0.kind == .project || $0.kind == .loose }.map { drawer in
             let shown = drawer.blocks.filter { $0.put == nil || drawer.archived }.flatMap(\.rows)
             let whole = Set(shown.filter { $0.kind == .task || $0.kind == .folder }.map(\.entry))
-            let alone = Set(
-                shown.compactMap { row -> TerminalID? in
-                    if case .agent(let n) = row.kind { drawer.entries[row.entry].agents[n].id } else { nil }
-                })
+            func agents(_ rows: [ListRow]) -> Set<TerminalID> {
+                Set(
+                    rows.compactMap { row in
+                        if case .agent(let n) = row.kind { drawer.entries[row.entry].agents[n].id } else { nil }
+                    })
+            }
+            let (alone, held) = (agents(shown), agents(shown.filter(\.pinned)))
             return Drawer(
                 root: drawer.root, name: drawer.name, letters: drawer.letters, hue: drawer.hue, pinned: drawer.pinned,
                 archived: drawer.archived, time: drawer.time, stands: drawer.told { time, _ in time }.stands,
@@ -72,7 +77,9 @@ struct KeptList: Codable, Equatable {
                         item: entry.row.workspace?.kept, folder: entry.row.folder, terminals: entry.row.terminals,
                         task: !entry.each, name: entry.name, last: entry.last, pinned: entry.pinned, time: entry.time,
                         agents: agents.map {
-                            Agent(id: $0.id, name: $0.name, mark: $0.mark, hue: $0.hue, talks: $0.talks, time: $0.time)
+                            Agent(
+                                id: $0.id, name: $0.name, mark: $0.mark, hue: $0.hue, talks: $0.talks, time: $0.time,
+                                pinned: held.contains($0.id) ? true : nil)
                         })
                 })
         }
@@ -83,6 +90,8 @@ struct KeptList: Codable, Equatable {
         var computer = ListComputer(rows: [], facts: [:], layout: Sidebar())
         computer.lost = true
         computer.now = UInt64(max(0, date.timeIntervalSince1970 + ahead))
+        computer.layout.pins = Set(
+            drawers.flatMap(\.entries).flatMap(\.agents).filter { $0.pinned == true }.map(\.id))
         let tells = byWrote == true || drawers.contains { $0.time.wrote > 0 }
         let when = { (time: Wrote) in tells ? time : Wrote(at: time.looked) }
         return drawers.map { kept in
