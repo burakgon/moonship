@@ -327,8 +327,8 @@ class PageDoor private constructor(
         suspend fun leadTo(place: FarPlace, sorry: (PageTrouble) -> String, way: suspend () -> PageWay): PageDoor = withContext(workers) {
             val open = mutableListOf<ServerSocket>()
             try {
-                if (place.host != "::1") open += listen(LOOPBACK, place.port)
-                if (place.host != "127.0.0.1") try { open += listen(InetAddress.getByName("::1"), place.port) } catch (error: BindException) {
+                if (place.host != "::1") open += listens(LOOPBACK, place.port)
+                if (place.host != "127.0.0.1") try { open += listens(InetAddress.getByName("::1"), place.port) } catch (error: BindException) {
                     // A phone may be without the newer address.
                     if (open.isEmpty() || "in use" in error.message.orEmpty()) throw error
                 }
@@ -340,6 +340,16 @@ class PageDoor private constructor(
         }
 
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        private const val LEAVES = 15
+
+        /** One of ours that was closed just now holds its port until whoever waited there for a browser has left, which is a moment on a busy phone: that is waited for. */
+        private suspend fun listens(address: InetAddress, port: Int): ServerSocket {
+            repeat(LEAVES) {
+                try { return listen(address, port) } catch (error: BindException) { if ("in use" !in error.message.orEmpty()) throw error }
+                delay(20)
+            }
+            return listen(address, port)
+        }
 
         /** What was there a moment ago does not keep the port; whoever listens there now does. */
         private fun listen(address: InetAddress, port: Int): ServerSocket {
