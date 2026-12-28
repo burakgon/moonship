@@ -740,6 +740,8 @@ pub enum Act {
     /// All the files of a turn by name, or as many as have room in a line.
     Named(String),
     Run(String),
+    /// All the lines over steps of a turn that runs.
+    All(String),
     Step(String),
     Thought(String),
     Changes(String),
@@ -825,6 +827,9 @@ pub struct Opened {
     pub named: HashSet<String>,
     pub file: HashMap<String, changed::Shown>,
     pub runs: HashSet<String>,
+    /// The turns all of whose lines over steps were opened with one press
+    /// while they ran: a line of `runs` stands otherwise than those.
+    pub all: HashSet<String>,
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
     pub whole: HashSet<String>,
@@ -906,7 +911,7 @@ impl Opened {
 
     /// Whether anything stands otherwise than it does by itself.
     pub fn any(&self) -> bool {
-        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || !self.followed.is_empty() || self.parts.values().any(Parts::any)
+        [&self.turns, &self.runs, &self.all, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || !self.followed.is_empty() || self.parts.values().any(Parts::any)
     }
 
     pub fn toggle(&mut self, act: &Act) -> bool {
@@ -920,6 +925,7 @@ impl Opened {
             }
             Act::Turn(id) => (&mut self.turns, id),
             Act::Run(id) => (&mut self.runs, id),
+            Act::All(id) => (&mut self.all, id),
             Act::Step(id) => (&mut self.steps, id),
             Act::Thought(id) => (&mut self.thoughts, id),
             Act::Whole(id) => (&mut self.whole, id),
@@ -1159,6 +1165,8 @@ struct Builder<'a> {
     /// Whether what is laid out next is one of several sub-agents that have a
     /// line over them.
     grouped: bool,
+    /// The lines over steps of the turn that is laid out are open.
+    all: bool,
     /// The steps that failed and were not put right since, of the turn that is
     /// laid out.
     wrong: HashSet<&'a str>,

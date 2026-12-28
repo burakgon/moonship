@@ -295,7 +295,7 @@ impl<'a> Builder<'a> {
         // is folded: it stays that as one is opened or ends, and as what was
         // thought before it goes.
         let first = steps.iter().copied().find(|step| step.kind == "step").unwrap_or(steps[0]);
-        let open = self.opened.runs.contains(&first.id);
+        let open = self.opened.runs.contains(&first.id) != self.all;
         let mut many = rows.iter().filter(|row| is_now(row) && is_work(row)).count();
         let stands: Vec<bool> = rows.iter().map(|row| {
             let stands = is_now(row) && (many <= TOGETHER || row.iter().any(|step| doing(step)));
@@ -379,6 +379,7 @@ fn said_no(item: &Item) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{conversation, kinds};
+    use crate::chat::js::J;
     use super::*;
 
     /// A step, a thought or words by what tells it from others.
@@ -409,6 +410,39 @@ mod tests {
 
     fn shown(items: &[String], opened: &Opened, cache: &mut Cache) -> Vec<String> {
         build(&set(items, ""), cache, opened, 600., 0.).rows.iter().map(words).collect()
+    }
+
+    /// The line of a turn that runs opens all it did and folds it again,
+    /// whatever was opened of it alone, and that stays so once it is over.
+    #[test]
+    fn one_press_opens_all_steps_of_the_turn_that_runs() {
+        let turn = |more: &str| format!(r#"{{"id":"t","kind":"turn","at":1,"began":1000{more}}}"#);
+        let texts = |at: usize, text: &str| format!(r#"{{"id":"x{at}","turn":"t","at":{at},{}}}"#, says(text));
+        let done = |at: usize, file: &str| format!(r#"{{"id":"s{at}","turn":"t","at":{at},{}}}"#, read(file));
+        let items = [turn(""), done(2, "a"), done(3, "b"), texts(4, "One."), done(5, "c"), done(6, "d"), texts(7, "Two.")].join(",");
+        let mut conv = Conversation::default();
+        conv.apply(&J::parse(&format!(r#"{{"n":1,"set":[{items}],"state":{{"phase":"working"}}}}"#)).unwrap());
+        let mut opened = Opened::default();
+        let rows = |conv: &Conversation, opened: &Opened| build(conv, &mut Cache::default(), opened, 600., 9000.).rows;
+        let said = |rows: &[Row]| rows.iter().map(words).collect::<Vec<_>>();
+        let folded = said(&rows(&conv, &opened));
+        assert_eq!(folded, ["Working for 8 s", "Read 2 files", "One.", "Read 2 files", "Two."]);
+        let act = rows(&conv, &opened)[0].act.clone().unwrap();
+        assert_eq!(act, Act::All("t".into()));
+        opened.toggle(&act);
+        let all = rows(&conv, &opened);
+        assert_eq!(all.iter().filter(|row| matches!(row.body, Body::Step { .. })).count(), 4, "{:?}", said(&all));
+        assert!(matches!(all[0].body, Body::Fold { open: true, .. }));
+        // One of them folds by itself.
+        opened.toggle(&Act::Run("s2".into()));
+        assert_eq!(rows(&conv, &opened).iter().filter(|row| matches!(row.body, Body::Step { .. })).count(), 2);
+        opened.toggle(&Act::Run("s2".into()));
+        opened.toggle(&act);
+        assert_eq!(said(&rows(&conv, &opened)), folded);
+        // One with nothing to fold has a line that does nothing.
+        let mut alone = Conversation::default();
+        alone.apply(&J::parse(&format!(r#"{{"n":1,"set":[{},{}],"state":{{"phase":"working"}}}}"#, turn(""), done(2, "a"))).unwrap());
+        assert_eq!(rows(&alone, &Opened::default())[0].act, None);
     }
 
     /// Ported in part from T3 Code (MIT):

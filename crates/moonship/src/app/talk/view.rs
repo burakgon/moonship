@@ -1905,6 +1905,11 @@ impl Talk {
             Hit::Act(Act::Whole(id)) if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) => self.whole_change(&id.clone()),
             Hit::Act(act) => {
                 if self.toggle(act) {
+                    // Each line of it stands as the others do from now on.
+                    if let Act::All(turn) = act {
+                        let conv = &self.conv;
+                        self.opened.runs.retain(|run| conv.get(run).is_none_or(|item| item.turn.as_ref() != Some(turn)));
+                    }
                     if let Act::Turn(turn) | Act::Part(turn, _) = act {
                         for turn in feed::together(&self.conv, turn) {
                             self.missing.wanted_again(&turn);

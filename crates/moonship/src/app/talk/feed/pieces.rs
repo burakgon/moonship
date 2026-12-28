@@ -240,7 +240,7 @@ impl<'a> Builder<'a> {
     fn new(c: &'a Conversation, cache: &'a mut Cache, opened: &'a Opened, width: f64, now: f64) -> Builder<'a> {
         let (signature, (asked, waits), newest) = (crate::app::talk::line::signed(), asked_steps(c, opened.front.as_deref()), newest(c));
         let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
-        Builder { c, cache, opened, width, now, signature, rows: Vec::new(), used: HashSet::new(), y: 0., last: None, children: HashMap::new(), asked, waits, asking, grouped: false, wrong: HashSet::new(), newest, lines: Default::default(), going: Vec::new(), groups: HashMap::new() }
+        Builder { c, cache, opened, width, now, signature, rows: Vec::new(), used: HashSet::new(), y: 0., last: None, children: HashMap::new(), asked, waits, asking, grouped: false, all: false, wrong: HashSet::new(), newest, lines: Default::default(), going: Vec::new(), groups: HashMap::new() }
     }
 
     fn piece(&mut self, n: usize, piece: &mut Piece) {

@@ -210,7 +210,19 @@ impl<'a> Builder<'a> {
         for item in &last.before {
             self.between(item);
         }
+        // Its line opens all that it did, and folds it again: where it stands
+        // as one with turns before it, as it opens those.
+        let known = self.opened;
+        self.all = known.all.contains(&last.turn.id) || before.iter().any(|part| known.turns.contains(&part.turn.id));
+        let from = self.rows.len();
         self.run_of(&last.inside, true);
+        let folds = self.all || self.rows[from..].iter().any(|row| row.part == 3 && matches!(row.act, Some(Act::Run(_))));
+        self.all = false;
+        let line = self.rows[..from].iter_mut().rfind(|row| row.id == last.turn.id && row.part == 0);
+        if let Some(Row { body: Body::Fold { open, .. }, act: act @ None, .. }) = line.filter(|_| folds && before.is_empty()) {
+            *open = known.all.contains(&last.turn.id);
+            *act = Some(Act::All(last.turn.id.clone()));
+        }
     }
 
     /// Whether the agent waits for its person.
@@ -229,6 +241,7 @@ impl<'a> Builder<'a> {
     fn over(&mut self, parts: &[Part<'a>], runs: bool) {
         let [first, ..] = parts else { return };
         let known = self.opened;
+        self.all = parts.iter().any(|part| known.all.contains(&part.turn.id));
         let (turn, last) = (first.turn, &parts[parts.len() - 1]);
         // Of what is inside a sub-agent only what its person did not allow.
         let own: Vec<&'a Item> = parts.iter().flat_map(|part| part.before.iter().chain(&part.inside)).copied().filter(|item| item.inside.is_none() || refused(item)).collect();
