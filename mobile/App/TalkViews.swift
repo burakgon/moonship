@@ -10,6 +10,7 @@ struct TalkButton: View {
     let talk: Talk
     let names: () -> [String]
     @Environment(Fleet.self) private var fleet
+    @Environment(\.hasKeys) private var hasKeys
 
     var body: some View {
         Menu {
@@ -26,8 +27,10 @@ struct TalkButton: View {
         .accessibilityIdentifier("talk")
         .background {
             // The window's own key for it.
-            Button("Talk Instead of Typing") { fleet.talk(talk, names: names()) }
-                .keyboardShortcut(.space, modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true)
+            if hasKeys {
+                Button("Talk Instead of Typing") { fleet.talk(talk, names: names()) }
+                    .keyboardShortcut(.space, modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true)
+            }
         }
     }
 }

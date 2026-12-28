@@ -91,6 +91,8 @@ extension ChatFeed {
         goingOn?.cancel()
         if questions.ask != card.id { asking(card) }
         let question = front(card), id = question["id"]?.string ?? "", more = ChatAsk.takesMore(card)
+        // In place of what one says, it is the end of that.
+        if !more { talk.finish() }
         var chosen = questions.draft.chosen[id] ?? []
         if question["many"]?.bool != true {
             // Two taps in a row chose it once.
@@ -117,6 +119,8 @@ extension ChatFeed {
         goingOn = Task { [weak self] in
             try? await Task.sleep(for: ChatAsk.seen)
             guard !Task.isCancelled, let self, taking?.id == card.id, self.stand(card) == stand else { return }
+            // Whoever talks says more to it, and goes on by themself.
+            if talk.isBusy, ChatAsk.takesMore(card) { return }
             finish(card)
         }
     }
@@ -147,6 +151,7 @@ extension ChatFeed {
             (card["questions"]?.array ?? []).indices.contains(index)
         else { return }
         goingOn?.cancel()
+        if waitsForTalk(card, then: { [weak self] in self?.go(to: index, of: card) }) { return }
         keepWords(for: card)
         questions.draft.index = index
         showOwn(card)
@@ -161,6 +166,7 @@ extension ChatFeed {
             foldedAsk = nil
             showOwn(card)
         } else if foldedAsk != card.id {
+            if waitsForTalk(card, then: { [weak self] in self?.fold(card, true) }) { return }
             if questions.ask != card.id { asking(card) }
             keepWords(for: card)
             writing.card = nil
@@ -210,6 +216,11 @@ extension ChatFeed {
     /// none is left they are all sent. One in sight a moment after it went takes no answer.
     func finish(_ card: ChatItem, skip: Bool = false, words sent: Bool = false) {
         goingOn?.cancel()
+        // With nothing chosen or written it is what is said now, or nothing yet.
+        let waits = waitsForTalk(card, silent: skip || answers(card)) { [weak self] in
+            self?.finish(card, skip: skip, words: sent)
+        }
+        if waits { return }
         if questions.ask != card.id { asking(card) }
         let next = left(card), question = front(card), id = question["id"]?.string ?? ""
         let many = question["many"]?.bool == true

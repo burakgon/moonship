@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -298,6 +299,32 @@ import Testing
         let told = try #require(given(talk).first)
         #expect(told.answers == ["a": ["1"], "b": ["2"]] && told.notes == ["a": "A deep one"])
         #expect(told.files == ["a": ["ring.png"]])
+    }
+
+    /// The app ended before it heard that its answer was taken: what the chat tells of it went.
+    @Test func theFilesOfAnAnswerThatWentDoNotComeBackWithTheApp() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(card("q1", ["Ring", "Box"]))
+        talk.feed.target().add(file("ring.png"))
+        try await talk.press("ask-step-1")
+        for name in ["box.png", "lid.png"] { talk.feed.target().add(file(name, name == "lid.png" ? 5 : 3)) }
+        talk.holds = ["answer"]
+        try await talk.press("ask-answer")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        talk.startAnew()
+        // One of them was not among those it was given.
+        talk.withdraw(
+            "q1", as: "answered",
+            [
+                "by": UIDevice.current.name, "answers": ["a": [String](), "b": [String]()],
+                "files": ["a": [["name": "ring.png"]], "b": [["name": "box.png"]]],
+            ])
+        try await talk.reach()
+        try await talk.appear()
+        try await talk.until { talk.feed.questions.ask == nil && talk.feed.writing.answers.isEmpty }
+        #expect(talk.feed.attached.map(\.name) == ["lid.png"])
     }
 
     /// A file that was in the field as the card came, or one for a card that takes none, is a message's.

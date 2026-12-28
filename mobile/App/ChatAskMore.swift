@@ -129,6 +129,20 @@ extension ChatFeed {
         attached += left
     }
 
+    /// The chat told what `item` was answered with from this device: those files went, also where that
+    /// is known only by this, as after the app ended before it heard so. One for each that has its name.
+    func dropFiles(given item: ChatItem) {
+        guard case .object(let given)? = item["answer"]?["files"],
+            item["answer"]?["by"]?.string == UIDevice.current.name
+        else { return }
+        var names = given.values.flatMap { ($0.array ?? []).compactMap { ($0["name"] ?? $0).string } }
+        writing.answers.removeAll { file in
+            guard !goes.contains(file.id), let at = names.firstIndex(of: file.name) else { return false }
+            names.remove(at: at)
+            return true
+        }
+    }
+
     /// Asked again, a question has the files back that stand in the field since.
     func takeUpFiles() {
         let wanted = Set(questions.draft.files.values.joined())

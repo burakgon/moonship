@@ -176,6 +176,8 @@ final class ChatFeed {
     /// When a choice was pressed last, and the files of the answer that is on its way.
     @ObservationIgnored var chose: ContinuousClock.Instant?
     @ObservationIgnored var goes = Set<UUID>()
+    /// What was pressed on a card, by its `stand`, while somebody talks: it waits for their last words.
+    var pressed: String?
     @ObservationIgnored private var lingerEnd: Task<Void, Never>?
     /// The one it asked last, as it was told.
     @ObservationIgnored private var askedLast: ChatItem?
@@ -476,14 +478,18 @@ final class ChatFeed {
     /// What the person types in the field: begun under a card, it is written
     /// for that card. The computer is told a moment after.
     func write(_ words: String) {
+        write(words, under: card)
+        writtenOverChoice()
+    }
+
+    /// `front`: the card that stood over the empty field as the words were begun.
+    func write(_ words: String, under front: String?) {
         let isLine = staysLine(words)
-        var card = ChatAsk.card(
-            for: words, over: draft, written: writing.card, asked: taking, question: taking.map { given($0).index } ?? 0)
+        var card = ChatAsk.card(for: words, over: draft, written: writing.card, front: front)
         // Where a card takes files, words are for whatever the files beside them are for.
         if !attached.isEmpty, ChatAsk.takesMore(taking) { card = writing.card }
         draft = words
         (writing.card, writing.isLine) = (card, isLine)
-        writtenOverChoice()
         if ChatAsk.words(words) == nil || fieldNote == ChatWriting.queued { fieldNote = nil }
         if ChatAsk.words(words) == nil { writing.missing = [] }
         typed()
@@ -1852,6 +1858,7 @@ extension ChatFeed {
     private func answered(_ id: String?) -> Bool {
         guard let item = items.first(where: { $0.id == id }), item.state == "answered" else { return false }
         put(questions.answered(item, field: draft))
+        dropFiles(given: item)
         leaveFiles()
         return true
     }

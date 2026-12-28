@@ -52,19 +52,15 @@ enum TalkTrouble: Equatable {
 @MainActor protocol SpokenInto: AnyObject {
     /// What stands there, and where its caret is. What is said is written as by its person's hand.
     var spoken: SpokenField { get set }
+    /// The card that the empty field is for now, by what tells it from others; nil where it is for none.
+    var card: String? { get }
+    /// Writes what is said. Where it is the first in the field it is for `card`, whichever stands there now.
+    func says(_ field: SpokenField, for card: String?)
 }
 
-extension ChatFeed: SpokenInto {
-    var spoken: SpokenField {
-        get { SpokenField(draft, caret, in: draft) }
-        set {
-            let isLine = writing.isLine
-            write(newValue.text)
-            // What is said is never a line to run, but where its person typed the "!" of one.
-            if !isLine { writing.isLine = false }
-            caret = newValue.marked
-        }
-    }
+extension SpokenInto {
+    var card: String? { nil }
+    func says(_ field: SpokenField, for card: String?) { spoken = field }
 }
 
 extension StartDraft: SpokenInto {
@@ -152,7 +148,11 @@ final class Talk {
     @ObservationIgnored private var names = [String]()
     @ObservationIgnored private var hearing: (any Hearing)?
     @ObservationIgnored private var landing: SpokenLanding?
-    @ObservationIgnored private var then: (@MainActor () -> Void)?
+    /// What is done once the last words are there, and whether also where nobody said any.
+    @ObservationIgnored private var then: (act: @MainActor () -> Void, silent: Bool)?
+    /// The card that stood over the empty field as the person began to talk: what they say is for that
+    /// one, and for none that comes while they do.
+    @ObservationIgnored private(set) var card: String?
     /// Counts what listens: what an earlier one tells late is not heard.
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var waiting: Task<Void, Never>?
@@ -176,7 +176,8 @@ final class Talk {
     func begin(
         names: [String] = [], _ find: @escaping @MainActor () async -> Ears.Found, asks: @escaping @MainActor () -> Void
     ) {
-        guard !isBusy, field != nil else { return }
+        guard !isBusy, let field else { return }
+        card = field.card
         note = nil
         phase = .begins
         bars.clear()
@@ -188,7 +189,7 @@ final class Talk {
             // Taken back meanwhile.
             guard let self, mine == turn else { return }
             switch found {
-            case .ear(let ear, let language): start(ear, language, names: names)
+            case .ear(let ear, let language): listen(by: ear, language, names)
             case .trouble(let why): end(.trouble(why))
             case .asks:
                 over()
@@ -199,6 +200,11 @@ final class Talk {
 
     /// Listens by `ear` in `language`. What listened elsewhere ends, and has its words.
     func start(_ ear: any Ear, _ language: String, names: [String] = []) {
+        card = field?.card
+        listen(by: ear, language, names)
+    }
+
+    private func listen(by ear: any Ear, _ language: String, _ names: [String]) {
         guard hearing == nil, let field else { return }
         if let other = Self.now, other !== self { other.finish() }
         Self.now = self
@@ -254,19 +260,19 @@ final class Talk {
     private func put(_ words: String) {
         if phase == .begins { phase = .listens }
         guard let field, let next = landing?.put(words, language: language, in: field.spoken) else { return }
-        field.spoken = next
+        field.says(next, for: card)
     }
 
     /// It is stopped: the words that are still on their way come, and `then` is done, unless
-    /// something keeps them from coming.
-    func finish(then: (@MainActor () -> Void)? = nil) {
+    /// something keeps them from coming; `silent`: also where nothing was said and nothing stands there.
+    func finish(silent: Bool = false, then: (@MainActor () -> Void)? = nil) {
         guard isBusy else { return }
         // Nobody hears yet: there is nothing to wait for.
         if hearing == nil {
-            if let then { self.then = then }
+            if let then { self.then = (then, silent) }
             return end(.nothing)
         }
-        if let then { (self.then, sends) = (then, true) }
+        if let then { (self.then, sends) = ((then, silent), true) }
         guard phase != .ends else { return }
         phase = .ends
         let mine = turn
@@ -286,7 +292,7 @@ final class Talk {
         let holds = ChatAsk.words(field?.spoken.text ?? "") != nil
         over()
         // With nothing said, what was written there before goes.
-        if let last, note == nil || note == .nothing && holds { return last() }
+        if let last, note == nil || note == .nothing && (holds || last.silent) { return last.act() }
         self.note = note
     }
 
@@ -310,7 +316,7 @@ final class Talk {
         over()
         note = nil
         guard let back, let field else { return }
-        field.spoken = back.field
+        field.says(back.field, for: card)
         note = .dropped(back.words)
     }
 
@@ -319,7 +325,7 @@ final class Talk {
         note = nil
         guard !isBusy, let field else { return }
         var landing = SpokenLanding(field.spoken)
-        if let next = landing.put(words, language: "", in: field.spoken) { field.spoken = next }
+        if let next = landing.put(words, language: "", in: field.spoken) { field.says(next, for: card) }
     }
 
     /// Its field is in sight, or no longer. Out of sight nobody is heard; one that is made anew, as

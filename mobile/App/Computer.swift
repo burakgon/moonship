@@ -180,6 +180,8 @@ final class Computer: Identifiable {
     /// follows conversations, and never takes one over without being asked.
     @ObservationIgnored var followsConversations = false
     var selected: TerminalID?
+    /// The chat whose field has the caret: with two beside each other it need not be the selected one.
+    private(set) var writtenIn: TerminalID?
     private var documentID: UUID?
     var activeDocument: ProjectDraft? {
         guard let documentID else { return nil }
@@ -1625,6 +1627,15 @@ final class Computer: Identifiable {
     func select(_ id: TerminalID) {
         select(id, document: nil)
     }
+
+    /// The field of its chat got the caret, or lost it.
+    func writes(in id: TerminalID, _ writes: Bool) {
+        if writes { writtenIn = id } else if writtenIn == id { writtenIn = nil }
+    }
+
+    /// Whether the keys of a keyboard are for this chat. Of several beside each other only one has them: the one
+    /// that is written in, else the selected one. A key in the others would allow what nobody looks at.
+    func hasKeys(_ id: TerminalID) -> Bool { (writtenIn ?? selected) == id }
 
     /// Shows a file as a tab. A file is one tab, beside the Terminal it was
     /// opened from last.

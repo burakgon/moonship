@@ -101,6 +101,7 @@ struct ChatComposer<Over: View>: View {
     /// The field is in a narrow pane.
     @State private var narrow = false
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.hasKeys) private var hasKeys
     /// Where the words are written: the arrow pad moves it, and what is said comes there.
     private var selection: TextSelection? {
         get { feed.caret }
@@ -249,7 +250,7 @@ struct ChatComposer<Over: View>: View {
     @ViewBuilder private var ways: some View {
         if feed.steers {
             AnswerPair(
-                plain: Text("Queue"), main: Text("Send Now"), mainShortcut: Self.key, plainID: "chat-queue",
+                plain: Text("Queue"), main: Text("Send Now"), mainShortcut: key, plainID: "chat-queue",
                 mainID: "chat-send", onPlain: { send(after: true) }, onMain: { send(after: false) })
         } else {
             Button {
@@ -258,13 +259,13 @@ struct ChatComposer<Over: View>: View {
                 Text("Queue").frame(maxWidth: .infinity, minHeight: 30)
             }
             .buttonStyle(.borderedProminent).tint(Brand.blue).buttonBorderShape(.capsule)
-            .font(.subheadline.weight(.semibold)).keyboardShortcut(Self.key)
+            .font(.subheadline.weight(.semibold)).keyboardShortcut(key)
             .accessibilityIdentifier("chat-queue")
         }
     }
 
     /// What sends from a keyboard, also where its Return begins a line.
-    private static var key: KeyboardShortcut { KeyboardShortcut(.return, modifiers: .command) }
+    private var key: KeyboardShortcut? { hasKeys ? KeyboardShortcut(.return, modifiers: .command) : nil }
 
     /// Where words in the field came from that were not written for what is
     /// shown now, and what did not go.
@@ -478,6 +479,8 @@ struct ChatComposer<Over: View>: View {
         guard empty else { return send(after: shown == .ways && !feed.steers) }
         if let card = feed.taking, card["of"]?.string == "choose", feed.stood == feed.stand(card), feed.answers(card) {
             feed.finish(card)
+        } else if feed.talk.isBusy {
+            send(after: shown == .ways && !feed.steers)
         }
     }
 
@@ -616,8 +619,9 @@ struct ChatComposer<Over: View>: View {
             .accessibilityIdentifier("chat-send")
             .background {
                 // A key is always meant. With nothing to send it is a card's, for its Allow.
-                Button("") { send(after: false) }.keyboardShortcut(sends ? Self.key : nil)
-                    .opacity(0).accessibilityHidden(true)
+                if sends, let key {
+                    Button("") { send(after: false) }.keyboardShortcut(key).opacity(0).accessibilityHidden(true)
+                }
             }
             .disabled(!sends || waits)
         }
@@ -713,7 +717,7 @@ struct ChatComposer<Over: View>: View {
 
     private func send(after asked: Bool) {
         // What is being said comes first, to its last word.
-        guard !feed.talk.isBusy else { return feed.talk.finish { send(after: asked) } }
+        guard !feed.talk.isBusy else { return feed.sendSaid { send(after: asked) } }
         guard !waits else { return }
         // Queued, more is written mostly, and the keyboard stays.
         feed.sentOff = asked ? nil : .now

@@ -385,9 +385,13 @@ struct HoldsKeyboard: ViewModifier {
         content
             .onAppear { if terminal.chatKeyboard != nil && inFront && !fleet.covered { composing.wrappedValue = true } }
             .onChange(of: composing.wrappedValue) {
+                terminal.host?.writes(in: terminal.id, $1)
                 if $1 { terminal.chatKeyboard = own } else if !fleet.covered { left() }
             }
-            .onDisappear { if !inFront { terminal.chatKeyboard = nil } }
+            .onDisappear {
+                terminal.host?.writes(in: terminal.id, false)
+                if !inFront { terminal.chatKeyboard = nil }
+            }
             .onChange(of: fleet.covered) { _, covered in
                 guard !covered, terminal.chatKeyboard != nil else { return }
                 if inFront { composing.wrappedValue = true } else { terminal.chatKeyboard = nil }

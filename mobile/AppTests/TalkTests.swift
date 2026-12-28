@@ -350,6 +350,146 @@ import Testing
         #expect(talk.asked("send").isEmpty)
     }
 
+    /// A chat that asks one, whether to run a command or which store.
+    private func asking() async throws -> ScriptedChat {
+        let talk = try await ScriptedChat()
+        talk.begin(with: [["id": "u1", "kind": "user", "text": "Begin."]])
+        try await talk.appear()
+        return talk
+    }
+    private let running: [String: Any] = [
+        "id": "a1", "of": "allow", "title": "Run this command?", "code": "rm -r build",
+        "choices": [["id": "yes", "name": "Allow"], ["id": "no", "name": "Don’t Allow", "no": true]],
+    ]
+    private func store(_ headers: [String] = ["Store"], notes: Bool = true) -> [String: Any] {
+        let questions = headers.enumerated().map { at, header in
+            [
+                "id": "q\(at)", "title": "Which \(header.lowercased())?", "header": header, "own": true,
+                "choices": [["id": "1", "name": "Files"], ["id": "2", "name": "A server"]],
+            ] as [String: Any]
+        }
+        return ["id": "a2", "of": "choose", "title": "Which store?", "questions": questions, "notes": notes]
+    }
+
+    /// Begun before the card, they are a message, whether Send was pressed before it came or after.
+    @Test(arguments: [false, true]) func whatOneSaysAsACardComesIsNoAnswerToIt(early: Bool) async throws {
+        for card in [running, store()] {
+            let talk = try await asking()
+            defer { talk.end() }
+            talk.feed.talk.start(ear, "en-US")
+            ear.tell(.began)
+            if early { try await talk.press("chat-send") }
+            _ = try await talk.ask(card)
+            ear.hears("", "also add tests")
+            try await talk.until { talk.feed.draft == "Also add tests" }
+            #expect(talk.feed.instead == nil)
+            if !early { try await talk.press("chat-send") }
+            ear.hears("also add tests for it")
+            ear.tell(.ended)
+            try await talk.until { !talk.asked("send").isEmpty }
+            #expect(talk.asked("answer").isEmpty && talk.asks.count == 1)
+            #expect(talk.asked("send").first?["text"] as? String == "Also add tests for it")
+        }
+    }
+
+    /// Said for a card, and sent, they are nothing else once that one went.
+    @Test func whatOneSaidForACardThatWentStaysInTheField() async throws {
+        let talk = try await asking()
+        defer { talk.end() }
+        _ = try await talk.ask(running)
+        talk.feed.talk.start(ear, "en-US")
+        ear.hears("", "only the cache")
+        try await talk.until { talk.feed.instead == "Only the cache" }
+        try await talk.press("chat-send")
+        _ = try await talk.ask(store(), over: "a1", now: "answered")
+        ear.hears("only the cache, please")
+        ear.tell(.ended)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(talk.asked("send").isEmpty && talk.asked("answer").isEmpty && !talk.feed.talk.isBusy)
+        #expect(talk.feed.draft == "Only the cache, please" && talk.feed.instead == nil && talk.feed.fieldNote != nil)
+    }
+
+    @Test func anAnswerPressedWhileOneTalksHasTheLastWords() async throws {
+        let talk = try await asking()
+        defer { talk.end() }
+        let card = try await talk.ask(store(["Store", "Place"]))
+        // Pressed before a word was heard, it goes with what was said; and where that was nothing, it does not.
+        #expect(!talk.takes("ask-answer"))
+        talk.feed.talk.start(ear, "en-US")
+        try await talk.press("ask-answer")
+        ear.tell(.ended)
+        #expect(talk.feed.given(card).index == 0 && talk.feed.talk.note == .nothing)
+        talk.feed.talk.start(ear, "en-US")
+        ear.hears("", "a small")
+        try await talk.press("ask-answer")
+        #expect(ear.finished == 2 && talk.feed.given(card).index == 0)
+        // Pressed once is enough.
+        try await talk.until { !talk.takes("ask-answer") && !talk.takes("ask-skip") }
+        ear.hears("a small database")
+        ear.tell(.ended)
+        try await talk.until { talk.feed.given(card).index == 1 }
+        #expect(talk.feed.given(card).own == ["q0": "A small database"] && talk.feed.draft.isEmpty)
+        // With nothing said to it, what was chosen goes all the same.
+        talk.feed.choose("2", of: card)
+        talk.feed.talk.start(ear, "en-US")
+        ear.tell(.began)
+        try await talk.press("ask-answer")
+        ear.tell(.ended)
+        try await talk.until { !talk.asked("answer").isEmpty }
+        let given = talk.asked("answer").first?["answers"] as? [String: [String]]
+        #expect(given == ["q0": ["A small database"], "q1": ["2"]])
+        #expect(talk.asked("send").isEmpty)
+    }
+
+    @Test func aNoPressedWhileOneTalksHasTheLastWordsAndGoesToNoOtherCard() async throws {
+        let talk = try await asking()
+        defer { talk.end() }
+        _ = try await talk.ask(running)
+        talk.feed.talk.start(ear, "en-US")
+        ear.hears("", "only the")
+        try await talk.press("ask-deny")
+        #expect(talk.asked("answer").isEmpty && ear.finished == 1)
+        ear.hears("only the cache")
+        ear.tell(.ended)
+        try await talk.until { !talk.asked("answer").isEmpty }
+        let told = try #require(talk.asked("answer").first)
+        #expect(told["choice"] as? String == "no" && told["words"] as? String == "Only the cache")
+        try await talk.until { talk.feed.draft.isEmpty && talk.feed.asked == nil }
+        // Another card in its place by then is answered with nothing.
+        _ = try await talk.ask(running.merging(["id": "a3"]) { $1 })
+        talk.feed.talk.start(ear, "en-US")
+        ear.hears("", "not that")
+        try await talk.press("ask-deny")
+        _ = try await talk.ask(running.merging(["id": "a4"]) { $1 }, over: "a3", now: "answered")
+        ear.hears("not that one")
+        ear.tell(.ended)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(talk.asked("answer").count == 1 && talk.asks == ["a4"] && talk.feed.draft == "Not that one")
+    }
+
+    /// A choice is there at once. One who talks says more to it, where it takes that, and goes on by
+    /// themself; else it is the end of what they said.
+    @Test(arguments: [true, false]) func aChoiceMadeWhileOneTalksStands(notes: Bool) async throws {
+        let talk = try await asking()
+        defer { talk.end() }
+        let card = try await talk.ask(store(["Store", "Place"], notes: notes))
+        talk.feed.talk.start(ear, "en-US")
+        ear.hears("", "it is")
+        try await talk.press("ask-choice-1")
+        #expect(talk.feed.given(card).chosen == ["q0": ["1"]] && ear.finished == (notes ? 0 : 1))
+        ear.hears("it is faster")
+        if notes {
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(talk.feed.given(card).index == 0)
+            try await talk.press("ask-answer")
+        }
+        ear.tell(.ended)
+        try await talk.until { talk.feed.given(card).index == 1 }
+        #expect(talk.feed.given(card).chosen == ["q0": ["1"]])
+        #expect(talk.feed.given(card).own == (notes ? ["q0": "It is faster"] : [:]))
+        #expect(talk.feed.draft == (notes ? "" : "It is faster"))
+    }
+
     /// What is said is no line to run, whatever it begins with; and not talked into where one is typed.
     @Test func whatIsSaidIsNeverRun() async throws {
         let talk = try await ScriptedChat()

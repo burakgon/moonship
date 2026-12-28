@@ -1114,21 +1114,22 @@ import Testing
                 "choices": [["id": "allow", "name": "Allow"], ["id": "deny", "name": "Don’t Allow", "no": true]],
             ])
         }
+        func front(_ id: String, trust: Bool = false) -> String? { ChatAsk.takes(approval(id, trust: trust)) }
         // Begun under a card, they stay its own as they grow and are cut.
-        var card = ChatAsk.card(for: "R", over: "", written: nil, asked: approval("a1"))
+        var card = ChatAsk.card(for: "R", over: "", written: nil, front: front("a1"))
         #expect(card == "a1")
-        card = ChatAsk.card(for: "Run it in docs", over: "R", written: card, asked: approval("a1"))
+        card = ChatAsk.card(for: "Run it in docs", over: "R", written: card, front: front("a1"))
         #expect(card == "a1")
         // The next card gets none of them.
-        card = ChatAsk.card(for: "Run it in docs/", over: "Run it in docs", written: card, asked: approval("a2"))
+        card = ChatAsk.card(for: "Run it in docs/", over: "Run it in docs", written: card, front: front("a2"))
         #expect(card == "a1")
         // Emptied, what is written next is for the card that stands then.
-        #expect(ChatAsk.card(for: " \n", over: "Run", written: card, asked: approval("a2")) == nil)
-        #expect(ChatAsk.card(for: "No", over: " \n", written: nil, asked: approval("a2")) == "a2")
+        #expect(ChatAsk.card(for: " \n", over: "Run", written: card, front: front("a2")) == nil)
+        #expect(ChatAsk.card(for: "No", over: " \n", written: nil, front: front("a2")) == "a2")
         // Begun before a card came, or under a question of trust, they are a message.
-        #expect(ChatAsk.card(for: "Then the tests", over: "Then", written: nil, asked: approval("a1")) == nil)
-        #expect(ChatAsk.card(for: "Then", over: "", written: nil, asked: approval("a1", trust: true)) == nil)
-        #expect(ChatAsk.card(for: "Then", over: "", written: nil, asked: nil) == nil)
+        #expect(ChatAsk.card(for: "Then the tests", over: "Then", written: nil, front: front("a1")) == nil)
+        #expect(ChatAsk.card(for: "Then", over: "", written: nil, front: front("a1", trust: true)) == nil)
+        #expect(ChatAsk.card(for: "Then", over: "", written: nil, front: nil) == nil)
     }
 
     @Test func aNoteOffersAtMostThreeActionsAndOneOfBefore() {

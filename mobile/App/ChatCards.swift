@@ -216,12 +216,9 @@ enum ChatAsk {
     /// written where `before` stood: the one that stood over the empty field
     /// as they were begun, and no other after it. Words begun before a card
     /// came are a message of their own, and never its answer.
-    static func card(
-        for words: String, over before: String, written: String?, asked: ChatItem?, question: Int = 0
-    ) -> String? {
+    static func card(for words: String, over before: String, written: String?, front: String?) -> String? {
         if Self.words(words) == nil { return nil }
-        if Self.words(before) == nil { return takes(asked, question: question) }
-        return written
+        return Self.words(before) == nil ? front : written
     }
 
     /// Whether a card of one question is the last of those that come one card at a time.
@@ -446,10 +443,13 @@ struct ChatApprovalCard: View {
     /// of the change at the standard size, and never more than a third of the
     /// chat, for its answers stand under it.
     @ScaledMetric(relativeTo: .caption) private var sevenLines: CGFloat = 132
+    @Environment(\.hasKeys) private var hasKeys
     @Environment(\.chatHeight) private var chat
     @Environment(\.dynamicTypeSize) private var size
     @Environment(Fleet.self) private var fleet
     private var room: CGFloat { min(sevenLines, max(96, chat / 3)) }
+    /// When what was in the field went, or the last of what was said for it.
+    @State private var emptied: ContinuousClock.Instant?
     @State private var position = ScrollPosition(idType: String.self)
     @State private var shown: Set<String> = []
     @State private var known = ChatAllowState()
@@ -535,7 +535,7 @@ struct ChatApprovalCard: View {
         }.count
     }
 
-    private var sending: Bool { feed.answering.contains(item.id) }
+    private var sending: Bool { feed.answering.contains(item.id) || feed.isPressed(item) }
 
     private func send(_ choice: String, words: String? = nil, copy: [String] = []) {
         guard ready else { return }
@@ -581,8 +581,9 @@ struct ChatApprovalCard: View {
 
     private func press(_ choice: ChatValue) {
         guard ready, let id = choice["id"]?.string else { return }
-        // The no takes the words written for it along, and no others.
+        // The no takes the words written for it along, and no others: also those still being said.
         if choice["no"]?.bool == true {
+            if feed.waitsForTalk(item, then: { press(choice) }) { return }
             send(id, words: feed.instead)
         } else {
             allow(id)
@@ -708,21 +709,33 @@ struct ChatApprovalCard: View {
                 plain: Text(verbatim: name(no)), main: Text(verbatim: name(main)), plainID: "ask-deny", mainID: "ask-allow",
                 onPlain: { press(no) }, onMain: { press(main) }
             )
-            .background {
-                Button("") { press(main) }.keyboardShortcut(key).opacity(0).accessibilityHidden(true)
-            }
+            .background { keyed(main) }
         } else if let main {
             stacked(main, id: "ask-allow", main: true).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
-                .keyboardShortcut(key)
+                .background { keyed(main) }
         } else if let no {
             stacked(no, id: "ask-deny", main: false).buttonBorderShape(.capsule).font(.subheadline.weight(.semibold))
         }
     }
 
-    /// What allows from a keyboard. With words in the field the same keys
-    /// send those, and allow nothing.
-    private var key: KeyboardShortcut? {
-        feed.writing.holdsWords ? nil : KeyboardShortcut(.return, modifiers: .command)
+    /// With words in the field, or while some are said for it, ⌘Return sends
+    /// those, and allows nothing.
+    private var sends: Bool { feed.writing.holdsWords || feed.talk.isBusy }
+
+    /// What allows from a keyboard, there only while the keys are its own. A
+    /// second press right after what was in the field went was meant for that,
+    /// and so was one in the moment in which the card had not given them up yet.
+    private func keyed(_ main: ChatValue) -> some View {
+        ZStack {
+            if hasKeys && !sends {
+                Button("") {
+                    if !sends, emptied.map({ .now - $0 > .seconds(1) }) ?? true { press(main) }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .opacity(0).accessibilityHidden(true)
+        .onChange(of: sends) { if !$1 { emptied = .now } }
     }
 
     private func stacked(_ choice: ChatValue, id: String?, main: Bool, name: Text? = nil) -> some View {

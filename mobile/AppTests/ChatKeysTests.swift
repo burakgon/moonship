@@ -79,16 +79,138 @@ import UIKit
         try await field.press(.keyboardEscape)
         try await talk.until { talk.asked("stop").count == 1 }
     }
+
+    // MARK: With a card over the field
+
+    private static let running: [String: Any] = [
+        "id": "a1", "of": "allow", "title": "Run this command?", "code": "rm -r build",
+        "choices": [["id": "yes", "name": "Allow"], ["id": "no", "name": "Don’t Allow", "no": true]],
+    ]
+
+    /// A chat whose agent asks whether to run a command, and a field beside it that has the caret, as that of
+    /// another chat has.
+    private func asking(
+        _ words: String = "", selected: TerminalID? = nil
+    ) async throws -> (talk: ScriptedChat, other: UITextView) {
+        let talk = try await ScriptedChat()
+        talk.begin(with: Self.said)
+        try await talk.appear()
+        if let selected { talk.host.selected = selected }
+        talk.feed.write(words)
+        let card = try await talk.ask(Self.running)
+        try await talk.until { talk.feed.stood == talk.feed.stand(card) }
+        let other = UITextView(frame: CGRect(x: 0, y: 60, width: 80, height: 40))
+        other.inputView = UIView()
+        try #require(talk.window?.rootViewController?.view).addSubview(other)
+        #expect(other.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(300))
+        return (talk, other)
+    }
+
+    /// Said against a command it is sent, also before a word of it is there and while the last are on their way:
+    /// the same keys allow nothing meanwhile.
+    @Test func whatOneSaysIsSentAndAllowsNothing() async throws {
+        let (talk, other) = try await asking()
+        defer { talk.end() }
+        let ear = MadeUpEar()
+        talk.feed.talk.start(ear, "en-US")
+        // In the very moment it begins, before the view knows of it, and right after.
+        try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+        #expect(talk.asked("answer").isEmpty)
+        if ear.finished == 0 { try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI) }
+        #expect(ear.finished == 1 && talk.asked("answer").isEmpty)
+        try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+        #expect(talk.asked("answer").isEmpty)
+        ear.hears("no, move it to the trash")
+        ear.tell(.ended)
+        try await talk.until { !talk.asked("answer").isEmpty }
+        let told = talk.asked("answer")
+        #expect(told.count == 1 && told.first?["choice"] as? String == "no")
+        #expect(told.first?["words"] as? String == "No, move it to the trash")
+    }
+
+    /// The second of two presses as a message goes was meant for that one, too. The card waits for its own Allow.
+    @Test func aSecondPressAsAMessageGoesAllowsNothing() async throws {
+        let (talk, other) = try await asking("Also the tests")
+        defer { talk.end() }
+        try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+        try await talk.until { talk.asked("send").count == 1 && talk.feed.draft.isEmpty }
+        try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+        #expect(talk.asked("answer").isEmpty && talk.asks == ["a1"])
+        try await talk.press("ask-allow")
+        try await talk.until { talk.asked("answer").first?["choice"] as? String == "yes" }
+    }
+
+    /// Of two chats beside each other the one that is written in has the keys, else the one in front.
+    @Test func theKeysAreForTheChatThatIsWrittenIn() async throws {
+        let (talk, other) = try await asking(selected: 6)
+        defer { talk.end() }
+        let ear = MadeUpEar()
+        Ears.scripted = ear
+        defer { Ears.scripted = nil }
+        for (written, selected) in [(6, 5), (nil, 6)] as [(TerminalID?, TerminalID)] {
+            if let written { talk.host.writes(in: written, true) }
+            talk.host.selected = selected
+            try await Task.sleep(for: .milliseconds(100))
+            try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+            try await other.press(.keyboardSpacebar, with: .keyboardLeftGUI, .keyboardLeftShift)
+            #expect(talk.asked("answer").isEmpty && ear.asked.isEmpty && !talk.feed.talk.isBusy)
+            if let written { talk.host.writes(in: written, false) }
+        }
+        talk.host.selected = 5
+        try await Task.sleep(for: .milliseconds(100))
+        try await other.press(.keyboardSpacebar, with: .keyboardLeftGUI, .keyboardLeftShift)
+        try await talk.until { ear.asked.count == 1 }
+        ear.tell(.began)
+        talk.feed.talk.finish()
+        ear.tell(.ended)
+        try await Task.sleep(for: .milliseconds(1_100))
+        try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)
+        try await talk.until { talk.asked("answer").first?["choice"] as? String == "yes" }
+        // Its own field takes the caret, and lets it go.
+        #expect(talk.field?.becomeFirstResponder() == true)
+        try await talk.until { talk.host.writtenIn == 5 }
+        #expect(other.becomeFirstResponder())
+        try await talk.until { talk.host.writtenIn == nil }
+    }
+
+    /// Return in the field, pressed while one talks, is the answer with all that is being said for it.
+    @Test func returnWaitsForTheLastWords() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.begin(with: Self.said)
+        let field = try await field(of: talk)
+        let card = try await talk.ask([
+            "id": "a1", "of": "choose", "title": "Which store?", "notes": true,
+            "questions": [
+                ["id": "q1", "title": "Which store?", "own": true, "choices": [["id": "1", "name": "Files"]]]
+            ],
+        ])
+        try await talk.until { talk.feed.stood == talk.feed.stand(card) }
+        talk.feed.choose("1", of: card)
+        let ear = MadeUpEar()
+        talk.feed.talk.start(ear, "en-US")
+        #expect(field.becomeFirstResponder())
+        try await talk.until { talk.host.writtenIn == 5 && talk.feed.stood == talk.feed.stand(card) }
+        try await field.press(.keyboardReturnOrEnter)
+        #expect(ear.finished == 1 && talk.asked("answer").isEmpty)
+        ear.hears("only for the cache")
+        ear.tell(.ended)
+        try await talk.until { !talk.asked("answer").isEmpty }
+        let told = try #require(talk.asked("answer").first)
+        #expect((told["answers"] as? [String: [String]]) == ["q1": ["1"]])
+        #expect((told["notes"] as? [String: String]) == ["q1": "Only for the cache"])
+    }
 }
 
 extension UITextView {
-    /// Presses a key of a keyboard, with another one held.
-    fileprivate func press(_ key: UIKeyboardHIDUsage, with held: UIKeyboardHIDUsage? = nil) async throws {
-        if let held { hand(held, down: true) }
+    /// Presses a key of a keyboard, with others held.
+    fileprivate func press(_ key: UIKeyboardHIDUsage, with held: UIKeyboardHIDUsage...) async throws {
+        for one in held { hand(one, down: true) }
         hand(key, down: true)
         try await Task.sleep(for: .milliseconds(50))
         hand(key, down: false)
-        if let held { hand(held, down: false) }
+        for one in held { hand(one, down: false) }
         try await Task.sleep(for: .milliseconds(250))
     }
 

@@ -123,6 +123,7 @@ struct ChatQuestionCard: View {
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
     @ScaledMetric(relativeTo: .subheadline) private var heading: CGFloat = 15
     @ScaledMetric(relativeTo: .footnote) private var small: CGFloat = 13
+    @Environment(\.hasKeys) private var hasKeys
     @Environment(\.chatHeight) private var chat
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.theme) private var theme
@@ -213,9 +214,11 @@ struct ChatQuestionCard: View {
         }
         // Out of the way, and back.
         .background {
-            Button("") { fold(!folds) }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+            if hasKeys {
+                Button("") { fold(!folds) }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+            }
         }
-        .disabled(settles || feed.answering.contains(item.id))
+        .disabled(settles || feed.answering.contains(item.id) || feed.isPressed(item))
         // Opened again it stands where only its first line was.
         .task(id: feed.stand(item) + (folds ? " folded" : "")) {
             (feed.stood, settles, came) = (nil, typing && !came, true)
@@ -271,17 +274,23 @@ struct ChatQuestionCard: View {
     private func row(_ choice: ChatValue, _ number: Int, _ front: Front) -> some View {
         let id = choice["id"]?.string ?? ""
         // 1–9 choose while nothing is being written.
-        let key = number > 8 ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
+        let key =
+            number > 8 || !hasKeys
+            ? nil : KeyboardShortcut(KeyEquivalent(Character(String(number + 1))), modifiers: [])
         // The agent's own words: no table knows them.
         let words = ChatChoice(name: choice["name"]?.string ?? "", about: choice["about"]?.string)
         let preview = ChatPreview.of(choice)
+        let choose = { if ready { feed.choose(id, of: item) } }
         return VStack(alignment: .leading, spacing: 0) {
             ChatAskRow(
-                choice: words, on: front.chosen.contains(id), many: front.many, text: text, small: small
-            ) {
-                if ready { feed.choose(id, of: item) }
+                choice: words, on: front.chosen.contains(id), many: front.many, text: text, small: small, press: choose
+            )
+            .accessibilityIdentifier("ask-choice-" + id)
+            .background {
+                if let key {
+                    Button("", action: choose).keyboardShortcut(key).opacity(0).accessibilityHidden(true)
+                }
             }
-            .keyboardShortcut(key).accessibilityIdentifier("ask-choice-" + id)
             if let preview {
                 ChatPreviewPicture(preview: preview) { feed.sheet = .choice(.init(ask: item.id, choice: id)) }
                     .padding(.leading, 34).padding(.top, 2).padding(.bottom, 8)
@@ -292,8 +301,9 @@ struct ChatQuestionCard: View {
 
     private func answers(_ front: Front) -> some View {
         let index = front.given.index, count = item["questions"]?.array?.count ?? 0, isLast = feed.isLast(item)
-        // A file for it that is still read goes along: until it is here nothing is sent.
-        let none = !feed.answers(item) || feed.reading > 0 && isLast
+        // What is being said is an answer too. A file for it that is still read goes along: until it is
+        // here nothing is sent.
+        let none = !(feed.answers(item) || feed.talk.isBusy) || feed.reading > 0 && isLast
         // With nothing to go on to, passing it over stops the agent.
         let stops = item["skip"]?.string == "stop" && (count > 1 ? isLast : true)
         return AnswerPair(
@@ -304,12 +314,15 @@ struct ChatQuestionCard: View {
         )
         // Return goes on; ← and → go through the questions.
         .background {
-            Group {
-                Button("") { finish() }.keyboardShortcut(.defaultAction).disabled(none)
-                Button("") { feed.back(item) }.keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0)
-                Button("") { feed.forth(item) }.keyboardShortcut(.rightArrow, modifiers: []).disabled(index + 1 >= count)
+            if hasKeys {
+                Group {
+                    Button("") { finish() }.keyboardShortcut(.defaultAction).disabled(none)
+                    Button("") { feed.back(item) }.keyboardShortcut(.leftArrow, modifiers: []).disabled(index == 0)
+                    Button("") { feed.forth(item) }.keyboardShortcut(.rightArrow, modifiers: [])
+                        .disabled(index + 1 >= count)
+                }
+                .opacity(0).accessibilityHidden(true)
             }
-            .opacity(0).accessibilityHidden(true)
         }
     }
 

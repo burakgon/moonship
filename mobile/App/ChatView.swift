@@ -78,6 +78,7 @@ struct ChatView: View {
             foot.fixedSize(horizontal: false, vertical: true)
         }
         .environment(\.chatHeight, height)
+        .environment(\.hasKeys, host.hasKeys(terminal.id))
         .frame(minHeight: 0, maxHeight: .infinity)
         .onGeometryChange(for: CGSize.self) {
             CGSize(width: $0.safeAreaInsets.bottom, height: $0.size.height)
@@ -112,9 +113,13 @@ struct ChatView: View {
         // that: a Duo that folds or opens builds another, which writes on.
         .onAppear { if terminal.chatKeyboard != nil && inFront && !fleet.covered { composing = true } }
         .onChange(of: composing) {
+            host.writes(in: terminal.id, $1)
             if $1 { terminal.chatKeyboard = own } else if !fleet.covered { keyboardLeft() }
         }
-        .onDisappear { if !inFront { terminal.chatKeyboard = nil } }
+        .onDisappear {
+            host.writes(in: terminal.id, false)
+            if !inFront { terminal.chatKeyboard = nil }
+        }
         .onChange(of: fleet.covered) { _, covered in
             guard !covered, terminal.chatKeyboard != nil else { return }
             if inFront { composing = true } else { terminal.chatKeyboard = nil }
@@ -279,6 +284,8 @@ struct AtMost: Layout {
 extension EnvironmentValues {
     /// How tall the chat is, of which a card's scroll takes a part at most.
     @Entry var chatHeight: CGFloat = .infinity
+    /// The keys of a keyboard are for this chat, and for none beside it (`Computer.hasKeys`).
+    @Entry var hasKeys = true
 }
 
 /// The blocks of the answers that were drawn last: each is measured before it is drawn, and one
