@@ -27,6 +27,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     /** The conversation its Terminal shows once it was had to show another. */
     var session: String? = null
     var phase = "working"
+    /** What it does once it was stopped: "stopping" where its turn takes a while to end. */
+    var stopped = "quiet"
     /** When the turn that runs began. */
     var began = 1L
     var held: String? = null
@@ -222,7 +224,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 }
                 val id = "m${++last}"
                 if (request.optBoolean("hold")) held = held ?: "Paused since you stopped it."
-                val waits = (phase == "working" || request.optBoolean("hold")) && request.optString("when") == "after"
+                val waits = (phase == "working" || request.optBoolean("hold")) && request.optString("when") == "after" || phase == "stopping"
+                answer.put("id", id)
                 val files = request.getJSONArray("files")
                 items[id] = JSONObject().put("id", id).put("kind", "user").put("at", last).put("text", request.optString("text")).put("files", files)
                     .put("state", if (waits) "waiting" else "sent")
@@ -280,7 +283,13 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             "commands" -> answer.put("commands", JSONArray(listOf(JSONObject().put("name", "/review").put("about", "Reviews"))))
             "item" -> answer.put("item", request.getString("id").let { wholes[it] ?: items[it] } ?: throw Refused("There is no such item."))
             "stop" -> {
-                phase = "quiet"
+                phase = stopped
+                tellState()
+            }
+            "now" -> {
+                val id = waitingItem(request).getString("id")
+                queue -= id
+                queue.add(0, id)
                 tellState()
             }
         }

@@ -5,6 +5,11 @@
     <string name="foot_instead">Ya da ne yapsın?</string>
     <string name="foot_queue">Sıraya Al</string>
     <string name="foot_send_now">Şimdi Gönder</string>
+    <string name="send_ways">Göndermenin bütün yollarını gösterir</string>
+    <string name="send_now_note">Ajan bir sonraki adımında okur</string>
+    <string name="send_queue_note">Bu tur bitince gider</string>
+    <string name="send_stop">Durdur ve Gönder</string>
+    <string name="send_stop_note">Bu turu bitirir, sonrakine bununla başlar</string>
     <string name="foot_cancel_edit">Düzenlemekten Vazgeç</string>
     <string name="foot_file_waits">Dosya okunuyor</string>
     <string name="foot_end_agent">%1$s: Sonlandır</string>

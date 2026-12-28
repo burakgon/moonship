@@ -3,10 +3,12 @@ package com.bgnresearch.moonship
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import java.io.File
 import java.io.IOException
@@ -89,6 +91,30 @@ internal class SendingFlowTest {
     private fun said() = stage.main {
         stage.chat.tells(JSONObject().put("id", "i1").put("kind", "user").put("at", 1).put("text", "Why does the hinge give way?").put("state", "sent"),
             JSONObject().put("id", "i2").put("kind", "turn").put("at", 2).put("end", "done").put("ms", 41_000), JSONObject().put("id", "i3").put("kind", "text").put("turn", "i2").put("at", 3).put("text", "The pin is a tenth too thin, so it bends once the lid is open further than half."))
+    }
+
+    /** A longer press on either way opens all three, and one of them ends what runs. */
+    @Test fun whatIsWrittenBeginsATurnInThePlaceOfTheOneThatRuns() {
+        opens()
+        stage.main { stage.chat.tells(more = ChatStage.phase("working")) }
+        field.performClick()
+        field.performTextInput("Leave the tests alone, only the parser")
+        stage.seen("chat-send-now")
+        ui.onNodeWithTag("chat-queue-button").performTouchInput { longClick() }
+        stage.seen("way-stop")
+        for (way in listOf("way-now", "way-queue")) assertTrue(way, stage.there(way))
+        stage.shows("ways")
+        stage.tap("way-stop")
+        ui.waitUntil("it went", 5_000) { stage.chat.heard("send").isNotEmpty() }
+        assertEquals(1, stage.chat.heard("stop").size)
+        assertEquals("Leave the tests alone, only the parser" to "now", stage.chat.heard("send").single().let { it.getString("text") to it.getString("when") })
+        assertEquals("", stage.room.draft)
+        // With nothing to end there is one way.
+        stage.main { stage.chat.tells(more = JSONObject().put("phase", "quiet")) }
+        field.performTextInput("And then the tests")
+        ui.onNodeWithTag("chat-send").performTouchInput { longClick() }
+        ui.waitForIdle()
+        assertTrue("a longer press is no menu there", !stage.there("way-stop"))
     }
 
     @Test fun aNewConversationBeginsWithTheNextMessage() {

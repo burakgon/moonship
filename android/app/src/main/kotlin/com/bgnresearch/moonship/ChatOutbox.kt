@@ -41,12 +41,14 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
     /** The folder the conversation worked in as it was written (0.50): by the time it arrives that may be another. */
     val within: String? = null,
     /** It begins a new conversation with the agent, and is its first message (0.51). */
-    val anew: Boolean = false) {
+    val anew: Boolean = false,
+    /** The turn that is to end before it goes, by when that began: that one alone, for by then another may run, which nobody stopped. An app that is ended meanwhile knows of none any more. */
+    val ends: Long? = null) {
     /** What it says where it can only be told of: its words, or by their names the files it was without any. */
     val told get() = text.trim().ifEmpty { (files.map { it.name } + kept.map { it.optString("name") }).joinToString("\n") }
 
     fun with(key: String = this.key, takes: String? = this.takes, place: Int? = this.place, why: String? = null, within: String? = this.within) =
-        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead, within, anew)
+        Outgoing(key, text, files, now, kept, takes, place, once, first, why, hold, instead, within, anew, ends)
 
     fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now).put("files", JSONArray(files.map { it.json() }))
         .put("kept", JSONArray(kept)).putOpt("takes", takes).putOpt("place", place).putOpt("once", once).putOpt("first", first).putOpt("why", why)

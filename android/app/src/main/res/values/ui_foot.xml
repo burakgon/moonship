@@ -7,6 +7,12 @@
     <string name="foot_instead">Or what should it do?</string>
     <string name="foot_queue">Queue</string>
     <string name="foot_send_now">Send Now</string>
+    <!-- While the agent works a longer press on Queue or Send Now opens all three ways, each with what becomes of the words. The first is said by TalkBack. -->
+    <string name="send_ways">Shows all ways to send it</string>
+    <string name="send_now_note">Read at the agent’s next step</string>
+    <string name="send_queue_note">Goes once this turn is over</string>
+    <string name="send_stop">Stop and Send</string>
+    <string name="send_stop_note">Ends this turn and begins the next with it</string>
     <string name="foot_cancel_edit">Cancel Edit</string>
     <string name="foot_file_waits">Reading a file</string>
     <!-- Stop, once the agent went on after one: it ends the agent itself. -->

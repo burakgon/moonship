@@ -616,7 +616,15 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (waits) held = HeldBack(now) else says(now)
     }
 
-    private fun says(now: Boolean, waited: Boolean = false) {
+    /** Ends the turn that runs, and begins the next with what stands in the field, before all that waits. What that turn asked goes with it, so the words are a message in any case. */
+    fun stopAndSend() {
+        typed(draft)
+        if (waits || empty || editing != null) return
+        feels(Felt.Heard)
+        says(now = true, ends = line.state?.takeIf { it.working }?.let { it.began ?: 0L })
+    }
+
+    private fun says(now: Boolean, waited: Boolean = false, ends: Long? = null) {
         held = null
         problem = null
         val all = written()
@@ -624,7 +632,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val changing = editing
         if (changing != null) return back(changing, text, all.files, all.kept)
         note = null
-        val outgoing = Outgoing(UUID.randomUUID().toString(), text, all.files, now || all.anew, all.kept.map(::named), anew = all.anew)
+        val outgoing = Outgoing(UUID.randomUUID().toString(), text, all.files, now || all.anew, all.kept.map(::named), anew = all.anew, ends = ends)
         put(outgoing, waited)
         taken = null
         put(ChatWritten(""))
@@ -713,7 +721,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         says(outgoing.key, waited)
         if (outgoing.place == null && outgoing.takes == null) onSaid()
         if (outgoing.why != null) return
-        if (asks) note = FieldNote.Queued
+        if (asks && outgoing.ends == null) note = FieldNote.Queued
         deliver(outgoing)
     }
 
@@ -722,8 +730,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (delivering[outgoing.key]?.isActive == true) return
         delivering[outgoing.key] = scope.launch {
             try {
-                order.withLock { request(outgoing).let { asked -> if (outgoing.anew) begins { line.ask(asked) } else line.ask(asked) } }
+                val told = order.withLock { request(outgoing).let { asked -> if (outgoing.anew) begins { line.ask(asked) } else line.ask(asked) } }
                 done(outgoing)
+                if (outgoing.ends != null) goesFirst(told.optString("id"))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (refusal: ChatRefusal) {
@@ -740,9 +749,18 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** How much of its files is over, from 0 to 1, while they go; null where that is a matter of a moment, or done. */
     fun over(outgoing: Outgoing): Float? = over[outgoing.key]?.takeIf { it < 1 }
 
+    /** What a turn was stopped for begins the next, before the others that wait: as a new message it goes after them. */
+    private suspend fun goesFirst(id: String) {
+        if (line.state?.queue.orEmpty().none { it != id }) return
+        // Where that is not done, or not heard, it goes after them.
+        try { line.now(id) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+    }
+
     /** What the chat is asked for it, once its files are there and the message it was changed from is out of the queue. */
     private suspend fun request(outgoing: Outgoing): JSONObject {
         outgoing.first?.let { line.ask(JSONObject(it.toString()).put("key", outgoing.key + "-a")) }
+        // Over this connection or not at all, as any press on what one sees: else the message is not sent, and says so.
+        outgoing.ends?.let { turn -> if (line.state?.let { it.working && it.phase != "stopping" && (it.began ?: 0L) == turn } == true) line.stop() }
         val changes = outgoing.takes?.takeIf { outgoing.place == null }
         if (changes == null) outgoing.takes?.let { drop(outgoing.key, it) }
         val all = outgoing.files.sumOf { it.size }

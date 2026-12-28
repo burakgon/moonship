@@ -2,6 +2,7 @@ package com.bgnresearch.moonship.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,7 +45,8 @@ internal fun answersBeside(plain: Int, main: Int, gap: Int, room: Int): Boolean 
 @Composable
 internal fun AnswerPair(plain: String, main: String, onPlain: () -> Unit, onMain: () -> Unit, modifier: Modifier = Modifier, tag: String = "",
     danger: Boolean = false, plainEnabled: Boolean = true, mainEnabled: Boolean = true, busy: Boolean = false,
-    plainTag: String = if (tag.isEmpty()) "" else "$tag-plain", mainTag: String = if (tag.isEmpty()) "" else "$tag-main", onBack: (() -> Unit)? = null, backTag: String = "") {
+    plainTag: String = if (tag.isEmpty()) "" else "$tag-plain", mainTag: String = if (tag.isEmpty()) "" else "$tag-main", onBack: (() -> Unit)? = null, backTag: String = "",
+    more: More? = null) {
     Layout(listOf<@Composable () -> Unit>({
         if (onBack != null) {
             PlainAnswer(t(R.string.back), tag = backTag, wide = false, onClick = onBack)
@@ -51,8 +54,8 @@ internal fun AnswerPair(plain: String, main: String, onPlain: () -> Unit, onMain
         }
     }, {
         // As the row reads: the plain answer first, also for TalkBack.
-        PlainAnswer(plain, tag = plainTag, danger = danger, enabled = plainEnabled, onClick = onPlain)
-        MainAnswer(main, tag = mainTag, enabled = mainEnabled, busy = busy, onClick = onMain)
+        PlainAnswer(plain, tag = plainTag, danger = danger, enabled = plainEnabled, more = more, onClick = onPlain)
+        MainAnswer(main, tag = mainTag, enabled = mainEnabled, busy = busy, more = more, onClick = onMain)
     }), modifier.tagged(tag)) { (ways, pair), constraints ->
         val (first, second) = pair
         val gap = Measure.gap.roundToPx()
@@ -97,22 +100,26 @@ private fun BackArrow(tag: String, press: () -> Unit) {
 /** The answer a screen leads to, alone in its row: a blue capsule. */
 @Composable
 internal fun MainAnswer(words: String, modifier: Modifier = Modifier, tag: String = "", enabled: Boolean = true, busy: Boolean = false, wide: Boolean = true,
-    onClick: () -> Unit) = Capsule(words, Brand.blue, Brand.onBlue, modifier, tag, enabled, busy, wide, onClick)
+    more: More? = null, onClick: () -> Unit) = Capsule(words, Brand.blue, Brand.onBlue, modifier, tag, enabled, busy, wide, more, onClick)
 
 /** Any other answer: a quiet capsule, as tall as the blue one beside it, which stands on a plane and on the ground alike. */
 @Composable
 internal fun PlainAnswer(words: String, modifier: Modifier = Modifier, tag: String = "", danger: Boolean = false, enabled: Boolean = true, wide: Boolean = true,
-    onClick: () -> Unit) = Capsule(words, ink.text.copy(alpha = .12f), if (danger) ink.danger else ink.text, modifier, tag, enabled, false, wide, onClick)
+    more: More? = null, onClick: () -> Unit) = Capsule(words, ink.text.copy(alpha = .12f), if (danger) ink.danger else ink.text, modifier, tag, enabled, false, wide, more, onClick)
+
+/** What a longer press of an answer opens, by its [name] for who hears the screen. */
+@Immutable
+internal class More(val name: String, val open: () -> Unit)
 
 /** A capsule with words, 48 dp high and as much more as they need, over the whole row or only as [wide] as its words. One that cannot
  * be pressed now is grey, whatever it is otherwise; one that is [busy] keeps its colour and takes no second press. */
 @Composable
-internal fun Capsule(words: String, ground: Color, tint: Color, modifier: Modifier, tag: String, enabled: Boolean, busy: Boolean, wide: Boolean, onClick: () -> Unit) {
+internal fun Capsule(words: String, ground: Color, tint: Color, modifier: Modifier, tag: String, enabled: Boolean, busy: Boolean, wide: Boolean, more: More? = null, onClick: () -> Unit) {
     val sign = if (enabled || busy) tint else ink.muted.copy(alpha = .7f)
     val under = t(R.string.kit_busy)
     Row(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier.widthIn(min = 96.dp)).heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.target / 2))
         .background(if (enabled || busy) ground else ink.text.copy(alpha = .09f))
-        .clickable(enabled && !busy, role = Role.Button, onClick = onClick).tagged(tag)
+        .combinedClickable(enabled && !busy, role = Role.Button, onLongClickLabel = more?.name, onLongClick = more?.open, onClick = onClick).tagged(tag)
         .semantics { if (busy) stateDescription = under }.padding(horizontal = Measure.margin, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Measure.gap, Alignment.CenterHorizontally)) {
         if (busy) TurningRing(size = 18.dp, tint = sign, track = sign.copy(alpha = .3f))

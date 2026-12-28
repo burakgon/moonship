@@ -122,6 +122,9 @@ internal data class Saying(
      * its own, there is but the queue. */
     val both: Boolean get() = working && steers && queues && !asks && !runs && !command && !anew
 
+    /** Whether they can begin a turn in the place of the one that runs. */
+    val restarts: Boolean get() = working && stops && !stopping && !ends && !empty && !instead && !runs && !line && !changing && !anew
+
     /** Stop is there only while a turn runs, and only where the words have their ways to go elsewhere. */
     fun act(over: Over): Act = when {
         line -> Act.Run
@@ -417,15 +420,17 @@ private fun WaysOn(room: ChatRoom, says: Saying, does: ChatDoes, modifier: Modif
     val writing = room.writing
     val ready = !writing.stays
     val waits = !ready && writing.fetches
-    when {
-        writing.editing != null -> AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) }, modifier,
-            mainEnabled = ready && !says.empty, busy = waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
-        says.both -> AnswerPair(t(R.string.foot_queue), t(R.string.foot_send_now), { does.send(false) }, { does.send(true) }, modifier,
-            plainEnabled = ready, mainEnabled = ready, busy = waits, plainTag = "chat-queue-button", mainTag = "chat-send-now")
-        // A command of Moonship's is run, whenever that is.
-        says.runs -> MainAnswer(t(R.string.chat_send), modifier, "chat-send", ready, waits) { does.send(true) }
-        says.now -> MainAnswer(t(R.string.foot_send_now), modifier, "chat-send-now", ready, waits) { does.send(true) }
-        else -> MainAnswer(t(R.string.foot_queue), modifier, "chat-queue-button", ready, waits) { does.send(false) }
+    SendingWays(says, does, modifier) { more ->
+        when {
+            writing.editing != null -> AnswerPair(t(R.string.foot_cancel_edit), t(R.string.foot_queue), writing::leave, { does.send(false) },
+                mainEnabled = ready && !says.empty, busy = waits, plainTag = "chat-cancel-edit", mainTag = "chat-queue-button")
+            says.both -> AnswerPair(t(R.string.foot_queue), t(R.string.foot_send_now), { does.send(false) }, { does.send(true) },
+                plainEnabled = ready, mainEnabled = ready, busy = waits, plainTag = "chat-queue-button", mainTag = "chat-send-now", more = more)
+            // A command of Moonship's is run, whenever that is.
+            says.runs -> MainAnswer(t(R.string.chat_send), tag = "chat-send", enabled = ready, busy = waits) { does.send(true) }
+            says.now -> MainAnswer(t(R.string.foot_send_now), tag = "chat-send-now", enabled = ready, busy = waits, more = more) { does.send(true) }
+            else -> MainAnswer(t(R.string.foot_queue), tag = "chat-queue-button", enabled = ready, busy = waits, more = more) { does.send(false) }
+        }
     }
 }
 

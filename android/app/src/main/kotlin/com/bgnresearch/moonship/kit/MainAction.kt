@@ -41,7 +41,7 @@ import com.bgnresearch.moonship.t
 @Composable
 internal fun MainAction(words: String, modifier: Modifier = Modifier, tag: String = "", busy: Boolean = false, enabled: Boolean = true, danger: Boolean = false,
     onClick: () -> Unit) = Capsule(words, if (danger) ink.danger.copy(alpha = .16f) else Brand.blue, if (danger) ink.danger else Brand.onBlue,
-    modifier.widthIn(max = 360.dp), tag, enabled, busy, wide = true, onClick)
+    modifier.widthIn(max = 360.dp), tag, enabled, busy, wide = true, onClick = onClick)
 
 /** What belongs at a page's foot, its [MainAction] or a field, with at most one quiet [line] over it ([FootLine]), and [undo] in that
  * where what it tells can be taken back. It stands over the keyboard and the system's bar, and the page fades out under it; the page
