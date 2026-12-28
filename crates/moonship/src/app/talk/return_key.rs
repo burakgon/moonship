@@ -65,14 +65,19 @@ impl Talk {
     }
 
     /// Sends what is written as the key that sends does, over an approval
-    /// with its no or to wait its turn, and leads on to the next waiting agent
-    /// once it went, or is on its way with its files.
+    /// with its no or to wait its turn, and over a question as its answer, and
+    /// leads on to the next waiting agent once it went, or is on its way with
+    /// its files. What only leads on to the next question goes nowhere.
     pub(super) fn send_onward(&mut self) {
         // What is being said is part of it.
-        if self.words_first(super::said::Asked::Onward) || self.composer.empty() {
+        if self.words_first(super::said::Asked::Onward) {
             return;
         }
-        let went = if self.behind_the_card() || self.instead() {
+        let went = if self.question_shown() {
+            self.goes_over_question()
+        } else if self.composer.empty() {
+            return;
+        } else if self.behind_the_card() || self.instead() {
             self.composer.empty()
         } else {
             let adds = self.return_adds() || !self.working();

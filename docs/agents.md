@@ -40,7 +40,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | To | Do this |
 |---|---|
 | Send | Return. Shift+Return makes a new line. **Send with** in Settings › Chat makes it ⌘Return, or Ctrl+Return on Linux, and Return a new line everywhere you write to an agent; or **Return for One Line**: Return sends a message of one line and makes a new line in a longer one, which ⌘Return sends |
-| Send and go to the next agent that waits for you | ⌥⌘Return, or Ctrl+Alt+Return on Linux |
+| Send, or answer a question, and go to the next agent that waits for you | ⌥⌘Return, or Ctrl+Alt+Return on Linux |
 | Go on with nothing written | Return in the empty field sends what is held back, or goes on with a turn that broke off, where the field says **Resume** or **Continue** |
 | Add to what it is doing | Return, or **Send Now**, while it works: it reads your words at its next step |
 | Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Edit**, **Send Now** and **Don’t Send**, and over two or more **Send All Now**, which makes one message of them where the agent’s chat can. Settings › Chat lets Return do this instead. Where ⌘Return is what sends, it does the way you chose there, and the button beside Send the other |

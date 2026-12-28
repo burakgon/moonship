@@ -571,13 +571,13 @@ impl Talk {
     }
 
     /// Words of the field's own that stand under a question go to wait
-    /// their turn, and the card says so.
-    pub(super) fn send_over_question(&mut self) {
-        if self.send(true)
-            && let Some(a) = &mut self.asking
-        {
+    /// their turn, and the card says so. Whether they went.
+    pub(super) fn send_over_question(&mut self) -> bool {
+        let went = self.send(true);
+        if went && let Some(a) = &mut self.asking {
             a.said = Some(WAITS_HERE.to_owned());
         }
+        went
     }
 
     /// Opens the field for words of one's own, if the question takes them
@@ -810,6 +810,36 @@ impl Talk {
         self.question_shown() && !self.held_back() && !self.writes_apart() && !self.field_taken() && !key.composing && held == 0 && its_own
     }
 
+    /// Return in the question shown: takes the row the keys are at, or
+    /// answers with what is chosen and written.
+    fn enter_question(&mut self) {
+        let Some(q) = self.question() else { return };
+        let Some(a) = &mut self.asking else { return };
+        a.due = None;
+        let (choices, many) = (q.arr("choices").len(), q.flag("many"));
+        if !a.writing && !a.pointed && choices > 0 && !a.settled() {
+            // Nothing is lit that it could be for: now the first is.
+            a.point(0, choices);
+        } else if !a.writing && a.at == choices && a.own.get(a.question).is_some_and(|own| !own.on) {
+            self.write_own();
+        } else {
+            // The row the keys are at, unless it is chosen already.
+            let (at, row) = (a.at, q.arr("choices").get(a.at).and_then(|c| c.str("id")));
+            let anew = row.is_some_and(|id| a.chosen.get(a.question).is_none_or(|chosen| chosen.iter().all(|c| c != id)));
+            if anew && !a.writing && !many { self.option(at, true) } else { self.answer_question() }
+        }
+    }
+
+    /// What Return does over a question, with whether anything went by it: a
+    /// message to wait its turn, or the answer to all that is asked.
+    pub(super) fn goes_over_question(&mut self) -> bool {
+        if !self.writing_own() && !self.composer.empty() {
+            return self.send_over_question();
+        }
+        self.enter_question();
+        self.on_its_way()
+    }
+
     /// A key while a question is shown; whether it took it. What it leaves
     /// is written: in the row for one's own words, or in the composer.
     pub(super) fn question_key(&mut self, key: &Key, scale: f64) -> bool {
@@ -820,6 +850,13 @@ impl Talk {
         // stand (0.31). One's own answer waits until they are gone; the
         // guard's first moment holds keys as ever.
         let sends = sending::sends(key, sending::held_in(self.field()));
+        // ⌥⌘Return does here what Return does, and leads on from what went.
+        if sends && !back && sending::primary(key) && key.modifiers & modifiers::OPTION != 0 {
+            if !key.repeat {
+                self.send_onward();
+            }
+            return true;
+        }
         if sends && !back && !self.writing_own() && !self.composer.empty() {
             if !key.repeat {
                 self.send_over_question();
@@ -859,17 +896,8 @@ impl Talk {
             // Return sends with ⌘ alone.
             RETURN | ENTER if a.writing && !sends || stands && !sends && !shift => return false,
             RETURN | ENTER => {
-                if back || key.repeat {
-                } else if !a.writing && !a.pointed && choices > 0 && !a.settled() {
-                    // Nothing is lit that it could be for: now the first is.
-                    a.point(0, choices);
-                } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
-                    self.write_own();
-                } else {
-                    // The row the keys are at, unless it is chosen already.
-                    let (at, row) = (a.at, q.arr("choices").get(a.at).and_then(|c| c.str("id")));
-                    let anew = row.is_some_and(|id| a.chosen.get(a.question).is_none_or(|chosen| chosen.iter().all(|c| c != id)));
-                    if anew && !a.writing && !many { self.option(at, true) } else { self.answer_question() }
+                if !back && !key.repeat {
+                    self.enter_question();
                 }
             }
             // Over the first line of one's own words are the choices.
@@ -1255,6 +1283,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod heard {
         use super::super::super::asking::tests::heard::{chat, hears, question, tells};
+        use super::super::super::view::Want;
         use super::*;
 
         fn asked(card: &str) -> Talk {
@@ -1353,6 +1382,41 @@ mod tests {
             talk.card_press(&Pick::Step(0));
             talk.answer_question();
             assert_eq!(answers(&talk).as_deref(), Some(r#"{"q2":["blue"]}"#));
+        }
+
+        /// ⌥⌘Return answers as Return does and leads on to the next agent that
+        /// waits once all that is asked has its answer; a message that stands
+        /// under the question goes to wait its turn by it, and what is being
+        /// said is a part of the answer.
+        #[test]
+        fn the_key_that_sends_and_leads_on_does_so_from_a_question_too() {
+            let held = modifiers::OPTION | if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
+            let led = |talk: &mut Talk| std::mem::take(&mut talk.wants).iter().any(|want| matches!(want, Want::Onward));
+            // With none lit the first is now, and nothing went.
+            let mut talk = asked(&question(1));
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((at(&talk).1, answers(&talk), led(&mut talk)), (Some(0), None, false));
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((answers(&talk).as_deref(), led(&mut talk)), (Some(r#"{"q1":["red"]}"#), true));
+            // From one of several to the next one stays where one is.
+            let mut talk = asked(&question(2));
+            writes(&mut talk, "green");
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((at(&talk).0, answers(&talk), led(&mut talk)), (1, None, false));
+            writes(&mut talk, "grey");
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((answers(&talk).as_deref(), led(&mut talk)), (Some(r#"{"q1":["green"],"q2":["grey"]}"#), true));
+            let mut talk = asked(&question(1));
+            talk.composer.set("Then the tests");
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((talk.composer.text().to_owned(), answers(&talk), led(&mut talk)), (String::new(), None, true));
+            assert!(talk.asked.iter().any(|(_, request)| (request.str("do"), request.str("when"), request.str("text")) == (Some("send"), Some("after"), Some("Then the tests"))));
+            let mut talk = asked(&question(1));
+            talk.begins_saying(false);
+            assert!(press(&mut talk, RETURN, held, ""));
+            assert_eq!((answers(&talk), led(&mut talk)), (None, false));
+            assert!(talk.lands("a dark green", false));
+            assert_eq!((answers(&talk).as_deref(), led(&mut talk)), (Some(r#"{"q1":["a dark green"]}"#), true));
         }
 
         /// What stands in the row at the card's foot: the agent's short name,

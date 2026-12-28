@@ -2367,7 +2367,9 @@ impl Talk {
             Press::Other if self.words_first(super::said::Asked::Other) => {}
             // Over a question, words of the field's own wait their turn, as
             // Return sends them there.
-            Press::Send if self.question_shown() => self.send_over_question(),
+            Press::Send if self.question_shown() => {
+                self.send_over_question();
+            }
             Press::Send => self.send_or_answer(),
             // As ⌘Return does: the other way.
             Press::Other => {
