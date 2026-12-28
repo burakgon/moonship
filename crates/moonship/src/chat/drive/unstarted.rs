@@ -97,7 +97,7 @@ mod tests {
         // One that this person may not read.
         let shut = folder.join("shut");
         std::fs::create_dir_all(&shut).unwrap();
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o0)).unwrap();
         if std::fs::read_dir(&shut).is_err() {
             assert!(why(&none, &program, Some(&shut)).contains(if cfg!(target_os = "macos") { "Privacy & Security" } else { "may not read" }));
             assert!(helps("Claude Code", Some(256), "Error: EPERM: operation not permitted, uv_cwd", &shut.to_string_lossy()).is_some());

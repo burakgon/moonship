@@ -1854,14 +1854,12 @@ impl Claude {
         } else {
             false
         };
-        if again {
-            if self.start().is_ok() {
-                self.held = held;
-                for (uuid, item) in unconfirmed {
-                    self.sent.insert(uuid, (item, false));
-                }
-                return;
+        if again && self.start().is_ok() {
+            self.held = held;
+            for (uuid, item) in unconfirmed {
+                self.sent.insert(uuid, (item, false));
             }
+            return;
         }
         drop(held);
         // Before it was ready nothing was written to it: what it was given

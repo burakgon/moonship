@@ -28,8 +28,11 @@ pub(super) struct Place {
     asked: Option<Receiver<Looked>>,
     works: bool,
     /// Git goes back to the branch of before: whose answer it is.
-    back: Option<(RawFd, String, Receiver<Result<String, String>>)>,
+    back: Option<Back>,
 }
+
+/// Who asked to go back, by which key, and what Git comes to.
+type Back = (RawFd, String, Receiver<Result<String, String>>);
 
 /// What a look found.
 #[derive(Debug, PartialEq)]

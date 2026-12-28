@@ -91,7 +91,7 @@ fn serve(server: &Server, around: &Around, within: Within, idle: Duration, calls
                     },
                 };
                 waits = asked.tell.clone();
-                if !theirs.iter().any(|tool| *tool == asked.tool) {
+                if !theirs.contains(&asked.tool) {
                     let _ = asked.tell.send(Err(format!("{} has no tool {} for its pages.", server.name, asked.tool)));
                     continue;
                 }

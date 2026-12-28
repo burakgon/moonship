@@ -208,7 +208,7 @@ impl Aim {
                 return Says::plain("The conversation works there now.").next("Choose Another", Do::Open(Within::All));
             }
             (_, On::Project(_)) => match turn.look.within.as_deref().filter(|name| !name.is_empty()) {
-                Some(name) => Says::plain(&format!("The conversation goes on there. What it changed stays in {name}.")),
+                Some(name) => Says::plain(format!("The conversation goes on there. What it changed stays in {name}.")),
                 None => Says::plain("The conversation goes on there."),
             },
             (_, On::Folder(_)) => Says::plain("Not in your projects yet. It becomes one as it is."),
