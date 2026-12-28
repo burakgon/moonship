@@ -240,6 +240,7 @@ struct ChatComposer<Over: View>: View {
             if !fleet.sideBar && focused.wrappedValue && arrows { cursorKeys }
             fieldRow.modifier(FormBeside(host: host, terminal: terminal, field: focused))
         }
+        .modifier(TalkKey(talk: feed.talk, isOn: talks) { host.spokenNames })
         .animation(.snappy(duration: 0.25), value: shown)
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onChange(of: FieldPlace(text, selection), initial: true) { follow() }

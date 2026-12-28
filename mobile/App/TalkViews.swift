@@ -10,10 +10,6 @@ struct TalkButton: View {
     let talk: Talk
     let names: () -> [String]
     @Environment(Fleet.self) private var fleet
-    @Environment(\.hasKeys) private var hasKeys
-
-    /// The window's own key for it, which begins and ends it.
-    static let key = KeyboardShortcut(.space, modifiers: [.command, .shift])
 
     var body: some View {
         Menu {
@@ -28,11 +24,24 @@ struct TalkButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Talk Instead of Typing"))
         .accessibilityIdentifier("talk")
-        .background {
-            // The window's own key for it.
-            if hasKeys {
+    }
+}
+
+/// The window's own key for talking, which begins and ends it. One button has it all the while, around the
+/// field's row and not in it: what is in that row while one talks does not hear the keys.
+struct TalkKey: ViewModifier {
+    let talk: Talk
+    /// Whether one can talk there now.
+    let isOn: Bool
+    let names: () -> [String]
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.hasKeys) private var hasKeys
+
+    func body(content: Content) -> some View {
+        content.background {
+            if hasKeys, isOn || talk.isBusy {
                 Button("Talk Instead of Typing") { fleet.talk(talk, names: names()) }
-                    .keyboardShortcut(Self.key).opacity(0).accessibilityHidden(true)
+                    .keyboardShortcut(.space, modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true)
             }
         }
     }
@@ -89,7 +98,6 @@ struct TalkCancel: View {
 /// While it listens: how loud it is, the language, for how long, and the microphone in red.
 struct TalkStrip: View {
     let talk: Talk
-    @Environment(\.hasKeys) private var hasKeys
 
     var body: some View {
         HStack(spacing: 0) {
@@ -120,7 +128,6 @@ struct TalkStrip: View {
                     .opacity(talk.phase == .begins ? 0.5 : 1)
             }
             .buttonStyle(.plain).accessibilityLabel(Text("Stop Listening")).accessibilityIdentifier("talk-stop")
-            .keyboardShortcut(hasKeys ? TalkButton.key : nil)
         }
     }
 }
