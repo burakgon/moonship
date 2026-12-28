@@ -824,6 +824,11 @@ impl Claude {
                         note.set("after", post);
                     }
                 }
+                // It holds no more than that from now on.
+                if let Some(post) = post.filter(|post| *post > 0. && *post < self.used) {
+                    self.used = post;
+                    self.room();
+                }
             }
             "notification" => self.told_of_speed(frame),
             "informational" | "model_refusal_fallback" => self.events.extend(says::informs(frame, true).map(Event::Set)),

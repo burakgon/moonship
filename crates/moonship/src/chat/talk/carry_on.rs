@@ -79,6 +79,13 @@ impl Talk {
     /// tenth of what reading all of it again does. Never once the moment is
     /// over, as after this computer slept.
     fn idles_until(&self) -> Option<f64> {
+        // Compacting is a turn of its own: until its person says something, that
+        // one is no reason for another.
+        if let Some(id) = &self.idled
+            && self.entries.iter().rev().take_while(|entry| entry.kind != "user").any(|entry| entry.id == *id)
+        {
+            return None;
+        }
         if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !self.compacts() || self.in_terminal() || self.told.flag("follows") || self.head.str("agent") != Some("claude") {
             return None;
         }
@@ -508,6 +515,9 @@ mod tests {
         // Nobody hears of its turn as of an answer, until something is said.
         t.put(J::obj().with("id", "t2").with("kind", "turn").with("began", js::now_ms()).with("ms", 5.0).with("end", "done"));
         assert!(t.compacted_idle());
+        t.publish_state();
+        t.compact_while_idle(&mut d);
+        assert_eq!(d.told_to.len(), 1, "nor for that turn");
         d.turns = true;
         t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut d);
         assert!(!t.compacted_idle());
