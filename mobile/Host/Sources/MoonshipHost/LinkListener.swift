@@ -41,7 +41,8 @@ final class LinkListener: Sendable {
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(address), port: endpointPort)
         socket = try NWListener(using: params)
-        socket.newConnectionLimit = .max
+        // As large as the system takes: `.max` is more than that, and ended the app on macOS 26.3.
+        socket.newConnectionLimit = NWListener.InfiniteConnectionLimit
         if advertise {
             socket.service = .init(name: nil, type: "_moonship._udp")
         }
