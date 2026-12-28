@@ -156,7 +156,7 @@ fn a_chat_goes_on_on_a_computer_that_has_none_of_its_project_with_all_no_server_
         assert_eq!(fs::read(folder.join(name)).unwrap(), fs::read(orbit.join(name)).unwrap(), "{name}");
     }
     // It goes on in its folder there, had by that computer's own program.
-    until(|| started(&there.0).contains(&format!("--resume {session}")));
+    assert!(comes(|| started(&there.0).contains(&format!("--resume {session}"))), "{session}: {}{:?}", started(&there.0), there.ok(&["read", "1"]));
     let its = started(&there.0);
     let line = its.lines().find(|line| line.contains(session)).unwrap();
     assert!(line.ends_with(&format!("in {}", folder.display())) && line.contains("-p "), "{its}");

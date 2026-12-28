@@ -485,10 +485,15 @@ mod tests {
         /// A chat of `said` items whose last 60 are held, with somebody to
         /// ask for the rest; and all of them.
         fn begun(said: usize) -> (Talk, Vec<J>) {
+            holding(said, 60)
+        }
+
+        /// The same with its last `items`.
+        fn holding(said: usize, items: usize) -> (Talk, Vec<J>) {
             let lines = told(said, 4);
             let set = J::parse(&lines[1]).unwrap();
             let all = set.arr("set").to_vec();
-            let held = all[all.len() - 60..].to_vec();
+            let held = all[all.len() - items..].to_vec();
             let hello = lines[0].replace(r#""from":1,"more":false"#, &format!(r#""from":{},"more":true"#, held[0].num("at").unwrap()));
             let mut talk = chat(&[hello, set.with("set", J::Arr(held)).text(), lines[2].clone()]);
             talk.line = Some(Line::mute());
@@ -662,7 +667,7 @@ mod tests {
 
         #[test]
         fn who_goes_up_fast_has_the_next_ones_asked_for_sooner() {
-            let (mut talk, _) = begun(400);
+            let (mut talk, _) = holding(400, 240);
             let far = |talk: &Talk| near(frame(talk).height(), 1e6, 0.);
             // A little further from the first than one who reads comes near.
             let up_to = far(&talk) + 500.;
@@ -678,7 +683,6 @@ mod tests {
             for k in 0..=10 {
                 talk.earlier.speed.moved(-60., began + Duration::from_millis(k * 16));
             }
-            eprintln!("DBG fast up {} scrolls {:?} room {} asked {} more {}", talk.earlier.speed.at(Instant::now()), talk.built.as_ref().map(|b| b.1.height), frame(&talk).height(), talk.earlier.asked.is_some(), talk.has_older());
             draw(&mut talk);
             assert_eq!((asked(&talk).len(), talk.top), (1, stood));
         }

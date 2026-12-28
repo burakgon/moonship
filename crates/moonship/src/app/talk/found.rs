@@ -459,6 +459,11 @@ impl Talk {
     /// it is on comes a third down the feed, as a message can be longer than
     /// that is high. A table wider than its room moves as far as it must.
     pub fn show_found(&mut self, frame: &Frame) {
+        // What came since is counted first: a match that waited for it is
+        // looked for in it, and not in what was held before.
+        if let Some(find) = self.find.as_mut().filter(|find| find.comes) {
+            find.refresh(&self.conv);
+        }
         if self.find_comes() || !self.find.as_mut().is_some_and(|find| std::mem::take(&mut find.comes)) {
             return;
         }
@@ -831,12 +836,6 @@ mod tests {
         fn in_sight(talk: &mut Talk) -> bool {
             let frame = frame(talk);
             let (top, room) = (talk.top, frame.height());
-            if talk.found_place(frame.width()).is_none() {
-                let rows = &talk.built.as_ref().unwrap().1.rows;
-                let boxes = rows.iter().filter(|r| r.id == "r").map(|r| match &r.body { Body::Box { lines, more, out } => format!("{} lines more {more:?} out {out:?} signs {:?} first {:?} last {:?}", lines.len(), lines.first().map(|l| l.sign), lines.first().map(|l| l.text.clone()), lines.last().map(|l| l.text.clone())), _ => "-".into() }).collect::<Vec<_>>();
-                let held = talk.find.as_ref().unwrap().matches("r").map(|m| (m.at.to_vec(), m.more));
-                eprintln!("DBG found {boxes:?} matches {held:?} asked {:?}", talk.asked);
-            }
             let (k, lit) = talk.found_place(frame.width()).unwrap();
             let y = talk.built.as_ref().unwrap().1.rows[k].y + lit.parts[0][1];
             lit.whole && y >= top && y + lit.parts[0][3] <= top + room

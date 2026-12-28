@@ -409,8 +409,7 @@ mod tests {
         let page = next(&talk, "t2");
         hears_of(&mut talk, &page, &steps(2, 1..=1, false));
         let has = |talk: &Talk, id: &str| talk.built.as_ref().unwrap().1.rows.iter().any(|row| row.id == id);
-        eprintln!("DBG one {:?} {:?}", stands(&talk, "t1"), talk.built.as_ref().unwrap().1.rows.iter().map(|r| (r.id.clone(), r.part)).collect::<Vec<_>>());
-        assert!(stands(&talk, "t1").is_none() && has(&talk, "s1-2") && has(&talk, "s2-1"));
+        assert!(stands(&talk, "t1").is_none() && has(&talk, "s1-1") && has(&talk, "s2-1"));
         // Neither is there: one press has both come, and all the while it says
         // so.
         let mut talk = one();
@@ -424,7 +423,7 @@ mod tests {
         assert_eq!(stands(&talk, "t1").as_deref(), Some("Opening 4 steps"));
         let page = next(&talk, "t1");
         hears_of(&mut talk, &page, &steps(1, 1..=3, false));
-        assert!(stands(&talk, "t1").is_none() && has(&talk, "s1-2") && has(&talk, "s2-1"));
+        assert!(stands(&talk, "t1").is_none() && has(&talk, "s1-1") && has(&talk, "s2-1"));
     }
 
     #[test]

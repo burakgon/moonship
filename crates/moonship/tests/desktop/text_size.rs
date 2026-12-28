@@ -179,7 +179,7 @@ fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
     see(&mut app, "90%");
     app.click("setting chat-code-font");
     see(&mut app, "Same as Terminal");
-    app.ask("key 53");
+    send_key(&mut app, 0x35, 0);
     // One there is not is said under its row, and nothing changes.
     set(&host, "chat-text-size = 14\nchat-line-height = 9\n");
     see(&mut app, "\nsetting-says line-height ");

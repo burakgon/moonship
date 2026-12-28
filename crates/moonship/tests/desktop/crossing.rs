@@ -152,7 +152,8 @@ fn it_waits_for_the_turn_that_runs_and_stays_where_its_person_has_it_stay() {
     app.click("talk-dock again");
     see(&mut app, "active-computer studio ");
     until(|| tabs(&pair.there).len() == 1);
-    see(&mut app, "You said: still here");
+    // The stand-in keeps what it was told and not what it said to that.
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-said ") && line.ends_with(" still here")));
 }
 
 /// Its agent has no way to move it: what it can do is ask, over the field of its
