@@ -918,6 +918,7 @@ private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
             Text(more, Modifier.markable(spot?.plus(1), lines), color = ink.muted, style = Type.row, onTextLayout = lines)
         }
         NoteActs(room, item)
+        if (of == "no-folder" && item.state != "gone" && !room.follows && room.outer == null) WordButton(t(R.string.folder_instead), "note-folder", enabled = room.there) { room.picksFolder = item }
         if (of == "from" && item.json.optString("chat").isNotEmpty()) {
             val fleet = LocalFleet.current
             val name = visibleText(item.json.optString("name")).ifEmpty { t(R.string.open) }

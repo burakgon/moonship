@@ -874,6 +874,15 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
     fun goOn(at: String) = press { line.goOn(at) }
+    /** The note that a folder is chosen for, as that of the conversation is gone. */
+    var picksFolder by mutableStateOf<ChatItem?>(null)
+    /** It goes on in [folder]; why it does not stands under its note. */
+    fun goesTo(note: ChatItem, folder: String) {
+        actProblem.remove(note.id)
+        press {
+            try { line.goesTo(note.id, folder) } catch (refused: ChatRefusal) { actProblem[note.id] = refused.words }
+        }
+    }
     fun endGoal() = press { line.goal("") }
     fun shorten(first: Boolean) = press { line.shorten(first) }
     fun endServer(port: Int) = press { line.endServer(port) }

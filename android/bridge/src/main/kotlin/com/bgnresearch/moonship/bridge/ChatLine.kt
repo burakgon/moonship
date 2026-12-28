@@ -640,6 +640,8 @@ class ChatLine(
     suspend fun go() = press(JSONObject().put("do", "go"))
     /** An agent that sleeps is woken also by the next connection. */
     suspend fun act(id: String, action: String) = JSONObject().put("do", "act").put("id", id).put("action", action).let { if (action == "wake") ask(it) else press(it) }
+    /** The conversation goes on in [folder], where its own is gone (0.53). */
+    suspend fun goesTo(id: String, folder: String) = press(JSONObject().put("do", "act").put("id", id).put("action", "folder").put("folder", folder))
     suspend fun control(what: String, form: String? = null) =
         press(JSONObject().put("do", what).apply { if (form != null) put("form", form) })
     /** A line for the shell that a person had run is stopped. */
@@ -656,9 +658,9 @@ class ChatLine(
             if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
             if (files.isNotEmpty()) put("files", JSONArray(files))
             if (anew) put("anew", true)
+            if (keys.isNotEmpty()) put("secrets", JSONArray(keys.map { (name, tail) -> JSONObject().put("name", name).put("tail", tail) }))
         }, again = false)
     /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more.
-            if (keys.isNotEmpty()) put("secrets", JSONArray(keys.map { (name, tail) -> JSONObject().put("name", name).put("tail", tail) }))
      * [all]: the files go back in every repository that the turns after it tell of, or in none. */
     suspend fun rewind(id: String, files: Boolean, key: String? = null, all: Boolean = false) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
         if (files) put("files", true)
