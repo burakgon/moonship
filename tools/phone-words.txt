@@ -510,7 +510,10 @@ Say copy, link or off.
 %s is not set in this project.
 %s is set already: take one of the two away first.
 Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE].
-A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, ports on|off, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.
+A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, ports on|off, words LINES, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.
+A line of a project’s words is up to %s bytes of text.
+A line of a project’s words %s.
+A project has room for %s words of its own.
 This project proposes no setup.
 Set one with --set.
 Use --on [COMMAND], --off, --set COMMAND or --clear.
