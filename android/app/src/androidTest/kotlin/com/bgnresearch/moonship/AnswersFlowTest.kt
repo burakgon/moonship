@@ -91,14 +91,15 @@ internal class AnswersFlowTest {
         ui.onNodeWithTag("chat-field").assertContentDescriptionEquals("Add a note to your choice")
         stage.chat.knows["file"] = { JSONObject().put("file", "u${stage.chat.heard("file").size}") }
         stage.main { stage.room.writing.take("the page.jpg", {}) { file("the page of numbers.jpg") } }
-        ui.waitUntil("the file is there", 5_000) { stage.reads("the page of numbers.jpg") }
+        // A picture stands there as it looks, with its name for who hears the screen.
+        ui.waitUntil("the file is there", 5_000) { stage.there("picture-the page of numbers.jpg") }
         ui.onNodeWithTag("chat-field").performTextInput("One a week, not one a day")
         stage.shows("noted")
         stage.settles()
         // While one writes the card is its title, and the field's own button answers.
         stage.tap("chat-send")
         ui.waitUntil("the second", 5_000) { stage.chosen("question-step-1") }
-        assertFalse("each question has its own", stage.reads("the page of numbers.jpg"))
+        assertFalse("each question has its own", stage.there("picture-the page of numbers.jpg"))
         stage.settles()
         stage.tap("choice-this-week")
         // All that was given is in sight before it is sent.
