@@ -687,9 +687,17 @@ impl Talks {
 
     /// What was said into the chat in Terminal `terminal` goes in its field,
     /// and with `sends` it goes to the agent, as by Return. Whether it went in.
-    pub fn said(&mut self, route: &Connection, terminal: u32, words: &str, sends: bool) -> bool {
+    /// What that asks of the window is there at once, but only of a chat still
+    /// `in_front`: nobody is led on from where they went meanwhile.
+    pub fn said(&mut self, route: &Connection, terminal: u32, words: &str, sends: bool, in_front: bool) -> bool {
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) else { return false };
-        talk.lands(words, sends)
+        let landed = talk.lands(words, sends && in_front);
+        if in_front {
+            self.wants.append(&mut talk.wants);
+        } else {
+            talk.wants.retain(|want| !matches!(want, Want::Onward));
+        }
+        landed
     }
 
     /// The chat in Terminal `terminal` shows nothing of what was being said.

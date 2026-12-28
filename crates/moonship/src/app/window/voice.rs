@@ -949,7 +949,11 @@ impl Viewer {
             }
             // Where Return sends, and the field is still the one in front, it
             // goes as if pressed there.
-            talking::Target::Chat(route, id) => self.talks.said(route, *id, &text, then_return && in_front),
+            talking::Target::Chat(route, id) => {
+                let landed = self.talks.said(route, *id, &text, then_return, in_front);
+                self.chat_wants(view);
+                landed
+            }
             talking::Target::Find(route, id) => {
                 let fits = self.said_into_find(view, route, *id, &text);
                 full = fits == Some(false);

@@ -2186,7 +2186,7 @@ impl Viewer {
     }
 
     /// Does what the chats asked of the window.
-    fn chat_wants(&mut self, view: View) {
+    pub(super) fn chat_wants(&mut self, view: View) {
         for want in self.talks.take_wants() {
             match want {
                 super::talk::Want::Open(id, uri) => self.open_link(view, Some(id), &uri),

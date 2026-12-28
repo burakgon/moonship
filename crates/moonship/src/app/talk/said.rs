@@ -227,6 +227,28 @@ mod tests {
         assert_eq!(asked(&talk), ["a1 always "]);
     }
 
+    /// Where one has gone to another chat before the last words are there,
+    /// they are sent all the same, and it leads nobody on: neither then nor
+    /// once one is back.
+    #[test]
+    fn the_last_words_lead_nobody_on_who_has_gone_elsewhere() {
+        use super::super::Talks;
+        for in_front in [true, false] {
+            let mut talk = chat();
+            talk.begins_saying(false);
+            talk.send_onward();
+            assert!(waits(&mut talk));
+            let (route, terminal) = (talk.route.clone(), talk.terminal);
+            let mut talks = Talks::default();
+            talks.talks.get_mut().push(talk);
+            assert!(talks.said(&route, terminal, "also add tests for it", false, in_front));
+            assert_eq!(talks.take_wants().iter().any(|want| matches!(want, Want::Onward)), in_front);
+            let talk = &mut talks.talks.get_mut()[0];
+            assert_eq!(asked(talk), ["send after also add tests for it"]);
+            assert!(!talk.wants.iter().any(|want| matches!(want, Want::Onward)));
+        }
+    }
+
     #[test]
     fn what_one_began_to_say_before_a_card_came_is_a_message_whatever_is_pressed() {
         let mut talk = chat();
