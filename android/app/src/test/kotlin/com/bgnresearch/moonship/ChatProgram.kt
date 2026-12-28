@@ -37,6 +37,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
     var tells = JSONObject()
     /** It tells which files an answer names in plain words. */
     var paths = false
+    /** Its run of numbering: another one once it was started anew. */
+    var epoch = "k"
     /** Which part of the conversation its first line says it tells, to whoever folds finished turns. */
     var part: JSONObject? = null
     val queue = ArrayList<String>()
@@ -89,7 +91,7 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 override fun close() { tell = null }
             }
         }
-        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", "k").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit")
+        say(JSONObject().put("hello", 1).put("version", "0.29.0").put("chat", "9f").put("epoch", epoch).put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit")
             .put("paths", paths).putOpt("part", part))
         if (missed.isNotEmpty()) say(numbered().put("gone", JSONArray(missed)))
         missed.clear()

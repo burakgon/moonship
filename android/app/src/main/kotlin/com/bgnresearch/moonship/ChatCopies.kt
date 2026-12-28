@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The conversations of which this phone keeps a copy: one stands there as it is opened, before its computer has said a word, and also where that is not reached. A copy is the last part of a
- * conversation, in a folder of its own in [root], by computer and conversation, and with it are the pictures of it that were seen; no backup takes any of it along. The words are sealed with a
+ * conversation, in a folder of its own in [root], by computer and conversation, and with it are the pictures of it that were seen; no backup takes any of it along. All of it is sealed with a
  * [key] that this phone alone has. A copy that can't be read goes without a word: its computer has the conversation. */
 internal class ChatCopies(private val root: File, private val key: suspend () -> SecretKey, private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
     /** So much all of them take at most, and the pictures of one. */
@@ -37,14 +37,7 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
         val file = said(computer, chat)
         if (!file.isFile) return@withContext null
         try {
-            require(file.length() in 30..LARGEST)
-            val sealed = file.readBytes()
-            require(sealed[0] == FORM)
-            val cipher = Cipher.getInstance(SEAL)
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 1, 12))
-            cipher.updateAAD(name(computer, chat))
-            val lines = InflaterInputStream(cipher.doFinal(sealed, 13, sealed.size - 13).inputStream()).bufferedReader().readLines()
-            Copy(ChatHeld.of(lines), file.lastModified())
+            Copy(ChatHeld.of(InflaterInputStream(file.opens(name(computer, chat)).inputStream()).bufferedReader().readLines()), file.lastModified())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -54,33 +47,50 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
         }
     }
 
-    /** Keeps what is [held] of [chat], as it was known [at] that time, in the place of what was kept before; that stays where this can't be written. */
-    suspend fun write(computer: String, chat: String, held: ChatHeld, at: Long) {
-        val lines = withContext(Dispatchers.Default) { held.lines(ITEMS, LETTERS) } ?: return
-        withContext(io) {
+    /** What was sealed in this file as the [name]; it throws where that is none of it, or was cut short, or is of another phone or another form. */
+    private suspend fun File.opens(name: String): ByteArray {
+        require(length() in 30..LARGEST)
+        val sealed = readBytes()
+        require(sealed[0] == FORM)
+        val cipher = Cipher.getInstance(SEAL)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 1, 12))
+        cipher.updateAAD(name.encodeToByteArray())
+        return cipher.doFinal(sealed, 13, sealed.size - 13)
+    }
+
+    private suspend fun File.seals(plain: ByteArray, name: String) {
+        val cipher = Cipher.getInstance(SEAL)
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.updateAAD(name.encodeToByteArray())
+        parentFile?.mkdirs()
+        outputStream().use {
+            it.write(FORM.toInt())
+            it.write(cipher.iv)
+            it.write(cipher.doFinal(plain))
+        }
+    }
+
+    /** Keeps what is [held] of [chat], as it was known [at] that time, in the place of what was kept before, and whether it does: that stays where this can't be written. */
+    suspend fun write(computer: String, chat: String, held: ChatHeld, at: Long): Boolean {
+        val lines = withContext(Dispatchers.Default) { held.lines(ITEMS, LETTERS) } ?: return false
+        return withContext(io) {
             val file = said(computer, chat)
             val part = File(file.path + PART)
             try {
                 val plain = ByteArrayOutputStream()
                 DeflaterOutputStream(plain, Deflater(Deflater.BEST_SPEED)).bufferedWriter().use { out -> for (line in lines) out.append(line).append('\n') }
-                val cipher = Cipher.getInstance(SEAL)
-                cipher.init(Cipher.ENCRYPT_MODE, key())
-                cipher.updateAAD(name(computer, chat))
-                file.parentFile?.mkdirs()
-                part.outputStream().use {
-                    it.write(FORM.toInt())
-                    it.write(cipher.iv)
-                    it.write(cipher.doFinal(plain.toByteArray()))
-                }
+                part.seals(plain.toByteArray(), name(computer, chat))
                 part.setLastModified(at)
                 val new = !file.exists()
                 // The app may be ended at any moment: until here the one of before is there, and from here on this one.
                 check(part.renameTo(file))
                 if (new || first) letGo(place(computer, chat))
+                true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 part.delete()
+                false
             }
         }
     }
@@ -91,18 +101,30 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
     /** Whether there is one of [chat]. */
     fun has(computer: String, chat: String): Boolean = said(computer, chat).isFile
 
-    /** The file of what [chat] calls the picture [id], where that stayed here. */
-    suspend fun picture(computer: String, chat: String, id: String): File? = withContext(io) { picturePlace(computer, chat, id).listFiles()?.singleOrNull() }
+    /** What [chat] calls the picture [id], where that stayed here, opened as a file in the folder [into]: that one is for as long as it is looked at, and goes as whoever asked for it sees to that. */
+    suspend fun picture(computer: String, chat: String, id: String, into: File): File? = withContext(io) {
+        val own = picturePlace(computer, chat, id)
+        if (!own.isFile) return@withContext null
+        val plain = try { own.opens(name(computer, chat, id)) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {
+            own.delete()
+            return@withContext null
+        }
+        val name = plain.indexOf('\n'.code.toByte())
+        try {
+            into.mkdirs()
+            File(into, String(plain, 0, name)).apply { outputStream().use { it.write(plain, name + 1, plain.size - name - 1) } }
+        } catch (_: Exception) { null }
+    }
 
-    /** Keeps the picture [id] of [chat], which came whole, as a file called [called]; none where it is too large for that, or can't be written. Those that came before it go once there are too many. */
-    suspend fun keep(computer: String, chat: String, id: String, called: String, picture: ByteArrayOutputStream): File? = if (picture.size() > PICTURE) null else withContext(io) {
+    /** Keeps the picture [id] of [chat], which came whole and is [called] so; not where it is too large for that, or can't be written. Those that came before it go once there are too many. */
+    suspend fun keep(computer: String, chat: String, id: String, called: String, picture: ByteArrayOutputStream): Unit = if (picture.size() > PICTURE) Unit else withContext(io) {
         val own = picturePlace(computer, chat, id)
         val part = File(own.path + PART)
         try {
-            part.deleteRecursively()
-            check(part.mkdirs())
-            File(part, called).outputStream().use(picture::writeTo)
-            own.deleteRecursively()
+            val plain = ByteArrayOutputStream(picture.size() + 200)
+            plain.write((called + "\n").encodeToByteArray())
+            picture.writeTo(plain)
+            part.seals(plain.toByteArray(), name(computer, chat, id))
             check(part.renameTo(own))
             var room = seen
             for (one in own.parentFile?.listFiles().orEmpty().sortedByDescending { if (it == own) Long.MAX_VALUE else it.lastModified() }) {
@@ -110,10 +132,10 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
                 if (room < 0) one.deleteRecursively()
             }
             letGo(place(computer, chat))
-            File(own, called)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            part.deleteRecursively()
-            null
+            part.delete()
         }
     }
 
@@ -141,8 +163,8 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
     private fun place(computer: String, chat: String) = File(File(root, plain(computer)), plain(chat))
     private fun said(computer: String, chat: String) = File(place(computer, chat), SAID)
     private fun picturePlace(computer: String, chat: String, id: String) = File(File(place(computer, chat), SEEN), hash(id))
-    /** What a copy is of: that of another conversation is not taken for it, wherever it lies. */
-    private fun name(computer: String, chat: String) = "$computer/$chat".encodeToByteArray()
+    /** What a copy is of, or a picture: that of another conversation is not taken for it, wherever it lies. */
+    private fun name(computer: String, chat: String, picture: String? = null) = "$computer/$chat" + if (picture == null) "" else "/$picture"
 
     companion object {
         /** So many of the last items of a conversation are kept, and so many letters of them. */

@@ -132,18 +132,49 @@ class ChatCopiesTest {
     }
 
     @Test fun thePicturesThatWereSeenStayWithTheirConversation() = runBlocking {
-        val copies = copies(seen = 250)
-        assertNull(copies.picture("ada", "talk-1", "0 s1"))
-        val file = copies.keep("ada", "talk-1", "0 s1", "shot.png", picture(100))!!
-        assertEquals(listOf("shot.png", 100L), listOf(file.name, file.length()))
-        assertEquals(file, copies().picture("ada", "talk-1", "0 s1"))
-        assertNull(copies.picture("ada", "talk-1", "1 s1"))
-        assertNull(copies.picture("ada", "talk-2", "0 s1"))
+        val copies = copies(seen = 300)
+        var looks = 0
+        suspend fun seen(id: String, chat: String = "talk-1", from: ChatCopies = copies) = from.picture("ada", chat, id, File(folder.root, "looked-at/${looks++}"))
+        assertNull(seen("0 s1"))
+        copies.keep("ada", "talk-1", "0 s1", "shot.png", picture(100))
+        val file = seen("0 s1", from = copies())!!
+        assertEquals("shot.png", file.name)
+        assertArrayEquals(picture(100).toByteArray(), file.readBytes())
+        assertNull(seen("1 s1"))
+        assertNull(seen("0 s1", chat = "talk-2"))
         // The first of them goes once there are too many.
-        file.parentFile!!.setLastModified(1_000)
+        files().single().setLastModified(1_000)
         copies.keep("ada", "talk-1", "1 s1", "other.png", picture(100))
         copies.keep("ada", "talk-1", "2 s1", "third.png", picture(100))
-        assertEquals(listOf(null, "other.png", "third.png"), listOf("0 s1", "1 s1", "2 s1").map { copies.picture("ada", "talk-1", it)?.name })
-        assertNull("one that is too large is fetched as it is looked at", copies.keep("ada", "talk-1", "3 s1", "poster.png", picture(ChatCopies.PICTURE + 1)))
+        assertEquals(listOf(null, "other.png", "third.png"), listOf("0 s1", "1 s1", "2 s1").map { seen(it)?.name })
+        copies.keep("ada", "talk-1", "3 s1", "poster.png", picture(ChatCopies.PICTURE + 1))
+        assertNull("one that is too large is fetched as it is looked at", seen("3 s1"))
+    }
+
+    /** Whoever takes the app's folder from the phone sees no more of a picture than of the words, nor how it was called. */
+    @Test fun nobodySeesAPictureFromTheFile() = runBlocking {
+        val shown = "a picture of the harbour, as its file has it ".repeat(20)
+        copies().keep("ada", "talk-1", "0 s1", "harbour.png", ByteArrayOutputStream().apply { write(shown.encodeToByteArray()) })
+        val kept = files().single()
+        for (words in listOf("harbour", "png")) assertFalse(words, words in kept.readBytes().toString(Charsets.ISO_8859_1) || words in kept.path)
+        val into = File(folder.root, "looked-at")
+        // One that was put in another's place is not taken for it, and one that is torn, or of another phone, goes.
+        File(kept.parentFile, "other").let { kept.copyTo(it) }
+        assertNull(copies(key = 2).picture("ada", "talk-1", "0 s1", into))
+        assertFalse(kept.exists())
+        copies().keep("ada", "talk-1", "1 s1", "quay.png", picture(50))
+        File(kept.parentFile, "other").copyTo(files().single { it.name != "other" }, overwrite = true)
+        assertNull(copies().picture("ada", "talk-1", "1 s1", into))
+        assertFalse("nothing of them was opened", into.exists() && into.walk().any { it.isFile })
+    }
+
+    /** The one of before is there still where the phone has no room for the next, and who writes hears of it. */
+    @Test fun whoWritesHearsWhetherItIsThere() = runBlocking {
+        assertTrue(copies().write("ada", "talk-1", held(3), 1_000))
+        // A folder in the way of the file that is written first.
+        File(root, "ada/talk-1/said.new/in").mkdirs()
+        val copies = copies()
+        assertFalse(copies.write("ada", "talk-1", held(5), 9_000))
+        assertEquals("3 things at 1000", copies.read("ada", "talk-1")!!.let { "${it.held.items.size} things at ${it.at}" })
     }
 }

@@ -342,14 +342,15 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             }
         }
     }
-    /** Brings the row [key] to the top, with what comes after it under that; or into the [middle], at the first of the words that light up in it, else as a whole where it has room. Whether it is
-     * there. */
-    suspend fun brings(key: String, middle: Boolean = false): Boolean {
+    /** Brings the row [key] to the top, with what comes after it under that; or into the [middle], at the first of the words that light up in it, else as a whole where it has room; or back to
+     * where somebody read it, so much of it [under] the lower edge. Whether it is there. */
+    suspend fun brings(key: String, middle: Boolean = false, under: Int? = null): Boolean {
         val at = rows.indexOfFirst { it.key == key }
         if (at < 0) return false
         stand.follows = false
         stand.top.moves()
-        list.scrollToItem(at + before())
+        list.scrollToItem(at + before(), under ?: 0)
+        if (under != null) return true
         val seen = list.layoutInfo
         val row = seen.visibleItemsInfo.firstOrNull { it.key == key } ?: return true
         val room = seen.viewportEndOffset - seen.afterContentPadding
@@ -361,7 +362,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     LaunchedEffect(room.goTo, rows) {
         val jump = room.goTo ?: return@LaunchedEffect
         // Its row comes with what was opened for it; one that does not is waited for no longer.
-        if (brings(jump.row, jump.middle)) room.landed = Landed(jump.row) else delay(1_000)
+        if (!brings(jump.row, jump.middle, jump.under)) delay(1_000) else if (jump.under == null) room.landed = Landed(jump.row)
         room.goTo = null
     }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }

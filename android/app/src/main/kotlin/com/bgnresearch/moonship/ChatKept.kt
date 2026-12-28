@@ -28,7 +28,8 @@ internal class ChatKept(private val line: ChatLine, private val scope: Coroutine
     /** Where the copy of this one conversation is ([ChatCopies]). */
     interface Store {
         suspend fun read(): ChatCopies.Copy?
-        suspend fun write(held: ChatHeld, at: Long)
+        /** Whether it is there now in the place of the one of before. */
+        suspend fun write(held: ChatHeld, at: Long): Boolean
         /** The one that is there is still how it stands, [at] that time. */
         suspend fun same(at: Long)
     }
@@ -65,12 +66,15 @@ internal class ChatKept(private val line: ChatLine, private val scope: Coroutine
     private var left = 0L
     /** What was written last, by its count and by how much of it there was. */
     private var wrote: Any? = null
+    /** The copy as it lies on the disk: where the chat is told anew, from a later place on, what is further up is still in it. */
+    private var lies: ChatHeld? = null
 
     /** Reads the copy, once, and has the chat go on with it, unless that was told something already; [then], whether there was one or not. */
     fun read(then: () -> Unit) {
         val store = store ?: return then()
         scope.launch {
             val copy = store.read()
+            lies = copy?.held
             if (copy != null && line.hello == null) {
                 shows = true
                 known = copy.at
@@ -115,9 +119,10 @@ internal class ChatKept(private val line: ChatLine, private val scope: Coroutine
         writes()
     }
 
-    /** The chat told something: a while after the last of it that is written, and while it goes on without a rest now and then. */
-    fun told() {
+    /** The chat told something, or that these are [gone]: a while after the last of it that is written, and while it goes on without a rest now and then. */
+    fun told(gone: Set<String> = emptySet()) {
         if (begins) return
+        if (gone.isNotEmpty()) lies = lies?.without(gone)
         heard = now()
         if (line.ready && !whole) {
             whole = true
@@ -167,13 +172,15 @@ internal class ChatKept(private val line: ChatLine, private val scope: Coroutine
 
     private suspend fun write() {
         val store = store ?: return
-        val held = line.held() ?: return
+        val held = line.held()?.let { told -> lies?.let { told.after(it, ChatCopies.ITEMS) } ?: told } ?: return
         val at = if (line.ready) now() else known
         came = null
         val mark = mark(held)
         if (mark == wrote) return store.same(at)
+        // Where there was no room for it the one of before is there still, and how it stands since is not in that.
+        if (!store.write(held, at)) return
         wrote = mark
-        store.write(held, at)
+        lies = held
     }
 
     private fun mark(held: ChatHeld?) = held?.run { listOf(epoch, n, items.size, left.size, items.firstOrNull()?.id) }

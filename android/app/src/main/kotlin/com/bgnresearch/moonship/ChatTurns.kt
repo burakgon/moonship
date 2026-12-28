@@ -70,15 +70,16 @@ internal class ChatTurns(private val line: ChatLine, private val scope: Coroutin
     var goes by mutableStateOf(false)
         private set
 
-    /** Asks for older items until what is called [id], or the [turn] it is in, has its place, then for all of that turn, and does [sight]. */
-    fun reach(id: String, turn: String? = null, sight: () -> Unit) {
+    /** Asks for older items until what is called [id], or the [turn] it is in, has its place, then for all of that turn, and does [sight]: for no more than [most] pages of them. */
+    fun reach(id: String, turn: String? = null, most: Int = Int.MAX_VALUE, sight: () -> Unit) {
         stays()
         goes = true
         reaches = scope.launch {
             val came = try {
-                while (far(turn ?: id)) line.older(200)
+                var pages = 0
+                while (far(turn ?: id) && pages++ < most) line.older(200)
                 if (turn != null && lacks(turn)) line.wholeTurn(turn)
-                true
+                !far(turn ?: id)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

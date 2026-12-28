@@ -145,14 +145,21 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         }
     }
 
+    /** Of a conversation it was not asked for by what changed since it tells the last items alone, as many as were asked for; what is further up only as pages of it. */
+    var tellsLast = false
+    private var last = 0
+
     /** Whether the phone asks for what changed since alone. */
-    private fun begins(epoch: String): Boolean {
+    private fun begins(epoch: String, silent: Boolean = false): Boolean {
         var since = false
         room.kept.connects()
+        room.line.last = room.wanted()
         room.line.connect { owed, receive, over ->
             tell = receive
             end = over
-            since = JSONObject(owed.decodeToString().substringBefore('\n')).optJSONObject("since")?.optString("epoch") == epoch
+            val opening = JSONObject(owed.decodeToString().substringBefore('\n'))
+            since = opening.optJSONObject("since")?.optString("epoch") == epoch
+            last = opening.getInt("last")
             hear(owed)
             object : ChatPipe {
                 override fun write(bytes: ByteArray): Boolean {
@@ -162,7 +169,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 override fun close() { tell = null }
             }
         }
-        say(hello.put("epoch", epoch))
+        if (!silent) say(hello.put("epoch", epoch))
         return since
     }
 
@@ -175,10 +182,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         end(LinkException(Failure.Offline))
     }
     /** It is there again, with what was said [since]; all of it is told where the phone knows nothing of it any more. */
-    fun returns(vararg since: JSONObject) {
-        val knows = begins("k")
+    fun returns(vararg since: JSONObject, asked: Boolean = false) {
+        val knows = if (asked) false.also { say(hello.put("epoch", "k")) } else begins("k")
         since.forEach { items[it.getString("id")] = it }
-        val told = if (knows) since.toList() else items.values.sortedBy { it.getDouble("at") }
+        val told = if (knows) since.toList() else items.values.sortedBy { it.getDouble("at") }.let { if (tellsLast) it.takeLast(last) else it }
         if (told.isNotEmpty()) tells(*told.toTypedArray())
         isReady()
     }
@@ -190,6 +197,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         room.kept.connects()
         room.line.connect { _, _, _ -> object : ChatPipe { override fun write(bytes: ByteArray) = true; override fun close() = Unit } }
     }
+
+    /** The same, and it [returns] to that. */
+    fun isAskedForTheLast() { begins("k", silent = true) }
 
     /** Its program began anew: nothing of the conversation is there until it is told again. */
     fun beginsAnew() {
@@ -279,6 +289,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 answer.put("text", message.getString("text"))
             }
             "commands" -> if (!answer.has("commands")) answer.put("commands", JSONArray())
+            "page" -> if (tellsLast) {
+                val before = items.values.sortedBy { it.getDouble("at") }.takeWhile { it.getString("id") != request.optString("before") }
+                answer.put("items", JSONArray(before.takeLast(request.getInt("count")))).put("more", before.size > request.getInt("count"))
+            }
             "picture" -> picture?.let { all ->
                 val from = request.getInt("from")
                 val part = all.copyOfRange(from, minOf(all.size, from + 192 * 1024))

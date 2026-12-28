@@ -159,12 +159,12 @@ class ChatPicturesTest {
         val asked = ArrayList<String>()
         val place = folder.newFolder("copy")
         val kept = object : ChatShelf.Kept {
-            override suspend fun find(id: String) = place.resolve(id).resolve("shot.png").takeIf { it.isFile }
-            override suspend fun keep(id: String, called: String, picture: java.io.ByteArrayOutputStream) =
-                if (id == picture(2).id) null else place.resolve(id).apply { mkdirs() }.resolve(called).apply { writeBytes(picture.toByteArray()) }
+            override suspend fun find(id: String, into: java.io.File) = place.resolve(id).takeIf { it.isFile }?.let { own -> into.apply { mkdirs() }.resolve("shot.png").also { own.copyTo(it) } }
+            override suspend fun keep(id: String, called: String, picture: java.io.ByteArrayOutputStream) { if (id != picture(2).id) place.resolve(id).writeBytes(picture.toByteArray()) }
         }
-        place.resolve(picture(0).id).apply { mkdirs() }.resolve("shot.png").writeBytes(byteArrayOf(9))
-        val shelf = ChatShelf(CoroutineScope(coroutineContext + job), folder.newFolder("cache"), { _, _ -> Drawn() }, kept) { picture, _ ->
+        place.resolve(picture(0).id).writeBytes(byteArrayOf(9))
+        val cache = folder.newFolder("cache")
+        val shelf = ChatShelf(CoroutineScope(coroutineContext + job), cache, { _, _ -> Drawn() }, kept) { picture, _ ->
             asked += picture.id
             ChatShelf.Part(byteArrayOf(1, 2), 2, "image/png")
         }
@@ -172,12 +172,11 @@ class ChatPicturesTest {
         until { shelf.tiles.size == 3 }
         assertEquals(setOf(picture(1).id, picture(2).id), asked.toSet())
         assertEquals(listOf<Byte>(9), shelf.files[picture(0).id]?.readBytes()?.toList())
-        val (own, other) = shelf.files[picture(1).id]!! to shelf.files[picture(2).id]!!
-        assertTrue("it stays with the copy: $own", own.startsWith(place))
-        assertFalse("one that is too large for that is there while the chat is: $other", other.startsWith(place))
+        val seen = (0..2).map { shelf.files[picture(it).id]!! }
+        assertTrue("what is looked at is there while the chat is: $seen", seen.all { it.startsWith(cache) && it.isFile })
         shelf.clear()
-        until { !other.exists() }
-        assertEquals(listOf<Byte>(1, 2), own.readBytes().toList())
+        until { seen.none { it.exists() } }
+        assertEquals("one stays with the copy, and one is too large for that", listOf(listOf<Byte>(1, 2), null), listOf(1, 2).map { place.resolve(picture(it).id).takeIf { it.isFile }?.readBytes()?.toList() })
         job.cancel()
     }
 

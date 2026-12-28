@@ -221,8 +221,9 @@ internal class ChatFinding(private val line: ChatLine, private val scope: Corout
     }
 }
 
-/** Where the list goes once that [row] is there: what a press led to, which a ring tells. [middle]: it stands in the middle of the view, at the words that light up in it; else it begins at the top. */
-internal data class Jump(val row: String, val middle: Boolean = false)
+/** Where the list goes once that [row] is there: what a press led to, which a ring tells. [middle]: it stands in the middle of the view, at the words that light up in it; else it begins at the top.
+ * [under]: nobody pressed anything, the row is where somebody reads and stands again where it did, so much of it under the lower edge. */
+internal data class Jump(val row: String, val middle: Boolean = false, val under: Int? = null)
 
 /** That a jump led to a [row], each its own. */
 internal class Landed(val row: String)

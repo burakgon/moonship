@@ -243,6 +243,39 @@ internal class KeptChatTest {
         assertEquals("$row stays", before, down(row), 2f)
     }
 
+    /** However much came since: a copy of hours ago is not asked for what changed, and of what is told instead nobody knows how far back it goes. */
+    @Test fun whoReadsFurtherUpInACopyOfHoursAgoStaysThere() {
+        fun told(numbers: IntRange) = numbers.flatMap { listOf(said("q$it", "Question $it"), turn("o$it", "done"), words("a$it", "o$it", lines("Answer $it", 3))) }.toTypedArray()
+        val first = starts(away = false)
+        main { first.tells(*told(1..30)) }
+        ends(hours = 2)
+        var last = first
+        for ((round, early) in listOf(true, false).withIndex()) {
+            val next = starts(away = true, before = last)
+            until("the copy is there") { next.room.kept.shows }
+            ui.waitForIdle()
+            fun goes() {
+                main { next.room.goTo = Jump("uq10") }
+                ui.waitForIdle()
+            }
+            if (early) goes()
+            main { next.tellsLast = true; next.away(false) }
+            // Or they go there while its program is asked already.
+            if (!early) {
+                main { next.isAskedForTheLast() }
+                goes()
+            }
+            val before = down("said-q10")
+            main { next.returns(*told(31 + 15 * round..45 + 15 * round), asked = !early) }
+            until("it is told") { next.room.kept.asOf == null && !next.room.turns.goes }
+            ui.waitForIdle()
+            assertTrue("what they read is there: $early", there("said-q10") && inSight("Question 10"))
+            assertEquals("where it was: $early", before, down("said-q10"), 2f)
+            ends(hours = 2)
+            last = next
+        }
+    }
+
     @Test fun aPictureIsThereTooAndNothingStaysOfAComputerThatIsGone() {
         val png = ByteArrayOutputStream().also { out -> Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }.compress(Bitmap.CompressFormat.PNG, 100, out) }.toByteArray()
         val first = starts(away = false) { knows["picture"] = { JSONObject().put("data", Base64.encodeToString(png, Base64.NO_WRAP)).put("bytes", png.size).put("type", "image/png") } }

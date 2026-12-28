@@ -21,7 +21,13 @@ class ChatKeptTest {
         val written = ArrayList<Pair<Int, Long>>()
         val same = ArrayList<Long>()
         override suspend fun read(): ChatCopies.Copy? { delay(10); return there }
-        override suspend fun write(held: ChatHeld, at: Long) { written += held.items.size to at; there = ChatCopies.Copy(ChatHeld.of(held.lines(500, 1 shl 20)!!), at) }
+        /** There is no room for it. */
+        var full = false
+        override suspend fun write(held: ChatHeld, at: Long): Boolean {
+            written += held.items.size to at
+            if (!full) there = ChatCopies.Copy(ChatHeld.of(held.lines(500, 1 shl 20)!!), at)
+            return !full
+        }
         override suspend fun same(at: Long) { same += at; there = there?.let { ChatCopies.Copy(it.held, at) } }
     }
 
@@ -33,7 +39,7 @@ class ChatKeptTest {
         var ready = 0
 
         init {
-            line.onChange = { kept.told(); drawn += line.items.map { it.id } }
+            line.onChange = { kept.told(it.gone); drawn += line.items.map { it.id } }
             line.onEnd = { kept.parted() }
             kept.read { ready++ }
         }
@@ -194,6 +200,72 @@ class ChatKeptTest {
         next.kept.leaves()
         delay(20)
         assertEquals(1, shelf.written.size)
+    }
+
+    /** A program that began anew, or was not asked for a while, tells the last part alone: what is further up was here, and stays. */
+    @Test fun whatWasFurtherUpStaysWhereTheLastPartAloneIsToldAnew() = played { program ->
+        val shelf = Shelf()
+        val first = Phone(this, shelf)
+        delay(20)
+        for (n in 1..300) program.items["w$n"] = words("w$n", n)
+        program.part = JSONObject().put("from", 1).put("more", false)
+        program.opens(first)
+        delay(120)
+        assertEquals(300, shelf.there!!.held.items.size)
+
+        // Two hours later, in another run of the program.
+        clock += 2 * 3_600_000L
+        program.epoch = "l"
+        for (n in 301..305) program.items["w$n"] = words("w$n", n)
+        program.longAgo += (1..265).map { "w$it" }
+        program.part = JSONObject().put("from", 266).put("more", true)
+        val next = Phone(this, shelf)
+        delay(30)
+        assertEquals(300, next.drawn.last().size)
+        program.opens(next)
+        assertEquals("the screen has what was told", 40, next.drawn.last().size)
+        next.kept.leaves()
+        delay(30)
+        val copy = shelf.there!!.held
+        assertEquals((1..305).map { "w$it" }, copy.items.map { it.id })
+        assertEquals(listOf(1.0, false, "l"), listOf(copy.floor, copy.more, copy.epoch))
+        // And so with all that is told from then on, of which some goes again: also from what is not on the screen.
+        program.set(words("w306", 306))
+        program.leaves(listOf("w20", "w306"))
+        delay(120)
+        assertEquals((1..305).filter { it != 20 }.map { "w$it" }, shelf.there!!.held.items.map { it.id })
+
+        // Where more came than was told, nobody knows what is between: the last part stands alone.
+        program.epoch = "m"
+        for (n in 400..500) program.items["w$n"] = words("w$n", n)
+        program.longAgo += (266..460).map { "w$it" }
+        program.part = JSONObject().put("from", 461).put("more", true)
+        val last = Phone(this, shelf)
+        delay(30)
+        program.opens(last)
+        delay(120)
+        assertEquals((461..500).map { "w$it" }, shelf.there!!.held.items.map { it.id })
+        assertTrue(shelf.there!!.held.more)
+    }
+
+    /** What stands there then is how it was, and is not said to be of now. */
+    @Test fun whereThereIsNoRoomTheCopyOfBeforeKeepsItsTime() = played { program ->
+        val shelf = Shelf()
+        val phone = Phone(this, shelf)
+        delay(20)
+        program.opens(phone)
+        program.set(words("a", 1))
+        delay(120)
+        shelf.full = true
+        clock += 3_600_000
+        program.set(words("b", 2))
+        delay(120)
+        clock += 60_000
+        phone.kept.leaves()
+        delay(20)
+        assertEquals("it is tried once more", listOf(1, 2, 2), shelf.written.map { it.first })
+        assertEquals(emptyList<Long>(), shelf.same)
+        assertEquals(1_000_000_000L, shelf.there!!.at)
     }
 
     /** Its agent goes on with it under another name, as after a going back: it is kept under that too, also where nothing else of it changed. */

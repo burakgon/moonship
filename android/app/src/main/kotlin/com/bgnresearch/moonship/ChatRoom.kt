@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
@@ -125,10 +126,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     private inner class Stays(private val copies: ChatCopies) : ChatKept.Store, ChatShelf.Kept {
         private val may get() = host.app.has(host.id) && host.sidebar.named(terminal) == chat
         override suspend fun read() = copies.read(host.id, chat)
-        override suspend fun write(held: ChatHeld, at: Long) { if (may) copies.write(host.id, chat, held, at) }
+        override suspend fun write(held: ChatHeld, at: Long) = may && copies.write(host.id, chat, held, at)
         override suspend fun same(at: Long) { if (may) copies.same(host.id, chat, at) }
-        override suspend fun find(id: String) = copies.picture(host.id, chat, id)
-        override suspend fun keep(id: String, called: String, picture: ByteArrayOutputStream) = if (may) copies.keep(host.id, chat, id, called, picture) else null
+        override suspend fun find(id: String, into: File) = copies.picture(host.id, chat, id, into)
+        override suspend fun keep(id: String, called: String, picture: ByteArrayOutputStream) { if (may) copies.keep(host.id, chat, id, called, picture) }
     }
     private val stays = if (host.app.has(host.id)) Stays(host.app.copies) else null
     /** The pictures of the conversation, as far as they are on this phone. */
@@ -401,7 +402,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
 
     private fun changed(change: ChatChange) {
-        kept.told()
+        kept.told(change.gone)
         if (change.grew && grew(change.items)) return
         val before = items
         val met = ready
@@ -440,6 +441,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (change.reset) {
             back.forget()
             linked.forget()
+        }
+        // Told anew from a later place on, it lacks what somebody began to read meanwhile: that comes, and they are there again.
+        if (change.reset && !another) stand.reads?.takeIf { key -> key.drop(1).let { id -> line.item(id) == null && before.any { it.id == id } } }?.let { key ->
+            val under = stand.under
+            turns.reach(key.drop(1), most = 3) { goTo = Jump(key, under = under) }
         }
         stand.heard(items, change.reset)
         leftOff.told(items, ready)
@@ -510,11 +516,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         }
     }
 
-    /** How many of the last items it is told where that is not what changed since: with those from where somebody reads on. */
-    private fun wanted(): Int {
-        val at = stand.place?.let { key -> items.indexOfLast { it.id == key.drop(1) } } ?: -1
-        return if (at < 0) LAST else (items.size - at + LAST / 2).coerceIn(LAST, ChatCopies.ITEMS)
-    }
+    /** How many of the last items it is told where that is not what changed since. Where somebody reads further up, as many as there may be: how many came under what they read nobody knows here. */
+    fun wanted(): Int = if (stand.place == null) LAST else ChatCopies.ITEMS
 
     /** Whether a chat that is said not to be there is only late: its computer's list names it. One that has much to do needs longer to begin to follow a
      * conversation than it waits for that. Said a few times in a row, it is believed. */

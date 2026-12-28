@@ -39,6 +39,31 @@ class ChatHeld internal constructor(
         return listOf(head.toString()) + shown.map { told[it]!! }
     }
 
+    /** It with what lay in front of it in the copy of [before]. Told anew, a conversation begins with its last part, and what is further up is as it was: the two meet where an item that is held here without
+     * a gap is one that was held so there, in the same place. Where there is none, nobody knows what lay between them, and this stands alone. No more than [most] items come in front. */
+    fun after(before: ChatHeld, most: Int): ChatHeld {
+        val first = if (more) items.firstOrNull { floor == null || it.at >= floor } else null
+        if (first == null || before.items.none { it.at < first.at }) return this
+        val own = items.associateBy { it.id }
+        if (before.items.none { it.at >= maxOf(first.at, before.floor ?: first.at) && own[it.id]?.at == it.at }) return this
+        val all = before.items.filter { it.at < first.at && it.id !in own }
+        val front = all.takeLast(most)
+        if (front.isEmpty()) return this
+        // Which turns have more in them than is held: as it was told here, or there of those that this part does not reach back to.
+        val lacks = HashMap(before.left.filterKeys { turn -> own[turn].let { it == null || it.at < first.at } })
+        // What went on then and is not told of any more is over: how it ended is asked for with its turn.
+        val told = (front.filterNot { it.unsettled } + items).sortedBy { it.at }
+        for (one in front) if (one.unsettled && one.turn != null && told.any { it.id == one.turn && it.json.has("end") })
+            lacks.getOrPut(one.turn) { before.items.count { it.kind == "step" && it.turn == one.turn } }
+        val cut = front.size < all.size
+        val begins = if (cut) maxOf(front.first().at, before.floor ?: front.first().at) else before.floor
+        return ChatHeld(hello, epoch, n, state, begins, cut || before.more, folds || before.folds, lacks + left, told)
+    }
+
+    /** It without what is [gone] from the conversation since. */
+    fun without(gone: Set<String>): ChatHeld =
+        if (items.none { it.id in gone }) this else ChatHeld(hello, epoch, n, state, floor, more, folds, left - gone, items.filter { it.id !in gone })
+
     /** Where to begin rather than at [from], so that the first turn there is whole: with the message that opened it. There itself where that would leave out more than half. */
     private fun begins(from: Int): Int {
         val turn = (from until items.size).firstOrNull { items[it].kind == "turn" && items[it].within == null } ?: return from
