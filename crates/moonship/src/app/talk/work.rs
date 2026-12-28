@@ -1,5 +1,7 @@
 //! What goes on by itself in a chat, as the list over the field has it, which
-//! the line there opens. A sub-agent stands there by what it was begun for,
+//! the line there opens. It has room of its own in the chat and covers
+//! nothing, unless something is asked meanwhile or the chat is too low for
+//! that. A sub-agent stands there by what it was begun for,
 //! and under that what it does now; those that ended beside the ones at work
 //! come after them, the worst first, with what came of each (0.48). A command
 //! in the background is one line. There may be any number of them: the list
@@ -29,8 +31,11 @@ const PAD: f64 = 6.;
 const RULE: f64 = 9.;
 const FOOT: f64 = 36.;
 /// The most of the rows in sight: half of one at the end says that there are
-/// more.
+/// more. The most of the chat the list takes for itself, and the gap to the
+/// line under it.
 const MOST: f64 = 381.;
+const PART: f64 = 0.4;
+const GAP: f64 = 6.;
 
 /// What goes on by itself: a sub-agent, or a command in the background.
 #[derive(Debug, Clone, PartialEq)]
@@ -150,20 +155,43 @@ impl Talk {
         self.reading.works.iter().chain(&self.reading.over)
     }
 
-    /// The list over the line, as high as there is room and need.
+    /// How high all its rows are, in points, and Stop All under them.
+    fn list_whole(&self) -> (f64, f64) {
+        let rows = 2. * PAD + self.listed().map(Work::high).sum::<f64>() + if self.reading.over.is_empty() { 0. } else { RULE };
+        (rows, if self.reading.works.iter().filter(|work| work.stop).count() >= 2 { FOOT } else { 0. })
+    }
+
+    /// How high the list that is open stands over the line, with the gap
+    /// between them, where the chat has `spare` of its `room` points left:
+    /// what goes on, or else what the agent does, one at a time.
+    pub(super) fn lists_high(&self, spare: f64, room: f64) -> f64 {
+        let shows = self.reading.listed && self.panel.is_none() && self.approval().is_none() && !self.question_shown();
+        let (rows, foot) = self.list_whole();
+        let most = (MOST + foot).min(room * PART).min(spare - GAP);
+        let high = if shows && most >= (rows + foot).min(TWO + 2. * PAD + foot) { (rows + foot).min(most) + GAP } else { 0. };
+        self.reading.list_high.set(high);
+        high + self.todos_high(if high > 0. { 0. } else { spare }, room)
+    }
+
+    /// The list over the line, as high as there is room and need: in the
+    /// place the dock has for it, else over the conversation.
     fn list_place(&self, frame: &Frame) -> Option<List> {
         if !self.reading.listed || frame.strip.height == 0 {
             return None;
         }
         let px = |v: f64| frame.px(v);
         let on = self.reading.works.len();
-        let all = self.reading.works.iter().filter(|work| work.stop).count() >= 2;
-        let foot = if all { FOOT } else { 0. };
-        let whole = 2. * PAD + self.listed().map(Work::high).sum::<f64>() + if self.reading.over.is_empty() { 0. } else { RULE };
-        let room = f64::from(frame.strip.y - frame.feed.y) / frame.scale - 16. - foot;
-        let seen = whole.min(MOST).min(room.max(TWO + 2. * PAD));
+        let (whole, foot) = self.list_whole();
+        let own = Some(self.reading.list_high.get()).filter(|high| *high > 0.).zip(self.reading.line_row);
+        let (seen, low) = match own {
+            Some((high, row)) => (whole.min(high - GAP - foot), row.y - px(GAP)),
+            None => {
+                let room = f64::from(frame.strip.y - frame.feed.y) / frame.scale - 16. - foot;
+                (whole.min(MOST).min(room.max(TWO + 2. * PAD)), frame.strip.y - px(GAP))
+            }
+        };
         let height = px(seen) + px(foot);
-        let card = Rect { x: frame.column.x, y: frame.strip.y - height - px(6.), width: frame.column.width, height };
+        let card = Rect { x: frame.column.x, y: low - height, width: frame.column.width, height };
         let most = whole - seen;
         let mut y = PAD - self.reading.scrolled.clamp(0., most);
         let mut rule = None;
@@ -179,7 +207,7 @@ impl Talk {
             let stop = work.stop.then(|| Rect { x: row.x + row.width - px(62.), y: row.y + (row.height - px(24.)) / 2, width: px(54.), height: px(24.) });
             rows.push((row, stop));
         }
-        let all = all.then(|| Rect { x: card.x + card.width - px(PAD + 78.), y: card.y + px(seen) + (px(foot) - px(PAD) - px(24.)) / 2, width: px(70.), height: px(24.) });
+        let all = (foot > 0.).then(|| Rect { x: card.x + card.width - px(PAD + 78.), y: card.y + px(seen) + (px(foot) - px(PAD) - px(24.)) / 2, width: px(70.), height: px(24.) });
         let inside = Rect { x: card.x + 1, y: card.y + 1, width: card.width - 2, height: px(seen) - 2 };
         Some(List { card, inside, most, rows, rule, all })
     }
@@ -203,6 +231,10 @@ impl Talk {
             return self.scroll_todos(frame, x, y, dy);
         }
         let list = self.list_place(frame).filter(|list| list.card.contains(x, y))?;
+        // With all of it in sight in its own room the wheel is the chat's.
+        if list.most == 0. && !self.reading.list_floats() {
+            return None;
+        }
         Some(self.list_by(list.most, dy))
     }
 
@@ -222,7 +254,12 @@ impl Talk {
     pub(super) fn paint_list(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
         let Some(list) = self.list_place(frame) else { return };
         let c = &t.chrome;
-        card::small(list.card, 12., frame.scale, t, p.marks);
+        if self.reading.list_floats() {
+            card::small(list.card, 12., frame.scale, t, p.marks);
+        } else {
+            let r = list.card;
+            p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: p.px(10.) as u16, line: p.px(1.).max(1) as u16, color: c.edge });
+        }
         if let Some(all) = list.all {
             let lit = self.reading.hover == Some(Spot::HaltAll);
             p.fill(all, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));

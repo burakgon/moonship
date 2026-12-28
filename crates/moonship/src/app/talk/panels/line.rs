@@ -159,9 +159,10 @@ impl Talk {
         if self.line_shown() { AIR } else { 0. }
     }
 
-    /// What the line takes over the field, with the agent's list over it.
+    /// What the line takes over the field, with the list that stands open
+    /// over it.
     pub(in crate::app::talk) fn line_room(&self) -> f64 {
-        if self.line_shown() { ROOM + self.reading.todos.high() } else { 0. }
+        if self.line_shown() { ROOM + self.reading.todos.high() + self.reading.list_high.get() } else { 0. }
     }
 
     /// Whether the list of a part stands open.
@@ -177,7 +178,7 @@ impl Talk {
         match part {
             Part::Todos => {
                 let todos = &self.reading.todos;
-                format!("To-dos: {} of {} done. Press {}", todos.done(), todos.steps.len(), if super::super::todos::open() { "to fold the list" } else { "for the list" })
+                format!("To-dos: {} of {} done. Press {}", todos.done(), todos.steps.len(), if self.reading.todos.high() > 0. { "to fold the list" } else { "for the list" })
             }
             Part::Work => "What goes on by itself now. Press for the list, with Stop".to_owned(),
         }
@@ -271,7 +272,7 @@ impl Talk {
             _ => None,
         };
         self.paint_above(frame, p, t, self.spin, hover.as_ref());
-        Some(self.paint_todos(frame, p, t, row.y))
+        Some(self.paint_todos(frame, p, t, row.y) - frame.px(self.reading.list_high.get()))
     }
 
     /// Draws the line, `hover` the part under the pointer.

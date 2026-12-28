@@ -157,6 +157,12 @@ impl Talk {
         high
     }
 
+    /// Whether the list stands open but for the one of what goes on, which has
+    /// its place.
+    pub(super) fn todos_kept(&self) -> bool {
+        open() && self.reading.todos.high() == 0. && !self.reading.list_floats()
+    }
+
     /// Opens the lists of all chats, or folds them.
     pub(super) fn toggle_todos(&mut self) {
         choose(!open());

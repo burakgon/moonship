@@ -136,10 +136,11 @@ impl Talk {
         let field = if self.fieldless() { 0. } else { self.composer.card_height_with(width, scale, self.own_field()) };
         let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
-        // The line of what goes on, right over the field (0.30), and the
-        // agent's list over that (0.49).
+        // The line of what goes on, right over the field (0.30), and over
+        // that the list of it that is open.
         let line = if self.line_shown() { super::panels::line::ROOM } else { 0. };
-        let line = line + if line > 0. { self.todos_high((room - FEED_LEAST - field - notices - line).max(0.), room) } else { 0. };
+        self.reading.list_high.set(0.);
+        let line = line + if line > 0. { self.lists_high((room - FEED_LEAST - field - notices - line).max(0.), room) } else { 0. };
         // A panel over the field takes what it needs of what the feed can
         // spare, after the field itself.
         let panel = self.panel.as_ref().filter(|_| !self.question_shown()).map_or(0., |o| {

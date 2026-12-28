@@ -160,6 +160,9 @@ fn sub_agents_that_began_long_ago_are_counted_as_the_chat_opens_and_can_be_gone_
     assert!(app.scene().contains("Look at all of it"), "{}", app.scene());
 }
 
+/// It has room of its own between the chat and its line, which stays where it
+/// is, and goes when that is pressed again or with Escape; not as one of its
+/// rows, or the chat, is pressed.
 #[test]
 fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ended() {
     let host = Client::new();
@@ -172,9 +175,12 @@ fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ende
     let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
     let mut app = open(&host);
     see(&mut app, "10 sub-agents working");
+    let stood = rect_of(&app.scene(), "talk-line-work ");
     app.click(&format!("talk-line-work {id}"));
     see(&mut app, "\ntalk-works ");
     let scene = app.scene();
+    let [feed, list, line] = ["talk-feed ", "talk-works ", "talk-line-work "].map(|part| rect_of(&scene, part));
+    assert!(feed[1] + feed[3] <= list[1] && list[1] + list[3] <= line[1] && line == stood, "{scene}");
     assert!(scene.contains("Look at a1 · Run the tests") && scene.contains("Look at a2 · Sub-agent"), "{scene}");
     assert!(!scene.contains("\ntalk-work a10 "), "more than are seen at once: {scene}");
     // The wheel over it moves it to those that ended, the worst first.
@@ -184,5 +190,12 @@ fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ende
     let scene = app.scene();
     assert!(scene.contains("Look at a10 · Sub-agent") && scene.contains("Look at e2 · You’ve hit your weekly limit ended Failed") && scene.contains("Look at e1 · Nothing is wrong there. ended Done"), "{scene}");
     assert!(rect_of(&scene, "talk-work e2 ")[1] < rect_of(&scene, "talk-work e1 ")[1], "{scene}");
-    assert!(scene.contains("follow true"), "the chat under it stays: {scene}");
+    assert!(scene.contains("follow true"), "the chat over it stays: {scene}");
+    app.click("talk-work e1");
+    app.click("talk-said u1");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(app.scene().contains("\ntalk-work e1 "), "{}", app.scene());
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\ntalk-works "));
+    assert_eq!(rect_of(&app.scene(), "talk-line-work "), stood);
 }

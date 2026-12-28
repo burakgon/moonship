@@ -18,6 +18,7 @@ use crate::app::text_field::TextField;
 use crate::app::theme::Theme;
 use crate::chat::diff;
 use crate::chat::js::J;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -102,8 +103,10 @@ pub struct Reading {
     /// The conversation's name: its Terminal's, as the window last drew it.
     pub title: String,
     pub about: Option<Anchor>,
-    /// The strip's list is open.
+    /// The strip's list is open; and how high it stands in the chat with the
+    /// gap under it, in points: nothing where it lies over the conversation.
     pub listed: bool,
+    pub list_high: Cell<f64>,
     /// Where the line over the field was put last (parity, 0.30).
     pub line_row: Option<Rect>,
     pub hover: Option<Spot>,
@@ -164,8 +167,22 @@ impl Reading {
         self.listed = false;
     }
 
+    /// Whether the strip's list, while it is open, lies over the
+    /// conversation.
+    pub fn list_floats(&self) -> bool {
+        self.list_high.get() == 0.
+    }
+
+    /// Puts away what lies over the conversation; whether anything did. A
+    /// list with room of its own stays, until its chip is pressed again.
+    pub fn put_away(&mut self) -> bool {
+        let floats = self.listed && self.list_floats();
+        self.listed &= !floats;
+        self.about.take().is_some() || floats
+    }
+
     fn toggle_about(&mut self, anchor: Anchor) {
-        self.listed = false;
+        self.listed &= !self.list_floats();
         self.about = if self.about == Some(anchor) { None } else { Some(anchor) };
     }
 }
@@ -550,7 +567,7 @@ impl Talk {
         match spot {
             Spot::Title => self.toggle_about(Anchor::Head),
             Spot::More => {
-                self.reading.close();
+                self.reading.put_away();
                 if let Some(r) = self.reading.more_at {
                     self.wants.push(Want::Reading(Read::More(self.terminal, r)));
                 }
@@ -561,12 +578,17 @@ impl Talk {
                 self.reading.listed = !self.reading.listed;
                 self.reading.scrolled = 0.;
             }
+            // The two lists have one place: a press on the chip of one that
+            // the other keeps from it brings it back.
             Spot::Line(Part::Todos) => {
+                let kept = self.reading.listed && self.todos_kept();
                 self.reading.close();
-                self.toggle_todos();
+                if !kept {
+                    self.toggle_todos();
+                }
             }
             Spot::Work(id) => {
-                self.reading.listed = false;
+                self.reading.listed &= !self.reading.list_floats();
                 self.opened.steps.insert(id.clone());
                 self.opened.rev += 1;
                 self.reading.bring = Some(id.clone());
@@ -601,7 +623,7 @@ impl Talk {
 
     /// The name is written anew in its place, all of it selected.
     pub(super) fn start_renaming(&mut self) {
-        self.reading.close();
+        self.reading.put_away();
         self.reading.renaming = Some(TextField::new(self.reading.title.clone(), true));
     }
 
@@ -902,15 +924,11 @@ impl Talk {
     /// A press outside a card that is open puts it away, and does nothing
     /// else; whether it did.
     pub(super) fn read_put_away(&mut self, hit: Option<&super::view::Hit>) -> bool {
-        if !self.reading.card_open() {
+        if self.reading.about.is_none() && !(self.reading.listed && self.reading.list_floats()) {
             return false;
         }
         let inside = matches!(hit, Some(super::view::Hit::Read(spot)) if spot.in_card() || matches!(spot, Spot::Line(Part::Work | Part::Todos) | Spot::Title));
-        if inside {
-            return false;
-        }
-        self.reading.close();
-        true
+        !inside && self.reading.put_away()
     }
 }
 

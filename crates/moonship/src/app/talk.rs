@@ -372,8 +372,7 @@ impl Talks {
     pub fn close_cards(&mut self) -> bool {
         let mut closed = false;
         for talk in self.talks.get_mut() {
-            closed |= talk.reading.card_open();
-            talk.reading.close();
+            closed |= talk.reading.put_away();
         }
         closed
     }
