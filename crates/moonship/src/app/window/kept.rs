@@ -31,7 +31,15 @@ pub(super) enum Part {
 }
 
 /// What is copied, of which conversation, and where the answer comes.
-type Copying = (Part, Talked, mpsc::Receiver<Result<Told, String>>);
+type Copying = (Part, Talked, Goes, mpsc::Receiver<Result<Told, String>>);
+
+/// Where it goes: to the clipboard, or into the message of the chat of a
+/// Terminal here.
+#[derive(Clone, Copy)]
+enum Goes {
+    Copied,
+    Named(u32),
+}
 
 /// What its computer was asked.
 #[derive(Default)]
@@ -79,6 +87,16 @@ impl Viewer {
             link.session.clone_from(&conversation.id);
             return self.copy_and_say(view, &if part == Part::Id { link.session } else { link.words() });
         }
+        self.ask_of(view, route, which, part, link, Goes::Copied);
+    }
+
+    /// Names the conversation of Terminal `id` of a computer in the message of
+    /// the chat of `target`, once its computer said which one it is.
+    pub(super) fn name_once_told(&mut self, view: View, route: Connection, id: u32, link: Talked, target: u32) {
+        self.ask_of(view, route, Which::Open(id), Part::Link, link, Goes::Named(target));
+    }
+
+    fn ask_of(&mut self, view: View, route: Connection, which: Which, part: Part, link: Talked, goes: Goes) {
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let asking = std::thread::Builder::new().name("conversation".into()).spawn(move || {
@@ -91,7 +109,7 @@ impl Viewer {
             }
         });
         match asking {
-            Ok(_) => self.kept.copying = Some((part, link, rx)),
+            Ok(_) => self.kept.copying = Some((part, link, goes, rx)),
             Err(_) => self.tell_failure(view, look::UNREAD),
         }
     }
@@ -156,13 +174,19 @@ impl Viewer {
 
     /// Takes what the computers answered.
     pub(super) fn tend_kept(&mut self, view: View) {
-        if let Some((part, _, answer)) = &self.kept.copying {
-            let (part, told) = (*part, answer.try_recv());
+        if let Some((part, _, goes, answer)) = &self.kept.copying {
+            let (part, goes, told) = (*part, *goes, answer.try_recv());
             if !matches!(told, Err(mpsc::TryRecvError::Empty)) {
-                let link = self.kept.copying.take().map(|(_, link, _)| link);
+                let link = self.kept.copying.take().map(|(_, link, ..)| link);
                 let words = told.unwrap_or_else(|_| Err(look::UNREAD.into())).and_then(|told| part.of(&told));
                 match words.map(|words| link.filter(|_| part == Part::Link).map(|link| Talked { session: words.clone(), ..link }.words()).unwrap_or(words)) {
-                    Ok(words) => self.copy_and_say(view, &words),
+                    Ok(words) => match goes {
+                        Goes::Copied => self.copy_and_say(view, &words),
+                        Goes::Named(target) => {
+                            self.talks.name_in(&self.connection, target, &words);
+                            view.request_frame();
+                        }
+                    },
                     Err(why) => self.tell_failure(view, &why),
                 }
             }

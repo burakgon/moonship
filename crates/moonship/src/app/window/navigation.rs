@@ -105,6 +105,7 @@ impl Viewer {
     /// Esc then, which stops an agent or refuses what it asks.
     pub(super) fn let_go(&mut self, view: View) -> bool {
         let Some(bar) = &mut self.bar else { return false };
+        self.carried_row = None;
         let mut had = bar.cancel_drag() | self.held.take().is_some();
         match self.pressed {
             Some(Pressed::Edge { width, right, .. }) => {
@@ -280,7 +281,7 @@ impl Viewer {
     /// sides: before anything the card shows gets the event.
     pub(super) fn chrome_input(&mut self, view: View, event: &Event) -> bool {
         if matches!(event, Event::Focus(false) | Event::Resized { .. } | Event::Command(_)) || self.chrome_blocked() {
-            self.held = None;
+            (self.held, self.carried_row) = (None, None);
             return false;
         }
         let Event::Mouse(m) = event else { return false };
@@ -330,12 +331,18 @@ impl Viewer {
                 }
                 self.pressed = None;
                 self.context = None;
+                if matches!(hit, Some(Held::List(_))) {
+                    self.carry_row((m.x, m.y));
+                }
                 self.held = hit;
                 self.point_bar(view, m.x, m.y);
                 true
             }
             MouseKind::Up => {
                 let Some(held) = self.held.take() else { return false };
+                if self.drop_row(view, (m.x, m.y)) {
+                    return true;
+                }
                 // The second click of a double click does nothing more:
                 // where the first one's was, something else may be now.
                 if left && m.clicks <= 1 && hit.as_ref() == Some(&held) {
@@ -349,7 +356,13 @@ impl Viewer {
                 }
                 true
             }
-            MouseKind::Dragged => self.held.is_some(),
+            MouseKind::Dragged => {
+                let held = self.held.is_some();
+                if held {
+                    self.carry_on_row(view, (m.x, m.y));
+                }
+                held
+            }
         }
     }
 

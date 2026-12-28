@@ -42,6 +42,7 @@ mod bar_account;
 mod pull_tabs;
 mod pulls_page;
 mod named_rows;
+mod named_in_chat;
 mod naming;
 mod of_message;
 mod projects_page;
@@ -598,6 +599,7 @@ fn open(
         pressed: None,
         find_card: Default::default(),
         held: None,
+        carried_row: None,
         key: false,
         // Control mode never puts its window on screen, so assume visible
         // until `visible off` simulates hiding/minimization.
@@ -1302,6 +1304,8 @@ pub(super) struct Viewer {
     size: (usize, usize),
     pressed: Option<Pressed>,
     held: Option<navigation::Held>,
+    /// The conversation whose row is held, to be dragged into a message.
+    carried_row: Option<named_in_chat::Carried>,
     find_card: find_card::Card,
     /// The window is at the front, taking keys; whether it is on screen (in
     /// control mode, simulated via `visible`); and the Terminal last told that
@@ -2330,12 +2334,12 @@ impl Viewer {
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
                 super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
+                super::talk::Want::Command(_, Command::AddToChat) => self.add_to_chat(view),
+                super::talk::Want::Command(id, command) => self.takeback_for(view, id, command),
                 super::talk::Want::PressPage(spot) => self.press_drawn(view, spot),
                 super::talk::Want::PageTold(page, call, told) => self.webs.tells(page, call, told),
             }
         }
-                super::talk::Want::Command(_, Command::AddToChat) => self.add_to_chat(view),
-                super::talk::Want::Command(id, command) => self.takeback_for(view, id, command),
         self.aloud_folds();
     }
 
@@ -2996,10 +3000,23 @@ impl Viewer {
                             }
                         }
                         MouseKind::Dragged if dragged => {
+                            let named = self.field_for_tab(id, (mouse.x, mouse.y)).is_some();
                             if let Some(bar) = &mut self.bar {
                                 bar.drag_to((mouse.x, mouse.y));
+                                if named {
+                                    bar.drops_nowhere();
+                                }
                                 view.request_frame();
                             }
+                        }
+                        // Into the message it is let go over, named there.
+                        MouseKind::Up if dragged && let Some(target) = self.field_for_tab(id, (mouse.x, mouse.y)) => {
+                            if let Some(bar) = &mut self.bar {
+                                bar.cancel_drag();
+                            }
+                            let here = self.connection.name().to_owned();
+                            self.name_talk(view, &here, id, target);
+                            view.request_frame();
                         }
                         MouseKind::Up if dragged => {
                             if let Some(bar) = &mut self.bar {
@@ -4297,6 +4314,7 @@ impl Viewer {
         self.describe_link(&mut rows);
         self.describe_addresses(&mut rows);
         self.describe_drops(&mut rows);
+        self.describe_carried_row(&mut rows);
         self.describe_snapping(&mut rows);
         if let Some(bar) = &self.bar {
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
@@ -4703,6 +4721,7 @@ impl Viewer {
                 self.talks.draw_cards_over(&self.connection, bar, &self.theme, &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale });
             }
         }
+        self.draw_carried_row(&mut over);
         if waiting && !self.starting.writing() && !self.connection.disconnected() && let Some(bar) = &self.bar {
             let main = bar.main_area();
             over.push(Mark::Label { text: Cow::Borrowed("Loading terminal…"), style: Style::Entry, size: Size::USUAL, x: main.x,

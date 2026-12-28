@@ -5,7 +5,6 @@
 
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::projects::way;
 use crate::app::talk::{Fill, Quote};
 
 /// How long a browser page is given to tell what is selected on it.
@@ -94,13 +93,7 @@ impl Viewer {
     pub(super) fn add_to_chat(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
         let focus = bar.terminal_in_front();
-        // Where files go by repository one is named by the way to it from the
-        // folder its agent works in: its path alone can be another's.
-        let named = |near: u32, folder: &str, path: String| {
-            let agents = self.chat_beside(near).and_then(|chat| bar.works_in(chat));
-            let way = agents.filter(|_| bar.projects.workspace(near).is_some_and(|ws| ws.by_repository())).map(|agents| way(agents, folder));
-            way.filter(|way| !way.is_empty()).map_or(path.clone(), |way| format!("{way}/{path}"))
-        };
+        let named = |near: u32, folder: &str, path: String| self.path_for_chat(near, folder, path);
         let found: Result<(Quote, u32), &str> = if let Some(changes) = &self.changes {
             let near = focus.unwrap_or(changes.home.terminal);
             changes.chat_quote().map(|(from, text)| (Quote { from: named(near, &changes.home.folder, from), text, code: Some("diff".into()), ..Quote::default() }, near)).ok_or("Select lines of the diff to add them to a chat.")
@@ -181,7 +174,7 @@ impl Viewer {
 
     /// The chat a quote of Terminal `id` goes to: its own, or that of its
     /// workspace looked at last.
-    fn chat_beside(&self, id: u32) -> Option<u32> {
+    pub(super) fn chat_beside(&self, id: u32) -> Option<u32> {
         let bar = self.bar.as_ref()?;
         if self.talks.shows(&self.connection, bar, id) == Some(true) {
             return Some(id);

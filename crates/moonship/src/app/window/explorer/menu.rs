@@ -1,6 +1,7 @@
 //! Context actions stay bound to the computer and the files the user clicked.
 //! A remote path is never interpreted as a local path.
 use super::*;
+use crate::app::projects::way;
 const MENU: isize = 1 << 19;
 
 /// What an item of the tree's menus does, by its number after `MENU`.
@@ -27,8 +28,10 @@ enum Do {
     OpenInMenu,
     /// A shell in the folder, as it is.
     Shell,
+    /// Named in the message of the chat beside it (0.53).
+    AddToChat,
 }
-const ALL: [Do; 19] = [
+const ALL: [Do; 20] = [
     Do::Open,
     Do::Side,
     Do::Find,
@@ -48,6 +51,7 @@ const ALL: [Do; 19] = [
     Do::OpenIn,
     Do::OpenInMenu,
     Do::Shell,
+    Do::AddToChat,
 ];
 
 pub(super) struct Target {
@@ -140,7 +144,13 @@ impl Viewer {
             items.push(item("New Terminal Here", Do::Shell));
             items.push(MenuItem::Separator);
         }
+        // What the chat beside them can be told of, where there is one.
+        let tells = tree.source.as_ref().is_some_and(|source| self.chat_beside(source.at.terminal).is_some());
         if paths.len() > 1 {
+            if tells {
+                items.push(item("Add to Chat", Do::AddToChat));
+                items.push(MenuItem::Separator);
+            }
             items.push(item(format!("Duplicate {} Items", paths.len()), Do::Duplicate));
             items.push(item("Copy Relative Paths", Do::RelativePath));
             items.push(item("Copy Paths", Do::Path));
@@ -157,6 +167,9 @@ impl Viewer {
                 if tree.badge(row).is_some() {
                     items.push(item("Review Changes", Do::Review));
                 }
+            }
+            if tells {
+                items.push(item("Add to Chat", Do::AddToChat));
             }
             if whole {
                 items.push(MenuItem::Separator);
@@ -289,6 +302,20 @@ impl Viewer {
             Do::RelativePath | Do::Path => {
                 self.explorer.selected = target.paths.iter().cloned().collect();
                 self.copy_chosen(view, what == Do::RelativePath);
+            }
+            Do::AddToChat => {
+                let tree = &self.explorer;
+                let base = target.source.at.folder.clone();
+                let files = target.paths.iter().filter_map(|path| {
+                    let (at, inner) = tree.within(path)?;
+                    let folder = &tree.roots[at].source.at.folder;
+                    Some((folder.clone(), inner.to_owned(), if tree.several() { way(&base, folder) } else { String::new() }))
+                });
+                // Of several repositories where the agent works over all of
+                // them, by the way from the folder that has them.
+                let by_repository = bar.projects.workspace(id).is_some_and(|ws| ws.by_repository());
+                let files = files.map(|(folder, path, way)| if by_repository || way.is_empty() { (folder, path) } else { (folder, if path.is_empty() { way } else { format!("{way}/{path}") }) }).collect();
+                self.name_files(view, id, files);
             }
             Do::Shell if target.directory || target.paths.is_empty() => {
                 let Some(folder) = full.to_str() else { return true };

@@ -1344,6 +1344,19 @@ impl Bar {
         self.drag.is_some()
     }
 
+    /// Where the pointer has the tab that is dragged.
+    pub fn drag_place(&self) -> Option<(f64, f64)> {
+        self.drag.as_ref().map(|drag| drag.at)
+    }
+
+    /// What is dragged is over something else that takes it: no place among
+    /// the tabs and the Panes.
+    pub fn drops_nowhere(&mut self) {
+        if let Some(drag) = &mut self.drag {
+            drag.drop = None;
+        }
+    }
+
     pub fn cancel_drag(&mut self) -> bool {
         self.drag.take().is_some()
     }

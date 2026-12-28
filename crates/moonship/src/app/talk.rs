@@ -83,11 +83,11 @@ mod other_branch;
 pub(crate) mod others;
 mod drafts;
 pub(crate) mod panel;
-mod parts;
 mod packed;
+mod parts;
 mod pasted_links;
-mod paths;
 mod pasted_pictures;
+mod paths;
 mod pace;
 pub(crate) mod pills;
 mod place;
@@ -100,10 +100,10 @@ mod printed;
 pub mod pulls;
 mod question;
 mod ran;
+mod replacing;
 mod return_key;
 mod rising;
 mod reading;
-mod replacing;
 mod secret;
 mod rich;
 pub(crate) mod under;
@@ -131,16 +131,16 @@ pub(crate) mod text;
 mod there;
 mod todos;
 mod turns;
-mod unheard;
 mod two_named;
+mod unheard;
 mod unsent;
 mod weighs;
 pub(crate) mod view;
 mod server_asks;
 mod waits;
+mod whole;
 mod whose;
 pub(crate) mod visual;
-mod whole;
 mod work;
 mod writing;
 pub(crate) mod panels;
@@ -1321,6 +1321,9 @@ impl Talks {
             Event::Text(text) => {
                 talk.selection = None;
                 talk.insert(text);
+                if self.spells {
+                    talk.replaces(text);
+                }
             }
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
@@ -1335,6 +1338,7 @@ impl Talks {
                         }
                     }
                 }
+            },
             Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
                 line.composing = text.clone();
                 line.composing_cursor = *selected;
@@ -1831,6 +1835,36 @@ impl Talks {
                 self.fills.push((route.clone(), terminal, fill));
             }
         }
+    }
+
+    /// Puts words that name something where one types in the chat of
+    /// `terminal`, blanks between them and what stands beside them; into one
+    /// that is not made yet as soon as it is.
+    pub fn name_in(&mut self, route: &Connection, terminal: u32, words: &str) {
+        let talk = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready);
+        let Some(talk) = talk else { return self.fill(route, terminal, Fill { text: format!("{words} "), ..Fill::default() }) };
+        if talk.fieldless() {
+            return;
+        }
+        talk.glance = None;
+        let _size = size::held();
+        let field = &talk.field().field;
+        let at = field.selection().map_or(field.cursor, |(from, _)| from);
+        let apart = field.value.get(..at).and_then(|before| before.chars().next_back()).is_some_and(|before| !before.is_whitespace());
+        talk.insert(&format!("{}{words} ", if apart { " " } else { "" }));
+        talk.land_in_field();
+    }
+
+    /// The chat that shows whose field is at a point, where it takes words.
+    pub fn field_under(&self, route: &Connection, bar: &Bar, (x, y): (f64, f64)) -> Option<u32> {
+        let talks = self.talks.borrow();
+        let takes = |id: u32| talks.iter().any(|talk| talk.terminal == id && talk.route.same(route) && !talk.fieldless() && !talk.covered() && talk.dock.card.contains(x, y));
+        self.shown(route, bar).map(|shown| shown.id).find(|&id| self.covers(route, bar, id) && takes(id))
+    }
+
+    /// Where the card of the field of `terminal` was drawn.
+    pub fn field_card(&self, route: &Connection, terminal: u32) -> Option<super::sidebar::Rect> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.dock.card)
     }
 
     /// Whether the chat of Terminal `id` takes words in its field now.

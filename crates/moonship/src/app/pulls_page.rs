@@ -836,6 +836,8 @@ pub enum Outcome {
     /// "Start a workspace on this branch": the window's sheet.
     Start(Box<Row>),
     Url(String),
+    /// Its address into the message of a chat (0.53).
+    Chat(Box<Row>),
     /// Put on the pasteboard.
     Copy(String),
     /// A menu under a control, or where the pointer is with no control to
@@ -1788,7 +1790,7 @@ impl PullsPage {
             items.extend([item(START, "start"), item("Review", "review")]);
         }
         if !row.url.is_empty() {
-            items.extend([item("Copy Link", "copy"), None, item("Open on GitHub", "site")]);
+            items.extend([item("Add to Chat", "chat"), item("Copy Link", "copy"), None, item("Open on GitHub", "site")]);
         }
         self.offered = Some(row);
         Outcome::Menu(Rect::default(), items)
@@ -1802,6 +1804,7 @@ impl PullsPage {
                 "open" => Outcome::Open(row, false),
                 "review" => Outcome::Open(row, true),
                 "start" => Outcome::Start(row),
+                "chat" => Outcome::Chat(row),
                 "copy" => Outcome::Copy(row.url),
                 "site" => Outcome::Url(row.url),
                 _ => Outcome::Stay,
