@@ -3,7 +3,7 @@
 Moonship for Android shows the workspaces of your computers in one list. Open one to use its Terminals, answer an agent that waits for you, start new work, and review and ship what an agent changed. The Mac and the iPhone do the same.
 
 <p>
-<img src="images/list.png" width="250" alt="The agents of three projects, one of them waiting">
+<img src="images/list.png" width="250" alt="Three projects with their agents, one of them waiting">
 <img src="images/workspace.png" width="250" alt="A workspace with its tabs, a Terminal and its keys">
 <img src="images/changes.png" width="250" alt="Changes with the button that names the next step">
 </p>
