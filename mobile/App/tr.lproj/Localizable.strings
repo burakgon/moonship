@@ -2896,3 +2896,13 @@
 "Kept in a private file on %@. The agent’s commands can read it for a day; the chat has only its name." = "%@ adlı bilgisayarda özel bir dosyada tutulur. Ajanın komutları onu bir gün boyunca okuyabilir; sohbette yalnızca adı kalır.";
 "That key is on the card now, and not in your message." = "Bu anahtar mesajınıza değil, karta kondu.";
 "The agent asks for it no more: nothing you typed on its card was kept." = "Ajan artık bunu istemiyor: karta yazdıklarınızın hiçbiri tutulmadı.";
+"Asks for %@" = "%@ istiyor";
+"Waits for you: %@ (and %lld more)" = "Sizi bekliyor: %1$@ (ve %2$lld tane daha)";
+"%@ and %lld more ask: %@" = "%1$@ ve %2$lld ajan daha soruyor: %3$@";
+"Works on: %@" = "Üzerinde çalıştığı: %@";
+"Its conversation" = "Konuşması";
+"Answer %@ in your own words" = "%@ için kendi sözlerinizle yanıt";
+"Answer it in your own words" = "Kendi sözlerinizle yanıtlayın";
+"Stop %@" = "Durdur: %@";
+"Waits for you: %@" = "Sizi bekliyor: %@";
+"A Helper" = "Bir yardımcı";

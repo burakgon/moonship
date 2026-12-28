@@ -41,7 +41,7 @@ struct ChatView: View {
     /// itself. What it does now is the conversation's last line.
     private var layer: ChatPlaneLayer? {
         if !host.online || feed.keeping.isLate && feed.problem == nil && !feed.items.isEmpty { return .net }
-        if asked != nil || feed.lingering != nil { return .card }
+        if asked != nil || feed.lingering != nil || !composing && feed.helperInFront != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
         return ChatOverField.shows(feed) ? .work : nil
     }
@@ -180,6 +180,9 @@ struct ChatView: View {
                 NoticeLine(Text(verbatim: notice.text), undoID: "session-undo", undo: notice.undo)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if feed.finding == nil {
+                ChatAroundLines(host: host, terminal: terminal, feed: feed, folded: composing) { composing = false }
+            }
             if let finding = feed.finding {
                 // Nothing but what stops the chat, or asks, stands over it: a list is no matter now.
                 if layer != .work { plane }
@@ -258,6 +261,8 @@ struct ChatView: View {
             ).id(ask.id)
         } else if let ask {
             ChatApprovalCard(item: ask, feed: feed, typing: typing, folded: folded, unfold: unfold).id(ask.id)
+        } else if !composing, let helper = feed.helperInFront {
+            ChatHelperCard(ask: helper, feed: feed, host: host).id(helper.id)
         } else {
             ChatBlocked(host: host, terminal: terminal, feed: feed, folded: folded, unfold: unfold)
         }

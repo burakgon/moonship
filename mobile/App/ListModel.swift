@@ -138,6 +138,7 @@ enum WorkspaceState: Int, Comparable {
         if facts.stopped { return words.local(Facts.stoppedJob) }
         let said =
             switch (facts.attentionKind, facts.questions) {
+            case ("question", _) where facts.wantsLine != nil: facts.wantsLine ?? ""
             case ("question", 1): String(localized: "There’s a question for you")
             case ("question", 2...): String(localized: "There are questions for you")
             // The computer's words for an agent that asks to trust its folder.

@@ -37,6 +37,8 @@ import Testing
     /// What more an answer says, by what is asked: "find", "find u5" for what is before that one, "page a" for what
     /// lies in that step and "item a" for that one.
     var answers = [String: String]()
+    /// What the agents ask that its own began: answered here, and no card of its own.
+    var helpersAsk = Set<String>()
     /// It tells who names what they have only this that changed since, as a chat's program does.
     var changed: [[String: Any]]? { didSet { open() } }
     /// The draft it keeps, as its program tells it: at each hello, and to
@@ -184,6 +186,7 @@ import Testing
             queue.insert(id, at: min(place, queue.count))
             open()
             told = [self.line(["n": 0, "state": state])]
+        case "answer" where helpersAsk.remove(line["ask"] as? String ?? "") != nil: break
         case "answer":
             guard let id = line["ask"] as? String, asks.contains(id) else { return [refusal(key, "It was withdrawn.")] }
             var given = line.filter { ["choice", "answers", "words", "notes", "form"].contains($0.key) }

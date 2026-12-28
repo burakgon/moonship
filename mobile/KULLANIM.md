@@ -273,6 +273,14 @@ Hiçbir mesajda, taslakta ya da uygulamanın resminde yer almaz; sohbette adı k
 “Gizli tutuldu: npm token”. Böyle bir kart beklerken mesajınıza yapıştırdığınız
 anahtar karta konur. Ajan artık istemiyorsa yazdığınız da kartla birlikte gider.
 
+Ajanın sizden başka bir yerde beklediği iş, örneğin bir siteye giriş, alanın
+üstünde bir satırda durur: “Sizi bekliyor: App Store Connect’te oturum açın”;
+yanında **Aç** ve **Bitti** vardır. Liste de aynısını söyler; ajanın kendi
+Terminal’inin üstündeki satır sohbetine götürür. Ajanınızın yardım istediği başka
+bir ajan da size soru sorabilir: “Codex soruyor: Hangi renk?”. **Göster** kartını
+açar: kendi sözlerinizle yanıtlar, sohbetine gider ya da onu durdurursunuz.
+Sohbetin alanına yazdıklarınız yine kendi ajanınıza gider.
+
 Yarıda kalan bir tur, nedenini tek cümleyle söyler; işe yarayacak olan da
 yanında durur: **Giriş Yap**, **Sürdür**, **Özetle**, **Model Seç…** ya da
 **Başka Bir Ajanla Sürdür…**, yalnızca yapılabilecek olanlar. Ajanın kendi

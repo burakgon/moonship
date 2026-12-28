@@ -259,6 +259,14 @@ private: npm token”. A key you paste into the message while such a card waits
 goes on the card. Where the agent needs it no more, what you typed goes with the
 card.
 
+What an agent waits for that you do elsewhere, as signing in to a site, stands in
+a line over the field: “Waits for you: Sign in at App Store Connect”, with
+**Open** and **Done**. The list says the same, and over the agent's own Terminal
+a line leads to its chat. An agent that yours asked for help may ask something
+in turn: “Codex asks: Which colour?”. **Show** opens its card, where you answer
+in your own words, go to its own chat or stop it; what you write in the chat's
+field still goes to your own agent.
+
 The last line of a conversation says what the agent does now and for how long.
 What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it

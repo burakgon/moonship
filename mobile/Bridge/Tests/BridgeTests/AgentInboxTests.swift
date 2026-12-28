@@ -33,6 +33,11 @@ import Testing
     #expect(other.attentionKind == "permission")
     other.exitStatus = 0
     #expect(!other.needsAttention)
+    var more = w
+    more.u32(1)
+    more.string("Sign in at App Store Connect")
+    guard case .facts(let waits) = try Reply.decode(more.data) else { throw BridgeFailure.malformed }
+    #expect(waits.elsewhere && waits.asksFor == "Sign in at App Store Connect" && new.asksFor.isEmpty)
     for n in 1...11 {
         #expect(throws: BridgeFailure.self) { try Reply.decode(w.data.dropLast(n)) }
     }

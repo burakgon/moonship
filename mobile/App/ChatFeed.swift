@@ -186,6 +186,8 @@ final class ChatFeed {
     var fieldNote: String?
     /// What is typed on the cards that ask for a key.
     let keys = ChatKeys()
+    /// What was done here of what waits elsewhere, and of what Helpers ask.
+    let around = ChatAroundHere()
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
     var commands = [ChatCommand]()
@@ -1889,6 +1891,7 @@ extension ChatFeed {
         }
         followForms()
         followKeys()
+        followAround()
     }
 
     /// The question the agent asks now: what was chosen and written for it

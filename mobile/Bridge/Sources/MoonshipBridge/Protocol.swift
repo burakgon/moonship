@@ -106,6 +106,9 @@ public struct Facts: Sendable, Equatable, Identifiable {
     public var marks: UInt64 = 0
     public var questions: UInt32 = 0
     public var questionRevision: UInt64 = 0
+    /// What one of these is about (0.52), in the agent's words, and whether its person is to do that
+    /// elsewhere, not to answer it in the chat.
+    public var asksFor = "", elsewhere = false
     public var inferred = false, conversation = false
     /// How its agent stands with sleep.
     public var sleep = Sleep.untold
@@ -531,6 +534,10 @@ public enum Reply: Sendable, Equatable {
                 f.questions = try r.u32()
                 f.questionRevision = try r.u64()
                 guard (1...128).contains(f.questions), f.questionRevision != 0 else { throw BridgeFailure.malformed }
+                if r.available > 0 {
+                    f.elsewhere = try r.u32() == 1
+                    f.asksFor = try r.string()
+                }
             }
             return .facts(f)
         case 15: return try .foreground(r.string(), r.flag())

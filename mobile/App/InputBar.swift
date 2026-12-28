@@ -17,6 +17,7 @@ struct InputBar: View {
     let height: CGFloat
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.scenePhase) private var phase
+    @Environment(Fleet.self) private var fleet
     /// Nothing could be typed for a moment. Most of what is in the way passes
     /// before anyone could read of it.
     @State private var late = false
@@ -27,7 +28,7 @@ struct InputBar: View {
     var body: some View {
         VStack(spacing: Measure.gap) {
             if sleeps || terminal.inputRejected || terminal.needsScreenRefresh || late && terminal.saysWait
-                || hidden > 0
+                || hidden > 0 || wants != nil
             {
                 plane.modifier(BesideHinge())
             }
@@ -90,6 +91,12 @@ struct InputBar: View {
     /// where its computer is away that comes first.
     private var sleeps: Bool { terminal.asleep && host.online && terminal.pendingOpen == nil }
 
+    /// What its agent wants that stands in its chat alone: the Terminal's own screen says nothing of it.
+    private var wants: String? {
+        guard host.online, terminal.talkSwitch == .chat || terminal.chatForm == "terminal" else { return nil }
+        return terminal.facts.wantsLine
+    }
+
     /// The line over the row. In the largest type it may be taller than the
     /// Terminal has room for: it scrolls then, with the row in sight under it.
     @ViewBuilder private var plane: some View {
@@ -121,6 +128,13 @@ struct InputBar: View {
             refresh(.failed, Text("Terminal isn’t updating"))
         } else if !terminal.canType {
             refresh(.dialing, Text("Updating Terminal"))
+        } else if hidden == 0, let wants {
+            NetLine(
+                .needsYou, text: Text(verbatim: wants), textID: "terminal-wants", actionTitle: Text("Show as Chat"),
+                actionID: "terminal-wants-chat"
+            ) {
+                FormSwitch(host: host, terminal: terminal)?.press(host, terminal, fleet: fleet)
+            }
         } else {
             NetLine(
                 .failed, text: hidden == 1 ? Text("1 hidden character") : Text("\(hidden) hidden characters"),
