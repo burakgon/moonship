@@ -22,7 +22,7 @@ const SMALL: usize = 256 << 10;
 impl Talk {
     /// Whether somebody is at something in what is held, beside reading it.
     fn in_hand(&self) -> bool {
-        self.selection.is_some() || self.selecting() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.panel.is_some() || self.reading.bring.is_some()
+        self.selection.is_some() || self.selecting() || self.find.is_some() || self.covered() || self.panel.is_some() || self.reading.bring.is_some()
     }
 
     /// Lets go of what lies far over the end once that is read, but for what

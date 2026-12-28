@@ -339,11 +339,11 @@ impl Talk {
 
     /// The keyboard goes to the conversation: to what had it there last,
     /// where that is in sight, and else to what stands nearest to the field.
-    /// Not while a picture lies over it, or another field of the chat's is
+    /// Not while a picture or a file lies over it, or another field of the chat's is
     /// written in.
     pub fn walk(&mut self, frame: &Frame) -> bool {
         let writes = self.writes_note() || self.reading.renaming.is_some() || self.messages.sought();
-        if writes || self.looking.is_some() || self.marking.is_some() {
+        if writes || self.covered() {
             return false;
         }
         (self.walk.on, self.walk.beside) = (true, None);

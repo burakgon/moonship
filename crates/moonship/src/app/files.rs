@@ -3,6 +3,7 @@
 mod code;
 pub mod conflicts;
 mod editor;
+mod glance;
 mod input;
 mod layout;
 mod opening;
@@ -139,6 +140,8 @@ enum Action {
     ResolveNote(u16),
     UnresolveNote(u16),
     ShowNote(u16),
+    /// Looked at over a chat: opened in Files.
+    InFiles,
     /// The head's notes: their list, Send, and Send's chevron.
     NotesList,
     NotesSend,
@@ -205,6 +208,8 @@ pub enum Outcome {
     /// Opened in the editor used last; with a place, the menu of the
     /// editors under it.
     OpenIn(Option<Rect>),
+    /// Looked at over a chat, it is to open in Files.
+    InFiles,
 }
 
 /// The folder whose project a file is asked for in, where that is not simply
@@ -331,6 +336,8 @@ pub struct Files {
     /// What the head says in less than all its words, where, and the whole.
     cut: std::cell::RefCell<Vec<(Rect, String)>>,
     notes_seen: (usize, usize, usize),
+    /// It is looked at over a chat, and not written in (`glance`).
+    glance: bool,
 }
 
 impl Files {
@@ -425,6 +432,7 @@ impl Files {
             more_at: Default::default(),
             cut: Default::default(),
             notes_seen: (0, 0, 0),
+            glance: false,
         }
     }
 
@@ -1127,10 +1135,13 @@ impl Files {
             self.read_path(view);
         }
     }
-    fn received(&mut self, job: Job, d: Document, recent: &mut Recent) -> Outcome {
+    fn received(&mut self, job: Job, mut d: Document, recent: &mut Recent) -> Outcome {
+        // Only looked at, it holds no edits, and takes none kept for it.
+        d.editable &= !self.glance;
         match job {
             Job::Read(_, line) => {
                 let mut next = Editor::new(d, line);
+                next.unlit = self.glance && line <= 1;
                 let rejected = self.opening.as_ref().is_some_and(|o| o.rejected);
                 let came = self.opening.as_ref().is_some_and(|o| o.path == next.doc.path) && self.attached;
                 let kept = if came { self.bring_back_edits(&mut next) } else { None };
@@ -1520,6 +1531,9 @@ impl Files {
         use Action::*;
         self.hover = None;
         self.pressed = None;
+        if self.only_looks(a) {
+            return Outcome::Stay;
+        }
         if a != Check {
             self.stop_checking();
         }
@@ -1598,6 +1612,8 @@ impl Files {
                     _ => self.say("Type a line number of this file."),
                 }
             }
+            InFiles => return Outcome::InFiles,
+            OpenReplace if self.glance => return self.activate(view, Find),
             OpenReplace => {
                 self.show_source(None);
                 if self.outside.is_none()

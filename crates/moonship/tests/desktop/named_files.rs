@@ -44,12 +44,13 @@ fn leads(app: &mut App) -> Vec<String> {
     all.map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned()).collect()
 }
 
-/// The file in front has these words.
+/// The file over the chat has these words, and goes with Esc.
 #[track_caller]
 fn in_front(app: &mut App, words: &str) {
-    see(app, "\nfiles-lines ");
+    see(app, "\nover-files-lines ");
     until(|| along::text(app).contains(words));
-    app.click("tab 1");
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\nover-files"));
 }
 
 fn names(there: &Client, app: impl FnOnce() -> App) {

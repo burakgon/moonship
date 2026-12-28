@@ -44,6 +44,9 @@ impl Viewer {
                     if opens {
                         menu.add("Open File", Offer::Said(terminal, Hit::File(path.clone(), line)));
                     }
+                    if self.talks.opens_in_files(&self.connection, terminal, &path) {
+                        menu.add("Open in Files", Offer::Said(terminal, Hit::InFiles(path.clone(), line)));
+                    }
                     // What the last turn that changed it did to it.
                     if let Some((turn, n)) = self.talks.changed_last(&self.connection, terminal, &whole) {
                         menu.add("Show in Changes", Offer::Said(terminal, Hit::Act(Does::FileThere(turn, n))));
@@ -75,7 +78,10 @@ impl Viewer {
                 if let Some((path, there)) = self.talks.file_of_turn(&self.connection, terminal, &turn, n) {
                     if there && let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {
                         if opens {
-                            menu.add("Open File", Offer::Said(terminal, Hit::File(path, 1)));
+                            menu.add("Open File", Offer::Said(terminal, Hit::File(path.clone(), 1)));
+                        }
+                        if self.talks.opens_in_files(&self.connection, terminal, &path) {
+                            menu.add("Open in Files", Offer::Said(terminal, Hit::InFiles(path, 1)));
                         }
                         menu.add("Copy Path", Offer::Copy(whole));
                     }

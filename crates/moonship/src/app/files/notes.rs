@@ -56,6 +56,9 @@ fn lines_word(start: usize, end: usize) -> String {
 impl Files {
     /// Where the notes of this project are kept.
     pub fn notes_place(&self) -> Option<PathBuf> {
+        if self.glance {
+            return None;
+        }
         let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root);
         line_notes::place(self.connection.name(), root)
     }

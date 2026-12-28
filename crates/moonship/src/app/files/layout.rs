@@ -310,23 +310,21 @@ impl Files {
         let ch = &c.theme.chrome;
         let head = b.head;
         let middle = |height: i32| head.y + (head.height - height) / 2;
-        let mut end = right(head) - p(10.);
         if let Some(close) = self.tab_close {
             c.hit(Close, close);
         }
         // "…" ends it: Find and Go to Line are in it, with their keys.
-        let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
-        c.icon(More, more, Icon::More, 16.);
-        self.more_at.set(Some(more));
-        end = more.x - p(8.);
+        let mut end = self.head_end(c, b);
         // Markdown as its source, as it is meant, or both side by side; an
         // SVG as its source or its picture. Where the head has no room for
         // them, "…" has them.
         self.views_at.set(None);
-        if (self.markdown() || self.svg()) && self.outside.is_none() && head.width >= p(640.) {
+        if (self.markdown() || self.svg()) && self.outside.is_none() && head.width >= p(if self.glance { 480. } else { 640. }) {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
             let meant = if self.svg() { "Picture" } else { "Preview" };
-            let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, meant, alone)];
+            let mut modes = vec![(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, meant, alone)];
+            // Over a chat one at a time.
+            modes.retain(|(a, ..)| !self.glance || *a != Both);
             let views = c.views(end, head.y + head.height / 2, &modes);
             end = views.0.x - p(page::GAP);
             self.views_at.set(Some(views));
@@ -351,7 +349,7 @@ impl Files {
             (_, Some(trouble)) => Some((trouble.to_owned(), true)),
             _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
             _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
-            _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
+            _ if !e.doc.editable && !self.glance => Some(("Read only".to_owned(), false)),
             _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
             _ => None,
         };
@@ -641,7 +639,7 @@ impl Files {
         // the others.
         let width = (Style::Tab.wide("Add Note") * b.scale).ceil() as i32 + p(26.);
         let note = rect(r.x - p(6.) - width, r.y, width, r.height);
-        if note.x >= b.body.x + p(8.) {
+        if !self.glance && note.x >= b.body.x + p(8.) {
             card::small(note, 10., b.scale, c.theme, c.p.marks);
             if self.hover == Some(Action::AddNote) {
                 c.p.fill(note, 10., tint(ch.label, 0x0c));
@@ -671,7 +669,8 @@ impl Files {
     }
     /// The file in front.
     fn document(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
-        let mut marks = vec![card::filled(b.panel, 0., b.scale, tint(t.background, 255))];
+        // Over a chat it stands on that one's ground.
+        let mut marks = if self.glance { vec![] } else { vec![card::filled(b.panel, 0., b.scale, tint(t.background, 255))] };
         let mut hits = Vec::new();
         let mut c = self.canvas(&mut marks, &mut hits, b.scale, t);
         if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
@@ -702,7 +701,7 @@ impl Files {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
             } else if paint {
-                let focused = self.opening.is_none() && !self.terminal_focus && !self.panel_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
+                let focused = !self.glance && self.opening.is_none() && !self.terminal_focus && !self.panel_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
                 let caret = editor.draw(&mut c, b, focused && self.writing.is_none());
                 if focused && self.writing.is_none() {
                     cursor = caret

@@ -627,7 +627,7 @@ impl Big {
         self.row = row;
     }
 
-    fn scroll(&mut self, by: f64) {
+    pub(super) fn scroll(&mut self, by: f64) {
         self.settle(by);
         // Its last row no higher than the foot of the view.
         let mut left = -self.row;
@@ -1016,7 +1016,12 @@ impl Big {
         self.focus = Focus::Going;
     }
 
-    fn close_bar(&mut self) {
+    /// Whether a field of its bar has the keys.
+    pub(super) fn types(&self) -> bool {
+        self.focus != Focus::Text && (self.find.is_some() || self.going.is_some())
+    }
+
+    pub(super) fn close_bar(&mut self) {
         self.find = None;
         self.going = None;
         self.focus = Focus::Text;
@@ -1280,11 +1285,8 @@ impl Files {
         if let Some(close) = self.tab_close {
             c.hit(Close, close);
         }
-        let mut end = right(head) - p(10.);
         // "…" ends it: Find and Go to Line are in it, with their keys.
-        let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
-        c.icon(More, more, Icon::More, 16.);
-        end = more.x - p(8.);
+        let mut end = self.head_end(c, b);
         if big.slow || big.recount {
             let (action, words) = if big.slow { (CountAgain, "Try Again") } else { (StopCount, "Stop") };
             let width = (Style::Message.wide(words) * b.scale).ceil() as i32 + p(24.);
@@ -1640,12 +1642,12 @@ impl Big {
     }
 
     /// To its end: the last row at the foot of the view.
-    fn go_end(&mut self) {
+    pub(super) fn go_end(&mut self) {
         self.goal = Some(Goal::Byte(self.info.size, (self.page - 1.).max(0.)));
         self.reach();
     }
 
-    fn go_start(&mut self) {
+    pub(super) fn go_start(&mut self) {
         self.goal = Some(Goal::Byte(0, 0.));
         self.reach();
     }

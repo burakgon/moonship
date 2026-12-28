@@ -538,10 +538,10 @@ impl Talk {
         if !frame.line {
             return None;
         }
-        // A picture shown large has a head of its own there, and one being
+        // A picture or a file shown there has a head of its own, and one being
         // marked up none: every press on the line is the chat's, and no
         // cross that is not drawn closes the Pane.
-        if self.looking.is_some() || self.marking.is_some() {
+        if self.covered() {
             let none = Rect { x: frame.head.x + frame.head.width, width: 0, ..frame.head };
             return Some((frame.head, none, none));
         }

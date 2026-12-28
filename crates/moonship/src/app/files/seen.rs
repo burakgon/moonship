@@ -697,10 +697,7 @@ impl Files {
         if let Some(close) = self.tab_close {
             c.hit(Close, close);
         }
-        let mut end = right(head) - p(10.);
-        let more = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
-        c.icon(More, more, Icon::More, 16.);
-        end = more.x - p(8.);
+        let mut end = self.head_end(c, b);
         if seen.picture().is_some() {
             let ink = c.theme.chrome.label;
             let zoom_in = rect(end - p(28.), middle(p(24.)), p(28.), p(24.));

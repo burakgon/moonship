@@ -1,6 +1,7 @@
 //! A file an agent names in a chat, pressed (0.31): a picture the chat
 //! shows opens large in the chat; a file of the chat's folder, or of another
-//! repository of its workspace, opens in Files; another file of this computer opens as text, never by the program
+//! repository of its workspace, opens over the chat (`glance`), and in Files
+//! with the key held that opens elsewhere; another file of this computer opens as text, never by the program
 //! the system would hand it to; a folder shows in its own folder; one that
 //! is not there says so in words. A recording an agent made is played by the
 //! system. Nothing is ever run, nor fetched.
@@ -145,6 +146,21 @@ impl Talk {
         }
     }
 
+    /// The same with the key held that opens elsewhere: one Files can open
+    /// opens there.
+    pub(super) fn press_file_there(&mut self, path: &str, line: usize) {
+        let led = self.led(path);
+        match self.inside(&led) {
+            Some(inside) => self.wants.push(Want::File(self.terminal, inside.to_owned(), line)),
+            None => self.press_file(path, line),
+        }
+    }
+
+    /// Whether Files can open a file the agent named.
+    pub(super) fn opens_in_files(&self, path: &str) -> bool {
+        self.inside(&self.led(path)).is_some()
+    }
+
     /// A path to a file, pressed in what the agent said.
     pub(super) fn press_file(&mut self, path: &str, line: usize) {
         let remote = self.route.remote();
@@ -160,7 +176,7 @@ impl Talk {
             return self.look(&id, n);
         }
         if let Some(inside) = self.inside(&whole) {
-            return self.wants.push(Want::File(self.terminal, inside.to_owned(), line));
+            return self.wants.push(Want::Glance(self.terminal, inside.to_owned(), line));
         }
         let name = whole.rsplit('/').next().unwrap_or_default().to_owned();
         // A file of another computer outside its chat's folder is that

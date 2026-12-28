@@ -355,8 +355,9 @@ fn a_slash_lists_every_command_and_names_a_skill_within_a_message() {
     let said = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-dock menu-said ")).unwrap_or_default().to_owned();
     until(|| said(&mut app).contains("as they stand in the changelog | /"));
     press(&mut app, 0x7c, 0, [""; 3]);
-    see(&mut app, "\nfile-tab .claude/skills/release-notes/SKILL.md ");
-    app.click(&format!("tab {id}"));
+    see(&mut app, "\nover-files-lines ");
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\nover-file"));
     until(|| written(&app.scene()).as_deref() == Some("/notes"));
     app.ask("focus in");
     // Within a message.
@@ -434,8 +435,9 @@ fn a_file_in_the_words_is_one_thing_and_the_agent_reads_its_path() {
     until(|| things(&mut app) == [feed, readme]);
     // A press opens it, and leaves the words as they are.
     app.click("field-thing file");
-    until(|| app.scene().lines().any(|line| line.starts_with("file-tab ") && line.contains("feed.rs")));
-    app.click(&format!("tab {id}"));
+    until(|| app.scene().lines().any(|line| line.starts_with("over-files-where ") && line.contains("feed.rs")));
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\nover-file"));
     until(|| things(&mut app) == [feed, readme]);
     // The window that opens next shows them too.
     drop(app);
@@ -498,10 +500,7 @@ fn a_picture_and_a_quote_have_their_place_in_the_words() {
     app.ask("commit  and see @README.md ");
     until(|| things(&mut app).len() == 3);
     app.click("field-thing file");
-    until(|| app.scene().lines().any(|line| line.starts_with("file-tab ") && line.contains("README.md")));
-    see(&mut app, "\nfile code ");
-    until(|| app.scene().lines().any(|line| line.starts_with("files-lines ")));
-    app.click("file code");
+    until(|| app.scene().lines().any(|line| line.starts_with("over-files-lines ")));
     app.ask("select-all");
     app.ask("command 160");
     // The field it went to is lit for a moment.

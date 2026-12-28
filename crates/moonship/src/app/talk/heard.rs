@@ -6,6 +6,7 @@ use super::around::Beside;
 use super::asking::{Pick, choices_of};
 use super::composer::Press;
 use super::feed::{self, Body, Row};
+use super::glance::Way;
 use super::going_on;
 use super::model::Item;
 use super::reading::Spot;
@@ -33,6 +34,8 @@ const MOST: usize = 8;
 /// What a press by a screen reader is on.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pressed {
+    /// Of the file over the chat.
+    File(Way),
     /// In the conversation: the item, which part of its rows, and what.
     In(String, u8, Hit),
     Around(Beside),
@@ -129,6 +132,15 @@ impl Talk {
     pub fn heard(&mut self, frame: &Frame) -> Vec<(Heard, Option<Pressed>)> {
         let of = self.terminal;
         let mut all = vec![];
+        // A file stands in the chat's place: what is under it is not told.
+        if let Some((name, words, r)) = self.glance_heard(frame) {
+            all.push((Heard::new(format!("chat {of} file"), Part::Heading, name, place(r)), None));
+            all.push((Heard::new(format!("chat {of} file text"), Part::Words, words, place(r)), None));
+            for (does, name) in [(Way::Files, "Open in Files"), (Way::Close, "Close")] {
+                all.push((Heard::new(format!("chat {of} file {does:?}"), Part::Button, name.to_owned(), place(Rect { height: 32, ..r })), Some(Pressed::File(does))));
+            }
+            return all;
+        }
         let around = self.around(frame);
         let field = self.dock.field;
         let at = self.walk.beside.clone().filter(|_| self.walk.on);
@@ -212,6 +224,7 @@ impl Talk {
                 (self.walk.on, self.walk.beside) = (true, Some(beside.clone()));
                 self.press_beside(frame);
             }
+            Pressed::File(does) => self.glance_way(*does),
             Pressed::In(id, part, hit) => {
                 self.walk_at(id, *part, hit);
                 self.press_chosen(frame);

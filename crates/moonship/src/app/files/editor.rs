@@ -211,6 +211,8 @@ pub(super) struct Editor {
     /// they are moved, in pixels, how many cells the widest row has, and
     /// whether the caret is to be brought into sight across.
     pub wrap: bool,
+    /// The line its caret is on is not told apart: nobody asked for it.
+    pub unlit: bool,
     pub left: i32,
     pub widest: usize,
     pub across: bool,
@@ -244,6 +246,7 @@ impl Editor {
             gutter_drag: None,
             gaps: Vec::new(),
             wrap: true,
+            unlit: false,
             left: 0,
             widest,
             across: true,
@@ -360,6 +363,7 @@ impl Editor {
         Ok(out)
     }
     pub fn goto(&mut self, line: usize) {
+        self.unlit = false;
         let n = line.saturating_sub(1).min(self.lines.len() - 1);
         self.move_to(self.lines[n], false);
         self.center = true

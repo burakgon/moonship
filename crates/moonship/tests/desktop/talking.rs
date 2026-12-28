@@ -3242,10 +3242,14 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
         until(|| {
             // It moves up as its turn ends.
             let scene = app.scene();
+            // It stands over the chat a moment after the press.
+            if scene.contains("\nover-file") {
+                return true;
+            }
             let row = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(&words)).unwrap().to_owned();
             let [x, y, _, h] = rect_of(&scene, &row);
             app.ask(&format!("click {} {}", x + 8, y + h / 2));
-            app.ask("links").contains("/elsewhere.md") || app.scene().contains("\nfile-") || app.scene().contains("elsewhere.md is no longer there.")
+            app.ask("links").contains("/elsewhere.md") || app.scene().contains("\nover-file") || app.scene().contains("elsewhere.md is no longer there.")
         });
     };
     // A file outside the project that is not there says so (0.31).
@@ -3253,7 +3257,7 @@ fn an_antigravity_in_a_terminal_shows_as_a_chat_whose_links_open_files() {
     assert!(app.scene().contains("elsewhere.md is no longer there."), "{}", app.scene());
     assert!(!app.scene().contains("\nfile-"), "{}", app.scene());
     follow(&mut app, "notes", &format!("file://{}/my%20notes.md#L2", folder.display()));
-    until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("my notes.md")) && !app.scene().contains("no longer in the project"));
+    until(|| app.scene().lines().any(|l| l.starts_with("over-file") && l.contains("my notes.md")));
     host.ok(&["write", &id, "/exit\r"]);
     called(&mut app, "sh");
 }
@@ -4669,12 +4673,12 @@ fn what_was_sent_with_a_message_stands_over_it_and_opens_as_files_opens_it() {
     see(&mut app, "\ntalk-files i1 ");
     let scene = app.scene();
     assert!(scene.lines().any(|l| l.starts_with("talk-files i1 ") && l.ends_with(" notes.md, window.png")), "{scene}");
-    let before = app.scene();
     let [x, y, _, h] = rect_of(&scene, "talk-files i1 ");
     app.ask(&format!("click {} {}", x + 30, y + h / 2));
-    see(&mut app, "\nfile-opening ");
-    until(|| app.scene().lines().any(|l| l.starts_with("file-") && l.contains("notes.md")) && !app.scene().contains("no longer in the project"));
-    let _ = before;
+    // Over the chat, whose words are there again after Esc.
+    until(|| app.scene().lines().any(|l| l.starts_with("over-file") && l.contains("notes.md")));
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\nover-file") && app.scene().contains("\ntalk-files i1 "));
 }
 
 /// A picture as a PNG, `width` by `height`, of one colour.
@@ -6540,7 +6544,7 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
     until(|| app.ask("links").trim() == "ok https://example.com/notes");
     // Its name is a link from the moment it is drawn, and stays one as the
     // program answers.
-    let file = ["Open File", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, "Copy Path", "Copy Relative Path"];
+    let file = ["Open File", "Open in Files", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, "Copy Path", "Copy Relative Path"];
     assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(&file));
     app.choose("Copy Relative Path");
     until(|| app.ask("pasteboard").trim() == "ok src/render.rs");

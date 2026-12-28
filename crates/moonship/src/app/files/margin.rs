@@ -433,7 +433,7 @@ impl Files {
         let close = rect(right(r) - p(34.), r.y + p(6.), p(28.), p(28.));
         c.icon(Action::CloseCard, close, Icon::Close, 14.);
         let mut end = close.x - p(6.);
-        if revert && e.doc.editable {
+        if revert && e.doc.editable && !self.glance {
             let width = (Style::Message.wide("Revert") * b.scale).ceil() as i32 + p(20.);
             let button = rect(end - width, r.y + p(8.), width, p(24.));
             c.button(Action::Revert, button, "Revert", Style::Message, ch.label);

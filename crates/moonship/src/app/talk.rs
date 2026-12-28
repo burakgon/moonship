@@ -208,6 +208,11 @@ fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
 fn of_the_menu(event: &Event) -> Option<Event> {
     let Event::Key(key) = event else { return None };
     let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+/// What a press finds, with the key held that opens elsewhere as that asks.
+fn with_key(hit: view::Hit, held: usize) -> view::Hit {
+    if held & super::window::LINK_MODIFIERS != 0 { hit.elsewhere() } else { hit }
+}
+
     if key.kind != Some(KeyKind::Down) || key.composing || held != modifiers::CONTROL {
         return None;
     }
@@ -860,7 +865,7 @@ impl Talks {
     /// Nothing is lit in any chat but `over`.
     fn left_by_pointer(&mut self, view: View, over: Option<u32>) {
         for t in self.talks.get_mut().iter_mut().filter(|t| over != Some(t.terminal)) {
-            if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() | t.plans.over.take().is_some() | t.composer.editor.point_at(None) {
+            if t.hover.take().is_some() | t.dock_hover.take().is_some() | t.over.take().is_some() | t.plans.over.take().is_some() | t.composer.editor.point_at(None) | t.glance_left() {
                 view.tool_tip(None);
                 view.request_frame();
             }
@@ -917,6 +922,14 @@ impl Talks {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
             return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+        if talk.glance.is_some() {
+            let frame = Self::frame(talk, &shown, scale);
+            if talk.glance_input(view, &frame, event) {
+                let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+                Self::hand_over(view, talk, &mut self.wants);
+                return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+            }
+        }
         }
         let _size = size::held();
         let scale = frame.scale;
@@ -1126,7 +1139,7 @@ impl Talks {
                 }
                 if !talk.selecting() && (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
                 } else {
-                    let hit = talk.hit(&frame, m.x, m.y).map(|hit| if m.modifiers & super::window::LINK_MODIFIERS != 0 { hit.elsewhere() } else { hit });
+                    let hit = talk.hit(&frame, m.x, m.y).map(|hit| with_key(hit, m.modifiers));
                     match m.kind {
                         MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
                         MouseKind::Dragged => {
@@ -1415,6 +1428,32 @@ impl Talks {
         let folder = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?.folder();
         whole.strip_prefix(folder)?.strip_prefix('/').filter(|short| !short.is_empty() && !folder.is_empty()).map(str::to_owned)
     }
+    /// Whether Files can open a file the agent of `terminal` named.
+    pub fn opens_in_files(&self, route: &Connection, terminal: u32, path: &str) -> bool {
+        self.talks.borrow().iter().any(|t| t.terminal == terminal && t.route.same(route) && t.opens_in_files(path))
+    }
+
+    /// A file the window found for the chat of `terminal` opens over it.
+    pub fn put_glance(&mut self, route: &Connection, terminal: u32, of: glance::Looked) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.put_glance(of);
+        }
+    }
+
+    /// Whether a file stands over the chat of `terminal`, and the lines
+    /// chosen in it, as a quote.
+    pub fn glance_quote(&self, route: &Connection, terminal: u32) -> Option<Option<chips::Quote>> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).filter(|t| t.glance_stands()).map(Talk::glance_quote)
+    }
+
+    /// The file over the chat of `terminal` goes: what was chosen in it is in
+    /// the field.
+    pub fn end_glance(&mut self, route: &Connection, terminal: u32) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.glance = None;
+        }
+    }
+
 
     /// What a menu over a picture of the chat of `terminal` offers, each with
     /// its key for `picked`.
@@ -1640,6 +1679,7 @@ impl Talks {
                 if talk.focused {
                     caret = talk.caret;
                 }
+                talk.paint_coming(&frame, &mut Paint { marks: &mut *p.marks, scale: frame.scale }, theme);
             }
         }
         caret

@@ -260,6 +260,8 @@ pub enum Hit {
     Act(Act),
     Link(String),
     File(String, usize),
+    /// The same, to open in Files and not over the chat (0.53).
+    InFiles(String, usize),
     Copy(String),
     /// A picture of an item, by its number there.
     Picture(String, usize),
@@ -282,12 +284,13 @@ pub enum Hit {
 
 impl Hit {
     /// The same with the key held that opens a link: a file of a turn in
-    /// Changes.
+    /// Changes, one that is named in Files.
     pub fn elsewhere(self) -> Hit {
         match self {
             Hit::Act(Act::File(turn, n)) => Hit::Act(Act::FileThere(turn, n)),
             other => other,
         }
+            Hit::File(path, line) => Hit::InFiles(path, line),
     }
 }
 
@@ -621,6 +624,8 @@ pub enum Want {
     Sleep(u32),
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
+    /// The same, over the chat (`glance`).
+    Glance(u32, String, usize),
     /// Another conversation of this chat's computer, by its Terminal.
     Visit(u32),
     Clipboard(String),
@@ -954,7 +959,7 @@ impl Talk {
     fn renews(&mut self) -> bool {
         use crate::update::Version;
         let older = || self.conv.hello.str("version").and_then(Version::parse).is_some_and(|version| version < Version::current());
-        let open = || !self.follow || self.opened.any() || self.selection.is_some() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.panel.is_some() || self.side.is_some();
+        let open = || !self.follow || self.opened.any() || self.selection.is_some() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.glance.is_some() || self.panel.is_some() || self.side.is_some();
         let waits = || !self.asked.is_empty() || self.planning.is_some() || self.lingering.is_some() || self.composer.editing.is_some() || self.composer.files.iter().any(|file| !file.there);
         if !self.followed || self.stays || !self.conv.ready || self.lost.is_some() || !older() || open() || waits() || !self.holds_nothing() {
             self.rests = None;
@@ -1991,6 +1996,10 @@ impl Talk {
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
             Hit::Text(_) => {}
+            Hit::InFiles(path, line) => {
+                let (path, line) = (path.clone(), *line);
+                self.press_file_there(&path, line);
+            }
         }
     }
 
@@ -2266,6 +2275,12 @@ impl Talk {
             self.caret = None;
             self.fetch();
             return;
+        if self.glance_stands() {
+            let (frame, _size) = &frame.usual();
+            self.paint_glance(frame, &mut Paint { marks: p.marks, scale: frame.scale }, t);
+            self.fetch();
+            return;
+        }
         }
         self.earlier_stands();
         self.turns_stand();
@@ -2468,6 +2483,10 @@ impl Talk {
         self.describe_writing(out);
         self.describe_slot(out);
         self.describe_cards(out);
+        self.describe_glance(frame, out);
+        if self.glance_stands() {
+            return;
+        }
         self.describe_notes(frame, origin, out);
         self.describe_earlier(frame, origin, out);
         let Some((_, built)) = &self.built else { return };

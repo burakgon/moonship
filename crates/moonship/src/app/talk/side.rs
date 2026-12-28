@@ -683,9 +683,9 @@ impl Talk {
     }
 
     /// Where it stands in a Pane at the window's `scale`, and whether it lies
-    /// over the chat. None while a picture is shown large over that.
+    /// over the chat. None while a picture or a file is shown over that.
     fn side_place(&self, shown: &Shown, scale: f64) -> Option<(Rect, bool)> {
-        if self.side.is_none() || self.looking.is_some() || self.marking.is_some() {
+        if self.side.is_none() || self.covered() {
             return None;
         }
         let at = |v: f64| (v * scale).round() as i32;
@@ -837,7 +837,7 @@ impl Talk {
                         side.pressed = on;
                         side.talk.end_selecting();
                         if on.is_none() {
-                            let hit = side.talk.hit(&frame, m.x, m.y);
+                            let hit = side.talk.hit(&frame, m.x, m.y).map(|hit| super::with_key(hit, m.modifiers));
                             side.talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks);
                         }
                     }
@@ -848,7 +848,7 @@ impl Talk {
                         Some(pressed) if on == Some(pressed) => self.side_press(pressed),
                         Some(_) => {}
                         None => {
-                            let hit = side.talk.hit(&frame, m.x, m.y);
+                            let hit = side.talk.hit(&frame, m.x, m.y).map(|hit| super::with_key(hit, m.modifiers));
                             side.talk.mouse_up(hit);
                         }
                     },

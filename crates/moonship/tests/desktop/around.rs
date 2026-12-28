@@ -36,14 +36,15 @@ fn window(host: &Client, on: &[&str]) -> App {
     app
 }
 
-/// Presses the file that the answer of this number names.
+/// Presses the file that the answer of this number names, with the key that
+/// opens it in Files.
 #[track_caller]
 fn press_name(app: &mut App, n: usize) {
     app.click("tab 1");
     see(app, &format!("\ntalk-text n{n} "));
     app.still();
     let [x, y, ..] = rect_of(&app.scene(), &format!("talk-text n{n} "));
-    app.ask(&format!("click {} {}", x + 24, y + 20));
+    app.ask(&format!("click {} {} 0 command", x + 24, y + 20));
 }
 
 /// Opens the tree with this folder unfolded in it.
@@ -171,7 +172,8 @@ fn names_of_the_other(there: &Client, app: impl FnOnce() -> App) {
     // Also in plain words, once the chat's computer said that they are there.
     for (n, words) in ["of server", "// of server", "// of web"].iter().enumerate() {
         app.click("tab 1");
-        app.click(&format!("talk-file n{n}"));
+        let (x, y) = app.center_of(&format!("talk-file n{n}"));
+        app.ask(&format!("click {x} {y} 0 command"));
         in_front(&mut app, words, &tabs);
     }
     assert!(!app.scene().contains("\ntalk-warning ") && app.ask("links").trim() == "ok", "{}", app.scene());
@@ -220,7 +222,8 @@ fn an_edited_file_of_the_other_repository_opens_once_it_is_committed() {
     app.still();
     let place: Vec<i32> = line(&mut app).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
-    in_front(&mut app, "of server", &["README.md"]);
+    see(&mut app, "\nover-files-lines ");
+    until(|| along::text(&mut app).contains("of server"));
 }
 
 /// Of a folder with one repository in it a file of each is told apart where

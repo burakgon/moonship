@@ -114,6 +114,12 @@ impl Viewer {
                 (Some(page), Some(near)) => return self.quote_page(view, page, near),
                 _ => Err("Select words on the page to add them to a chat."),
             }
+        } else if let Some((id, quote)) = focus.filter(|&id| self.talks.covers(&self.connection, bar, id)).and_then(|id| Some((id, self.talks.glance_quote(&self.connection, id)?))) {
+            // Of the file over the chat, which goes: the field is seen again.
+            if quote.is_some() {
+                self.talks.end_glance(&self.connection, id);
+            }
+            quote.map(|quote| (quote, id)).ok_or("Select something in the file to add it to a chat.")
         } else if let Some(id) = focus.filter(|&id| self.talks.covers(&self.connection, bar, id)) {
             let from = self.talks.state(&self.connection, id).and_then(|(agent, _)| agents::Agent::named(&agent)).map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned());
             self.talks.selected(&self.connection, id).filter(|t| !t.trim().is_empty()).map(|text| (Quote { from, text, ..Quote::default() }, id)).ok_or("Select words of the chat to quote them in its message.")

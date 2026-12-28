@@ -165,7 +165,7 @@ impl Editor {
             }
             let row = *row;
             let r = b.row(shown, top);
-            let current = i == cursor;
+            let current = i == cursor && !self.unlit;
             let line = &self.field.value[row.range()];
             let margin = rect(
                 r.x,

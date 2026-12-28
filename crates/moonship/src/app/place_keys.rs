@@ -400,6 +400,7 @@ pub static PLACES: [Place; 37] = [
             row(&[ESC], "Leave the name as it was").when("while renaming it"),
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the picture before, or after").when("looking at a picture"),
             row(&[ESC, k(SPACE, 0)], "Put the picture away").when("looking at a picture"),
+            row(&[ESC], "Put away what is open in the file, then the file").when("looking at a file over the chat"),
         ],
     },
     Place {

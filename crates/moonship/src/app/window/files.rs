@@ -36,6 +36,28 @@ impl Viewer {
         }
     }
 
+    /// The same file over the chat of Terminal `id` (0.53): what is in front
+    /// beside that stays there.
+    pub(super) fn glance_file(&mut self, view: View, id: u32, path: String, line: usize) {
+        let Some(bar) = &self.bar else { return };
+        let stands = bar.stands_at(id);
+        let (at, named, within) = match bar.holds_file(&stands, &path) {
+            Some((at, named)) => {
+                let within = Within(at.folder.clone());
+                (at, named, Some(within))
+            }
+            None => (stands.clone(), path.clone(), None),
+        };
+        crate::app::talk::mentions::opened(self.connection.name(), &at.folder, &named);
+        let way = if at.folder == stands.folder { String::new() } else { crate::app::projects::way(&stands.folder, &at.folder) };
+        let project = bar.called_at(&at);
+        let tree = self.explorer.catalog(&self.connection, bar, &at);
+        let mut file = Files::open(view, at, self.connection.clone(), (named, line), tree, within);
+        file.project = project;
+        self.talks.put_glance(&self.connection, id, crate::app::talk::glance::Looked { file: file.over_chat("Add to Chat"), path, line, way });
+        view.request_frame();
+    }
+
     /// A file of a workspace, by its path there. It opens through a Terminal
     /// that stands in the workspace, the one given if that does: its shell
     /// can have gone to another project since. Where the files go by
@@ -261,6 +283,8 @@ impl Viewer {
                 self.open_link(view, Some(id), &url);
                 return handled;
             }
+            // Only over a chat, which does it itself.
+            Outcome::InFiles => return handled,
             // Beside the one that names it, in the same project.
             Outcome::File(path, line) => {
                 let at = f.stand();

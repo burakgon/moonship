@@ -93,7 +93,7 @@ fn with_head<R>(one: &Picture, at: usize, count: usize, shows: Shows, then: impl
 }
 
 /// What a letter that is typed asks of the picture that is looked at.
-fn zoom_of(key: &Key) -> Option<Zoom> {
+pub(super) fn zoom_of(key: &Key) -> Option<Zoom> {
     if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) != 0 {
         return None;
     }
