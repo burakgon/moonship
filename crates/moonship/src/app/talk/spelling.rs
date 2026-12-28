@@ -62,7 +62,7 @@ fn prose(text: &str, things: &[Piece]) -> String {
         }
         // Between two backticks; one alone is a letter like any other.
         let ticks: Vec<usize> = line.match_indices('`').map(|(tick, _)| start + tick).collect();
-        for pair in ticks.chunks_exact(2) {
+        for pair in ticks.as_chunks::<2>().0 {
             blank(pair[0]..pair[1] + 1);
         }
         let mut from = start;

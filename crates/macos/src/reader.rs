@@ -270,7 +270,7 @@ impl View {
         if reader.asked.get().is_some_and(|asked| asked.elapsed() < ASKED) {
             return true;
         }
-        let runs = match reader.voice.get().filter(|(since, _)| since.elapsed() < LOOKED) {
+        match reader.voice.get().filter(|(since, _)| since.elapsed() < LOOKED) {
             Some((_, runs)) => runs,
             None => {
                 // SAFETY: the shared workspace lives as long as the process.
@@ -278,8 +278,7 @@ impl View {
                 reader.voice.set(Some((Instant::now(), runs)));
                 runs
             }
-        };
-        runs
+        }
     }
 
     /// Tells what is in the window now. What was there before and is there
