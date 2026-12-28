@@ -1,11 +1,10 @@
 //! A turn that failed or was cut off goes on with one press (0.49). The note
 //! that says why it ended has a button for it, the same on every client, and
-//! that sends what a person would have to write. A long conversation that
-//! was left for an hour has one, too: by then Claude keeps nothing of it at
-//! hand, and what comes next is quicker and costs less once it is compacted.
+//! that sends what a person would have to write.
 //! A failure told with its kind (`chat/failed.rs`, 0.51) brings what helps
 //! along: that is offered until something is said since, and no longer.
 
+use super::cold::{LOOKS, MUCH};
 use super::{Driver, Duration, Instant, J, Talk, js};
 use crate::chat::failed::{COMPACT, Failed, GO, Kind};
 
@@ -15,14 +14,9 @@ const WORDS: &str = "Go on where you left off. Check first whether your last ste
 /// The note of a turn that ended without a word, and what it is of.
 pub(super) const CUT: &str = "The turn was cut off before it ended.";
 const OF: &str = "cut-off";
-/// The note of a conversation left for so many ms that holds so many tokens
-/// or more.
+/// The note an earlier Moonship had for a long conversation that was left for
+/// an hour (`talk/cold.rs`): it goes.
 const COLD: &str = "cold";
-const AFTER: f64 = 3_600_000.0;
-const MUCH: f64 = 200_000.0;
-/// How long it is before the clock is looked at again: it goes on while this
-/// computer sleeps, unlike what the program waits by.
-const LOOKS: f64 = 600_000.0;
 /// So long before Claude lets go of a conversation one that was left alone is
 /// compacted, where its person chose that, and no later than so long before.
 const IDLE: (f64, f64) = (360_000.0, 120_000.0);
@@ -31,9 +25,9 @@ impl Talk {
     /// Puts the button there once the last turn came to no good end and
     /// nothing was said since, and takes it away as soon as that is over.
     pub(super) fn look_to_carry_on(&mut self) {
-        self.cools = None;
+        self.look_if_cold();
         self.idles = self.idles_until().map(|due| Instant::now() + Duration::from_millis((due - js::now_ms()).clamp(0.0, LOOKS) as u64));
-        let cut = self.cut_off().or_else(|| self.gone_cold());
+        let cut = self.cut_off();
         let note = cut.as_ref().and_then(|(_, note)| note.clone());
         if let Some(id) = self.carries.take_if(|id| note.as_ref() != Some(id)) {
             match self.item(&id) {
@@ -76,7 +70,7 @@ impl Talk {
     }
 
     /// Whether its agent compacts the conversation when it is asked to.
-    fn compacts(&self) -> bool {
+    pub(super) fn compacts(&self) -> bool {
         self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"))
     }
 
@@ -120,30 +114,6 @@ impl Talk {
         let Some(id) = &self.idled else { return false };
         let since: Vec<&str> = self.entries.iter().rev().take_while(|entry| entry.id != *id).map(|entry| entry.kind.as_str()).collect();
         since.iter().filter(|kind| **kind == "turn").count() == 1 && !since.contains(&"user")
-    }
-
-    /// The note of a conversation that is long and was left for a while,
-    /// where Claude is its agent.
-    fn gone_cold(&mut self) -> Option<(String, Option<String>)> {
-        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !self.compacts() || self.head.str("agent") != Some("claude") {
-            return None;
-        }
-        let holds = self.told.get("context")?.num("used").filter(|used| *used >= MUCH)?;
-        let turn = self.entries.iter().rfind(|entry| entry.kind == "turn" || entry.kind == "user" && entry.turn.is_none()).filter(|entry| entry.kind == "turn")?.id.clone();
-        let item = self.item(&turn).filter(|item| item.get("end").is_some())?;
-        let left = item.num("began")? + item.num("ms")? + AFTER - js::now_ms();
-        if left > 0.0 {
-            self.cools = Some(Instant::now() + Duration::from_millis(left.min(LOOKS) as u64));
-            return None;
-        }
-        if let Some(id) = self.carries.clone().filter(|id| self.item(id).is_some_and(|item| item.str("of") == Some(COLD))) {
-            return Some((turn, Some(id)));
-        }
-        let id = self.new_id();
-        let text = format!("This conversation holds {}K tokens and was quiet for over an hour. Compacted first, what comes next reads its summary, not all of it.", (holds / 1000.0).round());
-        let action = J::obj().with("id", COMPACT).with("name", "Compact First");
-        self.put(J::obj().with("id", id.as_str()).with("kind", "note").with("tone", "plain").with("of", COLD).with("text", text).with("action", action));
-        Some((turn, Some(id)))
     }
 
     /// The last turn, where it came to no good end and nothing was said
@@ -514,33 +484,6 @@ mod tests {
         t.apply(Event::State(J::obj().with("can", J::Arr(vec!["queue".into()]))), &mut d);
         t.publish_state();
         assert_eq!(offered(&t), ["other-account"]);
-    }
-
-    #[test]
-    fn a_long_conversation_left_for_an_hour_can_be_compacted_first() {
-        let left = |agent: &str, used: f64, ago: f64| {
-            let (mut t, mut d) = (talk("cold"), Taker::default());
-            t.head.set("agent", agent);
-            t.told.set("can", J::Arr(vec!["compact".into()]));
-            t.told.set("context", J::obj().with("used", used).with("of", 1_000_000.0));
-            t.put(J::obj().with("id", "t1").with("kind", "turn").with("began", js::now_ms() - ago - 5000.0).with("ms", 5000.0).with("end", "done"));
-            t.publish_state();
-            d.turns = true;
-            (note(&t), t.cools.is_some(), t, d)
-        };
-        let hour = 3_600_000.0;
-        let (said, waits, mut t, mut d) = left("claude", 549_000.0, 2.0 * hour);
-        assert_eq!((said.unwrap().1.as_str(), waits), ("Compact First", false));
-        // Once, however often it is looked at; and gone as something is said.
-        t.publish_state();
-        assert_eq!(t.recent(9).iter().filter(|item| item.str("kind") == Some("note")).count(), 1);
-        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut d);
-        t.publish_state();
-        assert_eq!(note(&t), None);
-        for (agent, used, ago, looks) in [("claude", 549_000.0, hour / 2.0, true), ("claude", 90_000.0, 2.0 * hour, false), ("codex", 549_000.0, 2.0 * hour, false)] {
-            let (said, waits, ..) = left(agent, used, ago);
-            assert_eq!((said, waits), (None, looks), "{agent} {used}");
-        }
     }
 
     #[test]

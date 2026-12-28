@@ -12,6 +12,9 @@ pub enum Choice {
     /// Whether a long conversation left alone is compacted while that is
     /// cheap.
     Idle,
+    /// Whether one that nothing is kept of any more is compacted before the
+    /// next message goes: what was chosen last beside the button to send.
+    First,
     /// Whether Claude Code writes its summaries while the agent works.
     Ahead,
     /// Whether words the system does not know are marked in a chat's field.
@@ -41,13 +44,14 @@ pub enum Speaks {
 }
 
 impl Choice {
-    pub const ALL: [Choice; 5] = [Choice::Opens, Choice::Speaks, Choice::Idle, Choice::Ahead, Choice::Spelling];
+    pub const ALL: [Choice; 6] = [Choice::Opens, Choice::Speaks, Choice::Idle, Choice::First, Choice::Ahead, Choice::Spelling];
 
     pub fn name(self) -> &'static str {
         match self {
             Choice::Opens => "chat-opens-at",
             Choice::Speaks => "screen-reader-speaks",
             Choice::Idle => "compact-while-idle",
+            Choice::First => "compact-before-sending",
             Choice::Ahead => "summaries-ahead",
             Choice::Spelling => "check-spelling",
         }
@@ -63,7 +67,7 @@ impl Choice {
         match self {
             Choice::Opens => &[("end", "At its end"), ("unread", "Where you stopped reading"), ("message", "At your last message")],
             Choice::Speaks => &[("messages", "Status and messages"), ("status", "Status only"), ("everything", "Everything")],
-            Choice::Idle | Choice::Ahead => &[("off", "Off"), ("on", "On")],
+            Choice::Idle | Choice::First | Choice::Ahead => &[("off", "Off"), ("on", "On")],
             Choice::Spelling => &[("on", "On"), ("off", "Off")],
         }
     }
@@ -74,6 +78,7 @@ impl Choice {
             Choice::Opens => "A chat opens",
             Choice::Speaks => "A screen reader speaks",
             Choice::Idle => "Compact while you are away",
+            Choice::First => "Compact before sending",
             Choice::Ahead => "Prepare summaries ahead",
             Choice::Spelling => "Check spelling",
         }
@@ -89,6 +94,7 @@ impl Choice {
             (Choice::Speaks, "everything") => "When an agent begins, asks and is done, what it says, and the steps it takes.",
             (Choice::Speaks, _) => "When an agent begins, asks and is done, and what it says. Heard only while a screen reader runs.",
             (Choice::Idle, _) => "Claude Code’s own chats of over 200,000 tokens, before the hour ends in which going on is cheap. Costs one compacting for each you leave alone.",
+            (Choice::First, _) => "Claude Code’s chats of over 200,000 tokens that were left alone for so long that all of it is read again. Beside Send you change it for the next message and those after it.",
             (Choice::Ahead, _) => "Claude Code writes its summary while it works, so that compacting takes no minutes. Counts toward your plan even where nothing is compacted.",
             (Choice::Spelling, _) => "Marks words this Mac does not know in the field of a chat. A right click offers what may have been meant.",
         }
@@ -100,6 +106,7 @@ impl Choice {
             Choice::Opens => "open chat start position last read unread message end açılış",
             Choice::Speaks => "voiceover orca accessibility announce speak blind erişilebilirlik ekran okuyucu",
             Choice::Idle => "compact idle cache context tokens usage sıkıştır",
+            Choice::First => "compact cold cache context tokens usage send sıkıştır gönder",
             Choice::Ahead => "background compaction precompute summary context sıkıştır özet",
             Choice::Spelling => "spell check typo misspelled words dictionary yazım denetimi",
         }

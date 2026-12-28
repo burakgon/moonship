@@ -1247,7 +1247,8 @@ program's clock. One read back from a record that does not say has none.
             taken for as long as a failure has any of its `actions`, also where it is none of them. All of them are taken away
             as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
-            nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
+            nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others. None from
+            0.53 on: `cold` in the state, where the message is sent.
             `"of":"model"` (0.53), plain: another model, or the same at another effort, answers from here than the answer
             before, whoever chose it: "Haiku 5.5 answers from here.", "Opus 5.6 goes on at high effort.", with
             `"model":{"from","to"}` or `"effort":{"from","to"}`, both where both changed, in the names the options have. It
@@ -1255,7 +1256,8 @@ program's clock. One read back from a record that does not say has none.
             `"of":"hook"` (0.53), `warn`: a hook of the person's blocked their message, or stopped the agent: "A hook blocked
             this message: Name the ticket.", "A hook stopped it: The tests fail.", the hook's own words in it. Longer than
             200 letters, they are in `more` and the `text` has their first line. A note `"of":"why"` that is `"by":"hook"` has
-            `more`, too: what the hook said as it sent the agent back to work.
+            `more`, too: what the hook said as it sent the agent back to work. In a chat of Moonship's own that stands
+            within the turn, as a plain note `"of":"hook"`: "A hook sent it back to work: The tests fail."
             `"of":"tries"` (0.53), plain, in the turn: "Claude answered again after 3 tries.", with `"tries":3`. One try
             alone is not told.
             `"of":"unchecked"` (0.53), `warn`, after an answer that stands as it was given: automatic mode could not check some
@@ -2118,7 +2120,7 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      and has `"secrets":["NPM_TOKEN"]`: a client draws each
                                                                      as a chip with its name, and one of before shows the
                                                                      place. No item, state, log or search has the key or
-                                                                     its path. "change" takes them for a waiting message
+                                                                     its path. "edit" takes them for a waiting message
                                                                      alike, and leaves those it has. A `draft` has
                                                                      `"secrets":[{"name","tail":"1234"}]` and never the
                                                                      value: on another device the chip says that the key is

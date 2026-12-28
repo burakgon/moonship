@@ -55,7 +55,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 81] = [
+pub const NAMES: [&str; 82] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -84,7 +84,7 @@ pub const NAMES: [&str; 81] = [
     // How the words of the chats look beside their size (0.52): `app/talk/looks.rs`.
     "chat-line-height", "chat-contrast", "chat-code-font", "chat-code-size",
     // One of a few words each (0.53): `settings/chosen.rs`.
-    "chat-opens-at", "screen-reader-speaks", "compact-while-idle", "summaries-ahead", "check-spelling",
+    "chat-opens-at", "screen-reader-speaks", "compact-while-idle", "compact-before-sending", "summaries-ahead", "check-spelling",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a

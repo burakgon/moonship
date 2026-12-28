@@ -869,10 +869,10 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     let id = play_file(&ms, &script);
     let deadline = patience();
     loop {
-        // After the last one of the script stands what Moonship offers itself:
-        // to compact so long a conversation before it goes on.
+        // Nothing of so long a conversation is kept at hand by then, and it can
+        // be compacted before the next message goes.
         let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":2}"#);
-        if first.iter().any(|l| l.contains(r#""id":"i3000""#) && l.contains(r#""of":"cold""#)) {
+        if first.iter().any(|l| l.contains(r#""id":"i2999""#)) && first.iter().any(|l| l.contains(r#""cold":{"tokens":"#)) {
             break;
         }
         assert!(Instant::now() < deadline, "the long script never played whole");
@@ -896,11 +896,11 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     assert!(fastest < Duration::from_millis(50), "{fastest:?}");
     let json = ms.ok(&["chat", "read", &id, "--json"]);
     let ids: std::collections::BTreeSet<String> = json.lines().filter_map(|l| field(l, "id")).collect();
-    // Each is told once: those of the script with the offer, and the steps that
+    // Each is told once: those of the script, and the steps that
     // say what changed in the agent's list of things to do (0.52).
     assert_eq!(json.lines().count(), ids.len());
     let (lists, items): (Vec<&String>, Vec<&String>) = ids.iter().partition(|id| id.starts_with("list-"));
-    assert_eq!(items.len(), 3001);
+    assert_eq!(items.len(), 3000);
     assert!(!lists.is_empty() && json.lines().filter(|l| l.contains(r#""list":{"done":"#)).count() == lists.len(), "{lists:?}");
     let pid = ms.ok(&["status"]);
     drop(pid);

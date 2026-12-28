@@ -22,6 +22,7 @@ mod before;
 mod beside;
 mod called;
 mod carry_on;
+mod cold;
 mod carried;
 mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, RECORD, Stay, anew, begins, up_to};
@@ -54,8 +55,8 @@ mod replies;
 mod page_tools;
 pub use page_tools::is_full;
 mod secret;
-pub use secret::{LONGEST, STANDS};
 mod serving;
+pub use secret::{LONGEST, STANDS};
 mod shown;
 mod sight;
 mod stands;
@@ -341,11 +342,11 @@ pub struct Talk {
     /// When a long conversation has to be looked at again: it may have been
     /// left for an hour then.
     cools: Option<Instant>,
-    /// That the disk is nearly full was said.
     /// What is told of one that is, and what was chosen for it.
     cold: cold::Cold,
     /// The servers it started.
     serving: serving::Serving,
+    /// That the disk is nearly full was said.
     said_full: bool,
     /// When one that is left alone is compacted by itself, and the turn after
     /// which that was done last.
@@ -621,9 +622,9 @@ impl Talk {
             carries: None,
             helps: Vec::new(),
             cools: None,
-            said_full: false,
             cold: Default::default(),
             serving: Default::default(),
+            said_full: false,
             idles: None,
             idled: None,
             idles_wanted: None,
@@ -913,7 +914,7 @@ impl Talk {
     /// whichever agent it is: it may hold another by the time the chat is
     /// back (parity). And while the chat waits to go on in that one.
     fn holds(&self) -> bool {
-        self.in_terminal() || self.taking_up
+        self.in_terminal() || self.taking_up || self.cold.compacts()
     }
 
     /// Why waiting messages wait, where the form holds them: in one line
@@ -1130,8 +1131,8 @@ impl Talk {
         self.joins_note(&item, was, before.as_ref());
         self.within_note(&item, new);
         self.pulls_note(&item);
-        if let Some(from) = listed {
         self.serving_note(&item);
+        if let Some(from) = listed {
             self.list_note(&item, before.as_ref(), from);
         }
         let held = kind != "user" || self.message_is(&item);
@@ -1505,9 +1506,13 @@ impl Talk {
         // A turn its plan stopped is no failure: what waits says so as the
         // plan's words do, its fold and the line over the field (0.29).
         let by_plan = self.item(&turn).is_some_and(|item| item.str("by") == Some("plan"));
+        let shortened = self.cold.over();
         match (end, self.held.as_deref()) {
             // What waits for a Helper is held where it is kept.
             _ if self.helper => {}
+            // A message goes also where the conversation could not be
+            // compacted for it, but for one its person stopped.
+            ("failed", _) if shortened && !by_plan => {}
             ("failed", _) => self.hold(if by_plan { going_on::WAITS } else { FAILED }),
             // A later turn that ended well makes those words untrue: what
             // waited goes on in its order, as after Resume (0.29). A line
@@ -2024,7 +2029,9 @@ impl Talk {
                 if let Err(refusal) = &result {
                     self.plan_refused(&key, &refusal.why);
                 }
-                if let Some(result) = self.choice_came(&key, result) {
+                if !self.cold_came(&key, result.is_ok())
+                    && let Some(result) = self.choice_came(&key, result)
+                {
                     let result = self.named_there(&key, result);
                     self.later.answer(&key, result, driver.given());
                 }
@@ -2210,6 +2217,7 @@ impl Talk {
         if self.stopping.is_some_and(|at| now >= at + STOP_GRACE) {
             self.stuck = true;
         }
+        self.cold_tick(now);
         if self.cools.is_some_and(|at| now >= at) {
             self.look_to_carry_on();
         }
@@ -2334,6 +2342,8 @@ impl Talk {
         }
         can.dedup_by(|a, b| a == b);
         self.tell_going(&mut state, &mut can);
+        self.tell_cold(&mut state, &mut can);
+        self.tell_serving(&mut state);
         state.set("can", J::Arr(can));
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
@@ -2342,8 +2352,6 @@ impl Talk {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
-        self.tell_cold(&mut state, &mut can);
-        self.tell_serving(&mut state);
                 state.set(key, value.clone());
             }
         }
@@ -2744,14 +2752,6 @@ impl Talk {
                         None => return String::new(),
                     }
                 }
-                "file" => self.file(request),
-                "part" => self.part(request),
-                "go-on" => self.go_on(request),
-                "act" if matches!(request.str("action"), Some(super::failed::AT_RESET | super::failed::GO_ON)) => self.go_on(&J::obj()),
-                "act" => match (request.str("id").and_then(|id| self.item_or_within(id)), request.str("action").unwrap_or_default()) {
-                    (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
-                        Some(instead) => Err(instead),
-                        None => driver.act(&item, action).map(|()| J::obj()),
                 "end-server" => {
                     if self.later.waits(&key) {
                         return String::new();
@@ -2762,6 +2762,14 @@ impl Talk {
                     }
                 }
                 "shorten" => self.shorten(who, request),
+                "file" => self.file(request),
+                "part" => self.part(request),
+                "go-on" => self.go_on(request),
+                "act" if matches!(request.str("action"), Some(super::failed::AT_RESET | super::failed::GO_ON)) => self.go_on(&J::obj()),
+                "act" => match (request.str("id").and_then(|id| self.item_or_within(id)), request.str("action").unwrap_or_default()) {
+                    (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
+                        Some(instead) => Err(instead),
+                        None => driver.act(&item, action).map(|()| J::obj()),
                     },
                     (None, _) => Err("There is no such item.".into()),
                 },
@@ -2936,6 +2944,10 @@ impl Talk {
         }
         let goes = if steer {
             self.goes(item, true, driver)
+        } else if self.shortens_first(request, driver) {
+            item.set("state", "waiting");
+            self.put(item);
+            Ok(())
         } else if self.running.is_some() || self.gated.is_some() || self.holds() || self.is_edited() || self.goes.busy() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
