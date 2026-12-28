@@ -448,6 +448,12 @@ impl Printed {
         self.text
     }
 
+    /// Its words and what of a move or of a code has come so far: what comes
+    /// after this reads as it would after all that was printed.
+    pub fn going_on(self) -> String {
+        self.text + &self.pending
+    }
+
     /// How many bytes of its words were left out at its beginning.
     pub fn left_out(&self) -> usize {
         self.left_out

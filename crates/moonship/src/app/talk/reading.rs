@@ -252,8 +252,10 @@ fn short(n: f64) -> String {
     }
 }
 
-/// An address a command printed that a browser opens: of this computer.
+/// An address a command printed that a browser opens: of this computer. A
+/// server may write it in colours, its port in others than the rest.
 fn address(out: &str) -> Option<String> {
+    let out = crate::chat::printed::words(out);
     for start in ["http://localhost:", "http://127.0.0.1:", "http://0.0.0.0:", "http://[::1]:", "https://localhost:"] {
         if let Some(at) = out.rfind(start) {
             let rest = &out[at..];
@@ -921,6 +923,7 @@ mod tests {
         assert_eq!(address("  ➜  Local:   http://localhost:5173/\n").as_deref(), Some("http://localhost:5173/"));
         assert_eq!(address("Listening on http://0.0.0.0:8080.").as_deref(), Some("http://localhost:8080"));
         assert_eq!(address("no server here"), None);
+        assert_eq!(address("  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n").as_deref(), Some("http://localhost:5173/"));
         let mut conv = Conversation::default();
         let line = J::parse(r#"{"n":1,"set":[{"id":"r","kind":"step","verb":"run","title":"Ran","what":"gh pr create","state":"done","out":"https://github.com/bgn/orbit/pull/42\n"},{"id":"q","kind":"step","verb":"run","title":"Ran","what":"echo","state":"done","out":"see https://github.com/bgn/orbit/pulls"}]}"#).unwrap();
         conv.apply(&line);

@@ -9,6 +9,7 @@ use super::drive::{Driver, ELSEWHERE, Event, Message};
 use super::journal::{self, Journal, Seen};
 use super::js::{self, J};
 use super::pictures::{self, Shelf};
+use super::printed::Printed;
 use super::{several, unseen};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -220,6 +221,10 @@ struct Entry {
     dirty: bool,
     /// What it is to its turn, once that was looked at.
     marks: std::cell::Cell<Option<sight::Marks>>,
+    /// The end of what it prints in colours, as clients are shown it, and how
+    /// much was left out before that: read on with each piece, where all of
+    /// it was gone through again.
+    prints: Option<(Printed, f64)>,
 }
 
 #[derive(Debug)]
@@ -580,7 +585,7 @@ impl Talk {
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
         for s in seen.into_iter().filter(|s| s.kind != "gone") {
             talk.note_id(&s.id, s.at);
-            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false, marks: Default::default() });
+            talk.entries.push(Entry { id: s.id, kind: s.kind, at: s.at, turn: s.turn, n: 0, item: None, place: Some(s.place), dirty: false, prints: None, marks: Default::default() });
         }
         talk.reindex();
         // Memory holds the last turn; what waits, sends or asks is read
@@ -978,7 +983,7 @@ impl Talk {
         let wire = wire(&item);
         self.line(J::obj().with("set", J::Arr(vec![wire])));
         let n = self.n;
-        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, marks: Some(sight::Marks::of(&item)).into() };
+        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, prints: None, marks: Some(sight::Marks::of(&item)).into() };
         let new = !self.ids.contains_key(&id);
         let (mut before, mut was) = (None, None);
         match self.ids.get(&id).copied() {
@@ -1906,14 +1911,22 @@ impl Talk {
             return;
         }
         let Some(&index) = self.ids.get(id) else { return };
-        let Some(item) = self.entries[index].item.as_mut() else { return };
+        let Entry { item: Some(item), prints, .. } = &mut self.entries[index] else { return };
         let before = item.str(field).unwrap_or_default().to_owned();
         let mut after = before.clone();
         after.push_str(text);
-        if field == "out" && after.len() > OUT_KEPT {
-            let (kept, dropped) = tail(&after, OUT_KEPT);
-            let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
-            after = kept;
+        if field == "out"
+            && let Some((end, _)) = prints.as_mut()
+        {
+            end.add(text);
+        }
+        // To find in which colours its last megabyte begins, all of it is
+        // read: not with each piece.
+        if field == "out" && after.len() > OUT_KEPT + OUT_KEPT / 4 {
+            let mut printed = Printed::new(OUT_KEPT);
+            printed.add(&after);
+            let cut = item.num("cut").unwrap_or(0.0) + printed.left_out() as f64;
+            after = printed.going_on();
             item.set("cut", cut);
         }
         item.set(field, after);
@@ -1930,10 +1943,19 @@ impl Talk {
         self.gathering = None;
         for g in std::mem::take(&mut self.growth) {
             let Some(&index) = self.ids.get(&g.id) else { continue };
-            let Some(item) = self.entries[index].item.clone() else { continue };
-            let long = g.field == "out" && item.str("out").is_some_and(|out| out.len() > OUT_SHOWN || item.get("cut").is_some());
-            if long {
-                self.line(J::obj().with("set", J::Arr(vec![wire(&item)])));
+            let Entry { item: Some(item), prints, .. } = &mut self.entries[index] else { continue };
+            let out = item.str("out").filter(|_| g.field == "out").unwrap_or_default();
+            if out.len() > OUT_SHOWN || g.field == "out" && item.get("cut").is_some() {
+                if prints.is_none() && out.contains('\x1b') {
+                    let mut end = Printed::new(OUT_SHOWN);
+                    end.add(out);
+                    *prints = Some((end, item.num("cut").unwrap_or(0.0)));
+                }
+                let set = match prints {
+                    Some((end, before)) => item.clone().with("out", end.text()).with("cut", *before + end.left_out() as f64),
+                    None => wire(item),
+                };
+                self.line(J::obj().with("set", J::Arr(vec![set])));
             } else {
                 self.line(J::obj().with("grow", J::obj().with("id", g.id.as_str()).with("from", g.from).with(g.field, g.text)));
             }
@@ -3298,7 +3320,7 @@ fn bounded(mut item: J, max: usize) -> J {
 /// bytes are left out. Of one in colours, in those that held where it begins.
 fn tail(text: &str, max: usize) -> (String, usize) {
     if text.len() > max && text.contains('\x1b') {
-        let mut printed = super::printed::Printed::new(max);
+        let mut printed = Printed::new(max);
         printed.add(text);
         let left = printed.left_out();
         return (printed.into_text(), left);
@@ -4706,6 +4728,50 @@ mod tests {
         assert_eq!(item.str("out").unwrap().len(), OUT_SHOWN);
         assert_eq!(item.num("cut"), Some(6000.0 - OUT_SHOWN as f64));
         assert_eq!(t.item("i2").unwrap().str("out").unwrap().len(), 6000);
+    }
+
+    /// More than a megabyte in colours, in pieces that end within a code and
+    /// right after a bar went back to its line's beginning: it reads to the
+    /// end as if all of it had been kept, and each piece costs no more than
+    /// itself.
+    #[test]
+    fn a_long_output_in_colours_reads_on_as_it_grows() {
+        use crate::chat::printed::pieces;
+        let mut all = String::new();
+        for k in 0.. {
+            all.push_str(&format!("\u{1b}[1;32m   Compiling\u{1b}[0m orbit-{k} (/orbit/crates/orbit-{k})\r\n"));
+            for step in 0..5 {
+                all.push_str(&format!("\r\u{1b}[38;5;44m{:>3}%\u{1b}[39m of {k}", step * 25));
+            }
+            all.push_str(&format!("\r\u{1b}[K\u{1b}[31merror\u{1b}[39m: no city {k}\n"));
+            if all.len() > 2 * OUT_KEPT {
+                break;
+            }
+        }
+        let mut t = talk("long");
+        t.put(request(r#"{"id":"i2","kind":"step","verb":"run","title":"Running","what":"make","state":"doing","out":""}"#));
+        t.take_out();
+        // They end in every place of a line, by and by.
+        let (mut rest, mut last) = (all.as_str(), J::obj());
+        while !rest.is_empty() {
+            let piece;
+            (piece, rest) = rest.split_at(rest.len().min(12_001));
+            t.grow("i2", "out", piece);
+            t.flush_growth();
+            last = J::parse(t.take_out().last().unwrap()).unwrap();
+            // Its end is read on from here, not all of it with each piece.
+            assert!(t.entries[t.ids["i2"]].prints.is_some());
+        }
+        let letters = |text: &str| -> Vec<(char, crate::chat::printed::Pen)> { pieces(Printed::of(text).text(), usize::MAX).iter().flat_map(|(words, pen)| words.chars().map(|c| (c, *pen)).collect::<Vec<_>>()).collect() };
+        let whole = letters(&all);
+        let step = t.item("i2").unwrap();
+        let kept = letters(step.str("out").unwrap());
+        assert!(whole.ends_with(&kept) && kept.len() > OUT_KEPT / 2 && step.str("out").unwrap().len() <= OUT_KEPT + OUT_KEPT / 4);
+        let sent = &last.arr("set")[0];
+        let shown = letters(sent.str("out").unwrap());
+        assert!(whole.ends_with(&shown) && shown.len() > OUT_SHOWN / 2 && sent.str("out").unwrap().len() < OUT_SHOWN + 20, "{}", sent.str("out").unwrap());
+        // What is left out is told in letters, whatever it was cut from.
+        assert_eq!(sent.num("cut"), Some((whole.len() - shown.len()) as f64));
     }
 
     #[test]
