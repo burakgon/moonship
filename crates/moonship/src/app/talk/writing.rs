@@ -274,6 +274,14 @@ impl Talk {
         self.composer.follow(names, &lately, &facts);
     }
 
+    /// A press in the field that takes the caret out of what is being named
+    /// shuts its menu, as an arrow does; one within it leaves it open.
+    fn pressed_elsewhere(&mut self) {
+        if self.composer.menu.is_some() {
+            self.follow_menu();
+        }
+    }
+
     /// The files a person is likely to name, the likeliest first: those
     /// opened lately in this window, and those this conversation is about,
     /// as a message named them or the agent read or edited them.
@@ -2267,6 +2275,7 @@ impl Talk {
                     }
                     self.thing_pressed = self.thing_at(m.x, m.y, scale).filter(|_| m.clicks == 1 && m.modifiers & modifiers::SHIFT == 0);
                     self.field().mouse(m, place, scale);
+                    self.pressed_elsewhere();
                     self.dock_pressed = None;
                     return true;
                 }
@@ -2293,6 +2302,7 @@ impl Talk {
             MouseKind::Up if m.button == 0 => {
                 if self.field().field.dragging {
                     self.field().mouse(m, place, scale);
+                    self.pressed_elsewhere();
                     // Pressed and let go on one thing, with nothing chosen.
                     if let Some(thing) = self.thing_pressed.take().filter(|_| self.composer.editor.field.selection().is_none())
                         && self.thing_at(m.x, m.y, scale).as_ref() == Some(&thing)

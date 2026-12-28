@@ -604,9 +604,12 @@ impl Composer {
         self.anew |= other.flag("anew");
     }
 
-    /// Puts other words in the field, the cursor at their end.
+    /// Puts other words in the field, the cursor at their end. A menu that
+    /// was open over the ones before goes with them: its row would be put
+    /// where they had stood.
     pub fn set(&mut self, text: &str) {
         self.bang = false;
+        (self.menu, self.search) = (None, None);
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
@@ -790,6 +793,10 @@ impl Composer {
     pub fn accept(&mut self, on: bool) -> Option<Row> {
         let menu = self.menu.take()?;
         let row = menu.lit()?.clone();
+        // Only where what it was opened for still stands.
+        if !self.text().get(menu.at..self.editor.field.cursor).is_some_and(|named| named.starts_with(['@', '/'])) {
+            return None;
+        }
         let mut puts = row.puts.clone();
         if on && puts.ends_with("/ ") {
             puts.pop();
@@ -1437,6 +1444,36 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_goes_with_the_words_it_was_opened_over() {
+        let facts = super::super::slash::Facts { agent: "claude", state: &J::Null };
+        let files = vec!["src/render.rs".to_owned(), "README.md".to_owned()];
+        let mut c = Composer::new(None);
+        // Another device sends or shortens the draft while the menu is open
+        // here, or writes on in it: a row is put nowhere in its words.
+        for theirs in ["", "Yes", "şu işi bırak", "Look at the whole of it, please"] {
+            c.set("");
+            c.editor.insert("Look at @re");
+            c.follow(Ok(&files), &[], &facts);
+            assert!(c.row_lit() && c.searches());
+            c.take(&J::obj().with("text", J::from(theirs)));
+            assert!(!c.row_lit() && !c.searches());
+            assert!(c.accept(false).is_none());
+            assert_eq!(c.text(), theirs);
+        }
+        // Nor where the words were changed under it in another way.
+        c.set("");
+        c.editor.insert("Look at @re");
+        c.follow(Ok(&files), &[], &facts);
+        let menu = c.menu.clone();
+        for theirs in ["", "Yes", "şu işi bırak", "Look at the whole of it, please"] {
+            c.set(theirs);
+            c.menu = menu.clone();
+            assert!(c.accept(true).is_none());
+            assert_eq!(c.text(), theirs);
+        }
+    }
 
     #[test]
     fn an_at_or_a_slash_opens_its_menu_and_a_choice_takes_its_place() {
