@@ -1985,6 +1985,28 @@ pub fn left(line: &str, here: &str, folder: &str, home: Option<&str>) -> Vec<Lef
     all
 }
 
+/// The page of Moonship's browser that the commands of `line` worked with last,
+/// by its number: as the line names it, or, of one just opened, as it printed
+/// that in `out`.
+pub fn page_of(line: &str, out: &str) -> Option<u32> {
+    if !line.contains("browser") {
+        return None;
+    }
+    let parts = apart(line, &End::With(0), &mut String::from("/"), "/", &[])?;
+    parts.iter().rev().find_map(|part| {
+        let words: Vec<&str> = part.words.iter().map(String::as_str).filter(|w| !w.starts_with("--")).collect();
+        let [program, "browser", what, rest @ ..] = words.as_slice() else { return None };
+        let number = |word: &str| word.trim().parse().ok().filter(|page| *page > 0);
+        (name_of(program) == "moonship").then_some(())?;
+        match (*what, rest) {
+            ("open", _) => number(out.lines().next()?),
+            ("close" | "list" | "status" | "help", _) => None,
+            (_, [page, ..]) => number(page),
+            _ => None,
+        }
+    })
+}
+
 /// One of the project's own commands as a whole, whatever it is made of,
 /// begun in the folder `here` of a chat of `folder`.
 pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Part {

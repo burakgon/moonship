@@ -19,7 +19,7 @@ mod wording;
 use super::js::J;
 use super::several::Place as Repository;
 use ends::{Began, Own, Said, Tool};
-pub use line::{Hooked, Kind, Left, into_folder, one_pipe};
+pub use line::{Hooked, Kind, Left, into_folder, one_pipe, page_of};
 use line::{End, Part, Sight, Told, Why};
 use std::collections::{BTreeMap, BTreeSet};
 pub use whose::real;

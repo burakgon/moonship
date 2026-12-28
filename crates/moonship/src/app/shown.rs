@@ -277,6 +277,12 @@ pub fn asked_by(computer: &str, number: u32) -> Option<View> {
     with(|shown| shown.comes.remove(&(computer.to_owned(), number)))
 }
 
+/// The page here that agents of `computer` know by `number`, where another
+/// number is this browser's.
+pub fn known_as(computer: &str, number: u32) -> Option<u32> {
+    with(|shown| shown.pages.iter().find(|(_, page)| page.computer == computer && page.number == Some(number)).map(|(own, _)| *own))
+}
+
 /// A page here is the one its computer's Core has this number for.
 pub fn is(page: u32, computer: &str, number: u32) {
     with(|shown| {

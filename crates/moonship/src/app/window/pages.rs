@@ -12,6 +12,7 @@ use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use super::previews::Open;
 use crate::app::browser_pane::{Dock, Place, number_there};
 use crate::app::icons::Icon;
+use crate::app::shown;
 use crate::app::sidebar::{Opening, Tab};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -74,6 +75,16 @@ impl Viewer {
         }
         self.place_page(view, number, opener, opening);
         Ok(number)
+    }
+
+    /// The page an agent of the computer in front worked with, by the number it
+    /// knows it by, comes in front (0.53).
+    pub(super) fn show_page_of(&mut self, view: View, number: u32) {
+        let number = shown::known_as(self.connection.name(), number).unwrap_or(number);
+        match self.bar.as_ref().and_then(|bar| bar.browsers.key(number)) {
+            Some(key) => self.select(view, key, true),
+            None => self.toast(view, Some(Icon::Browser), "That page is closed, or in another window.", None),
+        }
     }
 
     /// A page's toolbar is of the card it lies in, light or dark as the

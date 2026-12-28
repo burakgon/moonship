@@ -315,6 +315,13 @@ pub fn written(item: &Item) -> &str {
     if item.kind == "step" { said(item) } else { item.str("text") }
 }
 
+/// The page of Moonship's browser that a step which ended worked with, by the
+/// number its agent knows it by (0.53).
+pub fn page_of(item: &Item) -> Option<u32> {
+    let ended = item.kind == "step" && item.str("verb") == "run" && item.str("state") == "done";
+    ended.then(|| crate::chat::ran::page_of(item.str("what"), item.str("out"))).flatten()
+}
+
 /// What the agent says a step is for, in its own words.
 pub fn about(item: &Item) -> Option<&str> {
     item.j.str("about").map(str::trim).filter(|about| !about.is_empty())
@@ -1182,6 +1189,8 @@ impl<'a> Builder<'a> {
             (By, Bubble | Files | By) => 2.,
             (Files, By) => 6.,
             (Foot, By | Bubble | Files) => 8.,
+            // Several sent one after the other are one group.
+            (Bubble, By | Bubble | Files) => 8.,
             (_, By | Bubble | Files) => 22.,
             (_, Foot) => 4.,
             (_, Pictures) => 6.,
@@ -1189,8 +1198,6 @@ impl<'a> Builder<'a> {
             (Bubble | Below, Fold) => 16.,
             (_, Fold) => 8.,
             (Bubble | Below, Text) => 16.,
-            // Several sent one after the other are one group.
-            (Bubble, By | Bubble | Files) => 8.,
             (Text, Text) => 10.,
             (_, Text) => 8.,
             (Bubble | Below, Step) => 14.,
@@ -1871,7 +1878,8 @@ impl<'a> Builder<'a> {
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
         // All it said and did can be opened as a conversation of its own.
-        let talks = verb == "agent" && j.get("agent").is_some_and(|agent| agent.flag("opens"));
+        let page = page_of(item).is_some();
+        let talks = page || verb == "agent" && j.get("agent").is_some_and(|agent| agent.flag("opens"));
         let shown = is_setup(&item.id) && matches!(state, "doing" | "failed");
         let open = opens && self.opened.steps.contains(&item.id) != shown;
         self.push(
@@ -2187,6 +2195,28 @@ mod tests {
             ("a brief thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm","ms":900,"open":false}"#),
             ("a plan", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{"text":"One","state":"done"}]}"#),
             ("a plan with nothing in it", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[]}"#),
+    #[test]
+    fn a_step_in_the_browser_knows_its_page_and_large_changes_are_counted_in_short() {
+        use crate::chat::ran::page_of;
+        assert_eq!(page_of("moonship browser open http://localhost:3000", "4\nOrbit\n"), Some(4));
+        assert_eq!(page_of("cd /orbit && moonship browser click 6 '#save'", ""), Some(6));
+        for (line, out) in [("moonship browser close 6", ""), ("moonship browser list", "4 Orbit"), ("echo moonship browser click 6", ""), ("open browser", "4")] {
+            assert_eq!(page_of(line, out), None, "{line}");
+        }
+        assert_eq!([9_999, 48_213, 1_260_000].map(of_lines), ["9999", "48k", "1.2M"]);
+    }
+
+    #[test]
+    fn a_turn_that_ended_well_with_nothing_says_that_no_answer_came() {
+        let said = |text: &str, more: &str| {
+            let set = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1,"ms":9000,"end":"done"}},{{"id":"u","kind":"user","turn":"t","at":2,"state":"sent","text":"{text}"}}{more}]}}"#);
+            let built = build(&conversation(&[&set]), &mut Cache::default(), &Opened::default(), 700., 2e12);
+            built.rows.iter().any(|row| matches!(&row.body, Body::Fold { label, .. } if label == "No answer came"))
+        };
+        assert!(said("Hello", ""));
+        assert!(!said("/tidy", "") && !said("Hello", r#",{"id":"x","kind":"text","turn":"t","at":3,"text":"Hi."}"#));
+    }
+
             ("a blank text", r#"{"id":"b","kind":"text","turn":"t","at":2,"text":"  "}"#),
             ("a step that goes on", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Runs","what":"make","state":"doing"}"#),
             ("a step", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"make","state":"done"}"#),

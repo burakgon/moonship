@@ -1771,6 +1771,8 @@ impl Talk {
                 let changed = item.is_some_and(|item| !item.str("diff").is_empty());
                 Some(if changed { "Copy Patch" } else if item.is_some_and(|item| item.str("verb") == "agent") { "Copy" } else { "Copy Output" }.to_owned())
             }
+            Act::Step(id) => self.tip_of_step(id),
+            Act::Aside(id) if self.conv.get(id).and_then(feed::page_of).is_some() => Some("Show this page of Moonship’s browser".to_owned()),
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
             Act::First => {
@@ -1790,8 +1792,6 @@ impl Talk {
         }
     }
 
-    /// The folder that was made in a turn, by its whole path.
-    fn made_in(&self, turn: &str) -> Option<String> {
     /// When a step was, and all of its line where that may be cut (0.53).
     pub fn tip_of_step(&self, id: &str) -> Option<String> {
         let item = self.conv.get(id).filter(|item| item.kind == "step")?;
@@ -1803,6 +1803,8 @@ impl Talk {
         (!said.is_empty()).then(|| said.join(" · "))
     }
 
+    /// The folder that was made in a turn, by its whole path.
+    fn made_in(&self, turn: &str) -> Option<String> {
         Some(self.conv.get(turn)?.made()?.folder)
     }
 
@@ -1902,12 +1904,12 @@ impl Talk {
                     Act::More(id) if let Some((turn, file)) = feed::changed::turn_of(id).and_then(|turn| Some((turn, self.opened.file.get(turn)?.file.clone()))) => super::takeback::changed_in(self, turn, file),
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
-                    Act::Note(id, action) if self.press_news(id, action) => {}
-                    // What was not copied is brought once more, from here.
                     Act::Note(id, action) if action == super::below::TASK => {
                         let task = self.conv.get(id).and_then(|item| item.j.get("task")?.str("id").map(str::to_owned));
                         self.wants.extend(task.map(Want::Task));
                     }
+                    Act::Note(id, action) if self.press_news(id, action) => {}
+                    // What was not copied is brought once more, from here.
                     Act::Note(id, action) if action == COPY_AGAIN => {
                         self.bring_again(id);
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
@@ -1927,7 +1929,10 @@ impl Talk {
                         self.copy(format!("{id}/log"), path);
                     }
                     Act::Halt(id) => self.halt(id),
-                    Act::Aside(id) => self.open_side(id),
+                    Act::Aside(id) => match self.conv.get(id).and_then(feed::page_of) {
+                        Some(page) => self.wants.push(Want::ShowPage(page)),
+                        None => self.open_side(id),
+                    },
                     Act::Under(item, action) => super::under::press(self, item, action),
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
