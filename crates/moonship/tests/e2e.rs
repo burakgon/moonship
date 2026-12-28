@@ -2688,7 +2688,15 @@ fn a_window_draws_each_image_as_it_was_sent_after_the_core_crashes() {
     // checkpoint has lost image 1, and putting it again counts nothing:
     // it numbers images 2 and 3 one less than the Core before it did.
     let put = |keys: &str, at: &str, rgb: &[u8]| [format!("\x1b[{at}H").as_bytes(), &kitty(keys, rgb)].concat();
-    let first = [b"\x1b[?25l".to_vec(), put("a=T,i=1,f=24,s=1,v=1,c=2,r=1,C=1,q=2", "1;1", &[0, 0, 255]), b"\x1b[5;1Hone".to_vec()].concat();
+    // It is larger than all the images a checkpoint keeps.
+    let blue = [0, 0, 255].repeat(600 * 600);
+    let mut large = b"\x1b[?25l\x1b[1;1H".to_vec();
+    let pieces: Vec<&[u8]> = blue.chunks(3072).collect();
+    for (n, piece) in pieces.iter().enumerate() {
+        let keys = if n == 0 { "a=T,i=1,f=24,s=600,v=600,c=2,r=1,C=1,q=2," } else { "" };
+        large.extend(kitty(&format!("{keys}m={}", i32::from(n + 1 < pieces.len())), piece));
+    }
+    let first = [large, b"\x1b[5;1Hone".to_vec()].concat();
     let second = [
         put("a=p,i=1,c=2,r=1,C=1,q=2", "2;1", &[]),
         kitty("a=t,i=2,f=24,s=1,v=1,q=2", &[255, 0, 0]),
@@ -7979,7 +7987,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check",
+            "agent-updates = install",
             "chat-steps = everything",
             "pull-watch = on",
             "pull-tell = failures",
@@ -8034,7 +8042,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command = tmux new -A -s main",
             "folder = ~/code",
             "agents-open-as = terminal",
-            "agent-updates = check",
+            "agent-updates = install",
             "chat-steps = everything",
             "pull-watch = on",
             "pull-tell = failures",
@@ -8093,7 +8101,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "command =",
             "folder = ~",
             "agents-open-as = terminal",
-            "agent-updates = check",
+            "agent-updates = install",
             "chat-steps = everything",
             "pull-watch = on",
             "pull-tell = failures",
@@ -8532,7 +8540,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\npull-tell = failures\nwriter =\nnew-work-agent =\nnew-work-place =\nchat-width = medium\nchat-text-size = 14\nsend-with = return\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-renewed = sound system\nring-resets = sound system dock\nring-checks = system\nring-tasks = system\nrenewed-when = ran-out\nresets-when = last-day\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = install\nchat-steps = everything\npull-watch = on\npull-tell = failures\nwriter =\nnew-work-agent =\nnew-work-place =\nchat-width = medium\nchat-text-size = 14\nsend-with = return\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-renewed = sound system\nring-resets = sound system dock\nring-checks = system\nring-tasks = system\nrenewed-when = ran-out\nresets-when = last-day\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
             VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
@@ -8818,7 +8826,7 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     // One that begins on a control and ends off it uses none.
     assert_eq!(app.ask("settings general"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "awake-always").is_some());
-    let (from, to) = (shown.find("setting", "awake-always").unwrap(), shown.find("setting", "updates").unwrap());
+    let (from, to) = (shown.find("setting", "awake-always").unwrap(), shown.find("setting", "next-after-done").unwrap());
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", from[0] + from[2] / 2, from[1] + from[3] / 2)), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", to[0] + to[2] / 2, to[1] + to[3] / 2)), "ok");
     std::thread::sleep(Duration::from_millis(200));
@@ -13104,7 +13112,7 @@ fn the_keeper_is_no_child_of_the_program_that_starts_it() {
 }
 
 #[test]
-fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
+fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_shows_a_file_as_text() {
     let ms = Moonship::new();
     let script = r"printf '\033]8;;https://example.com/a\033\\web\033]8;;\033\\ \033]8;;file:///etc/hosts\033\\file\033]8;;\033\\\n'; exec sleep 600";
     let id = ms.open(&["sh", "-c", script]);
@@ -13136,18 +13144,19 @@ fn a_command_click_opens_a_link_to_the_web_or_to_mail_and_no_other() {
     assert_eq!(app.ask("key flags 37 100000 - - -"), "ok");
     assert_eq!(app.ask("link"), "ok");
     assert_eq!(app.ask("key flags 37 0 - - -"), "ok");
-    // A ⌘-click opens it; a file link it does not open, nor a ⌘-click on
-    // no link. In control mode nothing opens: the App tells what would.
+    // A ⌘-click opens it, and a file as text, never by the program the
+    // system has for it, which may run it; on no link it opens nothing. In
+    // control mode nothing opens: the App tells what would.
     for col in [1, 5, 12] {
         assert_eq!(app.ask(&format!("click {} 0 command", at(col, 0))), "ok");
     }
-    assert_eq!(app.ask("links"), "ok https://example.com/a");
+    assert_eq!(app.ask("links"), "ok https://example.com/a\\ntext /etc/hosts");
     #[cfg(target_os = "linux")]
     {
         assert_eq!(app.ask(&format!("mouse move 0 {} 1 control", at(1, 0))), "ok");
         assert_eq!(app.ask("link"), "ok https://example.com/a");
         assert_eq!(app.ask(&format!("click {} 0 control", at(1, 0))), "ok");
-        assert_eq!(app.ask("links"), "ok https://example.com/a\\nhttps://example.com/a");
+        assert_eq!(app.ask("links"), "ok https://example.com/a\\ntext /etc/hosts\\nhttps://example.com/a");
     }
 }
 

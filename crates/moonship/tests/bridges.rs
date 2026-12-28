@@ -2735,10 +2735,10 @@ fn settings_are_chosen_from_menus_and_written_where_the_file_has_them() {
     app.ask("settings general");
     // A menu opens on the press, what holds ticked; a choice is written on
     // the line that has the setting, with its comment.
-    assert_eq!(press_setting(&mut app, "updates"), ["Install by Themselves", "Ask First", "Never"]);
-    assert!(app.scene().contains("context-holds 0 0 0 0 0 Install by Themselves\n"));
-    app.choose("Ask First");
-    until(|| file().contains("updates = check"));
+    assert_eq!(press_setting(&mut app, "agents-open-as"), ["Chat", "Terminal"]);
+    assert!(app.scene().contains("context-holds 1 0 0 0 0 Terminal\n"), "{}", app.scene());
+    app.choose("Chat");
+    until(|| file().contains("agents-open-as = chat"));
     app.ask("settings terminal");
     let words = press_setting(&mut app, "option");
     assert!(words.contains(&"Types characters".to_owned()) && words.contains(&"Left is Alt, right types".to_owned()), "{words:?}");

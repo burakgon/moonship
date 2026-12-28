@@ -442,13 +442,16 @@ fn the_pages_of_another_computer_go_on_as_the_link_to_it_begins_anew() {
     let asks = format!("text {number}");
     let says = (true, format!("{} {asks}\n", agent.id));
     assert_eq!(agent.browser(&asks), says);
+    // Not a look at which version is there now, which dials by itself.
+    let link = before.iter().rev().find(|pid| runs(pid)).unwrap();
     update();
     let began = std::time::Instant::now();
-    while runs(before.last().unwrap()) {
+    while runs(link) {
         assert!(began.elapsed() < PATIENCE, "the link of before does not end: {}", app.scene());
         assert_eq!(agent.browser(&asks), says);
     }
-    assert_eq!(dials(&pair).len(), before.len() + 1);
+    // One link took its place.
+    until(|| dials(&pair)[before.len()..].iter().filter(|pid| runs(pid)).count() == 1);
     assert_eq!((agent.browser(&asks), agent.list()), (says, vec![number.clone()]));
     // All that its browser heard is that a load that broke off begins again.
     let all = done(&mut app);
