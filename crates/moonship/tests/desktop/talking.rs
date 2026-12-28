@@ -1398,7 +1398,7 @@ fn the_chats_more_menu_makes_its_column_wider_and_its_words_larger() {
     let choose = |app: &mut App, of: &str, row: &str| {
         app.menu_from(&format!("talk-more {chat}"));
         for row in [of, row] {
-            let is = |line: &&str| line.starts_with("menu-row ") && (line.ends_with(&format!(" {row}")) || line.contains(&format!(" {row} | ")));
+            let is = |line: &&str| (line.starts_with("menu-row ") || line.starts_with("sub-menu-row ")) && (line.ends_with(&format!(" {row}")) || line.contains(&format!(" {row} | ")));
             until(|| app.scene().lines().any(|line| is(&line)));
             let scene = app.scene();
             let place: Vec<i32> = scene.lines().find(is).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();

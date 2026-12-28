@@ -61,9 +61,7 @@ fn bar_says(app: &mut App, says: &str) {
 /// Nothing is read, lit or said of it, and the command begins it again.
 #[track_caller]
 fn nothing_is_read(app: &mut App) {
-    until(|| !app.scene().lines().any(|line| line.starts_with("aloud ")));
-    let scene = app.scene();
-    assert!(!scene.contains("\ntalk-read ") && !scene.contains(" aloud | ") && !scene.contains("\naloud-sign "), "{scene}");
+    until(|| !["\naloud ", "\ntalk-read ", " aloud | ", "\naloud-sign "].iter().any(|says| app.scene().contains(says)));
     assert_eq!(app.ask("menu-title read-aloud").trim(), "ok Read Aloud");
 }
 

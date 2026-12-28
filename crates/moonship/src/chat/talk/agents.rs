@@ -268,7 +268,7 @@ mod tests {
         if !line.is_empty() {
             return request(&line);
         }
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         loop {
             t.look_within(Instant::now(), driver);
             if let Some((_, line)) = t.take_later().into_iter().find(|(known, _)| known == key) {
@@ -291,7 +291,7 @@ mod tests {
     /// What is told once the look that is due at `now` is over.
     fn looks(t: &mut Talk, driver: &mut dyn Driver, now: Instant) -> Vec<String> {
         t.look_within(now, driver);
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         while t.within.others.heard.is_some() {
             assert!(Instant::now() < until, "the look never ended");
             std::thread::sleep(Duration::from_millis(2));

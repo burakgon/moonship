@@ -191,6 +191,7 @@ impl Asleep {
         (self.watch, self.phase) = (watch, if comes { Phase::Waking(now) } else { Phase::Asleep });
         // Its follower may have looked only once in a minute.
         if comes {
+            let _ = self.watch.due(now, true);
             self.watch.again(now + EVERY);
         }
         self.sleeps(&told, now);

@@ -1370,7 +1370,7 @@ fn what_an_agent_was_just_asked_for_is_done_where_it_goes() {
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     see(&mut app, &format!("\ntalk-under {answer}/fork "));
     app.at_once(&[format!("click-on talk-under {answer}/fork"), then_round_trip(&workspace(&host, "Orbit"))]);
-    see(&mut app, "Forked from “one” after this answer.");
+    see(&mut app, " Forked from one\n");
 }
 
 /// Rows of a Terminal that are not in sight, on their way into a chat's field

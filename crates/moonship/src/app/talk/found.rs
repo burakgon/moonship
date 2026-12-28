@@ -831,6 +831,7 @@ mod tests {
         fn in_sight(talk: &mut Talk) -> bool {
             let frame = frame(talk);
             let (top, room) = (talk.top, frame.height());
+            if talk.found_place(frame.width()).is_none() { eprintln!("DBG found {:?} {:?} out {:?} rows {:?}", talk.found(), talk.find.as_ref().and_then(|f| f.current().cloned()), talk.opened.out, talk.built.as_ref().unwrap().1.rows.iter().filter(|r| r.id == "r").map(|r| (r.part, matches!(r.body, Body::Box { .. }))).collect::<Vec<_>>()); }
             let (k, lit) = talk.found_place(frame.width()).unwrap();
             let y = talk.built.as_ref().unwrap().1.rows[k].y + lit.parts[0][1];
             lit.whole && y >= top && y + lit.parts[0][3] <= top + room

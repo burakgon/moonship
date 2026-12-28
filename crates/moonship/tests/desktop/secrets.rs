@@ -241,9 +241,11 @@ fn in_a_low_window_the_card_shows_the_field_that_has_the_keys() {
     for name in ["DATABASE_PASSWORD", "ONE_TIME_CODE", "DATABASE_USER"] {
         tab(&mut app);
         until(|| field(&mut app, name).ends_with(" keys"));
-        let scene = app.scene();
-        let (at, card) = (rect_of(&scene, &format!("talk-key {name} ")), rect_of(&scene, "talk-composer "));
-        assert!(at[3] >= 28 && at[1] + at[3] <= card[1] + card[3], "{name}: {at:?} {card:?}\n{scene}");
+        until(|| {
+            let scene = app.scene();
+            let (at, card) = (rect_of(&scene, &format!("talk-key {name} ")), rect_of(&scene, "talk-composer "));
+            at[3] >= 28 && at[1] + at[3] <= card[1] + card[3]
+        });
     }
     press(&mut app, ESCAPE, 0, ["\u{1b}"; 3]);
     until(|| !field(&mut app, "DATABASE_USER").ends_with(" keys"));

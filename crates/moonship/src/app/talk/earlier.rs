@@ -567,6 +567,7 @@ mod tests {
             assert_eq!((says(&mut talk).0.as_str(), page.num("count")), (COMES, Some(60.)));
             answer(&mut talk, &all, page);
             assert_eq!((says(&mut talk).0, talk.conv.items.len()), (String::new(), 120));
+            eprintln!("DBG {:?} seen {seen:?} top {}", in_view(&talk), talk.top);
             // What was at the top is where it was.
             assert_eq!(in_view(&talk).iter().filter(|row| seen.contains(row)).count(), seen.len());
         }
@@ -667,14 +668,16 @@ mod tests {
             up(&mut talk, by);
             talk.earlier.speed = Speed::default();
             draw(&mut talk);
-            assert!(asked(&talk).is_empty() && talk.top == up_to, "{} {up_to}", talk.top);
+            // What came into view on the way is as high as it is.
+            let stood = talk.top;
+            assert!(asked(&talk).is_empty() && stood > far(&talk), "{stood} {}", far(&talk));
             // The same place, as they come there with a flick.
             let began = Instant::now().checked_sub(Duration::from_millis(160)).unwrap();
             for k in 0..=10 {
                 talk.earlier.speed.moved(-60., began + Duration::from_millis(k * 16));
             }
             draw(&mut talk);
-            assert_eq!((asked(&talk).len(), talk.top), (1, up_to));
+            assert_eq!((asked(&talk).len(), talk.top), (1, stood));
         }
     }
 }

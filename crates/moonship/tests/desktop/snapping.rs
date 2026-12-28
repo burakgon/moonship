@@ -86,7 +86,7 @@ fn a_picture_of_the_window_in_front_stands_beside_what_is_written_in_the_chat_an
     app.ask("commit What is missing here?");
     assert_eq!(forwarded(&mut app), "0");
     app.ask(ADD_WINDOW);
-    until(|| composer(&mut app) == "What is missing here? | files Safari · Groceries.png");
+    until(|| composer(&mut app).starts_with("What is missing here? [Safari · Groceries.png]"));
     assert_eq!((forwarded(&mut app).as_str(), front.asked().as_str()), ("1", "picture\n"));
     // It is as it was taken, in a folder nobody else looks into.
     let pictures = kept(&host);
@@ -98,7 +98,7 @@ fn a_picture_of_the_window_in_front_stands_beside_what_is_written_in_the_chat_an
     }
     // One goes on writing where it stands: nothing was sent.
     app.ask("commit  And here?");
-    assert_eq!(composer(&mut app), "What is missing here? And here? | files Safari · Groceries.png");
+    assert_eq!(composer(&mut app), "What is missing here? [Safari · Groceries.png] And here? | files Safari · Groceries.png");
     let said = || host.ok(&["chat", "read", &id, "--json"]).lines().filter(|line| line.contains(r#""kind":"user""#) && line.contains("What is missing here?")).map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(said(), Vec::<String>::new());
     press(&mut app, 0x24, 0, ["\r"; 3]);
@@ -303,7 +303,7 @@ fn on_the_page_of_new_work_it_stands_under_what_is_written_there() {
     app.ask("commit Make it look like this");
     app.ask(ADD_WINDOW);
     see(&mut app, "\nnew-file 0 ");
-    assert_eq!(words(&mut app), "Make it look like this");
+    assert_eq!(words(&mut app).trim_end(), "Make it look like this [Safari · Groceries.png]");
     assert_eq!(forwarded(&mut app), "1");
 }
 

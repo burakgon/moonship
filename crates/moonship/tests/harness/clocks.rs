@@ -11,6 +11,8 @@ use std::{
 /// not to come, for a clock that Moonship has itself, or for a time that is
 /// measured. Whoever adds one says beside it what for.
 const THEIRS: &[(&str, usize)] = &[
+    // What is not to come from a voice that was stopped.
+    ("src/app/aloud/linux/tests.rs", 1),
     // How long a chat's line has been lost, as its clock tells it.
     ("src/app/talk/earlier.rs", 1),
     ("src/app/talk/turns.rs", 1),
@@ -26,7 +28,12 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/drive/pi/line.rs", 1),
     ("src/chat/drive/socket.rs", 1),
     ("src/chat/host/opening/tests.rs", 1),
+    // How long a word is waited for, as its caller says.
+    ("src/chat/spoken.rs", 1),
     ("src/chat/talk.rs", 1),
+    // The clock of what is told of agents, and of a message that waits.
+    ("src/chat/talk/agents.rs", 1),
+    ("src/chat/talk/goes_with.rs", 1),
     ("src/chat/talk/within.rs", 1),
     ("tests/asleep/drive.rs", 1),
     ("tests/bridges.rs", 2),

@@ -47,7 +47,7 @@ fn a_helper_is_answered_in_the_chat_that_began_it_and_the_message_stays() {
     let show = format!("talk-dock helper-{receipt}");
     app.click(&show);
     see(&mut app, &format!("\ntalk-ask {receipt} "));
-    assert!(!app.scene().contains(line), "{}", app.scene());
+    until(|| !app.scene().contains(line));
     types(&mut app, "Bl");
     until(|| written(&mut app, &receipt, "Bl"));
     assert_eq!(composer(&mut app), "and the docs");

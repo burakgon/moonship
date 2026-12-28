@@ -1841,7 +1841,9 @@ fn a_files_command_with_a_diff_in_front_says_to_open_a_file() {
         ship.app.ask("command 24");
         until(|| said(&mut ship.app).as_deref() == Some("No agent waits."));
         ship.app.ask(&format!("command {command}"));
-        until(|| said(&mut ship.app).as_deref() == Some("Open a file first."));
+        // A chat has things to go to as well.
+        let says = if command == 329 { "Open a file or a chat first." } else { "Open a file first." };
+        until(|| said(&mut ship.app).as_deref() == Some(says));
         assert!(ship.app.scene().contains(" M README.md +1 −1\n"), "{command}: {}", ship.app.scene());
     }
 }

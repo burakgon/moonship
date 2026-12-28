@@ -540,7 +540,7 @@ fn a_file_is_looked_at_before_it_goes_and_goes_once() {
     put(&mut app, &film);
     see(&mut app, " film.mov is larger than 50 MB: it goes by its path, and the agent reads it where it is.");
     enter(&mut app, 0);
-    until(|| said_so(&host, &id, &format!("Read [notes.txt] {}", film.display())));
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"Read [notes.txt] {}"#, film.display())));
 }
 
 /// A conversation named in the words is one thing with its name. Pressed, it

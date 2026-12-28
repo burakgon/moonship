@@ -2210,6 +2210,7 @@ impl Talk {
             return;
         }
         self.earlier_stands();
+        self.turns_stand();
         let (mut height, mut end) = self.settle(frame);
         // Pages that came or grew bring others near, which may be here too.
         for _ in 0..3 {

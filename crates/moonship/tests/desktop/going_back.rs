@@ -519,10 +519,9 @@ fn a_pi_in_a_terminal_is_given_what_it_needs_from_the_pencil_on_and_goes_back() 
     until(|| host.ok(&["read", &id]).contains("back again"));
 }
 
-/// What the first line of a fork says behind the name of the one it is of, and
-/// that of a side question.
-const FORKED: &str = "” after this answer. What is said here does not go there.";
-const ASIDE: &str = "A side question: what is said here does not go into the conversation beside it.";
+/// What the first line of a fork says, and that of a side question.
+const FORKED: &str = " Forked from ";
+const ASIDE: &str = " Asked beside ";
 
 /// The pointer over the answer that says `words`, once Fork is under it: its
 /// id.
@@ -831,12 +830,12 @@ fn a_side_question_that_takes_its_time_leaves_in_front_what_one_went_to() {
     let mut far = Far::new();
     far.asks_beside("is it safe?", |app| app.back_to("studio.Atlas"));
     far.stays_in_atlas();
-    see(&mut far.app, " Side question | You said: is it safe?\n");
+    see(&mut far.app, " Side: is it safe? | You said: is it safe?\n");
     far.app.back_to("studio.Orbit");
     until(|| far.app.scene().replace('⏎', " ").contains(ASIDE));
     let side = far.asks_beside("and is this?", |_| ());
     far.comes_in_front(&side);
-    see(&mut far.app, " Side question | You said: and is this?\n");
+    see(&mut far.app, " Side: and is this? | You said: and is this?\n");
 }
 
 /// One that could not begin there is told of in its chat, with the question
@@ -864,7 +863,7 @@ fn a_side_question_that_did_not_begin_behind_says_so_in_its_chat() {
 fn a_side_question_begins_on_a_computer_of_before_too() {
     let mut far = Far::over(Pair::through(&Pair::as_of("0.37")[0], ""));
     send(&mut far.app, "/btw is it safe?");
-    see(&mut far.app, " Side question | You said: is it safe?\n");
+    see(&mut far.app, " Side: is it safe? | You said: is it safe?\n");
     let layout = far.layout();
     let side = layout.split_once(&format!("split row({}:1,", far.id)).and_then(|(_, rest)| rest.split(':').next());
     far.comes_in_front(side.unwrap_or_else(|| panic!("{layout}")));

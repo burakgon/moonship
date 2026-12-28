@@ -1893,7 +1893,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     let [fx, fy, fw, fh] = rect_of(&app.scene(), "new-words field ");
     app.ask(&format!("drop {} {}\tfile:{}", fx + fw / 2, fy + fh / 2, notes.display()));
     assert_eq!(card_files(&mut app), ["login (1).png", "b.png", "notes.txt"]);
-    assert_eq!(words(&mut app), "Fix the login");
+    assert_eq!(words(&mut app), "Fix the login [login (1).png] [b.png] [notes.txt] ");
     // They stand over the field, inside the card, and each has its ×.
     let [tx, ty, tw, th] = rect_of(&app.scene(), "new-file 2 ");
     assert!(ty + th <= fy && tx + tw <= x + w && ty > y, "{}", app.scene());
@@ -1903,7 +1903,7 @@ fn pictures_and_files_dropped_on_the_card_go_behind_the_words_to_an_agent_in_a_t
     app.ask(ESCAPE);
     assert!(!app.scene().contains("new-workspace page "));
     new_card(&mut app);
-    assert_eq!((words(&mut app), card_files(&mut app)), ("Fix the login".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
+    assert_eq!((words(&mut app).trim_end().to_owned(), card_files(&mut app)), ("Fix the login [login (1).png] [notes.txt]".to_owned(), vec!["login (1).png".to_owned(), "notes.txt".to_owned()]));
     app.ask(RETURN);
     // Named by the words alone; the paths go after them, as a drop into a
     // Terminal writes them.
@@ -2498,7 +2498,7 @@ fn a_connection_lost_while_a_file_goes_over_leaves_the_card_as_it_was_and_start_
     // Back as it was, and says so.
     until_scene(&mut app, |scene| scene.contains("new-workspace page ") && scene.contains("big.bin did not reach studio"));
     assert!(marker.exists());
-    assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump".to_owned(), vec!["big.bin".to_owned()]));
+    assert_eq!((words(&mut app), card_files(&mut app)), ("Read the dump [big.bin]".to_owned(), vec!["big.bin".to_owned()]));
     assert!(app.row("studio.Read_the_dump").is_none());
     pair.run(&["bridge", "connect", "studio"]);
     until(|| start_says(&mut app) == "Start");
