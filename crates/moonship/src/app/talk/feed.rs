@@ -4,9 +4,11 @@
 //! to the column's width, and kept until either changes.
 
 mod agents;
+mod output;
 mod stretch;
 mod turn;
 
+pub use output::{Tops, in_box, said};
 pub use stretch::{lines_near, row_of};
 pub use turn::together;
 use agents::is_agent;
@@ -334,6 +336,8 @@ pub struct BoxLine {
     pub text: String,
     /// Of what a command printed, the same in its colours.
     pub look: printed::Row,
+    /// Of the command itself, the same in the shell's.
+    pub inks: text::Pieces,
     /// 0 of what came of a step; `RAN` what it ran, over that, and `CUT` how
     /// much of what it ran is left out.
     pub sign: i8,
@@ -350,6 +354,13 @@ pub enum Side {
 /// A line of the command a step ran, in its box.
 pub const RAN: i8 = 2;
 pub const CUT: i8 = 3;
+
+/// How much is left out between the lines that say why a command failed and
+/// the end of what it printed; that its agent kept the whole in a file; that
+/// it printed nothing.
+pub const BETWEEN: i8 = 4;
+pub const CUT_SHORT: i8 = 5;
+pub const NOTHING: i8 = 6;
 
 /// How many lines a box shows at first of what a step ran or printed, and
 /// how many more with each press.
@@ -592,6 +603,8 @@ pub enum Act {
     Out(String),
     /// What a step printed into the clipboard, all of it.
     CopyOut(String),
+    /// Where its agent keeps all of that, where that is not all here.
+    CopyLog(String),
     /// What ran in a turn, opened under it or closed.
     Ran(String),
     /// A turn opened, at a step of it with what that printed, or at its
@@ -1553,7 +1566,9 @@ impl<'a> Builder<'a> {
         let cut = verb == "run" && (about.is_some() || what != whole || across() > to - from);
         // What it does now, where a few words of it can be read.
         let what = agent.map_or(what, |(.., says)| if to - from < 48. { String::new() } else { says });
-        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty();
+        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty() || output::silent(item);
+        // A sub-agent's report stands among what it did, where that is told.
+        let prints = !output::said(item).trim().is_empty() && !kids.iter().any(|kid| kid.kind == "text");
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
         let shown = is_setup(&item.id) && matches!(state, "doing" | "failed");
@@ -1570,7 +1585,7 @@ impl<'a> Builder<'a> {
         );
         // A command that runs writes as it runs: its last lines are under
         // it, until it ends or is opened.
-        if spins && verb == "run" && !open && has("out") {
+        if spins && verb == "run" && !open && prints {
             let mut lines = printed_lines(item.str("out"), width - indent - 25.);
             lines.drain(..lines.len().saturating_sub(LIVE));
             let height = 20. + lines.len() as f64 * 18.;
@@ -1589,51 +1604,8 @@ impl<'a> Builder<'a> {
             let room = width - indent - 25.;
             if has("diff") {
                 self.change(item, indent);
-            } else if cut || (has("out") && !kids.iter().any(|k| k.kind == "text")) {
-                let mut lines = vec![];
-                if cut {
-                    let mut ran: Vec<String> = whole.lines().flat_map(|line| text::wrap_code(&text::as_is(line), Style::Mono, room - 26.)).collect();
-                    let more = ran.len().saturating_sub(FIT);
-                    let cut = more > 1 && !self.opened.whole.contains(&item.id);
-                    if cut {
-                        ran.truncate(FIT);
-                    }
-                    lines.extend(ran.into_iter().map(|text| BoxLine { text, sign: RAN, ..BoxLine::default() }));
-                    if cut {
-                        lines.push(BoxLine { text: format!("{more} more lines"), sign: CUT, ..BoxLine::default() });
-                    }
-                }
-                let (mut more, mut act, mut side) = (None, None, None);
-                let mut gap = 0.;
-                if has("out") && !kids.iter().any(|k| k.kind == "text") {
-                    gap = if cut { RAN_GAP } else { 0. };
-                    let mut all = printed_lines(item.str("out"), room);
-                    let dropped = j.num("cut").unwrap_or(0.) as u64;
-                    let skipped = all.len().saturating_sub(self.opened.out.get(&item.id).copied().unwrap_or(FIT));
-                    let of = if verb == "run" { Side::End } else { Side::Beginning };
-                    if of == Side::End {
-                        all.drain(..skipped);
-                    } else {
-                        all.truncate(all.len() - skipped);
-                    }
-                    lines.extend(all);
-                    // What the program left out comes with a press, too;
-                    // beyond what it keeps there is no more.
-                    let asks = dropped > 0 && item.str("out").len() <= SENT;
-                    more = match (of, skipped, dropped) {
-                        (_, 0, 0) => None,
-                        (Side::Beginning, 0, _) => None,
-                        (Side::Beginning, n, _) => Some(format!("{n} more lines")),
-                        (Side::End, _, dropped) if dropped > 0 && (asks || skipped == 0) => Some(format!("{} earlier", crate::app::attached::bytes(dropped))),
-                        (Side::End, n, _) => Some(format!("{n} earlier lines")),
-                    };
-                    act = (skipped > 0 || asks).then(|| Act::Out(item.id.clone()));
-                    side = Some(of);
-                }
-                let height = 20. + gap + lines.len() as f64 * 18. + if more.is_some() { 18. } else { 0. };
-                self.y += 5.;
-                self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, act);
-                self.y += 7.;
+            } else if cut || prints || output::silent(item) {
+                self.output(item, indent, cut.then_some(whole), prints);
             }
             // What let it run without asking, in the quiet ink of a thought.
             if has("why") {
@@ -2458,7 +2430,7 @@ mod tests {
             assert_eq!(kinds(&build(&c, &mut Cache::default(), &opened, 600., 0.)), ["step Ran cd ../server && npm test"]);
             opened.toggle(&Act::Step("r".into()));
             let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-            assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Ran cd ../server && npm test".to_owned(), format!("cd \"/w/Acme Work/server\" && npm test{under}")]);
+            assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Ran cd ../server && npm test".to_owned(), format!("$ cd \"/w/Acme Work/server\" && npm test{under}")]);
             assert_eq!(copied(c.get("r").unwrap()), "cd \"/w/Acme Work/server\" && npm test");
         }
         // Into the chat's own folder nothing of it is lost.
@@ -2658,18 +2630,19 @@ mod tests {
             built.rows.iter().filter_map(|row| if let Body::Box { lines, .. } = &row.body { Some((row.height, lines.iter().map(|l| (l.sign, l.text.clone())).collect::<Vec<_>>())) } else { None }).next()
         };
         let line = |sign: i8, text: &str| (sign, text.to_owned());
-        // Its line says it all: opened, there is what it printed.
+        // Its line says it all: opened, there is what it printed, or that it
+        // printed nothing.
         assert_eq!(build_of("cargo test", "ok\n", 600.), Some((38., vec![line(0, "ok")])));
-        assert_eq!(build_of("cargo test", "", 600.), None);
+        assert_eq!(build_of("cargo test", "", 600.), Some((38., vec![line(NOTHING, "No output.")])));
         // More lines than one, or a longer one than has room.
-        assert_eq!(build_of("cargo test\ncargo bench", "ok\n", 600.), Some((74. + RAN_GAP, vec![line(RAN, "cargo test"), line(RAN, "cargo bench"), line(0, "ok")])));
-        assert_eq!(build_of("cargo test\ncargo bench\n", "", 600.), Some((56., vec![line(RAN, "cargo test"), line(RAN, "cargo bench")])));
+        assert_eq!(build_of("cargo test\ncargo bench", "ok\n", 600.), Some((74. + RAN_GAP, vec![line(RAN, "$ cargo test"), line(RAN, "  cargo bench"), line(0, "ok")])));
+        assert_eq!(build_of("cargo test\ncargo bench\n", "", 600.), Some((74. + RAN_GAP, vec![line(RAN, "$ cargo test"), line(RAN, "  cargo bench"), line(NOTHING, "No output.")])));
         let (_, lines) = build_of(&"word ".repeat(40), "ok\n", 300.).unwrap();
         assert!(lines.len() > 3 && lines[0].0 == RAN && lines.last() == Some(&line(0, "ok")), "{lines:?}");
         // A script's beginning, and how much more there is.
         let script = (1..=40).map(|n| format!("echo {n}")).collect::<Vec<_>>().join("\n");
         let (_, lines) = build_of(&script, "", 600.).unwrap();
-        assert_eq!((lines.len(), lines[12].clone()), (13, line(CUT, "28 more lines")));
+        assert_eq!((lines.len(), lines[4].clone()), (6, line(CUT, "36 more lines")));
     }
 
     #[test]

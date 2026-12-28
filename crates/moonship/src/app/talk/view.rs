@@ -847,6 +847,8 @@ impl Talk {
                             let id = item.str("id").unwrap_or_default().to_owned();
                             if self.opened.out.contains_key(&id) {
                                 self.hold_under(&id);
+                            } else if self.opened.steps.contains(&id) {
+                                self.hold_opening(&Act::Step(id.clone()));
                             }
                             changed.items |= self.conv.whole(&value).items;
                             if self.copies.take_if(|waits| *waits == id).is_some() {
@@ -1264,6 +1266,7 @@ impl Talk {
         let step = step.filter(|step| self.conv.get(step).is_some());
         self.opened.steps.extend(step.map(str::to_owned));
         self.opened.rev += 1;
+        step.into_iter().for_each(|step| self.wants_whole(step));
         self.reading.bring = Some(step.unwrap_or(turn).to_owned());
     }
 
@@ -1346,10 +1349,20 @@ impl Talk {
         }
         // What an edit changed, as a patch.
         let out = match item.str("diff") {
-            "" => crate::chat::printed::words(item.str("out")),
+            "" => crate::chat::printed::words(feed::said(item)),
             diff => diff.to_owned(),
         };
         self.copy(format!("{id}/out"), out);
+    }
+
+    /// What a step printed comes whole as that is opened, where it is read from
+    /// its beginning, or where its command failed: of a long one only the end
+    /// is held, and why it failed is told before that.
+    fn wants_whole(&mut self, id: &str) {
+        let wants = |item: &super::model::Item| lacks(item) && (item.str("verb") != "run" || crate::chat::mended::bad(&item.j));
+        if self.opened.steps.contains(id) && self.conv.get(id).is_some_and(wants) {
+            self.ask(J::obj().with("do", "item").with("id", id));
+        }
     }
 
     /// The rest of a change comes under what stands there of it, once it is
@@ -1468,11 +1481,7 @@ impl Talk {
                 if self.toggle(act) {
                     if let Act::Step(id) = act {
                         self.wants_inside(id);
-                        // What was read or found shows from its beginning,
-                        // which is not what came of a long one.
-                        if self.opened.steps.contains(id) && self.conv.get(id).is_some_and(|item| item.str("verb") != "run" && lacks(item)) {
-                            self.ask(J::obj().with("do", "item").with("id", id.as_str()));
-                        }
+                        self.wants_whole(id);
                     }
                     // What is thought now goes on at the end, and that stays
                     // in sight; all else stays under the pointer.
@@ -1500,6 +1509,10 @@ impl Talk {
                         self.copy_out(id);
                     }
                     Act::Out(id) => self.more_out(id),
+                    Act::CopyLog(id) => {
+                        let path = self.conv.get(id).map_or("", |item| item.str("log")).to_owned();
+                        self.copy(format!("{id}/log"), path);
+                    }
                     Act::Halt(id) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
                     }
@@ -2423,28 +2436,6 @@ fn lacks(item: &super::model::Item) -> bool {
     item.j.num("cut").is_some_and(|cut| cut > 0.) && item.str("out").len() <= feed::SENT
 }
 
-/// How far under the top of a box the line is that says what is left out of
-/// what a step printed, in points.
-fn more_top(lines: &[feed::BoxLine], more: bool, side: Option<feed::Side>) -> f64 {
-    let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
-    let gap = if ran > 0 && (more || lines.len() > ran) { feed::RAN_GAP } else { 0. };
-    let over = if side == Some(feed::Side::Beginning) { lines.len() } else { ran };
-    10. + over as f64 * 18. + gap
-}
-
-/// What a press at height `y` of such a box does: the rest of the command
-/// shows, or more of what it printed.
-fn box_act(row: &Row, y: f64) -> Option<Act> {
-    let Body::Box { lines, more, out, .. } = &row.body else { return None };
-    if let Some(cut) = lines.iter().position(|line| line.sign == feed::CUT)
-        && (0. ..18.).contains(&(y - 10. - cut as f64 * 18.))
-    {
-        return Some(Act::Whole(row.id.clone()));
-    }
-    let top = more_top(lines, more.is_some(), *out);
-    row.act.clone().filter(|_| more.is_some() && (top..top + 18.).contains(&y))
-}
-
 /// The files and pictures a row shows, where each is from its left and top.
 fn chips_of(row: &Row) -> Option<Vec<feed::Chip>> {
     match &row.body {
@@ -2573,8 +2564,8 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
-    if let Body::Box { out: Some(_), .. } = &row.body {
-        return box_act(row, y).map(Hit::Act);
+    if matches!(row.body, Body::Box { .. }) && row.part == 1 {
+        return feed::in_box(row, y).map(Hit::Act);
     }
     // Others stand on the same line.
     if matches!(row.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
@@ -2826,43 +2817,33 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Box { lines, more, out } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 11., tint(c.label, printed::BOX));
-            let whole = matches!(hovered, Some(Act::Whole(id)) if *id == row.id);
-            let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
-            let mut ly = r.y + px(10.);
-            // What ran, whole, then what it printed.
-            let ran = lines.iter().take_while(|line| matches!(line.sign, feed::RAN | feed::CUT)).count();
-            let quiet = |lit: bool| if lit { c.label } else { c.tertiary };
-            for line in &lines[..ran] {
-                if line.sign == feed::CUT {
-                    p.text(row(ly), &line.text, Style::Note, Align::Start, quiet(whole));
-                } else {
-                    p.text(row(ly), &line.text, Style::Mono, Align::Start, c.label);
-                }
-                ly += px(18.);
-            }
-            if ran > 0 && (more.is_some() || lines.len() > ran) {
-                p.fill(Rect { y: ly + px(feed::RAN_GAP / 2.), height: 1.max(px(0.5)), ..row(ly) }, 0., c.rule);
-                ly += px(feed::RAN_GAP);
-            }
-            let says = |p: &mut Paint<'_, '_>, y: i32| {
-                let Some(more) = more else { return y };
-                p.text(row(y), more, Style::Note, Align::Start, quiet(lit));
-                y + px(18.)
+            let tops = feed::Tops::of(lines, more.is_some(), *out);
+            let at = |top: f64| Rect { x: r.x + px(13.), y: r.y + px(top), width: r.width - px(26.), height: px(18.) };
+            let says = |p: &mut Paint<'_, '_>, top: f64, words: &str, act: Option<fn(String) -> Act>| {
+                let lit = act.is_some_and(|act| hovered == Some(&act(row.id.clone())));
+                p.text(at(top), words, Style::Note, Align::Start, if lit { c.label } else { c.tertiary });
             };
-            if *out != Some(feed::Side::Beginning) {
-                ly = says(p, ly);
+            if tops.gap > 0. {
+                p.fill(Rect { height: 1.max(px(0.5)), ..at(10. + 18. * tops.ran as f64 + tops.gap / 2.) }, 0., c.rule);
             }
-            for line in &lines[ran..] {
-                if ly + px(18.) > clip.y && ly < clip.y + clip.height {
-                    match line.look.is_empty() {
-                        true => p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary),
-                        false => printed::paint(p, t, &line.look, c.secondary, row(ly)),
-                    }
+            if let Some(more) = more {
+                says(p, tops.more, more, Some(Act::Out));
+            }
+            for (k, line) in lines.iter().enumerate() {
+                let place = at(tops.line(k));
+                if place.y + place.height <= clip.y || place.y >= clip.y + clip.height {
+                    continue;
                 }
-                ly += px(18.);
-            }
-            if *out == Some(feed::Side::Beginning) {
-                says(p, ly);
+                match line.sign {
+                    feed::RAN => super::command::paint(p, t, &line.inks, place),
+                    feed::CUT => says(p, tops.line(k), &line.text, Some(Act::Whole)),
+                    feed::BETWEEN => says(p, tops.line(k), &line.text, Some(Act::Out)),
+                    feed::CUT_SHORT if near.copied.is_some_and(|copied| copied.strip_prefix(row.id.as_str()) == Some("/log")) => says(p, tops.line(k), "Copied", None),
+                    feed::CUT_SHORT => says(p, tops.line(k), &line.text, Some(Act::CopyLog)),
+                    feed::NOTHING => says(p, tops.line(k), &line.text, None),
+                    _ if line.look.is_empty() => p.text(place, &line.text, Style::Mono, Align::Start, c.secondary),
+                    _ => printed::paint(p, t, &line.look, c.secondary, place),
+                }
             }
             copies(p);
         }
@@ -3178,6 +3159,41 @@ mod tests {
         }
         assert_eq!((taken("a -> b", 2), taken("  --base", 3), taken("snake_case(x)", 10)), ("-".to_owned(), "-".to_owned(), "snake_case".to_owned()));
         assert_eq!((word_at(&[], 0), word_at(&[' ', ' '], 1)), ((0, 0), (0, 2)));
+    }
+
+    #[test]
+    fn the_rest_of_a_command_opens_with_a_press_where_it_printed_nothing() {
+        let what = (1..=9).map(|n| format!("touch {n}.txt")).collect::<Vec<_>>().join("\n");
+        let step = J::obj().with("id", "s").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", what).with("state", "done").with("exit", 0.).with("out", "");
+        let mut conv = Conversation::default();
+        conv.apply(&J::obj().with("n", 1.).with("set", J::Arr(vec![step])));
+        let opened = feed::Opened { steps: ["s".to_owned()].into(), ..Default::default() };
+        let laid = feed::build(&conv, &mut feed::Cache::default(), &opened, 700., 0.);
+        let row = laid.rows.iter().find(|row| row.part == 1).unwrap();
+        let press = |line: usize| match inside(row, 0, 40., 10. + 18. * line as f64 + 9., &[]) {
+            Some(Hit::Act(act)) => Some(act),
+            _ => None,
+        };
+        assert_eq!((press(3), press(4), press(5)), (None, Some(Act::Whole("s".into())), None));
+    }
+
+    /// Of a long output only the end is here, and why its command failed stands
+    /// before that: all of it is asked for as it is opened, and only then.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_failed_command_printed_comes_whole_as_it_is_opened() {
+        use super::super::asking::tests::heard::{chat, hears};
+        let mut talk = chat();
+        let ran = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","at":2,"verb":"run","title":"Ran","what":"cargo test","out":"the end",{more}}}"#);
+        let steps = [ran("a", r#""state":"failed","exit":1,"cut":90000,"log":"/orbit/tasks/7.txt""#), ran("b", r#""state":"done","exit":0,"cut":90000"#), ran("c", r#""state":"failed","exit":1"#)];
+        hears(&mut talk, &[format!(r#"{{"n":2,"set":[{}]}}"#, steps.join(","))]);
+        for id in ["a", "b", "c"] {
+            talk.press(&Hit::Act(Act::Step(id.into())));
+        }
+        let asked: Vec<&str> = talk.asked.iter().filter(|(_, request)| request.str("do") == Some("item")).filter_map(|(_, request)| request.str("id")).collect();
+        assert_eq!(asked, ["a"]);
+        talk.press(&Hit::Act(Act::CopyLog("a".into())));
+        assert!(talk.wants.iter().any(|want| matches!(want, Want::Clipboard(path) if path == "/orbit/tasks/7.txt")));
     }
 
     /// A page is asked for again on the next line where the one before was
