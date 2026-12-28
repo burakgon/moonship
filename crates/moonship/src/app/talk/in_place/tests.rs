@@ -1,4 +1,5 @@
 use super::super::asking::tests::heard::hears;
+use super::super::parts::{Does, Press};
 use super::super::view::laid_of;
 use super::*;
 use crate::app::theme::DARK;
@@ -21,11 +22,16 @@ fn draw(talk: &mut Talk) {
 
 /// A chat whose one answer shows a page over thirty lines, its agent done.
 fn chat(state: &str) -> Talk {
+    chat_with(&format!(r#"::moonship-visual{{file=\"{PAGE}\" title=\"Latency\"}}"#), state)
+}
+
+/// The same with `shows` there, as it is written on the wire.
+fn chat_with(shows: &str, state: &str) -> Talk {
     webs::stand_in();
     let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
     let lines: String = (1..=30).map(|n| format!("\\n\\nLine {n}.")).collect();
     let items = format!(
-        r#"{{"id":"t","kind":"turn","at":1,"began":1,"ms":5,"end":"done"}},{{"id":"x","kind":"text","at":2,"turn":"t","text":"Look:\n\n::moonship-visual{{file=\"{PAGE}\" title=\"Latency\"}}{lines}"}}"#
+        r#"{{"id":"t","kind":"turn","at":1,"began":1,"ms":5,"end":"done"}},{{"id":"x","kind":"text","at":2,"turn":"t","text":"Look:\n\n{shows}{lines}"}}"#
     );
     hears(&mut talk, &[HELLO.into(), format!(r#"{{"n":1,"set":[{items}]}}"#), format!(r#"{{"n":2,"ready":true,"state":{state}}}"#)]);
     talk.top = 0.;
@@ -172,4 +178,26 @@ fn one_that_ended_twice_is_opened_again_when_somebody_says_so() {
     assert!(talk.page_ended("x", &shown) && talk.page_pressed("x", &shown).is_none());
     talk.page_again("x", &shown);
     assert!(!talk.page_ended("x", &shown));
+}
+
+#[test]
+fn a_page_written_as_code_stands_in_its_block_where_somebody_has_it_shown() {
+    let mut talk = chat_with("```html\\n<!doctype html>\\n<script>1</script><p>Prices\\n```", ASKS);
+    let at = talk.conv.get("x").unwrap().str("text").find("<!doctype").unwrap();
+    assert_eq!((stands(&talk), asked(&talk).len()), (None, 0));
+    let _ = webs::wanted();
+    talk.part_pressed("x", &Press::new(Does::Preview, at, ""));
+    draw(&mut talk);
+    // Nobody is asked for it, and nothing in it runs, whatever its agent may.
+    let wants = webs::wanted();
+    let [want] = &wants[..] else { panic!("{wants:?}") };
+    assert!(!want.sheet.runs && want.sheet.html.contains("script-src 'none'"), "{}", want.sheet.html);
+    assert_eq!((stands(&talk), asked(&talk).len()), (Some(160.), 0));
+    let (wide, _) = place(&talk).unwrap();
+    talk.pages.places.spot("x", at).unwrap().says(&want.sheet.stamp, webs::across(wide.round() as i32, 1.), 240.);
+    draw(&mut talk);
+    assert_eq!(stands(&talk), Some(240.));
+    talk.part_pressed("x", &Press::new(Does::Source, at, ""));
+    draw(&mut talk);
+    assert_eq!(stands(&talk), None);
 }

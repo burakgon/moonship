@@ -11,6 +11,10 @@
 //! One with a script stands there by itself only while its agent does
 //! everything unasked anyway. Else it is a card until somebody has it shown,
 //! and with it all of that conversation.
+//!
+//! A whole page written as code in an answer stands in its block where
+//! somebody has it shown: made of that code here, sealed, so that it runs
+//! nothing and reaches nothing.
 
 use super::access;
 use super::drawing::button;
@@ -23,6 +27,7 @@ use crate::app::card::{Paint, tint};
 use crate::app::renderer::{Align, Mark};
 use crate::app::webs::{self, Looks, Sheet, Spot, Want};
 use crate::app::{glyphs::Style, icons::Icon, sidebar::Rect, theme::Theme};
+use crate::chat::visuals;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -42,7 +47,23 @@ pub fn lay(shown: &Shown, high: f64, (room, x): (f64, f64), y: &mut f64, laid: &
     let look = Look { style: Style::Note, line: LINE, ink: Ink::Secondary };
     let page = top + text::paragraph(&[title(shown)], look, room - button - 12., x, top, &mut laid.lines) + UNDER;
     *y = page + high;
-    laid.decos.push(Deco::Drawn { x, y: top, width: room, button, page, high, shown: shown.clone() });
+    laid.decos.push(Deco::Drawn { x, y: top, width: room, button, page, high, shown: shown.clone(), written: None });
+}
+
+/// Whether pages are drawn in their places here.
+pub fn here() -> bool {
+    webs::here()
+}
+
+/// Lays the page that is written as code from `at` on out in its block, as
+/// high as it was the last time.
+pub fn lay_written(text: &str, at: usize, (room, x): (f64, f64), y: &mut f64, laid: &mut Laid) {
+    let high = laid.drawings.parts().and_then(|parts| parts.pages.get(&at)).copied().unwrap_or(webs::UNKNOWN);
+    // No file of a conversation's pages has such a name.
+    let file: String = crate::sys::sha256(text.as_bytes())[..8].iter().fold("code/".into(), |name, b| format!("{name}{b:02x}"));
+    let shown = Shown { file, title: String::new(), at };
+    laid.decos.push(Deco::Drawn { x, y: *y, width: room, button: 0., page: *y, high, shown, written: Some(text.into()) });
+    *y += high;
 }
 
 /// Where the page that `deco` lays out stands, of a text with its top left at
@@ -57,13 +78,15 @@ fn place_of(deco: &Deco, (x, y): (i32, i32), scale: f64) -> Option<Rect> {
 /// the end of its title, lit where the pointer is `over` that, and its
 /// picture; or what is said where it stopped, with a button of its own.
 pub fn paint(deco: &Deco, spot: Option<&Spot>, (over, stopped): (bool, bool), p: &mut Paint<'_, '_>, t: &Theme, (x, y): (i32, i32), clip: Rect) {
-    let (Deco::Drawn { x: left, y: top, width, button: room, .. }, Some(at)) = (deco, place_of(deco, (x, y), p.scale)) else { return };
+    let (Deco::Drawn { x: left, y: top, width, button: room, written, .. }, Some(at)) = (deco, place_of(deco, (x, y), p.scale)) else { return };
     let c = &t.chrome;
     let ink = |lit: bool| if lit { c.label } else { c.secondary };
-    let alone = *room <= SIGN_ALONE;
-    let wide = if alone { SIGN_ALONE } else { button_width(OPEN) };
-    let opens = Rect { x: x + p.px(left + width - wide), y: y + p.px(*top), width: p.px(wide), height: p.px(LINE) };
-    if alone { p.sized(opens, Icon::OpenOut, 14., ink(over)) } else { button(p, opens, Icon::OpenOut, OPEN, ink(over)) }
+    if written.is_none() {
+        let alone = *room <= SIGN_ALONE;
+        let wide = if alone { SIGN_ALONE } else { button_width(OPEN) };
+        let opens = Rect { x: x + p.px(left + width - wide), y: y + p.px(*top), width: p.px(wide), height: p.px(LINE) };
+        if alone { p.sized(opens, Icon::OpenOut, 14., ink(over)) } else { button(p, opens, Icon::OpenOut, OPEN, ink(over)) }
+    }
     let seen = at.within(clip);
     if seen.width == 0 || seen.height == 0 {
         return;
@@ -95,7 +118,7 @@ pub fn paint(deco: &Deco, spot: Option<&Spot>, (over, stopped): (bool, bool), p:
 /// channel: where its title is and where the page is, how that looks, and how
 /// high it is in points.
 pub fn describe(deco: &Deco, spot: Option<&Spot>, id: &str, (x, y): (i32, i32), scale: f64, out: &mut String) {
-    let (Deco::Drawn { x: left, y: top, width, page, high, shown, .. }, Some(at)) = (deco, place_of(deco, (x, y), scale)) else { return };
+    let (Deco::Drawn { x: left, y: top, width, page, high, shown, written, .. }, Some(at)) = (deco, place_of(deco, (x, y), scale)) else { return };
     let px = |v: f64| (v * scale).round() as i32;
     let line = Rect { x: x + px(*left), y: y + px(*top), width: px(*width), height: px(page - top) };
     let how = match spot.map_or(Looks::Waits, Spot::looks) {
@@ -103,7 +126,9 @@ pub fn describe(deco: &Deco, spot: Option<&Spot>, id: &str, (x, y): (i32, i32), 
         Looks::Is { .. } => "drawn",
         Looks::Stopped => "stopped",
     };
-    let _ = writeln!(out, "talk-page-line {id}/{} {line} {} | {OPEN}", shown.file, shown.title);
+    if written.is_none() {
+        let _ = writeln!(out, "talk-page-line {id}/{} {line} {} | {OPEN}", shown.file, shown.title);
+    }
     let _ = writeln!(out, "talk-drawn {id}/{} {at} {how} {high}", shown.file);
 }
 
@@ -141,6 +166,17 @@ impl Places {
         }
         let sheet = Sheet { stamp: page.stamp.clone(), html: page.html.clone(), runs: page.runs };
         self.here.insert(file.clone(), Here { sheet: Rc::new(sheet), round: self.round, near: self.looked });
+        self.lets_go(MOST);
+    }
+
+    /// Takes in the page that is written as code, by the name it is laid out
+    /// under, if it is not here.
+    fn takes_written(&mut self, file: &str, text: &str) {
+        if self.here.contains_key(file) {
+            return;
+        }
+        let sheet = Sheet { stamp: file.to_owned(), html: visuals::sealed(text), runs: false };
+        self.here.insert(file.to_owned(), Here { sheet: Rc::new(sheet), round: self.round, near: self.looked });
         self.lets_go(MOST);
     }
 
@@ -230,6 +266,11 @@ impl Talk {
         for row in &built.rows[built.between(top - room, top + 2. * room)] {
             let Body::Text { laid } = &row.body else { continue };
             for deco in &laid.decos {
+                let written = if let Deco::Drawn { shown, written: Some(text), .. } = deco { Some((shown, text)) } else { None };
+                let draws = draws || written.is_some() && webs::here();
+                if let Some((shown, text)) = written.filter(|_| draws) {
+                    self.pages.places.takes_written(&shown.file, text);
+                }
                 let (shown, wide, stands, begins, ends) = match deco {
                     Deco::Page { shown, width, y, height, .. } => (shown, *width, None, *y, y + height),
                     Deco::Drawn { shown, width, y, page, high, .. } => (shown, *width, Some(*high), *y, page + high),
@@ -241,7 +282,7 @@ impl Talk {
                 // unless it is only shown when somebody says so.
                 let kept = stands.filter(|_| draws && !self.pages.failed(&shown.file));
                 let high = here.or(kept).filter(|_| !self.pages.waits(&shown.file));
-                if draws && self.pages.lacks(&shown.file) {
+                if draws && written.is_none() && self.pages.lacks(&shown.file) {
                     lacks.push((row.id.clone(), shown.clone()));
                 }
                 if high == stands {
@@ -251,7 +292,7 @@ impl Talk {
                 // them with its title out of sight, it stays where it is.
                 let from = row.y + text_top(row);
                 let reads = !self.follow && from + begins < top && from + ends > top + room / 2.;
-                if reads || self.pages.places.spot(&row.id, shown.at).is_some_and(Spot::used_lately) {
+                if written.is_none() && (reads || self.pages.places.spot(&row.id, shown.at).is_some_and(Spot::used_lately)) {
                     holds.get_or_insert_with(|| (row.id.clone(), shown.at));
                 }
                 others.push((row.id.clone(), shown.at, high));
@@ -299,7 +340,7 @@ impl Talk {
     /// is being drawn, whose first row begins at `origin`: it has them there,
     /// and gets those ready that are close to it.
     pub(super) fn pages_wanted(&self, frame: &Frame, origin: f64) {
-        let Some((_, built)) = self.built.as_ref().filter(|_| self.pages.draws()) else { return };
+        let Some((_, built)) = self.built.as_ref().filter(|_| webs::here()) else { return };
         let (room, feed) = (frame.height(), frame.feed);
         let px = |v: f64| (v * frame.scale).round() as i32;
         let middle = feed.y + feed.height / 2;

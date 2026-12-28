@@ -49,7 +49,7 @@ const USED: Duration = Duration::from_secs(10);
 const DOES: Duration = Duration::from_secs(3);
 /// How high a page stands before it says how high it is, and between what it
 /// is held then, in units of its own.
-const UNKNOWN: f64 = 160.;
+pub const UNKNOWN: f64 = 160.;
 const LEAST: f64 = 80.;
 const MOST: f64 = 4000.;
 /// A page that grows again so soon grows by itself. So often in a row it may:

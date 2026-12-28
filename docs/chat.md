@@ -1790,6 +1790,9 @@ So who draws a page in its place goes by what its view can do, and by `runs`; an
   unasked. Else its card stands there with Show Page: one press draws the pages of this conversation.
 - The window on a Mac draws pages in their places (0.52) with a `WKWebView` and such a proxy, and holds to the second rule all the
   same: one with a script waits on its card for Show Page unless the conversation has full access. On Linux it shows cards.
+- A whole page of HTML that an answer has as code (it begins with `<!doctype html` or `<html`) shows there too in the window on a Mac
+  (0.52), once somebody presses Show Preview in the head of its block; Show Source has the code again. The window makes it of the
+  code itself, sealed as one with a picture is: no script runs, nothing comes from the web, and its paths lead to no file.
 - Every view says that line in every frame where it can, whatever else it does: a script for the start of each document, for all
   frames and in the page's own world (`WKUserScript`), one for the start of a document from any origin
   (`addDocumentStartJavaScript`), or `Page.addScriptToEvaluateOnNewDocument`.

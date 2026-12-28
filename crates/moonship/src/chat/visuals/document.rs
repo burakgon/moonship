@@ -60,7 +60,16 @@ pub fn runs(page: &str, pictures: &Pictures) -> bool {
 
 /// The whole document of `page`, with its `pictures` in it.
 pub fn whole(page: &str, pictures: &Pictures) -> String {
-    let (sealed, runs) = (pictures.any(), runs(page, pictures));
+    made(page, pictures, pictures.any(), runs(page, pictures))
+}
+
+/// The whole document of a page somebody wrote as code, to be looked at: no
+/// script of it runs, and it reaches no place and no file.
+pub fn sealed(page: &str) -> String {
+    made(page, &Pictures::default(), true, false)
+}
+
+fn made(page: &str, pictures: &Pictures, sealed: bool, runs: bool) -> String {
     let mut changes = pictures.filled();
     changes.extend(leads_out(page));
     changes.sort_by_key(|(at, _)| at.start);
@@ -207,6 +216,18 @@ mod tests {
         for name in ["color-scheme:light", "@media (prefers-color-scheme:dark){:root{color-scheme:dark", "<style id=\"moonship-theme\">", "sessionStorage"] {
             assert!(document.contains(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_page_written_as_code_is_looked_at_without_its_scripts_the_web_and_the_disk() {
+        let page = r#"<!doctype html><html><head><script src="https://unpkg.com/a.js"></script></head><body onload="go()"><img src="/orbit/a.png">Prices</body></html>"#;
+        let document = sealed(page);
+        assert!(document.ends_with(page), "{document}");
+        assert_eq!(lets(&document, "script-src"), "'none'");
+        for part in ["style-src", "font-src", "img-src"] {
+            assert!(!lets(&document, part).contains("http"), "{part}");
+        }
+        assert_eq!(document.matches("<script").count(), 1, "{document}");
     }
 
     #[test]

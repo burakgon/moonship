@@ -401,7 +401,7 @@ pub fn at(laid: &Laid, id: &str, x: f64, y: f64) -> Option<Hit> {
     let within = |left: f64, top: f64, width: f64, height: f64| (left..=left + width).contains(&x) && (top..=top + height).contains(&y);
     laid.decos.iter().find_map(|deco| match deco {
         Deco::Page { x: left, y: top, width, height, shown, .. } if within(*left, *top, *width, *height) => Some(Hit::Page(id.to_owned(), shown.clone())),
-        Deco::Drawn { x: left, y: top, width, page, shown, .. } if within(*left, *top, *width, page - top) => Some(Hit::Page(id.to_owned(), shown.clone())),
+        Deco::Drawn { x: left, y: top, width, page, shown, written: None, .. } if within(*left, *top, *width, page - top) => Some(Hit::Page(id.to_owned(), shown.clone())),
         Deco::Drawn { x: left, width, page, high, shown, .. } if within(*left, *page, *width, *high) => Some(Hit::Web(id.to_owned(), shown.clone())),
         _ => None,
     })

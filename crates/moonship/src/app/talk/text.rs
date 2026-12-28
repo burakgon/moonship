@@ -122,8 +122,9 @@ pub enum Deco {
     Page { x: f64, y: f64, width: f64, height: f64, button: f64, shown: super::visual::Shown },
     /// Such a page in its place: its title from `y` on, with the button that
     /// opens it large at its end, and from `page` on the page itself, `high`
-    /// points high (`in_place`).
-    Drawn { x: f64, y: f64, width: f64, button: f64, page: f64, high: f64, shown: super::visual::Shown },
+    /// points high (`in_place`). One that is `written` as code in the answer
+    /// itself has no title, as its block has a head.
+    Drawn { x: f64, y: f64, width: f64, button: f64, page: f64, high: f64, shown: super::visual::Shown, written: Option<Rc<str>> },
 }
 
 /// A table wider than its room, or code whose lines stay whole: where it is,

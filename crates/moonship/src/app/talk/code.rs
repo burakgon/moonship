@@ -1,9 +1,10 @@
 //! A block of code in a text: its head, with what one does with it, stays in
 //! sight while the block goes by under it; its lines wrap where the block
 //! ends, or stay whole and move sideways; Markdown given as code can show as
-//! it reads; and a command goes to the prompt of a new Terminal, where its
-//! person reads it and presses Return.
+//! it reads, and a whole page of HTML as it looks; and a command goes to the
+//! prompt of a new Terminal, where its person reads it and presses Return.
 
+use super::in_place;
 use super::markdown;
 use super::parts::{Does, Press};
 use super::text::{self, Deco, Ink, Laid, Line, Pan, Run, cut, wide};
@@ -166,7 +167,8 @@ pub fn block(fence: &Fence<'_>, beside: Beside<'_>, (room, x, ink): (f64, f64, I
     let mut presses = vec![];
     let command = parts.as_ref().filter(|_| closed).and_then(|_| command(lang, text));
     presses.extend(command.map(|command| Press::new(Does::Run, at, &command)));
-    let reads = is_markdown(lang) && !text.trim().is_empty();
+    let page = closed && is_page(lang, text) && in_place::here();
+    let reads = page || is_markdown(lang) && !text.trim().is_empty();
     let read = reads && parts.as_ref().is_some_and(|parts| parts.reads.contains(&at));
     if reads && parts.is_some() {
         presses.push(Press::new(if read { Does::Source } else { Does::Preview }, at, ""));
@@ -205,7 +207,9 @@ pub fn block(fence: &Fence<'_>, beside: Beside<'_>, (room, x, ink): (f64, f64, I
     if let Some(says) = beside.says {
         says(y, laid);
     }
-    if read {
+    if read && page {
+        in_place::lay_written(text, at, (inner, left), y, laid);
+    } else if read {
         *y += 2.;
         text::put(&markdown::within(text, starts), inner, left, y, ink, laid);
         // The heads of what it has in it do not stay in sight under its own.
@@ -335,6 +339,13 @@ impl Coded {
 
 fn is_markdown(lang: &str) -> bool {
     ["md", "markdown", "mdx"].iter().any(|one| lang.eq_ignore_ascii_case(one))
+}
+
+/// Whether code is a page of its own, from its first word on: a part of one
+/// is nothing to look at by itself.
+fn is_page(lang: &str, text: &str) -> bool {
+    let begins = |word: &str| text.trim_start().get(..word.len()).is_some_and(|said| said.eq_ignore_ascii_case(word));
+    ["html", "htm", "xhtml"].iter().any(|one| lang.eq_ignore_ascii_case(one)) && (begins("<!doctype html") || begins("<html"))
 }
 
 /// The longest command that is put at a prompt, in bytes.
@@ -540,6 +551,22 @@ mod tests {
         let growing = drawing::laid(&markdown::parse("```markdown\n# No", true), 600., Ink::Label, &Parts::default());
         assert_eq!(offered(&growing), [(Does::Preview, 12)]);
         assert!(offered(&text::markdown(&text, false, 600., Ink::Label)).is_empty() && offered(&laid("```md\n\n```\n", 600., &Parts::default())).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_code_that_is_one_from_its_first_word_on() {
+        for (lang, text, is) in [
+            ("html", "<!DOCTYPE html>\n<p>1", true),
+            ("HTML", "\n  <html lang=en>", true),
+            ("html", "<p>1</p>", false),
+            ("html", "", false),
+            ("html", "ü", false),
+            ("jsx", "<html>", false),
+        ] {
+            assert_eq!(is_page(lang, text), is, "{lang} {text:?}");
+        }
+        // Where nothing draws one there is nothing to press.
+        assert!(offered(&laid("```html\n<!doctype html>\n<p>1\n```\n", 600., &Parts::default())).is_empty());
     }
 
     #[test]

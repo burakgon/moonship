@@ -23,7 +23,7 @@ mod document;
 mod markup;
 mod pictures;
 
-pub use document::{first, is_place};
+pub use document::{first, is_place, sealed};
 
 use super::asked::Later;
 use super::journal::SoFar;
