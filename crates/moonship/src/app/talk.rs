@@ -254,6 +254,10 @@ pub(crate) struct Talks {
     pub return_waits: bool,
     /// Where a chat stands once something was sent, as the settings say.
     pub after_sending: crate::settings::AfterSending,
+    /// Where a chat stands as it is opened (0.53).
+    pub opens: crate::settings::Opens,
+    /// Whether words the system does not know are marked in the field.
+    pub spells: bool,
     /// The window is the one in front: what its chats show is seen.
     pub in_front: bool,
     /// And what is written in them may come word by word: the system asks for
@@ -587,6 +591,7 @@ impl Talks {
         // Its Terminal in sight in its place shows what is said there, too.
         for talk in talks.iter_mut() {
             let in_sight = talk.route.same(route) && bar.panes().iter().any(|pane| pane.id == talk.terminal);
+            talk.comes_to_sight(in_sight, self.opens);
             redraw |= talk.looked_at(self.in_front && in_sight);
         }
         if !wake {

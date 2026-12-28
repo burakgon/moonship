@@ -1380,6 +1380,7 @@ impl Talk {
         self.place_in(room);
         // What waits stands after the last row, in the feed's room.
         let waits = self.slot_height(width);
+        self.opens_where_set(width, room, waits);
         self.rows(width);
         let sent = self.risen_row(width);
         if let Some((_, built)) = &mut self.built {

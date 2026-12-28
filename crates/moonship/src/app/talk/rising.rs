@@ -58,6 +58,15 @@ impl Rising {
         }
     }
 
+    /// The message sent last stands at the top from the first moment, as the
+    /// chat is opened there.
+    pub fn stands_where(&mut self, conv: &Conversation) {
+        if let Some(item) = newest(conv) {
+            let went = Awaits { before: None, since: Instant::now() };
+            self.stands = Some(Stands { id: item.id.clone(), went, sticks: true, way: None });
+        }
+    }
+
     /// What was sent does not go to the top once it is there.
     pub fn stays_down(&mut self) {
         self.awaits = None;
@@ -255,6 +264,40 @@ mod tests {
             let end = talk.top;
             sets(&mut talk, &words(240));
             assert!(end > stood && talk.top > end && talk.follow);
+        }
+
+        #[test]
+        fn a_chat_opens_at_ones_own_last_message_or_at_what_is_new_where_that_was_set() {
+            use crate::settings::Opens;
+            let opened = |opens: Opens, moved: bool| {
+                let mut talk = chat(&told(100, 4));
+                talk.comes_to_sight(true, Opens::End);
+                talk.looked_at(true);
+                draw(&mut talk);
+                if moved {
+                    let frame = frame(&talk);
+                    talk.scroll(&frame, 900.);
+                }
+                draw(&mut talk);
+                talk.looked_at(false);
+                talk.comes_to_sight(false, opens);
+                hears(&mut talk, &[format!(r#"{{"set":[{{{NEW}}},{}]}}"#, words(200))]);
+                talk.comes_to_sight(true, opens);
+                talk.looked_at(true);
+                draw(&mut talk);
+                draw(&mut talk);
+                talk
+            };
+            let talk = opened(Opens::End, false);
+            assert!(talk.follow);
+            let mut talk = opened(Opens::Message, false);
+            assert_eq!((under(&mut talk, "new"), talk.follow), (LEAD, false));
+            let mut talk = opened(Opens::Unread, false);
+            let under_edge = under(&mut talk, "says");
+            assert!((0. ..80.).contains(&under_edge) && !talk.follow, "{under_edge}");
+            // Who left it further up finds it there.
+            let (left, end) = (opened(Opens::Message, true), opened(Opens::End, true));
+            assert_eq!((left.top, left.follow), (end.top, false));
         }
 
         #[test]

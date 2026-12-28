@@ -6,6 +6,7 @@ use super::feed::{Body, Built, Row};
 use super::model::{Conversation, Item};
 use super::reading::says;
 use super::view::Talk;
+use crate::settings::Opens;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// How high the line is, and how far what is over and under it is from it.
@@ -41,6 +42,10 @@ pub(super) struct LeftOff {
     waits: bool,
     /// The words the line stands after.
     after: Option<Place>,
+    /// The chat is in sight, whichever window is in front.
+    sight: bool,
+    /// Where it is to stand, as it was opened just now.
+    opens: Option<Opens>,
 }
 
 impl LeftOff {
@@ -208,6 +213,37 @@ impl Talk {
             self.left_off.left = Place::last(&self.conv.items);
         }
         false
+    }
+
+    /// Whether the chat is in sight. One that is opened stands where its
+    /// person set chats to open, unless they left it further up: there it is
+    /// as they left it.
+    pub fn comes_to_sight(&mut self, is: bool, opens: Opens) {
+        if std::mem::replace(&mut self.left_off.sight, is) == is {
+            return;
+        }
+        self.left_off.opens = Some(opens).filter(|opens| is && *opens != Opens::End && self.follow);
+    }
+
+    /// Goes there, once it is known what was said in the chat. `waits` is how
+    /// high what stands after the last row is.
+    pub(super) fn opens_where_set(&mut self, width: f64, room: f64, waits: f64) {
+        if self.left_off.opens.is_none() || !self.conv.ready || self.left_off.waits || self.left_off.back {
+            return;
+        }
+        let opens = self.left_off.opens.take().filter(|_| self.follow);
+        match opens {
+            Some(Opens::Message) => self.place.rising.stands_where(&self.conv),
+            Some(Opens::Unread) if self.left_off.after.is_some() => {
+                let built = self.rows(width);
+                let line = built.rows.iter().find(|row| matches!(row.body, Body::New)).map(|row| row.y);
+                // What fits under its end is read there.
+                if let Some(y) = line.filter(|y| built.height + waits - y > room) {
+                    self.show_at(y);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Finds what was said while nobody looked, once that is known. Where

@@ -1754,6 +1754,8 @@ impl Handler for Viewer {
         }
         self.talks.return_waits = self.settings.return_waits;
         self.talks.after_sending = self.settings.after_sending;
+        self.talks.opens = self.settings.chosen.opens();
+        self.talks.spells = self.settings.chosen.on(crate::settings::Choice::Spelling);
         self.talks.in_front = self.in_front(view);
         self.talks.even = self.talks.in_front && self.turning && !native::less_motion();
         if super::talk::set_contrast(self.settings.looks.contrast, native::more_contrast()) {
