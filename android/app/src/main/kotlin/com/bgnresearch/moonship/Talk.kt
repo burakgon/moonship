@@ -24,6 +24,10 @@ internal sealed interface Heard {
     data class Words(val settled: String, val open: String) : Heard
     /** How loud it is, from 0 to 1. */
     data class Level(val level: Float) : Heard
+    /** It listens, and has to get ready before it writes anything out: the words come later. */
+    data object Later : Heard
+    /** It listens no more by itself, and what it heard is still written out. */
+    data object Ends : Heard
     /** Nothing more comes: it was stopped, or nobody said a word for a while. */
     data object Ended : Heard
     /** It hears no more, because of this; with what a computer that hears [said] of it, or its name. */
@@ -67,7 +71,8 @@ internal interface Hearing {
 /** What is said over the field about talking. */
 internal sealed interface TalkNote {
     data object Nothing : TalkNote
-    data class Trouble(val why: TalkTrouble, /** In the words of the computer that hears, or its name. */ val said: String = "") : TalkNote
+    data class Trouble(val why: TalkTrouble, /** In the words of the computer that hears, or its name. */ val said: String = "",
+        /** Something of what was said stands in the field. */ val wrote: Boolean = true) : TalkNote
     /** What was said was taken back, and can be brought again. */
     data class Dropped(val words: String) : TalkNote
 }
@@ -95,6 +100,9 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
     /** Since when, by [clock]. */
     var since by mutableLongStateOf(0)
         private set
+    /** Whoever hears has to get ready first: the words come later. */
+    var later by mutableStateOf(false)
+        private set
     /** For how long it listens. */
     val seconds get() = ((clock() - since) / 1_000).coerceAtLeast(0)
     val bars = TalkBars()
@@ -103,22 +111,23 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
     private var names: List<String> = emptyList()
     private var hearing: Hearing? = null
     private var landing: TalkLanding? = null
+    private var said: (String) -> Unit = {}
     private var then by mutableStateOf<(() -> Unit)?>(null)
     /** What stands there goes as soon as its last words are there. */
     val sends get() = then != null
+    /** The app itself has the microphone, and somebody else writes out what it brings. */
+    val records get() = hearing?.patient == true
     private var turn = 0
     private var waiting: Job? = null
 
     /** Listens by [ear] in [language]. What listened elsewhere ends, and has its words. */
     fun start(ear: Ear, language: String, names: List<String> = emptyList()) {
-    private var said: (String) -> Unit = {}
         if (busy) return
         now?.takeIf { it !== this }?.finish()
         now = this
-    /** The app itself has the microphone, and somebody else writes out what it brings. */
-    val records get() = hearing?.patient == true
         note = null
         landing = TalkLanding(field)
+        said = takes()
         since = clock()
         bars.clear()
         listen(ear, language, names)
@@ -129,7 +138,6 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
         this.language = language
         this.names = names
         phase = Phase.Begins
-        said = takes()
         val mine = ++turn
         hearing = ear.listen(language, names) { heard -> if (mine == turn) hear(heard) }
     }
@@ -149,13 +157,16 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
             Heard.Began -> if (phase == Phase.Begins) phase = Phase.Listens
             is Heard.Words -> put(listOf(withoutFillers(heard.settled, language), withoutFillers(heard.open, language)).filter { it.isNotEmpty() }.joinToString(" "))
             is Heard.Level -> bars.hear(heard.level, clock())
+            Heard.Later -> later = true
+            Heard.Ends -> phase = Phase.Ends
             Heard.Ended -> end(if (landing?.any == true) null else TalkNote.Nothing)
-            is Heard.Failed -> end(TalkNote.Trouble(heard.why, heard.said))
+            is Heard.Failed -> end(TalkNote.Trouble(heard.why, heard.said, wrote = landing?.any == true))
         }
     }
 
     private fun put(words: String) {
         if (phase == Phase.Begins) phase = Phase.Listens
+        later = false
         if (landing?.put(words, language) == true) said(field.text.toString())
     }
 
@@ -190,6 +201,7 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
         then = null
         hearing = null
         landing = null
+        later = false
         phase = Phase.Idle
         if (now === this) now = null
     }

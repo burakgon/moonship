@@ -364,6 +364,7 @@ class Bridge private constructor(
                 for (from in samples.indices step SOUND) send(Packet.request(Request.sound(samples.copyOfRange(from, minOf(samples.size, from + SOUND))), id, open = false))
                 return active
             }
+            override val waits get() = queued.get()
             override fun finish() { if (active && chats[id] === wire) send(Packet.request(Request.sound(FloatArray(0)), id, open = false)) }
             override fun close() = wire.close()
         }

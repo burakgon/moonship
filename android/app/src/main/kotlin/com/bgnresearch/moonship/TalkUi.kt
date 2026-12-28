@@ -266,6 +266,10 @@ internal suspend fun untilCalled(sounds: AudioManager, on: Executor) {
 internal fun Computer.spoken(): List<String> = (projects.listing.workspaces.flatMap { listOf(it.project, it.name, it.branch) } + AgentProgram.entries.map { it.label } + "Moonship")
     .map(::visibleText).filter { it.length in 3..40 }.distinct().take(100)
 
+/** What the empty field says while somebody may talk into it: the first of these that has room. */
+@Composable
+internal fun listenHints(talk: Talk): List<String> = listOfNotNull(if (talk.later) t(R.string.talk_listens_later) else null, t(R.string.talk_listens))
+
 /** The microphone at rest, left of Send; held it asks who hears, and in which language. */
 @Composable
 internal fun TalkButton(talker: Talker) {
@@ -396,8 +400,8 @@ internal fun TalkLine(talker: Talker, modifier: Modifier) {
             TalkTrouble.Refused -> t(R.string.talk_refused)
             TalkTrouble.Microphone -> t(R.string.talk_no_microphone)
             TalkTrouble.Language -> t(R.string.talk_no_language, Ears.name(talk.language.ifEmpty { talker.language() }, say))
-            TalkTrouble.Away -> t(R.string.talk_away)
-            TalkTrouble.Gone -> t(R.string.talk_gone, note.said)
+            TalkTrouble.Away -> t(if (note.wrote) R.string.talk_away else R.string.talk_away_none)
+            TalkTrouble.Gone -> t(if (note.wrote) R.string.talk_gone else R.string.talk_gone_none, note.said)
             TalkTrouble.Deaf -> t(R.string.talk_deaf, note.said)
             TalkTrouble.Other -> if (note.said.isEmpty()) t(R.string.talk_broke_off) else saidSentences(note.said)
         }

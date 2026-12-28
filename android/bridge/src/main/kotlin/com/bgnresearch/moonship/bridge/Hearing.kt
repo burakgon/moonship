@@ -23,6 +23,8 @@ sealed interface HeardThere {
 interface HearPipe : Closeable {
     /** What is said: samples from -1 to 1, 16,000 of a second, in one channel. False where it did not go: the connection is over, or too slow for sound. */
     fun sound(samples: FloatArray): Boolean
+    /** So many bytes wait on this side to go yet, of this and of all else that goes by the same connection. Whoever has much to say at once looks here first. */
+    val waits: Int
     /** Nothing more is said: the last words come. */
     fun finish()
 }

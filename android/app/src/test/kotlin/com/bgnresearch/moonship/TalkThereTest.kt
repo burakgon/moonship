@@ -5,8 +5,14 @@ import com.bgnresearch.moonship.bridge.HearPipe
 import com.bgnresearch.moonship.bridge.HeardThere
 import com.bgnresearch.moonship.bridge.LinkException
 import java.io.Closeable
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
@@ -15,6 +21,30 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+/** Time that passes as a test has it pass. */
+@OptIn(InternalCoroutinesApi::class)
+internal class Passing : CoroutineDispatcher(), Delay {
+    var now = 0L
+        private set
+    private val runs = ArrayDeque<Runnable>()
+    private val waits = ArrayList<Pair<Long, CancellableContinuation<Unit>>>()
+    override fun dispatch(context: CoroutineContext, block: Runnable) { runs += block }
+    override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) { waits += now + timeMillis to continuation }
+
+    fun pass(time: Long = 0) {
+        val end = now + time
+        while (true) {
+            while (runs.isNotEmpty()) runs.removeFirst().run()
+            waits.removeAll { !it.second.isActive }
+            val next = waits.minByOrNull { it.first }?.takeIf { it.first <= end } ?: break
+            waits.remove(next)
+            now = next.first
+            next.second.resume(Unit)
+        }
+        now = end
+    }
+}
 
 /** One of the person's computers writes out what the phone hears: nothing of what is said is lost while it gets ready, and it is told once how that ended. */
 class TalkThereTest {
@@ -34,8 +64,17 @@ class TalkThereTest {
     private var closed = false
     private var takes = true
     private var answer: (HeardThere) -> Unit = {}
+    /** The first sample of each tenth of a second that went, and so many bytes of them the connection has not brought away. */
+    private val order = ArrayList<Float>()
+    private var queued = 0
     private val pipe = object : HearPipe {
-        override fun sound(samples: FloatArray): Boolean { went += samples.size; return takes }
+        override fun sound(samples: FloatArray): Boolean {
+            went += samples.size
+            for (at in samples.indices step 1_600) order += samples[at]
+            queued += samples.size * 4
+            return takes
+        }
+        override val waits get() = queued
         override fun finish() { went += 0 }
         override fun close() { closed = true }
     }
@@ -59,9 +98,9 @@ class TalkThereTest {
             assertEquals("it hears from the first moment", listOf<Heard>(Heard.Began), told)
             assertEquals(emptyList<Int>(), went)
             answer(HeardThere.Listens)
-            assertEquals(listOf(1_600, 800), went)
+            assertEquals(listOf(2_400), went)
             speaks(400)
-            assertEquals(listOf(1_600, 800, 400), went)
+            assertEquals(listOf(2_400, 400), went)
             assertEquals("tr", language)
             answer(HeardThere.Words("", "satır"))
             answer(HeardThere.Words("Satır sonlarını", " düz"))
@@ -92,6 +131,88 @@ class TalkThereTest {
             answer(HeardThere.Done)
             assertEquals(listOf(Heard.Began, Heard.Words("Ship it.", ""), Heard.Ended), told)
         }
+    }
+
+    /** The same, over minutes. */
+    private fun long(block: Hearing.(Passing) -> Unit) {
+        val time = Passing()
+        val job = Job()
+        val hearing = ComputerEar("workbench", CoroutineScope(time + job), mouth, { time.now }) { _, tell -> answer = tell; pipe }.listen("tr-TR", emptyList()) { if (it !is Heard.Level) told += it }
+        time.pass()
+        hearing.block(time)
+        job.cancel()
+    }
+    private var tenth = 0
+    /** Somebody speaks for so many seconds, or is quiet; the connection brings away what it [takes] in a tenth of one. */
+    private fun Passing.speaks(seconds: Int, loud: Boolean = true, takes: Int = 64_000) = repeat(seconds * 10) {
+        if (recording) { sound(FloatArray(1_600) { if (loud) .2f + tenth / 100_000f else 0f }); tenth++ }
+        queued = maxOf(0, queued - takes)
+        pass(100)
+    }
+
+    /** All of it was gone at the sixtieth second, in the middle of a sentence. */
+    @Test fun whatIsSaidWhileAModelTakesMinutesIsAllHeard() = long { time ->
+        time.speaks(150)
+        assertEquals("it says that the words come later", listOf(Heard.Began, Heard.Later), told)
+        assertTrue(recording)
+        answer(HeardThere.Listens)
+        var most = 0
+        repeat(80) { time.speaks(1); most = maxOf(most, queued) }
+        assertTrue("never more at once than the connection takes: $most", most <= ComputerEar.AHEAD + 64_000)
+        assertTrue("a second at a time", went.max() <= Microphone.RATE)
+        assertEquals("all of it, in its order", (0 until tenth).map { .2f + it / 100_000f }, order)
+        assertFalse(told.any { it is Heard.Failed })
+        answer(HeardThere.Words("All of it.", ""))
+        finish()
+        assertEquals(0, went.last())
+    }
+
+    @Test fun itStopsListeningBeforeWhatWaitsIsTooMuch() = long { time ->
+        time.speaks(245)
+        assertFalse(recording)
+        assertEquals("it ends as by a press, and nothing is lost", Heard.Ends, told.last())
+        assertEquals(emptyList<Int>(), went)
+        answer(HeardThere.Listens)
+        time.speaks(30)
+        assertEquals(tenth, order.size)
+        assertEquals(0, went.last())
+        answer(HeardThere.Words("All of it.", ""))
+        answer(HeardThere.Done)
+        assertEquals(listOf(Heard.Words("All of it.", ""), Heard.Ended), told.takeLast(2))
+    }
+
+    /** Two sentences and Stop, while the model takes its minutes. */
+    @Test fun oneWhoStoppedWaitsAsLongAsTheModelTakes() = long { time ->
+        time.speaks(5)
+        finish()
+        time.pass(200_000)
+        assertFalse(told.any { it is Heard.Failed })
+        answer(HeardThere.Listens)
+        assertEquals(listOf(16_000, 16_000, 16_000, 16_000, 16_000, 0), went)
+        // Slowly, but it goes on.
+        for (words in listOf("One.", " Two.", " Three.")) { time.pass(50_000); answer(HeardThere.Words(words, "")) }
+        assertEquals(Heard.Words("One. Two. Three.", ""), told.last())
+        time.pass(ComputerEar.PATIENCE)
+        assertEquals("nothing more came", Heard.Failed(TalkTrouble.Gone, "workbench"), told.last())
+    }
+
+    @Test fun aModelThatIsNeverThereIsWaitedForNoLonger() = long { time ->
+        time.speaks(5)
+        finish()
+        time.pass(ComputerEar.LOADS)
+        assertEquals(Heard.Failed(TalkTrouble.Gone, "workbench"), told.last())
+        assertTrue(closed)
+    }
+
+    /** One that is slower than one speaks writes nothing out for long. */
+    @Test fun oneWhoGoesOnTalkingToASlowOneIsNotCutOff() = long { time ->
+        answer(HeardThere.Listens)
+        answer(HeardThere.Slow)
+        time.speaks(90)
+        assertTrue(recording)
+        time.speaks(31, loud = false)
+        assertFalse(recording)
+        assertEquals(Heard.Ends, told.last())
     }
 
     @Test fun whyNothingIsHeardNamesTheComputer() {

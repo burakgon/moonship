@@ -127,8 +127,9 @@ internal fun HearsThere.words(name: String): String = when (this) {
     is HearsThere.With -> t(R.string.talk_there_about, model)
 }
 
-/** This computer as one who hears the person. */
+/** This computer as one who hears the person. It may be coming back only now, as the app does: what is said meanwhile waits. */
 internal fun Computer.ear(): Ear = ComputerEar(visibleText(profile.name), scope) { language, tell ->
+    withTimeoutOrNull(SAYS) { while (bridge == null || !interactive) delay(100) }
     val model = try { models().takeIf { it.can }?.usual } catch (e: LinkException) { if (e.refuses) null else throw e }
     model?.let { (bridge ?: throw LinkException(Failure.Offline)).hear(it.id, language, tell) }
 }
@@ -146,10 +147,18 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
         private var ready = false
         private var ending = false
         private var over = false
+        /** What was said and has not gone yet: the model is being loaded, or the connection is slower than one speaks. */
         private val waits = ArrayDeque<FloatArray>()
         private var kept = 0
+        /** It was told that this is all. */
+        private var whole = false
+        private var slow = false
+        private val since = clock()
         /** When a word came last. */
-        private var last = clock()
+        private var last = since
+        /** When it last took something, or told anything. */
+        private var sign = since
+        private var pace: Job? = null
         private var patience: Job? = null
         private var pipe: HearPipe? = null
         private var sound: Closeable? = null
@@ -158,7 +167,13 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
             sound = mouth.begin(::said) { fail(TalkTrouble.Microphone) }
             scope.launch {
                 val there = try { opens(languageOf(language), ::heard) ?: return@launch fail(TalkTrouble.Deaf, name) } catch (_: LinkException) { return@launch away() }
-                if (over) there.close() else pipe = there
+                if (over) return@launch there.close()
+                pipe = there
+                goes()
+            }
+            scope.launch {
+                delay(SOON)
+                if (!ready && !over) tell(Heard.Later)
             }
         }
 
@@ -168,31 +183,64 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
             if (over || ending) return
             if (!began) tell(Heard.Began)
             began = true
-            tell(Heard.Level(loudness(piece)))
+            val loud = loudness(piece)
+            tell(Heard.Level(loud))
             if (over) return
-            if (!ready) {
-                waits += piece
-                kept += piece.size
-                if (kept > MOST) away()
-            } else if (pipe?.sound(piece) == false) away()
-            else if (clock() - last > Talk.SILENCE) finish()
+            waits += piece
+            kept += piece.size
+            // A slow one may write out nothing for long while somebody goes on talking.
+            if (slow && loud > SPEAKS) last = clock()
+            goes()
+            if (!over && (kept > MOST || ready && clock() - last > Talk.SILENCE)) {
+                tell(Heard.Ends)
+                finish()
+            }
+        }
+
+        /** What waits goes, a second of it at a time, and never more at once than the connection brings away soon: all else of this computer goes by the same one. */
+        private fun goes() {
+            val pipe = pipe ?: return
+            if (over || !ready) return
+            while (waits.isNotEmpty()) {
+                if (pipe.waits > AHEAD) {
+                    if (pace == null) pace = scope.launch {
+                        delay(100)
+                        pace = null
+                        goes()
+                    }
+                    return
+                }
+                if (!pipe.sound(next())) return away()
+                sign = clock()
+            }
+            if (!ending || whole) return
+            whole = true
+            pipe.finish()
+        }
+
+        /** The next second of what waits, or less where that is all. */
+        private fun next(): FloatArray {
+            var one = waits.removeFirst()
+            while (waits.isNotEmpty() && one.size + waits.first().size <= Microphone.RATE) one += waits.removeFirst()
+            kept -= one.size
+            return one
         }
 
         private fun heard(there: HeardThere) {
             if (over) return
+            sign = clock()
             when (there) {
                 HeardThere.Listens -> {
                     ready = true
                     last = clock()
-                    while (waits.isNotEmpty()) if (pipe?.sound(waits.removeFirst()) == false) return away()
-                    if (ending) pipe?.finish()
+                    goes()
                 }
                 is HeardThere.Words -> {
                     if (there.settled.isNotEmpty() || there.open.isNotEmpty()) last = clock()
                     settled += there.settled
                     tell(Heard.Words(settled.trim(), there.open.trim()))
                 }
-                HeardThere.Slow -> Unit
+                HeardThere.Slow -> slow = true
                 HeardThere.Done -> end(Heard.Ended)
                 is HeardThere.Failed -> if (there.why.isEmpty()) away() else fail(TalkTrouble.Other, there.why)
             }
@@ -202,11 +250,14 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
             if (over || ending) return
             ending = true
             sound?.close()
-            if (ready) pipe?.finish()
-            // It has the rest of the sound to write out yet, and says itself when that is done; but not for ever.
-            patience = scope.launch {
-                delay(PATIENCE)
-                away()
+            goes()
+            // It has the rest of the sound to write out yet, and says itself when that is done; but not for ever. Loading its model may take longer than all that was said.
+            if (!over) patience = scope.launch {
+                while (true) {
+                    val left = (if (ready) sign + PATIENCE else since + LOADS) - clock()
+                    if (left <= 0) return@launch away()
+                    delay(left)
+                }
             }
         }
 
@@ -225,6 +276,7 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
 
         private fun stop() {
             over = true
+            pace?.cancel()
             patience?.cancel()
             sound?.close()
             pipe?.close()
@@ -233,9 +285,17 @@ internal class ComputerEar(private val name: String, private val scope: Coroutin
     }
 
     companion object {
-        /** So much sound waits for the model at most: a minute. */
-        const val MOST = Microphone.RATE * 60
-        /** So long it may write out what was said once nobody says more. */
+        /** So long a computer may load its model: it gives up a little sooner itself, and says so. */
+        const val LOADS = 250_000L
+        /** So much of what is said waits at most: about as much as is said while that lasts. */
+        const val MOST = Microphone.RATE * 240
+        /** So long it may say nothing at all while it writes out what was said, once nobody says more. */
         const val PATIENCE = 60_000L
+        /** A model that is there already is ready sooner than this. */
+        const val SOON = 2_500L
+        /** No more than this waits on the connection at once, in bytes: eight seconds of sound. */
+        const val AHEAD = 512 * 1024
+        /** Somebody speaks near the phone. */
+        const val SPEAKS = .2f
     }
 }

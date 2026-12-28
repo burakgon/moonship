@@ -543,7 +543,7 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     KeyboardOnCall(page.calls, focus, there = sent == null, called = page::called)
     val talk = draft.talk
     val talker = rememberTalker(talk) { host?.spoken().orEmpty() }
-    val said = if (talk.phase == Talk.Phase.Listens) listOf(t(R.string.talk_listens)) else hints
+    val said = if (talk.phase == Talk.Phase.Listens) listenHints(talk) else hints
     val pressed by rememberUpdatedState(press)
     val scope = rememberCoroutineScope()
     // What is being said is part of it: what the button does is done once the page has the last of the words.

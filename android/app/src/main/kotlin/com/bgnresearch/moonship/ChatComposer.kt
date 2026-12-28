@@ -84,7 +84,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val runs = "shell" in room.state?.can.orEmpty()
     val asks = t(R.string.foot_ask)
     val message = t(R.string.foot_message)
-    val hints = if (room.talk.phase == Talk.Phase.Listens) listOf(t(R.string.talk_listens)) else when (card?.no) {
+    val hints = if (room.talk.phase == Talk.Phase.Listens) listenHints(room.talk) else when (card?.no) {
         true -> listOf(t(R.string.foot_instead))
         false -> if (room.asks.notes) listOf(t(R.string.card_note), t(R.string.card_note_short)) else listOf(t(R.string.card_own), t(R.string.card_own_short))
         null -> if (writing.editing != null) listOf(message) else remember(asks, message, runs) { hintsOf(asks, runs) + message }

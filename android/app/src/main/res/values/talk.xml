@@ -6,6 +6,8 @@
     <string name="talk_ends">Writing out the last words</string>
     <!-- In the empty field, from the moment it hears. -->
     <string name="talk_listens">You can talk now</string>
+    <!-- The same while a computer loads the model it hears with: nothing is written for a while. -->
+    <string name="talk_listens_later">You can talk now, the words come later</string>
     <string name="talk_nothing">Nothing heard.</string>
     <string name="talk_dropped">What you said was taken back.</string>
     <string name="talk_refused">Moonship may not use the microphone. Allow it in the phone’s settings.</string>
@@ -13,6 +15,7 @@
     <!-- %1$s is a language: German. -->
     <string name="talk_no_language">%1$s could not be heard here.</string>
     <string name="talk_away">The service that hears you was not reached. What you said until then stands here.</string>
+    <string name="talk_away_none">The service that hears you was not reached. Nothing of what you said was written.</string>
     <string name="talk_broke_off">It stopped listening. Try again.</string>
     <string name="talk_language">Language</string>
     <!-- Who hears: a page of its own, and the way there. -->
@@ -30,6 +33,7 @@
     <string name="talk_who_about">Your words are written into the field as you talk. Nothing goes to an agent before you send it.</string>
     <!-- One of your computers hears. %1$s is its name, or that of the model it hears with. -->
     <string name="talk_gone">%1$s was not reached. What you said until then stands here.</string>
+    <string name="talk_gone_none">%1$s was not reached. Nothing of what you said was written.</string>
     <string name="talk_deaf">%1$s has no model to hear with.</string>
     <string name="talk_there_about">With %1$s, on that computer alone.</string>
     <string name="talk_there_asked">Asking what it hears with.</string>

@@ -118,6 +118,30 @@ class TalkTest {
         assertEquals(TalkNote.Trouble(TalkTrouble.Away), note)
     }
 
+    /** Its model is loaded first, and then it stops by itself: what was said by then is still written out. */
+    @Test fun wordsMayComeLater() = talk { field ->
+        val sent = ArrayList<String>()
+        start(ear, "en-US")
+        ear.tell(Heard.Began)
+        assertFalse(later)
+        ear.tell(Heard.Later)
+        assertTrue(later)
+        ear.tell(Heard.Ends)
+        assertEquals(Talk.Phase.Ends, phase)
+        finish { sent += field.text.toString() }
+        ear.hears("Ship it.")
+        assertFalse(later)
+        ear.tell(Heard.Ended)
+        assertEquals(listOf("Ship it."), sent)
+        // Whether anything stands there is said as it is.
+        start(ear, "en-US")
+        ear.tell(Heard.Later)
+        ear.tell(Heard.Failed(TalkTrouble.Gone, "workbench"))
+        assertEquals(TalkNote.Trouble(TalkTrouble.Gone, "workbench", wrote = false), note)
+        assertFalse(later)
+        assertEquals("Ship it.", field.text.toString())
+    }
+
     @Test fun whatWasSaidIsTakenBackAndBroughtAgain() = talk("One. ") { field ->
         start(ear, "en-US")
         ear.hears("two three")
