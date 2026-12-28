@@ -105,9 +105,17 @@ internal fun StepStop(room: ChatRoom, item: ChatItem, what: String, modifier: Mo
     var asked by remember(item.id, room.host.connectionId) { mutableStateOf(false) }
     val problem = room.actProblem[item.id]
     LaunchedEffect(problem) { if (problem != null) asked = false }
-    RoundStop(t(R.string.about_stop, what), room.there && !asked, modifier.testTag("step-stop-${item.id}")) {
+    // All that a workflow began ends with it: that is asked first.
+    val whole = remember(item) { FlowPart.of(item.json).isNotEmpty() }
+    var asks by remember(item.id, room.host.connectionId) { mutableStateOf(false) }
+    val stop = {
         asked = true
         room.act(item, "stop")
+    }
+    RoundStop(t(R.string.about_stop, what), room.there && !asked, modifier.testTag("step-stop-${item.id}")) { if (whole) asks = true else stop() }
+    if (asks) Confirm(t(R.string.flow_stop_title), t(R.string.flow_stop_body), t(R.string.stop), { asks = false }, danger = true) {
+        asks = false
+        if (room.there && room.live(item).state == "doing") stop()
     }
 }
 
