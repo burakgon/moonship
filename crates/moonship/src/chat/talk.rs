@@ -30,6 +30,7 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod goes_with;
+mod gives;
 mod going_on;
 mod handed;
 mod helpers;
@@ -1025,6 +1026,7 @@ impl Talk {
         let listed = listed::Beside::of(&item);
         let Some(item) = self.normalize(item) else { return false };
         let item = self.remembers(item);
+        let item = self.finds(item, None);
         let item = self.joined(self.helped(item));
         let item = self.subagents.keeps(item);
         let item = self.knows_still(item);
@@ -3565,7 +3567,7 @@ pub fn wire(item: &J) -> J {
     if item.str("kind") != Some("step") {
         return item.clone();
     }
-    let mut item = listed::told(within::told(item.clone()));
+    let mut item = gives::told(listed::told(within::told(item.clone())));
     if let Some(out) = item.str("out").filter(|out| out.len() > OUT_SHOWN).map(str::to_owned) {
         let (kept, dropped) = tail(&out, OUT_SHOWN);
         let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;

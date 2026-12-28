@@ -1916,6 +1916,38 @@ fn read(line: &str) -> Option<Node> {
     (reader.at == reader.tokens.len()).then_some(node)
 }
 
+/// The commands of the one pipe that a line is, `timeout 20 rg -n main | head`,
+/// each by its words without what only stands before it, and the folder the
+/// line goes to first, where it does. None of a line that does more than that,
+/// or prints elsewhere.
+pub fn one_pipe(line: &str) -> Option<(Option<String>, Vec<Vec<String>>)> {
+    let words = |node: &Node| match node {
+        Node::One(one) if one.into.is_empty() => Some(one.words.clone()),
+        _ => None,
+    };
+    let goes = |node: &Node| words(node).and_then(|words| <[String; 2]>::try_from(words).ok()).filter(|[cd, _]| cd == "cd").map(|[_, to]| to);
+    let nothing = |node: &Node| words(node).is_some_and(|words| matches!(words.as_slice(), [one] if one == "true" || one == ":"));
+    let (mut node, mut folder) = (read(line)?, None);
+    loop {
+        node = match node {
+            // Whatever comes of it, the line goes on.
+            Node::Or(both) if nothing(&both.1) => both.0,
+            Node::And(mut all) | Node::Then(mut all) if folder.is_none() && all.len() == 2 && goes(&all[0]).is_some() => {
+                let rest = all.pop()?;
+                folder = goes(&all[0]);
+                rest
+            }
+            node => break node,
+        };
+    }
+    let all = if let Node::Pipe(all) = node { all } else { vec![node] };
+    let bare = |node: &Node| match bare(&words(node)?) {
+        Bare { run: Runs::Words(words), folder: None, .. } if !words.is_empty() => Some(words),
+        _ => None,
+    };
+    Some((folder, all.iter().map(bare).collect::<Option<_>>()?))
+}
+
 /// A file that one of Moonship's own commands saved: a picture of a page,
 /// or a recording.
 #[derive(Debug, Clone, PartialEq, Eq)]

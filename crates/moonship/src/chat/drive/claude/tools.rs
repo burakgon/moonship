@@ -51,8 +51,27 @@ pub(in crate::chat::drive) fn begun(id: &str, name: &str, input: &J, folder: &st
     if matches!(name, "SendMessage" | "ToolSearch" | "TaskStop" | "KillShell" | "TaskOutput" | "BashOutput" | "PushNotification" | "ListAgents") {
         item.set(TAME, true);
     }
+    if let Some(seeks) = seeks(name, input) {
+        item.set(crate::chat::found::SEEKS, seeks);
+    }
     learns(&mut item, asked(input));
     item
+}
+
+/// How one of Claude's own searches says what it found; none of one that only
+/// counts, or names no lines.
+fn seeks(name: &str, input: &J) -> Option<J> {
+    let mut seeks = match (name, input.str("output_mode").unwrap_or("files_with_matches")) {
+        ("Glob", _) | ("Grep", "files_with_matches") => J::obj().with("files", true),
+        ("Grep", "content") if !matches!(input.get("-n"), Some(J::Bool(false))) => J::obj().with("places", true),
+        _ => return None,
+    };
+    for (key, from) in [("pattern", "pattern"), ("in", "path")] {
+        if let Some(said) = input.str(from).filter(|said| !said.is_empty()) {
+            seeks.set(key, said);
+        }
+    }
+    Some(seeks)
 }
 
 /// What is told of a sub-agent on its step (0.51), each once it is known:

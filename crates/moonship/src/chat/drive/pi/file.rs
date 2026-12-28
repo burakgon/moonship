@@ -504,6 +504,13 @@ pub fn step(call: &str, tool: &str, args: &J, folder: &str) -> J {
     {
         item.set("short", short);
     }
+    if verb == "search" {
+        let mut seeks = J::obj().with(if tool == "find" { "files" } else { "places" }, true).with("under", true).with("pattern", what.as_str());
+        if let Some(place) = args.str("path").filter(|place| !place.is_empty()) {
+            seeks.set("in", place);
+        }
+        item.set(crate::chat::found::SEEKS, seeks);
+    }
     item
 }
 

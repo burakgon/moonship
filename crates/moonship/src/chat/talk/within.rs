@@ -143,7 +143,7 @@ impl Talk {
 
     pub(super) fn whole_item(&mut self, request: &J) -> Result<J, String> {
         let item = request.str("id").and_then(|id| self.item_or_within(id)).ok_or(NO_ITEM)?;
-        Ok(J::obj().with("item", bounded(whole(item), ITEM_BYTES)))
+        Ok(J::obj().with("item", bounded(self.gives(whole(item)), ITEM_BYTES)))
     }
 
     /// The items that lie in step `step`, by their places.
@@ -272,7 +272,8 @@ impl Talk {
         if let Some(from) = item.remove(pictures::FROM) {
             self.pictures.take(&id, &from);
         }
-        for key in [ran::PART, ran::TAME, ran::ENDED, ran::HERE, now::WROTE, unread::WAITED] {
+        let here = item.remove(ran::HERE);
+        for key in [ran::PART, ran::TAME, ran::ENDED, now::WROTE, unread::WAITED] {
             item.remove(key);
         }
         if let Some((out, cut)) = self.within.prints.get(&id).filter(|_| item.str("state") == Some("doing") && item.get("out").is_none()) {
@@ -289,6 +290,7 @@ impl Talk {
             item.set("out", kept);
             item.set("cut", item.num("cut").unwrap_or(0.0) + dropped as f64);
         }
+        let item = self.finds(item, here.as_ref().and_then(J::as_str));
         let item = self.in_short(item);
         Some(self.came(item))
     }

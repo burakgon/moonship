@@ -79,6 +79,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
         step("run", ("Running", "Ran"), &command, state)
     };
     step.set("out", out);
+    if step.str("verb") == Some("search") {
+        step.set(crate::chat::found::SEEKS, J::obj().with("line", command.as_str()));
+    }
     if let Some(cwd) = item.str("cwd") {
         step.set(crate::chat::ran::HERE, cwd);
     }

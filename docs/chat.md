@@ -946,6 +946,12 @@ program's clock. One read back from a record that does not say has none.
             characters: "Run the tests of the parser", from what it says beside the command or in a comment over it. A
             client shows it as the step's line in the place of title and command, whatever language it is in, and the
             command itself once the step is opened or copied.
+            `"found":{"files":4,"hits"?:17,"more"?:true}` (0.52) on a search, and on a command that is one and nothing else
+            (`rg -n todo src | head`, `git grep`, `find`): in how many files and at how many places it found something,
+            without `hits` where it names files alone, and `more` where its output was cut or let no more through. None
+            where its output is not understood. {"do":"item"} gives `"hits":[{"path","line"?,"text"?,"marks"?:[[4,9]]}]`
+            besides, at most 500, with how many there are beyond these as the item's `more`; `marks` are where it stands
+            in `text`, from and to, in units of UTF-16.
             `"mended":STEP` (0.51) on one that went wrong, `failed` or with an `exit` other than 0: that later step of its
             turn did the same again and went well: the same command or one for the same (`about`), the same file, the
             same search; of tests and checks one at least as wide in the same folder, whatever words it was begun with.

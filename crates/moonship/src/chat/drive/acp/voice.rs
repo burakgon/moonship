@@ -120,6 +120,20 @@ impl Voice {
         {
             step.set(crate::chat::ran::HERE, folder_of(input));
         }
+        // How a search says what it found is read from its output, where the
+        // agent says what it looks for.
+        if verb == "search"
+            && let Some(input) = update.get("rawInput")
+        {
+            let seeks = match (command_of(input), input.str("pattern")) {
+                (Some(line), _) => Some(J::obj().with("line", line)),
+                (None, Some(pattern)) => Some(J::obj().with("pattern", pattern).with("in", input.str("path").unwrap_or_default())),
+                _ => None,
+            };
+            if let Some(seeks) = seeks {
+                step.set(crate::chat::found::SEEKS, seeks);
+            }
+        }
         // What it writes down for itself, to do, runs nothing.
         if verb == "tool" && update.get("rawInput").is_some_and(|input| matches!(input.get("todos"), Some(J::Arr(_)))) {
             step.set(crate::chat::ran::TAME, true);

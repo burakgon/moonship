@@ -2447,7 +2447,7 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
     item
 }
 
-pub(super) fn shown_path(path: &str, folder: &str) -> String {
+pub(in crate::chat) fn shown_path(path: &str, folder: &str) -> String {
     if let Some(inside) = path.strip_prefix(folder).and_then(|p| p.strip_prefix('/')) {
         return inside.to_owned();
     }
