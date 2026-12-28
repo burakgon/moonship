@@ -629,8 +629,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** What the agent proposes to say next (0.49), while nothing stands in the field and no card asks for it. */
     val proposed: String? get() = state?.proposes?.takeIf { !kept.shows && writing.clear && !writing.anew && writing.draft.isEmpty() && asks.taking?.away != false }
-    /** It stands in the field then, to be changed or sent. */
-    fun useProposed() { proposed?.let(writing::goOn) }
+    /** It stands in the field then, to be changed or sent: these [words], where another was proposed since one began to take them. */
+    fun useProposed(words: String? = proposed) { if (proposed != null && words != null) writing.goOn(words) }
 
     private fun request(work: suspend () -> Unit) { asked(work) }
 

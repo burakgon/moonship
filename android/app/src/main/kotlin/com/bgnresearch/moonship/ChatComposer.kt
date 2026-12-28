@@ -59,7 +59,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
-import com.bgnresearch.moonship.kit.Hint
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.MenuRows
@@ -238,7 +237,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             }
             Key.DirectionLeft, Key.DirectionRight -> {
                 if (!writing.clear || event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
-                val turns = (if (event.key == Key.DirectionLeft) card.back else card.forth ?: room.proposed?.let { room::useProposed }) ?: return false
+                val turns = (if (event.key == Key.DirectionLeft) card.back else card.forth ?: room.proposed?.let { { room.useProposed() } }) ?: return false
                 if (!held) turns()
             }
             Key.Tab -> {
@@ -274,13 +273,15 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
+    val swipe = rememberProposedSwipe()
     CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().alpha(if (writing.held == null) 1f else HELD).keepsFocus(field, asks = false, focus) {
         writes = it
         focused(it)
     }.onPreviewKeyEvent { keys.key(it) }
         .semantics { contentDescription = named }.testTag("chat-field"),
-        inputTransformation = remember(writing) { InputTransformation {
+        inputTransformation = remember(room, writing) { InputTransformation {
             if (writing.pasted(this)) return@InputTransformation
+            spaceTakes(room.proposed.takeUnless { room.talk.busy })
             if (!writing.runs) goOnInList()
             writing.pieces.hold(this)
             writing.typed(asCharSequence().toString())
@@ -293,13 +294,13 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
         outputTransformation = drawn.output, onTextLayout = { drawn.laid = it }, scrollState = drawn.scroll,
         decorator = { words ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).padding(vertical = AROUND)) {
-                    if (proposed != null) Hint(oneLine(proposed)) else if (field.text.isEmpty()) PillHint(hints)
+                Box(Modifier.weight(1f).takesBySwipe(swipe, proposed, { writing.feels(Felt.Heard) }, room::useProposed).padding(vertical = AROUND)) {
+                    if (proposed != null) ProposedHint(proposed, swipe) else if (field.text.isEmpty()) PillHint(hints)
                     // Where nobody writes yet a tap is for that, wherever it is.
                     PieceSigns(drawn, { piece -> if (writes) opens(piece) else null }, words)
                 }
                 if (proposed != null) RoundTarget(G.ArrowUpLeft, t(R.string.foot_use), Color.Transparent, ink.muted, Modifier.semantics { stateDescription = visibleText(proposed) },
-                    "chat-proposed", enabled = true, chosen = null, onClick = room::useProposed)
+                    "chat-proposed", enabled = true, chosen = null) { room.useProposed() }
             }
         }) }
 }

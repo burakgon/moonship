@@ -281,7 +281,7 @@ internal class FieldTest {
         tap("prompt-move")
         assertEquals("run the tests, and commit it once they pass\n$words", chat.room.draft)
         assertEquals(words, chat.heard("take").single().getString("text"))
-        assertFalse(there("prompt-unsent"))
+        // Its line stays away for a moment by itself, and then because the program has it no more.
         told(proposes)
         shot("prompt-moved")
         assertFalse(there("prompt-unsent"))
