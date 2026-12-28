@@ -2964,3 +2964,14 @@
 "Open the Other" = "Diğerini Aç";
 "This conversation continues on %@. What you send here goes on from here alone: the other one does not hear of it." = "Bu konuşma %@ üzerinde devam ediyor. Buraya gönderdiğiniz yalnızca buradan devam eder: diğerinin bundan haberi olmaz.";
 "This conversation goes on as %@. What you send here goes on from here alone: the other one does not hear of it." = "Bu konuşma %@ olarak devam ediyor. Buraya gönderdiğiniz yalnızca buradan devam eder: diğerinin bundan haberi olmaz.";
+"%lld+ files" = "%lld+ dosya";
+"%lld+ found" = "%lld+ bulundu";
+"Done: %@" = "Bitti: %@";
+"In progress: %@" = "Sürüyor: %@";
+"Added: %@" = "Eklendi: %@";
+"Next: %@" = "Sırada: %@";
+"Renamed: %@" = "Adı değişti: %@";
+"Removed: %@" = "Çıkarıldı: %@";
+"And %lld more" = "Ve %lld tane daha";
+"Remembered: %@" = "Aklında tuttu: %@";
+"Memory changed" = "Bellek değişti";

@@ -1381,6 +1381,12 @@ struct ChatStep: View {
                 )
                 .padding(.leading, mark + ChatType.gap).padding(.top, 4).padding(.bottom, 6)
             }
+            if let remembered = item.remembered {
+                Text(verbatim: remembered).chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
+                    .accessibilityIdentifier("chat-step-memory")
+            }
             if open { detail.padding(.top, 4).padding(.bottom, ChatType.gap) }
             // What let it run without asking, in the quiet ink of a thought.
             if open, let why = item["why"]?.string, !why.isEmpty {
@@ -1528,6 +1534,8 @@ struct ChatStep: View {
         case "refused": return item.refusal
         default: break
         }
+        if let found = ChatFoundCount(item) { return found.words }
+        if let list = ChatListChange(item), list.of > 0 { return "\(list.done)/\(list.of)" }
         switch item["verb"]?.string {
         case "run", "agent": return item["ms"]?.int.flatMap(ChatTime.duration) ?? ""
         case "search":
@@ -1549,6 +1557,8 @@ struct ChatStep: View {
             }
         } else if item["diff"]?.string?.isEmpty == false {
             ChatDiff(item: item, host: host, terminal: terminal)
+        } else if let list = ChatListChange(item) {
+            ChatListChanges(list: list).padding(.leading, mark + ChatType.gap)
         } else if ChatInside.holds(item) {
             ChatStepInside(step: item, host: host, terminal: terminal, feed: feed, turn: turn)
         } else if ChatPrinted.shows(item) {
