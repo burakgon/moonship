@@ -214,8 +214,10 @@ import UIKit
         try await talk.press("plan-note-save")
         try await talk.until { talk.shows("plan-note-issue") }
         let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: window.traitCollection)
-        func whole(_ width: CGFloat) -> CGFloat {
-            (ChatFeed.tooMuch as NSString).boundingRect(
+        // As wide as its room: its frame is only as wide as its longest line.
+        func whole(_ frame: CGRect) -> CGFloat {
+            let width = window.bounds.width - 2 * frame.minX
+            return (ChatFeed.tooMuch as NSString).boundingRect(
                 with: CGSize(width: width, height: .infinity), options: .usesLineFragmentOrigin,
                 attributes: [.font: font], context: nil
             ).height
@@ -224,10 +226,10 @@ import UIKit
         var last = CGRect.zero
         try? await talk.until {
             last = talk.frame("plan-note-issue") ?? .zero
-            return last.height > whole(last.width) - font.lineHeight / 2
+            return last.height > whole(last) - font.lineHeight / 2
         }
-        #expect(whole(last.width) > 2 * font.lineHeight)
-        #expect(last.height > whole(last.width) - font.lineHeight / 2, "\(last.height) of \(whole(last.width))")
+        #expect(whole(last) > 2 * font.lineHeight)
+        #expect(last.height > whole(last) - font.lineHeight / 2, "\(last.height) of \(whole(last))")
     }
 
     /// The line it is on stays in sight as the room for the lines gets less:

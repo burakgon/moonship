@@ -153,7 +153,9 @@ extension FieldOthers {
             let project = host.projects.row(for: id)?.workspace.map { host.projects.projectName(for: $0) } ?? ""
             add(host.called(id), agent, session, in: project, used[agent + " " + session] ?? .max, open: true)
         }
-        for one in told where one.chat && !seen.contains(one.key) {
+        // Its own is known by its name alone: which agent has it may not be told yet.
+        let here = own.flatMap { host.layout.chats[$0] ?? host.layout.talks[$0] }
+        for one in told where one.chat && one.id != here && !seen.contains(one.key) {
             let open = one.terminal.flatMap { host.terminals[$0] == nil ? nil : $0 }
             guard open == nil || open != own else { continue }
             let name = open.map { host.called($0) } ?? one.title

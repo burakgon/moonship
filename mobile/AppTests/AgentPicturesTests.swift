@@ -123,6 +123,8 @@ import UniformTypeIdentifiers
         let two = CGContext(
             data: &told, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        // Each of the two is one pixel of its half, not what the halves make together.
+        two?.interpolationQuality = .none
         two?.draw(seen, in: CGRect(x: 0, y: 0, width: 2, height: 1))
         #expect(told[3] > 250 && told[7] < 5)
     }

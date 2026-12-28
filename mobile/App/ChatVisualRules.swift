@@ -59,8 +59,10 @@ import WebKit
     /// nothing else. There it is nobody: it leads nothing around it elsewhere, reads nothing of it, and an
     /// empty frame that it makes is as closed to it as any other, so it gets nothing out of that which was
     /// taken from its own window. `style`: the colours, which are said around it as well. In an answer
-    /// nothing brings it closer, neither two fingers nor a field in it that takes the keyboard.
-    static func around(_ page: String, style: String, net: Bool, isLarge: Bool = false) -> Data {
+    /// nothing brings it closer, neither two fingers nor a field in it that takes the keyboard. `runs`: where no
+    /// script may run, WebKit takes the words of a frame out as it reads the document, as it does with every
+    /// script: there `fills` makes the frame.
+    static func around(_ page: String, style: String, net: Bool, isLarge: Bool = false, runs: Bool = true) -> Data {
         // A frame's words are at no address: a link to a part of the page is one from here on. Said before
         // the page's policy, which lets nobody say it again.
         let inside = page.replacing("<head>", with: "<head><base href=\"about:srcdoc\">", maxReplacements: 1)
@@ -75,7 +77,7 @@ import WebKit
                 <meta name="referrer" content="no-referrer"><meta name="viewport" content="\(view)">
                 <style id="moonship-theme">\(style)</style>
                 <style>html,body{height:100%;margin:0;padding:0!important;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
-                </head><body><iframe sandbox="allow-scripts" srcdoc="
+                </head><body\(runs ? "><iframe sandbox=\"allow-scripts\" srcdoc" : " data-page")="
                 """.utf8)
         for one in inside.utf8 {
             switch one {
@@ -84,7 +86,7 @@ import WebKit
             default: all.append(one)
             }
         }
-        all.append(contentsOf: "\"></iframe></body></html>".utf8)
+        all.append(contentsOf: (runs ? "\"></iframe></body></html>" : "\"></body></html>").utf8)
         return Data(all)
     }
 
@@ -99,6 +101,19 @@ import WebKit
         for (const name of ["mediaDevices", "geolocation", "clipboard", "share", "canShare", "credentials", "serviceWorker", "wakeLock"]) try { delete Navigator.prototype[name] } catch {}
         try { const does = Document.prototype.execCommand; Document.prototype.execCommand = function (name, ...more) { return /copy|cut|paste/i.test(name) ? false : does.call(this, name, ...more) } } catch {}
         for (const name of ["srcObject", "webkitEnterFullscreen", "webkitEnterFullScreen", "webkitSetPresentationMode", "requestPictureInPicture"]) try { delete HTMLVideoElement.prototype[name]; delete HTMLMediaElement.prototype[name] } catch {}
+        """
+
+    /// In our own world, in the document around a page without a script: the frame, with the page in it.
+    private static let fills = """
+        (() => {
+          const page = document.body?.dataset.page;
+          if (page === undefined) return;
+          const frame = document.createElement("iframe");
+          frame.sandbox = "allow-scripts";
+          frame.srcdoc = page;
+          delete document.body.dataset.page;
+          document.body.append(frame);
+        })()
         """
 
     /// In our own world, in the frame that the page stands in and in no other: how high all of it is, and the
@@ -179,6 +194,10 @@ import WebKit
             WKUserScript(source: taken, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         made.userContentController.addUserScript(
             WKUserScript(source: reads, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
+        if !page.runs {
+            made.userContentController.addUserScript(
+                WKUserScript(source: fills, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+        }
         return made
     }
 }

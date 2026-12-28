@@ -93,6 +93,8 @@ final class StartDraft {
             if long != self.long { self.long = long }
             // Where the caret is known its page tells of both together.
             if caret == nil { names(FieldNames()) { _ in false } }
+            // Where one was in other words says nothing of these: one goes on at their end.
+            caret = nil
             wrote()
             changed()
         }
@@ -301,7 +303,10 @@ final class StartDraft {
     /// taken away than one letter.
     func typed(_ words: String, for id: UUID, caret: Int? = nil) {
         let goesOn = id == self.id && caret == nil ? FieldTyping.goesOn(from: self.words, to: words) : nil
+        // By hand the caret goes on from where it stands; the field tells where to.
+        let (stood, before) = (self.caret, self.id)
         write(goesOn?.words ?? words, for: id)
+        if id == before { self.caret = stood }
         if let goesOn, self.words == goesOn.words { self.caret = goesOn.caret }
         if let caret, self.words == words { self.caret = TextSelection(caret: caret, in: words) }
     }

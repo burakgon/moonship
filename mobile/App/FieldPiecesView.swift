@@ -45,8 +45,7 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         owes = false
         let before = read
         guard find(in: before.words, before.letters) != before.pieces else { return }
-        drawAnew()
-        drawn.times += 1
+        drawAll()
     }
 
     /// One whose name is written just now, at the end of a line, is none before something stands behind it, or
@@ -62,9 +61,9 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         return found
     }
 
-    override func most(_ font: UIFont) -> CGFloat {
-        guard let box = field?.textContainer, box.size.width > 0 else { return super.most(font) }
-        return PieceSize.most(in: box.size.width - 2 * box.lineFragmentPadding, font)
+    override var room: CGFloat {
+        guard let box = field?.textContainer, box.size.width > 0 else { return super.room }
+        return box.size.width - 2 * box.lineFragmentPadding
     }
 
     /// Those in the field's words, as they are drawn now or were before the last change.
@@ -77,7 +76,10 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
 
     /// The field's view: its words are drawn by this one from now on.
     func draw(in new: UITextView) {
-        guard new !== field else { return }
+        guard new !== field else {
+            if isOutgrown, new.markedTextRange == nil { drawAll() }
+            return
+        }
         field?.removeGestureRecognizer(press)
         NotificationCenter.default.removeObserver(self)
         field = new
@@ -89,7 +91,13 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
             self, selector: #selector(isLeft), name: UITextView.textDidEndEditingNotification, object: new)
         center.addObserver(
             self, selector: #selector(isWritten), name: UITextView.textDidChangeNotification, object: new)
-        look()
+        // Its lines may stand there already, drawn before it was asked: those of a draft it opened with.
+        if read.pieces.isEmpty { look() } else { drawAll() }
+    }
+
+    private func drawAll() {
+        drawAnew()
+        drawn.times += 1
     }
 
     @objc private func isLeft() { look() }
@@ -100,6 +108,8 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
     /// The words of the field were changed by hand: they go on to `take`, and where a part of one was taken
     /// away without the rest of it, with that rest.
     func change(_ before: String, to after: String, take: (String, Int?) -> Void) {
+        // SwiftUI may tell of one and the same letter twice: what the field has made of it since then stands.
+        if let field, field.markedTextRange == nil, field.text == before, after != before { return }
         defer { (caret, moved) = (moved ?? caret, nil) }
         guard field?.markedTextRange == nil,
             let (words, at) = pieces(of: before).whole(from: before, to: after, at: caret)
@@ -116,8 +126,11 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         take(words, at)
     }
 
-    /// Where a caret goes, or what is marked: never within one.
-    func settle(_ selection: TextSelection?, in words: String) -> TextSelection? {
+    /// Where a caret goes, or what is marked: never within one. `stands`: where it is known to be.
+    func settle(_ selection: TextSelection?, in words: String, stands: TextSelection?) -> TextSelection? {
+        // Before anyone writes in a field SwiftUI tells of a caret behind the first letter, and would put it
+        // there as the keyboard comes. Nobody did: one goes on at the end of the words, or where one was.
+        guard field?.isFirstResponder == true else { return stands }
         if let field, field.text != words || field.markedTextRange != nil {
             // It went there with letters that come or go.
             moved = Range(field.selectedRange)
@@ -190,7 +203,7 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
         for piece in pieces {
             all += AttributedString(String(decoding: letters[at..<piece.at.lowerBound], as: UTF16.self))
             all +=
-                PieceLetters(piece, of: letters, PieceSize(font: font), most: super.most(font)).measured
+                PieceLetters(piece, of: letters, PieceSize(font: font), most: most(font)).measured
             at = piece.at.upperBound
         }
         return all + AttributedString(String(decoding: letters[at...], as: UTF16.self))
@@ -208,6 +221,8 @@ final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
 /// Stands behind a field and finds the view it writes in: the nearest text over it.
 private struct FieldFinder: UIViewRepresentable {
     let pieces: FieldPieces
+    /// With other words it looks at the field again.
+    let words: String
 
     final class Finder: UIView {
         var pieces: FieldPieces?
@@ -221,14 +236,23 @@ private struct FieldFinder: UIViewRepresentable {
             super.layoutSubviews()
             guard let window, bounds.width > 0 else { return }
             let here = convert(bounds, to: window)
-            func find(in view: UIView) -> UITextView? {
+            // Each view is looked at once: a lazy search would go through all under it once more at every level.
+            func find(in view: UIView, but seen: UIView?) -> UITextView? {
                 if let text = view as? UITextView {
                     return text.convert(text.bounds, to: window).intersects(here) ? text : nil
                 }
-                return view.subviews.lazy.compactMap(find).first
+                for under in view.subviews where under !== seen {
+                    if let text = find(in: under, but: nil) { return text }
+                }
+                return nil
             }
-            if let text = sequence(first: self as UIView, next: \.superview).lazy.compactMap(find).first {
-                pieces?.draw(in: text)
+            var (over, seen): (UIView?, UIView?) = (self, nil)
+            while let view = over {
+                if let text = find(in: view, but: seen) {
+                    pieces?.draw(in: text)
+                    return
+                }
+                (over, seen) = (view.superview, view)
             }
         }
     }
@@ -252,7 +276,7 @@ extension View {
         _ pieces: FieldPieces, _ known: FieldNames, in words: String,
         leads: @escaping (FieldOpens) -> (() -> Void)? = { _ in nil }
     ) -> some View {
-        background(FieldFinder(pieces: pieces))
+        background(FieldFinder(pieces: pieces, words: words))
             .onChange(of: known, initial: true) { pieces.know($1) }
             .onAppear { pieces.leads = leads }
             .accessibilityActions {

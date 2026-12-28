@@ -140,6 +140,21 @@ import UIKit
         }
     }
 
+    /// A name that was cut as its field was narrow for a moment is whole again once there is room.
+    @Test func aNameIsWholeAgainInAWiderField() async throws {
+        let field = UITextView(usingTextLayoutManager: true)
+        field.frame = CGRect(x: 0, y: 0, width: 100, height: 200)
+        (field.font, field.text) = (.systemFont(ofSize: 17), "In @src/application.rs now")
+        let pieces = FieldPieces()
+        pieces.know(FieldNames(files: await ChatFiles.of(["src/application.rs"])))
+        pieces.draw(in: field)
+        #expect(drawn(in: field).words.contains("…"))
+        field.frame.size.width = 300
+        field.layoutIfNeeded()
+        pieces.draw(in: field)
+        #expect(drawn(in: field).words == "In \u{a0}application.rs now")
+    }
+
     /// Another conversation of the same computer is offered by its name, past a blank too, and stands in the words
     /// with the command that reads it.
     @Test func anotherConversationIsNamedInAMessage() async throws {
@@ -151,7 +166,10 @@ import UIKit
         let field = try #require(talk.field)
         #expect(field.becomeFirstResponder())
         try await talk.until { talk.caret == 6 }
-        for letter in "@rain by" { field.insertText(String(letter)) }
+        for letter in "@rain" { field.insertText(String(letter)) }
+        try await talk.until { talk.shows("suggest-Rain by the hour") }
+        for letter in " by" { field.insertText(String(letter)) }
+        try await Task.sleep(for: .milliseconds(60))
         try await talk.press("suggest-Rain by the hour")
         let words = "As in “Rain by the hour” (moonship chat read codex:bb2) "
         try await talk.until { talk.feed.draft == words && drawn(in: field).names == 1 }

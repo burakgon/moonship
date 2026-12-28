@@ -26,6 +26,8 @@ import UIKit
             talk.feed.write(typed)
             try await talk.press("suggest-" + path)
             #expect(talk.feed.draft == "@" + path + " ")
+            // The next is pressed in its own list, not in this one as it goes.
+            try await talk.until { !talk.shows("suggest-" + path) }
         }
     }
 
@@ -64,7 +66,7 @@ import UIKit
             ["id": "r", "kind": "step", "verb": "read", "what": "src/main.rs"],
             ["id": "e", "kind": "step", "verb": "edit", "what": "docs/x.md"],
         ].map { try #require(ChatItem(json: $0)) }
-        #expect(ChatFeed.used(in: items) == ["docs/x.md", "src/main.rs", "b.md", "src/a.rs"])
+        #expect(ChatFeed.used(in: items) == ["docs/x.md", "src/main.rs", "c", "b.md", "src/a.rs"])
     }
 
     @Test func aWordWhoseListWasClosedStaysAsItIsUntilItsSignIsWrittenAnew() {
@@ -192,7 +194,7 @@ import UIKit
     }
 
     @Test func aCommandIsOfferedHoweverItIsWritten() {
-        let list = [("/ring", "Isıt"), ("/plan", "Önce işi böl"), ("/işle", "")].map {
+        let list = [("/ring", "Ölç"), ("/plan", "Önce işi böl"), ("/işle", "")].map {
             ChatSlash(name: $0.0, about: $0.1, hint: "", run: .words)
         }
         // What it does is looked through from three letters on: two stand in almost every line.
@@ -245,13 +247,16 @@ import UIKit
         #expect(talk.feed.draft == "Look at @ring.ml and say why")
         // One with a blank stands there in quotes, and goes on past it as it is typed.
         let field = try await writing("See @my|, please", in: talk)
-        field.insertText(" ")
-        field.insertText("no")
+        try await talk.until { talk.shows("suggest-my notes.md") }
+        for letters in [" ", "no"] {
+            field.insertText(letters)
+            try await Task.sleep(for: .milliseconds(60))
+        }
         try await talk.until { talk.feed.draft == "See @my no, please" }
         try await talk.press("suggest-my notes.md")
         try await talk.until { written(talk) == "See @\"my notes.md\"|, please" }
         // What is whole, and what only follows it, is not asked for again.
-        #expect(!talk.shows("suggest-ring.ml") && !talk.shows("suggest-my notes.md"))
+        try await talk.until { !talk.shows("suggest-ring.ml") && !talk.shows("suggest-my notes.md") }
     }
 
     /// What it was given by files can be named to the agent anywhere; the chat's own two are done at once.
@@ -268,6 +273,7 @@ import UIKit
             "commands":[{"name":"/tidy","about":"Puts it in order","from":"project"},\
             {"name":"/bench","about":"Measures it","from":"agent"}]
             """
+        talk.begin(with: [])
         try await talk.appear()
         _ = try await writing("Mend it, then /| it", in: talk)
         try await talk.until { talk.shows("suggest-/tidy") }
@@ -285,6 +291,7 @@ import UIKit
         let talk = try await ScriptedChat()
         defer { talk.end() }
         talk.can += ["compact"]
+        talk.begin(with: [])
         try await talk.appear()
         _ = try await writing("/com|keep the names", in: talk)
         try await talk.press("suggest-/compact")

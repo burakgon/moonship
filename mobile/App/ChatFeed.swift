@@ -72,7 +72,11 @@ final class ChatFeed {
     var draft: String {
         get { writing.text }
         set {
-            if newValue != writing.text { (writing.card, writing.isLine) = (nil, false) }
+            if newValue != writing.text {
+                (writing.card, writing.isLine) = (nil, false)
+                // Where one was in other words says nothing of these: one goes on at their end.
+                caret = nil
+            }
             writing.text = newValue
         }
     }

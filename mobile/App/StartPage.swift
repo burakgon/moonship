@@ -1482,10 +1482,15 @@ private struct StartField: View {
                 TextField(
                     text: Binding(
                         get: { words },
-                        set: { new in pieces.change(words, to: new) { draft.typed($0, for: id, caret: $1) } }
+                        set: { new in
+                            pieces.change(waits ? "" : draft.words, to: new) { draft.typed($0, for: id, caret: $1) }
+                        }
                     ),
                     selection: Binding(
-                        get: { draft.caret }, set: { draft.caret = pieces.settle($0, in: waits ? "" : draft.words) }),
+                        get: { draft.caret },
+                        set: {
+                            draft.caret = pieces.settle($0, in: waits ? "" : draft.words, stands: draft.caret)
+                        }),
                     prompt: Text(verbatim: ""), axis: .vertical
                 ) {
                     question(now, asks: asks)

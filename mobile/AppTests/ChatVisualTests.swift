@@ -78,14 +78,14 @@ import WebKit
     private func one(_ chat: ScriptedChat, _ file: String = page.file) -> VisualPage { chat.feed.visuals.page(file) }
     private func web(_ chat: ScriptedChat, _ file: String = page.file) -> VisualWeb? { VisualPool.shared.web(of: one(chat, file)) }
 
-    /// How high its place is on the screen.
+    /// How high its place is on the screen, but for the part of a point that its row is rounded by.
     private func high(_ chat: ScriptedChat) -> CGFloat? {
         func place(_ view: UIView) -> UIView? {
             if view is VisualPlace { return view }
             for inner in view.subviews where !inner.isHidden { if let found = place(inner) { return found } }
             return nil
         }
-        return chat.window.flatMap(place)?.bounds.height
+        return chat.window.flatMap(place)?.bounds.height.rounded(.down)
     }
 
     // MARK: The line

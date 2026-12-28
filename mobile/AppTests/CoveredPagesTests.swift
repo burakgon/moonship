@@ -120,7 +120,8 @@ final class CoveredPagesTests: XCTestCase {
         fleet.panel = nil
         try await stage.until("The sheet does not go") { stage.over == nil }
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(field.isFirstResponder && fleet.startDraft.typing)
+        XCTAssertTrue(field.isFirstResponder, "The field has no keyboard")
+        XCTAssertTrue(fleet.startDraft.typing, "The page does not know of it")
     }
 
     /// The pages over a pull request read it again, as its own does, once an

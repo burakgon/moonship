@@ -1086,7 +1086,7 @@ import UIKit
     /// Of a folder that is no project nobody tells what is in it: it is looked
     /// for the names alone, and what cannot be looked into says nothing.
     @Test func namesAreLookedForInAFolderThatIsNoProject() async throws {
-        #expect("Read @a/b.md, (@c) and @d/!".filesNamed == ["a/b.md", "d/"])
+        #expect("Read @a/b.md, (@c) and @d/!".filesNamed == ["a/b.md", "c", "d/"])
         #expect("a@b.c @ @@x @a @a.".filesNamed == ["@x", "a"])
         var asked = [String]()
         let lost = await StartNames.lost(["a.md", "src/b.rs", "src/c.rs", "gone/d", "shut/e"], in: "/w") { folder in

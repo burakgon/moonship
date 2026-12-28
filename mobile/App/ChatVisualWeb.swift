@@ -134,7 +134,8 @@ import WebKit
     fileprivate func document() -> Data {
         worn = look
         return VisualRules.around(
-            look.applied(to: drawn.html, large: isLarge), style: look.style(large: isLarge), net: !drawn.sealed, isLarge: isLarge)
+            look.applied(to: drawn.html, large: isLarge), style: look.style(large: isLarge), net: !drawn.sealed,
+            isLarge: isLarge, runs: drawn.runs)
     }
 
     /// In other colours, or with larger letters: nothing of it is loaded anew.

@@ -414,7 +414,8 @@ struct ChatComposer<Over: View>: View {
                 get: { feed.draft },
                 set: { if $0 != feed.draft { typed($0) } }
             ),
-            selection: Binding(get: { feed.caret }, set: { feed.caret = pieces.settle($0, in: feed.draft) }),
+            selection: Binding(
+                get: { feed.caret }, set: { feed.caret = pieces.settle($0, in: feed.draft, stands: feed.caret) }),
             prompt: Text(verbatim: ""), axis: .vertical
         ) {
             Text(verbatim: feed.isForCard ? hints[0] : name)
@@ -442,14 +443,16 @@ struct ChatComposer<Over: View>: View {
 
     /// Another letter by hand. A Return in a list goes on with it: not in a line to run.
     private func typed(_ words: String) {
+        // By hand the caret goes on from where it stands; the field tells where to.
+        let stood = selection
         guard !feed.isLine, let goesOn = FieldTyping.goesOn(from: text, to: words) else {
             return pieces.change(text, to: words) { words, caret in
                 feed.change(to: words)
-                if let caret { selection = TextSelection(caret: caret, in: text) }
+                selection = caret.map { TextSelection(caret: $0, in: text) } ?? stood
             }
         }
         feed.change(to: goesOn.words)
-        if text == goesOn.words { selection = goesOn.caret }
+        selection = text == goesOn.words ? goesOn.caret : stood
     }
 
     /// What a press on something that the words name opens.

@@ -172,7 +172,7 @@ class PieceParagraphs: NSObject, @preconcurrency NSTextContentStorageDelegate,
         guard new !== layout else { return new != nil }
         let changes = NSTextStorage.willProcessEditingNotification
         NotificationCenter.default.removeObserver(self, name: changes, object: nil)
-        (layout, stands, stood) = (new, nil, nil)
+        (layout, stands, stood, rooms) = (new, nil, nil, [])
         guard let new, let content, let storage = content.textStorage else { return false }
         (contentsOwn, layoutsOwn) = (content.delegate, new.delegate)
         (content.delegate, new.delegate) = (self, self)
@@ -183,6 +183,7 @@ class PieceParagraphs: NSObject, @preconcurrency NSTextContentStorageDelegate,
     /// All of it is drawn anew.
     func drawAnew() {
         guard let content, let storage = content.textStorage, storage.length > 0 else { return }
+        rooms = []
         content.performEditingTransaction {
             storage.edited(
                 .editedAttributes, range: NSRange(location: 0, length: storage.length), changeInLength: 0)
@@ -194,9 +195,17 @@ class PieceParagraphs: NSObject, @preconcurrency NSTextContentStorageDelegate,
         stands = nil
     }
 
-    /// Those in a text that stands there now, and the widest one may be.
+    /// Those in a text that stands there now, and how wide its lines are.
     func find(in words: String, _ letters: [UInt16]) -> [FieldPiece] { [] }
-    func most(_ font: UIFont) -> CGFloat { PieceSize.most(in: .infinity, font) }
+    var room: CGFloat { .infinity }
+    /// How wide they were as those that stand there were drawn.
+    private var rooms = Set<CGFloat>()
+
+    /// The widest one may be.
+    func most(_ font: UIFont) -> CGFloat { PieceSize.most(in: room, font) }
+
+    /// Whether one was drawn for lines of another width: SwiftUI makes a field narrow for a moment.
+    var isOutgrown: Bool { rooms.contains { $0 != room } }
 
     /// What stands there now, looked through once for each change.
     var read: Read {
@@ -218,6 +227,7 @@ class PieceParagraphs: NSObject, @preconcurrency NSTextContentStorageDelegate,
         guard !here.isEmpty, let storage = content.textStorage, NSMaxRange(range) <= storage.length else {
             return contentsOwn?.textContentStorage?(content, textParagraphWith: range)
         }
+        rooms.insert(room)
         let drawn = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
         for piece in here {
             let font = storage.attribute(.font, at: piece.at.lowerBound, effectiveRange: nil) as? UIFont
