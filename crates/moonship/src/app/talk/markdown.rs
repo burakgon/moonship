@@ -484,38 +484,44 @@ fn table(lines: &[Line], i: usize, open: bool) -> Option<(Vec<Align>, bool)> {
 }
 
 /// The table that starts at `lines[i]`, its line of dashes there or not, and
-/// the line after it. `words` reads a cell, and is told whether its end is
-/// that of all the lines.
-fn table_at(lines: &[Line], mut i: usize, align: Vec<Align>, dashes: bool, words: &dyn Fn(&Mapped, bool) -> Vec<Span>) -> (Block, usize) {
+/// the line after it. What a row has more than the head is left out, or gets
+/// columns of its own where `all` of it is to be there. `words` reads a cell,
+/// and is told whether its end is that of all the lines.
+fn table_at(lines: &[Line], mut i: usize, mut align: Vec<Align>, (dashes, all): (bool, bool), words: &dyn Fn(&Mapped, bool) -> Vec<Span>) -> (Block, usize) {
     let n = lines.len();
-    let head = cells(&lines[i]);
-    let width = head.len();
+    let end = |i: usize| lines[i].at + lines[i].text.len();
+    // Each row with where its line ends.
+    let mut rows = vec![(cells(&lines[i]), end(i))];
+    let mut width = rows[0].0.len();
+    let mut written = width;
     i += if dashes { 2 } else { n - i };
-    let mut rows = vec![];
-    let mut given = 0;
     while i < n && !blank(&lines[i]) && piped(&lines[i].text) {
         let mut row = cells(&lines[i]);
-        given += width.saturating_sub(row.len());
-        if given > MOST_GIVEN {
+        if !all {
+            row.truncate(width);
+        }
+        let wide = width.max(row.len());
+        written += row.len();
+        if wide * (rows.len() + 1) - written > MOST_GIVEN {
             break;
         }
-        let end = lines[i].at + lines[i].text.len();
-        row.truncate(width);
-        while row.len() < width {
-            row.push(Mapped::default().end(end));
-        }
-        rows.push(row);
+        width = wide;
+        rows.push((row, end(i)));
         i += 1;
     }
-    let spans = |row: &[Mapped], end: bool| -> Vec<Vec<Span>> { row.iter().enumerate().map(|(k, c)| words(c, end && k + 1 == row.len())).collect() };
-    let head = spans(&head, i >= n && rows.is_empty());
-    let count = rows.len();
-    let rows = rows.iter().enumerate().map(|(k, r)| spans(r, i >= n && k + 1 == count)).collect();
+    align.resize(width, Align::None);
+    let last = rows.len() - 1;
+    let mut rows = rows.into_iter().enumerate().map(|(k, (mut row, end))| {
+        row.resize_with(width, || Mapped::default().end(end));
+        row.iter().enumerate().map(|(at, cell)| words(cell, i >= n && k == last && at + 1 == width)).collect::<Vec<_>>()
+    });
+    let head = rows.next().unwrap();
+    let rows = rows.collect();
     (Block::Table { align, head, rows }, i)
 }
 
-/// The cells that rows shorter than their table's head are given, all
-/// together: rows past that are text.
+/// The cells that rows shorter than their table are given, all together: rows
+/// past that are text.
 const MOST_GIVEN: usize = 10_000;
 
 /// The signs round a formula on lines of its own.
@@ -674,7 +680,7 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
         } else if let Some(m) = marker(l, depth) {
             i = list(lines, i, m, open, depth, &mut none, (&mut out, &mut within));
         } else if let Some((align, dashes)) = table(lines, i, open) {
-            let (table, next) = table_at(lines, i, align, dashes, &|cell, end| inline(cell, open && end, depth));
+            let (table, next) = table_at(lines, i, align, (dashes, false), &|cell, end| inline(cell, open && end, depth));
             i = next;
             out.push(table);
         } else {

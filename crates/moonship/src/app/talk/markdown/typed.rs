@@ -113,7 +113,7 @@ fn block(lines: &[Line], i: usize, depth: usize, kind: Kind) -> (Block, usize) {
             (Block::Quote(blocks(&inner.collect::<Vec<_>>(), depth + 1)), end)
         }
         Kind::List(m) => list(lines, i, m, depth),
-        Kind::Table(align) => table_at(lines, i, align, true, &|cell, _| {
+        Kind::Table(align) => table_at(lines, i, align, (true, true), &|cell, _| {
             let mut spans = vec![];
             read(cell, &mut spans);
             spans
