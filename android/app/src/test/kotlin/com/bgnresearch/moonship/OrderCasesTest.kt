@@ -66,7 +66,7 @@ class OrderCasesTest {
                 told[one] = told[one].copy(rows = told[one].rows.map { if (it.key == key) change(it) else it })
             }
             // What stands before the first thing that happens is one telling.
-            if (words[0] !in setOf("case", "project", "row", "new")) order.take(now, told.toList())
+            if (words[0] !in setOf("case", "project", "row", "shell", "new")) order.take(now, told.toList())
             when (words[0]) {
                 "case" -> {
                     order = Order()
@@ -79,6 +79,10 @@ class OrderCasesTest {
                 "row" -> find(words[1]).let { one ->
                     val row = so(Order.Line(words[2], ago(words[3])), words[4])
                     told[one] = told[one].copy(wrote = maxOf(told[one].wrote, row.wrote), rows = told[one].rows + row)
+                }
+                "shell" -> find(words[1]).let { one ->
+                    val shells = ago(words[2])
+                    told[one] = told[one].copy(shells = shells, wrote = maxOf(told[one].wrote, shells))
                 }
                 "tells" -> {
                     val at = ago(words[3])

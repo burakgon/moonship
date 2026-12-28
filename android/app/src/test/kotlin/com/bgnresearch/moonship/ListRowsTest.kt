@@ -42,25 +42,25 @@ class ListRowsTest {
 
     @Test fun aSearchShowsTheHeadingOverWhatItFindsAndAllOfWhatIsFoundItself() {
         // An agent by its name, by what it says and by its maker's name; one on a branch that has several under the row of that.
-        assertEquals(listOf("project orbit", "0 agent Review"), rows(plain, "findings"))
-        assertEquals(listOf("project orbit", "0 agent Review", "task ms/flaky", "1 agent Second opinion"), rows(plain, "codex"))
-        assertEquals(listOf("project orbit", "task ms/flaky", "1 agent Retry test sleeps"), rows(plain, "retry"))
+        assertEquals(listOf("project orbit", "1 agent Review"), rows(plain, "findings"))
+        assertEquals(listOf("project orbit", "1 agent Review", "task ms/flaky", "2 agent Second opinion"), rows(plain, "codex"))
+        assertEquals(listOf("project orbit", "task ms/flaky", "2 agent Retry test sleeps"), rows(plain, "retry"))
         // A workspace that is found shows all in it; a project all of it, open or shut.
-        assertEquals(listOf("project orbit", "task ms/flaky", "1 agent Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
-        assertEquals(listOf("project atlas", "0 agent Limits"), rows(plain, "atlas", setOf("/code/atlas")))
+        assertEquals(listOf("project orbit", "task ms/flaky", "2 agent Retry test sleeps", "2 agent Second opinion"), rows(plain, "flaky"))
+        assertEquals(listOf("project atlas", "1 agent Limits"), rows(plain, "atlas", setOf("/code/atlas")))
         assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
     }
 
     @Test fun aPinnedAgentBringsItsProjectFirstAndStaysUnderIt() {
         val pinned = plain.copy(pins = setOf(6))
-        assertEquals(listOf("project atlas", "0 agent Limits", "project orbit"), rows(pinned).take(3))
+        assertEquals(listOf("project atlas", "1 agent Limits", "project orbit"), rows(pinned).take(3))
     }
 
     @Test fun aHelperTheComputerCountsInItsOpenersWorkspaceStandsOnlyUnderItsOpener() {
         // 5 is a Helper of 4, and the listing counts it in "Flaky test" all the same; or it counts it nowhere, and then by the folder it is in.
         val sidebar = Sidebar(listOf(1, 2, 3, 4, 6).map { Pane.Terminal(it) }, parents = mapOf(5 to 4))
         val rows = rows(sidebar)
-        assertEquals(listOf("project orbit", "0 agent Fix the list", "0 agent Review", "task Retry test sleeps", "1 helper Second opinion", "project atlas", "0 agent Limits"), rows)
+        assertEquals(listOf("project orbit", "1 agent Fix the list", "1 agent Review", "task Retry test sleeps", "2 helper Second opinion", "project atlas", "1 agent Limits"), rows)
         assertEquals(rows, rows(sidebar, temps = listOf(WorkspaceInfo("", "home", "/home/guest", "home", "/home/guest", "", listOf(5), temp = true))))
     }
 

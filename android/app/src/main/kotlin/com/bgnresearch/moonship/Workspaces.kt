@@ -118,7 +118,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
     val filters = fleet.filters()
     val filter = if (filters) prefs.listFilter else "all"
     val state = hand.list
-    val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back)
+    val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back, listStep(beside))
     val say = engineSays()
     val now = System.currentTimeMillis() / 1000
     val lone = hosts.singleOrNull()
@@ -129,7 +129,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
     val shells = lone?.profile?.isBridge == false
     val rows = listRows(blocks, list.shown(blocks, now, hideEmpty), now, ListChoice(filter, filters && prefs.hideDone, hideEmpty, query, lone?.id), several = lone == null, dayBegan(clock)) {
         list.feet[it] == true
-    }.let { rows -> if (shells) rows.filter { it is ShellRow } else rows }
+    }.let { rows -> if (shells) rows.filterIsInstance<ShellRow>().map { it.alone } else rows }
     DisposableEffect(list) {
         list.seen(true)
         onDispose { list.seen(false) }

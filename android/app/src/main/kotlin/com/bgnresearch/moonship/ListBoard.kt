@@ -207,7 +207,7 @@ internal val Row.pulls: WorkspaceInfo?
 
 /** A folded line at the foot of an open project: its rows marked Done, or snoozed, with how many; a press opens it. At the end of the list it is that of the archived
  * projects. */
-internal class AwayRow(computer: String, key: String, val kind: String, val count: Int, val open: Boolean) : Row(computer, key)
+internal class AwayRow(computer: String, key: String, val kind: String, val count: Int, val open: Boolean) : Row(computer, key, depth = if (kind == ARCHIVED) 0 else 1)
 
 /** By what the line of the archived projects is opened. */
 internal const val ARCHIVED = "archived"
@@ -246,8 +246,17 @@ private fun Block.put(piece: Piece, now: Long): ListMark.Put? {
 /** The pieces that have a place in the list: not what was put away, nor what the person has it leave out. */
 private fun Block.placed(now: Long, hideEmpty: Boolean) = pieces.filter { put(it, now) == null && !(hideEmpty && it.empty) }
 
-/** The projects as [Order] is told of them. */
-internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): List<Order.Told> = blocks.filterNot { it.archived }.map { it.told(it.placed(now, hideEmpty)) }
+/** A project as [Order] is told of it, with those of its [pieces] that count. What was put away does not, and neither do the shells that went with it. */
+private fun Block.told(pieces: List<Piece>, now: Long, stood: Long? = null): Order.Told {
+    val there = entries.filter { it.own || stock.sidebar.list?.put(ListRow(workspace = it.workspace.id), now) == null }
+    return Order.Told(key, time.wrote, pieces.map { it.line() }, pinned, there.maxOfOrNull { it.shells } ?: 0, stood)
+}
+
+/** The projects as [Order] is told of them. Where a computer has yet to tell what another start of its Moonship has there, they keep their places. */
+internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): List<Order.Told> {
+    val stood = blocks.mapNotNull { it.stock.before }.distinct().flatMap { told(it.blocks(), now, hideEmpty) }.associate { it.key to it.place.wrote }
+    return blocks.filterNot { it.archived }.map { it.told(it.placed(now, hideEmpty), now, stood[it.key]) }
+}
 
 /** The list of all computers from the top down, as [shown] has its order and its drawers: each project, and under one that is open what goes on in it, the line of its older rows,
  * and folded at its foot what is snoozed or Done, where [open] opens that. What is archived is out; a project that is so waits with the others under one line at the end.
@@ -259,11 +268,13 @@ internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): L
 internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, choice: ListChoice = ListChoice(), several: Boolean = false, startOfDay: Long = 0,
     open: (String) -> Boolean = { false }): List<Row> {
     fun on(block: Block) = if (!several || choice.only != null) null else if (block.stock.here) ProjectRow.On.Here else ProjectRow.On.There
-    fun heading(block: Block, open: Boolean?, pieces: List<Piece>): Row {
+    fun heading(block: Block, open: Boolean?, pieces: List<Piece>, one: Order.Shown? = null): Row {
         val lost = block.stock.lost
         if (block.coming != null) return ComingRow(block, block.coming, if (lost) Signal.None else block.coming.signal, if (lost) Said() else block.coming.line, on(block))
         val sum = if (open == false) block.sum(pieces) else null
-        val time = block.time.wrote.takeIf { it > 0 && open != true && (sum == null || sum.signal == Signal.None) }
+        // What is in an open one says itself how long ago it was, but for a shell.
+        val place = one?.place ?: block.told(pieces, now).place
+        val time = place.wrote.takeIf { it > 0 && (open != true || place.untold) && (sum == null || sum.signal == Signal.None) }
         return ProjectRow(block, open, sum, block.leads(pieces), time, on(block))
     }
     val out = ArrayList<Row>()
@@ -280,7 +291,7 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
                 pieces.flatMap { piece -> piece.kept { choice.shows(block, piece, it, startOfDay) } }.takeIf { it.isNotEmpty() || named }
             }
             if (rows == null) continue
-            out += heading(block, true, pieces)
+            out += heading(block, true, pieces, one)
             out += rows
         }
         return out
@@ -295,7 +306,7 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
         // The shells of a computer that stands alone without Moonship are all there is, and nothing to be folded.
         val bare = block.stock.bare && !several
         val opened = one.open || block.coming != null || bare
-        out += heading(block, opened.takeIf { there.isNotEmpty() || away.isNotEmpty() }, there)
+        out += heading(block, opened.takeIf { there.isNotEmpty() || away.isNotEmpty() }, there, one)
         if (!opened) continue
         val older = if (bare) 0 else one.older
         out += there.dropLast(older).flatMap { it.rows }

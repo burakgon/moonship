@@ -42,14 +42,18 @@ class ListBlocksTest {
         ProjectDirectory { Reply.Text("""{"version":1,"agents":[],"workspaces":[${rows.joinToString(",")}]}""") }.list()!!
     }
 
-    /** What a computer with these rows has for the list. Each agent is at rest but those in [states]; [wrote] says how long ago a person wrote to them. */
+    /** What a computer with these rows has for the list. Each agent is at rest but those in [states]; [wrote] says how long ago a person wrote to them, and to the [shells] among them, and
+     * [closed] how long ago they wrote in a project at all. */
     private fun stock(rows: List<String>, states: Map<Int, String> = emptyMap(), pins: Set<Int> = emptySet(), wrote: Map<Int, Long> = emptyMap(), id: String = "", name: String = "",
-        here: Boolean = true, lost: Boolean = false, marks: Map<ListRow, ListMark> = emptyMap(), accounts: Map<Int, Int> = emptyMap(), keeper: String? = null): Stock {
+        here: Boolean = true, lost: Boolean = false, marks: Map<ListRow, ListMark> = emptyMap(), accounts: Map<Int, Int> = emptyMap(), keeper: String? = null, shells: Set<Int> = emptySet(),
+        closed: Map<String, Long> = emptyMap()): Stock {
         val listing = listing(rows)
         val ids = listing.workspaces.flatMap { it.terminals }.sorted()
-        val times = if (wrote.isEmpty()) null else WroteTimes(emptyMap(), wrote.mapValues { (_, ago) -> Wrote(now - ago, now - ago) }, emptyMap())
-        return Stock(listing.workspaces, Sidebar(ids.map { Pane.Terminal(it) }, pins = pins, list = ListMarks(marks = marks, wrote = times)),
-            ids.associateWith { Tab.of(Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said")) }, id, name, here, lost, accounts = accounts, keeper = keeper)
+        fun at(ago: Long) = Wrote(now - ago, now - ago)
+        val times = if (wrote.isEmpty()) null else WroteTimes(emptyMap(), wrote.mapValues { at(it.value) }, closed.entries.associate { (project, ago) -> "/code/$project" to at(ago) })
+        return Stock(listing.workspaces, Sidebar(ids.map { Pane.Terminal(it) }, pins = pins, list = ListMarks(marks = marks, wrote = times)), ids.associateWith {
+            Tab.of(if (it in shells) Facts(it, program = "zsh") else Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said"))
+        }, id, name, here, lost, accounts = accounts, keeper = keeper)
     }
 
     /** Orbit with a task, Atlas, Lumen with two agents, and Kite. */
@@ -163,9 +167,9 @@ class ListBlocksTest {
         assertEquals(listOf("task Scrolling"), shown(listOf(1), named = true))
         assertEquals(listOf("task Mine"), shown(listOf(1), own = "Mine"))
         val both = listOf(1, 2)
-        assertEquals(listOf("task ms/fix-the-scroll", "1 agent The list keeps its place", "1 agent Read the notes"), shown(both))
-        assertEquals(listOf("task Scrolling", "1 agent The list keeps its place", "1 agent Read the notes"), shown(both, named = true))
-        assertEquals(listOf("task ms/fix-the-scroll", "1 agent Mine", "1 agent Read the notes"), shown(both, own = "Mine"))
+        assertEquals(listOf("task ms/fix-the-scroll", "2 agent The list keeps its place", "2 agent Read the notes"), shown(both))
+        assertEquals(listOf("task Scrolling", "2 agent The list keeps its place", "2 agent Read the notes"), shown(both, named = true))
+        assertEquals(listOf("task ms/fix-the-scroll", "2 agent Mine", "2 agent Read the notes"), shown(both, own = "Mine"))
     }
 
     /** The mark of an agent has the colour of its account where new work in that project starts with another one. */
@@ -266,6 +270,60 @@ class ListBlocksTest {
         // Both were shut. The phone heard of neither until now, and its computer lists the one that was written in first before the other.
         val shown = order.take(now, told(1 to 5, 2 to old, 3 to 9, 4 to old + 20, 5 to old + 20, 6 to 60)).filter { it.open }
         assertEquals(listOf("//code/orbit", "//code/atlas", "//code/kite"), shown.map { it.key })
+    }
+
+    private fun done(vararg rows: ListRow) = rows.associateWith { ListMark(ListMark.Put.Done, 0, 0, ListMark.Why.Person) }
+
+    /** The projects from the top down as the app starts, each with how long ago it says that the person wrote there, and whether it is open. */
+    private fun Stock.projects(choice: ListChoice = ListChoice(), open: Set<String> = emptySet()): List<String> {
+        val blocks = blocks()
+        return listRows(blocks, Order().take(now, told(blocks, now)), now, choice) { it in open }.filterIsInstance<ProjectRow>().map { row ->
+            listOfNotNull(row.block.name, row.since?.let { "${now - it}" }, "open".takeIf { row.open == true }).joinToString(" ")
+        }
+    }
+
+    /** What was closed there since, or put away, holds a project up no more. With no row left it stands by when they last wrote in it at all. */
+    @Test fun aProjectStandsByWhatIsThere() {
+        val rows = listOf(row("orbit", null, listOf(1, 2)), row("orbit", "Flaky test", listOf(3, 4)), row("atlas", null, listOf(5)))
+        fun shown(vararg put: ListRow) = stock(rows, wrote = mapOf(1 to 60, 2 to 90_000, 3 to 120, 4 to 30, 5 to 7200), marks = done(*put), shells = setOf(4), closed = mapOf("atlas" to 5)).projects()
+        val (first, second, work) = listOf(ListRow(terminal = 1), ListRow(terminal = 2), ListRow(workspace = "id-Flaky test"))
+        // In Atlas a conversation was closed a moment ago; what is there says two hours.
+        assertEquals(listOf("orbit open", "atlas open"), shown())
+        // The shell of a piece of work goes with that.
+        assertEquals(listOf("orbit open", "atlas open"), shown(work))
+        assertEquals(listOf("atlas open", "orbit 90000"), shown(work, first))
+        assertEquals(listOf("orbit 30 open", "atlas open"), shown(work, first, second))
+        // One whose sleep is over is there again.
+        val slept = mapOf(first to ListMark(ListMark.Put.Snoozed, now, now - 60, ListMark.Why.Person)) + done(work)
+        assertEquals(listOf("orbit open", "atlas open"), stock(rows, wrote = mapOf(1 to 60, 2 to 90_000, 5 to 7200), marks = slept).projects())
+    }
+
+    /** A command in a shell counts for as long as that is there. It has no row, so the heading says it, whether its project is open or shut, also under what is looked for. */
+    @Test fun aHeadingSaysWhenACommandWasGivenThatNoRowTellsOf() {
+        val rows = listOf(row("orbit", null, listOf(1)), row("atlas", null, listOf(2, 3)), row("kite", null, listOf(4, 5), "\"archived\":true"))
+        fun told(vararg shells: Int, choice: ListChoice = ListChoice(), open: Set<String> = emptySet()) =
+            stock(rows, wrote = mapOf(1 to 600, 2 to 90_000, 3 to 60, 4 to 200_000, 5 to 100_000), shells = shells.toSet(), closed = mapOf("kite" to 5)).projects(choice, open)
+        assertEquals(listOf("atlas 60 open", "orbit open"), told(3, 5))
+        // An agent's own row says it.
+        assertEquals(listOf("atlas open", "orbit open"), told(5))
+        assertEquals(listOf("atlas 60 open"), told(3, 5, choice = ListChoice(query = "atlas")))
+        // One that was archived says when they last wrote in what is there too.
+        assertEquals(listOf("kite 100000", "kite 100000 open"), listOf(setOf("/archived"), setOf("/archived", "archived///code/kite")).map { told(3, 5, open = it).last() })
+        assertEquals("kite 100000", told(3, open = setOf("/archived")).last())
+    }
+
+    /** Until a computer answers its projects stand where they stood, whether its Terminals are those of before or another start of its Moonship has others. */
+    @Test fun aComputerThatDoesNotAnswerKeepsItsProjectsWhereTheyWere() {
+        val rows = listOf(row("orbit", null, listOf(1, 2)), row("orbit", "Flaky test", listOf(3)), row("notes", null, listOf(4, 5)), row("notes", "Drafts", listOf(6)), row("atlas", null, listOf(7)), row("lumen"))
+        // Of Orbit something was put away and something closed since, and Notes has a shell.
+        val told = stock(rows, wrote = mapOf(1 to 60, 2 to 100_000, 3 to 200_000, 4 to 95_000, 5 to 600, 6 to 300_000, 7 to 7200), marks = done(ListRow(terminal = 1)), shells = setOf(5),
+            closed = mapOf("orbit" to 5, "lumen" to 98_000), id = "a", keeper = "k1")
+        fun places(stock: Stock) = Order().take(now, told(stock.blocks(), now)).map { "${it.key.substringAfterLast('/')} ${now - it.place.wrote} ${it.open}" }
+        val before = places(told)
+        assertEquals(listOf("notes 600 true", "atlas 7200 true", "lumen 98000 false", "orbit 100000 false"), before)
+        val kept = StockKeeping.read(StockKeeping.write(told, now), "a")!!
+        for (stock in setOf(told, kept)) for (keeper in setOf("k1", "k2"))
+            assertEquals(before, places(stock.now(keeper, "Studio", "No Project", here = false, lost = true, emptyList(), front = null)))
     }
 
     @Test fun whatAHandDidToTheDrawersIsKeptForEachComputer() {

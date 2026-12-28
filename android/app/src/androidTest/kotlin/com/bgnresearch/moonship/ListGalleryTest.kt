@@ -49,8 +49,9 @@ import org.junit.runners.Parameterized
 
 /** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with many projects on three of them, with a computer that does not answer, with
  * work in no project, with a project on its way, with long names, with one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a
- * wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names stand in one column, those under a branch or an agent a step in, and what
- * is at the end of a row in another, the arrow lies on no word, and no name that has room is cut. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
+ * wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names of the projects stand in one column, those of what is in them a step in and
+ * those under a branch or an agent one more, what is at the end of a row stands in another, the arrow lies on no word, and no name that has room is cut. With `capture=yes` it leaves a
+ * picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
 @RunWith(Parameterized::class)
 internal class ListGalleryTest(private val look: Look) {
     companion object {
@@ -122,7 +123,8 @@ internal class ListGalleryTest(private val look: Look) {
                     project(name, ToldTab(20 + 2 * n, "Look after $name", wrote = days(n + 1)), ToldTab(21 + 2 * n, "Read it again", wrote = days(n + 2)), color = n % 7)
             }
             computer("workbench") {
-                project("station-log-reader", ToldTab(1, "Name the stations", wrote = hours(30)), color = 3)
+                // Its shell was given a command since: no row there says so, and the heading does.
+                project("station-log-reader", ToldTab(1, "Name the stations", wrote = hours(30)), ToldTab(5, "zsh", maker = null, wrote = minutes(90)), color = 3)
                 project("orbit", ToldTab(2, "Measure the slow frames", wrote = days(3)), ToldTab(3, "Count the threads", wrote = days(4)), mark = "O", color = 2)
                 project("photo-names", ToldTab(4, "Name them by their day", wrote = days(6)), color = 5, branch = "sort-by-the-day-they-were-taken")
             }
@@ -276,14 +278,20 @@ internal class ListGalleryTest(private val look: Look) {
         val under = ui.runOnUiThread<Set<String>> { list.fleet.saved.flatMap { host -> host.projects.listing.workspaces.filter { it.apart && it.terminals.size > 1 } }
             .flatMapTo(HashSet()) { work -> work.terminals.map { "agent-row-$it" } } }
         val start = window.left + ListSize.words.value * dp
+        // The names need the room in a narrow list and in large words.
+        val step = (if (size == PHONE && look.text == "1.0") ListSize.step else ListSize.least).value * dp
         val end = window.right - (ListSize.outside + ListSize.inside).value * dp
         for (row in rows) {
             // The letters of a tile are no word of the row.
             val texts = texts(row.tag).filter { it.second.right > start }
             val first = texts.minByOrNull { it.second.left + it.second.top / 1_000 } ?: continue
-            // The names stand in one column, and those under a branch or an agent in the next.
-            val step = if (row.tag.startsWith("helper-") || row.tag in under) ListSize.step.value * dp else 0f
-            if (abs(first.second.left - start - step) > 1.5f) wrong += "$at: “${first.first}” begins at ${(first.second.left - window.left) / dp}"
+            // The projects' names stand in one column, what is in them in the next, and what is under a branch or an agent there in the one after that.
+            val steps = when {
+                EDGE.any(row.tag::startsWith) -> 0
+                row.tag.startsWith("helper-") || row.tag in under -> 2
+                else -> 1
+            }
+            if (abs(first.second.left - start - steps * step) > 1.5f) wrong += "$at: “${first.first}” begins at ${(first.second.left - window.left) / dp}"
             // Nothing of a row goes over its end, and its words lie on no other.
             for ((words, place) in texts) if (place.right > end + 1.5f) wrong += "$at: “$words” ends at ${(place.right - window.left) / dp}"
             for ((n, one) in texts.withIndex()) for (two in texts.drop(n + 1)) if (one.second.deflate(1f).overlaps(two.second.deflate(1f))) wrong += "$at: “${one.first}” lies on “${two.first}”"
@@ -310,7 +318,9 @@ internal class ListGalleryTest(private val look: Look) {
                 text.layoutInput.text.text to Rect(node.positionInRoot.x + from, node.positionInRoot.y, node.positionInRoot.x + minOf(to, node.size.width.toFloat()), node.positionInRoot.y + node.size.height)
             }
 
-    private val ROWS = listOf("project-", "coming-", "workspace-w", "agent-row-", "helper-", "folder-", "start-row", "shell-row-", "older-")
+    private val ROWS = listOf("project-", "coming-", "workspace-w", "agent-row-", "helper-", "folder-", "start-row", "shell-row-", "older-", "away-")
+    /** Those of them that are in no project: the shells of a computer without Moonship that stands alone too. */
+    private val EDGE = listOf("project-", "coming-", "away-archived", "shell-row-")
     /** What an agent said has one line, whatever its length, and a branch the room that the names leave it. */
     private val SHORTENED = listOf("Should a file of more than 2 GB be tried again from its start?", "The log of the last build is read from its end now, and the first error stands over it.", "sort-by-the-day-they-were-taken")
 

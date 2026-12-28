@@ -219,6 +219,8 @@ internal class Entry(
     val pinned: Boolean = false,
     /** The Terminal used last in it; none where nothing is open there. */
     val last: Int? = null,
+    /** When a person last gave a command to a shell that is open in it: that has no row. */
+    val shells: Long = 0,
 ) {
     /** Several conversations are in it. A program that is no agent and wants the person is none. */
     private val several get() = agents.count { it.talks } > 1
@@ -287,8 +289,8 @@ internal sealed class Row(
     val computer: String,
     /** What it goes by among that one's. */
     val key: String,
-    /** What belongs to a row stands one step in under it; a project, the work in it and the agents in its folder do not. */
-    val depth: Int = 0,
+    /** A project stands at the edge, and all that is in it one step in under its name. What belongs to a row is a step further in. */
+    val depth: Int = 1,
 ) {
     val id get() = "$computer/$key"
     /** Where it was put away, as the list shows it now ([listRows] says it), and whether that was all of the work it is in. */
@@ -305,11 +307,11 @@ internal class ProjectRow(
     val sum: Sum?,
     /** Where its name leads. */
     val leads: Leads?,
-    /** When the person last wrote there, where it says it: while it is not open and has no sign. */
+    /** When the person last wrote in what is there, where it says it: without a sign, and while it is not open or none of its rows says it. */
     val since: Long?,
     /** Its computer, where it says which one that is. */
     val on: On?,
-) : Row(block.stock.id, "p/" + block.root) {
+) : Row(block.stock.id, "p/" + block.root, depth = 0) {
     /** The computer beside a project's name. */
     enum class On { Here, There }
     val lost get() = block.stock.lost
@@ -318,7 +320,7 @@ internal class ProjectRow(
 }
 
 /** A project on its way: how it goes and what it says of that. With a chat of its own that says it. */
-internal class ComingRow(val block: Block, val coming: Coming, val signal: Signal, val line: Said, val on: ProjectRow.On?) : Row(block.stock.id, "p/" + block.root)
+internal class ComingRow(val block: Block, val coming: Coming, val signal: Signal, val line: Said, val on: ProjectRow.On?) : Row(block.stock.id, "p/" + block.root, depth = 0)
 
 /** A piece of work in a project: one row for all of it, by the one agent there, or that of a branch which has a row for each of several under it. */
 internal class TaskRow(computer: String, val entry: Entry) : Row(computer, "w/" + entry.workspace.id.ifEmpty { "folder:" + entry.workspace.folder }) {
@@ -359,7 +361,10 @@ internal class StartRow(computer: String, val start: Starting) : Row(computer, "
 internal class OlderRow(val block: Block, val count: Int) : Row(block.stock.id, "o/" + block.root)
 
 /** A shell of a computer that is reached over SSH alone, by the name of its tab. */
-internal class ShellRow(computer: String, val terminal: Int, val name: String, val signal: Signal) : Row(computer, "t/$terminal")
+internal class ShellRow(computer: String, val terminal: Int, val name: String, val signal: Signal, depth: Int = 1) : Row(computer, "t/$terminal", depth) {
+    /** Where that computer stands alone its shells are under no project. */
+    val alone get() = ShellRow(computer, terminal, name, signal, depth = 0)
+}
 
 /** How what the row is of goes. */
 internal val Row.signal: Signal get() = when (this) {

@@ -42,6 +42,8 @@ internal class Stock(
     val accounts: Map<Int, Int> = emptyMap(),
     /** Which start of its Moonship the Terminals are of, where it was kept on this phone. */
     val keeper: String? = null,
+    /** What it told last, where another start of its Moonship has other Terminals than those: its projects stand as they stood then. */
+    val before: Stock? = null,
     /** What else a workspace is found by: a file that is open there. */
     val holds: (WorkspaceInfo, String) -> Boolean = { _, _ -> false },
 ) {
@@ -51,7 +53,7 @@ internal class Stock(
         val same = keeper == this.keeper
         val tabs = if (same) tabs.mapValues { (_, tab) -> Tab(tab.facts, Signal.None, tab.name, "") } else emptyMap()
         return Stock(workspaces, if (same) sidebar else Sidebar(list = sidebar.list), tabs, id, name, here, lost, temps, alone, bare, emptyList(), front, last, starts, hues, titles, accounts,
-            this.keeper)
+            this.keeper, before = if (same) null else this)
     }
 }
 
@@ -74,7 +76,7 @@ internal class Block(
     /** Its own folder first, where that is there. */
     val entries: List<Entry>,
     val pieces: List<Piece>,
-    /** When a person last wrote in it and last looked at it. */
+    /** When a person last wrote in it at all, also in what was closed there since, and last looked at it. */
     val time: Wrote,
     /** It is on its way itself. */
     val coming: Coming? = null,
@@ -89,8 +91,6 @@ internal class Block(
     val pinned = entries.any { it.workspace.pinned || it.pinned }
     /** It was taken out of the list with all that is in it. */
     val archived = entries.any { it.workspace.archived }
-
-    fun told(pieces: List<Piece>) = Order.Told(key, time.wrote, pieces.map { it.line() }, pinned)
 
     /** Where its name leads: to the conversation the person last wrote in, or where there is none, to the Terminal they last looked at. With nothing open there it is the page where new
      * work is written. [pieces] are those the list shows: what was put away is led to only where nothing else is there. */
@@ -251,7 +251,8 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
                 tells = if (signal.tells) says else Said(), since = sidebar.since[tab.id], mark = mark(tab))
         }
         val there = ws.terminals.filter { it in tabs }.sortedBy { order[it] ?: Int.MAX_VALUE }
-        return Entry(ws, own, agents, helpers, time(ws), ws.terminals.any { it in sidebar.pins }, stock.last[ws.id]?.takeIf { it in there } ?: there.firstOrNull())
+        return Entry(ws, own, agents, helpers, time(ws), ws.terminals.any { it in sidebar.pins }, stock.last[ws.id]?.takeIf { it in there } ?: there.firstOrNull(),
+            shells = open.filter { it !in rows }.maxOfOrNull { time(it).wrote } ?: 0)
     }
 
     fun pieces(entry: Entry): List<Piece> {
@@ -260,17 +261,17 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
         fun piece(rows: List<Row>, time: Wrote, pinned: Boolean, terminals: List<Int>) = Piece(rows, time, pinned, front = stock.front != null && stock.front in terminals)
         if (!entry.each) {
             // Under a branch stand its agents and what else wants the person there; in the project's own folder that belongs to nobody.
-            val deep = if (entry.workspace.apart) 1 else 0
-            val rows = listOf(TaskRow(id, entry)) + helpers(1) { it.under == null || it.under == entry.first?.terminal } +
+            val deep = if (entry.workspace.apart) 2 else 1
+            val rows = listOf(TaskRow(id, entry)) + helpers(2) { it.under == null || it.under == entry.first?.terminal } +
                 entry.agents.filter { it !== entry.first }.flatMap { agent -> listOf(AgentRow(id, deep, entry, agent)) + helpers(deep + 1) { it.under == agent.terminal } }
             return listOf(piece(rows, entry.time, entry.pinned, entry.workspace.terminals + entry.helpers.map { it.terminal }))
         }
         val agents = entry.agents.map { agent ->
-            val under = helpers(1) { it.under == agent.terminal }
-            piece(listOf(AgentRow(id, 0, entry, agent)) + under, agent.time, agent.terminal in sidebar.pins, under.map { it.helper.terminal } + agent.terminal)
+            val under = helpers(2) { it.under == agent.terminal }
+            piece(listOf(AgentRow(id, 1, entry, agent)) + under, agent.time, agent.terminal in sidebar.pins, under.map { it.helper.terminal } + agent.terminal)
         }
         // A Helper that a shell opened has nobody to stand under.
-        val lone = helpers(0) { it.under == null }.map { row -> row.helper.terminal.let { piece(listOf(row), time(it), it in sidebar.pins, listOf(it)) } }
+        val lone = helpers(1) { it.under == null }.map { row -> row.helper.terminal.let { piece(listOf(row), time(it), it in sidebar.pins, listOf(it)) } }
         if (!entry.workspace.temp || agents.isNotEmpty()) return agents + lone
         return lone + piece(listOf(FolderRow(id, entry)), entry.time, entry.pinned, entry.workspace.terminals)
     }

@@ -11,9 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -59,8 +61,8 @@ internal class ListPiecesTest {
             MoonTheme(settings) {
                 key(text) {
                     InWindow(320.dp, 700.dp, text) {
-                        val page = ListPage(list.fleet, beside = false, now, remember { OpenRow() }, searching = false, at = { "" }, connect = {})
-                        Column { for (one in listOf(asks, works, ageless, rests)) ListLine(page, host, AgentRow(host.id, 0, entry, one), above = null, gone = false) }
+                        val page = ListPage(list.fleet, beside = false, now, remember { OpenRow() }, searching = false, at = { "" }, connect = {}, listStep(beside = false))
+                        Column { for (one in listOf(asks, works, ageless, rests)) ListLine(page, host, AgentRow(host.id, 1, entry, one), above = null, gone = false) }
                     }
                 }
             }
@@ -130,8 +132,26 @@ internal class ListPiecesTest {
         assertEquals(words(R.string.list_branch, "tiles"), said("workspace-w-orbit-w2"))
         has("agent-row-4", "Name the layers", AgentProgram.Claude.label)
         fun left(name: String) = ui.onNode(hasText(name), useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x / ui.density.density
+        for (name in listOf("Keep the list still", "Retry uploads", "tiles")) assertEquals("“$name” is a step in under its project", ListSize.step.value, left(name) - left("orbit"), 1f)
         assertEquals(ListSize.step.value, left("Name the layers") - left("tiles"), 1f)
-        assertEquals("all else has its name in one column", 1, listOf("orbit", "Keep the list still", "Retry uploads", "tiles").map { left(it).toInt() }.distinct().size)
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** What is in a project stands further in, and the room before it is its own: a finger that comes down there finds the row. */
+    @Test fun theRoomBeforeARowIsItsOwn() {
+        shows {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1)), works = listOf(
+                    ToldWork("w1", ToldTab(3, "Retry uploads", wrote = hours(3)), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(4, "Name the layers", wrote = hours(4)), ToldTab(5, "Read the tiles once", wrote = hours(5)), branch = "tiles")))
+                wire()
+            }
+        }
+        val host = list.fleet.saved.first()
+        for ((row, terminal) in listOf("agent-row-4" to 4, "workspace-w-orbit-w1" to 3, "agent-row-1" to 1, "agent-row-5" to 5)) {
+            ui.onNodeWithTag(row).performTouchInput { click(Offset(2f, centerY)) }
+            ui.waitUntil("$row was opened", 5_000) { list.fleet.selected === host && host.selected == terminal }
+        }
         ui.runOnUiThread { list.over() }
     }
 

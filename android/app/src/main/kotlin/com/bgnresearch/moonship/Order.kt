@@ -1,17 +1,28 @@
 package com.bgnresearch.moonship
 
-/** In which order the list stands, and which of its drawers are open: by when the person last wrote. It knows no computer and draws nothing: `docs/cases/order.txt`
+/** In which order the list stands, and which of its drawers are open: by when the person last wrote in what is there. It knows no computer and draws nothing: `docs/cases/order.txt`
  * says what it does, and the window (`crates/moonship/src/app/sidebar/order.rs`) and the iPhone do the same. [hands] is what a hand did to its drawers before. */
 internal class Order(hands: Map<String, Hand> = emptyMap()) {
     /** A project as its computer tells it now. */
     data class Told(
         /** Its computer and its folder: one name for good. */
         val key: String,
-        /** When the person last wrote in it, by this phone's clock: 0 where they never did, or nobody knows. */
+        /** When the person last wrote in it at all, by this phone's clock: 0 where they never did, or nobody knows. */
         val wrote: Long = 0,
         val rows: List<Line> = emptyList(),
         val pinned: Boolean = false,
-    )
+        /** The same of what is open there and has no row: a shell. */
+        val shells: Long = 0,
+        /** By when it stood as its computer told what is there, where that is not known any more. */
+        val stood: Long? = null,
+    ) {
+        /** What was closed, or put away, holds a project up no more: nothing one sees there would say why. Where it has no row, or nobody knows of any, it stands by when they last wrote
+         * in it at all. */
+        val place = (stood ?: rows.maxOfOrNull { it.wrote }?.takeIf { it > 0 }?.let { maxOf(it, shells) } ?: wrote).let { at -> Place(at, untold = rows.all { it.wrote < at }) }
+    }
+
+    /** By what a project stands: when the person last [wrote] in what is there. [untold]: none of its rows says so, as they gave a command to a shell since. */
+    data class Place(val wrote: Long, val untold: Boolean)
 
     /** A piece of work or an agent in it. */
     data class Line(
@@ -34,6 +45,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
         val rows: List<String>,
         /** So many of them, at the end, are under one line. */
         val older: Int,
+        val place: Place,
     )
 
     /** What a hand did to a drawer last: opened it, or shut it, when they had last written there [at] this time. */
@@ -100,13 +112,13 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
         drawers.clear()
         // The last written on top, pinned ones as their computer lists them. Where two were written in at once the one their computer lists first stands first:
         // the sort keeps the order of equals.
-        return told.sortedWith(compareBy<Told> { !it.pinned }.thenByDescending { if (it.pinned) 0 else it.wrote }).map { one ->
+        return told.sortedWith(compareBy<Told> { !it.pinned }.thenByDescending { if (it.pinned) 0 else it.place.wrote }).map { one ->
             val rows = one.rows.sortedWith(compareBy<Line> { !it.pinned }.thenByDescending { it.wrote })
             val drawer = before[one.key]?.takeUnless { free }?.also { hold(now, one, rows, it) } ?: begin(now, one, rows)
             drawers[one.key] = drawer
             // An older row alone stands where it is.
             val (under, over) = rows.map { it.key }.partition { !drawer.all && it in drawer.older }
-            if (under.size < FEWEST) Shown(one.key, drawer.open, rows.map { it.key }, 0) else Shown(one.key, drawer.open, over + under, under.size)
+            if (under.size < FEWEST) Shown(one.key, drawer.open, rows.map { it.key }, 0, one.place) else Shown(one.key, drawer.open, over + under, under.size, one.place)
         }
     }
 
@@ -118,7 +130,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
             hand != null && hand.opened && fresh(hand.at, now) -> true
             else -> {
                 moved -= told.key
-                fresh(told.wrote, now) || rows.any { it.alive || it.front }
+                fresh(told.place.wrote, now) || rows.any { it.alive || it.front }
             }
         }
         // Never all of them: the last written stays.
