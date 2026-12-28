@@ -30,7 +30,7 @@ class QuestionKeeperTest {
         "choices":[{"id":"a","name":"Rebase"},{"id":"b","name":"Merge"}]}]}""")
     private val other = JSONObject("""{"of":"choose","title":"Delete it?","questions":[{"id":"q1","title":"Delete it?","own":true,
         "choices":[{"id":"y","name":"Yes"}]}]}""")
-    private fun tell(id: String?, json: JSONObject? = question) = keeper.told(id, json?.let { questionPrint(it) }, { answered[it] }, field)
+    private fun tell(id: String?, json: JSONObject? = question) = keeper.told(id, json?.let { questionPrint(it) }, { id -> answered[id]?.let { GivenAnswer(it) } }, field)
     private val written = QuestionDraft(chosen = mapOf("q1" to listOf("b")), own = mapOf("q1" to "Merge, then tell me"))
 
     @Test fun theSameQuestionUnderANewIdKeepsAllThatWasChosenAndWritten() {

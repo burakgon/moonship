@@ -51,7 +51,7 @@ internal sealed class FieldNote(@param:StringRes val words: Int, val who: String
  * itself. Nothing leaves the field but to where it is kept until the chat has answered, and what the chat refuses is there to be said
  * again. A late answer changes what it was asked for ([shared]), never a message that is being changed in the field meanwhile. */
 @Stable
-internal class ChatWriting(private val line: ChatLine, private val keep: ChatKeep, private val by: String, private val follows: Boolean,
+internal class ChatWriting(private val line: ChatLine, private val keep: ChatKeep, /** What this phone is called where others read who wrote. */ val by: String, private val follows: Boolean,
     private val scope: CoroutineScope,
     /** The card over the field that takes words, if any stands there. */
     private val taking: () -> Taking?,

@@ -250,6 +250,34 @@ class ChatAnswerNotesTest {
         assertTrue(phone.writing.clear)
     }
 
+    /** The app was ended after the answer went and before that was heard: its photos are no part of the next message. */
+    @Test fun filesThatWentWithAnAnswerDoNotComeBack() = test {
+        suspend fun answered(by: String, vararg names: String): Pair<ChatPhone, List<ChatFile>> {
+            val before = phone()
+            program.set(question(then = true))
+            for (name in listOf("ring.jpg", "box.jpg")) { before.chooses(name); soon() }
+            before.writing.type("like these")
+            before.sends()
+            val files = before.draft.files.getValue("a")
+            program.lose()
+            program.items["q1"]!!.put("state", "answered").put("answer", JSONObject().put("by", by).put("answers", JSONObject("""{"a":["like these"],"b":["1"]}"""))
+                .put("files", JSONObject().put("a", JSONArray(names.map { JSONObject().put("name", it) }))))
+            return phone(before.store).also { settled() } to files
+        }
+        val (phone, files) = answered("Ada's phone", "ring.jpg", "box.jpg")
+        assertTrue(phone.writing.clear)
+        assertNull(phone.writing.note)
+        assertFalse("nor are they kept", files.any { it.file.exists() })
+        program.items.clear()
+        val (other) = answered("Ada's phone", "ring.jpg")
+        assertEquals("one that did not go with it is there still", listOf("box.jpg"), other.writing.files.map { it.name })
+        program.items.clear()
+        // By the same names, from somebody else.
+        val (third, own) = answered("MacBook", "ring.jpg", "box.jpg")
+        assertEquals(listOf("ring.jpg", "box.jpg"), third.writing.files.map { it.name })
+        assertTrue(own.all { it.file.isFile })
+    }
+
     @Test fun aRefusedAnswerHasItsFilesAgain() = test {
         val phone = phone()
         program.set(question())

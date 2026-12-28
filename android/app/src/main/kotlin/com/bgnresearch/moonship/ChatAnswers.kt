@@ -50,6 +50,16 @@ internal data class QuestionDraft(
     }
 }
 
+/** What a question was answered with, by each of its own: the choices and all words, and, where that was from this phone, the names of the files. */
+internal class GivenAnswer(private val words: Map<String, List<String>>, private val files: Map<String, List<String>> = emptyMap()) {
+    /** What of [draft] is no part of it. */
+    fun rest(draft: QuestionDraft): QuestionDraft = draft.copy(own = draft.own.filter { (question, own) -> own.trim() !in words[question].orEmpty() },
+        files = draft.files.mapValues { (question, all) ->
+            val gone = files[question].orEmpty().toMutableList()
+            all.filterNot { gone.remove(it.name) }
+        }.filterValues { it.isNotEmpty() })
+}
+
 /** The lists of an object of lists, by name. */
 internal fun JSONObject?.lists(): Map<String, List<String>> {
     val from = this ?: return emptyMap()
@@ -170,8 +180,8 @@ internal class QuestionKeeper(private val keep: ChatKeep, private val now: () ->
     fun lingeringId(): String? = lingering?.takeIf { now() < it.second }?.first
 
     /** What the chat tells now: the question asked ([id] and its [print]), or none; [answered] says what an id was answered with, here or
-     * elsewhere, by each of its questions, and none where it was not. Returns when to ask again, in ms from now, while one lingers. */
-    fun told(id: String?, print: String?, answered: (String) -> Map<String, List<String>>?, field: AnswerField): Long? {
+     * elsewhere, and none where it was not. Returns when to ask again, in ms from now, while one lingers. */
+    fun told(id: String?, print: String?, answered: (String) -> GivenAnswer?, field: AnswerField): Long? {
         val over = followed
         if (over != null && id == over.id) {
             lingering = null
@@ -206,8 +216,12 @@ internal class QuestionKeeper(private val keep: ChatKeep, private val now: () ->
     }
 
     /** [over] was answered with [given]. Sent from here, that is what was written for it, or this phone hears that it was not taken. */
-    private fun answered(over: Followed, given: Map<String, List<String>>?, field: AnswerField) {
-        if (!over.sent) toField(over.draft.copy(own = over.draft.own.filter { (question, words) -> words.trim() !in given?.get(question).orEmpty() }), field)
+    private fun answered(over: Followed, given: GivenAnswer?, field: AnswerField) {
+        if (!over.sent) {
+            val rest = given?.rest(over.draft) ?: over.draft
+            toField(rest, field)
+            for (file in over.draft.allFiles - rest.allFiles.toSet()) file.file.delete()
+        }
         done(over)
     }
 

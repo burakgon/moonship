@@ -283,11 +283,14 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         checking = wait?.let { scope.launch { delay(it + 50); follow() } }
     }
 
-    /** What [id] was answered with, by each of its questions, and the words beside it; none where it was not answered. In the agent's Terminal nobody tells with what. */
-    private fun given(id: String): Map<String, List<String>>? = line.item(id)?.takeIf { it.state == "answered" }?.let { item ->
+    /** What [id] was answered with; none where it was not answered. In the agent's Terminal nobody tells with what. Files by the same name may be somebody else's: only those that went
+     * from this phone are the ones it holds. */
+    private fun given(id: String): GivenAnswer? = line.item(id)?.takeIf { it.state == "answered" }?.let { item ->
         val answer = item.json.optJSONObject("answer")
         val notes = answer?.optJSONObject("notes")
-        answer?.optJSONObject("answers").lists().mapValues { (question, all) -> all + listOfNotNull(notes?.opt(question) as? String) }
+        val files = answer?.optJSONObject("files")?.takeIf { answer.optString("by") == writing.by }
+        GivenAnswer(answer?.optJSONObject("answers").lists().mapValues { (question, all) -> all + listOfNotNull(notes?.opt(question) as? String) },
+            files?.keys()?.asSequence()?.associateWith { question -> files.optJSONArray(question).objects().map { it.optString("name") } }.orEmpty())
     }
 
     private fun turned() {
@@ -355,15 +358,15 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         }
     }
 
-    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. The notes on the plan it asks about go with any. [copy]: with the yes to a
-     * folder, what of the files it lacks is to come along. */
-    fun answer(card: ChatItem, choice: String, words: String? = null, copy: List<String> = emptyList()) {
-        if (card.id in answering) return
     /** The no to an approval, by its [choice], with what was written or is being said for it as what to do instead. */
     fun deny(card: ChatItem, choice: String) {
         if (card.id !in answering) afterWords { answer(card, choice, writing.instead) }
     }
 
+    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. The notes on the plan it asks about go with any. [copy]: with the yes to a
+     * folder, what of the files it lacks is to come along. */
+    fun answer(card: ChatItem, choice: String, words: String? = null, copy: List<String> = emptyList()) {
+        if (card.id in answering) return
         val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
         writing.feels(Felt.Heard)
         answering.add(card.id)
@@ -444,6 +447,12 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
             keeper.update(card.item.id, draft.copy(chosen = draft.chosen - question))
         else {
             choseAt = clock()
+            // Where one can see what they would look like, each is looked at first.
+            val goes = !card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }
+            if (heard && (goes || !card.notes)) {
+                pressed = true
+                talk?.finish()
+            }
             if (card.notes) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), skipped = skipped))
             else {
                 leaves(draft.own[question])
@@ -454,12 +463,6 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     }
 
     /** Words and files of one's own that the question in front holds are a message again, in the field. */
-            // Where one can see what they would look like, each is looked at first.
-            val goes = !card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }
-            if (heard && (goes || !card.notes)) {
-                pressed = true
-                talk?.finish()
-            }
     fun takeBack() {
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
