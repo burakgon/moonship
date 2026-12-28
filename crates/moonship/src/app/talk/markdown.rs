@@ -158,6 +158,16 @@ pub fn placed(text: &str, open: bool) -> (Vec<Block>, Vec<Place>) {
 /// them lies where it does in the whole, and their lines are counted from
 /// there.
 pub fn placed_from(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Place>) {
+    let (mut out, places) = a_part(text, from, open);
+    if text[from..].contains("[^") {
+        footnotes::settle(&mut out, open);
+    }
+    (out, places)
+}
+
+/// The same of what is only a part of its text: which of its notes are
+/// written is for all of that to tell (`footnotes::settle`).
+pub fn a_part(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Place>) {
     let mut lines = vec![];
     let mut at = from;
     for (n, l) in text[from..].split('\n').enumerate() {
@@ -168,10 +178,7 @@ pub fn placed_from(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Plac
         lines.pop();
     }
     let mut places = vec![];
-    let mut out = blocks(&lines, open, 0, &mut places);
-    if text[from..].contains("[^") {
-        footnotes::settle(&mut out, open);
-    }
+    let out = blocks(&lines, open, 0, &mut places);
     (out, places)
 }
 

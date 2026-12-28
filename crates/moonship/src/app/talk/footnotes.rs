@@ -152,6 +152,20 @@ mod tests {
     }
 
     #[test]
+    fn a_name_as_small_as_a_figure_is_pressed_right_beside_it_as_well() {
+        let laid = drawing::laid(&markdown::parse("Built[^1][site](https://a.test) and `so`[^2], with\n\n[^1]: Cargo.\n[^2]: Make.", false), 600., Ink::Label, &Parts::default());
+        let line = &laid.lines[0];
+        let at = |x: f64| laid.run_at(line.x + x, line.y + 10., &[]).and_then(|run| run.link.as_deref());
+        let of = |text: &str| line.runs.iter().find(|run| run.text == text).map(|run| (run.x, run.x + run.width)).unwrap();
+        let ((from, to), (site, _), (second, end)) = (of("1"), of("site"), of("2"));
+        assert_eq!([at(from - 5.), at(from - 3.), at((from + to) / 2.)], [None, Some("#^1"), Some("#^1")]);
+        // What leads somewhere itself has all of its own.
+        assert_eq!(at(site + 1.), Some("https://a.test"));
+        // Over the end of a name in a box as well.
+        assert_eq!([at(second - 5.), at(second - 3.), at(end + 3.), at(end + 5.)], [None, Some("#^2"), Some("#^2"), None]);
+    }
+
+    #[test]
     fn a_line_begins_a_note_only_with_its_whole_name() {
         let name = |line: &str| begins(line).map(|(name, says)| (line[name].to_owned(), line[says..].to_owned()));
         assert_eq!(name("  [^a-1]:  It is."), Some(("a-1".into(), "It is.".into())));

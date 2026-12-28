@@ -10,7 +10,8 @@
 //! its own: nothing in it leads the page around it elsewhere.
 
 use super::drawing::button;
-use super::markdown::{self, Block, Item, Span};
+use super::footnotes;
+use super::markdown::{self, Block, Span};
 use super::model;
 use super::text::{self, Deco, Ink, Laid, Look, wide};
 use super::view::{Talk, Want};
@@ -37,11 +38,16 @@ pub fn blocks(text: &str, open: bool) -> Vec<Block> {
     let text = if open { line::coming(text) } else { text };
     let (mut all, mut from) = (vec![], 0);
     for line::Placed { line, called, page } in line::placed(text) {
-        words(&text[from..line.start], false, from, &mut all);
+        all.append(&mut markdown::a_part(&text[..line.start], from, false).0);
         all.push(Block::Page(Shown { file: page.file, title: page.title, at: called }));
         from = line.end;
     }
-    words(&text[from..], open, from, &mut all);
+    all.append(&mut markdown::a_part(text, from, open).0);
+    // A page stands between words that are one text: a note under it is that
+    // of a number over it.
+    if text.contains("[^") {
+        footnotes::settle(&mut all, open);
+    }
     all
 }
 
@@ -49,46 +55,6 @@ pub fn blocks(text: &str, open: bool) -> Vec<Block> {
 /// yet become one that does.
 pub fn among(text: &str) -> bool {
     line::coming(text).len() < text.len() || !line::placed(text).is_empty()
-}
-
-/// The blocks of the words that begin at `from` in the answer.
-fn words(text: &str, open: bool, from: usize, all: &mut Vec<Block>) {
-    let mut blocks = markdown::parse(text, open);
-    if from > 0 {
-        further(&mut blocks, from);
-    }
-    all.append(&mut blocks);
-}
-
-/// Has every part know that it was written `by` bytes further on.
-fn further(blocks: &mut [Block], by: usize) {
-    fn spans(spans: &mut [Span], by: usize) {
-        for span in spans {
-            (span.src, span.end) = (span.src + by, span.end + by);
-        }
-    }
-    for block in blocks {
-        match block {
-            Block::Paragraph(words) | Block::Heading(_, words) | Block::Formula { written: words, .. } => spans(words, by),
-            Block::Code { lines, .. } => lines.iter_mut().for_each(|at| *at += by),
-            Block::Quote(blocks) | Block::Callout { blocks, .. } => further(blocks, by),
-            Block::Folded { at, title, blocks, .. } => {
-                *at += by;
-                spans(title, by);
-                further(blocks, by);
-            }
-            Block::Notes(notes) => {
-                for note in notes {
-                    (note.at, note.end) = (note.at + by, note.end + by);
-                    further(&mut note.blocks, by);
-                }
-            }
-            Block::List { items, .. } => items.iter_mut().for_each(|Item { blocks, .. }| further(blocks, by)),
-            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(|cell| spans(cell, by)),
-            Block::Page(shown) => shown.at += by,
-            Block::Rule | Block::Pictures(_) => {}
-        }
-    }
 }
 
 /// What an item says, in words: without the lines of an answer that show a
@@ -374,6 +340,7 @@ impl Talk {
 
 #[cfg(test)]
 mod tests {
+    use super::super::markdown::NOTE;
     use super::*;
 
     fn cases(of: &str) -> Vec<J> {
@@ -400,6 +367,16 @@ mod tests {
                 Block::Rule | Block::Pictures(_) => {}
             }
         }
+    }
+
+    /// What stands around a page is one text: the note under it is that of the
+    /// number over it, and a name nobody wrote a note for is as it was typed.
+    #[test]
+    fn a_number_over_a_page_has_its_note_under_it() {
+        let all = blocks("It fell by a third[^1], not by half[^x].\n\n::moonship-visual{file=\"a.html\"}\n\n[^1]: Measured **twice**.", false);
+        let [Block::Paragraph(said), Block::Page(_), Block::Notes(notes)] = &all[..] else { panic!("{all:?}") };
+        assert_eq!(said.iter().map(|span| (span.text.as_str(), span.style & NOTE != 0)).collect::<Vec<_>>(), [("It fell by a third", false), ("1", true), (", not by half", false), ("[^x]", false), (".", false)]);
+        assert_eq!(notes.iter().map(|note| note.name.as_str()).collect::<Vec<_>>(), ["1"]);
     }
 
     #[test]

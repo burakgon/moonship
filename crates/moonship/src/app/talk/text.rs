@@ -246,7 +246,12 @@ impl Laid {
         if y < line.y || y >= line.y + line.height || self.table(line.pan).is_some_and(|table| x < table.x || x > table.x + table.room) {
             return None;
         }
-        line.runs.iter().find(|run| along >= run.x && along <= run.x + run.width)
+        let of = |more: f64| move |run: &&Run| along >= run.x - more && along <= run.x + run.width + more;
+        let on = line.runs.iter().find(of(0.));
+        // The name of a note is small: it is pressed beside it as well, but
+        // for what leads somewhere itself.
+        let note = || line.runs.iter().filter(|run| run.looks & NOTE != 0 && run.link.is_some()).find(of(BESIDE));
+        on.filter(|run| run.link.is_some()).or_else(note).or(on)
     }
 
     /// Where a point across the text is in the table counted `pan`, never
@@ -267,6 +272,9 @@ impl Laid {
         self.height - self.drawings.taller > long && self.height > folded
     }
 }
+
+/// How far beside the name of a note a press is still on it.
+const BESIDE: f64 = 4.;
 
 /// How wide words are, by style and size.
 type Widths = HashMap<(Style, Size, Box<str>), f64>;
