@@ -3576,8 +3576,30 @@ fn pinched(this: Id, event: Id, by: Option<f64>) {
     deliver(this, Event::Pinch(Pinch { by, x: point.x * scale, y: point.y * scale }));
 }
 
+/// Whether some HTML is a picture and not a word beside it, as a browser
+/// copies one: the text that goes with that is only its address.
+fn is_a_picture_alone(html: &str) -> bool {
+    let (mut rest, mut pictures) = (html, false);
+    while let Some(at) = rest.find('<') {
+        let (words, tag) = rest.split_at(at);
+        if !words.replace("&nbsp;", "").trim().is_empty() {
+            return false;
+        }
+        let end = if tag.starts_with("<!--") { tag.find("-->").map(|end| end + 3) } else { tag.find('>').map(|end| end + 1) };
+        let Some(end) = end else { return false };
+        pictures |= tag.get(..4).is_some_and(|tag| tag.eq_ignore_ascii_case("<img"));
+        rest = &tag[end..];
+    }
+    pictures && rest.replace("&nbsp;", "").trim().is_empty()
+}
+
 extern "C" fn paste(this: Id, _: Sel, _: Id) {
-    if let Some(text) = View(this).pasteboard_text() {
+    let html = View(this).pasteboard().ok().and_then(|pasteboard| text_of(pasteboard, &cf::string(HTML).ok()?));
+    if html.is_some_and(|html| is_a_picture_alone(&html))
+        && let Some(path) = View(this).pasted_picture()
+    {
+        deliver(this, Event::Picture(path));
+    } else if let Some(text) = View(this).pasteboard_text() {
         deliver(this, Event::Paste(text));
     } else if let files = View(this).pasteboard_files()
         && !files.is_empty()
@@ -3758,5 +3780,24 @@ extern "C" fn step(this: Id, _: Sel, link: Id) {
     if !state.wanted.get() {
         // SAFETY: the live display link that called.
         unsafe { set_paused(link, true) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_a_picture_alone;
+
+    #[test]
+    fn a_picture_copied_in_a_browser_is_no_address_and_words_stay_words() {
+        for (html, alone) in [
+            ("<meta charset='utf-8'><img src=\"https://example.com/a.png\" alt=\"A plan\"/>", true),
+            ("<html><body><!--StartFragment--><IMG src=\"a.png\">&nbsp;<!--EndFragment--></body></html>", true),
+            ("<p>As in <img src=\"a.png\"></p>", false),
+            ("<p>Only words</p>", false),
+            ("", false),
+            ("<img src=\"a.png\"", false),
+        ] {
+            assert_eq!(is_a_picture_alone(html), alone, "{html}");
+        }
     }
 }
