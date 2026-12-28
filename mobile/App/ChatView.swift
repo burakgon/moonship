@@ -659,6 +659,8 @@ private struct ChatFoldCalm: View {
 }
 
 extension ChatFeed.Row {
+    /// The room over what a person said.
+    static let over: CGFloat = 18
     /// The room a row keeps over and under itself. Lines of work bring their
     /// own height, one like the other; words and cards stand a little apart,
     /// and a person's words begin a turn.
@@ -671,7 +673,7 @@ extension ChatFeed.Row {
         // Why the agent went on by itself, where a message of the person's would stand:
         // close over the turn it is about.
         case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
-        case .user: EdgeInsets(top: 18, leading: 0, bottom: 8, trailing: 0)
+        case .user: EdgeInsets(top: Self.over, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
         case .new, .moved: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)

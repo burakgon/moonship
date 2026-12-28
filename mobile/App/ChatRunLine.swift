@@ -43,7 +43,7 @@ extension ChatFeed {
         let typed = draft
         (problemWithSend, draft) = (nil, "")
         sayDraft()
-        stand.stands(0)
+        stand.goesToEnd()
         hasRead()
         Task {
             do {

@@ -211,6 +211,10 @@ yazdığınız telefonda bekler, orada değiştirilip geri alınabilir ve bir ke
 gönderilir. Bilgisayar, masaüstü penceresi ve telefon aynı konuşmayı gösterir;
 ilk verilen yanıt geçerlidir.
 
+Gönderdiğiniz mesaj en üste çıkar, yanıtı altına yazılır: böylece onu başından
+okursunuz. Alttaki ok sona götürür ve oradan sonrasını izler. **Hakkında**’daki
+**Son Mesajınızda Aç** ile bir sohbet açılırken de böyle durur.
+
 Ajan bir kerede birkaç şey sorduğunda kısa adları kartın üstünde, her biri
 yanıtınızla birlikte durur: birine dokununca, sırası gelmeden de, ona
 gidersiniz. **Sonraki** henüz yanıtlanmamış olana götürür, **Yanıtla** hepsini

@@ -42,11 +42,12 @@ extension EnvironmentValues {
     @ObservationIgnored var toEnd: ((_ animated: Bool) -> Void)?
 }
 
-/// Where a conversation stands: at its newest words, which it follows, or where
-/// somebody reads further up. It is kept with the conversation, by what names a
+/// Where a conversation stands: at its newest words, which it follows, where
+/// somebody reads further up, or with what was sent from here at the top and its
+/// answer under it (`ChatTop`). It is kept with the conversation, by what names a
 /// row, for others come under it while nobody looks. Who comes back within five
 /// minutes is where they read; one that is opened, or come back to later, stands
-/// at its end.
+/// at its end, or at the last message of its person (`ChatOpens`).
 @MainActor final class ChatStand {
     /// No farther from the end than this is at it.
     static let slack: CGFloat = 48
@@ -62,8 +63,27 @@ extension EnvironmentValues {
     /// Rows that come never end that, nor a finger that rests, trembles, or goes a
     /// little and comes back.
     private(set) var follows = true {
-        didSet { if follows { (place, seen, unseen) = (nil, newest, false) } }
+        didSet {
+            guard follows else {
+                (sent, opens) = (nil, false)
+                return
+            }
+            (place, seen, unseen) = (nil, newest, false)
+            top?.sticks = false
+        }
     }
+    /// The key of what was sent from here, until it has its row: from the end it goes to the
+    /// top then, where nobody moved the list meanwhile.
+    private(set) var sent: String?
+    /// It was opened, and goes to the last message of its person, as they chose, once that is known.
+    private(set) var opens = false
+    /// The message at the top, and the room under it.
+    private(set) var top: ChatTop?
+    /// While that is answered the end is not followed, also by who has come to it: they read, and go
+    /// on where they are.
+    private var holds: Bool { top.map { $0.answer != .past } ?? false }
+    /// The list goes along with that message.
+    var sticks: Bool { top?.sticks == true }
     /// Where somebody reads: a row of the list, and where that is all of the
     /// running turn, the one of its rows. That turn's end takes the first away.
     var place: (row: Place, within: Place?)?
@@ -85,6 +105,63 @@ extension EnvironmentValues {
         // Taken back, what comes next is new again.
         if follows || renewed || newest.at < seen.at { seen = newest }
         unseen = !follows && !renewed && (unseen || newest > seen)
+        guard let top, top.answer != .past else { return }
+        // It was taken back, or the conversation began anew: who was at it is at the end.
+        guard !renewed, let answer = ChatTop.answer(to: top.row, in: items) else {
+            let goes = sticks
+            self.top = nil
+            if goes { stands(0) }
+            return
+        }
+        // One that began is not without an answer again.
+        if !top.isOver, answer != .none { self.top?.answer = answer }
+    }
+
+    /// This goes from here: it is seen to go at the end, and has the top once it has its row. None
+    /// where it is no message of its own.
+    func sends(_ key: String?) {
+        goesToEnd()
+        sent = key
+    }
+
+    /// It waits for its turn, and goes by itself: nobody is taken there then.
+    func queued() { sent = nil }
+
+    /// It has its row, which goes to the top.
+    func rises(_ row: String, _ answer: ChatTop.Answer = .none) {
+        follows = false
+        (top, up) = (ChatTop(row: row, answer: answer), 0)
+    }
+
+    /// There is none of theirs to open at, or something is asked at the end.
+    func opensAtEnd() { opens = false }
+
+    /// Its row lies there on the screen as its turn folded: the words that are read stayed where they were.
+    func lies(at y: CGFloat) { top?.y = y }
+
+    /// A finger took hold of the list on its way there: that stays where it is.
+    func lets() { top?.sticks = false }
+
+    /// It was waited for long enough: nothing answers it.
+    func givesUp(_ row: String) {
+        if let top, top.row == row, top.answer == .none { self.top?.answer = .over }
+    }
+
+    /// Its answer is over, and the list so far from its end: who is there follows that again.
+    func settles(_ end: CGFloat) {
+        guard top?.answer == .over else { return }
+        top?.answer = .past
+        if end <= 1 { stands(0) }
+    }
+
+    /// What was free under the last row is out of sight.
+    func fills() { if top?.answer == .past { top = nil } }
+
+    /// To the end, by a press or with what one says: it is followed from there on.
+    func goesToEnd() {
+        if top != nil { top?.answer = .past }
+        opens = false
+        stands(0)
     }
 
     /// Something in a row was pressed that opens or folds under its line: that stays where
@@ -94,7 +171,9 @@ extension EnvironmentValues {
     /// Somebody moved the list by so much toward older rows, and it is so far from
     /// its end now.
     func moved(_ rows: CGFloat, end: CGFloat) {
-        if end <= Self.slack, follows || rows < 0 || end <= 1 {
+        top?.sticks = false
+        opens = false
+        if !holds, end <= Self.slack, follows || rows < 0 || end <= 1 {
             (up, follows) = (max(0, end), true)
         } else {
             up = max(0, up + rows)
@@ -103,7 +182,10 @@ extension EnvironmentValues {
     }
 
     /// The list was brought to where it is so far from its end.
-    func stands(_ end: CGFloat) { (up, follows) = (max(0, end), end <= Self.slack) }
+    func stands(_ end: CGFloat) {
+        top?.sticks = false
+        (up, follows) = (max(0, end), end <= Self.slack && !holds)
+    }
 
     /// Nobody looks at it in this list any more. Where another took its place
     /// that has come before this one goes, that is looked at: then this is false.
@@ -116,7 +198,12 @@ extension EnvironmentValues {
     /// Somebody comes to it.
     func comes(_ list: AnyObject? = nil, at now: ContinuousClock.Instant = .now) {
         self.list = list
-        if place == nil || left.map({ now - $0 >= Self.kept }) == true { stands(0) }
+        let late = left.map { now - $0 >= Self.kept } == true
+        if late { (top, sent) = (nil, nil) }
+        if late || place == nil {
+            stands(0)
+            opens = ChatOpens.current == .message
+        }
         left = nil
     }
 }
@@ -149,7 +236,15 @@ extension EnvironmentValues {
     @ObservationIgnored private var shown = [String: Held]()
     var live: [ChatFeed.Row] = []
     /// Where each of those lies in their cell.
-    @ObservationIgnored var places: [String: CGRect] = [:]
+    @ObservationIgnored private(set) var places: [String: CGRect] = [:]
+    /// One of them that is waited for, or gone along with, lies elsewhere now.
+    @ObservationIgnored var watched: String?
+    @ObservationIgnored var lies: () -> Void = {}
+    func put(_ row: String, at place: CGRect) {
+        let isOther = places[row] != place
+        places[row] = place
+        if isOther, row == watched { lies() }
+    }
     /// What opens the menus of the messages that wait.
     let menus = QueueMenus()
 
@@ -204,7 +299,7 @@ struct ChatListRow: View {
                             .onGeometryChange(for: CGRect.self) {
                                 $0.frame(in: .named(cell))
                             } action: {
-                                store.places[row.id] = $0
+                                store.put(row.id, at: $0)
                             }
                     }
                 }
@@ -273,9 +368,12 @@ final class ChatCollectionView: UICollectionView {
             settling {
                 super.frame = newValue
                 contentOffset.y = layout.stand.follows ? end - under : min(y, end)
-                // Rows that do not fill it go along with its foot, in the same move. Another
-                // width gives them other heights, which the view around it sees to.
-                if bounds.width == size.width, layout.rows < max(size.height, bounds.height) { layoutIfNeeded() }
+                // Rows that do not fill it go along with its foot, in the same move, and so does the
+                // room under what stands at its top. Another width gives them other heights, which
+                // the view around it sees to.
+                if bounds.width == size.width, layout.stand.top != nil || layout.rows < max(size.height, bounds.height) {
+                    layoutIfNeeded()
+                }
             }
         }
     }
@@ -323,9 +421,10 @@ final class ChatListLayout: UICollectionViewLayout {
     /// Where the conversation stands: at its end the view goes there, but under a
     /// finger.
     let stand: ChatStand
-    /// It goes there now, and nothing in sight is held.
+    /// It goes there now, or along with what stands at the top, and nothing in sight is held.
     var pins: Bool {
-        guard stand.follows, let view = collectionView else { return stand.follows }
+        let goes = stand.follows || stand.sticks
+        guard goes, let view = collectionView else { return goes }
         let list = view as? ChatCollectionView
         return !view.isTracking && !view.isDecelerating && list?.carried != true && list?.isMarked != true
             && list?.glides.map({ $0 > .now }) != true
@@ -345,8 +444,39 @@ final class ChatListLayout: UICollectionViewLayout {
     private var frames: [CGRect] = []
     private var index: [String: Int] = [:]
     private var height: CGFloat = 0
-    /// How high its rows are, with nothing over them.
-    private(set) var rows: CGFloat = 0
+    /// How high its rows are, with nothing over them, and with the room under what stands at the top.
+    var rows: CGFloat { max(own, free) }
+    private var own: CGFloat = 0
+    /// How far they were put down, for the last to stand at the foot.
+    private var down: CGFloat = 0
+    /// Where what stands at the top lies in the cell of the turn at work, where that has its row.
+    var within: (cell: String, place: CGRect)?
+
+    /// Where the row of that begins, and where on the screen it has to.
+    var top: (y: CGFloat, at: CGFloat)? {
+        guard let top = stand.top, let view = collectionView else { return nil }
+        let row: (y: CGFloat, high: CGFloat)
+        if let y = minY(of: top.row), let ends = maxY(of: top.row) {
+            row = (y, ends - y)
+        } else if let within, let y = minY(of: within.cell) {
+            row = (y + within.place.minY, within.place.height)
+        } else {
+            return nil
+        }
+        return (row.y, top.y ?? ChatTop.y(high: row.high, room: view.bounds.height - view.adjustedContentInset.bottom))
+    }
+
+    /// So high the rows have to be for it to stand there at the end.
+    private var free: CGFloat {
+        guard let top, let view = collectionView else { return 0 }
+        return top.y - down - top.at + view.bounds.height - view.adjustedContentInset.bottom
+    }
+
+    /// How much of its rows is under what is in sight; less than nothing where some of that room is.
+    var under: CGFloat {
+        guard let view = collectionView else { return 0 }
+        return own + down - (view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom)
+    }
 
     private func build() {
         guard let view = collectionView else { return }
@@ -360,12 +490,13 @@ final class ChatListLayout: UICollectionViewLayout {
             frames.append(CGRect(x: 0, y: y, width: width, height: h))
             y += h
         }
-        var total = y + Self.bottom
-        rows = total
+        (own, down) = (y + Self.bottom, 0)
+        var total = rows
         // Fewer rows than the screen holds sit at its foot, as a chat's do.
         let room = view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
         if total < room {
-            for i in frames.indices { frames[i].origin.y += room - total }
+            down = room - total
+            for i in frames.indices { frames[i].origin.y += down }
             total = room
         }
         height = total
@@ -518,6 +649,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private var queued = false
     private var measuring = false
     private var stopped = false
+    /// What was sent from here is on its way to the top.
+    private var rise: ChatRise?
     /// The first row in sight, and where on the screen it was: how far it is from
     /// there by now somebody moved it.
     private var mark: (row: String, y: CGFloat, size: CGSize)?
@@ -588,6 +721,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         collection.laidOut = { [weak self] in self?.laidOut() }
         marks.row = { [store] id in store.rows[id] ?? store.live.first { $0.id == id } }
         marks.opened = { [weak self] in self?.feed.opened ?? [] }
+        store.lies = { [weak self] in self?.lies() }
         marking = ChatMarkView(marks, over: collection)
         marking.turned = { [weak self] in self?.marked($0) }
         marking.quotes = { [weak self] in
@@ -626,6 +760,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     func stop() {
         stopped = true
         opening?.cancel()
+        rise?.stop()
         control.toEnd = nil
         if feed.stand.leaves(self) { feed.hide(.list, true) }
         for one in away { NotificationCenter.default.removeObserver(one) }
@@ -961,6 +1096,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func apply(_ made: Made) {
         let ids = made.ids
         // What is read, before the rows of now take its cells.
+        let words = words(in: made)
         let hold = layout.pins ? nil : hold(in: made)
         if made.settled != settled {
             store.rows = made.rows
@@ -970,6 +1106,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         running = made.running?.id
         defer { told(ids, made.live) }
         guard ids != shown else {
+            settles()
+            opens(in: made)
+            rises(in: made)
             follow()
             seek()
             // A page that brought only a turn's tail: the next one.
@@ -982,7 +1121,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         let old = Set(shown)
         let came = ids.drop { $0 == ChatRowStore.more }.prefix { !old.contains($0) }.count
         let back = old.isEmpty ? feed.stand.place.flatMap { held($0, in: made) } : nil
-        if old.isEmpty, back == nil { feed.stand.stands(0) }
+        if old.isEmpty, back == nil, !feed.stand.opens { feed.stand.stands(0) }
         shown = ids
         layout.ids = ids
         var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
@@ -996,6 +1135,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 // The height of the turn at work is known once its cell was in sight.
                 collection.layoutIfNeeded()
                 collection.contentOffset.y = min(y - back.y, end)
+            } else if let words {
+                comesDown(to: words)
             } else if layout.pins {
                 pinToEnd()
             } else if let hold, let y = hold.ends ? layout.maxY(of: hold.row) : layout.minY(of: hold.row) {
@@ -1010,6 +1151,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         #if DEBUG
             meter?.applied(before: before, page: came > 0 && !old.isEmpty)
         #endif
+        settles()
+        opens(in: made)
+        rises(in: made)
         follow()
         keepPlace()
         seek()
@@ -1071,6 +1215,133 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         return (row: cell, within: nil)
     }
 
+    // MARK: What was sent from here
+
+    /// The chat was opened, and stands at the last message of its person where they chose that, once all
+    /// that came is here; at its end where something is asked there, or none is theirs.
+    private func opens(in made: Made) {
+        guard feed.stand.opens, feed.ready else { return }
+        guard feed.asked == nil else { return feed.stand.opensAtEnd() }
+        guard let own = feed.items.last(where: \.own), !feed.far(own.id) else { return feed.bringsOwn() }
+        store.watched = own.id
+        if made.ids.contains(own.id) { rises(own.id) } else { lies() }
+    }
+
+    /// It has its row, at the end, and goes to the top from there: what answers it is read from its
+    /// beginning. One that waits goes by itself, later, and takes nobody along.
+    private func rises(in made: Made) {
+        guard let key = feed.stand.sent, let item = feed.items.last(where: { $0["key"]?.string == key }) else { return }
+        guard item.state != "waiting" else { return feed.stand.queued() }
+        store.watched = item.id
+        if made.ids.contains(item.id) { rises(item.id) } else { lies() }
+    }
+
+    /// Said into the turn at work, it lies in the cell of that, with what was there before over it.
+    private func lies() {
+        guard !stopped, let row = store.watched, store.live.contains(where: { $0.id == row }), let place = store.places[row],
+            let cell = shown.last(where: { $0.hasPrefix(ChatRowStore.running) })
+        else { return }
+        layout.within = (cell, place)
+        if feed.stand.sent != nil || feed.stand.opens { return rises(row) }
+        guard feed.stand.top?.row == row else { return }
+        layout.invalidateLayout()
+        follow()
+    }
+
+    private func rises(_ row: String) {
+        let above = collection.contentOffset.y
+        // Who opens the chat finds it there.
+        let glides = !feed.stand.opens && window != nil && !UIAccessibility.isReduceMotionEnabled
+        feed.stand.rises(row, ChatTop.answer(to: row, in: feed.items) ?? .none)
+        guard let was = layout.top.map({ $0.y - above }) else { return }
+        byItself {
+            // The room comes under it, and it is still where it was drawn.
+            layout.invalidateLayout()
+            collection.layoutIfNeeded()
+            if let top = layout.top { collection.contentOffset.y = top.y - was }
+        }
+        waits(for: row)
+        guard glides, let top = layout.top, was - top.at > 1 else {
+            pinToEnd()
+            return settles()
+        }
+        let (way, room) = (was - top.at, collection.bounds.height)
+        collection.glides = .now + .seconds(ChatRise.time(way, of: room) + 0.1)
+        rise?.stop()
+        rise = ChatRise(way, of: room, in: window) { [weak self] in self?.rises($0, from: was) ?? false }
+    }
+
+    /// So much of the way is behind it; false where it goes no further.
+    private func rises(_ part: CGFloat, from was: CGFloat) -> Bool {
+        if collection.isTracking { feed.stand.lets() }
+        guard !stopped, feed.stand.sticks, part < 1, let top = layout.top else {
+            arrives()
+            return false
+        }
+        byItself { collection.contentOffset.y = top.y - was + (was - top.at) * part }
+        return true
+    }
+
+    private func arrives() {
+        rise?.stop()
+        (rise, collection.glides) = (nil, nil)
+        guard !stopped else { return }
+        settles()
+        follow()
+        keepPlace()
+        report()
+    }
+
+    /// Nothing answers a command that says nothing, nor what was lost.
+    private func waits(for row: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: ChatTop.patience)
+            guard let self, !stopped, !feed.works else { return }
+            feed.stand.givesUp(row)
+            settles()
+            follow()
+        }
+    }
+
+    /// Its answer is all there: who is at the end follows that again.
+    private func settles() {
+        guard rise == nil, feed.stand.top?.answer == .over else { return }
+        feed.stand.settles(end - collection.contentOffset.y)
+    }
+
+    /// The first words in the upper half of what is in sight that stay as the turn folds which answers
+    /// what stands at the top: they are read.
+    private func words(in made: Made) -> Hold? {
+        guard feed.stand.sticks, let cell = shown.last(where: { $0.hasPrefix(ChatRowStore.running) }), !made.ids.contains(cell),
+            let y = layout.minY(of: cell).map({ $0 - collection.contentOffset.y })
+        else { return nil }
+        let inset = collection.adjustedContentInset
+        let half = (inset.top + collection.bounds.height - inset.bottom) / 2
+        for case .text(let item, _) in store.live where made.ids.contains(item.id) {
+            guard let place = store.places[item.id], y + place.maxY > inset.top else { continue }
+            return y + place.minY < half ? Hold(row: item.id, y: y + place.minY) : nil
+        }
+        return nil
+    }
+
+    /// Those stay where they are, and what stands at the top comes down to them, as what was between
+    /// folded.
+    private func comesDown(to words: Hold) {
+        guard let y = layout.minY(of: words.row), let top = layout.top else { return pinToEnd() }
+        let place = max(-collection.adjustedContentInset.top, min(y - words.y, top.y - top.at))
+        feed.stand.lies(at: top.y - place)
+        layout.invalidateLayout()
+        collection.layoutIfNeeded()
+        collection.contentOffset.y = place
+    }
+
+    /// The room under it goes once none of it is in sight.
+    private func fills() {
+        guard feed.stand.top?.answer == .past, layout.under >= 0 else { return }
+        feed.stand.fills()
+        layout.invalidateLayout()
+    }
+
     // MARK: Scrolling
 
     /// A turn that was opened from elsewhere comes into sight, its first row
@@ -1123,15 +1394,22 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     private var end: CGFloat { collection.end }
 
-    private func pinToEnd() {
-        guard abs(collection.contentOffset.y - end) > 0.01 else { return }
-        byItself { collection.contentOffset.y = end }
+    /// Where it goes by itself: to its end, or with what was sent from here to the top.
+    private var goal: CGFloat {
+        guard feed.stand.sticks else { return end }
+        return layout.top.map { max(-collection.adjustedContentInset.top, $0.y - $0.at) } ?? collection.contentOffset.y
     }
 
-    /// Goes to the end that is followed: under a finger once that is gone, however
-    /// little it moved.
+    private func pinToEnd() {
+        let goal = goal
+        guard abs(collection.contentOffset.y - goal) > 0.01 else { return }
+        byItself { collection.contentOffset.y = goal }
+    }
+
+    /// Goes to the end that is followed, or along with what stands at the top: under a finger once that
+    /// is gone, however little it moved.
     private func follow() {
-        guard feed.stand.follows, !stopped else { return }
+        guard feed.stand.follows || feed.stand.sticks, !stopped else { return }
         if layout.pins { return pinToEnd() }
         guard !waits else { return }
         waits = true
@@ -1242,7 +1520,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func keepPlace() { feed.stand.place = feed.stand.follows ? nil : reading() }
 
     private func goToEnd(animated: Bool) {
-        feed.stand.stands(0)
+        rise?.stop()
+        (rise, collection.glides) = (nil, nil)
+        feed.stand.goesToEnd()
         collection.setContentOffset(CGPoint(x: 0, y: end), animated: animated)
         report()
     }
@@ -1261,7 +1541,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// At another width or text size: the heights of that one, and the end or the row in
     /// sight held, which UIKit loses as it makes the rows anew.
     private func refit() {
-        let hold = feed.stand.follows ? nil : layout.firstInSight()
+        let hold = feed.stand.follows || feed.stand.sticks ? nil : layout.firstInSight()
         let screen = hold.map { $0.y - collection.contentOffset.y }
         layout.bucket = "\(bounds.width) \(traitCollection.preferredContentSizeCategory.rawValue)"
         byItself {
@@ -1287,6 +1567,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if opening != nil, !collection.isTracking, !collection.isDecelerating, collection.contentOffset.y > end {
             pinToEnd()
         }
+        fills()
         report()
         nears()
         let room = CGRect(origin: .zero, size: collection.contentSize)
@@ -1297,9 +1578,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     /// Where the end is followed there is no way to it to show, as under a finger that
-    /// rests while rows come.
+    /// rests while rows come, nor where all that is under it is room.
     private func report() {
-        let atEnd = feed.stand.follows || end - collection.contentOffset.y < ChatStand.slack
+        let atEnd = feed.stand.follows || layout.under < ChatStand.slack
         if control.atEnd != atEnd { control.atEnd = atEnd }
         if control.unseen != feed.stand.unseen { control.unseen = feed.stand.unseen }
     }
@@ -1316,8 +1597,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         // Where there is nothing to read yet, more of it always comes.
         let reads = shown.contains { $0 != ChatRowStore.more }
-        guard !reads || !feed.stand.follows || pages < Self.pagesByItself else { return }
-        if feed.loadOlder(), feed.stand.follows { pages += 1 }
+        let byItself = feed.stand.follows || feed.stand.sticks
+        guard !reads || !byItself || pages < Self.pagesByItself else { return }
+        if feed.loadOlder(), byItself { pages += 1 }
     }
 
     /// Whatever moved the rows on the screen, but the list itself and the room it has, is
@@ -1340,6 +1622,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if rise != nil { feed.stand.lets() }
         collection.glides = nil
         marking.scrolls()
         feed.stays()

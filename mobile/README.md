@@ -199,6 +199,11 @@ you write without a connection waits on the phone, where you can change it or
 take it back, and is sent once. The computer, the desktop window and the phone
 show the same conversation, and the first answer counts.
 
+What you send goes to the top, and its answer is written under it, so that you
+read it from its beginning; the arrow at the foot leads to the end and follows
+that. With **Open at Your Last Message**, in **About**, a chat stands so as you
+open it, too.
+
 Where an agent asks several things at once, their short names stand over the
 card, each with what you answered: tap one to go there, in any order. **Next**
 leads to the next one without an answer, and **Answer** sends them all. What

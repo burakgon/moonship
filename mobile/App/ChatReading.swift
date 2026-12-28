@@ -477,6 +477,7 @@ struct ChatAboutPage: View {
                         ForEach(ChatShows.allCases) { Text($0.title).tag($0) }
                     }
                     .accessibilityIdentifier("chat-about-shows")
+                    ChatOpensSwitch()
                     let files = turnsChanged
                     if files > 0 {
                         Button {

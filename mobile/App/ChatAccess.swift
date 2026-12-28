@@ -221,6 +221,12 @@ struct ChatShowsSheet: View {
                 } footer: {
                     Text("For every chat on this phone.").foregroundStyle(Ink.secondary)
                 }
+                Section {
+                    ChatOpensSwitch()
+                } footer: {
+                    Text("Your last message is at the top then, and what answers it under it.")
+                        .foregroundStyle(Ink.secondary)
+                }
             }
             .sheetTitle("Chats Show")
         }

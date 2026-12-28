@@ -184,8 +184,9 @@ extension ChatFeed {
         entry.folder = entry.folder ?? session.folder
         // A compaction is asked for at once, all else waits behind a card.
         if ready, asked != nil, entry.compacts != true { fieldNote = ChatWriting.queued }
-        // What one says is seen to go, wherever in the conversation one was reading.
-        stand.stands(0)
+        // What one says is seen to go, wherever in the conversation one was reading, and a message
+        // of its own goes to the top then: its answer is read from there.
+        stand.sends(entry.place == nil && entry.edits == nil && entry.compacts != true ? entry.key : nil)
         hasRead()
         // What was taken out before the next message stays out.
         if entry.place == nil, entry.edits == nil, entry.compacts != true { taken.forget() }
