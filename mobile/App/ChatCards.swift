@@ -530,7 +530,7 @@ struct ChatApprovalCard: View {
 
     /// What is asked has more than its title to read.
     private var hasBody: Bool {
-        !lines.isEmpty || !(asked["why"]?.string ?? "").isEmpty || !(asked["partial"]?.string ?? "").isEmpty
+        !lines.isEmpty || !ChatAsk.why(asked).isEmpty || !(asked["partial"]?.string ?? "").isEmpty
             || !(asked["what"]?.string ?? "").isEmpty
     }
 
@@ -607,6 +607,7 @@ struct ChatApprovalCard: View {
             title: Text(verbatim: title).accessibilityLabel(Text("\(feed.agentName) asks: \(title)")),
             trailing: trailing, folded: folded, unfold: unfold
         ) {
+            ChatAskWhose(item: asked, feed: feed)
             if Self.plan(asked) {
                 let count = no == nil ? 0 : noted
                 if count > 0 {
@@ -780,8 +781,9 @@ struct ChatApprovalCard: View {
                 .fixedSize(horizontal: false, vertical: true).padding(.top, at == 0 ? 0 : 6)
                 .accessibilityIdentifier("ask-folder-\(at)").id("folder-\(at)")
         }
-        ForEach(["why", "partial"].filter { !(asked[$0]?.string ?? "").isEmpty }, id: \.self) { member in
-            Text(verbatim: ChatVisible.text(ChatWords.shared.lines(asked[member]?.string ?? ""))).font(.footnote)
+        let said = ["why": ChatAsk.why(asked), "partial": asked["partial"]?.string ?? ""]
+        ForEach(["why", "partial"].filter { said[$0]?.isEmpty == false }, id: \.self) { member in
+            Text(verbatim: ChatVisible.text(ChatWords.shared.lines(said[member] ?? ""))).font(.footnote)
                 .foregroundStyle(member == "partial" ? Ink.waitingText : Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
                 .id("after-" + member)

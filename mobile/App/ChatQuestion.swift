@@ -180,6 +180,7 @@ struct ChatQuestionCard: View {
             sign: .question, title: title(front), trailing: beside.map { Text(verbatim: $0) }, folded: folds,
             unfold: { fold(false) }, fold: { fold(true) }
         ) {
+            ChatAskWhose(item: item, feed: feed)
             if isSeveral {
                 ChatAskSteps(
                     steps: ChatAskSteps.of(item, front.given, field: (feed.instead, feed.filesForCard.count)),

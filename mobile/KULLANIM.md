@@ -217,7 +217,8 @@ gidersiniz. **Sonraki** henüz yanıtlanmamış olana götürür, **Yanıtla** h
 birden gönderir. Bir sorunun altına yazdığınız kendi yanıtınızdır ya da
 yaptığınız seçime bir nottur; seçime bir daha dokunmak onu geri alır. **+**
 yanıtla birlikte fotoğraf ya da dosya verir. Kartı okuyla katlarsanız alan bir
-mesaj içindir.
+mesaj içindir. Soran bir alt ajansa adı ayrı bir satırda yazar; dokununca
+adımına gidersiniz.
 
 Konuşmanın son satırı ajanın şu an ne yaptığını ve bunun ne kadardır sürdüğünü
 söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır. Ajan bir
