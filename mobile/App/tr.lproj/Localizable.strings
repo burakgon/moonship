@@ -2570,6 +2570,12 @@
 "%@ earlier" = "önceki %@";
 "%@ more" = "%@ daha";
 "Copy Output" = "Çıktıyı Kopyala";
+"Copy Change" = "Değişikliği Kopyala";
+"Lines not shown" = "Gösterilmeyen satırlar";
+"No lines changed" = "Değişen satır yok";
+"The Rest Is in Changes" = "Gerisi Değişiklikler’de";
+"Added" = "Eklendi";
+"Removed" = "Çıkarıldı";
 "Quote" = "Alıntıla";
 "Yesterday %@" = "Dün %@";
 "Copy Table" = "Tabloyu Kopyala";

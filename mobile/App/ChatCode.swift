@@ -133,6 +133,16 @@ enum CodeInk {
         init(_ words: AttributedString) { self.words = words }
     }
 
+    static func color(_ tone: CodeTone) -> Color {
+        switch tone {
+        case .word: Ink.codeWord
+        case .text: Ink.codeText
+        case .comment: Ink.secondary
+        case .number: Ink.codeNumber
+        case .type: Ink.codeType
+        }
+    }
+
     @MainActor static func words(_ text: String, lang: String) -> AttributedString {
         guard let reader = CodeWords(lang) else { return AttributedString(text) }
         let key = (lang + "\u{0}" + text) as NSString
@@ -144,14 +154,7 @@ enum CodeInk {
             guard end > at else { return }
             let next = bytes.index(index, offsetBy: end - at)
             var piece = AttributedString(text[index..<next])
-            switch tone {
-            case .word: piece.foregroundColor = Ink.codeWord
-            case .text: piece.foregroundColor = Ink.codeText
-            case .comment: piece.foregroundColor = Ink.secondary
-            case .number: piece.foregroundColor = Ink.codeNumber
-            case .type: piece.foregroundColor = Ink.codeType
-            case nil: break
-            }
+            if let tone { piece.foregroundColor = color(tone) }
             words += piece
             (at, index) = (end, next)
         }

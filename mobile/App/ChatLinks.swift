@@ -10,7 +10,7 @@ struct ChatLink: Equatable {
     let line: Int?
 
     /// A path as a step of the work names it, whatever it reads like.
-    init(path: String) { (self.path, line) = (path, nil) }
+    init(path: String, line: Int? = nil) { (self.path, self.line) = (path, line) }
 
     init?(_ target: String) {
         var place = target[...]

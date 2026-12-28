@@ -248,7 +248,9 @@ ways to show the work: **All Steps** and **Messages Only**.
 
 Tap a step to open it. What a command printed has its own colours there, as in
 a Terminal, and long lines go on in the next row; while it runs its last lines
-stand under it, also in the list of what works by itself.
+stand under it, also in the list of what works by itself. An edit shows its
+whole change, with what is new within a line marked; tap the name of the file
+over it to open that.
 
 **Find**, in the **…** menu, looks through the whole conversation, also where
 it is folded away: it goes from the newest match to the older ones, opens what

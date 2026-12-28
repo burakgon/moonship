@@ -1437,45 +1437,6 @@ struct ChatStep: View {
     }
 }
 
-/// A change as a step shows it: its first lines, coloured, and the rest on
-/// the page of its file.
-struct ChatDiff: View {
-    let item: ChatItem
-    let host: Computer
-    let terminal: Terminal
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        let lines = ChatChange.lines(item["diff"]?.string ?? "").filter { !$0.heads }
-        let shown = VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
-                let ink = line.kind == .added ? Ink.added : line.kind == .removed ? Ink.removed : nil
-                Text(verbatim: line.words).chatFont(size: ChatType.output, design: .monospaced)
-                    .foregroundStyle(ink ?? .primary)
-                    .lineLimit(1).fixedSize()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ink?.opacity(0.12) ?? .clear)
-            }
-        }
-        VStack(alignment: .leading, spacing: 0) {
-            // Lines wider than the plane move sideways in it, all together.
-            ViewThatFits(in: .horizontal) {
-                shown
-                ScrollView(.horizontal, showsIndicators: false) { shown.fixedSize(horizontal: true, vertical: false) }
-            }
-            if lines.count > 12 {
-                Button(ChatAsk.moreLines(lines.count - 12)) {
-                    let all = host.changes(by: item, from: terminal.folder(of: terminal.chatFeed()), in: terminal)
-                    fleet.open(all.page, of: terminal.id, on: host, in: all.repository)
-                }
-                .chatFont(size: 13).padding(.top, 6)
-                .accessibilityIdentifier("chat-more-lines-" + item.id)
-            }
-        }
-        .padding(12).background(Plane.raised, in: .rect(cornerRadius: 12))
-    }
-}
-
 /// A thought: a line that opens to its words, by a press alone. While it goes on it is the
 /// line of what the agent does now; then one with the brain.
 struct ChatThought: View {
