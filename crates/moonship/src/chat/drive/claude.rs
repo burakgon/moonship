@@ -945,7 +945,17 @@ impl Claude {
         // A hook of the person's held its answer back: the turn goes on.
         let words = message.str("content").or_else(|| message.arr("content").first().and_then(|block| block.str("text")));
         if let Some(said) = words.and_then(says::feedback).filter(|_| frame.str("parent_tool_use_id").is_none()) {
-            self.events.push(Event::Set(says::sent_back(format!("hook-{}", frame.str("uuid").map_or_else(crate::chat::journal_id, str::to_owned)), &said)));
+            let note = says::sent_back(format!("hook-{}", frame.str("uuid").map_or_else(crate::chat::journal_id, str::to_owned)), &said);
+            // The one of its goal is no hook to the person.
+            let goal = words.and_then(|words| self.goal_not_yet(words));
+            self.events.push(Event::Set(match goal {
+                Some(goal) => {
+                    let mut note = note.with("of", "why").with("text", goal);
+                    note.remove("more");
+                    note
+                }
+                None => note,
+            }));
             return;
         }
         for block in message.arr("content") {

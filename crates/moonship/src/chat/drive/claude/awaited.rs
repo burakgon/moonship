@@ -72,6 +72,11 @@ impl Claude {
         self.goal_is(goal);
     }
 
+    /// That it does not hold yet, where Claude Code's `words` say so.
+    pub(super) fn goal_not_yet(&self, words: &str) -> Option<String> {
+        self.awaited.goal.as_ref().filter(|goal| !goal.is_met())?.not_yet(words)
+    }
+
     /// A turn ended: only the record says that a goal was met.
     pub(super) fn goal_at_the_end(&mut self) {
         if self.awaited.goal.as_ref().is_some_and(|goal| !goal.is_met())

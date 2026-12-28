@@ -232,7 +232,7 @@ fn moonships_own_mod_takes_no_question() {
     let register = folder.join("hooks/register.js");
     let words = std::fs::read_to_string(&register).unwrap();
     let takes: Vec<&str> = words.split("on(\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
-    assert_eq!(takes, ["session.start", "state.set", "session.measure", "prompt.submit", "prompt.suggest", "tool.call", "tool.call", "ui.render", "tool.check", "turn.step"]);
+    assert_eq!(takes, ["session.start", "state.set", "state.set", "session.measure", "prompt.submit", "prompt.suggest", "tool.call", "tool.call", "ui.render", "tool.check", "turn.step"]);
     // One that is only called so, or was changed since.
     std::fs::write(&register, words + "\n").unwrap();
     assert!(!runs());
