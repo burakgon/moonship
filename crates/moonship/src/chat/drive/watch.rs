@@ -159,9 +159,9 @@ pub enum Unmet {
 #[derive(Debug)]
 pub struct Watch {
     pub terminal: u32,
-    /// The transcript of the Claude Code there, once that is known: the keys
-    /// its person chose lie by it.
-    pub said_in: Option<std::path::PathBuf>,
+    /// The folder of the account the Claude Code there runs under, once that
+    /// is known: the keys its person chose lie in it.
+    pub account: Option<std::path::PathBuf>,
     core: Option<UnixStream>,
     /// This connection has the Terminal's gate shut.
     shut: bool,
@@ -232,7 +232,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, said_in: None, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false, minds: false }
+        Watch { terminal, account: None, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), came: false, away: None, alone_for: ALONE, lingers_for: LINGERS, away_for: AWAY, served: now, busy: false, stays: false, minds: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -300,7 +300,7 @@ impl Watch {
 
     /// The key that sends what stands in the prompt there.
     pub fn sends(&self) -> Vec<u8> {
-        self.said_in.as_deref().map_or_else(|| b"\r".to_vec(), super::follow::sends::key)
+        self.account.as_deref().map_or_else(|| b"\r".to_vec(), super::follow::sends::key)
     }
 
     /// A client has a minute to come from `now` on, as from the beginning.

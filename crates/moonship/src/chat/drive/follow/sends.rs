@@ -9,12 +9,9 @@ const RETURN: &[u8] = b"\r";
 /// The most of such a file that is read.
 const LARGEST: u64 = 256 * 1024;
 
-/// The key of the account that keeps the conversation `transcript`, as its
-/// file says now.
-pub fn key(transcript: &Path) -> Vec<u8> {
-    // In `projects/FOLDER/SESSION.jsonl` of that account's folder.
-    let file = transcript.ancestors().nth(3).map(|home| home.join("keybindings.json"));
-    file.and_then(|file| crate::sys::small_text(&file, LARGEST)).map_or_else(|| RETURN.to_vec(), |text| of(&text))
+/// The key of the account whose folder is `home`, as its file says now.
+pub fn key(home: &Path) -> Vec<u8> {
+    crate::sys::small_text(&home.join("keybindings.json"), LARGEST).map_or_else(|| RETURN.to_vec(), |text| of(&text))
 }
 
 /// The key that sends by the bindings `text`: Return, unless that does
@@ -87,6 +84,6 @@ mod tests {
             assert_eq!(bound(chat), key, "{chat}");
         }
         assert_eq!((of("// mine\n{}"), of(r#"{"bindings":[{"context":"Autocomplete","bindings":{"enter":"chat:newline","tab":"chat:submit"}}]}"#)), (RETURN.to_vec(), RETURN.to_vec()));
-        assert_eq!(key(Path::new("/nowhere/projects/-w/a.jsonl")), RETURN);
+        assert_eq!(key(Path::new("/nowhere")), RETURN);
     }
 }

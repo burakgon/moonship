@@ -24,7 +24,7 @@ use crate::chat::js::{J, now_ms};
 use crate::chat::talk::now::WROTE;
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod allows;
@@ -1118,6 +1118,11 @@ impl Follow {
         if self.path.is_none() || (self.behind || self.went_on) && !self.begun {
             self.find();
         }
+        // Before the first message there is no transcript, and it goes by the
+        // same key.
+        if self.path.is_none() && self.watch.account.is_none() {
+            self.watch.account = crate::claude::home_of(self.told.pid);
+        }
         self.read_on();
         while let Some(next) = self.then.pop_front() {
             (self.path, self.file, self.read) = (Some(next), None, 0);
@@ -1132,7 +1137,8 @@ impl Follow {
     fn read_on(&mut self) {
         use std::os::unix::fs::MetadataExt;
         let Some(path) = self.path.clone() else { return };
-        self.watch.said_in = Some(path.clone());
+        // In `projects/FOLDER/SESSION.jsonl` of that account's folder.
+        self.watch.account = path.ancestors().nth(3).map(Path::to_owned);
         let Ok(mut file) = std::fs::File::open(&path) else {
             self.path = None;
             return;
