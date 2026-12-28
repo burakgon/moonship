@@ -35,7 +35,7 @@ impl Built {
 }
 
 /// The step of a sub-agent.
-pub(super) fn is_agent(item: &Item) -> bool {
+pub fn is_agent(item: &Item) -> bool {
     item.kind == "step" && item.str("verb") == "agent"
 }
 
@@ -49,6 +49,12 @@ pub(super) fn stay<'b>(own: &[&'b Item]) -> HashSet<&'b str> {
         }
     }
     stay
+}
+
+/// What the row of a sub-agent calls it: what it was given, by its first line.
+pub fn task(item: &Item) -> String {
+    let given = item.str("what").lines().map(str::trim).find(|line| !line.is_empty());
+    given.map_or_else(|| item.j.str("title").unwrap_or("Sub-agent").to_owned(), visible)
 }
 
 /// How many of a group did what: "1 done, 3 working"; nothing where its sign
@@ -156,7 +162,6 @@ impl<'a> Builder<'a> {
     pub(super) fn of_agent(&self, item: &Item, alone: bool) -> (Icon, Ink, String, String) {
         let state = item.str("state");
         let (icon, ink) = if state == "refused" { (Icon::Unfinished, Ink::Tertiary) } else { sign(state == "failed", state == "stopped") };
-        let task = item.str("what").lines().map(str::trim).find(|line| !line.is_empty());
         let does = || {
             let told = item.j.get("does").and_then(|does| does.str("text")).map(str::to_owned);
             // Else by its last step, where the program tells its steps.
@@ -170,10 +175,7 @@ impl<'a> Builder<'a> {
         let says = if state == "doing" { does() } else { item.j.str("came").map(str::to_owned) };
         let says = says.map(|says| visible(says.trim())).filter(|says| !says.is_empty());
         let what = if alone { std::iter::once("Sub-agent".to_owned()).chain(says).collect::<Vec<_>>().join(" · ") } else { says.unwrap_or_default() };
-        match task {
-            Some(task) => (icon, ink, visible(task), what),
-            None => (icon, ink, item.j.str("title").unwrap_or("Sub-agent").to_owned(), what),
-        }
+        (icon, ink, task(item), what)
     }
 }
 

@@ -859,6 +859,7 @@ Address this before completing your current task.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can begin another conversation.
 Begin it in a window or on a phone.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can choose a model or what an agent may do.
+Exit code %s
 Say in up to %s letters what the person is to give, as “npm token”.
 A name is up to %s letters, digits and underscores, and begins with a letter.
 Give “%s” a name of letters and digits too, as NPM_TOKEN.

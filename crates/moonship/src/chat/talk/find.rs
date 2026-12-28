@@ -2,7 +2,10 @@
 //! part of it alone, as a phone does. The program has all of it.
 
 use super::{J, Talk};
-use crate::letters;
+use crate::{
+    chat::{diff, printed},
+    letters,
+};
 use std::time::{Duration, Instant};
 
 /// No more are told at once, nor is looked for longer: what is written
@@ -13,29 +16,72 @@ const LONG: Duration = Duration::from_millis(200);
 const LINE: usize = 160;
 const BEFORE: usize = 40;
 
-/// What an item says, as a person reads it: not what a command printed.
+/// What an item says, as a person reads it: not what a command printed or an
+/// edit changed, which a client asks for by itself.
 fn says(item: &J) -> Vec<&str> {
     let of = |names: &[&str]| names.iter().filter_map(|name| item.str(name)).collect::<Vec<_>>();
     match item.str("kind").unwrap_or_default() {
         "user" | "text" | "thought" => of(&["text"]),
         "note" => of(&["text", "more"]),
-        "step" => of(&["about", "title", "what"]),
-        "plan" => item.arr("steps").iter().filter_map(|step| step.str("text")).collect(),
-        "ask" => of(&["title", "code"]).into_iter().chain(item.arr("questions").iter().filter_map(|part| part.str("title"))).collect(),
+        // A sub-agent goes by what it was given.
+        "step" if item.str("verb") == Some("agent") => {
+            let given = item.str("what").unwrap_or_default().lines().find(|line| !line.trim().is_empty());
+            given.or(item.str("title")).into_iter().collect()
+        }
+        // What it is for stands where what it does would.
+        "step" => of(if item.str("about").is_some_and(|about| !about.trim().is_empty()) { &["about", "what"] } else { &["title", "what"] }),
+        "plan" => item.arr("steps").iter().filter_map(|step| step.str("does").filter(|_| step.str("state") == Some("doing")).or(step.str("text"))).collect(),
+        // Over, an approval is what it was for, and a question stands with
+        // what was answered.
+        "ask" => {
+            let answers = item.get("answer").and_then(|answer| answer.get("answers"));
+            let said = of(if item.str("state") == Some("open") { &["title", "code"] } else if changes(item).is_some() { &["what"] } else { &["code"] });
+            said.into_iter().chain(item.arr("questions").iter().flat_map(|part| part.str("title").into_iter().chain(answered(part, answers)))).collect()
+        }
         _ => Vec::new(),
     }
+}
+
+/// What was answered to a question of a card: the names of what was chosen,
+/// and a person's own words.
+fn answered<'a>(part: &'a J, answers: Option<&'a J>) -> impl Iterator<Item = &'a str> {
+    let given = answers.map_or(&[][..], |answers| answers.arr(part.str("id").unwrap_or_default()));
+    let name = |id: &str| part.arr("choices").iter().find(|choice| choice.str("id") == Some(id))?.str("name");
+    given.iter().filter_map(J::as_str).map(move |id| name(id).unwrap_or(id))
 }
 
 /// The line of `item` that has the words, with not much before them, and how
 /// many times all of it has them; its first one where none are looked for.
 fn line(item: &J, words: &str) -> Option<(String, usize)> {
-    let mut lines = says(item).into_iter().flat_map(str::lines).map(str::trim).filter(|line| !line.is_empty()).peekable();
+    line_of(says(item).into_iter().flat_map(str::lines), words)
+}
+
+fn line_of<'a>(lines: impl Iterator<Item = &'a str>, words: &str) -> Option<(String, usize)> {
+    let mut lines = lines.map(str::trim).filter(|line| !line.is_empty());
     if words.is_empty() {
         return lines.next().map(|line| (cut(line, words), 1));
     }
     let times = |line: &str| letters::places(line, words, letters::meant, |_, _| true).len();
     let first = lines.find(|line| letters::has(line, words))?;
     Some((cut(first, words), times(first) + lines.map(times).sum::<usize>()))
+}
+
+/// What an edit changed, or one that was asked for.
+fn changes(item: &J) -> Option<&str> {
+    item.str("diff").filter(|diff| !diff.is_empty())
+}
+
+/// The same of what came of a step: what its command printed, what it read or
+/// found, of its letters alone, without their colours; or the lines of what
+/// was changed, which stand in the place of what is said of that.
+fn came(item: &J, words: &str) -> Option<(String, usize)> {
+    if words.is_empty() || !(item.str("kind") == Some("step") || item.str("kind") == Some("ask") && item.str("state") != Some("open")) {
+        return None;
+    }
+    match changes(item) {
+        Some(diff) => line_of(diff::read(diff).filter_map(|part| if let diff::Line::Of(_, _, line) = part { Some(line) } else { None }), words),
+        None => line_of(printed::words(printed::said(item)).lines(), words),
+    }
 }
 
 fn cut(line: &str, words: &str) -> String {
@@ -57,7 +103,7 @@ impl Talk {
             Some(id) => *self.ids.get(id).ok_or("There is no such item.")?,
             None => self.entries.len(),
         };
-        let (words, of) = (request.str("words").unwrap_or_default().trim(), request.str("of"));
+        let (words, of, outs) = (request.str("words").unwrap_or_default().trim(), request.str("of"), request.flag("out"));
         if words.is_empty() && of.is_none() {
             return Err("Nothing is looked for.".into());
         }
@@ -74,10 +120,16 @@ impl Talk {
             if of == Some("user") && (item.str("state") == Some("waiting") || item.str("in").is_some()) {
                 continue;
             }
-            let Some((line, times)) = line(item, words) else { continue };
+            let (said, came) = (line(item, words), if outs { came(item, words) } else { None });
+            let of_these = |found: &Option<(String, usize)>| found.as_ref().map_or(0, |(_, times)| *times);
+            let (times, out) = (of_these(&said) + of_these(&came), of_these(&came));
+            let Some((line, _)) = said.or(came) else { continue };
             let mut told = J::obj().with("id", entry.id.as_str()).with("kind", entry.kind.as_str()).with("at", entry.at).with("line", line);
             if times > 1 {
                 told.set("times", times as u64);
+            }
+            if out > 0 {
+                told.set("out", out as u64);
             }
             // What a sub-agent did is in the turn its step is in.
             let inside = item.str("in");
@@ -139,6 +191,31 @@ mod tests {
         assert_eq!((mended.num("times"), mended.str("turn"), mended.num("said")), (Some(2.), None, Some(1766700000000.)));
         let listed = told(&t, "ls");
         assert_eq!((listed.str("id"), listed.str("in"), listed.str("turn"), listed.num("said")), (Some("s2"), Some("s1"), Some("t1"), None));
+        // What a command printed is looked through where that is asked for:
+        // its words come after those of its line, without their colours.
+        t.put(request(r#"{"id":"s3","kind":"step","turn":"t1","verb":"run","title":"Ran","what":"make","out":"ok\n\u001b[31mre\u001b[0mdirect, redirect\n","state":"failed"}"#));
+        assert_eq!(found(&t, r#"{"words":"redirect"}"#).0.len(), 3);
+        let whole = found(&t, r#"{"words":"redirect","out":true}"#).0;
+        assert_eq!(whole, ["s3 redirect, redirect", "x1 …now, whatever comes first in it, and Redirects as before.", "s2 redirect", "s1 cargo test redirect", "u1 Mend the redirect"]);
+        let told = t.find(&request(r#"{"words":"redirect","out":true}"#)).unwrap();
+        let of: Vec<_> = told.arr("found").iter().map(|item| (item.num("times"), item.num("out"))).collect();
+        assert_eq!(of, [(Some(2.), Some(2.)), (None, None), (None, Some(1.)), (Some(2.), Some(1.)), (Some(2.), None)]);
+        // Of a card that is over what its row says is found: the questions
+        // with what was answered, and what was allowed, not that it asked.
+        t.put(request(r#"{"id":"a1","kind":"ask","of":"choose","state":"answered","title":"Redirects","questions":[{"id":"q1","title":"Which status?","choices":[{"id":"found","name":"302, as a redirect"},{"id":"moved","name":"301, for good"}]}],"answer":{"answers":{"q1":["found","and redirect twice"]}}}"#));
+        t.put(request(r#"{"id":"a2","kind":"ask","of":"allow","state":"answered","title":"Run this to redirect?","code":"make","choices":[],"answer":{"choice":"yes"}}"#));
+        let over = t.find(&request(r#"{"words":"redirect"}"#)).unwrap();
+        let newest = &over.arr("found")[0];
+        assert_eq!((newest.str("id"), newest.str("line"), newest.num("times")), (Some("a1"), Some("302, as a redirect"), Some(2.)));
+        assert_eq!(found(&t, r#"{"words":"301"}"#).0, Vec::<String>::new());
+        // Of an edit the lines it changed are found where that is asked for, in
+        // the place of what is said of it; and a sub-agent goes by what it was
+        // given.
+        t.put(request(r#"{"id":"e1","kind":"step","verb":"edit","title":"Edited","what":"src/login.rs","out":"The redirect is updated.","diff":"--- a/src/login.rs\n+++ b/src/login.rs\n@@ -1 +1,2 @@\n-redirect();\n+keep();\n+redirect(redirect);\n","state":"done"}"#));
+        t.put(request(r#"{"id":"g1","kind":"step","verb":"agent","title":"Asked about a redirect","what":"\nWho calls redirect?\nTell me of each redirect.","state":"done"}"#));
+        let newest = |asked: &str| t.find(&request(asked)).unwrap().arr("found").iter().take(2).map(|item| (item.str("id").unwrap().to_owned(), item.num("times"), item.num("out"))).collect::<Vec<_>>();
+        assert_eq!(newest(r#"{"words":"redirect","out":true}"#), [("g1".into(), None, None), ("e1".into(), Some(3.), Some(3.))]);
+        assert_eq!(newest(r#"{"words":"redirect"}"#), [("g1".into(), None, None), ("a1".into(), Some(2.), None)]);
         // The person's messages, each by its first line.
         assert_eq!(found(&t, r#"{"of":"user"}"#), (vec!["u1 Mend the redirect".into()], None));
         assert!(t.find(&request(r#"{"words":" "}"#)).is_err());

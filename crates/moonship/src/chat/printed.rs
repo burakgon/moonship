@@ -6,6 +6,7 @@
 //! The rules and their cases are those of T3 Code's `terminalOutput.ts`,
 //! under the MIT License: see LICENSE-T3CODE.
 
+use super::js::J;
 use std::borrow::Cow;
 
 const ESC: u8 = 0x1b;
@@ -546,6 +547,17 @@ fn plain(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     Cow::Owned(pieces(text, usize::MAX).into_iter().map(|(words, _)| words).collect())
+}
+
+/// What a step printed, without the line its agent puts before that of how
+/// it ended, where the step's own line says so.
+pub fn said(step: &J) -> &str {
+    let out = step.str("out").unwrap_or_default();
+    match step.num("exit").and_then(|exit| out.strip_prefix(&format!("Exit code {exit}"))) {
+        Some("") => "",
+        Some(rest) => rest.strip_prefix('\n').unwrap_or(out),
+        None => out,
+    }
 }
 
 /// What a program printed in letters alone, as it is copied, found and read

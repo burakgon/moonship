@@ -170,8 +170,8 @@ struct FoundReply {
     count: Option<(u32, u32)>,
 }
 
-/// Which match the find bar shows (from 1, the newest) and how many matches
-/// there are in all.
+/// Which match the find bar shows and how many matches there are in all: a
+/// Terminal's from 1, the newest, a chat's from the first that was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count {
     pub index: u32,

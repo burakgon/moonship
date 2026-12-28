@@ -1,17 +1,20 @@
 //! Find in a chat (⌘F): the words looked for in the whole conversation,
-//! folded turns and closed thoughts too, as they read and not as they were
-//! written. The match shown is opened where it folds and brought into view.
-//! Of what is not held here its program says where the words are (0.49);
-//! that comes once it is gone to.
+//! folded turns, closed thoughts and what commands printed too, as they read
+//! and not as they were written. It begins where somebody reads. The match
+//! shown is opened where it folds and brought into view (`found`). Of what is
+//! not held here its program says where the words are (0.49); that comes once
+//! it is gone to.
 
-use super::drawing;
+use super::change;
+use super::feed::{Joined, lacks};
+use super::found::{self, Began, Opened};
 use super::markdown::{self, Block};
 use super::model::{Conversation, Item};
 use super::text::Laid;
 use super::view::Talk;
 use crate::chat::js::J;
 use crate::letters;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
@@ -40,16 +43,32 @@ pub struct Find {
     version: u64,
     /// What the program told, where it can find.
     far: Option<Far>,
-    /// The step it opened for the match shown.
-    opened: Option<String>,
-    /// The item whose folded parts it opened for that, and how each of those
-    /// was chosen to be before.
-    unfolded: Option<(String, Vec<Chosen>)>,
+    /// Where somebody read as this was looked for: the first match from there
+    /// on is the one shown.
+    reads: Option<Reads>,
+    /// From where the next letters are looked for, and whether another match
+    /// was gone to since: from that one then.
+    pub(super) began: Option<Began>,
+    pub(super) stepped: bool,
+    /// What was opened for the match shown.
+    pub(super) opened: Option<Opened>,
+    /// The step that was asked for whole, for a match in what it printed that
+    /// is not held.
+    pub(super) whole: Option<String>,
+    /// The end was followed as the match shown came into sight where it was:
+    /// it is again once the find is over, unless somebody moved on, as the
+    /// count of their moves says.
+    pub(super) follows: Option<u64>,
 }
 
-/// A folded part, by where it begins, and whether one chose it to be open or
-/// shut.
-type Chosen = (usize, Option<bool>);
+/// A place in the conversation: an item, and which of its matches is the
+/// first from there on, where one is.
+#[derive(Debug)]
+pub(super) struct Reads {
+    pub at: f64,
+    pub id: String,
+    pub under: Option<usize>,
+}
 
 /// What the program found: in the order of the conversation, with what is
 /// held here meanwhile.
@@ -74,16 +93,29 @@ struct Told {
     at: f64,
     times: usize,
     turn: Option<String>,
+    /// Whether some of those are in what it printed or changed.
+    came: bool,
 }
 
-/// An item's words, the change they are of, how many matches they have and
-/// which of those is the one Search found: none where they were not looked
-/// through for what is looked for now.
+/// An item's words, what they are of, where their matches are and which of
+/// those is the one Search found: none where they were not looked through for
+/// what is looked for now.
 #[derive(Debug)]
 struct Text {
-    rev: u64,
+    /// The item's change, and whether part of it stands elsewhere.
+    of: (u64, bool),
     words: String,
-    hits: Option<(usize, Option<usize>)>,
+    hits: Option<(Vec<(usize, usize)>, Option<usize>)>,
+    /// How many the program knows of beside, in what is not held of it.
+    more: usize,
+}
+
+/// Where the matches of an item are in its words (`found::words`), and how
+/// many more the program knows of in what is not held.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Matches<'f> {
+    pub at: &'f [(usize, usize)],
+    pub more: usize,
 }
 
 impl Find {
@@ -93,9 +125,15 @@ impl Find {
         *self = Find { sought: Some((alone(before), alone(on))).filter(|(_, on)| !on.is_empty()), ..Find::default() };
     }
 
+    /// Whether the match Search found is still to be shown.
+    pub(super) fn is_sought(&self) -> bool {
+        self.sought.is_some()
+    }
+
     /// Looks for `typed` again where it or the conversation changed; the
-    /// match shown stays where it still is, else the last is shown.
-    /// Whether what is looked for changed.
+    /// match shown stays where it still is, else it is the first from where
+    /// somebody reads, or the last where that is not known. Whether what is
+    /// looked for changed.
     pub fn look(&mut self, conv: &Conversation, typed: &str) -> bool {
         let query = if typed.trim().is_empty() { String::new() } else { letters::typed(typed) };
         let new = query != self.query;
@@ -104,15 +142,19 @@ impl Find {
             return false;
         }
         let kept = if new { None } else { self.at.and_then(|k| self.hits.get(k).cloned()) };
+        let counted = kept.as_ref().and_then(|(id, _)| self.counted_in(id));
         (self.typed, self.query, self.version) = (typed.to_owned(), query, conv.version());
+        if new {
+            (self.reads, self.whole) = (None, None);
+        }
         if new || far != self.far.is_some() {
             // An empty field asks nothing, and so waits for nothing: the window
             // would be woken for it again and again.
             let due = (!self.query.is_empty()).then(|| (Instant::now() + RESTS, None));
             self.far = far.then(|| Far { due, ..Far::default() });
         }
-        self.hits.clear();
         if self.query.is_empty() {
+            self.hits.clear();
             self.at = None;
             return new;
         }
@@ -121,39 +163,94 @@ impl Find {
         }
         // The match Search found, in the last message that has it.
         let mut there = None;
-        // What the program found and is not held stands in its place.
-        let mut told = self.far.iter().flat_map(|far| &far.found).filter(|told| conv.get(&told.id).is_none()).peekable();
+        // What the program found and is not held stands in its place. Of what
+        // a step printed or changed a part alone may be held.
+        let found = || self.far.iter().flat_map(|far| &far.found);
+        let mut told = found().filter(|told| conv.get(&told.id).is_none()).peekable();
+        let came: HashMap<&str, usize> = found().filter(|told| told.came).map(|told| (told.id.as_str(), told.times)).collect();
+        // The steps a sub-agent's own words stand under; and the plan of a
+        // turn that runs is over the field.
+        let says: HashSet<&str> = conv.items.iter().filter(|item| item.kind == "text").filter_map(|item| item.inside.as_deref()).collect();
+        let runs = conv.running().map(|turn| turn.id.as_str());
+        let elsewhere = |item: &Item| if item.kind == "plan" { runs.is_some() && item.turn.as_deref() == runs } else { says.contains(item.id.as_str()) };
+        let mut joined = Joined::default();
+        let mut hits = vec![];
         for item in conv.items.iter().filter(|item| self.far.is_some() || !conv.alone(item)) {
             while let Some(told) = told.next_if(|told| told.at < item.at) {
-                self.hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
+                hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
             }
-            let read = || Text { rev: item.rev, words: words(item), hits: None };
+            let of = (item.rev, elsewhere(item));
+            let read = || Text { of, words: found::words(conv, item, of.1), hits: None, more: 0 };
             let text = self.texts.entry(item.id.clone()).or_insert_with(read);
-            if text.rev != item.rev {
+            if text.of != of {
                 *text = read();
             }
             // Once for each item, however many matches it has and however
             // many older ones come after it.
-            let (n, sought) = *text.hits.get_or_insert_with(|| {
+            let (at, sought) = text.hits.get_or_insert_with(|| {
                 let places = places(&text.words, &self.query);
-                (places.len(), self.sought.as_ref().and_then(|(before, on)| known(&text.words, &places, before, on)))
+                let sought = self.sought.as_ref().and_then(|(before, on)| known(&text.words, &places, before, on));
+                (places, sought)
             });
-            there = sought.map(|k| self.hits.len() + k).or(there);
-            self.hits.extend((0..n).map(|k| (item.id.clone(), k)));
+            let n = at.len();
+            // The line of one that has none of its own says it once for all.
+            let from = if joined.has(item) && n > 0 { found::in_its_line(item, &self.query) } else { 0 };
+            there = sought.map(|k| hits.len() + k.saturating_sub(from)).or(there);
+            text.more = came.get(item.id.as_str()).filter(|_| lacks(item) || change::cut(item)).map_or(0, |told| told.saturating_sub(n));
+            hits.extend((from..n + text.more).map(|k| (item.id.clone(), k)));
         }
         for told in told {
-            self.hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
+            hits.extend((0..told.times).map(|k| (told.id.clone(), k)));
         }
+        self.hits = hits;
+        // What the program knows of beside was printed before what is held:
+        // the one shown is as far from the last as it was.
+        let kept = kept.map(|(id, k)| match (counted, self.counted_in(&id), conv.get(&id)) {
+            (Some((n, more)), Some((now, beside)), Some(item)) if more != beside && k >= found::in_its_line(item, &self.query) => (id, (k + now + beside).saturating_sub(n + more)),
+            _ => (id, k),
+        });
         let had = self.at.take().filter(|_| !new);
         // It may have fewer as it reads than as it was written.
         let still = |(id, k): (String, usize)| self.hits.iter().rposition(|hit| hit.0 == id && hit.1 <= k);
-        self.at = kept.and_then(still).or_else(|| self.hits.len().checked_sub(1));
+        self.at = kept.and_then(still).or_else(|| self.first(conv));
         self.comes |= had.is_none() && self.at.is_some();
         if self.sought.is_some() && there.is_some() {
             self.sought = None;
             (self.at, self.comes) = (there, true);
         }
         new
+    }
+
+    /// The first match from where somebody reads on, else the last before
+    /// that.
+    fn first(&self, conv: &Conversation) -> Option<usize> {
+        let last = self.hits.len().checked_sub(1)?;
+        let Some(reads) = &self.reads else { return Some(last) };
+        let told = |id: &str| self.far.iter().flat_map(|far| &far.found).find(|told| told.id == id).map(|told| told.at);
+        let over = |(id, nth): &(String, usize)| match *id == reads.id {
+            true => reads.under.is_none_or(|under| *nth < under),
+            false => conv.get(id).map(|item| item.at).or_else(|| told(id)).is_some_and(|at| at < reads.at),
+        };
+        Some(self.hits.partition_point(over).min(last))
+    }
+
+    /// Somebody reads at `reads` as this is looked for, and goes on from
+    /// `began` with the next letters.
+    pub(super) fn begins(&mut self, conv: &Conversation, reads: Reads, began: Began) {
+        (self.reads, self.began, self.stepped) = (Some(reads), Some(began), false);
+        self.at = self.first(conv);
+        self.comes = self.at.is_some();
+    }
+
+    /// How many matches item `id` has in what is held of it, and beside that.
+    fn counted_in(&self, id: &str) -> Option<(usize, usize)> {
+        self.matches(id).map(|matches| (matches.at.len(), matches.more))
+    }
+
+    /// The matches of item `id`, where that is held.
+    pub(super) fn matches(&self, id: &str) -> Option<Matches<'_>> {
+        let text = self.texts.get(id)?;
+        text.hits.as_ref().map(|(at, _)| Matches { at, more: text.more })
     }
 
     /// Whether older messages may have what is looked for: none held has, and
@@ -191,11 +288,18 @@ impl Find {
         let (_, before) = far.due.take_if(|(at, _)| *at <= Instant::now())?;
         far.asks += 1;
         far.asked = Some((self.typed.trim().to_owned(), before.clone()));
-        let request = J::obj().with("do", "find").with("words", self.typed.trim());
+        let request = J::obj().with("do", "find").with("words", self.typed.trim()).with("out", true);
         Some(match before {
             Some(id) => request.with("before", id),
             None => request,
         })
+    }
+
+    /// It asks at once, not once the typing rests.
+    #[cfg(test)]
+    pub(super) fn asks_now(&mut self) -> J {
+        self.far.as_mut().unwrap().due = Some((Instant::now(), None));
+        self.asks().unwrap()
     }
 
     /// What the program found, the newest first.
@@ -205,7 +309,10 @@ impl Find {
         let asked = asked.str("words").map(|words| (words.to_owned(), asked.str("before").map(str::to_owned)));
         let Some(far) = self.far.as_mut().filter(|far| asked.is_some() && far.asked == asked) else { return };
         far.asked = None;
-        let told = |found: &J| Some(Told { id: found.str("id")?.to_owned(), at: found.num("at")?, times: found.num("times").unwrap_or(1.) as usize, turn: found.str("turn").map(str::to_owned) });
+        let told = |found: &J| {
+            let times = found.num("times").unwrap_or(1.) as usize;
+            Some(Told { id: found.str("id")?.to_owned(), at: found.num("at")?, times, turn: found.str("turn").map(str::to_owned), came: found.num("out").is_some_and(|out| out > 0.) })
+        };
         let found: Vec<Told> = answer.arr("found").iter().rev().filter_map(told).collect();
         far.found.splice(0..0, found);
         let on = answer.str("before").filter(|_| far.asks < ASKS);
@@ -223,7 +330,7 @@ impl Find {
             return;
         }
         self.sought = None;
-        self.comes = true;
+        (self.comes, self.stepped) = (true, true);
         self.at = Some(match self.at {
             Some(k) if older => (k + n - 1) % n,
             Some(k) => (k + 1) % n,
@@ -242,64 +349,15 @@ impl Find {
         self.look(conv, &typed);
     }
 
-    /// Which match is shown of how many, from 1 the newest as a Terminal's
-    /// find bar counts, and whether none was found.
+    /// Which match is shown of how many, from the first in the conversation
+    /// on, and whether none was found.
     pub fn count(&self) -> (Option<(u32, u32)>, bool) {
-        let n = self.hits.len();
-        let count = self.at.map(|k| ((n - k) as u32, n as u32));
+        let count = self.at.map(|k| (k as u32 + 1, self.hits.len() as u32));
         (count, !self.query.is_empty() && self.hits.is_empty())
     }
 }
 
 impl Talk {
-    /// A step opens whose line does not say what is looked for: what it ran
-    /// does. The one that was opened for the match before folds again.
-    pub(super) fn open_found(&mut self, id: &str) {
-        let Some(find) = &mut self.find else { return };
-        if let Some(was) = find.opened.take_if(|was| was != id) {
-            self.opened.rev += u64::from(self.opened.steps.remove(&was));
-        }
-        let says = |item: &Item| item.kind != "step" || item.str("about").is_empty() || letters::has(item.str("about"), &find.query);
-        if self.conv.get(id).is_some_and(|item| !says(item)) && self.opened.steps.insert(id.to_owned()) {
-            self.opened.rev += 1;
-            find.opened = Some(id.to_owned());
-        }
-        self.unfold_found(id);
-    }
-
-    /// The parts of an answer that are folded and have what is looked for
-    /// open, all at once, so that its matches are counted as they stand
-    /// there. Those that were opened for the match before are as they were.
-    fn unfold_found(&mut self, id: &str) {
-        let Some(find) = &mut self.find else { return };
-        if let Some((was, parts)) = find.unfolded.take_if(|(was, _)| was != id)
-            && let Some(item) = self.conv.get(&was)
-        {
-            let folds = &mut self.opened.parts_mut(item).folds;
-            for (at, before) in parts.into_iter().filter(|(at, _)| folds.get(at) == Some(&true)).collect::<Vec<_>>() {
-                match before {
-                    Some(open) => folds.insert(at, open),
-                    None => folds.remove(&at),
-                };
-            }
-            self.opened.rev += 1;
-            drawing::turn();
-        }
-        let Some(item) = self.conv.get(id).filter(|item| matches!(item.kind.as_str(), "text" | "thought") && item.str("text").contains('<')) else { return };
-        let mut folded = vec![];
-        folded_with(&markdown::parse(item.str("text"), item.open()), &find.query, &mut folded);
-        let chosen = &self.opened.parts_of(item).folds;
-        let shut: Vec<(usize, Option<bool>)> = folded.iter().map(|(at, open)| (*at, chosen.get(at).copied(), *open)).filter(|(_, chosen, open)| !chosen.unwrap_or(*open)).map(|(at, chosen, _)| (at, chosen)).collect();
-        if shut.is_empty() {
-            return;
-        }
-        let folds = &mut self.opened.parts_mut(item).folds;
-        folds.extend(shut.iter().map(|(at, _)| (*at, true)));
-        find.unfolded.get_or_insert_with(|| (id.to_owned(), vec![])).1.extend(shut);
-        self.opened.rev += 1;
-        drawing::turn();
-    }
-
     /// Has the program look for what the find bar says, once the typing
     /// rests, and on where it did not come to the beginning.
     pub(super) fn ask_find(&mut self) {
@@ -346,39 +404,6 @@ fn known(words: &str, places: &[(usize, usize)], before: &str, on: &str) -> Opti
         let mut line = read[..at].chars().rev().take_while(|c| *c != '\n').zip(before.chars().rev());
         read[at..].starts_with(on) && line.all(|(shown, written)| shown == written)
     })
-}
-
-/// An item's words as the chat shows them, opened.
-fn words(item: &Item) -> String {
-    match item.kind.as_str() {
-        // What it quotes, and then what its person wrote.
-        "user" => {
-            let text = item.str("text");
-            let own = super::chips::quoted(text).map_or(0, |(_, at)| at);
-            let mut out = text[..own].to_owned();
-            shown(&markdown::typed(text, own), &mut out);
-            out
-        }
-        "text" | "thought" => {
-            let mut out = String::new();
-            let mut blocks = super::visual::blocks(item.str("text"), item.open());
-            super::shown::place(&mut blocks, item);
-            shown(&blocks, &mut out);
-            out
-        }
-        "step" => format!("{} {} {}", item.str("about"), item.str("title"), item.str("what")),
-        "note" => format!("{}\n{}", item.str("text"), item.str("more")),
-        "plan" => item.j.arr("steps").iter().filter_map(|s| s.str("text")).collect::<Vec<_>>().join("\n"),
-        "ask" => {
-            let mut out = format!("{}\n{}", item.str("title"), item.str("code"));
-            for q in item.j.arr("questions") {
-                out += "\n";
-                out += q.str("title").unwrap_or_default();
-            }
-            out
-        }
-        _ => String::new(),
-    }
 }
 
 /// The words of Markdown blocks, a line for each.
@@ -428,7 +453,7 @@ pub(super) fn shown(blocks: &[Block], out: &mut String) {
 
 /// The parts of `blocks` that fold and have what is looked for in them, each
 /// by where it was written, and whether it is open at first.
-fn folded_with(blocks: &[Block], query: &str, out: &mut Vec<(usize, bool)>) {
+pub(super) fn folded_with(blocks: &[Block], query: &str, out: &mut Vec<(usize, bool)>) {
     for block in blocks {
         match block {
             Block::Folded { at, blocks, open, .. } => {
@@ -448,15 +473,13 @@ fn folded_with(blocks: &[Block], query: &str, out: &mut Vec<(usize, bool)>) {
 }
 
 /// Where what is looked for is, as `letters::meant` tells it.
-fn places(text: &str, query: &str) -> Vec<(usize, usize)> {
+pub(super) fn places(text: &str, query: &str) -> Vec<(usize, usize)> {
     letters::places(text, query, letters::meant, |_, _| true)
 }
 
-/// Where `query` is in text laid out in lines, a match after another as they
-/// are counted: each line it is on, and its characters there. One where a
-/// line was full is on two or more.
-pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
-    // The text as it was before it was broken, and each line's part of it.
+/// The text of laid out words as it was before it was broken into lines, and
+/// each line's part of it.
+pub(super) fn read(laid: &Laid) -> (String, Vec<Range<usize>>) {
     let (mut text, mut lines) = (String::new(), Vec::with_capacity(laid.lines.len()));
     for line in &laid.lines {
         match line.goes_on {
@@ -467,6 +490,14 @@ pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
         text.extend(line.runs.iter().map(|run| run.text.as_str()));
         lines.push(start..text.len());
     }
+    (text, lines)
+}
+
+/// Where `query` is in text laid out in lines, a match after another as they
+/// are counted: each line it is on, and its characters there. One where a
+/// line was full is on two or more.
+pub fn on_lines(laid: &Laid, query: &str) -> Vec<Vec<(usize, Range<usize>)>> {
+    let (text, lines) = read(laid);
     let parts = |(from, to): (usize, usize)| {
         let first = lines.partition_point(|line| line.end <= from);
         let on = lines.iter().enumerate().skip(first).take_while(|(_, line)| line.start < to);
@@ -522,9 +553,10 @@ mod tests {
         assert_eq!(find.current(), Some(&("i4".to_owned(), 2)));
         assert!(find.look(&c, "idle frames cost"));
         assert_eq!(find.hits, [("i3".to_owned(), 0), ("i4".to_owned(), 0)]);
-        assert_eq!(find.count(), (Some((1, 2)), false));
-        find.step(false);
+        // Counted from the first that was said.
         assert_eq!(find.count(), (Some((2, 2)), false));
+        find.step(false);
+        assert_eq!(find.count(), (Some((1, 2)), false));
         find.step(true);
         find.step(true);
         assert_eq!(find.current(), Some(&("i3".to_owned(), 0)));
@@ -564,25 +596,21 @@ mod tests {
         c.apply(&J::parse(r#"{"hello":1,"epoch":"e","name":"Claude Code","find":true}"#).unwrap());
         let found = J::parse(r#"{"found":[{"id":"i2","at":20}]}"#).unwrap();
         let mut find = Find::default();
-        let asks = |find: &mut Find| {
-            find.far.as_mut().unwrap().due = Some((Instant::now(), None));
-            find.asks().unwrap()
-        };
         find.look(&c, "Idle");
-        let asked = asks(&mut find);
+        let asked = find.asks_now();
         assert!(!find.look(&c, "idle"));
         find.told(&asked, &found);
         find.refresh(&c);
-        assert_eq!((find.count(), find.looks()), ((Some((1, 2)), false), false));
+        assert_eq!((find.count(), find.looks()), ((Some((2, 2)), false), false));
         // Looked for twice, with other words between: each is told once.
         find.look(&c, "frames");
         find.look(&c, "Idle");
-        let again = asks(&mut find);
+        let again = find.asks_now();
         assert_eq!(again, asked);
         find.told(&asked, &found);
         find.told(&again, &found);
         find.refresh(&c);
-        assert_eq!(find.count(), (Some((1, 2)), false));
+        assert_eq!(find.count(), (Some((2, 2)), false));
     }
 
     #[test]
@@ -676,14 +704,13 @@ mod tests {
         // Nothing is asked while somebody types, and one that is not held is
         // no reason to read all of it.
         assert!(find.asks().is_none() && find.looks() && !find.seeks() && !find.reads_all());
-        find.far.as_mut().unwrap().due = Some((Instant::now(), None));
-        let asked = find.asks().unwrap();
+        let asked = find.asks_now();
         assert_eq!((asked.str("do"), asked.str("words"), find.asks().is_none()), (Some("find"), Some("jitter"), true));
         // What came for other words is let go.
         find.told(&J::obj().with("words", "jit"), &J::parse(r#"{"found":[{"id":"u0","at":1}]}"#).unwrap());
         find.told(&asked, &J::parse(r#"{"found":[{"id":"x5","at":60},{"id":"s5","at":55,"turn":"t5"},{"id":"u2","at":20,"times":2}],"more":true,"before":"u2"}"#).unwrap());
         find.refresh(&c);
-        assert_eq!((find.count(), find.looks()), ((Some((1, 4)), false), true));
+        assert_eq!((find.count(), find.looks()), ((Some((4, 4)), false), true));
         let on = find.asks().unwrap();
         assert_eq!(on.str("before"), Some("u2"));
         find.told(&on, &J::parse(r#"{"found":[]}"#).unwrap());
@@ -699,7 +726,74 @@ mod tests {
         // As it reads it has them once.
         c.older(&J::parse(r#"{"items":[{"id":"u2","kind":"user","at":20,"text":"Which jitter?"}],"more":false}"#).unwrap());
         find.refresh(&c);
-        assert_eq!((find.current(), find.awaited(&c), find.count().0), (Some(&("u2".to_owned(), 0)), None, Some((3, 3))));
+        assert_eq!((find.current(), find.awaited(&c), find.count().0), (Some(&("u2".to_owned(), 0)), None, Some((1, 3))));
+    }
+
+    /// Something else is looked for from where somebody reads: the first from
+    /// there on is shown, in the item they are at from the line that is at
+    /// the top; and where all are before it, the last of those. What the
+    /// program tells later is chosen from in the same way.
+    #[test]
+    fn the_first_match_from_where_one_reads_is_shown_else_the_last_before_that() {
+        let said = |id: &str, at: usize, text: &str| format!(r#"{{"set":[{{"id":"{id}","kind":"text","at":{at},"text":"{text}"}}]}}"#);
+        let c = conversation(&[&said("a", 1, "jitter, and jitter"), &said("b", 2, "jitter once, twice jitter, and jitter"), &said("c", 3, "nothing"), &said("d", 4, "backoff")]);
+        let reads = |at: f64, id: &str, under: Option<usize>| (Reads { at, id: id.to_owned(), under }, Began::default());
+        let shown = |typed: &str, (reads, began): (Reads, Began)| {
+            let mut find = Find::default();
+            find.look(&c, typed);
+            find.begins(&c, reads, began);
+            (find.comes, find.current().cloned().map(|(id, nth)| format!("{id}{nth}")), find.count().0)
+        };
+        assert_eq!(shown("jitter", reads(1., "a", Some(0))), (true, Some("a0".into()), Some((1, 5))));
+        assert_eq!(shown("jitter", reads(1., "a", None)), (true, Some("b0".into()), Some((3, 5))));
+        assert_eq!(shown("jitter", reads(2., "b", Some(2))), (true, Some("b2".into()), Some((5, 5))));
+        assert_eq!(shown("jitter", reads(3., "c", None)), (true, Some("b2".into()), Some((5, 5))));
+        assert_eq!(shown("backoff", reads(2., "b", None)), (true, Some("d0".into()), Some((1, 1))));
+        assert_eq!(shown("nowhere", reads(2., "b", None)), (false, None, None));
+        // None held has it: those the program tells are chosen from by the
+        // place it gives them.
+        let mut c = Conversation::default();
+        c.apply(&J::parse(r#"{"hello":1,"epoch":"e","find":true,"part":{"from":50,"more":true,"left":{"t":2}}}"#).unwrap());
+        c.apply(&J::parse(r#"{"n":1,"set":[{"id":"t","kind":"turn","at":50,"end":"done"},{"id":"x","kind":"text","at":60,"text":"nothing"}]}"#).unwrap());
+        for (at, id, is) in [(50., "t", "s9"), (60., "x", "s9")] {
+            let mut find = Find::default();
+            find.look(&c, "jitter");
+            find.begins(&c, Reads { at, id: id.into(), under: None }, Began::default());
+            assert!(!find.comes && find.current().is_none());
+            let asked = find.asks_now();
+            find.told(&asked, &J::parse(r#"{"found":[{"id":"s9","at":55,"turn":"t"},{"id":"u1","at":3,"times":2}]}"#).unwrap());
+            find.refresh(&c);
+            assert_eq!((find.comes, find.current().map(|(id, _)| id.as_str()), find.count().0), (true, Some(is), Some((3, 3))), "{at}");
+        }
+    }
+
+    /// Of what a step printed its end alone may be held: what the program
+    /// found in the rest counts too, before the matches that are held.
+    #[test]
+    fn what_a_command_printed_is_counted_whole_where_its_end_alone_is_held() {
+        let mut c = Conversation::default();
+        c.apply(&J::parse(r#"{"hello":1,"epoch":"e","find":true}"#).unwrap());
+        let step = |out: &str, cut: &str| J::parse(&format!(r#"{{"set":[{{"id":"s","kind":"step","at":2,"verb":"run","title":"Ran","what":"make jitter","out":"{out}"{cut},"state":"done"}}]}}"#)).unwrap();
+        c.apply(&step(r"jitter at last\n", r#","cut":90000"#));
+        let mut find = Find::default();
+        let many = |find: &Find| find.matches("s").map_or(0, |of| of.at.len() + of.more);
+        find.look(&c, "jitter");
+        assert_eq!(find.hits.len(), 2);
+        let asked = find.asks_now();
+        find.told(&asked, &J::parse(r#"{"found":[{"id":"s","at":2,"times":5,"out":4}]}"#).unwrap());
+        find.refresh(&c);
+        assert_eq!((find.hits.len(), many(&find)), (5, 5));
+        // Here whole, what it says itself counts alone.
+        c.apply(&step(r"jitter\njitter\njitter\njitter at last\n", ""));
+        find.refresh(&c);
+        assert_eq!((find.hits.len(), many(&find)), (5, 5));
+        // A program of before does not look there, nor says that it did.
+        c.apply(&step(r"jitter at last\n", r#","cut":90000"#));
+        find.far.as_mut().unwrap().found.clear();
+        let asked = find.asks_now();
+        find.told(&asked, &J::parse(r#"{"found":[{"id":"s","at":2}]}"#).unwrap());
+        find.refresh(&c);
+        assert_eq!(find.hits.len(), 2);
     }
 
     /// Pressed in Search, a message is shown at the words found in it, by

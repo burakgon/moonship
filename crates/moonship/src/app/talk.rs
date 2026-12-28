@@ -33,6 +33,7 @@ mod feed;
 pub(crate) mod filed;
 mod find;
 pub(crate) mod footnotes;
+mod found;
 mod forms;
 mod goes_with;
 mod going_on;
@@ -1379,14 +1380,10 @@ impl Talks {
     pub fn find(&mut self, route: &Connection, bar: &Bar, id: u32, typed: &str, older: Option<bool>, scale: f64) -> Found {
         let Some(shown) = self.shown(route, bar).find(|s| s.id == id).copied() else { return (None, false) };
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return (None, false) };
-        let find = talk.find.get_or_insert_with(Default::default);
-        find.look(&talk.conv, typed);
-        if let Some(older) = older {
-            find.step(older);
-        }
-        talk.ask_find();
         let _size = size::held();
         let frame = Self::frame(talk, &shown, scale);
+        talk.look_for(&frame, typed, older);
+        talk.ask_find();
         talk.show_found(&frame);
         talk.found()
     }
@@ -1412,7 +1409,7 @@ impl Talks {
         let mut out = vec![];
         for talk in self.talks.borrow_mut().iter_mut().filter(|t| t.route.same(route)) {
             if !open.contains(&talk.terminal) {
-                talk.find = None;
+                talk.end_find();
             } else if let Some(find) = &mut talk.find {
                 find.refresh(&talk.conv);
                 talk.ask_find();

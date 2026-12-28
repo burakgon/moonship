@@ -575,7 +575,7 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     until(|| open_in(&host, CHAT).is_some());
     let chat = open_in(&host, CHAT).unwrap();
     found_at(&mut app, &chat, "i3");
-    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 3 of 3 at i3 0 "));
+    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 1 of 3 at i3 0 "));
     assert!(app.scene().lines().any(|line| line.starts_with("find bar ") && line.ends_with(" text jitter")), "{}", app.scene());
     maybe_save_frame(&mut app, &host.0, "opened-at-what-was-said");
     assert!(!started(&host.0).contains("gemini"), "{}", started(&host.0));
@@ -589,7 +589,7 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     assert_eq!((open_in(&host, CHAT).unwrap(), host.ok(&["layout"]).matches("tab ").count()), (chat.clone(), tabs));
     // Of a log whose lines read alike, the first is found, and gone to.
     press_said(&mut app, "port is busy", "[worker-1] error: the port is busy");
-    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 3 of 4 at i6 0 "));
+    see(&mut app, &format!("\ntalk-find {chat} 0 0 0 0 2 of 4 at i6 0 "));
     // An agent's own conversation, closed, the same.
     press_said(&mut app, "at night", "Why does the retry fail at night?");
     until(|| open_in(&host, ONE).is_some());

@@ -418,6 +418,12 @@ pub fn words(laid: &Laid) -> String {
     out.join("\n")
 }
 
+/// What the lines of a change say as they are shown, one under the other.
+pub fn said(diff: &str) -> String {
+    let line = |part| if let diff::Line::Of(_, _, line) = part { Some(Shown::of(line).text + "\n") } else { None };
+    diff::read(diff).filter_map(line).collect()
+}
+
 /// The change as it is copied where all of it was chosen: its lines with
 /// their signs.
 pub fn signed(diff: &str) -> String {

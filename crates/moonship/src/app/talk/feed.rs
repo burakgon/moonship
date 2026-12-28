@@ -9,11 +9,10 @@ mod output;
 mod stretch;
 mod turn;
 
-pub use agents::halts;
-pub use output::{Tops, in_box, lacks, said};
-pub use stretch::{lines_near, row_of};
+pub use agents::{halts, is_agent, task};
+pub use output::{Tops, as_run, in_box, lacks, rows_of, said};
+pub use stretch::{Joined, lines_near, row_of};
 pub use turn::together;
-use agents::is_agent;
 
 use super::asking::{folders_of, of_trust};
 use super::below::Below;
@@ -147,9 +146,12 @@ pub(super) fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
     Laid { lines, height, widest, ..Laid::default() }
 }
 
+/// What the break in a conversation says that was compacted.
+pub(super) const COMPACTED: &str = "Conversation compacted";
+
 /// Whether a note is Claude Code's word that its plan stopped the turn:
 /// the one with its Go On.
-fn plan_note(item: &Item) -> bool {
+pub(super) fn plan_note(item: &Item) -> bool {
     item.j.get("action").and_then(|a| a.str("id")) == Some("continue-at-reset") || super::failure::kind(item) == Some("limit")
 }
 
@@ -331,6 +333,11 @@ fn line_of(item: &Item) -> Option<&str> {
     item.j.str("short").filter(|line| !line.is_empty())
 }
 
+/// What a step ran or looked at, as its line says it: the first of its lines.
+pub(super) fn line(item: &Item) -> &str {
+    line_of(item).unwrap_or(item.str("what")).trim_end().lines().next().unwrap_or_default()
+}
+
 /// "+42" and "−7", and whether it says what came: the lines of a change, each
 /// side where it is not nought, as Changes says them.
 pub fn counted(add: u64, del: u64) -> Vec<(String, bool)> {
@@ -373,6 +380,17 @@ pub struct BoxLine {
     /// 0 of what came of a step; `RAN` what it ran, over that, and `CUT` how
     /// much of what it ran is left out.
     pub sign: i8,
+    /// Where its letters begin in all that was run, printed or asked for,
+    /// behind so many that set it in.
+    pub at: usize,
+    pub set_in: usize,
+}
+
+impl BoxLine {
+    /// Its letters among those of all of that.
+    pub fn own(&self) -> std::ops::Range<usize> {
+        self.at..self.at + self.text.len().saturating_sub(self.set_in)
+    }
 }
 
 /// Which side of what a step printed shows: a command's end, where it says
@@ -454,6 +472,21 @@ const FOLDED_SAID: f64 = 300.;
 const LONG_TEXT: f64 = 1100.;
 const FOLDED_TEXT: f64 = 620.;
 
+/// Lines of code as they stand in a box `room` points wide: one longer than
+/// that goes on in the next, two letters in.
+fn code_lines(code: &str, room: f64) -> Vec<BoxLine> {
+    let (mut rows, mut from) = (vec![], 0);
+    for line in code.split('\n') {
+        for (k, text) in text::wrap_code(line, Style::Mono, room - 26.).into_iter().enumerate() {
+            let row = BoxLine { text, at: from, set_in: if k > 0 { 2 } else { 0 }, ..BoxLine::default() };
+            from = row.own().end;
+            rows.push(row);
+        }
+        from += 1;
+    }
+    rows
+}
+
 /// Whether a step went wrong: it failed, was stopped or refused, or its
 /// command ended with another code than 0.
 fn went_wrong(item: &Item) -> bool {
@@ -518,8 +551,50 @@ fn allowed(item: &Item) -> &str {
 }
 
 /// The change an approval asked for, where it was one.
-fn change_allowed(item: &Item) -> Option<&str> {
+pub(super) fn change_allowed(item: &Item) -> Option<&str> {
     item.j.str("diff").filter(|diff| !diff.is_empty() && !allowed(item).is_empty())
+}
+
+/// What an approval asked for as its line says it, answered: the first line
+/// of a command, or a change by its file's name.
+fn asked_for(item: &Item) -> String {
+    let whole = allowed(item);
+    let last = |folder: &str| folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+    let several = crate::app::page::names(&folders_of(item).map(last).collect::<Vec<_>>());
+    let one = last(item.str("what"));
+    let line = match change_allowed(item) {
+        // The names of all that were asked about.
+        _ if of_trust(item) && !several.is_empty() => several.as_str(),
+        Some(_) => item.str("what"),
+        None if of_trust(item) => one.as_str(),
+        None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
+    };
+    // Of several lines the first: all of it opens with a press.
+    let line = text::as_is(line);
+    let mut lines = line.lines();
+    let first = lines.next().unwrap_or_default().trim_end_matches('␊').trim_end();
+    if lines.any(|more| !more.trim().is_empty()) { format!("{first} …") } else { first.to_owned() }
+}
+
+/// What the row of a card that is over says of what it asked, opened: the
+/// questions with their answers, a command whole. Of one still open its card
+/// says it.
+pub(super) fn settled(item: &Item) -> String {
+    if item.str("state") == "open" {
+        return String::new();
+    }
+    if is_given(item) {
+        let answer = item.j.get("answer").cloned().unwrap_or_default();
+        return super::find::read(&given(item, &answer, "", 1e6).0).0;
+    }
+    let whole = allowed(item);
+    if whole.is_empty() || change_allowed(item).is_some() { asked_for(item) } else { text::as_is(whole) }
+}
+
+/// Whether a card that is over shows its questions, each with what was
+/// answered.
+fn is_given(item: &Item) -> bool {
+    item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty()
 }
 
 /// How long the words of a folded line stand at least while a turn runs, in
@@ -1223,27 +1298,10 @@ impl<'a> Builder<'a> {
                 None => "Answered".into(),
             }
         };
-        // A change goes by its file's name.
-        let whole = allowed(item);
-        let last = |folder: &str| folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
-        let several = crate::app::page::names(&folders_of(item).map(last).collect::<Vec<_>>());
-        let one = last(item.str("what"));
-        let line = match change_allowed(item) {
-            // The names of all that were asked about.
-            _ if of_trust(item) && !several.is_empty() => several.as_str(),
-            Some(_) => item.str("what"),
-            None if of_trust(item) => one.as_str(),
-            None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
-        };
-        // Of several lines the first: all of it opens with a press.
-        let line = text::as_is(line);
-        let mut lines = line.lines();
-        let first = lines.next().unwrap_or_default().trim_end_matches('␊').trim_end();
-        let code = if lines.any(|more| !more.trim().is_empty()) { format!("{first} …") } else { first.to_owned() };
         // Whose it was, where a sub-agent asked.
         let whose = item.inside.as_ref().and_then(|step| self.c.get(step)).filter(|step| is_agent(step)).map(|step| text::as_is(step.str("what"))).filter(|whose| !whose.is_empty());
         let by = [whose, Some(self.signed(answer.str("by").unwrap_or_default())).filter(|by| !by.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        ran::Answer { said, code, by, yes }
+        ran::Answer { said, code: asked_for(item), by, yes }
     }
 
     /// The items of a turn that runs, or of one opened: what was said and asked
@@ -1252,9 +1310,11 @@ impl<'a> Builder<'a> {
         let opened = self.opened;
         let hides = opened.shows == Steps::HideWorked;
         // Only what was said: no step, no thought, no plan; but a step the
-        // person opened, from the strip of what goes on by itself.
+        // person opened, from the strip of what goes on by itself, and what a
+        // find leads to.
         if opened.shows == Steps::Messages {
-            let shown = inside.iter().copied().filter(|i| refused(i) || i.inside.is_none() && (!is_step(i) && i.kind != "plan" || i.kind == "step" && opened.steps.contains(&i.id)));
+            let known = |i: &Item| if i.kind == "step" { opened.steps.contains(&i.id) } else { i.kind == "thought" && opened.thoughts.contains(&i.id) };
+            let shown = inside.iter().copied().filter(|i| refused(i) || i.inside.is_none() && (!is_step(i) && i.kind != "plan" || known(i)));
             for item in shown.collect::<Vec<&'a Item>>() {
                 self.item(item, 0);
             }
@@ -1545,7 +1605,7 @@ impl<'a> Builder<'a> {
                     self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code: String::new(), by, yes }, None);
                     return;
                 }
-                if item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty() {
+                if is_given(item) {
                     let answer = item.j.get("answer").cloned().unwrap_or_default();
                     let by = self.signed(answer.str("by").unwrap_or_default());
                     let (laid, tops) = given(item, &answer, &by, width - indent - GIVEN_LEFT);
@@ -1562,7 +1622,7 @@ impl<'a> Builder<'a> {
                     self.change(item, indent);
                 } else if open {
                     let room = width - indent - 25.;
-                    let lines: Rc<[BoxLine]> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
+                    let lines: Rc<[BoxLine]> = code_lines(&text::as_is(whole), room).into();
                     let height = 20. + lines.len() as f64 * 18.;
                     self.y += 5.;
                     self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None }, None);
@@ -1597,7 +1657,7 @@ impl<'a> Builder<'a> {
                     (Some(from), Some(to)) => format!("{} → {} tokens", tokens(from), tokens(to)),
                     _ => String::new(),
                 };
-                self.push(item, 0, Kind::Divider, DIVIDER, 0., width, Body::Divider { label: "Conversation compacted".into(), sizes, running: false }, None);
+                self.push(item, 0, Kind::Divider, DIVIDER, 0., width, Body::Divider { label: COMPACTED.into(), sizes, running: false }, None);
             }
             // The plan's own note while its stop stands (0.30): the line
             // over the field is the one card of it, the turn's fold its
@@ -1759,7 +1819,7 @@ impl<'a> Builder<'a> {
         // all: opened, the command stands whole over its output.
         let whole = copied(item);
         let whole = whole.trim_end();
-        let what = line_of(item).unwrap_or(whole).trim_end().lines().next().unwrap_or_default().to_owned();
+        let what = line(item).to_owned();
         let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
         let cut = verb == "run" && (about.is_some() || what != whole || across() > to - from);

@@ -17,15 +17,65 @@ const LAST: usize = 5;
 /// whole output is copied.
 pub const LOG: &str = "Not all of it is here · Copy Log Path";
 
-/// What a step printed, without the line its agent puts before that of how
-/// it ended, where the step's own line says so.
+/// What a step printed, as its box shows it.
 pub fn said(item: &Item) -> &str {
-    let out = item.str("out");
-    match item.j.num("exit").and_then(|exit| out.strip_prefix(&format!("Exit code {exit}"))) {
-        Some("") => "",
-        Some(rest) => rest.strip_prefix('\n').unwrap_or(out),
-        None => out,
+    crate::chat::printed::said(&item.j)
+}
+
+/// A row of what a step printed: the line it is of, its letters in their
+/// looks, and where they begin in all of it, behind so many that set it in.
+pub struct PrintedRow {
+    of: usize,
+    look: printed::Row,
+    at: usize,
+    set_in: usize,
+}
+
+impl PrintedRow {
+    pub fn line(&self) -> BoxLine {
+        BoxLine { text: printed::words(&self.look), look: self.look.clone(), at: self.at, set_in: self.set_in, ..BoxLine::default() }
     }
+
+    /// Where the next begins, of the same line.
+    pub fn end(&self) -> usize {
+        self.at + self.look.iter().map(|(words, _)| words.len()).sum::<usize>().saturating_sub(self.set_in)
+    }
+}
+
+/// What a step printed in rows at most `width` points wide: a line longer than
+/// that goes on in the next, two letters in.
+pub fn rows_of(out: &str, width: f64) -> Vec<PrintedRow> {
+    let (mut rows, mut from) = (vec![], 0);
+    for (of, line) in printed::lines(out).iter().enumerate() {
+        for (k, look) in printed::wrap(line, width, usize::MAX).into_iter().enumerate() {
+            let row = PrintedRow { of, look, at: from, set_in: if k > 0 { 2 } else { 0 } };
+            from = row.end();
+            rows.push(row);
+        }
+        from += 1;
+    }
+    rows
+}
+
+/// A command as its rows have it.
+pub fn as_run(command: &str) -> String {
+    let line = |line: &str| text::as_is(&line.trim_end_matches('\r').replace('\t', "    "));
+    command.trim_end().split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The rows of a command, each with where its letters begin in that, behind
+/// the sign of a shell.
+fn ran_rows(command: &str, width: f64) -> Vec<BoxLine> {
+    let (whole, mut from, mut lines) = (as_run(command), 0, vec![]);
+    for inks in command::rows(command, width) {
+        let text: String = inks.iter().map(|(words, _)| words.as_str()).collect();
+        let row = BoxLine { text, inks, sign: RAN, at: from, set_in: 2, ..BoxLine::default() };
+        // The next is of the same line, or behind its end.
+        from = row.own().end;
+        from += usize::from(whole[from.min(whole.len())..].starts_with('\n'));
+        lines.push(row);
+    }
+    lines
 }
 
 /// Whether the chat's program left out some of what a step printed, and has
@@ -119,15 +169,9 @@ struct Of {
 #[derive(Debug)]
 pub(super) struct Kept(Of, Made);
 
-/// The rows of what a step printed, each with the line it is of: a line
-/// longer than `width` goes on in the next.
-fn rows_of(lines: &[printed::Row], width: f64) -> Vec<(usize, printed::Row)> {
-    lines.iter().enumerate().flat_map(|(k, line)| printed::wrap(line, width, usize::MAX).into_iter().map(move |row| (k, row))).collect()
-}
-
-/// The same as they stand in a box.
-fn shown(rows: &[(usize, printed::Row)]) -> Vec<BoxLine> {
-    rows.iter().map(|(_, look)| BoxLine { text: printed::words(look), look: look.clone(), ..BoxLine::default() }).collect()
+/// Rows of what a step printed, as they stand in a box.
+fn shown(rows: &[PrintedRow]) -> Vec<BoxLine> {
+    rows.iter().map(PrintedRow::line).collect()
 }
 
 /// The box of `item`, its words `width` points wide: `ran` is its command,
@@ -136,12 +180,12 @@ fn shown(rows: &[(usize, printed::Row)]) -> Vec<BoxLine> {
 fn made(item: &Item, width: f64, ran: Option<&str>, whole: bool, fit: usize, prints: bool) -> Made {
     let mut lines = vec![];
     if let Some(ran) = ran {
-        let mut rows = command::rows(ran, width);
+        let mut rows = ran_rows(ran, width);
         let more = rows.len().saturating_sub(RAN_FIT);
         if more > 1 && !whole {
             rows.truncate(RAN_FIT);
         }
-        lines.extend(rows.into_iter().map(|inks| BoxLine { text: inks.iter().map(|(words, _)| words.as_str()).collect(), inks, sign: RAN, ..BoxLine::default() }));
+        lines.extend(rows);
         if more > 1 {
             lines.push(note(if whole { "Show Less".into() } else { lines_of(more, "more") }, CUT));
         }
@@ -174,24 +218,23 @@ fn made(item: &Item, width: f64, ran: Option<&str>, whole: bool, fit: usize, pri
 /// The rows of what a step printed that are in sight, and how many of its
 /// lines are left out before them, or behind those of what was read.
 fn in_rows(item: &Item, width: f64, fit: usize, run: bool) -> (Vec<BoxLine>, usize) {
-    let all = printed::lines(said(item));
-    let rows = rows_of(&all, width);
+    let rows = rows_of(said(item), width);
     // The line that says of one that is left out is as high as that.
     let skipped = Some(rows.len().saturating_sub(fit)).filter(|n| *n > 1).unwrap_or(0);
     if skipped == 0 {
         return (shown(&rows), 0);
     }
     if !run {
-        return (shown(&rows[..rows.len() - skipped]), rows[rows.len() - 1].0 + 1 - rows[rows.len() - skipped].0);
+        return (shown(&rows[..rows.len() - skipped]), rows[rows.len() - 1].of + 1 - rows[rows.len() - skipped].of);
     }
-    let plain = |skipped: usize| (shown(&rows[skipped..]), rows[skipped - 1].0 + 1);
+    let plain = |skipped: usize| (shown(&rows[skipped..]), rows[skipped - 1].of + 1);
     if !mended::bad(&item.j) {
         return plain(skipped);
     }
     // Why it failed stands in sight, over its end.
-    let words: Vec<String> = all.iter().map(printed::words).collect();
+    let words: Vec<String> = printed::lines(said(item)).iter().map(printed::words).collect();
     let Some(why) = cause::of(&words) else { return plain(skipped) };
-    let at = |line: usize| rows.partition_point(|(k, _)| *k < line);
+    let at = |line: usize| rows.partition_point(|row| row.of < line);
     let (from, to) = (at(why.start), at(why.end).min(at(why.start) + FIT));
     if from >= skipped {
         return plain(skipped);
@@ -199,12 +242,12 @@ fn in_rows(item: &Item, width: f64, fit: usize, run: bool) -> (Vec<BoxLine>, usi
     let from = if from == 1 { 0 } else { from };
     let last = if fit > FIT { skipped } else { rows.len() - LAST };
     if to + 1 >= last {
-        return (shown(&rows[from..]), rows[from].0);
+        return (shown(&rows[from..]), rows[from].of);
     }
     let mut seen = shown(&rows[from..to]);
-    seen.push(note(lines_of(rows[last - 1].0 + 1 - rows[to].0, "more"), BETWEEN));
+    seen.push(note(lines_of(rows[last - 1].of + 1 - rows[to].of, "more"), BETWEEN));
     seen.extend(shown(&rows[last..]));
-    (seen, rows[from].0)
+    (seen, rows[from].of)
 }
 
 impl<'a> Builder<'a> {
@@ -226,7 +269,7 @@ impl<'a> Builder<'a> {
     pub(super) fn last_printed(&mut self, item: &'a Item, width: f64) -> Rc<[BoxLine]> {
         let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit: LIVE, ran: false, whole: false, prints: true };
         let last = || {
-            let rows = rows_of(&printed::lines(item.str("out")), width);
+            let rows = rows_of(item.str("out"), width);
             Made { lines: shown(&rows[rows.len().saturating_sub(LIVE)..]).into(), more: None, side: None, brings: false }
         };
         self.kept(item, 8, of, last).lines

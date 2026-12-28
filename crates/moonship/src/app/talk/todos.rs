@@ -120,16 +120,17 @@ pub(super) fn step(step: &crate::chat::js::J) -> (String, State) {
     (words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned(), state)
 }
 
+/// The letters of a step's words: the one under way is strong.
+pub(super) fn letters(state: State) -> Style {
+    if state == State::Doing { Style::Name } else { Style::Quiet }
+}
+
 /// Draws a step in the row `r`: done, it is struck through; under way it is
 /// strong, with a ring while the agent `works`.
 pub(super) fn paint_step(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (words, state): (&str, State), works: bool, spin: u8) {
     let c = &t.chrome;
     let sign = Rect { width: p.px(15.), ..r };
-    let (style, ink) = match state {
-        State::Done => (Style::Quiet, c.tertiary),
-        State::Doing => (Style::Name, c.label),
-        State::Next => (Style::Quiet, c.label),
-    };
+    let (style, ink) = (letters(state), if state == State::Done { c.tertiary } else { c.label });
     match state {
         State::Done => p.sized(sign, Icon::Complete, 15., c.tertiary),
         State::Doing if works => p.sized(sign, Icon::Spinner(spin), 15., t.accent()),

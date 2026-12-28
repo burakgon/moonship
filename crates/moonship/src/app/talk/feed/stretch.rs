@@ -187,6 +187,35 @@ fn rows<'b>(steps: &[&'b Item], now: &HashSet<&str>) -> Vec<Vec<&'b Item>> {
     rows
 }
 
+/// Which edits have no line of their own, as one goes through a conversation
+/// from its beginning: that of the first of its file says it for them.
+#[derive(Default)]
+pub struct Joined<'a>(HashSet<&'a str>);
+
+impl<'a> Joined<'a> {
+    /// Whether `item`, the next one, is such an edit.
+    pub fn has(&mut self, item: &'a Item) -> bool {
+        if item.inside.is_some() {
+            return false;
+        }
+        if let Some(file) = edited(item) {
+            return !self.0.insert(file);
+        }
+        let goes_on = match item.kind.as_str() {
+            "thought" => true,
+            "step" => only_looked(item),
+            "text" => silent(item),
+            "user" => item.str("state") == "waiting",
+            "ask" => item.str("state") == "open" || item.str("of") == "allow" && !said_no(item),
+            _ => false,
+        };
+        if !goes_on {
+            self.0.clear();
+        }
+        false
+    }
+}
+
 /// Which of `rows` stands for item `id`: its own, or of an edit that of all
 /// edits of its file.
 pub fn row_of(rows: &[Row], conv: &Conversation, id: &str) -> Option<usize> {

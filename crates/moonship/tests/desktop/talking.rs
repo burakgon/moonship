@@ -4309,16 +4309,18 @@ fn find_looks_in_the_whole_chat_and_opens_what_folds_the_match() {
     app.ask("commit per pane");
     see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 1 at i6 0 drawn 1");
     assert!(app.scene().lines().any(|l| l.starts_with("find bar ") && l.contains(" 1 of 1 ") && l.ends_with(" text per pane")), "{}", app.scene());
-    // Return goes to the match before, round at the ends; case aside.
+    // Other words are looked for from what is in sight on, and counted from
+    // the first that was said, case aside. Return goes to the match before,
+    // round at the ends.
     for _ in 0.."per pane".len() {
         press(&mut app, 0x33, 0, ["\u{7f}", "\u{7f}", "\u{7f}"]);
     }
     app.ask("commit FRAMES");
-    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i5 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i1 0 ");
     press(&mut app, 0x24, 0, ["\r", "\r", "\r"]);
-    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i5 0 ");
     press(&mut app, 0x24, SHIFT, ["\r", "\r", "\r"]);
-    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i5 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i1 0 ");
     app.ask("commit  nowhere");
     see(&mut app, "\ntalk-find 1 0 0 0 0 missing drawn 0");
     // Escape puts it away, and the keys are the composer's again, its
@@ -4346,8 +4348,8 @@ fn a_match_in_a_chat_is_shown_clear_of_the_card_and_far_down_a_long_message() {
     app.ask("command 8");
     see(&mut app, "\nfind bar ");
     app.ask("commit needle");
-    // The newest is far down the last answer.
-    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i9 0 ");
+    // The last before what is in sight, the end, is far down that answer.
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i9 0 ");
     let inside = |app: &mut App| {
         let scene = app.scene();
         let (card, feed, line) = (rect_of(&scene, "find bar "), rect_of(&scene, "talk-feed 1 "), rect_of(&scene, "talk-found 1 "));
@@ -4357,15 +4359,15 @@ fn a_match_in_a_chat_is_shown_clear_of_the_card_and_far_down_a_long_message() {
     // Find Next goes up, to the first message of all, and Find Previous
     // back, by the menu's commands as by the card's keys.
     app.ask("command 9");
-    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i1 0 ");
     inside(&mut app);
     app.ask("command 10");
-    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i9 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i9 0 ");
     inside(&mut app);
     // By hand the first row comes out from under the card too, and is at the
     // top again once the card is put away.
     app.ask("command 9");
-    see(&mut app, "\ntalk-find 1 0 0 0 0 2 of 2 at i1 0 ");
+    see(&mut app, "\ntalk-find 1 0 0 0 0 1 of 2 at i1 0 ");
     let feed = rect_of(&app.scene(), "talk-feed 1 ");
     app.ask(&format!("wheel {} {} 900", feed[0] + feed[2] / 2, feed[1] + feed[3] / 2));
     inside(&mut app);

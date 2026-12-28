@@ -52,7 +52,7 @@ const DOCK_BOTTOM: f64 = 18.;
 const FAR: f64 = 48.;
 /// What a match brought into view keeps from the edges of a table wider
 /// than its room, which fade.
-const PAN_AIR: f64 = 20.;
+pub(super) const PAN_AIR: f64 = 20.;
 
 /// Where a chat's parts are, in pixels.
 #[derive(Debug, Clone, Copy)]
@@ -479,7 +479,7 @@ pub struct Talk {
     opened_at: Instant,
     ready: Option<std::time::Duration>,
     /// How far each table that moves sideways was moved, by its row.
-    pans: std::collections::HashMap<(String, u8), Vec<f64>>,
+    pub(super) pans: std::collections::HashMap<(String, u8), Vec<f64>>,
     /// Where the field's caret was drawn, for the input method.
     pub caret: Option<Rect>,
     /// The folders of the workspace beside the one the agent works in, where
@@ -1271,7 +1271,7 @@ impl Talk {
 
     /// Where the feed's content starts, in pixels: at the foot of the feed
     /// while it is shorter.
-    fn origin(&self, frame: &Frame, height: f64) -> f64 {
+    pub(super) fn origin(&self, frame: &Frame, height: f64) -> f64 {
         let room = frame.height();
         if height + self.under_card(frame) <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
     }
@@ -1464,7 +1464,7 @@ impl Talk {
 
     /// Whether the match shown still comes: its page does by itself, and what
     /// is missing of its turn is asked for here.
-    fn find_comes(&mut self) -> bool {
+    pub(super) fn find_comes(&mut self) -> bool {
         match self.find_page() {
             Some((true, _)) => true,
             Some((false, Some(turn))) if self.misses(&turn) => true,
@@ -1474,109 +1474,74 @@ impl Talk {
 
     /// Which match of its find is shown of how many, and whether there is
     /// none: that is not said while older items, or the steps of a turn that
-    /// was told folded, may have one.
+    /// was told folded, may have one, nor which it is while there may be more
+    /// before it.
     pub fn found(&self) -> super::Found {
         let Some(find) = &self.find else { return (None, false) };
         let (count, missing) = find.count();
-        (count, missing && !find.looks() && !(find.reads_all() && (self.has_older() || self.turns_come())))
-    }
-
-    /// Opens what folds the match shown, its turn, its run of steps or its
-    /// thought, and brings it into view, a third down the feed: the line it
-    /// is in, as a message can be longer than the feed is high. A table wider
-    /// than its room moves as far as it must. Once for each that comes.
-    pub fn show_found(&mut self, frame: &Frame) {
-        if self.find_comes() || !self.find.as_mut().is_some_and(|find| std::mem::take(&mut find.comes)) {
-            return;
-        }
-        let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
-        self.open_found(&id);
-        self.bring(frame, &id);
-        if self.awaits(frame, &id) {
-            self.find.iter_mut().for_each(|find| find.comes = true);
-            return;
-        }
-        let Some((k, n, part)) = self.found_line(frame) else { return };
-        let brought = self.brought(frame);
-        let Some(row) = self.built.as_ref().and_then(|(_, built)| built.rows.get(k)) else { return };
-        let Some((laid, line)) = laid_of(row).and_then(|laid| Some((laid, laid.lines.get(n)?))) else { return };
-        self.top = row.y + text_top(row) + line.y - brought;
-        if let Some(at) = usize::from(line.pan).checked_sub(1)
-            && let Some(pan) = laid.pans.get(at)
-        {
-            let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
-            offsets.resize(laid.pans.len(), 0.);
-            // Its start, where it is wider than the room.
-            let most = line.x + x_at(line, part.start) - pan.x - PAN_AIR;
-            let least = line.x + x_at(line, part.end) - pan.x + PAN_AIR - pan.room;
-            offsets[at] = offsets[at].max(least).min(most).clamp(0., pan.most());
-        }
-    }
-
-    /// The line the match shown begins on, by its row and its number there,
-    /// and the match's characters on it: none while what it is in is folded,
-    /// or has no words of its own.
-    fn found_line(&mut self, frame: &Frame) -> Option<(usize, usize, std::ops::Range<usize>)> {
-        let (query, (id, nth)) = self.find.as_ref().and_then(|f| Some((f.query.clone(), f.current().cloned()?)))?;
-        let at = self.rows(frame.width()).rows.iter().position(|row| row.id == id && laid_of(row).is_some())?;
-        self.materialize(at);
-        let row = self.built.as_ref()?.1.rows.get(at)?;
-        let (line, part) = super::find::on_lines(laid_of(row)?, &query).get(nth)?.first()?.clone();
-        Some((at, line, part))
+        let comes = self.has_older() || self.turns_come();
+        (count.filter(|_| !(find.looks() && comes)), missing && !find.looks() && !(find.reads_all() && comes))
     }
 
     /// How far down the feed what is brought into view comes: a third, and
     /// clear of the find's card.
-    fn brought(&self, frame: &Frame) -> f64 {
+    pub(super) fn brought(&self, frame: &Frame) -> f64 {
         (frame.height() * 0.35).max(self.under_card(frame))
     }
 
     /// Opens what folds item `id` and brings it into view, a third down
-    /// the feed.
+    /// the feed: a long message whole.
     pub(super) fn bring(&mut self, frame: &Frame, id: &str) {
+        let width = frame.width();
+        if self.conv.get(id).is_some() && self.opened.whole.insert(id.to_owned()) {
+            self.opened.rev += 1;
+        }
+        self.open_to(width, id);
+        let Some(y) = self.row_for(width, id).map(|(_, y)| y) else { return };
+        self.follow = false;
+        self.read.moves();
+        self.top = y - self.brought(frame);
+    }
+
+    /// The row that stands for item `id`, and where it begins.
+    pub(super) fn row_for(&mut self, width: f64, id: &str) -> Option<(usize, f64)> {
+        self.rows(width);
+        let rows = &self.built.as_ref()?.1.rows;
+        feed::row_of(rows, &self.conv, id).map(|at| (at, rows[at].y))
+    }
+
+    /// Opens what folds item `id`: its turn, the line that stands for it and
+    /// other steps, the step of the sub-agent it is of, or its own words where
+    /// it is a thought.
+    pub(super) fn open_to(&mut self, width: f64, id: &str) {
         let id = id.to_owned();
         let Some(item) = self.conv.get(&id) else { return };
         // What a sub-agent did lies in its step, and that in a turn.
         let step = item.inside.clone();
         let outer = step.as_ref().and_then(|step| self.conv.get(step)).unwrap_or(item);
         let (turn, thought, outer) = (outer.turn.clone(), item.kind == "thought", outer.id.clone());
-        // A long message found is shown whole.
-        if self.opened.whole.insert(id.clone()) {
-            self.opened.rev += 1;
-        }
         if let Some(step) = step
             && self.opened.steps.insert(step)
         {
             self.opened.rev += 1;
         }
-        let width = frame.width();
         if thought && self.opened.thoughts.insert(id.clone()) {
             self.opened.rev += 1;
         }
-        let row = |t: &mut Self| {
-            t.rows(width);
-            let rows = &t.built.as_ref()?.1.rows;
-            feed::row_of(rows, &t.conv, &id).map(|at| rows[at].y)
+        let Some(turn) = turn.filter(|_| self.row_for(width, &id).is_none()) else { return };
+        self.open_turn(&turn);
+        // The line that stands for it opens, and no other.
+        let lines = match self.row_for(width, &id) {
+            None => self.built.as_ref().map_or(Vec::new(), |(_, built)| feed::lines_near(&built.rows, &self.conv, &outer)),
+            Some(_) => return,
         };
-        let mut y = row(self);
-        if y.is_none() && let Some(turn) = turn {
-            self.open_turn(&turn);
-            y = row(self);
-            // The line that stands for it opens, and no other.
-            let lines = if y.is_none() { feed::lines_near(&self.rows(width).rows.clone(), &self.conv, &outer) } else { Vec::new() };
-            for line in lines.into_iter().map(Act::Run) {
-                self.opened.toggle(&line);
-                y = row(self);
-                if y.is_some() {
-                    break;
-                }
-                self.opened.toggle(&line);
+        for line in lines.into_iter().map(Act::Run) {
+            self.opened.toggle(&line);
+            if self.row_for(width, &id).is_some() {
+                return;
             }
+            self.opened.toggle(&line);
         }
-        let Some(y) = y else { return };
-        self.follow = false;
-        self.read.moves();
-        self.top = y - self.brought(frame);
     }
 
     /// Opens a turn, at one of its steps with what that printed, else at its
@@ -2189,8 +2154,6 @@ impl Talk {
         if let Some(find) = &mut self.find {
             find.refresh(&self.conv);
         }
-        let query = self.find.as_ref().map(|f| f.query.clone()).filter(|q| !q.is_empty());
-        let current = self.find.as_ref().and_then(|f| f.current().cloned());
         let mut drawn = 0;
         let noted = self.plans_noted();
         let read = self.read_now().cloned();
@@ -2213,7 +2176,7 @@ impl Talk {
                 (Some(Hit::Act(h)), Some(a)) => h == a,
                 _ => false,
             };
-            let found = query.as_deref().map(|q| (q, current.as_ref().filter(|(id, _)| *id == row.id).map(|(_, n)| *n)));
+            let found = self.lits(row);
             let (pictures, waker) = (&mut self.pictures, &self.waker);
             let mut want = |chip: &feed::Chip, w: i32, h: i32| {
                 let source = match &chip.of {
@@ -2259,17 +2222,12 @@ impl Talk {
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
             turns |= super::ran::turns(&row.body) || super::pulls::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
-            // A step has the match shown in its line, or in the box under it;
-            // a thought, whose line is the same, in its own words.
-            if matches!((&row.body, found), (Body::Step { .. }, Some((_, Some(_))))) && self.conv.get(&row.id).is_some_and(|item| item.kind == "step") {
-                p.fill(Rect { x: words.x - px(8.), width: words.width + px(16.), ..words }, 7., tint(t.chrome.status[2], if t.is_dark() { 0x38 } else { 0x4c }));
-                drawn += 1;
-            }
             let pans = self.pans.get(&(row.id.clone(), row.part)).map_or(&[][..], Vec::as_slice);
             if let Some(read) = read.as_ref().filter(|read| read.lit.item == row.id) {
                 super::aloud::light(p, t, row, read, (x, y), frame.feed, pans);
             }
-            drawn += paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), found), pans, &mut want);
+            drawn += found.0.len();
+            paint_row(row, k, p, t, x, y, frame, spin, &near, (selection.as_ref(), &found), pans, &mut want);
             if let Some((sheet, false)) = &sheet {
                 self.plans.paint_cards(p, t, sheet, on, self.focused);
                 p.marks.push(Mark::Clip(Some(frame.feed)));
@@ -2322,14 +2280,12 @@ impl Talk {
             let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
             let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
         }
-        if let Some((k, n, part)) = self.found_line(frame)
+        if let Some((k, lit)) = self.found_place(frame.width())
             && let Some(row) = self.built.as_ref().and_then(|(_, built)| built.rows.get(k))
-            && let Some(line) = laid_of(row).and_then(|laid| laid.lines.get(n))
+            && let Some([x, y, wide, high]) = lit.parts.first()
         {
             let px = |v: f64| (v * frame.scale).round() as i32;
-            let (from, to) = (x_at(line, part.start), x_at(line, part.end));
-            let x = row.x + text_left(row) + line.x + from - shift(line, self.pans_of(row));
-            let _ = writeln!(out, "talk-found {} {} {} {} {}", self.terminal, frame.column.x + px(x), px(origin + row.y + text_top(row) + line.y), px(to - from), px(line.height));
+            let _ = writeln!(out, "talk-found {} {} {} {} {}", self.terminal, frame.column.x + px(row.x + x), px(origin + row.y + y), px(*wide), px(*high));
         }
         match &self.hover {
             Some(Hit::Act(Act::Copy(id))) => {
@@ -2972,10 +2928,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     row.act.clone().map(Hit::Act)
 }
 
-#[allow(clippy::too_many_arguments)]
-/// A row drawn; how many matches of a find it shows. `marked` is what is
-/// selected, and what is looked for with the match shown, if in this row.
-type Marked<'s> = (Option<&'s (Point, Point)>, Option<(&'s str, Option<usize>)>);
+/// What is marked in a row: what is selected, and what is looked for, with
+/// the match shown where it is of the same item.
+type Marked<'s> = (Option<&'s (Point, Point)>, &'s (Vec<super::found::Lit>, Option<usize>));
 
 /// What of a row the pointer is over: what a press does there, the code it
 /// would copy, whether the row shows its own button to copy; and what was
@@ -2996,8 +2951,7 @@ struct Near<'s> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, near: &Near<'_>, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) -> usize {
-    let mut shown = 0;
+fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, frame: &Frame, spin: u8, near: &Near<'_>, (selection, found): Marked<'_>, pans: &[f64], want: &mut dyn FnMut(&feed::Chip, i32, i32) -> Result<u64, bool>) {
     let c = &t.chrome;
     let scale = frame.scale;
     let px = |v: f64| (v * scale).round() as i32;
@@ -3005,6 +2959,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     let h = px(row.height);
     let clip = frame.feed;
     let (lit, hovered, hover) = (near.lit, near.act, (near.code, near.copied));
+    let light = |p: &mut Paint<'_, '_>| super::found::light(p, t, found, (x, y), clip);
     let copies = |p: &mut Paint<'_, '_>| {
         let Some((left, top)) = copy_place(row).filter(|_| near.over) else { return };
         let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
@@ -3078,7 +3033,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let inner = intersect(clip, Rect { y: y + px(4.), height: px(high - 12.), ..bubble });
             p.marks.push(Mark::Clip(Some(inner)));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
-            shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), inner, pans);
+            light(p);
             text::paint(laid, p, t, x + px(14.), y + px(9.), inner, hover, pans);
             p.marks.push(Mark::Clip(Some(clip)));
             if high < laid.height + 18. - 0.5 {
@@ -3107,7 +3062,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.marks.push(Mark::Clip(Some(inner)));
             super::shown::paint(laid, p, t, (x, y), inner, want);
             selected(laid, k, selection, p, t, x, y, scale);
-            shown += found_in(laid, found, p, t, x, y, inner, pans);
+            light(p);
             text::paint(laid, p, t, x, y, inner, hover, pans);
             super::visual::paint(laid, near.pages, near.code, p, t, (x, y), inner);
             if near.over {
@@ -3122,7 +3077,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Text { laid } | Body::Thought { laid } => {
             super::shown::paint(laid, p, t, (x, y), clip, want);
             selected(laid, k, selection, p, t, x, y, scale);
-            shown += found_in(laid, found, p, t, x, y, clip, pans);
+            light(p);
             text::paint(laid, p, t, x, y, clip, hover, pans);
             super::visual::paint(laid, near.pages, near.code, p, t, (x, y), clip);
             if near.over {
@@ -3184,6 +3139,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             } else {
                 p.sized(icon_box, *icon, 15., ink.rgb(t));
             }
+            light(p);
             let (from, to) = feed::step_room(row.width, verb, right, *stop);
             // The button that copies what it did stands after its words.
             let end = if near.over && !what.is_empty() { to - feed::FOOT } else { to };
@@ -3215,6 +3171,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let r = Rect { x, y, width: w, height: h };
             super::change::paint(laid, p, t, r, clip);
             p.marks.push(Mark::Clip(Some(intersect(r, clip))));
+            light(p);
             selected(laid, k, selection, p, t, x, y, scale);
             text::paint(laid, p, t, x, y, clip, hover, pans);
             if let Some(more) = more {
@@ -3228,6 +3185,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Box { lines, more, out } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 11., tint(c.label, printed::BOX));
+            light(p);
             let tops = feed::Tops::of(lines, more.is_some(), *out);
             let at = |top: f64| Rect { x: r.x + px(13.), y: r.y + px(top), width: r.width - px(26.), height: px(18.) };
             let says = |p: &mut Paint<'_, '_>, top: f64, words: &str, act: Option<fn(String) -> Act>| {
@@ -3258,8 +3216,12 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             copies(p);
         }
-        Body::Plan { text, state } => super::todos::paint_step(p, t, Rect { x, y, width: w, height: h }, (text, *state), false, spin),
+        Body::Plan { text, state } => {
+            light(p);
+            super::todos::paint_step(p, t, Rect { x, y, width: w, height: h }, (text, *state), false, spin);
+        }
         Body::Note { laid, tone, actions } => {
+            light(p);
             let (icon, ink) = match tone.as_str() {
                 "warn" => (Some(Icon::Question), Ink::Amber),
                 "bad" => (Some(Icon::Warn), Ink::Red),
@@ -3294,12 +3256,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
         }
         Body::Given { laid, tops } => {
+            light(p);
             for top in tops {
                 p.sized(Rect { x, y: y + px(4. + top), width: px(15.), height: px(text::THOUGHT.line) }, Icon::Complete, 15., c.status[3]);
             }
             text::paint(laid, p, t, x + px(feed::GIVEN_LEFT), y + px(4.), clip, hover, pans);
         }
         Body::Answered { said, code, by, yes } => {
+            light(p);
             let r = Rect { x, y, width: w, height: h };
             p.sized(Rect { width: px(15.), ..r }, if *yes { Icon::Complete } else { Icon::Close }, 15., if *yes { c.status[3] } else { c.tertiary });
             let mut at = x + px(23.);
@@ -3352,6 +3316,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.text(Rect { x: x + px(at + wide + 4.), width: w - px(at + wide + 4.), ..r }, feed::BECOMES, Style::Entry, Align::Start, crate::app::look::link_ink(t));
         }
         Body::Other { title } => {
+            light(p);
             p.text(Rect { x, y, width: w, height: h }, title, Style::Fold, Align::Start, c.secondary);
         }
         Body::Now { text, time, opens } => {
@@ -3370,7 +3335,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Told(told) => {
             selected(&told.laid, k, selection, p, t, x + px(feed::TOLD), y + px(super::arriving::TOP), scale);
-            shown += found_in(&told.laid, found, p, t, x + px(feed::TOLD), y + px(super::arriving::TOP), clip, pans);
+            light(p);
             told.paint(p, t, (x, y), frame, hovered);
         }
         // A rule over the whole column, its word in the middle.
@@ -3385,6 +3350,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         // Centred: the ring (turning while under way), the words and the
         // sizes, and a short rule on each side that fades toward them.
         Body::Divider { label, sizes, running } => {
+            light(p);
             let words = if sizes.is_empty() { label.clone() } else { format!("{label} · {sizes}") };
             let lead = if *running { px(22.) } else { 0 };
             let wide = (px(Style::Note.wide(&words) + 8.) + lead).min(w - px(80.)).max(0);
@@ -3404,7 +3370,6 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
         }
     }
-    shown
 }
 
 /// The files and pictures of a row, from its corner: a picture as itself,
@@ -3490,36 +3455,6 @@ pub(super) fn x_at(line: &text::Line, count: usize) -> f64 {
         left -= n;
     }
     line.runs.last().map_or(0., |r| r.x + r.width)
-}
-
-/// The matches of a find in a row's text, under it, the one shown
-/// brighter, each on every line it is on; how many.
-#[allow(clippy::too_many_arguments)]
-fn found_in(laid: &text::Laid, found: Option<(&str, Option<usize>)>, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip: Rect, pans: &[f64]) -> usize {
-    let Some((query, current)) = found else { return 0 };
-    let scale = p.scale;
-    let px = |v: f64| (v * scale).round() as i32;
-    let found = super::find::on_lines(laid, query);
-    for (nth, lines) in found.iter().enumerate() {
-        let alpha = match (current == Some(nth), t.is_dark()) {
-            (true, true) => 0x90,
-            (true, false) => 0xb0,
-            (false, true) => 0x38,
-            (false, false) => 0x4c,
-        };
-        for (n, part) in lines {
-            let line = &laid.lines[*n];
-            let (from, to) = (x_at(line, text::whole(line, part.start, false)), x_at(line, text::whole(line, part.end, true)));
-            let at = Rect { x: x + px(line.x + from - 1. - shift(line, pans)), y: y + px(line.y + 1.), width: px(to - from + 2.).max(1), height: px(line.height - 2.) };
-            // In a table that moves sideways, none beyond its room.
-            let table = usize::from(line.pan).checked_sub(1).and_then(|pan| laid.pans.get(pan)).map(|pan| Rect { x: x + px(pan.x), width: px(pan.room), ..at });
-            let at = table.map_or(at, |room| intersect(at, room));
-            if at.width > 0 && intersect(at, clip).height > 0 {
-                p.fill(at, 3., tint(t.chrome.status[2], alpha));
-            }
-        }
-    }
-    found.len()
 }
 
 /// The part of a row's text a selection covers, under it.
@@ -3872,7 +3807,7 @@ mod tests {
             for act in [Some(Act::Turn("t".into())), None] {
                 let mut marks = Vec::new();
                 let fold = Row { act, ..row(width, Body::Fold { label: "Worked for 1 m 12 s · 2 steps".into(), open: false, warn: false }) };
-                paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, None), &[], &mut |_, _, _| Err(false));
+                paint_row(&fold, 0, &mut Paint { marks: &mut marks, scale: 1. }, &crate::app::theme::DARK, 0, 0, &frame, 0, &near, (None, &Default::default()), &[], &mut |_, _, _| Err(false));
                 let arrows: Vec<i32> = marks.iter().filter_map(|m| if let Mark::Icon { x, side, .. } = m { Some(x + i32::from(*side)) } else { None }).collect();
                 assert!(arrows.len() == usize::from(fold.act.is_some()) && arrows.iter().all(|end| f64::from(*end) <= width), "{width}: {arrows:?}");
             }
