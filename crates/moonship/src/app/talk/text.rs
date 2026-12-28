@@ -268,37 +268,53 @@ pub fn as_is(text: &str) -> String {
     out
 }
 
+/// The first character of `rest`, or all of the name that `as_is` gave one:
+/// what no row ends in the middle of.
+fn unit(rest: &str) -> &str {
+    let name = rest.strip_prefix("‹U+").and_then(|code| {
+        let digits = code.bytes().take(6).take_while(u8::is_ascii_hexdigit).count();
+        (digits >= 4 && code[digits..].starts_with('›')).then_some("‹U+".len() + digits + '›'.len_utf8())
+    });
+    &rest[..name.or_else(|| Some(rest.chars().next()?.len_utf8())).unwrap_or(0)]
+}
+
+/// How wide a letter is in a style that has them all as wide.
+fn cell(style: Style) -> Option<f64> {
+    matches!(style, Style::Mono | Style::MonoStrong | Style::MonoItalic | Style::Diff | Style::Code).then(|| wide(style, "0000000000") / 10.)
+}
+
 /// Code in rows at most `width` points wide, broken anywhere a row is
 /// full; a row that goes on from the last starts two characters in.
 pub fn wrap_code(text: &str, style: Style, width: f64) -> Vec<String> {
-    let indent = wide(style, "  ");
+    let cell = cell(style);
+    let wide = |text: &str| cell.filter(|_| text.is_ascii()).map_or_else(|| wide(style, text), |cell| cell * text.len() as f64);
+    let indent = wide("  ");
     let mut rows = vec![];
     for line in text.split('\n') {
         let mut row = String::new();
         let mut used = 0.;
         let mut rest = line;
-        let mut goes_on = false;
-        while let Some(c) = rest.chars().next() {
-            // A character named by `as_is` is not broken.
-            let unit = match rest.find('›') {
-                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
-                _ => &rest[..c.len_utf8()],
-            };
+        // Whether it goes on from another, and has more than blanks.
+        let (mut goes_on, mut says) = (false, false);
+        while !rest.is_empty() {
+            let unit = unit(rest);
             rest = &rest[unit.len()..];
-            let w = wide(style, unit);
-            if used + w > width && !row.trim().is_empty() {
+            let w = wide(unit);
+            if used + w > width && says {
                 // After the row's last space, where that leaves it two
                 // thirds full; else where it is full.
                 let start = if goes_on { 2 } else { 0 };
                 goes_on = true;
-                let cut = row[start..].rfind(' ').map(|i| start + i + 1).filter(|&i| wide(style, &row[..i]) >= width * 2. / 3. && i < row.len());
+                let cut = row[start..].rfind(' ').map(|i| start + i + 1).filter(|&i| wide(&row[..i]) >= width * 2. / 3. && i < row.len());
                 let tail = cut.map(|i| row.split_off(i)).unwrap_or_default();
                 rows.push(std::mem::take(&mut row));
+                says = !tail.trim().is_empty();
                 row.push_str("  ");
                 row.push_str(&tail);
-                used = indent + wide(style, &tail);
+                used = indent + wide(&tail);
             }
             row.push_str(unit);
+            says |= !unit.trim().is_empty();
             used += w;
         }
         rows.push(row);
@@ -332,23 +348,25 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
 /// look `plain`, and at a word where there is one near. A character named by
 /// `as_is` is not broken.
 pub fn wrap_pieces<'a, L: Copy + PartialEq>(pieces: impl IntoIterator<Item = (&'a str, L)>, plain: L, style: Style, width: f64, most: usize) -> Vec<Vec<(String, L)>> {
-    // Letters that are all as wide as each other are measured once.
-    let cell = matches!(style, Style::Mono | Style::MonoStrong | Style::MonoItalic | Style::Diff | Style::Code).then(|| wide(style, "0000000000") / 10.);
+    let cell = cell(style);
     let wide = |text: &str| cell.filter(|_| text.is_ascii()).map_or_else(|| wide(style, text), |cell| cell * text.len() as f64);
+    // The others are measured once each.
+    let mut known: HashMap<&str, f64> = HashMap::new();
     let indent = wide("  ");
     let mut rows = vec![];
     let mut row: Vec<(String, L)> = vec![];
     let mut used = 0.;
     for (piece, look) in pieces {
         let mut rest = piece;
-        while let Some(c) = rest.chars().next() {
-            let unit = match rest.find('›').filter(|_| c == '‹') {
-                Some(end) => &rest[..end + '›'.len_utf8()],
-                None => &rest[..c.len_utf8()],
-            };
+        while !rest.is_empty() {
+            // Of letters that are all as wide, as many at once as have room:
+            // a page or a packed script can be one line.
+            let room = cell.map_or(0, |cell| ((width - used) / cell + 1e-6) as usize);
+            let even = rest.bytes().take(room).take_while(u8::is_ascii).count();
+            let unit = if even > 0 { &rest[..even] } else { unit(rest) };
             rest = &rest[unit.len()..];
-            let w = wide(unit);
-            if used + w > width && used > indent + 0.1 {
+            let w = if unit.is_ascii() { wide(unit) } else { *known.entry(unit).or_insert_with(|| wide(unit)) };
+            if even == 0 && used + w > width && used > indent + 0.1 {
                 let word = last_word(&mut row, if rows.is_empty() { 0 } else { 2 }, wide, width);
                 rows.push(std::mem::take(&mut row));
                 if rows.len() == most {
@@ -396,17 +414,15 @@ pub fn named_pieces(row: &str) -> Pieces {
         _ => pieces.push((text.to_owned(), ink)),
     };
     let mut rest = row;
-    while let Some(c) = rest.chars().next() {
-        match rest.find('›') {
-            Some(end) if c == '‹' => {
-                push(&rest[..end + '›'.len_utf8()], Ink::Amber);
-                rest = &rest[end + '›'.len_utf8()..];
-                continue;
-            }
-            _ => {}
-        }
-        let unit = &rest[..c.len_utf8()];
-        push(unit, if matches!(c, '\u{2400}'..='\u{2426}') { Ink::Tertiary } else { Ink::Label });
+    while !rest.is_empty() {
+        let unit = unit(rest);
+        let mut letters = unit.chars();
+        let ink = match (letters.next(), letters.next()) {
+            (_, Some(_)) => Ink::Amber,
+            (Some('\u{2400}'..='\u{2426}'), _) => Ink::Tertiary,
+            _ => Ink::Label,
+        };
+        push(unit, ink);
         rest = &rest[unit.len()..];
     }
     pieces
@@ -1347,6 +1363,35 @@ mod tests {
         let words = wrap_words("To keep this build's numbers", Style::Entry, wide(Style::Entry, "To keep this"));
         assert_eq!(words.join(" "), "To keep this build's numbers");
         assert!(words.len() > 1);
+    }
+
+    /// A page that was fetched, a packed script or data can be one line of
+    /// hundreds of thousands of letters. An opened step has it in rows, and a
+    /// question of what it asks to run, without the window standing still.
+    #[test]
+    fn a_line_of_hundreds_of_thousands_of_letters_is_in_rows_in_a_moment() {
+        let width = wide(Style::Mono, "0000000000") * 10.;
+        let most = std::time::Duration::from_millis(if cfg!(debug_assertions) { 400 } else { 40 });
+        for (name, line) in [
+            ("data", r#"{"city":"Izmir","degrees":31},"#.repeat(10_000)),
+            ("one word", "x".repeat(300_000)),
+            ("other letters", "şehir‹".repeat(50_000)),
+            ("blanks", " ".repeat(300_000) + "x"),
+        ] {
+            let began = std::time::Instant::now();
+            let rows = wrap_pieces([(line.as_str(), 0)], 0, Style::Mono, width, usize::MAX);
+            let took = began.elapsed();
+            assert!(took < most, "{name}: {took:?}");
+            assert!(rows.len() >= line.chars().count() / 100 && rows.iter().flatten().map(|(text, _)| text.trim_start().len()).sum::<usize>() >= line.replace(' ', "").len(), "{name}");
+            let began = std::time::Instant::now();
+            let rows = wrap_code(&line, Style::Mono, width);
+            let took = began.elapsed();
+            assert!(took < most, "{name}, asked: {took:?}");
+            assert!(rows.iter().map(|row| row.trim_start().len()).sum::<usize>() >= line.replace(' ', "").len(), "{name}");
+        }
+        // Only what `as_is` named stays whole, and stands out.
+        assert_eq!(["‹U+202E›b", "‹U+E0001›", "‹U+20›b", "‹words›", "é‹", ""].map(unit), ["‹U+202E›", "‹U+E0001›", "‹", "‹", "é", ""]);
+        assert_eq!(named_pieces("a ‹b› ‹U+200B›␊"), [("a ‹b› ".to_owned(), Ink::Label), ("‹U+200B›".to_owned(), Ink::Amber), ("␊".to_owned(), Ink::Tertiary)]);
     }
 
     #[test]
