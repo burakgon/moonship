@@ -284,7 +284,11 @@ Bir adıma dokununca açılır. Bir komutun yazdırdıkları orada Terminal’de
 kendi renkleriyle durur, uzun satırlar altta sürer; komut çalışırken son
 satırları, kendi kendine çalışanların listesinde de, altında görünür. Bir
 düzenleme değişikliğin tamamını, satırın içinde yeni olanı işaretleyerek
-gösterir; dosyayı açmak için üstündeki adına dokunun.
+gösterir; dosyayı açmak için üstündeki adına dokunun. Okunan bir dosya tam o
+satırlarıyla, bir arama bulduğu yerlerle, bir sunucunun aracı kendisine verilen
+ve geri gelenle, bir web araması da sayfalarıyla açılır; bir satıra ya da yere
+dokununca dosya orada açılır. Komutu, yazdırdıklarını ya da ikisini birden
+kopyalamak için adımı basılı tutun.
 
 **…** menüsündeki **Bul**, katlanmış yerleriyle birlikte bütün konuşmaya bakar:
 en yeni eşleşmeden eskilere gider, eşleşmenin olduğu yeri açar ve sözleri

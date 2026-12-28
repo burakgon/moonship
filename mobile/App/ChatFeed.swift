@@ -88,6 +88,8 @@ final class ChatFeed {
     var answering: Set<String> = []
     /// What stayed behind of its project on another computer, and is brought from this phone.
     @ObservationIgnored let bringing = ChatBringing()
+    /// What the steps opened here hold, as far as their computer was asked for it.
+    @ObservationIgnored let inside = ChatInside()
     /// Quotes and files of the conversation's draft, from a window.
     var extras: ChatDraftExtras {
         get { writing.extras }

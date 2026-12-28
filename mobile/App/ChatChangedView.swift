@@ -30,7 +30,7 @@ struct ChatDiff: View {
         let change = ChatChangedRows.of(diff, letters: Self.letters(room, size: size), numbered: !type.isAccessibilitySize)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(change.files.enumerated()), id: \.offset) { at, file in
-                ChatChangedName(file: file.file, copies: at == 0 ? diff : nil)
+                ChatFileName(file: file.file, copies: at == 0 ? ("Copy Change", ChatChangedRows.copied(diff)) : nil)
                 if file.places.isEmpty { Text("No lines changed").chatFont(size: ChatType.small).foregroundStyle(Ink.secondary).padding(.horizontal, Self.inset) }
                 ChatNumberedLines(places: file.places, room: room)
             }
@@ -56,6 +56,8 @@ struct ChatDiff: View {
 struct ChatNumberedLines: View {
     let places: [ChatChangedRows.Place]
     let room: CGFloat
+    /// What a press on a line does, with its number.
+    var press: ((Int) -> Void)?
     @Environment(\.chatLights) private var lights
     @Environment(\.displayScale) private var screen
 
@@ -83,6 +85,7 @@ struct ChatNumberedLines: View {
                                 .accessibilityAddTraits(.isStaticText)
                         }
                         .background { if part.said.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
+                        .modifier(ChatLinePress(numbers: part.numbers, press: press))
                 }
             }
             .padding(.horizontal, ChatDiff.inset).padding(.vertical, ChatChangedGround.between / 2)
@@ -90,10 +93,35 @@ struct ChatNumberedLines: View {
     }
 }
 
-/// The file whose lines follow: a press opens it, where it is still there. `copies`: the change as Git writes it.
-private struct ChatChangedName: View {
+/// A press on one of several rows of lines, all of them as high.
+private struct ChatLinePress: ViewModifier {
+    /// Of each row the number of its line.
+    let numbers: [Int?]
+    let press: ((Int) -> Void)?
+    @State private var height: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if let press, !numbers.isEmpty {
+            content.contentShape(.rect)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .onTapGesture(coordinateSpace: .local) { at in
+                    let row = Int(at.y / max(1, height / CGFloat(numbers.count)))
+                    if let line = numbers[min(max(0, row), numbers.count - 1)] { press(line) }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The file whose lines follow: a press opens it, where it is still there. `aside`: which of its lines they are;
+/// `copies`: what a press puts on the clipboard, and its name.
+struct ChatFileName: View {
     let file: ChatChanged.File
-    let copies: String?
+    /// Where in the file a press leads, where that is not its beginning.
+    var line: Int?
+    var aside: String?
+    let copies: (name: LocalizedStringKey, words: String)?
     @Environment(\.codeFiles) private var files
     @Environment(\.openURL) private var open
 
@@ -104,7 +132,7 @@ private struct ChatChangedName: View {
                     .truncationMode(.head)
                 Image(systemName: "arrow.forward").chatFont(size: 10).foregroundStyle(Ink.tertiary).accessibilityHidden(true)
             }
-            let link = ChatLink(path: file.path)
+            let link = ChatLink(path: file.path, line: line)
             let name = Text(verbatim: ReviewSource.visible(file.path)).lineLimit(1).truncationMode(.head)
             if !file.isGone, !file.path.isEmpty, files?.holds(link) == true, let url = link.url {
                 Button {
@@ -118,7 +146,8 @@ private struct ChatChangedName: View {
                 name.foregroundStyle(Ink.secondary)
             }
             Spacer(minLength: 8)
-            if let copies { ChatCopyButton(name: "Copy Change", words: ChatChangedRows.copied(copies)).padding(.vertical, -14).padding(.trailing, -14) }
+            if let aside { Text(verbatim: aside).monospacedDigit().foregroundStyle(Ink.secondary).lineLimit(1).fixedSize() }
+            if let copies { ChatCopyButton(name: copies.name, words: copies.words).padding(.vertical, -14).padding(.trailing, -14) }
         }
         .font(.caption.weight(.medium))
         .padding(.horizontal, ChatDiff.inset).frame(minHeight: 32)
@@ -162,6 +191,8 @@ struct ChatChangedGround: TextRenderer {
         let id: Int
         var words = AttributedString()
         var kinds = [ChatChanged.Line.Kind]()
+        /// Of each the number of its line.
+        var numbers = [Int?]()
         /// What VoiceOver reads of them.
         var said = ""
     }
@@ -249,6 +280,7 @@ struct ChatChangedGround: TextRenderer {
                 let at = parts.count - 1
                 if !parts[at].kinds.isEmpty { parts[at].words += AttributedString("\n") }
                 parts[at].kinds.append(line.kind)
+                parts[at].numbers.append(line.number)
                 parts[at].words += gutter.words(line, first: k == 0)
                 parts[at].words += painted(line, row, tones?[n] ?? [])
                 if k == 0 {

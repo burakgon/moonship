@@ -511,7 +511,7 @@ import UIKit
         func height(_ more: [String: Any], open: Bool) throws -> CGFloat {
             let json: [String: Any] = ["id": "r", "kind": "step", "verb": "run", "title": "Ran", "what": "rm -rf x"]
             let item = try #require(ChatItem(json: json.merging(more) { $1 }))
-            let row = ChatStep(item: item, open: open, host: host, terminal: terminal, feed: feed) {}
+            let row = ChatStep(item: item, open: open, host: host, terminal: terminal, feed: feed) { _ in }
             return UIHostingController(rootView: row.environment(fleet))
                 .sizeThatFits(in: CGSize(width: 370, height: 10_000)).height
         }
@@ -540,7 +540,7 @@ import UIKit
             step("c", ["verb": "read", "title": "Read", "short": "list.rs", "state": "done"]),
         ]
         func row(_ item: ChatItem) -> some View {
-            ChatStep(item: item, open: false, host: host, terminal: terminal, feed: feed) {}
+            ChatStep(item: item, open: false, host: host, terminal: terminal, feed: feed) { _ in }
         }
         func height(_ view: some View) -> CGFloat {
             UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 370, height: 10_000)).height

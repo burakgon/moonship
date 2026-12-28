@@ -259,7 +259,10 @@ Tap a step to open it. What a command printed has its own colours there, as in
 a Terminal, and long lines go on in the next row; while it runs its last lines
 stand under it, also in the list of what works by itself. An edit shows its
 whole change, with what is new within a line marked; tap the name of the file
-over it to open that.
+over it to open that. What was read shows those very lines, a search each place
+it found, a tool of a server what it was given and what came back, and a search
+of the web its pages; a tap on a line or a place opens the file there. Hold a
+step to copy its command, what it printed, or both.
 
 **Find**, in the **…** menu, looks through the whole conversation, also where
 it is folded away: it goes from the newest match to the older ones, opens what

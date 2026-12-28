@@ -562,9 +562,7 @@ struct ChatRowView: View {
         case "thought":
             ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
         default:
-            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed) {
-                toggle(item.id)
-            }
+            ChatStep(item: item, open: feed.opened.contains(item.id), host: host, terminal: terminal, feed: feed, turn: toggle)
         }
     }
 
@@ -1293,7 +1291,8 @@ struct ChatStep: View {
     let host: Computer
     let terminal: Terminal
     let feed: ChatFeed
-    let toggle: () -> Void
+    /// Opens or folds it, or a part of what it holds, by its name.
+    let turn: (String) -> Void
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
@@ -1366,10 +1365,15 @@ struct ChatStep: View {
     /// going on. How it ended is said in it.
     private func head(beside: Bool) -> some View {
         HStack(spacing: 4) {
-            Button(action: toggle) { line(beside: beside) }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(running ? Text("Working") : Text(""))
+            Button {
+                turn(item.id)
+            } label: {
+                line(beside: beside)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { ChatStepMenu(step: item, feed: feed) }
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(running ? Text("Working") : Text(""))
             // Claude Code's lines run beside its turns, and its Stop is not theirs.
             if running, item["stop"]?.bool == true || item.isLine && feed.hello?.agent == "claude" {
                 ChatStopStep(item: item, feed: feed)
@@ -1507,6 +1511,8 @@ struct ChatStep: View {
             }
         } else if item["diff"]?.string?.isEmpty == false {
             ChatDiff(item: item, host: host, terminal: terminal)
+        } else if ChatInside.holds(item) {
+            ChatStepInside(step: item, host: host, terminal: terminal, feed: feed, turn: turn)
         } else if ChatPrinted.shows(item) {
             // What ran, whole, as its line has no room for it; then what it printed.
             ChatPrinted(item: item, feed: feed)

@@ -2591,6 +2591,17 @@
 "%@ earlier" = "önceki %@";
 "%@ more" = "%@ daha";
 "Copy Output" = "Çıktıyı Kopyala";
+"Copy Both" = "İkisini de Kopyala";
+"Copy Path of Its Output" = "Çıktısının Yolunu Kopyala";
+"Show in What Ran" = "Neler Çalıştı’da Göster";
+"The output was not copied: its computer did not send all of it." = "Çıktı kopyalanmadı: bilgisayarı tamamını göndermedi.";
+"It printed more than 1 MB: the last megabyte was copied." = "1 MB’tan fazla yazdırdı: son 1 MB kopyalandı.";
+"This didn’t come. Press again to fetch it." = "Bu gelmedi. Yeniden istemek için tekrar basın.";
+"%lld matches" = "%lld eşleşme";
+"1 more match" = "1 eşleşme daha";
+"%lld more matches" = "%lld eşleşme daha";
+"1 more file" = "1 dosya daha";
+"%lld more files" = "%lld dosya daha";
 "Copy Change" = "Değişikliği Kopyala";
 "Lines not shown" = "Gösterilmeyen satırlar";
 "Show %lld More" = "%lld Tane Daha Göster";

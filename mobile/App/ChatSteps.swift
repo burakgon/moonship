@@ -197,9 +197,12 @@ struct ChatPrinted: View {
                         .padding(.vertical, -14).padding(.trailing, -14)
                         .accessibilityIdentifier("chat-copy-command")
                 }
-                if !lines.isEmpty || more != nil { Rectangle().fill(Ink.rule).frame(height: 1) }
+                if !lines.isEmpty || more != nil || item.state != "doing" { Rectangle().fill(Ink.rule).frame(height: 1) }
             }
             if command { whole(more) }
+            if command, lines.isEmpty, more == nil, item.state != "doing" {
+                Text("No output.").chatFont(size: ChatType.line).foregroundStyle(Ink.secondary)
+            }
             if !lines.isEmpty {
                 Text(PrintedLook(theme, contrast: contrast, quiet: !ran.isEmpty).words(lines))
                     .chatFont(size: ChatType.output, design: .monospaced)
