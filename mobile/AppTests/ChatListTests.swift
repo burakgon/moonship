@@ -528,6 +528,7 @@ import UIKit
         let computer = try await ScriptedComputer([:])
         defer { computer.stop() }
         let host = computer.host
+        let fleet = Fleet(windows: ProfileWindows())
         let terminal = Terminal(id: 5, host: host)
         let feed = terminal.chatFeed()
         let began = Date().timeIntervalSince1970 * 1000 - 180_000
@@ -540,7 +541,7 @@ import UIKit
             step("c", ["verb": "read", "title": "Read", "short": "list.rs", "state": "done"]),
         ]
         func row(_ item: ChatItem) -> some View {
-            ChatStep(item: item, open: false, host: host, terminal: terminal, feed: feed) { _ in }
+            ChatStep(item: item, open: false, host: host, terminal: terminal, feed: feed) { _ in }.environment(fleet)
         }
         func height(_ view: some View) -> CGFloat {
             UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 370, height: 10_000)).height
