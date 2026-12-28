@@ -101,27 +101,27 @@ internal fun LazyListScope.card(key: String, @StringRes title: Int? = null, apar
 }
 
 /** A card of a form in a sheet. All of it is there at once, for what is typed in it keeps the keyboard also where it is scrolled out of sight. A sheet has a ground of
- * its own, and the card is a step above that instead of the plane of a page. */
+ * its own, and the card is a step above that instead of the plane of a page. In a sheet that keeps its [side]s free itself it takes none of them. */
 @Composable
-internal fun SheetCard(@StringRes title: Int? = null, apart: Dp = 16.dp, under: (@Composable ColumnScope.() -> Unit)? = null, rows: CardRows.() -> Unit) {
+internal fun SheetCard(@StringRes title: Int? = null, apart: Dp = 16.dp, side: Dp = Measure.margin, under: (@Composable ColumnScope.() -> Unit)? = null, rows: CardRows.() -> Unit) {
     val held = CardRows().apply(rows).all
     Column {
         if (title == null) Spacer(Modifier.height(apart))
         else SectionTitle(t(title), Modifier.inPage().padding(top = 8.dp, bottom = 2.dp).padding(horizontal = Measure.inset))
-        held.forEachIndexed { at, row -> key(row.key) { Piece(row, first = at == 0, last = at == held.lastIndex, ink.group, ink.rule) } }
-        if (under != null) Under(under)
+        held.forEachIndexed { at, row -> key(row.key) { Piece(row, first = at == 0, last = at == held.lastIndex, ink.group, ink.rule, side) } }
+        if (under != null) Under(under, side)
     }
 }
 
 @Composable
-private fun Under(notes: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.inPage().padding(horizontal = Measure.margin + Measure.inset).padding(top = Measure.gap), Arrangement.spacedBy(6.dp), content = notes)
+private fun Under(notes: @Composable ColumnScope.() -> Unit, side: Dp = Measure.margin) =
+    Column(Modifier.inPage().padding(horizontal = side + Measure.inset).padding(top = Measure.gap), Arrangement.spacedBy(6.dp), content = notes)
 
 @Composable
-private fun Piece(row: CardRows.Held, first: Boolean, last: Boolean, ground: Color = Plane.raised, line: Color = Plane.line) {
+private fun Piece(row: CardRows.Held, first: Boolean, last: Boolean, ground: Color = Plane.raised, line: Color = Plane.line, side: Dp = Measure.margin) {
     val over = if (first) Measure.corner else 0.dp
     val below = if (last) Measure.corner else 0.dp
-    Box(Modifier.inPage().padding(horizontal = Measure.margin).clip(RoundedCornerShape(over, over, below, below)).background(ground)
+    Box(Modifier.inPage().padding(horizontal = side).clip(RoundedCornerShape(over, over, below, below)).background(ground)
         .then(if (last) Modifier else Modifier.drawWithContent {
             drawContent()
             val thick = .75.dp.toPx()

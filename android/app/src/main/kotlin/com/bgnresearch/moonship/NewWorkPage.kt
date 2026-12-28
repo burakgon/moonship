@@ -37,8 +37,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -157,7 +160,7 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
                     else -> null
                 },
                 choices = if (sent != null || named != null) null else ({ StartChoices(page, view, hands, host) })) {
-                StartField(page, view) {
+                StartField(page, view, host) {
                     // What it opens or asks for stands over the page: the keys are away only once something starts.
                     if (view.step == null && view.ready) rest()
                     hands.press(view)
@@ -516,7 +519,7 @@ private fun Going(start: Starting) {
 
 /** The field as a chat has it: "+", the words, and the button. Once they are sent it is free, and waits for the conversation. */
 @Composable
-private fun StartField(page: NewWork, view: StartView, press: () -> Unit) {
+private fun StartField(page: NewWork, view: StartView, host: Computer?, press: () -> Unit) {
     val draft = page.draft
     val now = view.now
     val sent = page.sent
@@ -537,33 +540,51 @@ private fun StartField(page: NewWork, view: StartView, press: () -> Unit) {
     // A button with a name needs the width: it stands under the words, as what is chosen besides does.
     val named = sent == null && (view.step != null || view.verb != StartVerb.Start)
     KeyboardOnCall(page.calls, focus, there = sent == null, called = page::called)
-    ChatPill(field, hints, typing, Modifier,
-        files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
-            // Those that lie on the computer already, of a clone that did not come.
-            EnclosedThere(draft.there, draft::remove)
-            EnclosedFiles(draft.files, draft.reading, draft::remove)
-        } },
-        add = { AddFiles(page.fleet, draft, enabled = sent == null && asks) },
-        act = { StartButton(page, view, press) },
-        // Large words leave room for what stands over them.
-        share = if (largeText) .25f else .4f, under = named) {
-        BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
-            focused = it
-            page.fields(StartFront.Field.Words, it)
-        }.onPreviewKeyEvent { key ->
-            // As in a chat: Return does what the button does, and with Shift begins a line. Held down it counts once.
-            if (key.key != Key.Enter && key.key != Key.NumPadEnter || key.isShiftPressed) return@onPreviewKeyEvent false
-            if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) press()
-            true
-        }.semantics { contentDescription = hints.first() }.tagged(if (sent == null) "new-workspace-task" else ""), enabled = sent == null,
-            textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            decorator = { words ->
-                Box(Modifier.padding(vertical = AROUND)) {
-                    if (field.text.isEmpty()) PillHint(hints)
-                    words()
-                }
-            })
+    val talk = draft.talk
+    val talker = rememberTalker(talk) { host?.spoken().orEmpty() }
+    val said = if (talk.phase == Talk.Phase.Listens) listOf(t(R.string.talk_listens)) else hints
+    val pressed by rememberUpdatedState(press)
+    val scope = rememberCoroutineScope()
+    // What is being said is part of it: what the button does is done once the page has the last of the words.
+    val go: () -> Unit = {
+        if (!talk.busy) press() else talk.finish { scope.launch {
+            repeat(2) { withFrameNanos {} }
+            pressed()
+        } }
+    }
+    Column {
+        TalkLine(talker, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp))
+        ChatPill(field, said, typing, Modifier,
+            files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
+                // Those that lie on the computer already, of a clone that did not come.
+                EnclosedThere(draft.there, draft::remove)
+                EnclosedFiles(draft.files, draft.reading, draft::remove)
+            } },
+            add = { if (talk.busy) TalkCancel(talk) else AddFiles(page.fleet, draft, enabled = sent == null && asks, talker) },
+            talk = { if (sent == null && !talk.busy && talker.there) TalkButton(talker) },
+            listens = if (talk.busy) ({ TalkStrip(talker) }) else null,
+            act = { StartButton(page, view, go) },
+            // Large words leave room for what stands over them.
+            share = if (largeText) .25f else .4f, under = named) {
+            BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
+                focused = it
+                page.fields(StartFront.Field.Words, it)
+            }.onPreviewKeyEvent { key ->
+                // As in a chat: Return does what the button does, and with Shift begins a line. Held down it counts once. Esc throws away what is being said.
+                if (key.key == Key.Escape && talk.busy) return@onPreviewKeyEvent true.also { if (key.type == KeyEventType.KeyDown) talk.drop() }
+                if (key.key != Key.Enter && key.key != Key.NumPadEnter || key.isShiftPressed) return@onPreviewKeyEvent false
+                if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) go()
+                true
+            }.semantics { contentDescription = hints.first() }.tagged(if (sent == null) "new-workspace-task" else ""), enabled = sent == null,
+                textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                decorator = { words ->
+                    Box(Modifier.padding(vertical = AROUND)) {
+                        if (field.text.isEmpty()) PillHint(said)
+                        words()
+                    }
+                })
+        }
     }
 }
 
@@ -573,7 +594,7 @@ private fun StartField(page: NewWork, view: StartView, press: () -> Unit) {
 private fun StartButton(page: NewWork, view: StartView, press: () -> Unit) {
     val sent = page.sent != null
     val step = view.step
-    val waits = !sent && (page.opening || view.waits)
+    val waits = !sent && (page.opening || view.waits || page.draft.talk.sends)
     if (sent || step == null && view.verb == StartVerb.Start)
         return RoundButton(t(R.string.new_work_start), "start-workspace", able = !sent && !waits, waits, lit = !sent && view.ready, press = press)
     val words = t(step?.words ?: view.verb.words)
@@ -594,12 +615,16 @@ private fun StartButton(page: NewWork, view: StartView, press: () -> Unit) {
 
 /** "+": what goes with the words. Where these only name the work nothing can. */
 @Composable
-private fun AddFiles(fleet: Fleet, draft: StartDraft, enabled: Boolean) {
+private fun AddFiles(fleet: Fleet, draft: StartDraft, enabled: Boolean, talker: Talker) {
     val pickers = chatPickers("new-work-" + draft.id, draft) { fleet.notice = it }
     val camera = hasCamera()
     var open by remember { mutableStateOf(false) }
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "new-workspace-attach", enabled = enabled) { open = true }
-        MenuPopup(open, { open = false }) { chosenBy(pickers, files = true, pictures = true, camera) }
+        MenuPopup(open, { open = false }) {
+            // Words that need the room leave the microphone none in the field.
+            if (talker.there && draft.words.isNotEmpty()) group { item(t(R.string.talk_start), G.Mic, "chat-talk", onClick = talker::press) }
+            chosenBy(pickers, files = true, pictures = true, camera)
+        }
     }
 }

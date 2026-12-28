@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Talking instead of typing: the microphone in a field, what stands there while it listens, and who hears. -->
+    <string name="talk_start">Talk Instead of Typing</string>
+    <string name="talk_stop">Stop Listening</string>
+    <string name="talk_ends">Writing out the last words</string>
+    <!-- In the empty field, from the moment it hears. -->
+    <string name="talk_listens">You can talk now</string>
+    <string name="talk_nothing">Nothing heard.</string>
+    <string name="talk_dropped">What you said was taken back.</string>
+    <string name="talk_refused">Moonship may not use the microphone. Allow it in the phone’s settings.</string>
+    <string name="talk_no_microphone">The microphone could not be used. Another app may have it.</string>
+    <!-- %1$s is a language: German. -->
+    <string name="talk_no_language">%1$s could not be heard here.</string>
+    <string name="talk_away">The service that hears you was not reached. What you said until then stands here.</string>
+    <string name="talk_broke_off">It stopped listening. Try again.</string>
+    <string name="talk_language">Language</string>
+    <!-- Who hears: a page of its own, and the way there. -->
+    <string name="talk_heard_by">Heard By</string>
+    <string name="talk_who">Heard By…</string>
+    <string name="talk_phone">This Phone</string>
+    <string name="talk_phone_about">Hears by itself. What you say does not leave the phone.</string>
+    <string name="talk_phone_fetches">Can hear %1$s once it is downloaded.</string>
+    <string name="talk_phone_fetching">Downloading %1$s.</string>
+    <string name="talk_phone_part">Downloading %1$s: %2$s.</string>
+    <string name="talk_phone_failed">%1$s could not be downloaded. Try again.</string>
+    <string name="talk_phone_never">Cannot hear %1$s by itself.</string>
+    <string name="talk_fetch">Download</string>
+    <string name="talk_service_about">Hears for all apps of this phone. What you say may go to the servers of its maker.</string>
+    <string name="talk_who_about">Your words are written into the field as you talk. Nothing goes to an agent before you send it.</string>
+</resources>

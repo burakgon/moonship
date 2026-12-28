@@ -150,7 +150,7 @@ internal fun ModelsSheet(room: ChatRoom, close: () -> Unit) {
     val model = room.state?.option("model") ?: return
     Sheet(t(R.string.new_tab_model), close) {
         Column(Modifier.fillMaxWidth().testTag("models")) {
-            SheetCard {
+            SheetCard(apart = 0.dp, side = 0.dp) {
                 for (choice in model.choices) row(choice.id) {
                     val chosen = choice.id == model.value
                     val can = !model.locked && choice.why == null

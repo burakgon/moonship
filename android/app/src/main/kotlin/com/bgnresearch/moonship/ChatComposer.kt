@@ -73,8 +73,9 @@ import org.json.JSONObject
  * sends them or stops the agent. [says] is what becomes of the words now, and [over] what stands in the plane over them. */
 @Composable
 internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoom, says: Saying, over: Over, typing: Boolean, focus: FocusRequester,
-    does: ChatDoes, opens: (FootPage) -> Unit, focused: (Boolean) -> Unit) {
+    does: ChatDoes, talker: Talker, opens: (FootPage) -> Unit, focused: (Boolean) -> Unit) {
     val writing = room.writing
+    val listens = room.talk.busy
     val pickers = chatPickers(room)
     // Words begun now are for the card that stands: its no, or the answer of one's own. Ones begun before it are not, and the field says so to
     // whoever hears it.
@@ -83,19 +84,21 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     val runs = "shell" in room.state?.can.orEmpty()
     val asks = t(R.string.foot_ask)
     val message = t(R.string.foot_message)
-    val hints = when (card?.no) {
+    val hints = if (room.talk.phase == Talk.Phase.Listens) listOf(t(R.string.talk_listens)) else when (card?.no) {
         true -> listOf(t(R.string.foot_instead))
         false -> if (room.asks.notes) listOf(t(R.string.card_note), t(R.string.card_note_short)) else listOf(t(R.string.card_own), t(R.string.card_own_short))
-        null -> if (writing.editing != null) listOf(message) else remember(asks, runs) { hintsOf(asks, runs) }
+        null -> if (writing.editing != null) listOf(message) else remember(asks, message, runs) { hintsOf(asks, runs) + message }
     }
-    val proposed by remember(room) { derivedStateOf { room.proposed } }
+    val proposed by remember(room) { derivedStateOf { room.proposed.takeUnless { room.talk.busy } } }
     KeyboardOnCall(writing.calls, focus, called = writing::called)
     FootRow(state, session) { fills ->
         ChatPill(writing.field, hints, typing, fills, brief = card == null, more = proposed != null,
             files = { ChatEnclosed(room) },
-            add = { AddMenu(room, pickers) },
-            who = { WhoAnswers(room, opens = opens) },
-            act = { RoundAct(room, says, over, !says.empty && room.writes && !room.ended, writing.waits) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
+            add = { if (listens) TalkCancel(room.talk) else AddMenu(room, pickers, talker) },
+            who = { if (!listens) WhoAnswers(room, opens = opens) },
+            talk = { if (!listens && talker.there) TalkButton(talker) },
+            listens = if (listens) ({ TalkStrip(talker) }) else null,
+            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.waits || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
             ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, focused)
         }
     }
@@ -136,6 +139,8 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 
     /** Says what is written: [now], or after the turn. Where it names one of Moonship's own commands that is run. */
     fun send(now: Boolean) {
+        // What is being said is part of it: it goes once the last words are there.
+        if (room.talk.busy) return room.talk.finish { send(now) }
         if (writing.empty || writing.waits || !room.writes || room.ended) return
         if (writing.runs) return room.runLine()
         val command = if (writing.alone) room.ours(writing.draft) else null
@@ -195,7 +200,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
      * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. → and Tab
      * take what the agent proposes, as in its own prompt. ↑ in an empty field brings back what was said last. Esc closes the list over the field,
-     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent. */
+     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
@@ -205,7 +210,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
                 val more = event.isCtrlPressed || event.isMetaPressed
                 // Held down it goes once.
                 if (held) return true
-                if (writing.clear) (if (more) card.command else card.enter)?.invoke() else send(now = says.now && !more)
+                if (writing.clear && !room.talk.busy) (if (more) card.command else card.enter)?.invoke() else send(now = says.now && !more)
             }
             Key.DirectionUp -> {
                 if (writing.draft.isNotEmpty() || writing.editing != null) return false
@@ -222,6 +227,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             }
             Key.Escape -> when {
                 held -> Unit
+                room.talk.busy -> room.talk.drop()
                 offers != null -> writing.shut = Shut(offers.sought.from, writing.draft)
                 writing.editing != null -> writing.leave()
                 card.fold != null -> card.fold?.invoke()
@@ -274,7 +280,7 @@ internal fun KeyboardOnCall(calls: Int, focus: FocusRequester, there: Boolean = 
 
 /** "+": what goes with the words, and the two ways to name something in them. */
 @Composable
-private fun AddMenu(room: ChatRoom, pickers: ChatPickers) {
+private fun AddMenu(room: ChatRoom, pickers: ChatPickers, talker: Talker) {
     val writing = room.writing
     val can = room.state?.can.orEmpty()
     val changing = writing.editing
@@ -282,6 +288,8 @@ private fun AddMenu(room: ChatRoom, pickers: ChatPickers) {
     val files = changing == null || changing.out || "move" in can
     val pictures = can.isEmpty() || "images" in can
     val camera = hasCamera()
+    // Words that need the room leave the microphone none in the field.
+    val talks = talker.there && !writing.empty
     var open by remember { mutableStateOf(false) }
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "chat-add") { open = true }
@@ -289,6 +297,7 @@ private fun AddMenu(room: ChatRoom, pickers: ChatPickers) {
             group {
                 item(t(R.string.foot_mention), G.AtSign, "chat-mention") { writing.begin('@') }
                 if (changing == null) item(t(R.string.foot_command), G.Command, "chat-command") { writing.begin('/') }
+                if (talks) item(t(R.string.talk_start), G.Mic, "chat-talk", onClick = talker::press)
             }
             chosenBy(pickers, files, pictures, camera)
         }
@@ -310,7 +319,8 @@ internal fun hasCamera(): Boolean = LocalContext.current.let { app -> remember(a
  * finger is on its way to it, or by the first of two taps, that press is for what it was, and does nothing. */
 @Composable
 private fun RoundAct(room: ChatRoom, says: Saying, over: Over, enabled: Boolean, busy: Boolean, press: (Act) -> Unit) {
-    val act = says.act(over)
+    // Beside the microphone that listens it sends what is said, and stops nobody else before there are words.
+    val act = says.act(over).let { if (room.talk.busy && says.empty) (if (says.now) Act.Send else Act.Queue) else it }
     val turned = remember { Turned() }
     turned.to(act, says.ends)
     val name = when (act) {

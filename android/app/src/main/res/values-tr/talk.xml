@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="talk_start">Konuşarak Yaz</string>
+    <string name="talk_stop">Dinlemeyi Bitir</string>
+    <string name="talk_ends">Son sözler yazılıyor</string>
+    <string name="talk_listens">Konuşabilirsiniz</string>
+    <string name="talk_nothing">Bir şey duyulmadı.</string>
+    <string name="talk_dropped">Söyledikleriniz geri alındı.</string>
+    <string name="talk_refused">Moonship mikrofonu kullanamıyor. Telefonun ayarlarından izin verin.</string>
+    <string name="talk_no_microphone">Mikrofon kullanılamadı. Başka bir uygulama kullanıyor olabilir.</string>
+    <string name="talk_no_language">%1$s burada dinlenemedi.</string>
+    <string name="talk_away">Sizi dinleyen hizmete ulaşılamadı. O ana kadar söyledikleriniz burada duruyor.</string>
+    <string name="talk_broke_off">Dinleme kesildi. Yeniden deneyin.</string>
+    <string name="talk_language">Dil</string>
+    <string name="talk_heard_by">Dinleyen</string>
+    <string name="talk_who">Dinleyen…</string>
+    <string name="talk_phone">Bu Telefon</string>
+    <string name="talk_phone_about">Kendi başına dinler. Söyledikleriniz telefondan çıkmaz.</string>
+    <string name="talk_phone_fetches">%1$s indirilince dinleyebilir.</string>
+    <string name="talk_phone_fetching">%1$s indiriliyor.</string>
+    <string name="talk_phone_part">%1$s indiriliyor: %2$s.</string>
+    <string name="talk_phone_failed">%1$s indirilemedi. Yeniden deneyin.</string>
+    <string name="talk_phone_never">%1$s dilini kendi başına dinleyemez.</string>
+    <string name="talk_fetch">İndir</string>
+    <string name="talk_service_about">Bu telefondaki bütün uygulamalar için dinler. Söyledikleriniz yapımcısının sunucularına gidebilir.</string>
+    <string name="talk_who_about">Siz konuştukça sözleriniz alana yazılır. Siz göndermeden ajana hiçbir şey gitmez.</string>
+</resources>

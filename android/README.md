@@ -94,6 +94,8 @@ A server your agent works with can ask you something itself. The card says which
 
 Where a turn failed, one sentence says why, and what the agent itself said of it stands smaller under it: two lines, and all of it at a tap. Beside it stands what helps, as far as it can be done here: **Sign In**, **Continue**, **Compact**, another model of its list, or **Continue with Another Agent…**, which has your other accounts of that agent first. That a plan is used up is no failure. A card over the field says which of its limits it is and when it starts anew: **Go On at 15:00** has the agent go on by itself then, once, **Snooze Until 15:00** takes the conversation out of the list until that time, and another agent can go on with the work at once. An agent in its own Terminal has the same card.
 
+The microphone in the field lets you talk instead of typing, in a chat and on the page of new work. The words stand in the field while you say them, for you to read, change and send. While it listens its row shows how loud it is, the language and the time: a tap on the language listens in another one, the red microphone stops, **×** takes back what you said, with **Undo**, and Send waits for your last words and sends them with the rest. It stops by itself after thirty seconds without a word, and when you leave the chat or the app or lock the phone; what you said by then stands there. Your phone hears you by itself where it has the language, and nothing you say leaves it. Touch and hold the microphone, or open **Talk Instead of Typing** in Settings, for **Heard By**: there you choose the language, download it for the phone, or let the speech service of the phone hear you, which may send what you say to the servers of its maker. Moonship asks for the microphone when you first press it, listens only from that press until it stops, and keeps no recording.
+
 A line that begins with `!` is run in the folder of the chat and is not said, as in the agent's own program. A long text that you paste goes along as a file: a tap opens it to be read, or turns it into words again. What somebody typed into the prompt of Claude Code in its Terminal and did not send stands in a line over the field: **Move Here** takes it into the field and out of there. What Claude Code proposes to say next stands dim in the empty field; the arrow beside it puts it there, to be changed or sent.
 
 What you send goes to the top of the conversation and stays there, and the answer is read from its beginning, under it. A longer one goes on below the edge: the round arrow leads to its end, and follows it from there. What you say while the agent works, and waits for its turn, is seen at the end as before. A chat you come back to within five minutes is where you left it, else it opens at its end; **Open Chats At** in **About** has it open at **Your Last Message** instead, with the answer under that.
@@ -203,7 +205,7 @@ The sign at the start of a workspace's top row is **Hide List**: the workspace h
 
 ## Settings
 
-Appearance (System, Light, Dark or OLED Black), text size, the key bar, notifications, and a lock that asks for your screen lock or biometrics when you come back to the app. About has What's New and the licences. Settings saved by earlier versions stay.
+Appearance (System, Light, Dark or OLED Black), text size, the key bar, talking instead of typing, notifications, and a lock that asks for your screen lock or biometrics when you come back to the app. About has What's New and the licences. Settings saved by earlier versions stay.
 
 ## Build
 

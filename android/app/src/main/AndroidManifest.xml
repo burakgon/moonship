@@ -8,7 +8,16 @@
     <!-- A person signs in in their own browser for an agent on a computer: the way back to it stays open meanwhile. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Talking instead of typing: only while a person has the microphone of a field on. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <!-- Who hears on this phone, to be able to name it before it does. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
     <application
         android:name=".MoonshipApp"
         android:allowBackup="false"

@@ -81,6 +81,10 @@ private fun SettingsList(fleet: Fleet, openNotes: () -> Unit) {
         Group {
             Detail(t(R.string.bar_title), Modifier.testTag("edit-key-bar"), subtitle = t(R.string.bar_hint),
                 icon = G.Keyboard) { fleet.open(Panel.KeyBar) }
+            if (remember { Ears.any(context) }) {
+                Rule()
+                TalkSetting()
+            }
             Rule()
             Toggle(t(R.string.alerts), p.alerts, Modifier.testTag("settings-alerts"), subtitle = t(R.string.alerts_hint),
                 icon = G.Bell) { p.toggle("alerts", it) }

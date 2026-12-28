@@ -171,6 +171,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     val focuses = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
+    val talker = rememberTalker(room.talk) { room.host.spoken() }
     // Find has the place of the field: nothing but what stops the chat, or asks, stands over it then.
     val finding = room.finding
     // The keyboard is up for this field, and for no other.
@@ -247,10 +248,14 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             }
         }
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
+        if (finding == null) TalkLine(talker, margins)
         // What is written stays in sight also where the conversation takes no words any more.
-        if (finding != null) ChatFindRow(room, finding)
         // What waits for an agent that is to start in the Terminal can be changed here, and nothing else written: that has its own prompt.
-        else if (if (room.state?.standsIn == true) writing.editing != null else room.writes || writing.unsaid) ChatComposer(state, session, room, saying, over, typing, focus, does, opens) { focused = it }
+        val takes = finding == null && if (room.state?.standsIn == true) writing.editing != null else room.writes || writing.unsaid
+        // Without its field nobody is listened to.
+        LaunchedEffect(room, takes) { if (!takes) room.talk.finish() }
+        if (finding != null) ChatFindRow(room, finding)
+        else if (takes) ChatComposer(state, session, room, saying, over, typing, focus, does, talker, opens) { focused = it }
         else StopRow(state, session, room, saying, over)
     }
     when (page) {

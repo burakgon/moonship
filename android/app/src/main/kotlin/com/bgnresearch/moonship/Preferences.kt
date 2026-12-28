@@ -38,6 +38,12 @@ class Preferences(context: Context) {
         private set
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
+    /** Who hears what is said instead of typed ([Ears]); "" where nobody was chosen: the phone itself then, where it has the language. */
+    internal var talkEar by mutableStateOf(file.getString("talkEar", null).orEmpty())
+        private set
+    /** The language that is talked in, as a tag; "" for the app's own. */
+    internal var talkLanguage by mutableStateOf(file.getString("talkLanguage", null).orEmpty())
+        private set
 
     /** The computers that a person took off this phone, or whose offer they put away, by their installation: no line offers one of these again. */
     internal var passed by mutableStateOf(file.getStringSet("passed", null).orEmpty().toSet())
@@ -63,6 +69,12 @@ class Preferences(context: Context) {
     /** The list leaves out workspaces where no agent is. */
     var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
         private set
+
+    internal fun talk(ear: String = talkEar, language: String = talkLanguage) {
+        talkEar = ear
+        talkLanguage = language
+        file.edit { putString("talkEar", ear).putString("talkLanguage", language) }
+    }
 
     internal fun chatSteps(value: String) {
         if (value !in CHAT_STEPS) return

@@ -60,18 +60,23 @@ internal fun PillHint(hints: List<String>) {
     }
 }
 
-/** A chat's field: "+", the words, who answers and the one round button in one row, which grows to five lines of words, with the files
+/** A chat's field: "+", the words, who answers, the microphone and the one round button in one row, which grows to five lines of words, with the files
  * that go with them over it. Where each of them stands is found while measuring, so whatever comes and goes round the field, it stays
  * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [brief], the shortest of them is enough where the word beside
  * who answers needs the room, and that word has none where the field says [more] in their place; [typing] while the keyboard is up for it; [share] is what of the
- * window over the keyboard its words may take. A button that says its name leaves the words no room beside it: they stand over the controls then, [under] which these are. */
+ * window over the keyboard its words may take. A button that says its name leaves the words no room beside it: they stand over the controls then, [under] which these are.
+ * So they do while somebody talks: [listens] has the width between "+" and the button then. */
 @Composable
 internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, brief: Boolean = false, more: Boolean = false, files: @Composable () -> Unit, add: @Composable () -> Unit,
-    who: @Composable () -> Unit = {}, act: @Composable () -> Unit, share: Float = SHARE, under: Boolean = false, words: @Composable () -> Unit) {
+    who: @Composable () -> Unit = {}, talk: @Composable () -> Unit = {}, listens: (@Composable () -> Unit)? = null, act: @Composable () -> Unit, share: Float = SHARE, under: Boolean = false,
+    words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
     val keys = WindowInsets.ime
-    Layout(listOf(files, add, words, who, act), modifier.background(Plane.field, RoundedCornerShape(Measure.target / 2))) { (tops, adds, fields, whos, acts), constraints ->
+    Layout(listOf(files, add, words, who, act, talk, listens ?: {}), modifier.background(Plane.field, RoundedCornerShape(Measure.target / 2))) { slots, constraints ->
+        val (tops, adds, fields, whos, acts) = slots
+        val mics = slots[5]
+        val strips = slots[6]
         val width = constraints.maxWidth
         val loose = Constraints()
         val top = tops.firstOrNull()?.measure(Constraints(maxWidth = width))
@@ -90,26 +95,36 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
             text.length > LONG -> MANY
             else -> measurer.measure(text.toString(), Type.body, constraints = Constraints(maxWidth = room)).lineCount
         }
-        // Without its mode's word it is one touch target.
-        val mark = if (whos.isEmpty()) 0 else Measure.target.roundToPx()
+        val wide = width >= WIDE.toPx()
+        // Without its mode's word it is one touch target. What the agent proposes is read before who that is.
+        val asked = whos.isNotEmpty() && !(mics.isNotEmpty() && more && text.isEmpty() && !wide)
+        val mark = if (asked) Measure.target.roundToPx() else 0
+        val mic = if (mics.isEmpty()) 0 else Measure.target.roundToPx()
         val left = minOf((window - keys.getBottom(this)) * share, (constraints.maxHeight - (top?.height ?: 0)).toFloat())
         val most = ((left - around) / line).toInt().coerceIn(1, LINES)
         val between = width - start - end
         val across = width - Measure.margin.roundToPx() * 2
         val controls = Measure.target.toPx()
         // What stands in one line needs no more of them where there is more room: it is not laid out again to find that out.
-        val besides = lines(between - mark)
+        val both = lines(between - mark - mic)
+        val alone = if (both <= 1 || mic == 0) both else lines(between - mark)
+        // The microphone is in "+" too: it costs the words no line of a field that is not wide.
+        val hears = mic > 0 && (both <= alone || wide)
+        val besides = if (hears) both else alone
         val beside = if (besides <= 1) besides else lines(between)
         val low = (top?.height ?: 0) + line + around - LIFT.toPx() + controls > constraints.maxHeight
-        val shape = if (under && !low) PillShape(under = true, who = true) else pillShape(if (beside <= 1) beside else lines(across), beside, besides, most, (controls - LIFT.toPx()) / line,
-            resting = !typing && text.isNotEmpty(), wide = width >= WIDE.toPx(), low = low)
+        val shape = if ((under || strips.isNotEmpty()) && !low) PillShape(under = true, who = true) else pillShape(if (beside <= 1) beside else lines(across), beside, besides, most, (controls - LIFT.toPx()) / line,
+            resting = !typing && text.isNotEmpty(), wide = wide, low = low)
+        val strip = strips.firstOrNull()?.measure(Constraints(maxWidth = if (shape.under) between else between / 2))
+        val voice = if (shape.under || shape.who && hears) mics.firstOrNull()?.measure(loose) else null
         // Its mode's word stands beside the mark where it takes nothing from the words: over an empty field, or in a row of its own.
-        val spare = if (shape.under) width - start - end else if (text.isEmpty() && !typing && !more) {
-            val said = widths(measurer, hints, least = false)[if (brief) hints.lastIndex else hintIn(hinted, between - mark)]
-            maxOf(mark, between - said - Measure.gap.roundToPx())
+        val spare = if (shape.under) between - mic else if (text.isEmpty() && !typing && !more) {
+            val free = between - (voice?.width ?: 0)
+            val said = widths(measurer, hints, least = false)[if (brief) hints.lastIndex else hintIn(hinted, free - mark)]
+            maxOf(mark, free - said - Measure.gap.roundToPx())
         } else mark
-        val sign = if (shape.who) whos.firstOrNull()?.measure(Constraints(maxWidth = spare)) else null
-        val room = if (shape.under) across else between - (sign?.width ?: 0)
+        val sign = if (shape.who && asked) whos.firstOrNull()?.measure(Constraints(maxWidth = spare)) else null
+        val room = if (shape.under) across else between - (sign?.width ?: 0) - (voice?.width ?: 0) - (strip?.width ?: 0)
         val body = fields.first().measure(Constraints(room.coerceAtLeast(0), room.coerceAtLeast(0), 0, (most * line + around).roundToInt()))
         val over = top?.height ?: 0
         val high = over + if (shape.under) body.height - LIFT.roundToPx() + controls.roundToInt() else maxOf(body.height, controls.roundToInt())
@@ -120,7 +135,9 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
             top?.placeRelative(0, 0)
             plus?.placeRelative(0, down(plus.height))
             body.placeRelative(if (shape.under) Measure.margin.roundToPx() else start, over)
-            sign?.placeRelative(width - end - sign.width, down(sign.height))
+            strip?.placeRelative(width - end - strip.width, down(strip.height))
+            sign?.placeRelative(width - end - (voice?.width ?: 0) - sign.width, down(sign.height))
+            voice?.placeRelative(width - end - voice.width, down(voice.height))
             button?.placeRelative(width - end, down(button.height))
         }
     }

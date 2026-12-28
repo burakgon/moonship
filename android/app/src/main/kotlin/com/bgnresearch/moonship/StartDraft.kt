@@ -127,6 +127,8 @@ internal class StartDraft(
     val field = TextFieldState(ask.words)
     // In a getter the bare name would be the property's own field.
     val words: String get() = this.field.text.toString()
+    /** Talking into it instead of typing. */
+    val talk = Talk(field, scope)
     var files by mutableStateOf(ask.files)
         private set
     /** Files that are being read for it: it goes once they are here. */

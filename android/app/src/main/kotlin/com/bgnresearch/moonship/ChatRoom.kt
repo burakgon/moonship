@@ -150,6 +150,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
     /** What the agent asks, and what is given for an answer here. */
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
+    /** Talking into the field instead of typing. */
+    val talk = Talk(writing.field, host.scope, said = writing::typed)
     /** What the program in its Terminal is had to show, where the conversation goes on there. */
     val inTerminal: ChatThere = ChatThere(line, keep, writing, host.scope)
     /** What is done with the messages that wait and those that were not sent, and what of them can be brought back. */
