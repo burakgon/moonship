@@ -112,6 +112,8 @@ import XCTest
         XCTAssertEqual(fleet.startDraft.words, words + "\n- ")
         XCTAssertEqual(field.selectedRange.location, words.utf16.count + 3)
         // It stands there as one thing: one backspace takes all of it, and one Undo brings it again.
+        // What is typed in the very moment of the Return would be undone with that.
+        try await Task.sleep(for: .milliseconds(100))
         field.selectedRange = NSRange(location: 26, length: 0)
         field.deleteBackward()
         try await stage.until("It does not go as one") { field.text == "Fix , then:\n- the ring\n- " }
