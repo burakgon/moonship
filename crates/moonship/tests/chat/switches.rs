@@ -74,7 +74,7 @@ fn fast_mode_and_ultracode_are_switched_for_one_conversation() {
     let both = r#"control apply_flag_settings {"settings":{"fastMode":true,"ultracode":true},"subtype":"apply_flag_settings"}"#;
     assert!(log(&ms).contains(both), "{}", log(&ms));
     // One that has none of them.
-    let (_, _, mut client) = chat(&[]);
+    let (_other, _, mut client) = chat(&[]);
     send(&mut client, "hello there");
     let told = quiet(&mut client);
     assert!(!told.contains(r#""id":"fast""#) && !told.contains(r#""id":"ultracode""#), "{told}");
