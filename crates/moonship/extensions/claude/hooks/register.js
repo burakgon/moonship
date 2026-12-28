@@ -9,9 +9,10 @@
 // begun with, waits until Moonship has kept the files as they are, so that they
 // can be taken back; the chat shows it at once. What Claude writes is shown
 // there as it comes, which its own record has only once a part of it is whole.
-// They speak through a program of Moonship's that this holds open and that lets
-// in Moonship's own reader of this Terminal alone. Outside Moonship it does
-// nothing.
+// What Claude asks stands in both places, whole, and the first answer counts,
+// wherever it is given. They speak through a program of Moonship's that this
+// holds open and that lets in Moonship's own reader of this Terminal alone.
+// Outside Moonship it does nothing.
 import { unchecked } from "./unchecked.js";
 import { visuals } from "./visuals.js";
 
@@ -19,6 +20,8 @@ let line;
 // What is said before that is open: the message Claude Code was begun with goes
 // sooner. None once nobody will hear it.
 let before = [];
+// What waits for an answer, by the id of its call: what gives it the chat's.
+const asked = new Map();
 
 export function register(on) {
     // Once for each Claude Code, however many conversations it shows. One
@@ -55,6 +58,9 @@ export function register(on) {
         if (proposed?.isShown) say($, { proposes: e.text });
         return proposed;
     });
+    // What the person is asked: the dialog stands in the Terminal as ever, and
+    // the chat has the same questions.
+    on("tool.call", { tool: "AskUserQuestion" }, ($, e, next) => both($, e, next, { questions: e.questions }));
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
     on("turn.step", async function* ($, e, next) {
@@ -71,6 +77,34 @@ export function register(on) {
     });
     unchecked(on);
     visuals(on);
+}
+
+// Asks in the Terminal and in the chat at once: the first answer counts, and
+// the dialog goes where that was the chat's. As long as it stands there the
+// person may take their time.
+async function both($, e, next, what) {
+    const id = e.tool_use_id;
+    if (!line || !id) return next(e);
+    const over = (how) => {
+        if (asked.delete(id)) say($, { over: id, ...how });
+    };
+    const chat = new Promise((answer) => asked.set(id, answer));
+    // Escape in the Terminal, or a Stop: nothing comes back from there.
+    next.signal?.addEventListener("abort", () => over({ gone: true }), { once: true });
+    say($, { question: id, ...what, agent: e.agentId });
+    const terminal = next(e);
+    const first = await Promise.race([chat, terminal.then(() => undefined, () => undefined)]);
+    if (first) {
+        over({ by: "chat" });
+        return first;
+    }
+    const came = await terminal.catch((error) => {
+        over({ gone: true });
+        throw error;
+    });
+    const { answers, annotations } = came?.result ?? {};
+    over(answers ? { answers, annotations } : { gone: true });
+    return came;
 }
 
 // What is told of answers and has not gone yet, a line each. One is under way
@@ -143,7 +177,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt"], model });
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer"], model });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -186,8 +220,20 @@ async function act($, ask) {
         case "compact": return idle(ask, $, () => begun($, $.session.compact(ask.words ? { instructions: ask.words } : {})));
         case "context": return context(await $.session.usage(ask.whole ? { breakdown: "summary" } : undefined));
         case "prompt": return prompt($, ask.takes);
+        case "answer": return answered($, ask);
         default: throw new Error("unknown");
     }
+}
+
+// The chat's answer: what the tool gives back then, or the words Claude reads
+// in its place. False where it is over already. Past `until` nobody waits for
+// what became of it, as where Claude Code was stopped for a while.
+async function answered($, { id, result, words, until }) {
+    const late = (await $.clock.now()) >= until;
+    const answer = asked.get(id);
+    if (late || !answer) return false;
+    answer(result ? { result } : { deny: words });
+    return true;
 }
 
 // What stands in the prompt; without the words a chat took over, where they

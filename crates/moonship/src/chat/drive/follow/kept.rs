@@ -22,6 +22,8 @@ pub(super) struct Kept {
     at: String,
     flow: Vec<u8>,
     long: bool,
+    /// What the person is asked and has not answered, by the id of each.
+    asked: Vec<(String, Vec<u8>)>,
 }
 
 impl Kept {
@@ -38,6 +40,11 @@ impl Kept {
         } else if is(&["typed", "typed-with", "untyped"]) {
             self.begins("");
             self.typed = if is(&["untyped"]) { Vec::new() } else { line.to_vec() };
+        } else if let Some(id) = said.str("question").or_else(|| said.str("over")) {
+            self.asked.retain(|(asked, _)| asked != id);
+            if is(&["question"]) {
+                self.asked.push((id.to_owned(), line.to_vec()));
+            }
         } else if let Some(at) = said.str("begins").or_else(|| said.str("flow")) {
             if self.at != at {
                 self.begins(at);
@@ -59,7 +66,8 @@ impl Kept {
 
     /// All of it, in the order it is to be heard in.
     pub(super) fn all(&self) -> Vec<u8> {
-        [&self.can[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..]].concat()
+        let asked = self.asked.iter().map(|(_, line)| &line[..]);
+        [&self.can[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
     }
 }
 
@@ -95,5 +103,10 @@ mod tests {
         let long = format!(r#"{{"flow":"t.1","pieces":[[0,"{}"]]}}"#, "x".repeat(MOST));
         assert_eq!(says(&[&long, NEXT]), HERE);
         assert_eq!(says(&[ANSWER[0]]), with(&ANSWER[..1]));
+        // What is asked stands until it is over, whatever else goes on.
+        const ASKED: [&str; 2] = [r#"{"question":"toolu_1","questions":[]}"#, r#"{"question":"toolu_2","questions":[],"agent":"a1"}"#];
+        assert_eq!(says(&ASKED), with(&[ANSWER[0], ASKED[0], ASKED[1]]));
+        assert_eq!(says(&[r#"{"over":"toolu_1","answers":{}}"#, ANSWER[0], TYPED]), with(&[TYPED, ASKED[1]]));
+        assert_eq!(says(&[r#"{"over":"toolu_2","gone":true}"#]), with(&[TYPED]));
     }
 }

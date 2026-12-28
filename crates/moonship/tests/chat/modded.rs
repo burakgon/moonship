@@ -2,7 +2,7 @@
 //! Moonship's mod in it: what the chat asks for is done there without a key,
 //! and the chat knows what fills the context.
 use super::claude::log;
-use super::follow::{boxed, claude_terminal, logged_once, records, say, shows, tool, user};
+use super::follow::{THREE, boxed, claude_terminal, logged_once, records, say, shows, tool, user};
 use super::gone_back::{back, began_with, message, said, sessions, transcript};
 use super::*;
 
@@ -512,4 +512,137 @@ fn a_program_of_a_terminal_has_the_persons_own_mods_and_moonships_after_them_unt
     ms.ok(&["skill", "remove", "--agent", "claude"]);
     assert!(!register.exists() && !ms.dir.join("state/claude-mod").exists());
     assert_eq!((mods(None).as_str(), mods(Some(&format!("{ours}:/my/own"))).as_str()), ("", "/my/own"));
+}
+
+/// The card with all that is asked, in what came `before` or comes: its id
+/// and its line.
+fn raced(client: &mut Client, before: &str) -> (String, String) {
+    let of = |l: &str| {
+        let open = l.split(r#"{"id":"asked-"#).skip(1).find(|card| card.contains(r#""state":"open""#))?;
+        Some((format!("asked-{}", open.split('"').next()?), open.to_owned()))
+    };
+    before.lines().find_map(of).unwrap_or_else(|| client.until(|l| of(l).is_some()).last().and_then(|l| of(l)).unwrap())
+}
+
+/// Claude Code with the mod, a chat on it, and three questions it asks.
+fn asks_three(ms: &Moonship) -> (String, Client, String, String) {
+    let (id, mut client, _) = said(ms, &[]);
+    there(&mut client);
+    records(ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let (ask, asked) = raced(&mut client, "");
+    (id, client, ask, asked)
+}
+
+fn quoted(words: &str) -> String {
+    format!("\"{}\"", words.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// How many keys that choose were pressed.
+fn chose(ms: &Moonship) -> usize {
+    log(ms).lines().filter(|l| l.starts_with("chose")).count()
+}
+
+#[test]
+fn all_that_is_asked_stands_on_one_card_and_goes_from_the_chat_with_what_is_said_beside_it() {
+    let ms = modded();
+    let (id, mut client, ask, asked) = asks_three(&ms);
+    assert_eq!((asked.matches(r#""header":"#).count(), asked.matches(r#""own":true"#).count()), (3, 3), "{asked}");
+    assert!(asked.contains(r#""notes":true"#) && asked.contains(r#""many":true"#) && !asked.contains(r#""number""#) && !asked.contains(r#""skip""#) && !asked.contains(r#""action""#), "{asked}");
+    // None of its cards that are read off the screen.
+    std::thread::sleep(Duration::from_millis(1200));
+    let look = ms.dir.join("home/look.png");
+    std::fs::write(&look, b"no picture").unwrap();
+    let path = quoted(&look.to_string_lossy());
+    let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"],"q2":["choice-1","choice-3","links too"],"q3":[]}},"notes":{{"q1":"the one we have"}},"files":{{"q3":[{{"path":{path}}}]}}}}"#)).join("\n");
+    assert!(answered.contains(r#""ok":true"#) && !answered.contains(r#""id":"ask-"#), "{answered}\n{}", log(&ms));
+    let after = answered + &client.until(|l| l.contains("Told: ")).join("\n");
+    assert!(after.contains("= PostgreSQL; ") && after.contains("= Unit tests, Format, links too; ") && after.contains("= none"), "{after}");
+    // The card has what was said, once.
+    assert!(after.contains(r#""notes":{"q1":"the one we have"}"#) && after.contains(r#""files":{"q3":[{"name":"look.png""#), "{after}");
+    assert_eq!(after.matches(&format!(r#"{{"id":"{ask}""#)).count(), 1, "{after}");
+    let log = log(&ms);
+    assert!(log.contains(r#""notes":"the one we have""#) && log.contains("Attached file: ") && log.contains("look.png"), "{log}");
+    assert_eq!(chose(&ms), 0, "{log}");
+    shows(&ms, &id, super::gone_back::PROMPT);
+    // Whoever comes later reads the same in what Claude Code wrote down.
+    let all = Client::reach(&ms, &id).1.join("\n");
+    assert_eq!(all.matches(&format!(r#"{{"id":"{ask}""#)).count(), 1, "{all}");
+}
+
+#[test]
+fn what_is_answered_in_the_terminal_closes_the_card_with_all_of_it_and_an_esc_there_takes_it_away() {
+    let ms = modded();
+    let (id, mut client, ask, _) = asks_three(&ms);
+    // The second takes several: one is ticked, and the row under them all
+    // goes on.
+    for key in ["1", "2", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r", "1"] {
+        ms.ok(&["write", &id, key]);
+    }
+    shows(&ms, &id, "  ❯ 1. Submit answers");
+    ms.ok(&["write", &id, "1"]);
+    let told = client.until(|l| l.contains(&format!(r#"{{"id":"{ask}""#)) && l.contains(r#""state":"answered""#)).pop().unwrap();
+    assert!(told.contains(r#""answer":{"answers":{"q1":["choice-1"],"q2":["choice-2"],"q3":["choice-1"]},"by":"Terminal"}"#), "{told}");
+    let late = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"]}}}}"#));
+    assert!(late.contains("Terminal answered it already."), "{late}");
+    client.until(|l| l.contains("Told: "));
+    ms.ok(&["write", &id, "ask three\r"]);
+    let (again, _) = raced(&mut client, "");
+    assert_ne!(again, ask);
+    shows(&ms, &id, "    2. PostgreSQL");
+    ms.ok(&["write", &id, "\x1b"]);
+    let gone = client.until(|l| l.contains(&format!(r#"{{"id":"{again}""#))).pop().unwrap();
+    assert!(gone.contains(r#""state":"gone""#), "{gone}");
+}
+
+/// Nobody has the chat open as it is asked: the list hears of it all the
+/// same, and whoever opens it then has all of the question.
+#[test]
+fn who_comes_after_it_was_asked_has_all_of_it() {
+    let ms = modded();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    records(&ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let until = Instant::now() + PATIENCE;
+    while !ms.ok(&["agents", "--json"]).contains(r#""kind":"question""#) {
+        assert!(Instant::now() < until, "{}", ms.ok(&["agents", "--json"]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (mut client, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    let (ask, asked) = raced(&mut client, &first);
+    assert!(asked.matches(r#""header":"#).count() == 3 && !first.contains(r#""id":"ask-"#), "{first}");
+    let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-1"]}}}}"#)).join("\n");
+    assert!(answered.contains(r#""ok":true"#), "{answered}");
+    assert_eq!(chose(&ms), 0);
+}
+
+/// A mod of before knows of no question, and one that goes leaves it on the
+/// screen: they are read there, one after another.
+#[test]
+fn without_a_mod_that_hears_them_questions_are_read_off_the_screen() {
+    let ms = modded();
+    std::fs::write(ms.dir.join("home/older-mod"), "").unwrap();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    records(&ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let asked = client.until(|l| l.contains(r#"{"id":"ask-"#) && l.contains(r#""state":"open""#)).pop().unwrap();
+    assert!(asked.contains(r#""number":1,"count":3"#) && !asked.contains(r#""notes""#), "{asked}");
+
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    say(&ms, &id, "mute", "minded", 1);
+    records(&ms, "three", &[THREE.to_owned()]);
+    ms.ok(&["write", &id, "ask three\r"]);
+    let (ask, _) = raced(&mut client, "");
+    let lost = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"]}}}}"#)).join("\n");
+    assert!(lost.contains("Claude Code did not take the answer."), "{lost}");
+    let of = |l: &str| l.split(r#"{"id":"ask-"#).skip(1).find(|card| card.contains(r#""state":"open""#)).map(|card| format!("ask-{}", card.split('"').next().unwrap()));
+    let there = lost.lines().find_map(of).unwrap_or_else(|| client.until(|l| of(l).is_some()).pop().and_then(|l| of(&l)).unwrap());
+    let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{there}","answers":{{"q1":["choice-2"]}}}}"#)).join("\n");
+    assert!(answered.contains(r#""ok":true"#), "{answered}");
+    assert_eq!(chose(&ms), 1, "{}", log(&ms));
 }

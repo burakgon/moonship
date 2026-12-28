@@ -1122,7 +1122,7 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
 }
 
 /// Three questions asked at once, as the tool AskUserQuestion is given them.
-const THREE: &str = r#"[{"question":"Which database should the project use?","header":"Database","multiSelect":false,"options":[{"label":"SQLite (Recommended)","description":"One file."},{"label":"PostgreSQL","description":"A server."}]},{"question":"Which checks should run before a commit?\nAll of them take a minute.","header":"Checks","multiSelect":true,"options":[{"label":"Unit tests","description":"About 4 seconds."},{"label":"Clippy","description":"About 9 seconds."},{"label":"Format","description":"Under a second."}]},{"question":"Where does it go out?","header":"Release","multiSelect":false,"options":[{"label":"GitHub","description":"As a release."},{"label":"Nowhere yet","description":"It stays here."}]}]"#;
+pub const THREE: &str = r#"[{"question":"Which database should the project use?","header":"Database","multiSelect":false,"options":[{"label":"SQLite (Recommended)","description":"One file."},{"label":"PostgreSQL","description":"A server."}]},{"question":"Which checks should run before a commit?\nAll of them take a minute.","header":"Checks","multiSelect":true,"options":[{"label":"Unit tests","description":"About 4 seconds."},{"label":"Clippy","description":"About 9 seconds."},{"label":"Format","description":"Under a second."}]},{"question":"Where does it go out?","header":"Release","multiSelect":false,"options":[{"label":"GitHub","description":"As a release."},{"label":"Nowhere yet","description":"It stays here."}]}]"#;
 
 /// The open card that asks `title`, in what came `before` or comes: its id
 /// and its line.

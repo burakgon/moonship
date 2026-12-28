@@ -11,15 +11,24 @@ import { pathToFileURL } from "node:url";
 const [, , folder] = process.argv;
 const print = (what) => process.stdout.write(`${JSON.stringify(what)}\n`);
 const hooks = new Map();
-// Those that hear of some tools alone, the first registered last.
-const checks = [];
+const matches = (matcher, e) => Object.entries(matcher).every(([name, is]) => (is instanceof RegExp ? is.test(e[name]) : [is].flat().includes(e[name])));
+// What Claude Code does `beneath`, with every hook of that event around it
+// that this one matches, and what it gives them with `next`.
+const around = (name, e, beneath, more = {}) => {
+    const all = (hooks.get(name) ?? []).filter(({ matcher }) => matches(matcher, e));
+    const from = (at) => Object.assign((e) => (at < all.length ? all[at].hook($, e, from(at + 1)) : beneath(e)), more);
+    return from(0)(e);
+};
 const { modules } = JSON.parse(readFileSync(join(folder, "hooks/hooks.json"), "utf8"));
 for (const module of modules) {
     // Claude Code refuses a module that puts what it is given into an object,
     // whole and without a word in the Terminal.
     if (/\{\s*\$\s*[,}]|,\s*\$\s*\}/.test(readFileSync(join(folder, "hooks", module), "utf8"))) throw new Error("$ itself is put in an object");
     const { register } = await import(pathToFileURL(join(folder, "hooks", module)).href);
-    register((name, of, hook) => (name === "tool.check" ? checks.push({ of, hook }) : hooks.set(name, hook ?? of)));
+    register((name, ...more) => {
+        const hook = more.pop();
+        hooks.set(name, [...(hooks.get(name) ?? []), { matcher: more[0] ?? {}, hook }]);
+    });
 }
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
@@ -110,6 +119,8 @@ const $ = {
     },
 };
 
+// What stands in the Terminal and waits for the person, by its call.
+const dialogs = new Map();
 process.on("unhandledRejection", (error) => {
     print({ unhandled: String(error) });
 });
@@ -117,15 +128,30 @@ for await (const line of createInterface({ input: process.stdin })) {
     const { does, ...what } = JSON.parse(line);
     switch (does) {
         case "is": Object.assign(now, what, "turn" in what ? { turn: Date.now() + what.turn } : {}); print({ did: does }); break;
-        case "start": await hooks.get("session.start")($, { cwd: "/", surface: null, isInteractive: true, ...what }, async () => print({ started: true })); break;
-        case "measure": await hooks.get("session.measure")($, { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
-        case "send": void hooks.get("prompt.submit")($, what, async (e) => (print({ sent: e.text }), now.drops ? { drop: "not now" } : { text: e.text })); break;
-        case "suggest": print({ shown: await hooks.get("prompt.suggest")($, { text: what.text, origin: { kind: "suggestion" } }, async () => ({ isShown: !now.prompt })) }); break;
+        case "start": await around("session.start", { cwd: "/", surface: null, isInteractive: true, ...what }, async () => print({ started: true })); break;
+        case "measure": await around("session.measure", { context: context(), changed: ["context"] }, async (e) => ({ changed: e.changed })); print({ did: does }); break;
+        case "send": void around("prompt.submit", what, async (e) => (print({ sent: e.text }), now.drops ? { drop: "not now" } : { text: e.text })); break;
+        case "suggest": print({ shown: await around("prompt.suggest", { text: what.text, origin: { kind: "suggestion" } }, async () => ({ isShown: !now.prompt })) }); break;
+        // A tool that asks the person stands in the Terminal until it is
+        // answered there, or left with Escape.
+        case "call": {
+            const { tool_use_id: id } = what;
+            const stops = new AbortController();
+            const answered = new Promise((answer, fail) => dialogs.set(id, { answer, fail, stops }));
+            void around("tool.call", what, () => (print({ shows: id }), answered), { signal: stops.signal }).then(
+                (came) => print({ called: id, came: came ?? null }),
+                (error) => print({ called: id, failed: String(error?.message ?? error) }),
+            );
+            break;
+        }
+        case "answers": dialogs.get(what.id).answer({ result: what.result }); break;
+        case "escapes": dialogs.get(what.id).stops.abort(); break;
+        case "fails": dialogs.get(what.id).fail(new Error("the tool ended")); break;
         case "step": {
             const { chunks, breaks, ...e } = what;
             const got = [];
             const beneath = async function* () { for (const chunk of chunks) { await sleep(0); yield chunk; } return { answer: "all" }; };
-            const step = hooks.get("turn.step")($, e, beneath);
+            const step = around("turn.step", e, beneath);
             for (let of = 0; ; of++) {
                 const { done, value } = of === breaks ? await step.return() : await step.next();
                 if (done) { print({ stepped: got, came: value ?? null }); break; }
@@ -136,8 +162,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         // Claude Code decides about a call: `beneath` is what it says itself.
         case "check": {
             const { beneath, ...e } = what;
-            const next = checks.filter(({ of }) => of.tool.test(e.tool)).reduce((next, { hook }) => (e) => hook($, e, next), async () => beneath);
-            print({ checked: await next(e) });
+            print({ checked: await around("tool.check", e, async () => beneath) });
             break;
         }
         case "line": says({ stream: "stdout", text: what.text }); break;

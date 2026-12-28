@@ -72,6 +72,8 @@ impl Follow {
                     self.reader.untyped(&words);
                     self.tell();
                 }
+                Said::Question(asked) => self.is_asked(&asked),
+                Said::Over(ended) => self.is_over(&ended),
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {
                         self.filled(&said.unwrap_or_default());
@@ -86,6 +88,7 @@ impl Follow {
                     }
                 }
                 Said::Gone => {
+                    self.none_raced();
                     self.none_measured();
                     self.mod_changed(None, now);
                     self.mod_showed(None, now);

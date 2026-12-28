@@ -144,6 +144,10 @@ pub(super) enum Said {
     /// words, and when; or it began none.
     Typed { words: String, files: Vec<J>, at: Option<f64> },
     Untyped(String),
+    /// Claude asks the person something, all of it at once; or that is over,
+    /// and how.
+    Question(J),
+    Over(J),
     /// What was asked with this number is done, or why not.
     Answer(u64, Result<J, String>),
     /// The line is gone, and what was asked over it is not answered.
@@ -157,6 +161,8 @@ pub(super) struct Line {
     pid: sys::Pid,
     stream: Option<UnixStream>,
     heard: Lines,
+    /// What came in while an answer was waited for.
+    kept: Vec<Said>,
     /// What the mod said it can do.
     can: Vec<String>,
     count: u64,
@@ -171,7 +177,7 @@ impl Line {
     pub(super) fn new(pid: sys::Pid) -> Line {
         let runs = |process: sys::Process| Duration::from_micros((now_ms() * 1000.0) as u64).saturating_sub(Duration::from_micros(process.started));
         let left = BEGINS.saturating_sub(sys::process(pid).map_or(BEGINS, runs));
-        Line { pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None, begins: Instant::now() + left }
+        Line { pid, stream: None, heard: Lines::default(), kept: Vec::new(), can: Vec::new(), count: 0, again: None, begins: Instant::now() + left }
     }
 
     /// When it is looked for, where that is soon.
@@ -182,6 +188,11 @@ impl Line {
     /// Whether the mod is there and does `what`.
     pub(super) fn can(&self, what: &str) -> bool {
         self.stream.is_some() && self.can.iter().any(|can| can == what)
+    }
+
+    /// Whether it does `what`, or did not say yet what it does.
+    pub(super) fn may(&self, what: &str) -> bool {
+        self.can(what) || self.stream.is_some() && self.can.is_empty()
     }
 
     pub(super) fn fd(&self) -> Option<RawFd> {
@@ -206,6 +217,35 @@ impl Line {
 
     /// What came in.
     pub(super) fn hear(&mut self) -> Vec<Said> {
+        let mut said = std::mem::take(&mut self.kept);
+        said.extend(self.read());
+        said
+    }
+
+    /// What became of what was asked with number `n`, waited for no longer
+    /// than `most`; what else is said meanwhile is heard after it.
+    pub(super) fn answer_to(&mut self, n: u64, most: Duration) -> Option<Result<J, String>> {
+        let until = Instant::now() + most;
+        loop {
+            let mut answer = None;
+            for said in self.read() {
+                match said {
+                    Said::Answer(of, its) if of == n => answer = Some(its),
+                    other => self.kept.push(other),
+                }
+            }
+            if answer.is_some() {
+                return answer;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let mut fds = [sys::PollFd { fd: self.fd()?, events: sys::POLLIN, revents: 0 }];
+            if left.is_zero() || sys::poll(&mut fds, left).is_err() {
+                return None;
+            }
+        }
+    }
+
+    fn read(&mut self) -> Vec<Said> {
         let Some(stream) = &mut self.stream else { return Vec::new() };
         let Some(lines) = self.heard.read(stream) else {
             self.stream = None;
@@ -234,6 +274,10 @@ impl Line {
                 all.push(Said::Typed { words: words.to_owned(), files: said.arr("typed-with").to_vec(), at: said.num("at") });
             } else if let Some(words) = said.str("untyped") {
                 all.push(Said::Untyped(words.to_owned()));
+            } else if said.str("question").is_some() {
+                all.push(Said::Question(said));
+            } else if said.str("over").is_some() {
+                all.push(Said::Over(said));
             }
         }
         all
@@ -302,7 +346,7 @@ mod tests {
             let mut code = Code::begin(Some("/opt/moonship"))?;
             code.does(r#"{"does":"start"}"#);
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
-            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt"],"model":"claude-opus-5-6"}"#);
+            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt","answer"],"model":"claude-opus-5-6"}"#);
             Some(code)
         }
 
@@ -561,7 +605,7 @@ mod tests {
         while !said.last().is_some_and(ended) {
             said.extend(code.next().get("said").cloned());
         }
-        assert_eq!((said[0].arr("can").len(), said[1].str("typed")), (4, Some("Begin with this")));
+        assert_eq!((said[0].arr("can").len(), said[1].str("typed")), (5, Some("Begin with this")));
         assert_eq!((said[2].str("begins"), said[2].str("model"), said[2].str("effort")), (Some("t1.0"), Some("claude-opus-5-6"), Some("max")));
         // What comes while one goes goes with the next.
         let words: String = said[3..].iter().flat_map(|said| said.arr("pieces")).filter_map(|piece| piece.as_arr().get(1)?.as_str()).collect();
@@ -613,6 +657,82 @@ mod tests {
         // A sub-agent's is told by its own record.
         code.does(&format!(r#"{{"does":"step","turnId":"t2","index":0,"agentId":"a1","chunks":[{PIECES}]}}"#));
         assert_eq!(code.next().text(), format!(r#"{{"stepped":[{PIECES}],"came":{{"answer":"all"}}}}"#));
+    }
+
+    const QUESTIONS: &str = r#"[{"question":"Which one?","header":"One","multiSelect":false,"options":[{"label":"A","description":"the first","preview":"aa"},{"label":"B","description":""}]}]"#;
+
+    /// Has Claude ask with call `id`, and `more` of that: what is said of it.
+    fn asking(code: &mut Code, id: &str, more: &str) -> J {
+        code.does(&format!(r#"{{"does":"call","tool":"AskUserQuestion","tool_use_id":"{id}","questions":{QUESTIONS}{more}}}"#));
+        let (said, came) = heard(code, 2);
+        assert_eq!((said.len(), came[0].str("shows")), (1, Some(id)));
+        said[0].clone()
+    }
+
+    /// The next `lines` lines: what is said over the line, and the others.
+    fn heard(code: &mut Code, lines: usize) -> (Vec<J>, Vec<J>) {
+        let (said, others): (Vec<J>, Vec<J>) = (0..lines).map(|_| code.next()).partition(|next| next.get("said").is_some());
+        (said.iter().filter_map(|said| said.get("said")).cloned().collect(), others)
+    }
+
+    /// What Claude asks is told whole, stands in the Terminal as ever, and is
+    /// answered once, wherever that is first.
+    #[test]
+    fn what_the_person_is_asked_stands_in_both_places_and_the_first_answer_counts() {
+        let Some(mut code) = Code::with_line() else { return };
+        let told = asking(&mut code, "toolu_1", "");
+        assert_eq!(told.text(), format!(r#"{{"question":"toolu_1","questions":{QUESTIONS}}}"#));
+        // The chat's: what the tool gives back.
+        let result = format!(r#"{{"questions":{QUESTIONS},"answers":{{"Which one?":"A"}},"annotations":{{"Which one?":{{"notes":"now"}}}}}}"#);
+        let answer = format!(r#"{{"do":"answer","id":"toolu_1","result":{result}}}"#);
+        code.asks(&answer, 9000.);
+        let (said, came) = heard(&mut code, 3);
+        assert_eq!(came[0].text(), format!(r#"{{"called":"toolu_1","came":{{"result":{result}}}}}"#));
+        let texts: Vec<String> = said.iter().map(J::text).collect();
+        assert!(texts.contains(&r#"{"over":"toolu_1","by":"chat"}"#.to_owned()) && texts.contains(&r#"{"n":1,"ok":true}"#.to_owned()), "{texts:?}");
+        // Another one is late.
+        code.asks(&answer, 9000.);
+        assert_eq!(code.answer().unwrap(), J::Bool(false));
+        // The Terminal's: with what was chosen there.
+        let told = asking(&mut code, "toolu_2", r#","agentId":"a1""#);
+        assert_eq!((told.str("question"), told.str("agent")), (Some("toolu_2"), Some("a1")));
+        code.does(r#"{"does":"answers","id":"toolu_2","result":{"questions":[],"answers":{"Which one?":"B"},"annotations":{}}}"#);
+        let (said, came) = heard(&mut code, 2);
+        assert_eq!(said[0].text(), r#"{"over":"toolu_2","answers":{"Which one?":"B"},"annotations":{}}"#);
+        assert_eq!(came[0].get("came").unwrap().text(), r#"{"result":{"questions":[],"answers":{"Which one?":"B"},"annotations":{}}}"#);
+        // Two at once, each its own, and words in place of an answer.
+        asking(&mut code, "toolu_3", "");
+        asking(&mut code, "toolu_4", "");
+        code.asks(r#"{"do":"answer","id":"toolu_4","words":"Not now"}"#, 9000.);
+        let (_, came) = heard(&mut code, 3);
+        assert_eq!(came[0].text(), r#"{"called":"toolu_4","came":{"deny":"Not now"}}"#);
+        // Heard only once nobody waits for it: it stands there still.
+        code.asks(r#"{"do":"answer","id":"toolu_3","words":"Not now"}"#, -1.);
+        assert_eq!(code.answer().unwrap(), J::Bool(false));
+        // Escape, or a Stop: it is over at once, and once.
+        code.does(r#"{"does":"escapes","id":"toolu_3"}"#);
+        assert_eq!(code.said().text(), r#"{"over":"toolu_3","gone":true}"#);
+        code.does(r#"{"does":"fails","id":"toolu_3"}"#);
+        assert_eq!(code.next().text(), r#"{"called":"toolu_3","failed":"the tool ended"}"#);
+        code.is(r#""tokens":1"#);
+    }
+
+    /// No other tool is held for a moment, nor is one that asks where nobody
+    /// would hear of it.
+    #[test]
+    fn a_tool_that_asks_nothing_and_one_with_no_line_go_their_own_way() {
+        let Some(mut code) = Code::with_line() else { return };
+        code.does(r#"{"does":"call","tool":"Bash","tool_use_id":"toolu_1","command":"ls"}"#);
+        assert_eq!(code.next().text(), r#"{"shows":"toolu_1"}"#);
+        code.does(r#"{"does":"answers","id":"toolu_1","result":"ls"}"#);
+        assert_eq!(code.next().text(), r#"{"called":"toolu_1","came":{"result":"ls"}}"#);
+        let mut code = Code::begin(None).unwrap();
+        code.does(r#"{"does":"start"}"#);
+        assert_eq!(code.next().text(), r#"{"started":true}"#);
+        code.does(&format!(r#"{{"does":"call","tool":"AskUserQuestion","tool_use_id":"toolu_2","questions":{QUESTIONS}}}"#));
+        assert_eq!(code.next().text(), r#"{"shows":"toolu_2"}"#);
+        code.does(r#"{"does":"answers","id":"toolu_2","result":{"answers":{}}}"#);
+        assert_eq!(code.next().text(), r#"{"called":"toolu_2","came":{"result":{"answers":{}}}}"#);
     }
 
     #[test]

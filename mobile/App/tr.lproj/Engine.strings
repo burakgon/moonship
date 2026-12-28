@@ -2661,3 +2661,4 @@
 "“%@” could not be chosen for the next message." = "“%@” sonraki mesaj için seçilemedi.";
 "“%@” could not be chosen." = "“%@” seçilemedi.";
 "It goes with %@, which can only be chosen between two answers: it goes next." = "%@ ile gidecek ve bu ancak iki yanıt arasında seçilebilir: sırada o var.";
+"Claude Code did not take the answer." = "Claude Code yanıtı almadı.";

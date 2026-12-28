@@ -125,6 +125,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   from the chat is `failed` instead, says so ("A hook kept it back.", "Stopped before Claude Code read it."), and is taken
   out of the prompt. One the transcript does not get, and that is nowhere else either, is `unsure`, or `gone` where it was
   typed in the Terminal.
+  What Claude asks the person (`AskUserQuestion`) is said whole as the dialog comes to stand there (0.52, where `can` has
+  "answer"): `{"question":ID,"questions":[…],"agent"?}`, ID its call's, `agent` the sub-agent that asks. The follower gives
+  the chat's answer with `{"do":"answer","id":ID,"result":{…}}`, what the tool gives back then, and the dialog goes; false
+  comes back where it was answered before. `{"over":ID}` says that it is over, with `"by":"chat"`, with the `answers` and
+  `annotations` it was answered with there, or with `"gone":true` after an Esc or a stop. A follower that comes later is
+  told of each that is open. The screen is not read for a question the mod told of. Where the line ends before one is over,
+  its card is `gone` and the dialog is read off the screen again, as in a Claude Code without the mod.
   The order is the transcript's, always (0.51). Claude Code writes a part of an answer down only once that is whole, and
   a moment late, so what the mod told stands at the end of the chat until then, and what the transcript brings meanwhile
   gets an `at` before it, behind all that the transcript had: nothing that stands there moves, and nothing goes and comes
@@ -1005,7 +1012,8 @@ program's clock. One read back from a record that does not say has none.
             (0.48) is what a choice would look like, a drawing or some code, to be shown in letters of one width with its
             blanks and line breaks as they are: at most 8 KB, whole lines, with a line "…" after them where there was more.
             Where a question has any, a press only chooses, so that each can be looked at. They are gone once the card is
-            answered or withdrawn. Claude Code gives them in a chat's own program; in its Terminal it takes none.
+            answered or withdrawn. Claude Code gives them in a chat's own program, and since 0.52 in its Terminal where
+            Moonship's mod is in it; on its screen there are none.
             `plan` (0.38) is the id of the `text` that is the plan it asks to start on, not
             there where that cannot be shown: `what` is then the file it is in, where the agent names one. While the ask
             is open a client takes notes on the lines of that text, counted from 1. They wait with the client and go
@@ -1034,8 +1042,15 @@ program's clock. One read back from a record that does not say has none.
               own. A change to a file is a `diff` too, with the file in `what`, where the rows of its dialog tell the
               number and the sign of each line; where they leave anything open, they stand in `code` as they are. Words
               with an answer are a message of their own, sent once the prompt is back.
-            - Claude Code's own questions (0.19.1) are a `choose` card each, one after another as its dialog shows
-              them: `number` of `count` ("2 of 3"), one question `q1`, `own` always. The ids of its choices
+            - Claude Code's own questions stand on one `choose` card, all of them at once and whole, as in a chat of its
+              own, where Moonship's mod is in it (0.52): `asked-` and the id of the call is the card's id, and what
+              Claude Code wrote down of it later is the same card. They stand in the Terminal, too. The first answer
+              counts: one from the chat takes the dialog there away, and one given there closes the card with everything
+              that was chosen and written. An Esc there, or a stop, and the card is `gone`. Whoever is too late reads
+              "Terminal answered it already.", and where Claude Code hears nothing "Claude Code did not take the answer.",
+              with the card still open.
+            - Without the mod, or with one of before 0.52, they (0.19.1) are a `choose` card each, one after another as
+              the dialog shows them: `number` of `count` ("2 of 3"), one question `q1`, `own` always. The ids of its choices
               ("choice-2") are no words one would write: a "2" is an answer of one's own. No answer passes it over, so
               a client sends none unless its person does; with no other to go on to, `"skip":"stop"` says that this stops the
               agent. An answer that can't go ("There is an unsent answer in the Terminal.") is the request's error, and

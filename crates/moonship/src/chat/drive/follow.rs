@@ -33,6 +33,7 @@ mod kept;
 mod left;
 pub mod line;
 mod measured;
+mod raced;
 mod rests;
 mod shows;
 pub use shows::untouched;
@@ -132,9 +133,11 @@ pub struct Follow {
     /// Status there had been by then.
     runs: Option<(u64, f64)>,
     worked: Option<rests::Worked>,
-    /// The card of what the Terminal asks, while it asks.
+    /// The card of what the Terminal asks, while it asks; and those of
+    /// what the mod says is asked.
     card: Option<J>,
     asked: u32,
+    raced: raced::Raced,
     state: J,
     out: VecDeque<Out>,
     /// The answers of what the Terminal asks, as its screen showed them
@@ -227,6 +230,7 @@ impl Follow {
             worked: None,
             card: None,
             asked: 0,
+            raced: raced::Raced::default(),
             state: J::obj(),
             out: VecDeque::new(),
             menu: None,
@@ -300,6 +304,7 @@ impl Follow {
         }
         if told.session != self.told.session {
             if !self.told.session.is_empty() {
+                self.none_raced();
                 // What the old conversation said last is read before the new one.
                 self.grow();
                 self.reader.finish("done");
@@ -316,6 +321,7 @@ impl Follow {
             self.told = told;
         }
         self.may_be_left(&was, Instant::now());
+        self.raced_with(asks);
         self.no_more_to_stop();
         self.grow();
         self.ends_at_rest(Instant::now());
@@ -329,8 +335,12 @@ impl Follow {
             self.shown = None;
             self.answered.clear();
             self.ended.clear();
-            if self.told.kind == "question" || self.told.message == "approve plan" {
+            if self.is_raced() {
+                self.held = None;
+            } else if self.told.kind == "question" || self.told.message == "approve plan" {
                 self.held = Some(Instant::now() + HELD);
+                // The mod has all of it, where it is there.
+                self.line.come(Instant::now());
                 self.look();
             } else {
                 self.held = None;
@@ -378,6 +388,7 @@ impl Follow {
         self.none_changed(ELSEWHERE);
         self.none_shown(ELSEWHERE);
         self.none_measured();
+        self.none_raced();
         let mut chosen = std::mem::take(&mut self.chosen);
         chosen.elsewhere();
         self.runs_as(told.pid);
@@ -422,6 +433,9 @@ impl Follow {
                 continue;
             };
             if item.str("kind") == Some("ask") {
+                if self.raced_told(&item) {
+                    continue;
+                }
                 let mut left = Vec::new();
                 for question in item.arr("questions") {
                     let same = |title: &str| asked::plain(title) == asked::plain(question.str("title").unwrap_or_default());
@@ -521,7 +535,7 @@ impl Follow {
     /// shows, plain yes and no, and the answers that allow more, whole. One
     /// the screen does not show whole is answered in the Terminal.
     fn look(&mut self) {
-        if self.asking.is_none() || self.listed() {
+        if self.asking.is_none() || self.listed() || self.is_raced() {
             return;
         }
         let screen = self.screen().ok().filter(|screen| !screen.modes().synchronized);
@@ -929,7 +943,8 @@ impl Follow {
         // transcript: a compaction, a long hook. In the moment after Return
         // the mod does.
         let phase = match self.told.status.as_str() {
-            "blocked" => "asking",
+            "blocked" if !self.is_answered() => "asking",
+            _ if self.raced.asks() => "asking",
             _ if self.works() => "working",
             _ => "quiet",
         };
@@ -1183,6 +1198,7 @@ impl Driver for Follow {
         self.none_changed(FELL_ASLEEP);
         self.none_shown(FELL_ASLEEP);
         self.none_measured();
+        self.none_raced();
         for out in std::mem::take(&mut self.out).into_iter().rev() {
             if out.step == Step::Lands { self.unsure(out.id) } else { self.events.push(Event::Unread(out.id)) }
         }
@@ -1266,6 +1282,9 @@ impl Driver for Follow {
     /// The number of the answer, pressed once the screen still shows the
     /// same question with the same answers.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
+        if let Some(at) = self.raced_as(ask) {
+            return self.gives(at, ask, answer);
+        }
         if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
             self.choose(&asked, answer)?;
             // What to change in a plan was told with it.

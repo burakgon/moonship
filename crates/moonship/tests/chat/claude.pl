@@ -495,13 +495,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
         my ($id, $name, $input) = @_;
         $json->encode({ type => 'assistant', uuid => "aa-$id", timestamp => '2026-12-16T15:00:07.000Z', message => { id => "m-$id", role => 'assistant', stop_reason => 'tool_use', content => [{ type => 'tool_use', id => "toolu_$id", name => $name, input => $input }] } }) . "\n";
     };
+    # What Moonship's mod says, where it is there (below).
+    my ($tells, $hears, $heard, $held) = (undef, undef, '', 0);
+    my $mod_says = sub { syswrite $tells, $json->encode($_[0]) . "\n" if $tells };
+    my $races = !-e "$ENV{HOME}/older-mod";
     # A question answered, the next is shown, and at last it is told.
     my $over = sub {
         my ($told, $refused) = @_;
         my $plan = $ask->{plan};
         my $input = defined $plan ? { plan => $plan } : { questions => $ask->{questions} };
         my $name = defined $plan ? 'ExitPlanMode' : 'AskUserQuestion';
-        my ($id, $written) = @$ask{qw(id written)};
+        my ($id, $written, $by, $beside) = @$ask{qw(id written by beside)};
         # As Claude Code keeps them: what was answered to which question, or
         # with a no what was said to do instead.
         my $result = "The user doesn't want to proceed with this tool use.";
@@ -509,11 +513,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if (defined $plan && $told =~ /^to change: (.*)/s) { $result .= " To tell you how to proceed, the user said:\n$1"; $kept = "Error: $result" }
         elsif (!defined $plan && !$refused) {
             my @q = @{ $ask->{questions} };
-            $kept = { questions => \@q, annotations => {}, answers => { map { $q[$_]{question} => $ask->{said}[$_] } grep { $ask->{said}[$_] ne '' } 0 .. $#q } };
+            $kept = { questions => \@q, annotations => $beside // {}, answers => { map { $q[$_]{question} => $ask->{said}[$_] } grep { $ask->{said}[$_] ne '' } 0 .. $#q } };
         }
         $result = $told unless $refused || $kept eq "Error: $result";
         $ask = undef;
         logged($refused ? 'declined' : "answers $told");
+        $mod_says->({ over => "toolu_$id", $by ? (by => $by) : $refused ? (gone => JSON::PP::true) : (answers => $kept->{answers}, annotations => $kept->{annotations}) }) if $races && !defined $plan;
         $write->(($written ? '' : $used->($id, $name, $input))
             . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $result, is_error => $result eq $told ? JSON::PP::false : JSON::PP::true }] }, toolUseResult => $kept }) . "\n"
             . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
@@ -611,9 +616,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # Moonship's mod (extensions/claude), where its folder is among those it
     # loads mods from, unless told `no-mods`, as by --safe-mode: it holds
     # Moonship's program open, and what is asked over it is done between two
-    # keys, in the words of Claude Code 2.1.357.
-    my ($tells, $hears, $heard, $held) = (undef, undef, '', 0);
-    my $mod_says = sub { syswrite $tells, $json->encode($_[0]) . "\n" if $tells };
+    # keys, in the words of Claude Code 2.1.357. `older-mod` in its home: it
+    # is one of before 0.52, which knows of no question.
     # As many tokens as there are answers, and none before the first.
     my $context = sub {
         my $answers = 0;
@@ -628,7 +632,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt'], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? 'answer' : ()], model => $models[$model][2] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -648,6 +652,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
             return $answers->(ok => { text => $there });
         }
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
+        # The chat's answer to what stands there: the dialog goes.
+        if ($asked->{do} eq 'answer') {
+            return $answers->(ok => JSON::PP::false) unless $ask && !defined $ask->{plan} && $asked->{id} eq "toolu_$ask->{id}";
+            my ($result, @q) = ($asked->{result}, @{ $ask->{questions} });
+            @$ask{qw(by beside said)} = ('chat', $result->{annotations}, [map { $result->{answers}{ $_->{question} } // '' } @q]);
+            logged('mod answers', $json->encode($result->{annotations}));
+            $over->(join '; ', map { "$q[$_]{question} = " . ($ask->{said}[$_] eq '' ? 'none' : $ask->{said}[$_]) } 0 .. $#q);
+            return $answers->(ok => JSON::PP::true);
+        }
         return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
         return $answers->(error => 'a turn is running') if $working && $menu eq '' && !$ask;
         return $answers->(error => 'a turn, a dialog or another machine holds the conversation; it is swapped between turns') if $held || $working || $menu ne '' || $ask || $picker || $sure || $list;
@@ -1003,6 +1016,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $ask = { id => "$$-" . ++$n, questions => $q, at => 0, cursor => 0, said => [map { '' } @$q], words => [map { '' } @$q], on => [map { {} } @$q] };
             my $msg = "answer: $q->[0]{question} (" . join(' · ', map { $_->{label} } @{ $q->[0]{options} }) . ')';
             $msg =~ s/\n/ /g; utf8::encode($msg);
+            $mod_says->({ question => "toolu_$ask->{id}", questions => $q }) if $races;
             $write->($json->encode({ type => 'user', uuid => "ua-$ask->{id}", timestamp => '2026-12-16T15:00:06.000Z', message => { role => 'user', content => 'Ask me' } }) . "\n");
             print "\e]7501;state=blocked:app=claude-code:kind=question:msg=" . MIME::Base64::encode_base64($msg, '') . "\e\\";
             $working = 1; $draw->(); next
