@@ -7,10 +7,15 @@ use super::*;
 
 /// A conversation with one answer.
 fn answer(text: &str) -> String {
-    let text = text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+    talk("How do I run it?", text)
+}
+
+/// The same after a question.
+fn talk(asked: &str, text: &str) -> String {
+    let [asked, text] = [asked, text].map(|text| text.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"));
     format!(
         "{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n",
-        format_args!(r#"{{"id":"u1","kind":"user","text":"How do I run it?","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-60000,"ms":4000,"end":"done"}},{{"id":"x1","kind":"text","turn":"t1","text":"{text}"}}"#)
+        format_args!(r#"{{"id":"u1","kind":"user","text":"{asked}","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-60000,"ms":4000,"end":"done"}},{{"id":"x1","kind":"text","turn":"t1","text":"{text}"}}"#)
     )
 }
 
@@ -148,4 +153,30 @@ fn a_link_leads_to_a_part_of_the_same_answer_and_the_name_of_a_note_there_and_ba
     let (x, y) = middle(&link(&mut app, "#^1").unwrap());
     app.ask(&format!("click {x} {y}"));
     until(|| row(&mut app, "talk-part-back x1 ").is_some_and(|line| in_sight(&line)));
+}
+
+#[test]
+fn ones_own_message_reads_as_it_was_meant_and_is_copied_as_it_was_typed() {
+    let host = Client::new();
+    let typed = "Look at **this**, please:\n```sh\nmake test\n```\n3. run it\n5. see [the page](https://example.com/orbit)";
+    play(&host, &talk(typed, "It is green."));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said u1 ");
+    let said = app.scene().lines().find(|line| line.starts_with("talk-said u1 ")).unwrap().to_owned();
+    assert!(said.ends_with(" Look at this, please:⏎make test⏎run it⏎see the page"), "{said}");
+    // No wider than it has to be, in a column that has room for more.
+    let ([_, _, wide, _], [_, _, column, _]) = (rect_of(&app.scene(), "talk-said u1 "), rect_of(&app.scene(), "talk-column "));
+    assert!(wide * 2 < column, "{wide} in {column}");
+    // Its code is a block as in an answer, whose command can be run.
+    let run = rect_of(&app.scene(), "talk-code-run u1 ");
+    let bubble = rect_of(&app.scene(), "talk-said u1 ");
+    assert!(run[0] > bubble[0] && run[0] + run[2] < bubble[0] + bubble[2] && run[1] > bubble[1], "{run:?} in {bubble:?}");
+    // Copied it is what was typed.
+    app.click("talk-under u1/copy");
+    until(|| app.ask("pasteboard").trim() == format!("ok {}", typed.replace('\n', "\\n")));
+    // It is found by its words as they read.
+    app.ask("command 8");
+    app.ask("commit this, please");
+    see(&mut app, "\ntalk-find ");
+    see(&mut app, " drawn 1");
 }

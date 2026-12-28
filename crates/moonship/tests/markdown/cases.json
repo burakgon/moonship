@@ -25,6 +25,7 @@
     "Folded: a line that begins with <details>, whatever else that says, to its own </details>, wherever on a line, tags in code not counted; without one it is text, but while it streams. <summary>...</summary> is its title where it is the first thing in it. What stands behind its end on that line is a paragraph of its own. It interrupts a paragraph and ends a list.",
     "Notes: a line of up to 3 spaces that begins with [^name]: begins one, in a name no space, bracket, ^ or `; what is after that is in it, with the lines that go on in its paragraph and, after an empty line too, those set in by 4. Notes with nothing but empty lines between them are one block. It interrupts a paragraph and ends a list. [^name] in the words is a span of its own with `note`, its text the name, where there is such a note anywhere in the text, in letters of any size, and else text; [^name](x) is a link. While it streams a name of digits alone counts as one that has its note, and one half written at the end is not drawn.",
     "Small HTML: pairs with nothing in them but their name, b strong h1 to h6 (bold), i em cite dfn var (italic), s strike del (strike), u ins (under), code kbd samp tt (code), sub, sup, mark, small; <a href=\"x\">...</a> is a link and <img alt=\"a\" src=\"x\"> as ![a](x), whatever else they say, &amp; &quot; and &#39; read in where they lead; within a link a picture is its words. <hr> alone on a line is a rule. While it streams, a mark, a tag or a rule half written at the end is not drawn.",
+    "`typed`: what a person wrote to an agent, as its message shows it (0.51). Each line is one of its own, with the blanks before it. Read are fences that close, `code`, **bold**, *italic* and ~~struck~~ with both signs on one line and no letter or digit right outside them, headings, rules, quotes whose > has a space or nothing behind it, tables, bare addresses and paths, and [words](x) but where a letter, a digit, _, ) or ] is right before it. Of a list only what is set in further than its sign belongs to an item; `mark` is the sign or number of an item as it was typed, where the list would give it another: numbers may answer as many questions. No _, no escape, no HTML, no formula, no remark, no note: those are text.",
     "`lines`: on which lines of the text a block was written, for notes on the lines of a plan. Each case: `md`, whole, gives `lines`, one entry a block in order: {from, to}, its first line and its last, counted from 1 in the whole text, wherever the block is. A quote's has `blocks`, the same for what is in it; a list's `items`: [{from, to, blocks}]. A fence goes from its opening line to its closing one, or to the end; a formula from sign to sign; a table from its head to its last row. A blank line is no block's, and one at an item's end not the item's. A case with `drawn` is for clients that draw formulas.",
     "`notes`: what goes with the answer to a plan. Each case: the notes on lines `from` to `to` of `md`, in the order they were written, and `words`, what else is said with it, give `message`: \"My notes on your plan. The quoted lines are the plan's.\", then, a blank line before each, the notes by their first line, their last, and when they were written, each its number, \"Line 4\" or \"Lines 6–7\", its lines as \"> \" and the line without the space at its end, a blank one \">\", and its text without the space around it; then the words after a blank line, without the space around them."
   ],
@@ -713,6 +714,76 @@
     {"name": "a note that is being written", "md": "It is built[^1].\n\n[^1]: With **Ru", "open": true, "blocks": [
       {"kind": "paragraph", "spans": [{"text": "It is built"}, {"text": "1", "note": true}, {"text": "."}]},
       {"kind": "notes", "notes": [{"name": "1", "blocks": [{"kind": "paragraph", "spans": [{"text": "With "}, {"text": "Ru", "bold": true}]}]}]}
+    ]}
+  ],
+  "typed": [
+    {"name": "each line is one of its own, with the blanks before it", "md": "Look at this:\n    fn main() {\n\tprintln!(\"x\");\n    }\nWhy?", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Look at this:\n    fn main() {\n\tprintln!(\"x\");\n    }\nWhy?"}]}
+    ]},
+    {"name": "what stands in code and in names is no mark", "md": "__init__ of my_file_name, 2*3*4, a ** b, SELECT * FROM t, f(*args, **kwargs) and x[i](y)", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "__init__ of my_file_name, 2*3*4, a ** b, SELECT * FROM t, f(*args, **kwargs) and x[i](y)"}]}
+    ]},
+    {"name": "two signs with words between them", "md": "This is **important**, *so* is (**that**), and ~~this~~ is not.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "This is "}, {"text": "important", "bold": true}, {"text": ", "}, {"text": "so", "italic": true}, {"text": " is ("}, {"text": "that", "bold": true}, {"text": "), and "}, {"text": "this", "strike": true}, {"text": " is not."}]}
+    ]},
+    {"name": "a sign without the other one, and one on another line", "md": "**no, `x, ~~y, *z\nand* on, `so`", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "**no, `x, ~~y, *z\nand* on, "}, {"text": "so", "code": true}]}
+    ]},
+    {"name": "code in a line and in a fence", "md": "Run `make test`, then:\n```sh\n  make\n```\nIt fails.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "Run "}, {"text": "make test", "code": true}, {"text": ", then:"}]},
+      {"kind": "code", "lang": "sh", "text": "  make"},
+      {"kind": "paragraph", "spans": [{"text": "It fails."}]}
+    ]},
+    {"name": "a fence that nothing closes is text", "md": "```sh\nmake\n\nand so on", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "```sh\nmake"}]},
+      {"kind": "paragraph", "spans": [{"text": "and so on"}]}
+    ]},
+    {"name": "numbers stay as they were typed", "md": "1. yes\n3. no\n4) later", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "yes"}]}]}, {"mark": "3.", "blocks": [{"kind": "paragraph", "spans": [{"text": "no"}]}]}, {"mark": "4)", "blocks": [{"kind": "paragraph", "spans": [{"text": "later"}]}]}]}
+    ]},
+    {"name": "a list that begins further on, right under a line", "md": "The rest:\n7. a\n8. b", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "The rest:"}]},
+      {"kind": "list", "ordered": true, "start": 7, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "a"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "b"}]}]}]}
+    ]},
+    {"name": "a plus is no other bullet", "md": "- old\n* same\n+ new", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "old"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "same"}]}]}, {"mark": "+", "blocks": [{"kind": "paragraph", "spans": [{"text": "new"}]}]}]}
+    ]},
+    {"name": "what is set in belongs to an item, what is not does not", "md": "1. one\n   goes on\n   - in it\n\n   and on\n2. two\nAfter.", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one\ngoes on"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "in it"}]}]}]}, {"kind": "paragraph", "spans": [{"text": "and on"}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "After."}]}
+    ]},
+    {"name": "a list in a list by two blanks", "md": "1. one\n  - in it\n2. two", "blocks": [
+      {"kind": "list", "ordered": true, "start": 1, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "one"}]}, {"kind": "list", "ordered": false, "items": [{"blocks": [{"kind": "paragraph", "spans": [{"text": "in it"}]}]}]}]}, {"blocks": [{"kind": "paragraph", "spans": [{"text": "two"}]}]}]}
+    ]},
+    {"name": "boxes, and a sign alone", "md": "- [ ] to do\n- [x] done\n-", "blocks": [
+      {"kind": "list", "ordered": false, "items": [{"check": false, "blocks": [{"kind": "paragraph", "spans": [{"text": "to do"}]}]}, {"check": true, "blocks": [{"kind": "paragraph", "spans": [{"text": "done"}]}]}]},
+      {"kind": "paragraph", "spans": [{"text": "-"}]}
+    ]},
+    {"name": "links, an address and a path", "md": "See [the docs](https://x.com/a), https://y.com/a_b and /w/orbit/src/a.rs.", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "See "}, {"text": "the docs", "link": "https://x.com/a"}, {"text": ", "}, {"text": "https://y.com/a_b", "link": "https://y.com/a_b"}, {"text": " and "}, {"text": "/w/orbit/src/a.rs", "link": "/w/orbit/src/a.rs"}, {"text": "."}]}
+    ]},
+    {"name": "HTML, formulas, escapes and notes are text", "md": "<b>x</b><br> \\*no\\* $a$, Vec<std::string> and [^1] &amp;\n\n[^1]: \\(b\\)\n\n<hr>", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "<b>x</b><br> \\*no\\* $a$, Vec<std::string> and [^1] &amp;"}]},
+      {"kind": "paragraph", "spans": [{"text": "[^1]: \\(b\\)"}]},
+      {"kind": "paragraph", "spans": [{"text": "<hr>"}]}
+    ]},
+    {"name": "quotes, and a prompt that looks like one", "md": "> [!NOTE]\n> it **said**\n\n>>> import os\n>out", "blocks": [
+      {"kind": "quote", "blocks": [{"kind": "paragraph", "spans": [{"text": "[!NOTE]\nit "}, {"text": "said", "bold": true}]}]},
+      {"kind": "paragraph", "spans": [{"text": ">>> import os\n>out"}]}
+    ]},
+    {"name": "a heading, and what is none", "md": "## Why\nIt fails.\n#5 is open\n#", "blocks": [
+      {"kind": "heading", "level": 2, "spans": [{"text": "Why"}]},
+      {"kind": "paragraph", "spans": [{"text": "It fails.\n#5 is open\n#"}]}
+    ]},
+    {"name": "a table and a line across", "md": "| a | b |\n|---|--:|\n| 1 | **2** |\n\na | b\n---\nc", "blocks": [
+      {"kind": "table", "align": ["none", "right"], "head": [[{"text": "a"}], [{"text": "b"}]], "rows": [[[{"text": "1"}], [{"text": "2", "bold": true}]]]},
+      {"kind": "paragraph", "spans": [{"text": "a | b"}]},
+      {"kind": "rule"},
+      {"kind": "paragraph", "spans": [{"text": "c"}]}
+    ]},
+    {"name": "lines that end as on Windows", "md": "a\r\nb\r\n\r\nc", "blocks": [
+      {"kind": "paragraph", "spans": [{"text": "a\nb"}]},
+      {"kind": "paragraph", "spans": [{"text": "c"}]}
     ]}
   ],
   "lines": [

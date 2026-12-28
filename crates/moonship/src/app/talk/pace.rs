@@ -260,7 +260,7 @@ impl Pace {
             };
             for (n, run) in line.runs.iter().enumerate() {
                 // Code on lines of its own lies on a box.
-                let ground = if run.style == Style::Diff && !run.code && run.drawn.is_none() { code::ground(t) } else { t.background };
+                let ground = if run.style == Style::Diff && !run.code && run.drawn.is_none() { code::ground(t, laid.ground(t)) } else { laid.ground(t) };
                 let mut at = line.x + run.x;
                 let mut from = 0;
                 while from < run.text.len() {
@@ -534,7 +534,7 @@ mod tests {
         for line in [&listed, &coded] {
             assert!(line.len() > 2 && line.windows(2).all(|two| two[0].2 == two[1].1 && two[0].3[3] < two[1].3[3]), "{line:?}");
         }
-        assert!(listed.iter().all(|(.., color)| color[..3] == t.background) && coded.iter().all(|(.., color)| color[..3] == code::ground(t)));
+        assert!(listed.iter().all(|(.., color)| color[..3] == t.background) && coded.iter().all(|(.., color)| color[..3] == code::ground(t, t.background)));
         assert_eq!((drawn(110., Rect { height: 15, ..all }), drawn(100. + SOFT, all)), (vec![], vec![]));
     }
 

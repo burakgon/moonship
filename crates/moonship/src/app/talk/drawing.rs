@@ -811,6 +811,26 @@ pub fn laid(blocks: &[markdown::Block], room: f64, ink: Ink, parts: &Parts) -> L
     laid
 }
 
+/// What a person wrote, in a bubble no wider than it has to be, `most` points
+/// at most: a box or a line across it goes no further than the words do.
+pub fn said(blocks: &[markdown::Block], most: f64, parts: &Parts) -> Laid {
+    let within = |room: f64| {
+        let mut laid = Laid { said: true, drawings: Set { parts: Some(Rc::new(parts.clone())), ..Set::default() }, ..Laid::default() };
+        more(&mut laid, false, blocks, room, Ink::Label);
+        laid
+    };
+    let mut laid = within(most);
+    let needs = (laid.needs(most).ceil() + 1.).min(most);
+    if laid.decos.iter().any(|deco| matches!(deco, Deco::Fill { x, width, .. } if x + width > needs)) {
+        let rooms: Vec<f64> = laid.drawings.ones.iter().map(|used| used.room).collect();
+        laid = within(needs);
+        // What is not drawn yet is drawn for as much room as there can be.
+        laid.drawings.ones.iter_mut().zip(rooms).for_each(|(used, room)| used.room = room);
+        laid.widest = needs;
+    }
+    laid
+}
+
 /// Lays more blocks of it out under those it has: `after` others, or as the
 /// first.
 pub fn more(laid: &mut Laid, after: bool, blocks: &[markdown::Block], room: f64, ink: Ink) {
@@ -1270,6 +1290,33 @@ pub(super) mod tests {
 
     fn drawn(laid: &Laid) -> usize {
         laid.lines.iter().flat_map(|line| &line.runs).filter(|run| run.drawn.is_some()).count()
+    }
+
+    /// What a person wrote lies in a bubble as wide as its words and boxes
+    /// have to be, each line on one of its own, with the marks it was typed
+    /// with.
+    #[test]
+    fn what_one_wrote_has_a_bubble_as_wide_as_it_needs() {
+        let of = |text: &str, most: f64| super::said(&markdown::typed(text, 0), most, &Parts::default());
+        let right = |laid: &Laid| laid.lines.iter().filter_map(|line| line.runs.last().map(|run| line.x + run.x + run.width)).fold(0., f64::max);
+        let boxes = |laid: &Laid| laid.decos.iter().filter_map(|deco| if let Deco::Fill { x, width, .. } = deco { Some(x + width) } else { None }).collect::<Vec<_>>();
+        let marks = |laid: &Laid| laid.decos.iter().filter_map(|deco| if let Deco::Word { text, x, width, .. } = deco { Some((text.clone(), wide(Style::Body, text) <= *width && *x >= -2.)) } else { None }).collect::<Vec<_>>();
+        let words = of("Fix it\n  now, please", 500.);
+        assert_eq!((words.lines.len(), words.height, words.widest), (2, 42., right(&words)));
+        // A box, and a line across, go no further than what is widest.
+        let code = of("Run this:\n```sh\nmake\n```\n---\nand tell me", 500.);
+        assert!(code.widest < 260. && boxes(&code) == [code.widest; 2], "{} {:?}", code.widest, boxes(&code));
+        let wide_code = of(&format!("```\nlet {} = 1;\n```", "a".repeat(40)), 500.);
+        assert!(wide_code.widest < 500. && wide_code.widest >= right(&wide_code) + 14. && wide_code.lines.len() == 1);
+        // As wide as it may be, and there its lines wrap.
+        let long = of(&format!("Look:\n```\nlet {} = 1;\n```", "a".repeat(140)), 500.);
+        assert!((480. ..=500.).contains(&long.widest) && long.lines.len() > 2 && right(&long) <= 500. - 14., "{}", long.widest);
+        let words = |laid: &Laid| laid.lines.iter().map(|line| line.runs.iter().map(|run| run.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+        let sentence = "A sentence that is a little longer than the bubble is wide, so that it goes on in the next line";
+        assert_eq!(words(&of(&format!("{sentence}\n```\nmake\n```"), 400.))[..2], words(&of(sentence, 400.))[..]);
+        let list = of("3. yes\n5. no\n12) later\n\n+ more", 500.);
+        assert_eq!(marks(&list), [("3.".to_owned(), true), ("5.".to_owned(), true), ("12)".to_owned(), true), ("+".to_owned(), true)]);
+        assert!(list.lines[..3].iter().all(|line| line.x == list.lines[0].x));
     }
 
     #[test]

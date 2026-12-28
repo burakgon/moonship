@@ -191,9 +191,35 @@ pub struct Laid {
     pub told: bool,
     /// Of a change, what stands beside its lines.
     pub change: Option<Box<super::change::Beside>>,
+    /// It is what the person wrote, on the ground of its bubble.
+    pub said: bool,
 }
 
 impl Laid {
+    /// The colour of what it lies on.
+    pub fn ground(&self, t: &Theme) -> Rgb {
+        if self.said { super::view::blend(t.background, t.chrome.label, BUBBLE) } else { t.background }
+    }
+
+    /// How wide its room has to be for its lines to stay as they are, `most`
+    /// points at most: the box of a block of code is wider than its lines,
+    /// and has what is offered in its head beside each other.
+    pub fn needs(&self, most: f64) -> f64 {
+        let line = |line: &Line| match line.runs.last() {
+            Some(run) if line.pan > 0 || run.drawn.as_ref().is_some_and(|drawn| drawn.alone()) => most,
+            Some(run) if run.style == Style::Diff && !run.code => line.x + run.x + run.width + code::SIDE,
+            Some(run) => line.x + run.x + run.width,
+            None => 0.,
+        };
+        let deco = |deco: &Deco| match deco {
+            Deco::Named { x, path, .. } => x + wide(Style::Note, path) + code::OFFERS,
+            Deco::Table { x, width, .. } => x + width,
+            _ => 0.,
+        };
+        let heads = self.heads.iter().map(|head| head.x + code::NARROWEST);
+        self.lines.iter().map(line).chain(self.decos.iter().map(deco)).chain(heads).fold(0., f64::max).min(most)
+    }
+
     /// The line a point is on, or the nearest to it, and how far along that
     /// line the point is. Over a table's row one height is of a line in every
     /// cell: it is a line of the cell the point is in. `moved` tells of each
@@ -574,8 +600,10 @@ pub struct Look {
 }
 
 pub const BODY: Look = Look { style: Style::Body, line: 22., ink: Ink::Label };
-/// What the person wrote, in its bubble.
+/// What the person wrote, in its bubble, and how much of the words' colour
+/// the ground of that has.
 pub const SAID: Look = Look { style: Style::Body, line: 21., ink: Ink::Label };
+pub const BUBBLE: u8 = 0x14;
 pub const THOUGHT: Look = Look { style: Style::Quiet, line: 20., ink: Ink::Secondary };
 
 /// Room a code span keeps each side of its words, in points.
@@ -606,17 +634,25 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         blanks
     };
     let atoms = atoms(spans, look.style);
+    // How wide the word is that a piece is of, and the piece after it.
+    let (mut word, mut ends) = (0., 0);
     for (k, atom) in atoms.iter().enumerate() {
         let code = atom.span.style & CODE != 0;
         // A code span keeps its room each side from the words around it.
         let pad = if code != was_code && (code || at > 0.) { CODE_PAD } else { 0. };
         let bare = atom.text.trim_end();
-        let mut width = wide_of(atom.span, atom.text, atom.style);
         let mut needs = pad + wide_of(atom.span, bare, atom.style) + if code { CODE_PAD } else { 0. };
-        // A stop right after a formula goes on the next line with it.
-        let stop = atoms.get(k + 1).filter(|next| atom.span.drawn.is_some() && next.span.drawn.is_none()).map_or("", |next| next.text.trim_end());
-        let after = if stop.chars().next().is_some_and(|c| c.is_ascii_punctuation()) { wide(look.style, stop) } else { 0. };
-        if at > 0. && at + needs + after > room {
+        // What no blank parts from it stays on its line, as a comma after a
+        // word in bold or a formula. A word wider than a line goes on in the
+        // next one wherever that is full.
+        let begins = k >= ends;
+        if begins {
+            let pieces;
+            (word, pieces) = joined(&atoms[k..], needs, room);
+            ends = k + pieces;
+        }
+        let one = word <= room - CODE_PAD;
+        if at > 0. && (begins || !one) && at + if one { word } else { needs } > room {
             let blanks = finish(&mut line, out, &mut y);
             line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
@@ -634,13 +670,11 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
             from += fits;
             text = &text[fits..];
             first_pad = if code { CODE_PAD } else { 0. };
-            width = wide(atom.style, text);
             needs = first_pad + wide(atom.style, text.trim_end()) + if code { CODE_PAD } else { 0. };
         }
         if !text.is_empty() {
             add(&mut line, &mut at, atom.span, text, from, atom.style, look, first_pad);
         }
-        let _ = width;
         was_code = code;
         if atom.breaks {
             finish(&mut line, out, &mut y);
@@ -653,6 +687,23 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         finish(&mut line, out, &mut y);
     }
     y - top
+}
+
+/// How wide the first of these pieces is, `first` alone, with those after it
+/// that no blank parts from it, and how many they are; no further than what is
+/// wider than the room.
+fn joined(atoms: &[Atom], first: f64, room: f64) -> (f64, usize) {
+    let (mut width, mut n) = (first, 1);
+    while width <= room
+        && !atoms[n - 1].breaks
+        && !atoms[n - 1].text.ends_with(char::is_whitespace)
+        && let Some(next) = atoms.get(n)
+    {
+        let [before, code] = [&atoms[n - 1], next].map(|atom| atom.span.style & CODE != 0);
+        width += wide_of(next.span, next.text.trim_end(), next.style) + if code && !before { 2. * CODE_PAD } else { 0. };
+        n += 1;
+    }
+    (width, n)
 }
 
 /// A folder in one line. Where it is too long its middle goes: its own name
@@ -764,11 +815,13 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
         if n > 0 {
             *y += gap(block);
         }
-        let body = Look { ink, ..BODY };
+        let body = Look { ink, ..if laid.said { SAID } else { BODY } };
         match block {
             Block::Paragraph(spans) => *y += paragraph(&laid.drawings.spans(spans, body, room), body, room, x, *y, &mut laid.lines),
             Block::Heading(level, spans) => {
                 let (style, line) = match level {
+                    // One's own words are of one size.
+                    _ if laid.said => (Style::Strong, body.line),
                     1 => (Style::Dialog, 24.),
                     2 => (Style::Headline, 22.),
                     _ => (Style::Strong, 22.),
@@ -794,10 +847,15 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
             Block::Folded { at, title, blocks, open } => apart::lay_folded((*at, title, blocks, *open), (room, x, ink), y, laid),
             Block::Notes(notes) => footnotes::lay(notes, (room, x), y, laid),
             Block::List { ordered, start, items } => {
-                let number = |k: usize| format!("{}.", u64::from(*start) + k as u64);
+                // As it was typed, where it is not the usual one.
+                let sign = |k: usize, item: &markdown::Item| match (item.mark.as_str(), *ordered) {
+                    ("", true) => format!("{}.", u64::from(*start) + k as u64),
+                    ("", false) => "•".to_owned(),
+                    (typed, _) => typed.to_owned(),
+                };
                 // The words begin after the widest number, one of the last ten.
-                let widest = (0..if *ordered { items.len() } else { 0 }).rev().take(10).map(|k| wide(Style::Body, &number(k)).ceil());
-                let mark = widest.fold(15., f64::max) + 7.;
+                let numbers = items.iter().enumerate().filter(|(k, item)| *ordered && (k + 10 >= items.len() || !item.mark.is_empty()));
+                let mark = numbers.map(|(k, item)| wide(Style::Body, &sign(k, item)).ceil()).fold(15., f64::max) + 7.;
                 for (k, item) in items.iter().enumerate() {
                     if k > 0 {
                         *y += 3.;
@@ -809,14 +867,14 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
                             // A number has room to spare on its left: in
                             // whole pixels its own can come out narrower
                             // than it is.
-                            let (text, spare, align) = if *ordered { (number(k), 2., Align::End) } else { ("•".into(), 0., Align::Center) };
-                            laid.decos.push(Deco::Word { x: x - spare, y: top, width: mark - 7. + spare, height: 22., text, style: Style::Body, ink: Ink::Secondary, align });
+                            let (spare, align) = if *ordered { (2., Align::End) } else { (0., Align::Center) };
+                            laid.decos.push(Deco::Word { x: x - spare, y: top, width: mark - 7. + spare, height: body.line, text: sign(k, item), style: Style::Body, ink: Ink::Secondary, align });
                         }
                     }
                     let before = laid.lines.len();
                     put(&item.blocks, room - mark, x + mark, y, ink, laid);
                     if laid.lines.len() == before {
-                        *y += 22.;
+                        *y += body.line;
                     }
                 }
             }
@@ -1194,7 +1252,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
         }
         if let Some((r, k)) = region {
             let offset = pans.get(usize::from(pan) - 1).copied().unwrap_or(0.);
-            let ground = if k.boxed { code::ground(t) } else { t.background };
+            let ground = if k.boxed { code::ground(t, laid.ground(t)) } else { laid.ground(t) };
             let fade = |p: &mut Paint<'_, '_>, from_right: bool| {
                 let steps = 8;
                 for s in 0..steps {
@@ -1414,6 +1472,27 @@ mod tests {
         assert_eq!(&md[code.src..code.src + 5], "dirty");
         let before = &laid.lines[0].runs[0];
         assert!(code.x >= before.x + before.width + CODE_PAD - 0.01);
+    }
+
+    /// Wherever the column ends, a comma or a bracket stands with the word it
+    /// is written to, whatever that looks like.
+    #[test]
+    fn what_no_blank_parts_from_a_word_stays_on_its_line() {
+        let text = "It keeps **every pane**, (*also* hidden ones), in `src/render.rs`, see [the docs](https://x.com/a); `a`/`b`, too.";
+        // From where the widest of them has room, with what is written to it.
+        let widest = markdown("`src/render.rs`,", false, 1000., Ink::Label).lines[0].runs.last().map_or(0., |run| run.x + run.width) + CODE_PAD;
+        for room in widest.ceil() as u32..520 {
+            let laid = markdown(text, false, f64::from(room), Ink::Label);
+            for line in &laid.lines {
+                let words: String = line.runs.iter().map(|run| run.text.as_str()).collect();
+                assert!(!words.starts_with([',', ')', ';', '/']) && !words.ends_with(['(', '/']), "{words:?} at {room}");
+                let last = line.runs.last().unwrap();
+                assert!(last.x + last.width <= f64::from(room) + 0.5, "{words:?} at {room}");
+            }
+        }
+        // One that no line has room for goes on where it is full.
+        let laid = markdown(&format!("see **{}**{}", "a".repeat(90), "b".repeat(90)), false, 300., Ink::Label);
+        assert!(laid.lines.len() > 3 && laid.lines.iter().all(|line| line.runs.last().is_some_and(|run| run.x + run.width <= 300.5)));
     }
 
     #[test]

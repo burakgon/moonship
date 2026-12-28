@@ -351,8 +351,15 @@ fn known(words: &str, places: &[(usize, usize)], before: &str, on: &str) -> Opti
 /// An item's words as the chat shows them, opened.
 fn words(item: &Item) -> String {
     match item.kind.as_str() {
-        "user" | "thought" => item.str("text").to_owned(),
-        "text" => {
+        // What it quotes, and then what its person wrote.
+        "user" => {
+            let text = item.str("text");
+            let own = super::chips::quoted(text).map_or(0, |(_, at)| at);
+            let mut out = text[..own].to_owned();
+            shown(&markdown::typed(text, own), &mut out);
+            out
+        }
+        "text" | "thought" => {
             let mut out = String::new();
             shown(&markdown::parse(item.str("text"), item.open()), &mut out);
             out

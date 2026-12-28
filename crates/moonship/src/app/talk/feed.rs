@@ -530,14 +530,10 @@ pub enum Lay {
 pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
     match how {
         Lay::Said(most) => {
-            let mut lines = vec![];
             // What it quotes has a line of its own.
             let words = item.str("text");
             let own = quoted(words).map_or(0, |(_, at)| at);
-            let spans: Vec<Span> = text::plain(&words[own..]).into_iter().map(|span| Span { src: span.src + own, end: span.end + own, ..span }).collect();
-            let height = text::paragraph(&spans, text::SAID, most, 0., 0., &mut lines);
-            let widest = lines.iter().map(|l| l.runs.last().map_or(0., |r| r.x + r.width)).fold(0., f64::max);
-            Laid { lines, height, widest, ..Laid::default() }
+            drawing::said(&markdown::typed(words, own), most, parts)
         }
         Lay::Markdown(room) => {
             let mut blocks = markdown::parse(item.str("text"), item.open());
@@ -1300,7 +1296,7 @@ impl<'a> Builder<'a> {
                 let laid = self.laid(item, 0, Lay::Said(most));
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 // A long message of one's own folds, with Show All.
-                let long = laid.height > LONG_SAID;
+                let long = laid.folds(LONG_SAID, FOLDED_SAID);
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
                 // What can be done with it stands at its left.

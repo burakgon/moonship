@@ -22,8 +22,13 @@ use std::ops::Range;
 /// points; that at each side of its lines; and how high a line of code is.
 pub const HEAD: f64 = 30.;
 const FOOT: f64 = 12.;
-const SIDE: f64 = 14.;
+pub const SIDE: f64 = 14.;
 const LINE: f64 = 19.;
+
+/// How wide a block is at least where it is as wide as its lines, for what
+/// stands in its head; and the room in that beside the name of a file.
+pub const NARROWEST: f64 = 240.;
+pub const OFFERS: f64 = 230.;
 
 /// How wide a press of the head is, its icon alone, and the room between
 /// two.
@@ -76,9 +81,9 @@ pub fn under(laid: &Laid, y: f64, seen: f64) -> f64 {
     }
 }
 
-/// The colour of the box that a block of code lies on.
-pub fn ground(t: &Theme) -> Rgb {
-    super::view::blend(t.background, t.chrome.label, 0x0d)
+/// The colour of the box that a block of code lies on, on `under`.
+pub fn ground(t: &Theme, under: Rgb) -> Rgb {
+    super::view::blend(under, t.chrome.label, 0x0d)
 }
 
 /// Draws the head that lies over the lines of its block, on a ground of its
@@ -89,7 +94,7 @@ pub fn paint_over(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, (x, y): (i32, i
     let px = |v: f64| (v * scale).round() as i32;
     let Some((head, at)) = over(laid, f64::from(clip.y - y) / scale) else { return };
     let r = Rect { x: x + px(head.x), y: y + px(at), width: px(head.width), height: px(HEAD) };
-    p.fill(r, 0., tint(ground(t), 0xff));
+    p.fill(r, 0., tint(ground(t, laid.ground(t)), 0xff));
     p.fill(Rect { y: r.y + r.height - 1, height: 1, ..r }, 0., t.chrome.edge);
     let decos = laid.decos[head.decos.clone()].iter().filter(|deco| !matches!(deco, Deco::Fill { .. })).cloned().collect();
     let words = Laid { decos, ..Laid::default() };
@@ -489,7 +494,7 @@ mod tests {
             let clip = Rect { x: 0, y: 100, width: 700, height: 400 };
             text::paint(&laid, &mut Paint { marks: &mut marks, scale: 1. }, &theme::DARK, 0, clip.y - seen as i32, clip, (None, None), &[]);
             let words: Vec<(String, i32)> = marks.iter().filter_map(|mark| if let Mark::Label { text, y, style: Style::Note, .. } = mark { Some((text.to_string(), *y)) } else { None }).collect();
-            let ground = marks.iter().rposition(|mark| matches!(mark, Mark::Rect { y: 100, height: 30, color, .. } if color[..3] == ground(&theme::DARK)));
+            let ground = marks.iter().rposition(|mark| matches!(mark, Mark::Rect { y: 100, height: 30, color, .. } if color[..3] == ground(&theme::DARK, theme::DARK.background)));
             let last = marks.iter().rposition(|mark| matches!(mark, Mark::Label { text, .. } if text.contains("let")));
             (words, ground.is_some() && ground > last)
         };

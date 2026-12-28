@@ -2734,8 +2734,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             // A long one folded shows its beginning, fading at the foot.
             let high = row.height;
             let bubble = Rect { x, y, width: px(row.width), height: px(high) };
-            let face = tint(c.label, 0x14);
-            p.fill(bubble, 16., face);
+            p.fill(bubble, 16., tint(c.label, text::BUBBLE));
             let inner = intersect(clip, Rect { y: y + px(4.), height: px(high - 12.), ..bubble });
             p.marks.push(Mark::Clip(Some(inner)));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
@@ -2743,7 +2742,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             text::paint(laid, p, t, x + px(14.), y + px(9.), inner, hover, pans);
             p.marks.push(Mark::Clip(Some(clip)));
             if high < laid.height + 18. - 0.5 {
-                fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
+                fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, laid.ground(t), 0.);
             }
         }
         Body::Below(below) => {

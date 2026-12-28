@@ -15,6 +15,9 @@ use super::html;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+mod typed;
+pub use typed::typed;
+
 /// A block of a message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
@@ -46,6 +49,9 @@ pub enum Block {
 pub struct Item {
     /// A box, ticked or not, where the item has one.
     pub check: Option<bool>,
+    /// Its sign or number, where that is another than the list would give it:
+    /// as a person typed it.
+    pub mark: String,
     pub blocks: Vec<Block>,
 }
 
@@ -474,6 +480,37 @@ fn table(lines: &[Line], i: usize, open: bool) -> Option<(Vec<Align>, bool)> {
     (open && last && line.trim_start().starts_with('|')).then(|| (vec![Align::None; width], false))
 }
 
+/// The table that starts at `lines[i]`, its line of dashes there or not, and
+/// the line after it. `words` reads a cell, and is told whether its end is
+/// that of all the lines.
+fn table_at(lines: &[Line], mut i: usize, align: Vec<Align>, dashes: bool, words: &dyn Fn(&Mapped, bool) -> Vec<Span>) -> (Block, usize) {
+    let n = lines.len();
+    let head = cells(&lines[i]);
+    let width = head.len();
+    i += if dashes { 2 } else { n - i };
+    let mut rows = vec![];
+    let mut given = 0;
+    while i < n && !blank(&lines[i]) && piped(&lines[i].text) {
+        let mut row = cells(&lines[i]);
+        given += width.saturating_sub(row.len());
+        if given > MOST_GIVEN {
+            break;
+        }
+        let end = lines[i].at + lines[i].text.len();
+        row.truncate(width);
+        while row.len() < width {
+            row.push(Mapped::default().end(end));
+        }
+        rows.push(row);
+        i += 1;
+    }
+    let spans = |row: &[Mapped], end: bool| -> Vec<Vec<Span>> { row.iter().enumerate().map(|(k, c)| words(c, end && k + 1 == row.len())).collect() };
+    let head = spans(&head, i >= n && rows.is_empty());
+    let count = rows.len();
+    let rows = rows.iter().enumerate().map(|(k, r)| spans(r, i >= n && k + 1 == count)).collect();
+    (Block::Table { align, head, rows }, i)
+}
+
 /// The cells that rows shorter than their table's head are given, all
 /// together: rows past that are text.
 const MOST_GIVEN: usize = 10_000;
@@ -634,33 +671,9 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
         } else if let Some(m) = marker(l, depth) {
             i = list(lines, i, m, open, depth, &mut none, (&mut out, &mut within));
         } else if let Some((align, dashes)) = table(lines, i, open) {
-            let head = cells(line);
-            let width = head.len();
-            i += if dashes { 2 } else { n - i };
-            let mut rows = vec![];
-            let mut given = 0;
-            while i < n && !blank(&lines[i]) && piped(&lines[i].text) {
-                let mut row = cells(&lines[i]);
-                given += width.saturating_sub(row.len());
-                if given > MOST_GIVEN {
-                    break;
-                }
-                let end = lines[i].at + lines[i].text.len();
-                row.truncate(width);
-                while row.len() < width {
-                    row.push(Mapped::default().end(end));
-                }
-                rows.push(row);
-                i += 1;
-            }
-            let end = last(i);
-            let spans = |row: &[Mapped], open: bool| -> Vec<Vec<Span>> {
-                row.iter().enumerate().map(|(k, c)| inline(c, open && k + 1 == row.len(), depth)).collect()
-            };
-            let head = spans(&head, end && rows.is_empty());
-            let count = rows.len();
-            let rows = rows.iter().enumerate().map(|(k, r)| spans(r, end && k + 1 == count)).collect();
-            out.push(Block::Table { align, head, rows });
+            let (table, next) = table_at(lines, i, align, dashes, &|cell, end| inline(cell, open && end, depth));
+            i = next;
+            out.push(table);
         } else {
             let mut text = Mapped::default();
             let mut end = 0;
@@ -685,6 +698,17 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
     out
 }
 
+/// The box that the words of an item begin with, and those after it.
+fn checked(rest: Line) -> (Option<bool>, Line) {
+    for (mark, ticked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
+        if let Some(after) = rest.text.strip_prefix(mark).filter(|a| a.is_empty() || a.starts_with([' ', '\t'])) {
+            let gone = rest.text.len() - after.trim_start().len();
+            return (Some(ticked), Line { text: after.trim_start().to_owned(), at: rest.at + gone, n: rest.n });
+        }
+    }
+    (None, rest)
+}
+
 /// Reads the list that starts at `lines[i]` with `m`, the lines of its items
 /// into `places`; where it ends. `none` is what `formula_at` knows of these
 /// lines.
@@ -694,15 +718,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
     let mut items = vec![];
     loop {
         let first = &lines[i];
-        let mut rest = Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest, n: first.n };
-        let mut check = None;
-        for (mark, ticked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
-            if let Some(after) = rest.text.strip_prefix(mark).filter(|a| a.is_empty() || a.starts_with([' ', '\t'])) {
-                check = Some(ticked);
-                let gone = rest.text.len() - after.trim_start().len();
-                rest = Line { text: after.trim_start().to_owned(), at: rest.at + gone, n: first.n };
-            }
-        }
+        let (check, rest) = checked(Line { text: first.text[m.rest..].trim_end().to_owned(), at: first.at + m.rest, n: first.n });
         let mut content = vec![rest];
         i += 1;
         while i < n {
@@ -736,7 +752,7 @@ fn list(lines: &[Line], mut i: usize, mut m: Marker, open: bool, depth: usize, n
             i -= 1;
         }
         let mut within = vec![];
-        items.push(Item { check, blocks: blocks(&content, open && i >= n, depth + 1, &mut within) });
+        items.push(Item { check, mark: String::new(), blocks: blocks(&content, open && i >= n, depth + 1, &mut within) });
         places.push(Place { from: first.n, to: lines[i - 1].n, within });
         let mut next = i;
         while next < n && blank(&lines[next]) {
@@ -770,7 +786,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
     let code = Code::of(&c);
-    let mut reader = Reader { c: &c, at: &text.at, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, unpaired: [usize::MAX; html::TAGS.len() + 1], uncommented: usize::MAX, out: &mut out };
+    let mut reader = Reader { c: &c, at: &text.at, typed: false, brackets: brackets(&c, &code), formulas: formulas(&c, &text.at, &code), code, ends: None, unpaired: [usize::MAX; html::TAGS.len() + 1], uncommented: usize::MAX, out: &mut out };
     reader.spans(0, c.len(), 0, None, open, depth);
     out
 }
@@ -779,7 +795,7 @@ fn inline(text: &Mapped, open: bool, depth: usize) -> Vec<Span> {
 fn bare(text: &Mapped) -> Vec<Span> {
     let c: Vec<char> = text.text.chars().collect();
     let mut out = vec![];
-    Reader { c: &c, at: &text.at, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, unpaired: [0; html::TAGS.len() + 1], uncommented: 0, out: &mut out }.push_all(0, c.len(), 0, None);
+    Reader { c: &c, at: &text.at, typed: false, brackets: vec![], formulas: vec![], code: Code::default(), ends: None, unpaired: [0; html::TAGS.len() + 1], uncommented: 0, out: &mut out }.push_all(0, c.len(), 0, None);
     out
 }
 
@@ -933,13 +949,16 @@ impl Code {
     }
 }
 
-/// Whether the run of `n` marks at `j` may close an emphasis.
-fn can_close(c: &[char], j: usize, n: usize) -> bool {
-    !c[j - 1].is_whitespace() && (c[j] != '_' || c.get(j + n).is_none_or(|x| !x.is_alphanumeric()))
+/// Whether the run of `n` marks at `j` may close an emphasis: one of those
+/// that do not within a word (`apart`) only at the end of one.
+fn can_close(c: &[char], j: usize, n: usize, apart: bool) -> bool {
+    !c[j - 1].is_whitespace() && (!apart || c.get(j + n).is_none_or(|x| !x.is_alphanumeric()))
 }
 
 struct Reader<'a> {
     c: &'a [char],
+    /// A line that a person typed, not an agent's text.
+    typed: bool,
     /// From where on none of the pairs ends any more, a link's the last.
     unpaired: [usize; html::TAGS.len() + 1],
     uncommented: usize,
@@ -1097,7 +1116,7 @@ impl Reader<'_> {
                     }
                     x if x == c[at] => {
                         let m = run_of(c, j, to);
-                        if (if exact { m == n } else { m > n }) && can_close(c, j, m) {
+                        if (if exact { m == n } else { m > n }) && can_close(c, j, m, self.typed || c[j] == '_') {
                             return Some(j + m - n);
                         }
                         j += m;
@@ -1208,7 +1227,7 @@ impl Reader<'_> {
     fn note(&mut self, at: usize, to: usize) -> Option<usize> {
         let c = self.c;
         let close = self.brackets[at];
-        let named = c.get(at + 1) == Some(&'^') && close < to && footnotes::is_name(&c[at + 2..close]);
+        let named = !self.typed && c.get(at + 1) == Some(&'^') && close < to && footnotes::is_name(&c[at + 2..close]);
         (named && self.link_at(at, to).is_none()).then(|| close + 1)
     }
 
@@ -1299,7 +1318,7 @@ impl Reader<'_> {
                     self.out.push(Span { text, style: style | FORMULA, src: self.at[i], end: self.at[end - 1] + 1, ..Span::default() });
                     i = end;
                 }
-                '\\' if i + 1 < to && (c[i + 1].is_ascii_punctuation() || c[i + 1] == '\n') => {
+                '\\' if !self.typed && i + 1 < to && (c[i + 1].is_ascii_punctuation() || c[i + 1] == '\n') => {
                     self.push(i + 1, style, link);
                     i += 2;
                 }
@@ -1353,6 +1372,11 @@ impl Reader<'_> {
                 }
                 // One that is being written.
                 '[' if !deep && open && link.is_none() && c.get(i + 1) == Some(&'^') && (i + 2 == to || footnotes::is_name(&c[i + 2..to])) => i = to,
+                // What follows a word right away is code, in what one typed.
+                '[' | '!' if self.typed && i > 0 && (c[i - 1].is_alphanumeric() || "_)]".contains(c[i - 1])) => {
+                    self.push(i, style, link);
+                    i += 1;
+                }
                 '[' | '!' if !deep && link.is_none() && (x == '[' || i + 1 < to && c[i + 1] == '[') => {
                     let image = x == '!';
                     let at = i + usize::from(image);
@@ -1388,14 +1412,14 @@ impl Reader<'_> {
                         i += 1;
                     }
                 }
-                '<' if !deep && link.is_none() && self.autolink(i, to).is_some() => {
+                '<' if !deep && link.is_none() && self.autolink(i, to).is_some() && (!self.typed || self.bare(i + 1, to).is_some()) => {
                     let end = self.autolink(i, to).unwrap();
                     let target: String = c[i + 1..end - 1].iter().collect();
                     self.push_all(i + 1, end - 1, style, Some(&target));
                     i = end;
                 }
                 '<' if !deep && open && html::half(c, i, to) => i = to,
-                '<' if !deep => match self.tag(i, to, open, link.is_some()) {
+                '<' if !deep && !self.typed => match self.tag(i, to, open, link.is_some()) {
                     Some(html::Tag::Break(end)) => {
                         self.out.push(Span { text: "\n".into(), style, link: link.map(str::to_owned), src: self.at[i], end: self.at[end - 1] + 1, drawn: None });
                         i = end;
@@ -1435,7 +1459,7 @@ impl Reader<'_> {
                 '*' | '_' | '~' => {
                     let n = run_of(c, i, to);
                     let flag = match (x, n) {
-                        _ if deep => 0,
+                        _ if deep || self.typed && x == '_' => 0,
                         ('~', 2) => STRIKE,
                         ('~', _) => 0,
                         (_, 1) => ITALIC,
@@ -1446,7 +1470,7 @@ impl Reader<'_> {
                     let opens = flag != 0
                         && i + n < to
                         && !c[i + n].is_whitespace()
-                        && (x != '_' || i == 0 || !c[i - 1].is_alphanumeric());
+                        && (x != '_' && !self.typed || i == 0 || !c[i - 1].is_alphanumeric());
                     if open && i + n == to {
                         // A mark at the very end of a text that streams is
                         // most likely the start of an emphasis.
@@ -1547,6 +1571,9 @@ mod tests {
                     if let Some(check) = item.check {
                         i.set("check", check);
                     }
+                    if !item.mark.is_empty() {
+                        i.set("mark", item.mark.as_str());
+                    }
                     i.with("blocks", J::Arr(item.blocks.iter().map(block).collect()))
                 });
                 j.with("items", J::Arr(items.collect()))
@@ -1583,9 +1610,9 @@ mod tests {
     fn every_shared_case_gives_its_blocks() {
         let cases = cases();
         let mut failed = vec![];
-        for (list, case) in ["cases", "drawn", "more"].into_iter().flat_map(|list| cases.arr(list).iter().map(move |case| (list, case))) {
-            let name = case.str("name").unwrap();
-            let mut got: Vec<J> = parse(case.str("md").unwrap(), case.flag("open")).iter().map(block).collect();
+        for (list, case) in ["cases", "drawn", "more", "typed"].into_iter().flat_map(|list| cases.arr(list).iter().map(move |case| (list, case))) {
+            let (name, md) = (case.str("name").unwrap(), case.str("md").unwrap());
+            let mut got: Vec<J> = if list == "typed" { typed(md, 0) } else { parse(md, case.flag("open")) }.iter().map(block).collect();
             if list == "cases" {
                 got.iter_mut().for_each(|b| drop(b.remove("open")));
             }
@@ -1594,7 +1621,7 @@ mod tests {
                 failed.push(format!("{name}\n  want {}\n  got  {}", want.text(), got.text()));
             }
         }
-        assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30 && cases.arr("more").len() > 30);
+        assert!(cases.arr("cases").len() > 90 && cases.arr("drawn").len() > 30 && cases.arr("more").len() > 30 && cases.arr("typed").len() > 15);
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 
@@ -1686,6 +1713,57 @@ mod tests {
             let md = case.str("md").unwrap();
             sourced(&parse(md, case.flag("open")), md);
         }
+        for case in ["cases", "drawn", "more", "typed"].into_iter().flat_map(|list| cases.arr(list)) {
+            let md = case.str("md").unwrap();
+            sourced(&typed(md, 0), md);
+            // Also of what follows a quote of the message.
+            let quoted = format!("> Orbit\n\n{md}");
+            sourced(&typed(&quoted, 9), &quoted);
+        }
+    }
+
+    /// Nothing one typed is left out of one's message but what says how it
+    /// looks: each letter and figure is there, once.
+    #[test]
+    fn a_message_has_all_that_was_typed() {
+        fn read(blocks: &[Block], out: &mut String) {
+            let spans = |spans: &[Span], out: &mut String| spans.iter().for_each(|span| out.push_str(&span.text));
+            for block in blocks {
+                match block {
+                    Block::Paragraph(s) | Block::Heading(_, s) => spans(s, out),
+                    Block::Code { text, .. } => out.push_str(text),
+                    Block::Quote(inner) => read(inner, out),
+                    Block::List { ordered, start, items } => {
+                        for (k, item) in items.iter().enumerate() {
+                            if item.mark.is_empty() && *ordered {
+                                out.push_str(&(*start as usize + k).to_string());
+                            }
+                            out.push_str(&item.mark);
+                            out.push_str(if item.check == Some(true) { "x" } else { "" });
+                            read(&item.blocks, out);
+                        }
+                    }
+                    Block::Rule => {}
+                    Block::Table { head, rows, .. } => std::iter::once(head).chain(rows).flatten().for_each(|cell| spans(cell, out)),
+                    Block::Formula { .. } | Block::Callout { .. } | Block::Folded { .. } | Block::Notes(_) => panic!("no person types {block:?}"),
+                }
+            }
+        }
+        // A box that is ticked is drawn, whether with a small x or a large one.
+        let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let (cases, mut whole) = (cases(), 0);
+        for case in ["cases", "drawn", "more", "typed"].into_iter().flat_map(|list| cases.arr(list)) {
+            let md = case.str("md").unwrap();
+            let mut shown = String::new();
+            read(&typed(md, 0), &mut shown);
+            // Where a link leads to and what a fence is of are not among its
+            // words.
+            if !md.contains("](") && !md.contains("```") && !md.contains("~~~") {
+                assert_eq!(letters(&shown), letters(md), "{}", case.str("name").unwrap());
+                whole += 1;
+            }
+        }
+        assert!(whole > 80, "{whole}");
     }
 
     /// A text that streams is read at every length it has on its way, and
@@ -1693,7 +1771,7 @@ mod tests {
     #[test]
     fn every_beginning_of_a_text_reads() {
         let cases = cases();
-        let mut texts: Vec<String> = ["cases", "drawn", "more"].into_iter().flat_map(|list| cases.arr(list)).map(|c| c.str("md").unwrap().to_owned()).collect();
+        let mut texts: Vec<String> = ["cases", "drawn", "more", "typed"].into_iter().flat_map(|list| cases.arr(list)).map(|c| c.str("md").unwrap().to_owned()).collect();
         for line in include_str!("../../../tests/chat/play/long.jsonl").lines() {
             let line = J::parse(line).unwrap();
             for item in line.arr("set") {
@@ -1708,6 +1786,7 @@ mod tests {
                 for open in [true, false] {
                     sourced(&parse(&text[..k], open), &text[..k]);
                 }
+                sourced(&typed(&text[..k], 0), &text[..k]);
             }
             parse(text, false);
         }
@@ -1777,14 +1856,17 @@ mod tests {
             "<a href=\"".repeat(15_000),
             "<img src=x ".repeat(15_000),
             "★ Insight ───\n".repeat(8_000),
+            "```\n".repeat(20_001),
+            "~~~a\n```\n".repeat(10_000),
+            "1. x\n   ```\n".repeat(8_000),
             "> [!NOTE]\n".repeat(20_000),
             // Rows of one cell under a head of very many.
             "|a".repeat(2_000) + "\n" + &"|-".repeat(2_000) + "\n" + &"|\n".repeat(4_000),
         ];
         for text in &texts {
-            for open in [false, true] {
+            for read in [|text| parse(text, false), |text| parse(text, true), |text| typed(text, 0)] as [fn(&str) -> Vec<Block>; 3] {
                 let started = crate::sys::worked();
-                parse(text, open);
+                read(text);
                 let worked = crate::sys::worked() - started;
                 assert!(worked < Duration::from_millis(1500), "{} bytes of {:?}: {worked:?}", text.len(), &text[..20]);
             }

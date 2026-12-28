@@ -791,6 +791,8 @@ program's clock. One read back from a record that does not say has none.
             says "Claude Code shows this in the Terminal." with the action `terminal`.
             "by":"Terminal": typed in the Terminal's own program, while a chat follows it or before it was one.
             What a person gave along with a no, or wrote as what to change in a plan, is one too, after its card.
+            Its words are kept as they were typed. A client shows the code, lists, quotes and links in them as
+            the list `typed` of `crates/moonship/tests/markdown/cases.json` says (0.51), and copies them as they are.
     text    {"text","open"?,"plan"?}                the agent's words, Markdown. `open` while it streams. A plan it asks
                                                     to start on is one, right before its card, with `"plan":true` (0.38).
                                                     A fence of `mermaid` or `math` and a formula in it are text like any
