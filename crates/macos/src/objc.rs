@@ -148,6 +148,7 @@ encode! {
     *const c_void => "^v",
     *mut c_void => "^v",
     *mut bool => "^B",
+    *mut isize => "^q",
     *const c_char => "r*",
 }
 

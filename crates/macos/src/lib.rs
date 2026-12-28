@@ -33,6 +33,7 @@ pub mod reader;
 pub mod snap;
 pub mod sound;
 pub mod speech;
+pub mod spell;
 pub mod svg;
 pub mod trash;
 mod tip;
@@ -59,6 +60,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         sound::SIGNATURES,
         speech::SIGNATURES,
         speech::newer(),
+        spell::SIGNATURES,
         svg::SIGNATURES,
         trash::SIGNATURES,
         keychain::SIGNATURES,

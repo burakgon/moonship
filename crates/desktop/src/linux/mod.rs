@@ -94,6 +94,7 @@ pub mod plist;
 pub mod png;
 pub mod snap;
 pub mod sound;
+pub mod spell;
 pub mod trash;
 pub mod web;
 mod tip;

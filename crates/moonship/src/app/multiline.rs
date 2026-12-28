@@ -17,7 +17,8 @@ use desktop::{
     font::Font,
     window::{Key, Mouse, MouseKind, View, modifiers},
 };
-use pieces::{Among, Laid, Names, Piece, Stretch, Told};
+use pieces::{Among, Laid, Names, Stretch, Told};
+pub use pieces::Piece;
 use std::{
     cell::{Cell, Ref, RefCell},
     ops::Range,
@@ -101,6 +102,8 @@ pub struct Editor {
     names: Option<Rc<dyn Names>>,
     told: RefCell<Told>,
     over: Cell<Option<usize>>,
+    /// The words that are marked as not known, and where each stood.
+    pub wrong: Vec<(Range<usize>, String)>,
     /// Its own among all fields, by which what is said into it finds it.
     pub number: u64,
 }
@@ -246,6 +249,7 @@ impl Editor {
             names: None,
             told: RefCell::default(),
             over: Cell::new(None),
+            wrong: Vec::new(),
             number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -319,6 +323,46 @@ impl Editor {
         let x = x - a.r.x as f64;
         let over = |laid: &&Laid| laid.piece.at.start >= row.start && laid.piece.at.end <= row.end && x >= l.x(i, laid.piece.at.start) && x < l.x(i, laid.piece.at.end);
         l.told.get(l.laid.iter().position(|laid| over(&laid))?).cloned()
+    }
+    /// The place in what is written under a point, in pixels, if a letter is
+    /// there.
+    pub fn place_at(&self, x: f64, y: f64, rect: Rect, scale: f64) -> Option<usize> {
+        let a = self.area(rect, scale);
+        let (l, _) = self.layout(a);
+        let i = ((y - a.r.y as f64) / a.line as f64 + self.offset.get()).floor().max(0.) as usize;
+        let row = l.rows.get(i).filter(|_| self.heard.is_none() && a.r.contains(x, y))?;
+        let x = x - a.r.x as f64;
+        let mut at = row.start;
+        while at < row.end {
+            let next = l.among().next(at).clamp(at + 1, row.end);
+            if x < l.x(i, next) {
+                return Some(at);
+            }
+            at = next;
+        }
+        None
+    }
+    /// A line of dots under the words of line `i` that are not known, but for
+    /// the one that is being written.
+    fn paint_wrong(&self, p: &mut Paint<'_, '_>, r: Rect, l: &Layout, i: usize, theme: &Theme) {
+        if self.wrong.is_empty() || !self.field.composing.is_empty() {
+            return;
+        }
+        let row = &l.rows[i];
+        let (dot, step) = (p.px(2.).max(1), p.px(3.5).max(2));
+        let y = r.y + (r.height + p.px(self.look.style.font().0 + 4.5)) / 2 - dot;
+        for (at, word) in &self.wrong {
+            let written = (at.start..=at.end).contains(&self.field.cursor);
+            let (from, to) = (at.start.max(row.start), at.end.min(row.end));
+            if written || from >= to || l.text.get(at.clone()) != Some(word) {
+                continue;
+            }
+            let (mut x, end) = (r.x + l.x(i, from).round() as i32, r.x + l.x(i, to).round() as i32);
+            while x + dot <= end {
+                p.fill(Rect { x, y, width: dot, height: dot }, 1., tint(theme.danger(), 255));
+                x += step;
+            }
+        }
     }
     /// The things in sight, and where each is, in pixels, as it was last drawn
     /// in `rect`.
@@ -973,6 +1017,7 @@ impl Editor {
                 }
             } else {
                 self.paint_part(p, r, (&l, i), row.clone(), theme.chrome.label, theme);
+                self.paint_wrong(p, r, &l, i, theme);
             }
         }
         p.marks.push(super::renderer::Mark::Clip(page));

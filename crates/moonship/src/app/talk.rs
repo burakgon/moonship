@@ -104,6 +104,7 @@ mod side;
 mod size;
 mod tables;
 pub(crate) mod slash;
+mod spelling;
 mod standing;
 mod stepping;
 mod stops;
@@ -670,6 +671,7 @@ impl Talks {
             }
             talk.say_draft(false);
             if visible {
+                redraw |= talk.spells(self.spells);
                 talk.asks_commands();
             }
             if talk.composer.menu.is_some() || talk.files_coming.is_some() || visible && talk.names_files() {
@@ -1096,6 +1098,11 @@ impl Talks {
                         Self::hand_over(view, talk, &mut self.wants);
                         return Some(focus);
                     }
+                }
+                // A right click in the field, on a word that is marked.
+                if m.kind == MouseKind::Down && m.second() && talk.dock_at(m.x, m.y) == Some(composer::Press::Field) && talk.spelled_at(m.x, m.y, scale) {
+                    Self::hand_over(view, talk, &mut self.wants);
+                    return Some(focus);
                 }
                 // A right click on what is selected: Copy, and Add to Chat,
                 // which quotes it in this chat's field (0.29).

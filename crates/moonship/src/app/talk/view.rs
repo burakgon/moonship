@@ -356,6 +356,7 @@ pub struct Talk {
     pub(super) asked: Vec<(String, J)>,
     /// Where a person writes, and where its parts were drawn last.
     pub composer: super::composer::Composer,
+    pub(super) spelling: super::spelling::Spelling,
     pub(super) dock: super::composer::Dock,
     pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
     /// Since when Stop stands where Send stood.
@@ -750,6 +751,7 @@ impl Talk {
             line: None,
             conv: Conversation::default(),
             composer,
+            spelling: Default::default(),
             dock: Default::default(),
             dock_hits: vec![],
             turned: None,

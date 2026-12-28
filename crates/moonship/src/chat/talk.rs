@@ -1827,6 +1827,7 @@ impl Talk {
                 let turn = self.new_id();
                 let began = js::now_ms();
                 self.put(J::obj().with("id", turn).with("kind", "turn").with("began", began));
+                self.fills_up();
             }
             Ok(false) => {}
             Err(why) => {
