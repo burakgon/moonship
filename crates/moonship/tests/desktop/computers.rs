@@ -1535,5 +1535,7 @@ fn a_name_that_another_computer_refuses_is_said_in_front() {
     app.ask("commit Search");
     send_key(&mut app, 0x24, 0);
     see(&mut app, "That name is already in use here");
-    assert!(app.scene().contains("\nworkspace studio.Pick_the_colours "));
+    // It stood there as it was asked for: the list has the old one again once
+    // it was read anew.
+    see(&mut app, "\nworkspace studio.Pick_the_colours ");
 }
