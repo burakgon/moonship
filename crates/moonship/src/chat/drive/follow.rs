@@ -1512,7 +1512,7 @@ mod tests {
 mod turns {
     use super::super::Driver;
     use super::super::watch::{CLOSED, OUT_OF_REACH, SLOWEST, Told, Watch};
-    use super::{Event, Follow, Out, Step, now_ms};
+    use super::{Event, Follow, J, Out, Step, now_ms};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::sync::{Arc, Mutex};
