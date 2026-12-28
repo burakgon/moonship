@@ -1459,9 +1459,11 @@ impl Claude {
     /// `priority:"now"` cuts the answer that streams, and the result of what
     /// was cut tells no reason to stop). The part before them ends with the
     /// result, cut short by them where it did not end by itself. False where
-    /// none is left, or the result tells no messages it answers.
+    /// none is left, or the result tells no messages it answers: that of a
+    /// turn Claude began by itself never does, not even one it read there.
     fn anew(&mut self, frame: &J, uuids: &[&str], ok: bool) -> bool {
-        if uuids.is_empty() {
+        let untold = uuids.is_empty();
+        if untold && !self.own {
             return false;
         }
         // The message that began the turn, where one of ours did.
@@ -1469,7 +1471,8 @@ impl Claude {
         if first.as_deref().is_some_and(|first| !uuids.contains(&first)) {
             return false;
         }
-        let left: Vec<String> = self.ours.iter().filter(|o| Some(o.as_str()) != first.as_deref() && !uuids.contains(&o.as_str())).cloned().collect();
+        let read = |uuid: &str| uuids.contains(&uuid) || untold && self.sent.get(uuid).is_none_or(|(_, started)| *started);
+        let left: Vec<String> = self.ours.iter().filter(|o| Some(o.as_str()) != first.as_deref() && !read(o)).cloned().collect();
         let sent: Vec<String> = left.iter().filter_map(|uuid| self.sent.get(uuid).map(|(id, _)| id.clone())).collect();
         if sent.is_empty() {
             return false;

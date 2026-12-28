@@ -178,6 +178,32 @@ fn nothing_makes_way_for_a_command_with_a_slash() {
     assert_eq!(asked(&mut claude), [""; 0]);
 }
 
+/// The result of a turn Claude began by itself names no message, not even
+/// one it read there: what was sent into it and not read begins the next.
+#[test]
+fn what_was_not_read_in_a_turn_of_its_own_begins_the_next() {
+    let mut claude = turn();
+    (claude.own, claude.ours) = (true, Vec::new());
+    for message in ["second", "third", "fourth"] {
+        send(&mut claude, message);
+    }
+    // Read there, and read with its turn over: the second is not known any more.
+    claude.frame(r#"{"type":"command_lifecycle","command_uuid":"second","state":"started"}"#);
+    claude.frame(r#"{"type":"command_lifecycle","command_uuid":"second","state":"completed"}"#);
+    claude.frame(r#"{"type":"command_lifecycle","command_uuid":"third","state":"started"}"#);
+    claude.events();
+    claude.frame(r#"{"type":"result","subtype":"success","stop_reason":"end_turn","num_turns":1,"begun_message_ids":["m1"],"origin":{"kind":"task-notification"}}"#);
+    let ends = |claude: &mut Claude| claude.events().into_iter().filter_map(|event| match event {
+        Event::Anew { cut, sent } => Some(format!("{}{}", if cut { "cut: " } else { "" }, sent.join(", "))),
+        Event::Ended(how) => Some(how.to_owned()),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!((ends(&mut claude), claude.ours.clone()), (vec!["fourth".to_owned()], vec!["fourth".to_owned()]));
+    claude.frame(r#"{"type":"command_lifecycle","command_uuid":"fourth","state":"started"}"#);
+    claude.frame(r#"{"type":"result","subtype":"success","stop_reason":"end_turn","num_turns":1,"user_message_uuids":["fourth"]}"#);
+    assert_eq!(ends(&mut claude), ["done"]);
+}
+
 /// Claude Code would begin a turn with what it has not read as soon as the
 /// one that runs is stopped: that is taken back, the last first, as each
 /// goes back before those that came after it. What it has read stays.

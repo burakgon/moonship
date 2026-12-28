@@ -1248,17 +1248,19 @@ sub turn {
         # Claude's own frames, as recorded, in their order: from $HOME/play/NAME.jsonl, with the recorded
         # message's uuid, session and folder of task outputs put back as @UUID@, @SESSION@ and @TASKS@.
         # A line {"moonship":"wait","for":"p1"} waits until $HOME/p1 is there; an interrupt meanwhile ends
-        # the play as Claude ends a turn it is asked to stop.
+        # the play as Claude ends a turn it is asked to stop. With "keeps":true an answer streams there: a message
+        # that comes meanwhile is read once the turn's result is told, as a turn of its own.
         my ($name) = $text =~ /^play (\S+)/;
         open my $frames, '<', "$ENV{HOME}/play/$name.jsonl" or die "no frames $name";
         require IO::Select;
         my $select = IO::Select->new(\*STDIN);
+        my @kept;
         while (my $line = <$frames>) {
             $line =~ s/\@UUID\@/$uuid/g;
             $line =~ s/\@SESSION\@/$session/g;
             $line =~ s/\@TASKS\@/$ENV{HOME}\/tasks/g;
-            if ($line =~ /^\{"moonship":"wait","for":"(\w+)"\}/) {
-                my $for = $1;
+            if ($line =~ /^\{"moonship":"wait","for":"(\w+)"(,"keeps":true)?\}/) {
+                my ($for, $keeps) = ($1, $2);
                 logged('waiting', $for);
                 my $until = time + 60;
                 my $buf = '';
@@ -1275,6 +1277,11 @@ sub turn {
                             return;
                         }
                         logged('meanwhile', ($next->{type} // ''), ($next->{priority} // ''), ($next->{request}{subtype} // ''));
+                        if ($keeps && ($next->{type} // '') eq 'user') {
+                            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
+                            push @kept, $next;
+                            next;
+                        }
                         if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'next') {
                             # Read in the turn that runs, as Claude reads it with a tool's result.
                             out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
@@ -1299,6 +1306,15 @@ sub turn {
                 next;
             }
             print $line;
+            next unless @kept && $line =~ /"type":"result"/;
+            for my $next (splice @kept) {
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+                out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+                begin_message("msg_k$messages");
+                stream_text("msg_k$messages", 0, 'text', "You said: $next->{message}{content}[-1]{text}");
+                result($next->{uuid}, user_message_uuids => [$next->{uuid}]);
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'completed', common() });
+            }
         }
         logged('played', $name);
         return;

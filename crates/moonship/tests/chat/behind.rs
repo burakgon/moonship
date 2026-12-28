@@ -153,6 +153,37 @@ fn a_sub_agent_in_the_background_stays_its_own_and_claude_goes_on_by_itself_once
     }
 }
 
+/// One that comes while such a turn writes its answer is read once that is
+/// whole: it begins the next turn, after all of this one, and what waits
+/// goes after that.
+#[test]
+fn a_message_sent_as_a_turn_of_claudes_own_writes_its_answer_begins_the_next() {
+    let (ms, terminal, mut client) = claude_chat();
+    frames(&ms, "agent-behind");
+    let play = ms.dir.join("home/play/agent-behind.jsonl");
+    let recorded = std::fs::read_to_string(&play).unwrap();
+    let words = recorded.lines().find(|l| l.contains(r#""text":" Explore agent finished.""#)).unwrap();
+    std::fs::write(&play, recorded.replacen(words, &format!("{words}\n{}", r#"{"moonship":"wait","for":"p4","keeps":true}"#), 1)).unwrap();
+    send(&mut client, "play agent-behind");
+    for wait in ["p1", "p2", "p3"] {
+        logged(&ms, &format!("waiting {wait}"));
+        go_on(&ms, wait);
+    }
+    once(&ms, &terminal, "waiting p4", |items| items.iter().any(|i| i.contains("The Explore agent finished.")));
+    let into = send(&mut client, "and one line more");
+    let queued = field(&client.ask(r#"{"do":"send","text":"and after it","when":"after"}"#), "id").unwrap();
+    go_on(&ms, "p4");
+    client.until(|l| l.contains("You said: and after it"));
+    let items: Vec<String> = ms.ok(&["chat", "read", &terminal, "--json"]).lines().map(str::to_owned).collect();
+    let at = |what: &str| items.iter().position(|i| i.contains(what)).unwrap_or_else(|| panic!("no {what}:\n{}", items.join("\n")));
+    let (own, into, answer, queued) = (at("The Explore agent finished."), at(&format!(r#"{{"id":"{into}","#)), at("You said: and one line more"), at(&format!(r#"{{"id":"{queued}","#)));
+    assert!(own < into && into < answer && answer < queued, "{}", items.join("\n"));
+    assert!(!items[into].contains(r#""turn""#), "{}", items[into]);
+    let turns = turns(&items);
+    let third = field(turns[2], "id").unwrap();
+    assert!(turns.len() == 4 && items[answer].contains(&format!(r#""turn":"{third}""#)) && turns[2].contains(r#""end":"done""#), "{turns:?}\n{}", items[answer]);
+}
+
 #[test]
 fn a_turn_claude_began_by_itself_is_stopped_as_any_other() {
     let (ms, terminal, mut client) = claude_chat();
