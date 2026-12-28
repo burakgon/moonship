@@ -948,3 +948,18 @@ Filtering content:
 
 # Whoever watches a workspace in the wrong words is told it.
 Use projects making KEY [stop].
+If you have other tasks
+Don't try to do the same
+Don't issue
+That is not a judgment
+You *should not*
+denied by the Claude Code auto mode classifier.
+This action hasn't run, because earlier actions were blocked or weren't approved.
+Operation not permitted
+Error during compaction:
+Compaction failed ·
+No messages to compact
+Not enough messages to compact
+Compaction canceled
+Compaction cancelled
+%s%s%s
