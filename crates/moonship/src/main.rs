@@ -274,6 +274,10 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         ["hook", "visuals", args @ ..] => return if chat::visuals::hook(args) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
+        ["hook", "unchecked", args @ ..] => {
+            chat::unchecked_deletion(args);
+            return ExitCode::SUCCESS;
+        }
         ["questions", args @ ..] => questions::run(args),
         ["signal", "wait", args @ ..] => match questions::waits::wait(args) {
             Ok(code) => return ExitCode::from(code),

@@ -2563,3 +2563,4 @@
 "Give %@ too, or decline." = "%@ değerini de verin ya da reddedin.";
 "Asks for %@" = "%@ istiyor";
 "Waits for you: %@" = "Sizi bekliyor: %@";
+"Claude Code could not check what this would delete, so it was refused, as your settings say." = "Claude Code bunun neyi sileceğini denetleyemedi, bu yüzden ayarlarınıza göre reddedildi.";

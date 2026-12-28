@@ -15,6 +15,7 @@ mod servers;
 mod steered;
 pub mod switches;
 pub(in crate::chat) mod tools;
+pub(in crate::chat) mod unchecked;
 
 pub(super) use parity::context;
 pub(super) use questions::{answered_card, choice_id};
@@ -1331,7 +1332,7 @@ impl Claude {
             return;
         }
         if !self.may_need_no_card(&request_id, &request) {
-            self.card(request_id, &request);
+            self.to_the_person(request_id, &request);
         }
     }
 
@@ -2330,6 +2331,11 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
         _ => String::new(),
     };
     let no = content.starts_with("The user doesn't want to proceed");
+    // By the settings, as nobody could check it: what Claude is told of that
+    // is not for a person.
+    if unchecked::was_refused(&content) {
+        return item.with("state", "refused").with("by", "settings").with("title", "Not run").with("why", unchecked::WHY);
+    }
     let how = how.or(no.then_some("refused"));
     let failed = block.flag("is_error");
     item.set("state", how.unwrap_or(if failed { "failed" } else { "done" }));

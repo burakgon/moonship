@@ -12,6 +12,7 @@
 // They speak through a program of Moonship's that this holds open and that lets
 // in Moonship's own reader of this Terminal alone. Outside Moonship it does
 // nothing.
+import { unchecked } from "./unchecked.js";
 import { visuals } from "./visuals.js";
 
 let line;
@@ -68,6 +69,7 @@ export function register(on) {
             tell();
         }
     });
+    unchecked(on);
     visuals(on);
 }
 

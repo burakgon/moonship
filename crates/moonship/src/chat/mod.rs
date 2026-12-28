@@ -989,6 +989,12 @@ pub fn claude_line() {
     drive::follow::line::run();
 }
 
+/// `moonship hook unchecked MODE REASON`: asked by the same mod, whether a
+/// deletion Claude Code cannot check is refused.
+pub fn unchecked_deletion(args: &[&str]) {
+    drive::claude::unchecked::hook(args);
+}
+
 /// `moonship chat follow TERMINAL`: the conversation that goes on in an
 /// agent's own program in Terminal `terminal`, shown as a chat at the
 /// Terminal's socket without stopping it, until half an hour after its last

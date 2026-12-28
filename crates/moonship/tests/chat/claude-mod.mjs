@@ -11,19 +11,21 @@ import { pathToFileURL } from "node:url";
 const [, , folder] = process.argv;
 const print = (what) => process.stdout.write(`${JSON.stringify(what)}\n`);
 const hooks = new Map();
+// Those that hear of some tools alone, the first registered last.
+const checks = [];
 const { modules } = JSON.parse(readFileSync(join(folder, "hooks/hooks.json"), "utf8"));
 for (const module of modules) {
     // Claude Code refuses a module that puts what it is given into an object,
     // whole and without a word in the Terminal.
     if (/\{\s*\$\s*[,}]|,\s*\$\s*\}/.test(readFileSync(join(folder, "hooks", module), "utf8"))) throw new Error("$ itself is put in an object");
     const { register } = await import(pathToFileURL(join(folder, "hooks", module)).href);
-    register((name, hook) => hooks.set(name, hook));
+    register((name, of, hook) => (name === "tool.check" ? checks.push({ of, hook }) : hooks.set(name, hook ?? of)));
 }
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
 // question is open. `heavy`: how long a compaction takes.
 // `opens`: how long the program takes to begin.
-const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0 };
+const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0, mode: "default", prints: "" };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const free = () => {
     if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
@@ -53,6 +55,7 @@ const context = () => ({ ...(now.tokens === undefined ? {} : { tokens: now.token
 const $ = {
     env: { get: async (name) => process.env[name] },
     clock: { now: async () => Date.now(), sleep },
+    state: { get: async ({ plugin, key }) => ({ value: plugin === "engine" && key === "mode" ? now.mode : undefined, version: 1 }) },
     session: {
         id: async () => now.session,
         model: async () => "claude-opus-5-6",
@@ -101,7 +104,7 @@ const $ = {
             print({ runs: argv, most: timeoutMs });
             await sleep(now.keeps);
             if (now.keeps > 100) throw new Error("the command was still running");
-            return { exitCode: 0, stdout: "", stderr: "" };
+            return { exitCode: 0, stdout: now.prints, stderr: "" };
         },
     },
 };
@@ -127,6 +130,13 @@ for await (const line of createInterface({ input: process.stdin })) {
                 if (done) { print({ stepped: got, came: value ?? null }); break; }
                 got.push(value);
             }
+            break;
+        }
+        // Claude Code decides about a call: `beneath` is what it says itself.
+        case "check": {
+            const { beneath, ...e } = what;
+            const next = checks.filter(({ of }) => of.tool.test(e.tool)).reduce((next, { hook }) => (e) => hook($, e, next), async () => beneath);
+            print({ checked: await next(e) });
             break;
         }
         case "line": says({ stream: "stdout", text: what.text }); break;

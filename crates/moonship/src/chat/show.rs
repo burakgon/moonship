@@ -378,6 +378,7 @@ fn render_alone(item: &J) -> Option<String> {
             match item.str("state") {
                 Some("failed") => line += " · failed",
                 Some("stopped") => line += " · stopped",
+                Some("refused") if item.str("by") == Some("settings") => line += " · refused, could not be checked",
                 Some("refused") => line += " · not allowed",
                 _ => {}
             }

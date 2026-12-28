@@ -383,3 +383,56 @@ fn a_card_says_why_it_is_asked() {
     assert_eq!(plain("\\u001b[1mBrace\\u001b[0m expansion").as_deref(), Some("Brace expansion"));
     assert_eq!(plain(&"é".repeat(5000)).unwrap(), "é".repeat(LONG) + "…");
 }
+
+/// Where the settings have it so, what it cannot check is refused at once, in
+/// words with which Claude goes on; its step says why, and not those words.
+#[test]
+fn a_removal_it_cannot_check_is_refused_where_the_settings_say_so() {
+    let refusing = |mut claude: Claude| {
+        claude.asking.refuses = Some(true);
+        claude
+    };
+    let refused = |claude: &mut Claude| {
+        let (card, answer) = became(claude);
+        assert!(card.is_none() && claude.asks.is_empty(), "{card:?}");
+        answer.filter(|answer| answer.str("behavior") == Some("deny")).and_then(|answer| answer.str("message").map(str::to_owned))
+    };
+    for request in REMOVALS {
+        for mode in ["bypassPermissions", "auto"] {
+            let mut claude = refusing(begun(&[], ""));
+            (claude.current_mode, claude.asking.mode) = (mode.into(), mode.into());
+            asks(&mut claude, request);
+            let words = refused(&mut claude).unwrap_or_else(|| panic!("{mode}: {request}"));
+            assert!(words.ends_with(J::parse(request).unwrap().str("decision_reason").unwrap()) && words.contains("continue the rest of the task without the removal"), "{words}");
+            claude.frame(&format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"toolu_1","is_error":true,"content":{}}}]}}}}"#, J::from(words).text()));
+            let step = claude.events().into_iter().find_map(|event| match event { Event::Set(item) if item.str("id") == Some("toolu_1") => Some(item), _ => None }).unwrap();
+            let told = ["state", "by", "title", "why", "out"].map(|key| step.str(key));
+            assert_eq!(told, [Some("refused"), Some("settings"), Some("Not run"), Some(unchecked::WHY), None], "{}", step.text());
+        }
+    }
+    // Asked as before where the settings say nothing, and where it asks before
+    // every command.
+    let mut claude = begun(&[], "");
+    claude.asking.refuses = Some(false);
+    asks(&mut claude, REMOVALS[0]);
+    assert!(goes(&mut claude).is_err());
+    let mut claude = refusing(begun(&[], ""));
+    (claude.current_mode, claude.asking.mode) = ("default".into(), "default".into());
+    asks(&mut claude, REMOVALS[0]);
+    assert!(goes(&mut claude).is_err());
+    // What wants a person for another reason is theirs.
+    for (what, request) in OTHERS {
+        let mut claude = refusing(begun(&[], ""));
+        asks(&mut claude, request);
+        assert!(goes(&mut claude).is_err(), "{what}");
+    }
+    // The person's own variable comes first, for as long as it has its effect.
+    let mut claude = refusing(chat());
+    asks(&mut claude, REMOVALS[0]);
+    says(&mut claude, None);
+    assert!(goes(&mut claude).is_ok());
+    let (what, answer, _) = HINDERS[0];
+    asks(&mut claude, REMOVALS[0]);
+    says(&mut claude, Some((what, answer)));
+    assert!(refused(&mut claude).is_some());
+}

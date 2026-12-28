@@ -51,9 +51,9 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 68] = [
+pub const NAMES: [&str; 69] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
-    "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
+    "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-english", "voice-key", "voice-sends", "voice-silence", "voice-words",
     "ring-limit", "chat-width", "chat-text-size", "send-with", "sidebar-rows", "new-work-agent", "new-work-place",
@@ -246,6 +246,10 @@ pub struct Settings {
     /// Whether a chat its plan stopped goes on by itself when the plan
     /// starts anew, unless somebody wrote first.
     pub go_on: bool,
+    /// Whether a deletion Claude Code cannot check is refused where it asks
+    /// nobody else before it runs a command, so that it goes on with the rest;
+    /// else it asks (0.51).
+    pub refuses_unchecked: bool,
     /// What rings, and when a row is made Done by itself (0.29).
     pub rings: crate::notifications::Rings,
     /// Talking instead of typing, on a Mac (0.29).
@@ -297,6 +301,7 @@ impl Default for Settings {
             keybinds: Vec::new(),
             ghostty_keys: false,
             go_on: false,
+            refuses_unchecked: false,
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
             sidebar_rows: [true; 2],
@@ -484,6 +489,13 @@ impl Settings {
                     _ => return Err(format!("go-on-at-reset is on or off, not {value:?}")),
                 };
             }
+            "unchecked-deletions" => {
+                self.refuses_unchecked = match value {
+                    "ask" => false,
+                    "refuse" => true,
+                    _ => return Err(format!("unchecked-deletions is ask or refuse, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -578,6 +590,7 @@ impl Settings {
             "after-sending" => self.sending_stays = now.sending_stays,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
+            "unchecked-deletions" => self.refuses_unchecked = now.refuses_unchecked,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
             "next-after-done" => self.next_after_done = now.next_after_done,
             "chat-pages" => self.chat_pages = now.chat_pages,
@@ -624,6 +637,7 @@ impl fmt::Display for Settings {
         writeln!(f, "send-with = {}", self.send_with.word())?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
+        writeln!(f, "unchecked-deletions = {}", if self.refuses_unchecked { "refuse" } else { "ask" })?;
         write!(f, "{}", self.rings)?;
         // Talking, on a Mac and on Linux since 0.30.
         write!(f, "{}", self.voice)?;
@@ -1236,6 +1250,16 @@ mod tests {
             let (kept, problems) = Settings::parse(&format!("chat-text-size = {size}\n"), &settings);
             assert!(problems.len() == 1 && problems[0].1 == format!("chat-text-size is a whole number of points from 11 to 20, not {size:?}") && kept.chat_text_size == 18, "{problems:?}");
         }
+    }
+
+    #[test]
+    fn a_deletion_nobody_can_check_is_asked_about_until_it_is_to_be_refused() {
+        assert!(!Settings::default().refuses_unchecked && Settings::default().to_string().contains("\nunchecked-deletions = ask\n"));
+        let (settings, problems) = Settings::parse("unchecked-deletions = refuse\n", &Settings::default());
+        assert!(problems.is_empty() && settings.refuses_unchecked && settings.to_string().contains("\nunchecked-deletions = refuse\n"), "{problems:?}");
+        // That it deletes unasked is no word of this setting.
+        let (kept, problems) = Settings::parse("unchecked-deletions = allow\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "unchecked-deletions is ask or refuse, not \"allow\"" && kept.refuses_unchecked, "{problems:?}");
     }
 
     #[test]

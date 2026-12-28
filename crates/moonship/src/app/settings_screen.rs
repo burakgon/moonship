@@ -95,6 +95,8 @@ pub enum Part {
     AfterSending,
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
+    /// What becomes of a deletion Claude Code cannot check.
+    Unchecked,
     /// The Shortcuts page, where each command's keys are changed; and
     /// whether the keys of Ghostty's own file are taken.
     Shortcuts,
@@ -263,6 +265,7 @@ enum Row {
     Return,
     AfterSending,
     GoOn,
+    Unchecked,
     Writer,
     PullWatch,
     /// What the watcher tells a workspace's agent (0.31).
@@ -455,7 +458,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn]), ("Claude Code", &[Row::Unchecked])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -661,6 +664,7 @@ impl Row {
             Row::Return => "While an agent works, a message",
             Row::AfterSending => "After you send, a chat",
             Row::GoOn => "Chats go on at a reset",
+            Row::Unchecked => "When it can’t check a deletion",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
             Row::PullTell => "Tell the Agent",
@@ -733,6 +737,7 @@ impl Row {
             Row::Return => "return enter send queue wait turn steer while working busy",
             Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position",
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
+            Row::Unchecked => "claude code delete rm remove dangerous refuse ask permission full access auto unattended",
             Row::Shortcuts => "keys keyboard shortcuts keybindings bindings hotkeys commands",
             Row::Ghostty => "ghostty keys keybind config terminal shared",
             Row::Ring(_) => "notification notifications notify alert banner dock badge count sound ring",
@@ -811,6 +816,7 @@ impl Row {
             Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
             Row::AfterSending => after_sending_line(settings.sending_stays).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
+            Row::Unchecked => unchecked_line(settings.refuses_unchecked).into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
             Row::Ring(_) => return None,
@@ -868,7 +874,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
+        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Unchecked | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -940,6 +946,7 @@ impl Row {
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
             "go-on-at-reset" => Row::GoOn,
+            "unchecked-deletions" => Row::Unchecked,
             "sound-file" => Row::SoundFile,
             "sound-volume" => Row::Volume,
             "quiet-hours" => Row::Quiet,
@@ -991,6 +998,7 @@ impl Row {
             Part::Return => Row::Return,
             Part::AfterSending => Row::AfterSending,
             Part::GoOn => Row::GoOn,
+            Part::Unchecked => Row::Unchecked,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
             Part::PullTell => Row::PullTell,
@@ -1221,6 +1229,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::SendWith => send_with_line(SendWith::named(value)?).into(),
         Part::Return => return_line(value == "waits", talk::send_held()),
         Part::AfterSending => after_sending_line(value == "stay").into(),
+        Part::Unchecked => unchecked_line(value == "refuse").into(),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
         Part::Dark => match value.rsplit('/').next()? {
@@ -1407,6 +1416,19 @@ fn after_sending_line(stays: bool) -> &'static str {
     if stays { "A chat read further up stays there as you send. At its end you still see the answer come." } else { "A chat read further up goes to its end as you send, to show the answer as it comes." }
 }
 
+fn unchecked_label(refuses: bool) -> &'static str {
+    if refuses { "Refuse and Go On" } else { "Ask" }
+}
+
+/// The same in a sentence, with the third way, which is the person's own.
+fn unchecked_line(refuses: bool) -> &'static str {
+    if refuses {
+        "In Full Access and Auto a deletion Claude Code can’t check, such as rm -rf \"$DIR\"/*, is refused at once. Claude goes on with the rest and tells you what it left."
+    } else {
+        "In Full Access and Auto Claude Code still asks before a deletion it can’t check, such as rm -rf \"$DIR\"/*. A profile with CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS set to 1 deletes it without asking."
+    }
+}
+
 fn updates_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Download => "Install by Themselves",
@@ -1449,7 +1471,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::AfterSending | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::AgentUpdates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::SendWith | Part::Return | Part::AfterSending | Part::Unchecked | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::NewAgent | Part::NewPlace | Part::HeardBy | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1982,6 +2004,10 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(stays, value)| (after_sending_label(stays).to_owned(), stays == settings.sending_stays, "after-sending", value.to_owned()))
                 .collect(),
+            Part::Unchecked => [(false, "ask"), (true, "refuse")]
+                .into_iter()
+                .map(|(refuses, value)| (unchecked_label(refuses).to_owned(), refuses == settings.refuses_unchecked, "unchecked-deletions", value.to_owned()))
+                .collect(),
             Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
             Part::RenewedWhen => crate::notifications::RenewedWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.renewed_when, "renewed-when", when.word().to_owned())).collect(),
             Part::ResetsWhen => crate::notifications::ResetsWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.resets_when, "resets-when", when.word().to_owned())).collect(),
@@ -2105,6 +2131,7 @@ impl SettingsScreen {
             Part::SendWith => send_with_label(settings.send_with).into(),
             Part::Return => return_label(settings.return_waits).into(),
             Part::AfterSending => after_sending_label(settings.sending_stays).into(),
+            Part::Unchecked => unchecked_label(settings.refuses_unchecked).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
             Part::Projects => "Show".into(),
@@ -2372,6 +2399,7 @@ impl SettingsScreen {
                     Row::SendWith => controls.push(pop(Part::SendWith)),
                     Row::Return => controls.push(pop(Part::Return)),
                     Row::AfterSending => controls.push(pop(Part::AfterSending)),
+                    Row::Unchecked => controls.push(pop(Part::Unchecked)),
                     Row::Language => controls.push(pop(Part::Language)),
                     Row::TalkKey => controls.push(pop(Part::TalkKey)),
                     Row::Silence => controls.push(pop(Part::Silence)),
@@ -2620,6 +2648,7 @@ impl SettingsScreen {
                     Row::SendWith => vec![Part::SendWith],
                     Row::Return => vec![Part::Return],
                     Row::AfterSending => vec![Part::AfterSending],
+                    Row::Unchecked => vec![Part::Unchecked],
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
                     Row::Ghostty => vec![Part::Ghostty],
@@ -3625,6 +3654,7 @@ impl SettingsScreen {
                 Part::SendWith => "send-with".to_owned(),
                 Part::Return => "return-while-working".to_owned(),
                 Part::AfterSending => "after-sending".to_owned(),
+                Part::Unchecked => "unchecked-deletions".to_owned(),
                 Part::GoOn => "go-on-at-reset".to_owned(),
                 Part::Shortcuts => "shortcuts".to_owned(),
                 Part::Ghostty => "ghostty-keys".to_owned(),
@@ -4112,6 +4142,7 @@ mod tests {
         assert!(ask(&mut card, "bell").contains(&Row::Sounds));
         assert!(ask(&mut card, "shell").contains(&Row::Command));
         assert!(ask(&mut card, "font size").contains(&Row::Size));
+        assert!(ask(&mut card, "delete").contains(&Row::Unchecked));
         assert!(ask(&mut card, "nothing like it").is_empty());
         // Shown under their sections' titles; Return goes to the first.
         ask(&mut card, "dark");
@@ -4137,6 +4168,22 @@ mod tests {
         assert_eq!(option.iter().filter(|item| item.1).map(|item| item.3.as_str()).collect::<Vec<_>>(), ["left-alt"]);
         let font = card.menu(Part::Font, &now);
         assert_eq!((font[0].0.as_str(), font[0].1), (settings::SYSTEM_FONT, true));
+    }
+
+    /// There are two ways for a deletion nobody could check. That it is made
+    /// unasked is no third one here: the page names whose that is.
+    #[test]
+    fn a_deletion_nobody_can_check_is_asked_about_or_refused_and_the_third_way_is_only_named() {
+        for refuses in [false, true] {
+            let settings = Settings { refuses_unchecked: refuses, ..Settings::default() };
+            let mut card = on(Section::Chat);
+            let menu = card.menu(Part::Unchecked, &now(&settings));
+            assert_eq!(menu, [("Ask".into(), !refuses, "unchecked-deletions", "ask".into()), ("Refuse and Go On".into(), refuses, "unchecked-deletions", "refuse".into())]);
+            let form = card.form(&now(&settings), (1360, 3000), 1.);
+            let (_, _, lines) = form.feet.iter().find(|(_, row, _)| *row == Row::Unchecked).unwrap();
+            let foot = lines.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>().join(" ");
+            assert_eq!((foot.as_str(), foot.contains("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS")), (unchecked_line(refuses), !refuses));
+        }
     }
 
     /// The switch of a row under the list is on where the row stands. Off

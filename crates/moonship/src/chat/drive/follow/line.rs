@@ -379,6 +379,53 @@ mod tests {
         child.wait().unwrap();
     }
 
+    /// A deletion Claude Code cannot check is refused with Moonship's words
+    /// where it has some, and only where nobody is asked before a command:
+    /// what anything of the person's asks about stays a question.
+    #[test]
+    fn the_mod_refuses_a_deletion_nobody_can_check_as_moonship_says() {
+        let Some(mut code) = Code::with_line() else { return };
+        const REASON: &str = "Dangerous rm operation detected: '/home/lab'\n\nThis command would remove a critical system directory.";
+        let ask = |more: &str| format!(r#"{{"decision":"ask","reason":{}{more}}}"#, J::from(REASON).text());
+        let checks = |code: &mut Code, tool: &str, beneath: &str| code.does(&format!(r#"{{"does":"check","tool":"{tool}","input":{{"command":"rm -rf ~"}},"beneath":{beneath}}}"#));
+        code.is(r#""prints":"It was refused.\n""#);
+        for mode in ["bypassPermissions", "auto"] {
+            code.is(&format!(r#""mode":"{mode}""#));
+            checks(&mut code, "Bash", &ask(""));
+            let runs = code.next();
+            assert_eq!(runs.arr("runs").iter().filter_map(J::as_str).collect::<Vec<_>>(), ["/opt/moonship", "hook", "unchecked", mode, REASON]);
+            assert_eq!(code.next().text(), r#"{"checked":{"decision":"deny","reason":"It was refused."}}"#);
+        }
+        // A rule, a hook or a mod of the person's, another reason, one that
+        // may run, and another tool: nobody is asked for a word.
+        for (tool, beneath) in [
+            ("Bash", ask(r#","rule":"Bash(rm *)""#)),
+            ("Bash", ask(r#","hook":"PreToolUse""#)),
+            ("Bash", ask(r#","plugin":"theirs""#)),
+            ("Bash", r#"{"decision":"ask","reason":"This command requires approval"}"#.into()),
+            ("Bash", r#"{"decision":"ask"}"#.into()),
+            ("Bash", r#"{"decision":"allow"}"#.into()),
+            ("WebFetch", ask("")),
+        ] {
+            checks(&mut code, tool, &beneath);
+            assert_eq!(code.next().text(), format!(r#"{{"checked":{beneath}}}"#));
+        }
+        for mode in ["default", "acceptEdits", "plan"] {
+            code.is(&format!(r#""mode":"{mode}""#));
+            checks(&mut code, "Bash", &ask(""));
+            assert_eq!(code.next().text(), format!(r#"{{"checked":{}}}"#, ask("")));
+        }
+        // The settings say nothing, or Moonship does not answer.
+        code.is(r#""mode":"auto","prints":"""#);
+        checks(&mut code, "Bash", &ask(""));
+        code.next();
+        assert_eq!(code.next().text(), format!(r#"{{"checked":{}}}"#, ask("")));
+        code.is(r#""prints":"It was refused.","keeps":200"#);
+        checks(&mut code, "Bash", &ask(""));
+        code.next();
+        assert_eq!(code.next().text(), format!(r#"{{"checked":{}}}"#, ask("")));
+    }
+
     #[test]
     fn the_mod_opens_a_conversation_or_a_new_one_and_compacts_without_a_key() {
         let Some(mut code) = Code::with_line() else { return };

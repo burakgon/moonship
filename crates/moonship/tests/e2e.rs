@@ -12055,7 +12055,7 @@ fn moonships_skill_and_hooks_go_to_the_agents_found_and_are_taken_away_leaving_n
     assert!(!mods.exists());
     assert_eq!(skill(&ms, &["codex"], &["setup"]), steps(&all(["created", "added"]), &[NOTE_STARTED, NOTE_CODEX_APPROVES, NOTE_CLAUDE_RESUMES, NOTE_MOD]));
     assert_eq!(files_under(&home), [".agents/skills/moonship/SKILL.md", ".claude/settings.json", ".claude/skills/moonship/SKILL.md", ".codex/hooks.json"]);
-    assert_eq!(files_under(&mods), [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js", "hooks/visuals.js", "skills/visuals/SKILL.md"]);
+    assert_eq!(files_under(&mods), [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js", "hooks/unchecked.js", "hooks/visuals.js", "skills/visuals/SKILL.md"]);
     assert_eq!((read(&settings), read(&hooks)), (FRESH.to_owned(), CODEX_FRESH.to_owned()));
     // The skill: its name and what it is for, as each agent reads them,
     // Moonship's mark, and where its guide is.
@@ -12946,7 +12946,7 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_asks_nothing_by_i
     let (claudes, settings, hooks) = (home.join(".claude/skills/moonship/SKILL.md"), home.join(".claude/settings.json"), home.join(".codex/hooks.json"));
     let shared = home.join(".agents/skills/moonship/SKILL.md");
     assert_eq!((std::fs::read_to_string(&settings).unwrap(), std::fs::read_to_string(&hooks).unwrap()), (FRESH.to_owned(), CODEX_FRESH.to_owned()));
-    assert_eq!(files_under(&mods), [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js", "hooks/visuals.js", "skills/visuals/SKILL.md"]);
+    assert_eq!(files_under(&mods), [".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js", "hooks/unchecked.js", "hooks/visuals.js", "skills/visuals/SKILL.md"]);
     let unchanged = steps(&[("claude", "skill", "unchanged", &claudes), ("codex", "skill", "unchanged", &shared), ("claude", "hook", "unchanged", &settings), ("codex", "hook", "unchanged", &hooks), ("claude", "mod", "unchanged", &mods)], &[NOTE_DRY]);
     assert_eq!(skill(&ms, &[], &["setup", "--dry-run"]), unchanged);
     // Then keys go to the Terminal again.

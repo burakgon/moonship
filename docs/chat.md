@@ -915,6 +915,11 @@ program's clock. One read back from a record that does not say has none.
             have asked nothing: only under Full Access (`bypassPermissions`), and only where nothing else asks for it.
             Where something takes the variable its effect, the card comes, and its `why` names that ("… has no effect here:
             a rule denies Bash(curl *).").
+            A deletion Claude Code could not check is `refused` at once under Full Access and in Auto where the setting
+            `unchecked-deletions` of that computer is `refuse` (0.51), with `"by":"settings"`, titled "Not run", with the `why`
+            "Claude Code could not check what this would delete, so it was refused, as your settings say." and no `out`: no
+            card comes, and a client says "refused · could not be checked" where another refused step says "not allowed". In
+            a followed conversation Moonship's mod does the same before anything is asked in the Terminal.
             A step Codex did not run is `refused` and titled "Not run", "Not made" for an edit (0.29), never "Ran" or
             "Edited". One its own reviewer judged under Auto says so: "Refused by Codex’s reviewer" (`refused`), "Not
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an

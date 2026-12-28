@@ -1702,6 +1702,8 @@ impl<'a> Builder<'a> {
             // Its name may say so already.
             "failed" if j.num("exit").is_none() && !item.str("title").starts_with("Tried to ") => right.push(("failed".into(), ink)),
             "stopped" => right.push(("stopped".into(), Ink::Tertiary)),
+            // Nobody said no: Claude Code could not check what it deletes.
+            "refused" if item.str("by") == "settings" => right.push(("refused · could not be checked".into(), Ink::Tertiary)),
             "refused" => right.push(("not allowed".into(), Ink::Tertiary)),
             _ => {}
         }
@@ -2684,6 +2686,29 @@ mod tests {
             assert_eq!(said(&opened), ["Ran rm -rf x"]);
             opened.toggle(&Act::Step("r".into()));
             assert_eq!(said(&opened)[1..], under, "{more}");
+        }
+    }
+
+    /// Refused as nobody could check what it deletes, it says so at its end,
+    /// and not that somebody did not allow it. Where there is no room for
+    /// all of that the reason stays; opened, it says whose word it was.
+    #[test]
+    fn a_step_nobody_could_check_says_that_and_not_that_it_was_not_allowed() {
+        let step = |more: &str| format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{{"id":"r","kind":"step","turn":"t","at":2,"verb":"run","title":"Not run","what":"rm -rf \"$DIR\"/*","state":"refused"{more}}}]}}"#);
+        const OURS: &str = r#","by":"settings","why":"Claude Code could not check it.""#;
+        for (more, width, said, under) in [
+            ("", 900., "not allowed", vec![]),
+            (OURS, 900., "refused · could not be checked", vec!["Claude Code could not check it."]),
+            (OURS, 230., "could not be checked", vec!["Claude Code could not check it."]),
+        ] {
+            let c = conversation(&[&step(more)]);
+            let mut opened = Opened::default();
+            let built = build(&c, &mut Cache::default(), &opened, width, 0.);
+            let Body::Step { right, .. } = &built.rows[0].body else { panic!("{more}") };
+            assert_eq!(right.iter().map(|(said, _)| said.as_str()).collect::<Vec<_>>(), [said], "{width}");
+            opened.toggle(&Act::Step("r".into()));
+            let rows: Vec<_> = build(&c, &mut Cache::default(), &opened, width, 0.).rows.iter().skip(1).map(words).collect();
+            assert_eq!(rows, under, "{more} {width}");
         }
     }
 

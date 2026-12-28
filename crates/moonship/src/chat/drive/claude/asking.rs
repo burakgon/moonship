@@ -19,7 +19,7 @@
 //!   its questions, reads that are kept to its folders. Claude Code is asked
 //!   for these as it begins and once more for each request. One that stood
 //!   once counts until its program ends, as it does there.
-use super::{Claude, Event, told_mode};
+use super::{Claude, Event, told_mode, unchecked};
 use crate::agents::Skill;
 use crate::chat::js::J;
 use crate::claude::mods;
@@ -55,6 +55,9 @@ pub(super) struct Asking {
     plugins: Option<Vec<(String, PathBuf)>>,
     /// What is under way of asking it.
     looks: Vec<Look>,
+    /// Whether what it cannot check is refused, as a test fixes it; else as
+    /// the settings say.
+    refuses: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -164,7 +167,7 @@ impl Claude {
         let Some((id, request, _)) = self.asking.looks.remove(at).waits else { return };
         // The mode may have changed meanwhile.
         if !free || !self.is_let() || self.asking.hindered.is_some() {
-            return self.card(id, &request);
+            return self.to_the_person(id, &request);
         }
         let step = request.get("tool_use_id").cloned().unwrap_or_default();
         let yes = J::obj().with("behavior", "allow").with("updatedInput", request.get("input").cloned().unwrap_or_default());
@@ -173,6 +176,16 @@ impl Claude {
             tool.item.set("why", format!("Allowed without asking, by {VARIABLE}."));
             self.events.push(Event::Set(tool.item.clone()));
         }
+    }
+
+    /// The request is the person's to answer, but for one about a removal that
+    /// their settings have refused.
+    pub(super) fn to_the_person(&mut self, id: String, request: &J) {
+        let mode = Some(self.asking.mode.as_str()).filter(|mode| *mode == self.current_mode);
+        let words = mode.and_then(|mode| unchecked::refuses(mode, request)).filter(|_| self.asking.refuses.unwrap_or_else(|| crate::settings::current().refuses_unchecked));
+        let Some(words) = words else { return self.card(id, request) };
+        let step = request.get("tool_use_id").cloned().unwrap_or_default();
+        self.answers(&id, J::obj().with("behavior", "deny").with("message", words), &step);
     }
 
     /// Claude Code takes a request back that waits here.

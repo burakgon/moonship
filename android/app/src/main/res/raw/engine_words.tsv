@@ -2562,3 +2562,4 @@ That is not asked for.	Bu istenmiyor.
 Give %s too, or decline.	%s değerini de verin ya da reddedin.
 Asks for %s	%s istiyor
 Waits for you: %s	Sizi bekliyor: %s
+Claude Code could not check what this would delete, so it was refused, as your settings say.	Claude Code bunun neyi sileceğini denetleyemedi, bu yüzden ayarlarınıza göre reddedildi.

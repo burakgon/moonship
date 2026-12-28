@@ -1449,7 +1449,9 @@ impl Talk {
         for entry in self.entries.iter().rev().filter(|e| e.turn.as_deref() == Some(turn)) {
             let Some(item) = entry.item.as_ref() else { return false };
             match (entry.kind.as_str(), item.str("state")) {
-                ("step", Some("refused")) => return true,
+                // By the person's settings it was refused as it was asked for:
+                // their Esc after that is a stop.
+                ("step", Some("refused")) => return item.str("by") != Some("settings"),
                 // Asked for beside it, and given up with it.
                 ("step", Some("stopped")) => {}
                 ("step" | "text" | "thought", _) => return false,
@@ -4535,6 +4537,11 @@ mod tests {
             t.apply(Event::Ended("stopped"), &mut d);
             assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["first".to_owned(), "second".to_owned()][..]));
         }
+        // What the settings refused for nobody was nobody's No.
+        let (mut t, mut d, _) = begun("settings");
+        t.apply(Event::Set(request(&format!(r#"{{"id":"r1","kind":"step","turn":"{turn}","verb":"run","title":"Not run","state":"refused","by":"settings"}}"#))), &mut d);
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert_eq!((t.state().str("held"), d.sent.as_slice()), (Some(PAUSED), &["first".to_owned()][..]));
     }
 
     /// One that the agent has and has not read says so, wherever it is on
