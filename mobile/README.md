@@ -6,7 +6,7 @@ changed, ship it and start the next thing. English and Turkish are included.
 [Türkçe kullanım rehberi](KULLANIM.md)
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="The list: projects by when you last wrote in them, one of them on another computer, and the older one shut"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="The list: projects by when you last wrote in them, each with its computer, every conversation with its agent’s mark"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="A workspace with its tabs, Terminal and key bar"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Changes with the button that names the next step"></picture>
 </p>
@@ -76,35 +76,39 @@ agents leads back to it.
 
 ## The list
 
-**Agents** is one list of all your computers. A project stands where you last
-wrote in it, whichever computer it is on. What its agents do moves nothing,
-and nothing changes its place while you use the app: the list is put in order
-again once you come back from an hour or more away. Beside it are
+**Agents** is one list of all your computers. The project you wrote in last is
+on top, whichever computer it is on: what you write in is there at once. What
+its agents do moves nothing, and neither does a look at it. Beside it are
 **Notifications**, with who waits for you and what happened; **Tasks**, the
 scheduled ones; and **More**, with pull requests, projects, computers, Usage,
 Updates, MCP Servers and Settings.
 
 A project stays open for twelve hours after you last wrote there, and while an
 agent in it works, asks, failed or has an answer you have not read. After that
-it is one row, with how many are in it and how long ago you wrote there. Tap
-its name to go on where you left off: at the conversation you last wrote in,
-whether the project is open or shut. Where there is none the page to begin
-work there opens; nothing starts by the tap. A tap on its tile only opens or
-shuts it, and that holds until you write there. The sign of a shut project goes
-to the agent that waits for you.
+it is one row, with how many are in it and how long ago you wrote there; none
+shuts while you use the app. Tap its name to go on where you left off: at the
+conversation you last wrote in, whether the project is open or shut. Where
+there is none the page to begin work there opens; nothing starts by the tap. A
+tap on its tile only opens or shuts it, and that holds until you write there.
+The sign of a shut project goes to the agent that waits for you.
 
 Under a project stands its work, what you wrote in last on top. What you left
-for twelve hours is behind one line, such as **6 more**. A row is called what
-its conversation is called, on its tab and over its chat too. At its end stands
-how it goes: a ring while it works, amber when it waits for you, a green check
-when it is done and unread, red when it failed; or how long ago you wrote
-there. It has a second line only for what is said to you: a question, an answer
-you have not read, a failure. A Helper an agent opened hangs under it. The
-branch of a project's folder, the agent and a pull request are told where they
-are not what you have everywhere else.
+for twelve hours is behind one line, such as **6 more**. Every conversation
+begins with its agent's mark, in the colour of its account where that is not
+the one new work starts with there. It is called the same here, on its tab and
+over its chat. At its end stands how it goes: a ring while it works, amber when
+it waits for you, a green check when it is done and unread, red when it failed;
+or how long ago you wrote there. It has a second line only for what is said to
+you: a question, an answer you have not read, a failure. A Helper an agent
+opened hangs under it.
 
-With several computers, the one your phone is connected with bears no name in
-the list. A project of another one has that computer's name beside its own. A
+Conversations in the project's own folder all stand at one level. One on a
+branch of its own has the sign of a branch after its name. A branch with
+several has a row, called what you called that work or else what the branch is,
+with its conversations under it. Beside the project's name stands the branch of
+its folder, where that is not main or master.
+
+With several computers each project has its computer's name beside its own. A
 computer that does not answer keeps its places, paler and with its sign crossed
 out: tap a project there, and it opens as soon as the computer answers. One you
 disconnect leaves the list until you connect it again, in **More › Computers**.
@@ -116,8 +120,9 @@ Hold a project for **New Work…**, for **Pin to Top**, which keeps it above the
 others, and for **Archive**, which takes it out of the list into **Archived**
 at its end, with **Restore**. The computer keeps both for every window and
 phone. The search field finds workspaces, tabs, open files, conversations and
-computers. Swipe a row right for Done, left for Snooze or Archive. A long press
-also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
+computers. Swipe a row right for Done, left for Snooze or Archive: a
+conversation in the project's folder goes by itself, a branch with all that is
+on it. A long press also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
 and Delete…, or for a project's own folder Remove from Moonship….
 
 An agent that is done holds its memory for as long as its tab is open. **Put

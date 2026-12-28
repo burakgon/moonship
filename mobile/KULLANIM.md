@@ -7,7 +7,7 @@ ve İngilizce kullanılabilir.
 [English guide](README.md)
 
 <p>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="Liste: son yazdığınız zamana göre projeler, biri başka bir bilgisayarda; eski olan kapalı"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="Liste: son yazdığınız zamana göre projeler; her projede bilgisayarının adı, her konuşmada ajanının işareti"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="Sekmeleri, Terminal’i ve tuş çubuğuyla bir çalışma alanı"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Sıradaki adımı söyleyen düğmeyle Değişiklikler"></picture>
 </p>
@@ -79,38 +79,43 @@ ajanlarınızın üstündeki satır sizi soruya geri götürür.
 
 ## Liste
 
-**Ajanlar**, bütün bilgisayarlarınızın tek listesidir. Bir proje, hangi
-bilgisayarda olursa olsun, ona en son yazdığınız zamana göre durur. Ajanların
-yaptığı hiçbir şeyin yerini değiştirmez; siz uygulamayı kullanırken de hiçbir
-satır yerinden oynamaz. Bir saat ya da daha uzun bir aradan sonra
-döndüğünüzde liste yeniden sıralanmış olur. Yanındaki yerler: sizi kimin
-beklediği ve neler olduğuyla **Bildirimler**, zamanlanmış işlerle **Görevler**
-ve pull request’ler, projeler, bilgisayarlar, kullanım, güncellemeler ve
-ayarlarla **Diğer**.
+**Ajanlar**, bütün bilgisayarlarınızın tek listesidir. En son yazdığınız proje,
+hangi bilgisayarda olursa olsun, en üsttedir; yazdığınız anda oraya çıkar.
+Ajanların yaptıkları da sizin bir yere yalnızca bakmanız da sırayı değiştirmez.
+Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
+zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
+kullanım, güncellemeler ve ayarlarla **Diğer**.
 
 Bir proje, oraya son yazdığınızdan sonra on iki saat açık durur; içindeki bir
 ajan çalışıyor, soruyor, hata vermiş ya da okumadığınız bir yanıt bırakmışsa
 daha uzun. Sonra tek satır olur; satırda içinde kaç iş olduğu ve oraya ne kadar
-önce yazdığınız görünür. Açık da olsa kapalı da olsa adına dokununca kaldığınız
-yere, en son yazdığınız konuşmaya gidersiniz. Konuşması olmayan projede yeni
-işin yazıldığı sayfa açılır; dokunmak hiçbir şey başlatmaz. Projenin karesine
-dokunmak onu yalnızca açar ya da kapatır ve bu, oraya yazana kadar böyle kalır.
-Kapalı bir projenin işareti sizi bekleyen ajana götürür.
+önce yazdığınız görünür. Siz uygulamayı kullanırken hiçbiri kendiliğinden
+kapanmaz. Açık da olsa kapalı da olsa adına dokununca kaldığınız yere, en son
+yazdığınız konuşmaya gidersiniz. Konuşması olmayan projede yeni işin yazıldığı
+sayfa açılır; dokunmak hiçbir şey başlatmaz. Projenin karesine dokunmak onu
+yalnızca açar ya da kapatır ve bu, oraya yazana kadar böyle kalır. Kapalı bir
+projenin işareti sizi bekleyen ajana götürür.
 
 Projenin altında işleri durur, en son yazdığınız en üstte. On iki saattir
-yazmadıklarınız **6 tane daha** gibi tek bir satırın arkasındadır. Satırın adı
-konuşmanın adıdır; sekmesinde ve sohbetinin üstünde de aynısı yazar. Satırın
-sonunda nasıl gittiği görünür: çalışırken bir halka, sizi beklerken turuncu bir
-işaret, bitip okunmadıysa yeşil bir onay, hata verdiyse kırmızı bir işaret ya
-da oraya ne kadar önce yazdığınız. İkinci satır yalnızca size bir şey
-söylendiğinde gelir: bir soru, okumadığınız bir yanıt, bir hata. Bir ajanın
-açtığı Yardımcı onun altında durur. Projenin dalı, ajanın işareti ve pull
-request yalnızca alışılmışın dışındaysa yazar.
+yazmadıklarınız **6 tane daha** gibi tek bir satırın arkasındadır. Her konuşma
+ajanının işaretiyle başlar; hesabı orada yeni işlerin başladığı hesap değilse
+işaret o hesabın rengindedir. Adı burada, sekmesinde ve sohbetinin üstünde
+aynıdır. Satırın sonunda nasıl gittiği görünür: çalışırken bir halka, sizi
+beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir onay, hata verdiyse
+kırmızı bir işaret ya da oraya ne kadar önce yazdığınız. İkinci satır yalnızca
+size bir şey söylendiğinde gelir: bir soru, okumadığınız bir yanıt, bir hata.
+Bir ajanın açtığı Yardımcı onun altında durur.
 
-Birden çok bilgisayarınız varsa telefonunuzun bağlı olduğunun adı listede
-yazmaz; ötekilerin adı projelerinin yanında durur. Yanıt vermeyen bir
-bilgisayarın projeleri yerinde kalır, soluktur ve bilgisayarının işaretinin
-üstü çizilidir: birine dokunun, bilgisayar yanıt verir vermez açılır.
+Projenin kendi klasöründeki konuşmaların hepsi aynı hizada durur. Kendi
+dalında tek başına çalışan konuşmanın adından sonra bir dal işareti vardır.
+Birden çok konuşması olan dalın kendi satırı olur: adı sizin o işe verdiğiniz
+ad, yoksa dalın adıdır; konuşmaları onun altında durur. Projenin adının yanında
+klasörünün dalı, main ya da master değilse yazar.
+
+Birden çok bilgisayarınız varsa her projenin adının yanında bilgisayarının adı
+da yazar. Yanıt vermeyen bir bilgisayarın projeleri yerinde kalır, soluktur ve
+bilgisayarının işaretinin üstü çizilidir: birine dokunun, bilgisayar yanıt
+verir vermez açılır.
 Bağlantısını kestiğiniz bilgisayar, **Diğer › Bilgisayarlar**’dan yeniden
 bağlayana kadar listeden çıkar. **Projesiz**, bir bilgisayarda hiçbir projeye
 ait olmadan çalışanları tutar; klonlanan bir projenin de ne kadarının geldiğini
@@ -122,8 +127,9 @@ Sabitle** ve listenin sonundaki **Arşivlenenler** satırına koyan **Arşivle**
 çıkar; **Geri Yükle** oradan geri getirir. Bilgisayar ikisini de bütün
 pencereler ve telefonlar için tutar. Arama alanı çalışma alanlarını, sekmeleri,
 açık dosyaları, konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca
-**Bitti**, sola kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca
-bunların yanında Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni Çalışma
+**Bitti**, sola kaydırınca **Ertele** ve **Arşivle** çıkar: projenin
+klasöründeki bir konuşma tek başına, bir dal içindekilerin hepsiyle kalkar.
+Uzun basınca bunların yanında Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni Çalışma
 Alanı… ve Sil…, projenin kendi klasöründe ise Moonship’ten Kaldır… da gelir.
 
 İşi biten bir ajan, sekmesi açık durdukça belleği tutar. Satırına uzun basınca
