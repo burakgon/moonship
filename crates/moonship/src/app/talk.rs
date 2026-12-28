@@ -111,6 +111,7 @@ use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifie
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use view::{Frame, Talk};
+pub use asking::CLICK;
 pub(crate) use reading::Read;
 pub(crate) use line::signed;
 pub(crate) use view::{Hit, Want};
@@ -215,6 +216,9 @@ pub(crate) struct Talks {
     /// their questions with what was written for them, for the chat of the
     /// same Terminal made next (0.30.2).
     asks_left: Vec<Gone>,
+    /// The chat the window went on to last by itself, by its computer and its
+    /// Terminal, and when that was.
+    led: Option<(Connection, u32, Instant)>,
     /// The Terminal of the chat the pointer was pressed in, while it is held.
     held: Option<u32>,
     /// A chat drawn last says that its computer does not answer.
@@ -307,6 +311,15 @@ impl Talks {
         self.turning = turning.or(self.turning);
         self.fills.extend(fills);
         left_asks(&mut self.asks_left, asks_left);
+    }
+
+    /// The window goes on to the conversation of Terminal `id` by itself, at
+    /// `at`: its chat is told, here or once there is one.
+    pub fn led_to(&mut self, route: &Connection, id: u32, at: Instant) {
+        self.led = Some((route.clone(), id, at));
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|talk| talk.terminal == id && talk.route.same(route)) {
+            talk.led_to(at);
+        }
     }
 
     /// The Panes shown that are chats, of the computer in front.
@@ -493,6 +506,9 @@ impl Talks {
                         }
                     }
                     talk.set_shows(self.steps);
+                    if let Some((_, _, at)) = self.led.as_ref().filter(|(r, terminal, _)| r.same(route) && *terminal == id) {
+                        talk.led_to(*at);
+                    }
                     talks.push(talk);
                     redraw = true;
                 }

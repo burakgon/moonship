@@ -2283,7 +2283,8 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         self.recents.hear(&event);
-        let Some(event) = self.meant(event) else { return };
+        let Some(event) = self.meant(view, event) else { return };
+        self.note_begun(&event);
         if let Event::Command(number) = event && self.command_led_away(view, number) {
             return;
         }
@@ -2750,6 +2751,9 @@ impl Viewer {
                     return;
                 }
                 if self.sleeping_key(view, &key) || self.pastes_from_here(view, &key) {
+                    return;
+                }
+                if key.kind == Some(KeyKind::Down) && self.meant_before() {
                     return;
                 }
                 let Some(pane) = self.panes.get_mut(self.focused) else { return };
@@ -4984,7 +4988,7 @@ impl Viewer {
     /// Sends what the user types to the Pane keys go to, showing its screen
     /// again if its history was.
     fn type_in(&mut self, view: View, bytes: Vec<u8>) {
-        if self.sleeps_through(view, self.focused) {
+        if self.sleeps_through(view, self.focused) || self.meant_before() {
             return;
         }
         let Some(pane) = self.panes.get_mut(self.focused) else { return };

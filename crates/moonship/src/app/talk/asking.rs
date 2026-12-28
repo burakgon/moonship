@@ -57,7 +57,7 @@ const GOES_IN: f64 = 22.;
 /// click is for the question it began on, and a press just as a card comes is
 /// for what was there before it.
 const NEXT: Duration = Duration::from_secs(3);
-pub(super) const CLICK: Duration = Duration::from_millis(400);
+pub const CLICK: Duration = Duration::from_millis(400);
 
 /// A choice of a card that can be pressed.
 #[derive(Debug, Clone, PartialEq)]
@@ -538,6 +538,17 @@ impl Talk {
         // What was typed for the card before it is no typing on.
         let guarded = self.typed.is_some_and(|t| now.duration_since(t) < GUARD && self.answer_sent.is_none_or(|sent| t > sent));
         (now, guarded, next)
+    }
+
+    /// The window went on to this chat by itself at `at`, and its person may be
+    /// in the middle of a word: a card that stands here, or that comes with the
+    /// chat, takes their keys and a press no sooner than one that comes while
+    /// they type.
+    pub fn led_to(&mut self, at: Instant) {
+        self.typed = Some(at);
+        if let Some(asking) = &mut self.asking {
+            (asking.since, asking.guarded, asking.drawn) = (Some(at), true, false);
+        }
     }
 
     /// Whether the card came under a press meant for the one before: a
@@ -2423,6 +2434,27 @@ pub(super) mod tests {
             assert_eq!(by_return(talk, HELD), (true, Some("Then the tests after".into())));
             assert!(talk.composer.empty() && talk.held_back());
             assert_eq!(by_return(talk, HELD), (true, None));
+        }
+
+        /// So does the card of a chat that the window went on to by itself,
+        /// however long it stood there: the key pressed as it came in front was
+        /// for what had been there.
+        #[test]
+        fn a_card_that_the_window_itself_leads_to_is_not_allowed_by_the_key_for_the_one_before() {
+            let card = tells("a", &approval("rm -r build"), "open");
+            for stands in [true, false] {
+                let talk = &mut chat();
+                if stands {
+                    hears(talk, &card);
+                    talk.follow_ask();
+                    assert!(!talk.asking.as_ref().expect("a card").guarded);
+                }
+                talk.led_to(Instant::now());
+                hears(talk, &card);
+                assert_eq!(by_return(talk, HELD), (true, None), "{stands}");
+                talk.led_to(Instant::now().checked_sub(GUARD).expect("this computer runs that long"));
+                assert_eq!(by_return(talk, HELD), (true, Some("yes".into())), "{stands}");
+            }
         }
 
         /// In one's own words for a question the key that sends answers, and

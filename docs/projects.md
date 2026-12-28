@@ -679,6 +679,12 @@ you, on any computer, else the next below it in the list. **Undo** in the notice
 brings the row back, and the conversation with it. A row you put away while
 another is in front moves nothing. **Settings › General** turns it off.
 
+It opens once the computer of the conversation has put the row away. If you begin
+something where you are until then, a word, a press, another command, you stay
+there. A question in the chat that opens takes no key for its first moment, and
+the key of **Mark as Done** held down, or pressed twice in one breath, puts one
+row away and not the next one too.
+
 A chat that was put away says so over its field, with why and until when, and
 **Mark as Not Done**, **Bring Back Now** or **Restore** beside it brings its row
 back. The line is away while its agent works.

@@ -184,7 +184,9 @@ struct State {
     im: Cell<Ptr>,
     popover: Cell<Ptr>,
     handler: RefCell<Box<dyn Handler>>,
-    queue: RefCell<VecDeque<Event>>,
+    /// What the window is still to be told, each with whether it comes of a
+    /// key that is held down and repeats.
+    queue: RefCell<VecDeque<(Event, bool)>>,
     wake: Waker,
     size: Cell<(usize, usize, f64)>,
     device: Device,
@@ -196,6 +198,8 @@ struct State {
     /// Every key is the window's, and none the menus': while a shortcut is
     /// being recorded.
     every_key: Cell<bool>,
+    /// The command being told comes of a key that is held down and repeats.
+    repeats: Cell<bool>,
     layout: RefCell<Option<String>>,
     cursor: Cell<[usize; 4]>,
     marked: RefCell<String>,
@@ -309,16 +313,18 @@ fn emit(event: Event) {
         s.after_paste.borrow_mut().push_back(Held::Event(event));
         return;
     }
-    s.queue.borrow_mut().push_back(event);
+    s.queue.borrow_mut().push_back((event, s.repeats.get()));
     let Ok(mut handler) = s.handler.try_borrow_mut() else {
         return;
     };
     // Native calls made inside an event can deliver another synchronously.
     loop {
-        let Some(event) = s.queue.borrow_mut().pop_front() else {
+        let Some((event, repeats)) = s.queue.borrow_mut().pop_front() else {
             break;
         };
+        s.repeats.set(repeats);
         handler.event(here(), event);
+        s.repeats.set(false);
         // The event may have closed the window: what waits is no one's.
         if current().is_none() {
             break;
@@ -644,6 +650,7 @@ impl Window {
                 frame: Cell::new(false),
                 option: Cell::default(),
                 every_key: Cell::new(false),
+                repeats: Cell::new(false),
                 layout: RefCell::new(None),
                 cursor: Cell::default(),
                 marked: RefCell::default(),
@@ -1170,6 +1177,11 @@ impl View {
     }
     pub fn key_equivalent(self, key: &Key) -> Result<bool, String> {
         self.at(|_| input::equivalent(key)).map_or_else(closed, Ok)
+    }
+    /// Whether the command the window is told now comes of a key that is held
+    /// down and repeats.
+    pub fn repeats(self) -> bool {
+        self.at(|s| s.repeats.get()).unwrap_or(false)
     }
     pub fn mouse(
         self,

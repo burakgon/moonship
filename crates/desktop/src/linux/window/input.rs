@@ -1241,7 +1241,7 @@ pub(super) fn linux_shortcut(key: &Key) -> bool {
             emit(Event::Key(Key { menu: Some(tag), ..key.clone() }));
             true
         }
-        hit => hit.is_some_and(run),
+        hit => hit.is_some_and(|hit| run(hit, key.repeat)),
     }
 }
 
@@ -1253,13 +1253,17 @@ pub(super) fn shortcut(key: &Key) -> bool {
         return false;
     }
     let hit = match_shortcut(&s.menus.borrow(), key, s.browser_commands.get());
-    hit.is_some_and(run)
+    hit.is_some_and(|hit| run(hit, key.repeat))
 }
 
-fn run(target: MatchTarget) -> bool {
+/// Does what a key says, which `repeats` where it is held down.
+fn run(target: MatchTarget, repeats: bool) -> bool {
     match target {
         MatchTarget::Command(tag) => {
+            let s = state();
+            s.repeats.set(repeats);
             emit(Event::Command(tag));
+            s.repeats.set(false);
             true
         }
         MatchTarget::Action(action) => menus::execute_action(action),

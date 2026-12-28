@@ -8,9 +8,13 @@ impl Viewer {
     /// it answers ⌃N and ⌃P as it does Down and Up, as does a list that
     /// text filters. A key of the window that the menus do not know, told by
     /// its place on the keyboard, is its command wherever theirs are: over a
-    /// page, in a field. None is a key that does nothing here.
-    pub(super) fn meant(&self, event: Event) -> Option<Event> {
-        let Event::Key(key) = event else { return Some(event) };
+    /// page, in a field. None is a key that does nothing here, as one that puts
+    /// a row away and is still held down.
+    pub(super) fn meant(&self, view: View, event: Event) -> Option<Event> {
+        let once = |number: isize| Command::numbered(number).is_some_and(super::tidying::puts_away);
+        let Event::Key(key) = event else {
+            return Some(event).filter(|event| !matches!(event, Event::Command(number) if once(*number) && view.repeats()));
+        };
         if key.kind != Some(KeyKind::Down) {
             return Some(Event::Key(key));
         }
@@ -24,6 +28,9 @@ impl Viewer {
             // that talks may be held.
             let setting = self.screen.as_ref().and_then(|card| card.keys.as_ref()).is_some_and(|page| page.recording());
             let command = shortcut_of(&key).filter(|command| self.bar.is_some() && !key.composing && !setting && !(*command == Command::Talk && crate::app::voice::is_held(&key)));
+            if key.repeat && command.is_some_and(|command| once(command as isize)) {
+                return None;
+            }
             return Some(command.map_or(Event::Key(key), |command| Event::Command(command as isize)));
         }
         if self.typing() {

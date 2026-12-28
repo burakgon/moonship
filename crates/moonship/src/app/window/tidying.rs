@@ -4,7 +4,7 @@
 //! the rows chosen with ⌘ and Shift, the page of archived workspaces, and
 //! what rings. The bell's list is in `bell`.
 use super::menu::{Menu, Offer};
-use super::onward::{Awaited, Onward};
+use super::onward::{Awaited, Onward, Steps};
 use super::*;
 use crate::app::icons::Icon;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
@@ -57,6 +57,7 @@ pub(super) struct Tidying {
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
     /// The one that leads on to the next conversation once it is done.
     pub(super) onward: Option<Awaited>,
+    pub(super) steps: Steps,
     /// The notices of the computer in front.
     notices: Notices,
     /// Those of the other computers that are connected: the bell lists them
@@ -177,6 +178,13 @@ pub(super) enum Back {
     Repository(String, super::repositories::What),
 }
 
+/// Whether a command puts away the row in front, or marks it otherwise: with
+/// its key held down it does so once, for the row that was in front as the key
+/// went down.
+pub(super) fn puts_away(command: Command) -> bool {
+    matches!(command, Command::MarkDone | Command::Snooze | Command::Archive | Command::MuteWorkspace | Command::MarkUnread)
+}
+
 /// The first command a toast's Undo of rows gives: one a toast.
 const UNDO_ROWS: isize = 1 << 21;
 
@@ -265,6 +273,10 @@ impl Viewer {
         match action {
             Action::Done { computer, row } => {
                 let rows = self.rows_for(Some((computer, row)));
+                // The next row has come under the pointer by the second press.
+                if self.put_away_twice(&rows) {
+                    return None;
+                }
                 let how = if self.all_put(&rows, |put| put == Put::Done) { How::Back } else { How::Done };
                 self.put_rows(view, rows, how);
             }
@@ -329,6 +341,11 @@ impl Viewer {
     /// chosen.
     pub(super) fn tidy_command(&mut self, view: View, command: Command) {
         let rows = self.rows_for(None);
+        // Pressed twice it is done with one: the row in front is the next one
+        // by then.
+        if matches!(command, Command::MarkDone | Command::Snooze | Command::Archive) && self.put_away_twice(&rows) {
+            return;
+        }
         match command {
             Command::MarkDone if !rows.is_empty() => {
                 let how = if self.all_put(&rows, |put| put == Put::Done) { How::Back } else { How::Done };
@@ -842,7 +859,7 @@ impl Viewer {
                         self.tidying.sending.push(awaited.done);
                     }
                     let done = tidy::send(asks, view.waker());
-                    self.tidying.lead_on(done, back, None);
+                    self.tidying.lead_on(done, back.map(Onward::asked_now), None);
                 }
                 Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
                 Back::Repository(computer, what) => self.repository_back(view, &computer, what),

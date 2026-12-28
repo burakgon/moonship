@@ -144,7 +144,8 @@ fn in_a_split_a_chats_head_is_its_panes_line() {
     assert_eq!(feed[1], line[1] + line[3], "{scene}");
     // The cross is the Pane's: its menu is the Pane's.
     let menu = app.menu_of(&format!("button {id}.close"));
-    assert!(menu.contains(&"Move Back to Tabs".to_owned()) && menu.last().map(String::as_str) == Some("Close"), "{menu:?}");
+    let own: Vec<&str> = menu.iter().map(String::as_str).take_while(|row| *row != "ID").collect();
+    assert!(own.contains(&"Move Back to Tabs") && own.last() == Some(&"Close"), "{menu:?}");
 }
 
 /// A chat zoomed out of a split keeps its head, under the line that says so

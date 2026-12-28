@@ -1174,6 +1174,12 @@ impl View {
         self.hand_key(key, false).map(drop)
     }
 
+    /// Whether the command the window is told now comes of a key that is held
+    /// down and repeats.
+    pub fn repeats(self) -> bool {
+        state_of(self.0).repeats.get()
+    }
+
     /// Asks the view alone, as AppKit does before the menus, whether a
     /// pressed key is one it takes in place of a menu's: whether it took it.
     pub fn key_equivalent(self, key: &Key) -> Result<bool, String> {
@@ -1192,7 +1198,7 @@ impl View {
             KeyKind::Modifiers => (FLAGS_CHANGED, flags_changed_message),
         };
         let state = state_of(self.0);
-        *state.pretended.borrow_mut() = Some((key.base.clone(), key.shifted.clone()));
+        *state.pretended.borrow_mut() = Some((key.base.clone(), key.shifted.clone(), key.repeat));
         let sent = objc::autoreleasepool(|| {
             // SAFETY: an autoreleased event used within the pool, sent to a
             // live view.
@@ -2203,8 +2209,11 @@ struct State {
     open: Cell<bool>,
     handler: RefCell<Box<dyn Handler>>,
     /// Events not yet handled: one comes while another is being handled
-    /// when the handler makes AppKit call the view again.
-    queue: RefCell<VecDeque<Event>>,
+    /// when the handler makes AppKit call the view again. Each has with it
+    /// whether it is the command of a key that is held down and repeats.
+    queue: RefCell<VecDeque<(Event, bool)>>,
+    /// That of the one being handled.
+    repeats: Cell<bool>,
     layer: Retained,
     link: RefCell<Option<Retained>>,
     /// A frame was asked for since the last.
@@ -2241,8 +2250,9 @@ struct State {
     /// A test has the window in the Dock.
     minimized: Cell<bool>,
     /// What the key a test hands the view types with no modifiers and with
-    /// Shift alone, in place of what the user's layout makes of it.
-    pretended: RefCell<Option<(String, String)>>,
+    /// Shift alone, in place of what the user's layout makes of it; and
+    /// whether it is held down and repeats.
+    pretended: RefCell<Option<(String, String, bool)>>,
     /// A menu to show where the mouse is once the event being handled is.
     menu: RefCell<Option<Asked>>,
     /// What the menu bar says of its commands while the window is in front.
@@ -2277,6 +2287,7 @@ impl State {
             open: Cell::new(true),
             handler: RefCell::new(handler),
             queue: RefCell::new(VecDeque::new()),
+            repeats: Cell::new(false),
             layer,
             link: RefCell::new(None),
             wanted: Cell::new(false),
@@ -2347,6 +2358,20 @@ unsafe fn give(view: Id, state: State) {
     unsafe { *place = Rc::into_raw(Rc::new(state)).cast_mut().cast() };
 }
 
+/// Whether the key being handled is held down and repeats: the menus repeat
+/// their keys too, and what they do for one does not say.
+fn key_repeats(view: Id) -> bool {
+    if let Some((.., repeats)) = *state_of(view).pretended.borrow() {
+        return repeats;
+    }
+    let Some(app) = objc::class(c"NSApplication") else { return false };
+    // SAFETY: the application's event being handled, if any.
+    unsafe {
+        let event = current_event(shared_application(app));
+        !event.is_null() && event_type(event) == KEY_DOWN && is_a_repeat(event)
+    }
+}
+
 /// Queues an event, and hands the handler every queued event unless it is
 /// handling one already: then it gets this one when it is done. It gets
 /// none once its window closed, as at one of them.
@@ -2355,11 +2380,14 @@ fn deliver(view: Id, event: Event) {
     if !state.open.get() {
         return;
     }
-    state.queue.borrow_mut().push_back(event);
+    let repeats = matches!(event, Event::Command(_)) && key_repeats(view);
+    state.queue.borrow_mut().push_back((event, repeats));
     let Ok(mut handler) = state.handler.try_borrow_mut() else { return };
     while state.open.get() {
-        let Some(event) = state.queue.borrow_mut().pop_front() else { break };
+        let Some((event, repeats)) = state.queue.borrow_mut().pop_front() else { break };
+        state.repeats.set(repeats);
         handler.event(View(view), event);
+        state.repeats.set(false);
     }
     // A menu is shown with the handler free: AppKit runs the application
     // while it shows, and what comes meanwhile, frames too, is handled.
@@ -3078,7 +3106,7 @@ extern "C" fn mouse_down_can_move_window(_: Id, _: Sel) -> bool {
 fn read_key(this: Id, event: Id, kind: KeyKind) -> Key {
     // SAFETY: AppKit hands the view live key events.
     let mut key = unsafe { key_of(event, kind) };
-    if let Some((base, shifted)) = state_of(this).pretended.borrow().clone()
+    if let Some((base, shifted, _)) = state_of(this).pretended.borrow().clone()
         && kind != KeyKind::Modifiers
     {
         (key.base, key.shifted) = (base, shifted);
