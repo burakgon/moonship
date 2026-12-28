@@ -70,6 +70,10 @@ pub(super) enum Offer {
     /// A file goes beside the Terminal, or back to its tab.
     CloseDocument(u64),
     Copy(String),
+    /// The same with its look, where that is more than its words.
+    CopyWords(crate::app::talk::Copied),
+    /// A table of a chat, as a picture.
+    CopyTable(Rc<crate::app::talk::Table>),
     /// An Agent to give words to: a Terminal's, or a new one.
     Ask(u32, Rc<Words>),
     AskNew(agents::Agent, Rc<Words>),
@@ -1388,6 +1392,8 @@ impl Viewer {
             }
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
             Offer::Copy(text) => self.copy_and_say(view, &text),
+            Offer::CopyWords(copied) => self.say_copied(view, copied.put(view)),
+            Offer::CopyTable(table) => self.copy_table(view, &table),
             Offer::Link(id, uri, how) => self.open_link_in(view, Some(id), &uri, how),
             Offer::NoteGo(..) | Offer::NoteResolve(..) | Offer::NotesResolved(..) | Offer::NotesTo(..) => self.take_notes_offer(view, offer),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),

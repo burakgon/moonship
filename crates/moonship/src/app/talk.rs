@@ -87,6 +87,7 @@ mod ran;
 mod return_key;
 mod reading;
 mod secret;
+mod rich;
 pub(crate) mod under;
 mod queue;
 mod said;
@@ -95,6 +96,7 @@ mod sent;
 pub(super) mod several;
 mod shown;
 mod size;
+mod tables;
 pub(crate) mod slash;
 mod standing;
 mod stepping;
@@ -143,6 +145,9 @@ use std::time::{Duration, Instant};
 use view::{Frame, Talk};
 pub use asking::CLICK;
 pub(crate) use reading::Read;
+pub(crate) use rich::Copied;
+pub(crate) use tables::Table;
+pub(crate) use drawing::file as png_of;
 pub(crate) use line::signed;
 pub(crate) use view::{Hit, Want};
 pub(crate) use feed::{Act as Does, changed::File};
@@ -1144,9 +1149,9 @@ impl Talks {
             Event::Copy if talk.types_on_card() => return Some(None),
             Event::Copy => {
                 let line = talk.line_written().and_then(|line| line.selected_text().map(str::to_owned));
-                let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned)).or_else(|| talk.copied());
-                if let Some(text) = text {
-                    let _ = view.set_pasteboard_text(&text);
+                let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned));
+                if let Some(copied) = text.map(Copied::from).or_else(|| talk.copied()) {
+                    let _ = copied.put(view);
                 }
                 return Some(None);
             }
@@ -1257,6 +1262,9 @@ impl Talks {
             match want {
                 Want::Clipboard(text) => {
                     let _ = view.set_pasteboard_text(&text);
+                }
+                Want::Words(copied) => {
+                    let _ = copied.put(view);
                 }
                 want => wants.push(want),
             }
@@ -1656,7 +1664,7 @@ impl Talks {
     /// The words selected in the chat of `terminal`, as written.
     pub fn selected(&self, route: &Connection, terminal: u32) -> Option<String> {
         let mut talks = self.talks.borrow_mut();
-        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.copied()
+        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.copied().map(|copied| copied.text)
     }
 
     /// The first line of what is selected in the chat of a Terminal, as it

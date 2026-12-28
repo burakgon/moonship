@@ -43,8 +43,8 @@ pub enum Read {
     More(u32, Rect),
     /// A new name for the conversation: its Terminal's.
     Rename(u32, String),
-    /// The ways of copying a table: as Markdown, CSV, tab-separated.
-    Table(std::rc::Rc<[String; 3]>),
+    /// The forms a table is copied in.
+    Table(std::rc::Rc<super::tables::Table>),
     /// The agent's panels, from the name of the one open (parity): the
     /// chat of Terminal `id`, each by its name, the open one ticked, under
     /// a place.
@@ -73,7 +73,7 @@ pub enum Spot {
     /// Stop All, under the list, where two or more can be stopped.
     HaltAll,
     /// The Copy under a table, in an answer.
-    Table(std::rc::Rc<[String; 3]>),
+    Table(std::rc::Rc<super::tables::Table>),
     /// In the card: a new name, an address, a pull request, a file, all
     /// changes; and the rest of it, which does nothing.
     Rename,
@@ -630,7 +630,7 @@ impl Talk {
                 self.reading.about = None;
                 self.wants.push(Want::Changes);
             }
-            Spot::Table(copies) => self.wants.push(Want::Reading(Read::Table(copies.clone()))),
+            Spot::Table(table) => self.wants.push(Want::Reading(Read::Table(table.clone()))),
             Spot::Card => {}
         }
     }

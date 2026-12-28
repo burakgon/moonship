@@ -1,8 +1,10 @@
 //! A picture that goes to the clipboard, in the bytes of a PNG, which every
-//! program takes. One that is no PNG is made one on a thread of its own. And
-//! one that is kept as a file, where the system's own panel asks to.
+//! program takes. One that is no PNG is made one on a thread of its own, and
+//! so is that of a table of a chat. And one that is kept as a file, where the
+//! system's own panel asks to.
 
 use super::Viewer;
+use crate::app::talk;
 use desktop::window::View;
 use std::io::Write as _;
 use std::path::Path;
@@ -12,8 +14,9 @@ use std::sync::{Arc, mpsc};
 const MOST: usize = 64 << 20;
 const NOT_COPIED: &str = "This picture can’t be copied.";
 
-/// One that is being made.
-pub(super) type Copying = Option<mpsc::Receiver<Result<Vec<u8>, String>>>;
+/// One that is being made, and whether it says so once it is copied: what was
+/// pressed for it is gone by then.
+pub(super) type Copying = Option<(mpsc::Receiver<Result<Vec<u8>, String>>, bool)>;
 
 /// One whose place is asked for in the system's panel, or that is written
 /// there: what became of that, by the file's name.
@@ -56,29 +59,44 @@ impl Viewer {
         if bytes.starts_with(b"\x89PNG") {
             return self.picture_made(view, view.set_pasteboard_picture(&bytes));
         }
+        self.make_picture(view, false, move || as_png(&bytes));
+    }
+
+    /// Copies a table of a chat as the picture of it, in the chat's colours.
+    pub(super) fn copy_table(&mut self, view: View, table: &talk::Table) {
+        let (list, ground) = (table.picture(&self.theme), self.theme.background);
+        self.make_picture(view, true, move || talk::png_of(&list, ground));
+    }
+
+    fn make_picture(&mut self, view: View, says: bool, make: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let making = std::thread::Builder::new().name("copy-picture".into()).spawn(move || {
-            if tx.send(as_png(&bytes)).is_ok() {
+            if tx.send(make()).is_ok() {
                 waker.wake();
             }
         });
         match making {
-            Ok(_) => self.copying = Some(rx),
+            Ok(_) => self.copying = Some((rx, says)),
             Err(reason) => self.picture_made(view, Err(reason.to_string())),
         }
     }
 
     /// Takes the picture that was being made, once it is.
     pub(super) fn tend_copying(&mut self, view: View) {
-        let Some(copying) = &self.copying else { return };
+        let Some((copying, says)) = &self.copying else { return };
+        let says = *says;
         let made = match copying.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => Err("it was not made".to_owned()),
             Ok(made) => made,
         };
         self.copying = None;
-        self.picture_made(view, made.and_then(|png| view.set_pasteboard_picture(&png)));
+        let made = made.and_then(|png| view.set_pasteboard_picture(&png));
+        if says && made.is_ok() {
+            self.say_copied(view, Ok(()));
+        }
+        self.picture_made(view, made);
     }
 
     /// Asks where a picture is to be kept, called `name`, as its file has it.

@@ -4,9 +4,11 @@
 
 use super::feed::{self, Act, Body, Built, Row};
 use super::line::{Heard, Line};
+use super::markdown::Block;
 use super::model::{Changed, Conversation};
 use super::pictures::Source;
 use super::printed;
+use super::rich::{self, Copied};
 use super::text::{self, Ink};
 use crate::app::{
     card::{Paint, tint},
@@ -593,6 +595,8 @@ pub enum Want {
     /// Another conversation of this chat's computer, by its Terminal.
     Visit(u32),
     Clipboard(String),
+    /// The same with its look, where that is more than its words.
+    Words(Copied),
     /// A picture of the conversation, by its name, to be opened as the
     /// system opens one; and one to be copied.
     Picture(String, std::sync::Arc<Vec<u8>>),
@@ -1607,8 +1611,10 @@ impl Talk {
     /// The words of item `id` into the clipboard, as they were written: what
     /// was said, or what a step ran.
     pub(super) fn copy_item(&mut self, id: &str) {
-        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).into_owned()).filter(|t| !t.is_empty()) {
-            self.copy(id.to_owned(), text);
+        let copied = self.conv.get(id).map(|item| Copied::of(item, feed::copied(item).into_owned()));
+        if let Some(copied) = copied.filter(|copied| !copied.text.is_empty()) {
+            self.wants.push(Want::Words(copied));
+            self.has_copied(id.to_owned());
         }
     }
 
@@ -2015,7 +2021,7 @@ impl Talk {
 
     /// The selection, copied as it was written: the source of what it
     /// covers in each item, whole items whole.
-    pub fn copied(&mut self) -> Option<String> {
+    pub fn copied(&mut self) -> Option<Copied> {
         let (a, b) = self.selection.clone()?;
         let (a, b) = if a <= b { (a, b) } else { (b, a) };
         for k in a.row..=b.row {
@@ -2023,12 +2029,14 @@ impl Talk {
         }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
+        let mut read: Vec<Block> = vec![];
         for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row).filter(|(_, row)| !matches!(row.body, Body::Foot { .. })) {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
             let written = |i: &&super::model::Item| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || matches!(row.body, Body::Thought { .. }) && i.kind == "thought";
             let source = item.filter(written).map(feed::written);
+            let mut has_look = false;
             match (laid_of(row), source) {
                 (Some(laid), _) if matches!(row.body, Body::Change { .. }) => {
                     let diff = item.map_or("", |item| item.str("diff"));
@@ -2041,6 +2049,8 @@ impl Talk {
                     let start = from.map_or(0, |from| src_from(laid, from, to, source));
                     let end = to.map_or(source.len(), |(l, c)| src_at(laid, l, c, source));
                     let chosen = start..end.max(start);
+                    read.extend(rich::within(item.map(rich::read).unwrap_or_default(), &chosen));
+                    has_look = true;
                     out.push(if item.is_some_and(|item| item.kind == "text") { crate::chat::visuals::line::chosen(source, chosen).into_owned() } else { source[chosen].to_owned() });
                 }
                 (Some(laid), None) => {
@@ -2061,9 +2071,13 @@ impl Talk {
                 }
                 _ => out.push(feed::words(row)),
             }
+            // What is between two answers goes with them as it reads.
+            if !has_look && let Some(words) = out.last() {
+                read.extend(rich::plainly(words, matches!(row.body, Body::Change { .. } | Body::Box { .. })));
+            }
         }
         let text = out.join("\n\n");
-        (!text.is_empty()).then_some(text)
+        (!text.is_empty()).then(|| Copied { html: rich::html(&read), text })
     }
 
     /// The first line of the selection as it reads, for a find to look for:
@@ -2179,7 +2193,7 @@ impl Talk {
                 act: if let Some(Hit::Act(act)) = &hover { Some(act) } else { None },
                 code: match &hover {
                     Some(Hit::Copy(text)) => Some(text),
-                    Some(Hit::Read(super::reading::Spot::Table(copies))) => Some(&copies[0]),
+                    Some(Hit::Read(super::reading::Spot::Table(table))) => Some(&table.markdown),
                     Some(Hit::Drawing(_, press)) => Some(&press.mark),
                     Some(Hit::Part(id, press)) if *id == row.id => Some(&press.mark),
                     Some(Hit::Page(_, page)) => Some(&page.file),
@@ -2845,14 +2859,14 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
             {
                 return Some(Hit::Copy(text.clone()));
             }
-            // A table's Copy offers it as Markdown, CSV or for a spreadsheet.
-            if let text::Deco::Table { x: dx, y: dy, width, height, copies } = deco
+            // A table's Copy offers it in every form.
+            if let text::Deco::Table { x: dx, y: dy, width, height, table } = deco
                 && tx >= *dx
                 && tx <= dx + width
                 && ty >= *dy
                 && ty <= dy + height
             {
-                return Some(Hit::Read(super::reading::Spot::Table(copies.clone())));
+                return Some(Hit::Read(super::reading::Spot::Table(table.clone())));
             }
             if let text::Deco::Does { x: dx, y: dy, width, height, press } = deco
                 && tx >= dx - 6.
@@ -3556,7 +3570,8 @@ mod tests {
         }
     }
 
-    /// What is chosen of a sub-agent's report is copied as it was written.
+    /// What is chosen of a sub-agent's report is copied as it was written, and
+    /// with its looks beside that.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_sub_agents_report_is_copied_as_it_was_written() {
@@ -3567,7 +3582,9 @@ mod tests {
         talk.press(&Hit::Act(Act::Step("a".into())));
         let row = talk.rows(700.).rows.iter().position(|row| row.reports()).unwrap();
         talk.selection = Some((Point { row, line: 0, char: 7 }, Point { row, line: 0, char: 31 }));
-        assert_eq!(talk.copied().as_deref(), Some("It is in `src/cache.ts:6`."));
+        let copied = talk.copied().unwrap();
+        assert_eq!(copied.text, "It is in `src/cache.ts:6`.");
+        assert!(copied.html.as_deref().is_some_and(|html| html.contains("<p>It is in <code ") && html.contains(">src/cache.ts:6</code>.</p>")), "{copied:?}");
         talk.press(&Hit::Act(Act::CopyOut("a".into())));
         assert!(talk.wants.iter().any(|want| matches!(want, Want::Clipboard(all) if all == "**Found.** It is in `src/cache.ts:6`.")));
     }

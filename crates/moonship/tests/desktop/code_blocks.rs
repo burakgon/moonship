@@ -1,7 +1,7 @@
 //! The parts of a chat's answers that are pressed: a command goes to the
 //! prompt of a new Terminal and is not run there, the head of a long block of
 //! code stays in sight, with what it does, what is folded opens, and a link
-//! leads to another part of the same answer.
+//! leads to another part of the same answer; and what is copied of them.
 use super::talking::{open, play, press};
 use super::*;
 
@@ -179,4 +179,46 @@ fn ones_own_message_reads_as_it_was_meant_and_is_copied_as_it_was_typed() {
     app.ask("commit this, please");
     see(&mut app, "\ntalk-find ");
     see(&mut app, " drawn 1");
+}
+
+/// An answer goes into a mail with its looks and its lists, and into whatever
+/// takes only text as it was written; and a table goes there in every form,
+/// as a picture too.
+#[test]
+fn an_answer_is_copied_with_its_looks_and_its_table_in_every_form() {
+    let host = Client::new();
+    let said = "It is **ready**:\n\n- see [the notes](https://example.com/orbit)\n\n| City | Degrees |\n|---|--:|\n| Izmir | **31** |\n| Erzurum | -4 |";
+    play(&host, &answer(said));
+    let mut app = open(&host);
+    let holds = |app: &mut App, text: &str| until(|| app.ask("pasteboard").trim() == format!("ok {}", text.replace('\n', "\\n")));
+    see(&mut app, "\ntalk-under x1/copy ");
+    app.click("talk-under x1/copy");
+    holds(&mut app, said);
+    let html = app.ask("pasteboard html");
+    for part in ["It is <strong>ready</strong>:", "<ul><li>see <a href=\"https://example.com/orbit\">the notes</a></li></ul>", ">City</th>", "<strong>31</strong></td>"] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+    // What is chosen of it has its looks, too.
+    app.ask("command 21");
+    app.ask("copy");
+    holds(&mut app, &format!("How do I run it?\n\n{said}"));
+    let html = app.ask("pasteboard html");
+    assert!(html.contains("<p>How do I run it?</p><p>It is <strong>ready</strong>:</p><ul>"), "{html}");
+    app.click("talk-table-copy x1");
+    until(|| app.menu() == ["Copy as Markdown", "Copy as CSV", "Copy for a Spreadsheet", "Copy for Mail and Documents", "Copy for Chat Apps", "Copy as Picture"]);
+    app.choose("Copy as CSV");
+    holds(&mut app, "City,Degrees\r\nIzmir,31\r\nErzurum,-4\r\n");
+    assert_eq!(app.ask("pasteboard html").trim(), "ok");
+    app.click("talk-table-copy x1");
+    app.choose("Copy for Chat Apps");
+    holds(&mut app, "```\nCity     Degrees\n-------  -------\nIzmir         31\nErzurum       -4\n```");
+    app.click("talk-table-copy x1");
+    app.choose("Copy for Mail and Documents");
+    until(|| app.ask("pasteboard html").contains("<table "));
+    // Its picture goes with the next message as one that was copied does.
+    app.click("talk-table-copy x1");
+    app.choose("Copy as Picture");
+    until(|| app.ask("pasteboard").trim() == "ok");
+    app.ask("paste-copied");
+    see(&mut app, "\ntalk-dock mark-up-0 ");
 }

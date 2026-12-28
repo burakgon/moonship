@@ -1710,21 +1710,24 @@ impl View {
     fn pasteboard_text(self) -> Option<String> {
         let kind = cf::string(PLAIN_TEXT).ok()?;
         let Ok(pasteboard) = self.pasteboard() else {
-            return state_of(self.0).pasteboard_stand_in.borrow().clone();
+            return state_of(self.0).pasteboard_stand_in.borrow().as_ref().map(|(text, _)| text.clone());
         };
-        objc::autoreleasepool(|| {
-            // SAFETY: a live pasteboard; the string it returns is
-            // autoreleased, read within the pool.
-            unsafe {
-                let text = string_for_type(pasteboard, kind.as_id());
-                (!text.is_null()).then(|| cf::text(text))
-            }
-        })
+        text_of(pasteboard, &kind)
     }
 
     /// What the view's own pasteboard holds: for tests.
     pub fn private_pasteboard_text(self) -> Option<String> {
         state_of(self.0).pasteboard_name.borrow().is_some().then(|| self.pasteboard_text())?
+    }
+
+    /// The HTML beside that: for tests.
+    pub fn private_pasteboard_html(self) -> Option<String> {
+        state_of(self.0).pasteboard_name.borrow().as_ref()?;
+        let kind = cf::string(HTML).ok()?;
+        match self.pasteboard() {
+            Ok(pasteboard) => text_of(pasteboard, &kind),
+            Err(_) => state_of(self.0).pasteboard_stand_in.borrow().as_ref().and_then(|(_, html)| html.clone()),
+        }
     }
 
     /// Asks what text the pasteboard holds, for all else than Paste:
@@ -1755,12 +1758,25 @@ impl View {
 
     /// Puts text on the pasteboard Copy uses, as plain text.
     pub fn set_pasteboard_text(self, text: &str) -> Result<(), String> {
-        let (kind, string) = (cf::string(PLAIN_TEXT)?, cf::string(text)?);
+        self.put_on_pasteboard(text, None)
+    }
+
+    /// The same with HTML beside it, for a program that shows how words look:
+    /// any other is given the text.
+    pub fn set_pasteboard_words(self, text: &str, html: &str) -> Result<(), String> {
+        self.put_on_pasteboard(text, Some(html))
+    }
+
+    fn put_on_pasteboard(self, text: &str, html: Option<&str>) -> Result<(), String> {
+        let mut kinds = vec![(cf::string(PLAIN_TEXT)?, cf::string(text)?)];
+        if let Some(html) = html {
+            kinds.push((cf::string(HTML)?, cf::string(html)?));
+        }
         let pasteboard = match self.pasteboard() {
             Ok(pasteboard) => pasteboard,
             // Never in place of the user's: only a test has one of its own.
             Err(_) if state_of(self.0).pasteboard_name.borrow().is_some() => {
-                *state_of(self.0).pasteboard_stand_in.borrow_mut() = Some(text.to_owned());
+                *state_of(self.0).pasteboard_stand_in.borrow_mut() = Some((text.to_owned(), html.map(str::to_owned)));
                 return Ok(());
             }
             Err(reason) => return Err(reason),
@@ -1769,7 +1785,8 @@ impl View {
             // SAFETY: a live pasteboard and strings.
             unsafe {
                 clear_contents(pasteboard);
-                if set_string_for_type(pasteboard, string.as_id(), kind.as_id()) { Ok(()) } else { Err("the pasteboard refused the text".into()) }
+                let put = kinds.iter().all(|(kind, string)| set_string_for_type(pasteboard, string.as_id(), kind.as_id()));
+                if put { Ok(()) } else { Err("the pasteboard refused the text".into()) }
             }
         })
     }
@@ -2277,7 +2294,7 @@ struct State {
     pasteboard: RefCell<Option<Retained>>,
     /// What that pasteboard holds where macOS has no server to make one:
     /// in a session without a desktop login, as over SSH.
-    pasteboard_stand_in: RefCell<Option<String>>,
+    pasteboard_stand_in: RefCell<Option<(String, Option<String>)>>,
     option: Cell<OptionKey>,
     /// Every key is the view's, and none the menus': while a shortcut is
     /// being recorded.
@@ -3557,6 +3574,18 @@ extern "C" fn perform_drag_operation(this: Id, _: Sel, sender: Id) -> bool {
     true
 }
 
+/// The words a pasteboard has of a kind.
+fn text_of(pasteboard: Id, kind: &cf::Cf) -> Option<String> {
+    objc::autoreleasepool(|| {
+        // SAFETY: a live pasteboard; the string it returns is autoreleased,
+        // read within the pool.
+        unsafe {
+            let text = string_for_type(pasteboard, kind.as_id());
+            (!text.is_null()).then(|| cf::text(text))
+        }
+    })
+}
+
 /// What a pasteboard holds, as a drop gives it: each item a file, by its
 /// path, or text, in order.
 ///
@@ -3615,6 +3644,7 @@ pub fn dropped_through(name: &str, kind: &str, value: &str) -> Result<Vec<Droppe
 }
 /// The pasteboard's type for plain text, `NSPasteboardTypeString`.
 const PLAIN_TEXT: &str = "public.utf8-plain-text";
+const HTML: &str = "public.html";
 
 /// A CGEvent-backed NSEvent for menu matching when the host keyboard layout
 /// maps `key.code` to `unmodified` (or `key.base`), so `NSMenu` enforces Shift

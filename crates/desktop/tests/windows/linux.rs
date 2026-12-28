@@ -33,6 +33,7 @@ pub const SHOWN: &[(&str, fn())] = &[
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
     ("a_folder_is_for_the_window_that_asked", a_folder_is_for_the_window_that_asked),
     ("a_paste_is_for_the_window_that_asked", a_paste_is_for_the_window_that_asked),
+    ("words_that_have_a_look_are_offered_with_it_and_as_text", words_that_have_a_look_are_offered_with_it_and_as_text),
     ("pastes_keep_their_order_with_what_is_typed_between_them", pastes_keep_their_order_with_what_is_typed_between_them),
     ("a_question_to_the_clipboard_is_answered_by_its_number", a_question_to_the_clipboard_is_answered_by_its_number),
     ("a_picture_is_for_the_window_that_asked", a_picture_is_for_the_window_that_asked),
@@ -121,6 +122,9 @@ gtk!(
     gdk_texture_download(texture: Ptr, data: *mut u8, stride: usize);
     gdk_memory_texture_new(width: i32, height: i32, format: i32, bytes: Ptr, stride: usize) -> Ptr;
     gdk_clipboard_set_texture(clipboard: Ptr, texture: Ptr);
+    gdk_clipboard_get_formats(clipboard: Ptr) -> Ptr;
+    gdk_content_formats_contain_mime_type(formats: Ptr, mime: *const c_char) -> i32;
+    gdk_content_formats_contain_gtype(formats: Ptr, kind: usize) -> i32;
     gdk_display_get_default() -> Ptr;
     gdk_x11_display_get_screen(display: Ptr) -> Ptr;
     gdk_x11_screen_get_window_manager_name(screen: Ptr) -> *const c_char;
@@ -880,6 +884,25 @@ fn a_paste_is_for_the_window_that_asked() {
     assert_eq!(heard.once("other", pasted), ["wake", pasted]);
     turn(Duration::from_millis(50));
     assert_eq!((heard.of("one"), heard.of("other")), (vec!["wake".to_owned()], vec![]));
+}
+
+/// A program that shows looks is offered them; a Terminal, a field and
+/// whatever else takes text are given what was written.
+fn words_that_have_a_look_are_offered_with_it_and_as_text() {
+    let heard = Heard::default();
+    let (one, other) = (open("one", &heard), open("other", &heard));
+    one.view().set_pasteboard_words("**words**", "<b>words</b>").unwrap();
+    // SAFETY: the clipboard of a live widget, whose formats it holds.
+    let offers = || unsafe {
+        let formats = gdk_clipboard_get_formats(gtk_widget_get_clipboard(area("one")));
+        (gdk_content_formats_contain_mime_type(formats, c"text/html".as_ptr()) != 0, gdk_content_formats_contain_gtype(formats, STRING) != 0)
+    };
+    assert_eq!(offers(), (true, true));
+    let pasted = "paste(\"**words**\")";
+    other.view().read_paste();
+    assert_eq!(heard.once("other", pasted), ["wake", pasted]);
+    one.view().set_pasteboard_text("words").unwrap();
+    assert_eq!(offers(), (false, true));
 }
 
 fn pastes_keep_their_order_with_what_is_typed_between_them() {

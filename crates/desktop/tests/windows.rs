@@ -515,8 +515,11 @@ fn what_is_pasted_asked_and_typed_is_heard_in_that_order() {
     let view = one.view();
     assert_eq!(view.private_pasteboard_text(), None);
     view.use_private_pasteboard(&format!("com.bgnresearch.moonship.test.windows.{}", std::process::id())).unwrap();
+    // What has a look has it beside the text, up to what is copied next.
+    view.set_pasteboard_words("**words**", "<b>words</b>").unwrap();
+    assert_eq!((view.private_pasteboard_text().as_deref(), view.private_pasteboard_html().as_deref()), (Some("**words**"), Some("<b>words</b>")));
     view.set_pasteboard_text("words").unwrap();
-    assert_eq!(view.private_pasteboard_text().as_deref(), Some("words"));
+    assert_eq!((view.private_pasteboard_text().as_deref(), view.private_pasteboard_html()), (Some("words"), None));
     view.read_paste();
     view.key(&letter("a")).unwrap();
     let asked = view.ask_pasteboard(true);

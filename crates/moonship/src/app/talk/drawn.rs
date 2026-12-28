@@ -39,8 +39,9 @@ enum Item {
     /// Its line is left out of `holes`: under the words that stand on it.
     Shape { steps: Vec<Step>, fill: Option<u32>, line: Option<Stroke>, holes: Vec<[f64; 4]> },
     /// `anchor` is how much of it lies before its place: none, half or all.
-    /// One wider than its `room` is set narrower.
-    Word { text: String, x: f64, y: f64, anchor: f64, size: f64, bold: bool, italic: bool, color: u32, turn: f64, room: Option<f64> },
+    /// One wider than its `room` is set narrower. In `mono` all letters are as
+    /// wide.
+    Word { text: String, x: f64, y: f64, anchor: f64, size: f64, bold: bool, italic: bool, mono: bool, color: u32, turn: f64, room: Option<f64> },
 }
 
 /// A picture as shapes and words.
@@ -105,6 +106,42 @@ fn steps(text: &str) -> Option<Vec<Step>> {
 }
 
 impl List {
+    /// One that is made here, with nothing on it yet.
+    pub fn new(kind: &str, width: f64, height: f64) -> List {
+        List { kind: kind.to_owned(), width, height, ..List::default() }
+    }
+
+    /// A box, from its left and its top on.
+    pub fn fill(&mut self, [x, y, width, height]: [f64; 4], radius: f64, color: u32) {
+        let (right, bottom) = (x + width, y + height);
+        let r = radius.min(width / 2.).min(height / 2.);
+        // How far a corner's curve is drawn to it.
+        let c = r * 0.4477;
+        let steps = if r > 0. {
+            vec![
+                Step::Move(x + r, y),
+                Step::Line(right - r, y),
+                Step::Curve([right - c, y, right, y + c, right, y + r]),
+                Step::Line(right, bottom - r),
+                Step::Curve([right, bottom - c, right - c, bottom, right - r, bottom]),
+                Step::Line(x + r, bottom),
+                Step::Curve([x + c, bottom, x, bottom - c, x, bottom - r]),
+                Step::Line(x, y + r),
+                Step::Curve([x, y + c, x + c, y, x + r, y]),
+                Step::Close,
+            ]
+        } else {
+            vec![Step::Move(x, y), Step::Line(right, y), Step::Line(right, bottom), Step::Line(x, bottom), Step::Close]
+        };
+        self.items.push(Item::Shape { steps, fill: Some(color), line: None, holes: vec![] });
+    }
+
+    /// Words that begin at a place on their line: how large they are, and
+    /// whether they are bold, italic and with letters that are all as wide.
+    pub fn word(&mut self, text: &str, (x, y): (f64, f64), (size, bold, italic, mono): (f64, bool, bool, bool), color: u32) {
+        self.items.push(Item::Word { text: text.to_owned(), x, y, anchor: 0., size, bold, italic, mono, color, turn: 0., room: None });
+    }
+
     /// A picture the helper answered with; none where any of it is not what
     /// one is made of.
     pub fn read(said: &J) -> Option<List> {
@@ -140,6 +177,7 @@ impl List {
                     size: number(item, "z").filter(|size| *size > 0. && *size <= 400.)?,
                     bold: item.flag("b"),
                     italic: item.flag("i"),
+                    mono: false,
                     color: color(item, "f")?,
                     turn: number(item, "turn").unwrap_or(0.),
                     room: number(item, "room").filter(|room| *room > 0.),
@@ -201,8 +239,8 @@ impl List {
                         canvas.whole();
                     }
                 }
-                Item::Word { text, x, y, anchor, size, bold, italic, color, turn, room } => {
-                    let Some(line) = fonts.of(*size, *bold, *italic).and_then(|font| font.line(text)) else { continue };
+                Item::Word { text, x, y, anchor, size, bold, italic, mono, color, turn, room } => {
+                    let Some(line) = fonts.of(*size, (*bold, *italic, *mono)).and_then(|font| font.line(text)) else { continue };
                     let wide = line.bounds().0;
                     let narrow = room.filter(|room| wide > *room).map_or(1., |room| room / wide);
                     let before = wide * narrow * anchor;
@@ -229,15 +267,19 @@ fn trace(canvas: &mut Canvas, steps: &[Step], by: f64) {
 
 /// The system's font in the sizes and kinds a picture has words in.
 #[derive(Default)]
-struct Fonts(HashMap<(u64, bool, bool), Option<Font>>);
+struct Fonts(HashMap<(u64, Kind), Option<Font>>);
+
+/// Bold, italic, and with letters that are all as wide.
+type Kind = (bool, bool, bool);
 
 impl Fonts {
-    fn of(&mut self, size: f64, bold: bool, italic: bool) -> Option<&Font> {
-        let made = self.0.entry((size.to_bits(), bold, italic)).or_insert_with(|| {
+    fn of(&mut self, size: f64, kind: Kind) -> Option<&Font> {
+        let made = self.0.entry((size.to_bits(), kind)).or_insert_with(|| {
+            let (bold, italic, mono) = kind;
             // The system may refuse one while another thread lets go of the
             // same: asked again, it gives it.
-            let font = (0..3).find_map(|_| Font::system(size, if bold { BOLD } else { 0. }).ok())?;
-            if italic { font.styled(bold, true).or(Some(font)) } else { Some(font) }
+            let font = (0..3).find_map(|_| if mono { Font::monospaced(size) } else { Font::system(size, if bold { BOLD } else { 0. }) }.ok())?;
+            if italic || mono && bold { font.styled(bold, italic).or(Some(font)) } else { Some(font) }
         });
         made.as_ref()
     }
@@ -258,7 +300,7 @@ impl Letters {
             let mut buffer = [0; 4];
             let text = letter.encode_utf8(&mut buffer);
             [false, true].map(|bold| {
-                let line = fonts.of(SIZE, bold, false).and_then(|font| font.line(text));
+                let line = fonts.of(SIZE, (bold, false, false)).and_then(|font| font.line(text));
                 line.map_or(600., |line| (line.bounds().0 * 1000. / SIZE).round())
             })
         })

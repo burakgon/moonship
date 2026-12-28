@@ -1211,7 +1211,10 @@ fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, wakers: &Wakers, 
                 News::Asked { id, colors, said: said.and_then(|said| made(&said, (points, room, scale), key, held)), key }
             }
             Job::Paint { id, list, width, key } => News::Painted { id, key, pixels: paint(&list, width, key, held) },
-            Job::File { id, list, ground } => News::File { id, bytes: file(&list, ground).map(Arc::new) },
+            Job::File { id, list, ground } => {
+                let made = file(&list, ground).map_err(|why| eprintln!("moonship: a drawing was not made a picture: {why}"));
+                News::File { id, bytes: made.ok().map(Arc::new) }
+            }
         };
         if news.send(told).is_err() {
             return;
@@ -1249,17 +1252,10 @@ fn asking(id: u64, what: What, text: &str, colors: Colors, letters: &mut Letters
 }
 
 /// One as the bytes of a PNG, over its ground.
-fn file(list: &List, ground: Rgb) -> Option<Vec<u8>> {
+pub fn file(list: &List, ground: Rgb) -> Result<Vec<u8>, String> {
     let [r, g, b] = ground;
-    let (width, height, mut pixels) = list.paint(large(list).0 as usize, Some((u32::from_be_bytes([r, g, b, 0xff]), AROUND)))?;
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let path = super::pictures::folder().ok()?.join(format!("drawing-{}.png", std::process::id()));
-    let made = desktop::png::write(&path, width, height, &pixels).map_err(|why| eprintln!("moonship: cannot keep a drawing: {why}")).ok();
-    let bytes = made.and_then(|()| std::fs::read(&path).ok());
-    let _ = std::fs::remove_file(&path);
-    bytes
+    let (width, height, pixels) = list.paint(large(list).0 as usize, Some((u32::from_be_bytes([r, g, b, 0xff]), AROUND))).ok_or("it cannot be drawn")?;
+    desktop::png::encode(width, height, &pixels)
 }
 
 #[cfg(test)]

@@ -400,7 +400,12 @@ impl Viewer {
 
     /// Copies words, and says so a moment; or says why it could not.
     pub(super) fn copy_and_say(&mut self, view: View, text: &str) {
-        match view.set_pasteboard_text(text) {
+        self.say_copied(view, view.set_pasteboard_text(text));
+    }
+
+    /// Says of what was put into the clipboard that it is there, or why not.
+    pub(super) fn say_copied(&mut self, view: View, made: Result<(), String>) {
+        match made {
             Ok(()) => self.toast(view, Some(Icon::Copy), "Copied", None),
             Err(reason) => self.toast(view, None, format!("Cannot copy: {reason}"), None),
         }

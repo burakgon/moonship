@@ -19,6 +19,10 @@ pub use events::*;
 mod input;
 
 type Source = extern "C" fn(Ptr) -> i32;
+/// GLib's `GValue`: what kind of thing it holds, and that. And its number for
+/// text.
+type Value = [u64; 3];
+const TEXT: usize = 16 << 2;
 library!(c"libgtk-4.so.1",
     gtk_get_minor_version() -> u32;
     gtk_init_check() -> i32;
@@ -63,6 +67,11 @@ library!(c"libgtk-4.so.1",
     gdk_clipboard_set_text(clipboard:Ptr,s:*const c_char);
     gdk_clipboard_set_content(clipboard:Ptr,provider:Ptr) -> i32;
     gdk_content_provider_new_for_bytes(mime:*const c_char,bytes:Ptr) -> Ptr;
+    gdk_content_provider_new_for_value(value:*const Value) -> Ptr;
+    gdk_content_provider_new_union(providers:*mut Ptr,count:usize) -> Ptr;
+    g_value_init(value:*mut Value,kind:usize) -> Ptr;
+    g_value_set_string(value:*mut Value,s:*const c_char);
+    g_value_unset(value:*mut Value);
     g_bytes_new(data:*const u8,size:usize) -> Ptr;
     g_bytes_unref(bytes:Ptr);
     gdk_clipboard_get_formats(clipboard:Ptr) -> Ptr;
@@ -210,6 +219,8 @@ struct State {
     fullscreen: Cell<bool>,
     minimized: Cell<bool>,
     clipboard: RefCell<Option<String>>,
+    /// The HTML beside that.
+    clipboard_html: RefCell<Option<String>>,
     /// The picture on it in place of words, a PNG.
     clipboard_picture: RefCell<Option<Vec<u8>>>,
     clipboard_waits: Cell<bool>,
@@ -661,6 +672,7 @@ impl Window {
                 fullscreen: Cell::new(false),
                 minimized: Cell::new(false),
                 clipboard: RefCell::default(),
+                clipboard_html: RefCell::default(),
                 clipboard_picture: RefCell::default(),
                 clipboard_waits: Cell::default(),
                 asked: RefCell::default(),
@@ -1244,6 +1256,10 @@ impl View {
     pub fn private_pasteboard_text(self) -> Option<String> {
         self.at(|s| s.clipboard.borrow().clone())?
     }
+    /// The HTML beside that: for tests.
+    pub fn private_pasteboard_html(self) -> Option<String> {
+        self.at(|s| s.clipboard_html.borrow().clone())?
+    }
     /// Has the window's own pasteboard answer late, as the system's does:
     /// once `private_pasteboard_answers` says so. For tests.
     pub fn private_pasteboard_waits(self) {
@@ -1272,6 +1288,7 @@ impl View {
             if let Some(private) = active.clipboard.borrow_mut().as_mut() {
                 *private = s.into();
                 active.clipboard_picture.take();
+                active.clipboard_html.take();
             } else {
                 unsafe {
                     gdk_clipboard_set_text(gtk_widget_get_clipboard(active.area), name(s).as_ptr());
@@ -1280,12 +1297,44 @@ impl View {
         })
         .map_or_else(closed, Ok)
     }
+    /// The same with HTML beside it, for a program that shows how words look:
+    /// any other is given the text.
+    pub fn set_pasteboard_words(self, s: &str, html: &str) -> Result<(), String> {
+        self.at(|active| {
+            if let Some(private) = active.clipboard.borrow_mut().as_mut() {
+                *private = s.into();
+                active.clipboard_picture.take();
+                active.clipboard_html.replace(Some(html.into()));
+                return Ok(());
+            }
+            // SAFETY: GLib copies the text and the bytes, and lets the value
+            // go again; the union takes both providers over, and the clipboard
+            // holds the union after it is let go of here.
+            unsafe {
+                let bytes = g_bytes_new(html.as_ptr(), html.len());
+                let looks = gdk_content_provider_new_for_bytes(c"text/html".as_ptr(), bytes);
+                g_bytes_unref(bytes);
+                // As `gdk_clipboard_set_text` puts it on.
+                let mut value = Value::default();
+                g_value_init(&raw mut value, TEXT);
+                g_value_set_string(&raw mut value, name(s).as_ptr());
+                let text = gdk_content_provider_new_for_value(&raw const value);
+                g_value_unset(&raw mut value);
+                let both = gdk_content_provider_new_union([looks, text].as_mut_ptr(), 2);
+                let took = gdk_clipboard_set_content(gtk_widget_get_clipboard(active.area), both) != 0;
+                g_object_unref(both);
+                if took { Ok(()) } else { Err("the clipboard refused the words".to_owned()) }
+            }
+        })
+        .unwrap_or_else(closed)
+    }
     /// Puts a picture on the clipboard, in the bytes of a PNG: whoever asks
     /// for one is given these.
     pub fn set_pasteboard_picture(self, png: &[u8]) -> Result<(), String> {
         self.at(|active| {
             if let Some(private) = active.clipboard.borrow_mut().as_mut() {
                 private.clear();
+                active.clipboard_html.take();
                 active.clipboard_picture.replace(Some(png.to_vec()));
                 return Ok(());
             }

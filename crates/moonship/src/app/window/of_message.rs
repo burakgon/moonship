@@ -122,6 +122,9 @@ impl Viewer {
                         Want::Clipboard(text) => {
                             let _ = view.set_pasteboard_text(&text);
                         }
+                        Want::Words(copied) => {
+                            let _ = copied.put(view);
+                        }
                         Want::Takeback(ask) => self.takeback(view, ask),
                         _ => {}
                     }

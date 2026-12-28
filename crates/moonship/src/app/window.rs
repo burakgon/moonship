@@ -2260,7 +2260,7 @@ impl Viewer {
                         eprintln!("moonship: {reason}");
                     }
                 }
-                super::talk::Want::Clipboard(_) => {}
+                super::talk::Want::Clipboard(_) | super::talk::Want::Words(_) => {}
                 super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
                 super::talk::Want::CopyPicture(bytes) => self.copy_picture(view, bytes),
                 super::talk::Want::SavePicture(name, bytes) => self.save_picture(view, &name, bytes),
@@ -5223,6 +5223,9 @@ impl Viewer {
             ["collection-behavior"] => reply_text(&format!("{:x}", view.collection_behavior())),
             ["draggable"] => reply_text(&view.press_moves_window().to_string()),
             ["pasteboard"] => reply_text(&view.private_pasteboard_text().unwrap_or_default()),
+            // The same with its look, as a mail takes it; nothing where it
+            // has none.
+            ["pasteboard", "html"] => reply_text(&view.private_pasteboard_html().unwrap_or_default()),
             // From now on it answers as the system's does, later: at
             // `pasteboard answers`.
             #[cfg(target_os = "linux")]

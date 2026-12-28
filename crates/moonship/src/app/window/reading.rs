@@ -28,12 +28,17 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             // As T3 Code's MarkdownTable offers a table: words to paste
-            // into a message, a file of values, cells of a spreadsheet.
-            Read::Table(copies) => {
+            // into a message, a file of values, cells of a spreadsheet, a
+            // table of a mail, even columns for a chat app, a picture.
+            Read::Table(table) => {
                 let mut menu = Menu::new();
-                for (name, text) in ["Copy as Markdown", "Copy as CSV", "Copy for a Spreadsheet"].into_iter().zip(copies.iter()) {
-                    menu.add(name, Offer::Copy(text.clone()));
-                }
+                menu.add("Copy as Markdown", Offer::Copy(table.markdown.clone()));
+                menu.add("Copy as CSV", Offer::Copy(table.csv()));
+                menu.add("Copy for a Spreadsheet", Offer::Copy(table.tabs()));
+                menu.rule();
+                menu.add("Copy for Mail and Documents", Offer::CopyWords(table.for_documents()));
+                menu.add("Copy for Chat Apps", Offer::CopyWords(table.for_chats()));
+                menu.add("Copy as Picture", Offer::CopyTable(table));
                 self.offer_at(view, menu, None);
             }
             // The agent's panels, from the name of the one open (parity).
