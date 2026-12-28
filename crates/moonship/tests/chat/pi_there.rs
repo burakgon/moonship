@@ -559,7 +559,7 @@ pub(super) fn listing(client: &mut Client, first: String) -> String {
 /// each, and whether it takes no choice until Pi is quiet.
 fn options(line: &str) -> Vec<(String, bool)> {
     let told = |id: &str| {
-        let (option, rest) = line[line.find(&format!(r#"{{"id":"{id}","name":""#))?..].split_once(']')?;
+        let (option, rest) = line[line.find(&format!(r#"{{"id":"{id}","name":""#))?..].split_once("}]")?;
         Some((field(option, "value")?, rest.starts_with(r#","why":"Once it is quiet.""#)))
     };
     ["model", "effort"].into_iter().filter_map(told).collect()

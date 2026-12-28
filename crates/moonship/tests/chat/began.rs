@@ -46,7 +46,7 @@ fn what_a_helper_asks_is_answered_in_the_chat_whose_agent_began_it() {
     for wanted in [r#""agent":"claude","name":"Claude Code","about":"Paint the door","at":"asks","says":"Which colour?""#, &format!(r#""ask":"{receipt}""#), r#""phase":"quiet""#] {
         assert!(told.contains(wanted), "{wanted}: {told}");
     }
-    assert!(!told.contains(r#""asks":["#), "{told}");
+    assert!(told.contains(r#""asks":[]"#), "{told}");
     // One notification, of the conversation that began it.
     let listed = || ms.ok(&["notifications", "--json"]);
     let rung = listed();
@@ -69,7 +69,10 @@ fn what_a_helper_asks_is_answered_in_the_chat_whose_agent_began_it() {
     // The first answer counts.
     assert!(other.ask(&format!(r#"{{"do":"answer","ask":"{receipt}","answers":{{"q1":["Red"]}}}}"#)).contains("answered it already."));
     helpers(&mut client, r#""at":"done","says":"Painted it.""#);
-    assert_eq!(ms.ok(&["answer", receipt]), "Painted it.\n");
+    // What came of it is its next turn, and in the inbox of the agent that
+    // began it, as after an answer in the Helper's own chat.
+    let inbox = ms.ok(&["inbox", "--parent", &id, "--json"]);
+    assert!(inbox.contains("Painted it.") && !inbox.contains(receipt), "{inbox}");
     assert!(listed().contains(r#""read":true"#), "{}", listed());
 }
 

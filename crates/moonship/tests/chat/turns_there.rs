@@ -140,7 +140,7 @@ fn begins_again(agent: Agent, begun: &[&str], told: &str) {
     let (mut client, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
     let (_, more) = says(agent, &mut client, "and more");
-    assert!(first.contains(if told == "whole" { r#""text":"hello""# } else { r"## The first message\n\nhello\n" }), "{first}");
+    assert!(first.contains(if told == "whole" { r#""text":"hello""# } else { r"## What was said\n\nThe person:\n\nhello\n" }), "{first}");
     assert!(more.contains(&agent.answer("and more")), "{more}");
     becomes(&ms, || !listed(&ms).0.contains(r#""moved""#));
     assert!(refused(&ms, &["projects", "turn-undo", &id]).contains("so it cannot be taken back."));
@@ -285,7 +285,7 @@ fn is_one(agent: Agent) {
         can_say(&ms, &id);
         let (mut client, first) = Client::reach(&ms, &id);
         let first = first.join("\n");
-        assert!(first.contains(r#""text":"hello""#) || first.contains(r"## The first message\n\nhello\n"), "{first}");
+        assert!(first.contains(r#""text":"hello""#) || first.contains(r"## What was said\n\nThe person:\n\nhello\n"), "{first}");
         let words = format!("again {turns}");
         let (_, more) = says(agent, &mut client, &words);
         assert!(more.contains(&agent.answer(&words)), "{more}");

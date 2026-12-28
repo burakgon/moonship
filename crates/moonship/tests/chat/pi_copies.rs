@@ -411,7 +411,8 @@ fn a_copy_of_a_conversation_with_a_name_is_called_a_fork_of_it() {
     until(|| file(&ms, FIRST).contains(r#""name":"Orbit""#));
     let (mut copy, told) = goes_on(&ms, "chat:pi", &field(&first, "chat").unwrap(), &answer(&page(&mut client), "You said: one"), &[]);
     goes(&mut copy, "on from there");
-    let named = |told: &str| journal(&ms, told).lines().filter_map(|line| field(line, "title")).next_back().unwrap();
+    // Its head says before its own name what the one it is a copy of is called.
+    let named = |told: &str| journal(&ms, told).lines().filter_map(|line| field(&line[line.rfind(r#""title":""#)?..], "title")).next_back().unwrap();
     let title = named(&told);
     assert!(title.starts_with("Fork of "), "{title}");
     assert!(file_of(&ms, &told).contains(&format!(r#""name":"{title}""#)));

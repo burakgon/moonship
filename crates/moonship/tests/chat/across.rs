@@ -92,11 +92,11 @@ fn a_chat_is_packed_once_its_turn_is_over_and_says_where_it_goes_on_once_it_is_o
     // A turn runs: it waits for that, and says so to everybody.
     client.sends("approve", "sent");
     let card = card_id(&client.until(|l| l.contains(r#""kind":"ask""#)).join("\n"));
+    // What waits here goes along, and is not sent in between.
+    assert!(client.ask(r#"{"do":"send","text":"then the docs","when":"after"}"#).contains(r#""ok":true"#));
     let (mut carrier, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
     goes(&mut carrier, "packs", WAY);
     client.until(|l| l.contains(&at(WAY, "waits")));
-    // What waits here goes along, and is not sent in between.
-    assert!(client.ask(r#"{"do":"send","text":"then the docs","when":"after"}"#).contains(r#""ok":true"#));
     assert!(client.ask(&format!(r#"{{"do":"answer","ask":"{card}","choice":"allow"}}"#)).contains(r#""ok":true"#));
     let packed = answer(&mut carrier, "packs");
     let size = |name: &str| number(&packed, name).unwrap_or_else(|| panic!("no {name}: {packed}"));

@@ -896,7 +896,12 @@ fn three_thousand_items_open_in_milliseconds_and_page_back_whole() {
     assert!(fastest < Duration::from_millis(50), "{fastest:?}");
     let json = ms.ok(&["chat", "read", &id, "--json"]);
     let ids: std::collections::BTreeSet<String> = json.lines().filter_map(|l| field(l, "id")).collect();
-    assert_eq!(ids.len(), 3001);
+    // Each is told once: those of the script with the offer, and the steps that
+    // say what changed in the agent's list of things to do (0.52).
+    assert_eq!(json.lines().count(), ids.len());
+    let (lists, items): (Vec<&String>, Vec<&String>) = ids.iter().partition(|id| id.starts_with("list-"));
+    assert_eq!(items.len(), 3001);
+    assert!(!lists.is_empty() && json.lines().filter(|l| l.contains(r#""list":{"done":"#)).count() == lists.len(), "{lists:?}");
     let pid = ms.ok(&["status"]);
     drop(pid);
     let program = Command::new("pgrep").args(["-f", &format!("chat --play {}", script.display())]).output().unwrap();
