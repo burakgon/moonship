@@ -101,6 +101,9 @@ impl Viewer {
         }
         self.voice.computers = self.voice_routes().iter().map(|r| r.name().to_owned()).collect();
         self.voice.missing = String::new();
+        let asking = || "Moonship is still asking the keychain for your keys.".to_owned();
+        self.voice.english = choices.english.then(|| talking::english::by(&choices, &self.voice.ready).map_err(|why| if self.voice.keyed.is_none() { asking() } else { why }));
+        let into_english = self.voice.english == Some(Ok(talking::english::By::Hearer));
         let hears = choices.hears.clone();
         let mut return_hearer = None;
         self.voice.hearer = match hears.as_str() {
@@ -146,8 +149,9 @@ impl Viewer {
                             if wav.len() > 15 << 20 {
                                 return Err("the recording is longer than eight minutes".into());
                             }
-                            let words = vec!["hear".to_owned(), service.clone(), model.clone(), language.unwrap_or_default().to_owned()];
-                            route.voice(&words, wav, hearing::http::time_for(wav.len()).as_secs() + 10)
+                            let hear = if into_english { "english" } else { "hear" };
+                            let words = vec![hear.to_owned(), service.clone(), model.clone(), language.unwrap_or_default().to_owned()];
+                            route.voice(&words, wav, hearing::http::time_for(wav.len()).as_secs() + 10).map_err(|why| talking::english::elsewhere(route.name(), why))
                         });
                         if is_model {
                             let model_name = crate::hear::model(&model_id).map_or(model_id.clone(), |m| m.name.to_owned());
@@ -166,13 +170,17 @@ impl Viewer {
                     let server = choices.server.clone();
                     let provider = *provider;
                     let hear: talking::Hear = std::sync::Arc::new(move |wav: &[u8], language: Option<&str>, words: &[String]| {
-                        let ask = Ask { provider: &provider, server: &server, model: &model, language, words };
-                        hearing::transcribe(&ask, wav).map_err(|fault| fault.short())
+                        let ask = Ask { provider: &provider, server: &server, model: &model, language, words, english: into_english };
+                        hearing::transcribe(&ask, wav).map_err(|fault| match fault {
+                            // Its address for English is one it may not have.
+                            hearing::http::Fault::Missing if into_english && provider.base.is_empty() => "it has no such model, or cannot write English; a model under Tidy the text can".into(),
+                            fault => fault.short(),
+                        })
                     });
                     Some(talking::Hearer { name: provider.name.into(), model: label, hear: Some(hear), stream: None })
                 }
                 Some(_) if self.voice.keyed.is_none() => {
-                    self.voice.missing = "Moonship is still asking the keychain for your keys.".into();
+                    self.voice.missing = asking();
                     None
                 }
                 Some(provider) => {
@@ -191,8 +199,10 @@ impl Viewer {
             other => match other.split_once(' ').and_then(|(id, model)| Some((providers::of(id)?, model.to_owned()))) {
                 Some((provider, model)) if hearing::ready_with(provider, &choices.server, &keyed) => {
                     let (provider, server) = (*provider, choices.server.clone());
-                    let tidy: talking::Tidy = std::sync::Arc::new(move |words: &str| hearing::write(&provider, &server, &model, hearing::TIDY_RULES, words).map_err(|fault| fault.short()));
-                    talking::Tidying::Model(provider.name.into(), tidy)
+                    let rules = hearing::tidy_rules(self.voice.english == Some(Ok(talking::english::By::Tidier)));
+                    let tidy: talking::Tidy = std::sync::Arc::new(move |words: &str| hearing::write(&provider, &server, &model, &rules, words).map_err(|fault| fault.short()));
+                    let name = if provider.base.is_empty() { "your own server" } else { provider.name };
+                    talking::Tidying::Model(name.into(), tidy)
                 }
                 _ => talking::Tidying::Fillers,
             },

@@ -19,6 +19,7 @@
 //! allow it and opens that page of System Settings.
 
 pub mod ear;
+pub mod english;
 pub mod heard_by;
 pub mod misheard;
 mod paint;
@@ -128,6 +129,8 @@ pub struct Choices {
     /// Seconds without speech after which listening that was pressed to
     /// start stops by itself; 0 never.
     pub silence: u32,
+    /// What is said in any language stands in English (0.51).
+    pub english: bool,
     /// The person's own words, a line each, with how each is misheard:
     /// `Moonship = mun şip, moon ship`.
     pub words: String,
@@ -162,6 +165,7 @@ impl Default for Choices {
             key: KeyMode::PressOrHold,
             sends: false,
             silence: 30,
+            english: false,
             words: String::new(),
             hears: if cfg!(target_os = "macos") { APPLE.into() } else { String::new() },
             models: String::new(),
@@ -209,6 +213,13 @@ impl Choices {
                         Ok(n) if (5..=600).contains(&n) => n,
                         _ => return Err(format!("voice-silence is off or seconds from 5 to 600, not {value:?}")),
                     },
+                }
+            }
+            "voice-english" => {
+                self.english = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("voice-english is on or off, not {value:?}")),
                 }
             }
             // A line of the file for each.
@@ -277,6 +288,7 @@ impl Choices {
             "voice-key" => self.key = now.key,
             "voice-sends" => self.sends = now.sends,
             "voice-silence" => self.silence = now.silence,
+            "voice-english" => self.english = now.english,
             // Of its lines the others stand.
             "voice-words" => {}
             "voice-hears" => self.hears.clone_from(&now.hears),
@@ -312,6 +324,10 @@ impl fmt::Display for Choices {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         writeln!(f, "voice = {}", if self.on { "on" } else { "off" })?;
         writeln!(f, "voice-language = {}", self.language)?;
+        // Told only where it is on.
+        if self.english {
+            writeln!(f, "voice-english = on")?;
+        }
         writeln!(f, "voice-key = {}", self.key.name())?;
         writeln!(f, "voice-sends = {}", if self.sends { "on" } else { "off" })?;
         if self.silence == 0 {
@@ -423,6 +439,8 @@ struct Own {
     told: Vec<String>,
     /// Whose capitals are tried first where a word was misheard.
     turkish: bool,
+    /// What is heard comes in English, whatever was said.
+    english: bool,
 }
 
 /// Where the words go.
@@ -656,6 +674,8 @@ pub struct Look {
     pub language: String,
     /// Heard elsewhere once stopped: the words come then, not as one talks.
     pub after: bool,
+    /// What is under way once one stopped.
+    pub ending: &'static str,
 }
 
 /// What the settings show of talking: whether this Mac can, the
@@ -898,6 +918,9 @@ pub struct Voice {
     /// nobody was chosen, or what was chosen cannot hear here.
     pub hearer: Option<Hearer>,
     pub tidying: Option<Tidying>,
+    /// Where the settings ask for English: who writes it, or why nobody
+    /// can now.
+    pub english: Option<Result<english::By, String>>,
     /// The last recording a hearer could not hear.
     kept: Option<Kept>,
     /// The last words a model tidied: where, as tidied and as heard.
@@ -975,6 +998,7 @@ impl Default for Voice {
             due: None,
             hearer: None,
             tidying: None,
+            english: None,
             kept: None,
             tidied: None,
             missing: String::new(),
@@ -1371,6 +1395,8 @@ impl Voice {
     /// The words of talking that begins now, in `language`: none where the
     /// model guesses it, and then the computer's own.
     fn own(&self, near: &Near, language: &str) -> Own {
+        let english = matches!(self.english, Some(Ok(english::By::Hearer)));
+        let language = if english { "en" } else { language };
         let words = self.choices.words_in(&near.words);
         let mut told = words.terms().to_vec();
         for name in near.names.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
@@ -1385,7 +1411,7 @@ impl Voice {
             ("", Some(ear)) => ear.preferred().iter().chain(&ear.keyboard()).next().is_some_and(|own| misheard::turkish(own)),
             _ => misheard::turkish(language),
         };
-        Own { words: Arc::new(words), told, turkish }
+        Own { words: Arc::new(words), told, turkish, english }
     }
 
     fn listen(&mut self, target: Target, held: bool, near: &Near, waker: &Waker, now: Instant) {
@@ -1401,6 +1427,14 @@ impl Voice {
             }
         };
         let own = self.own(near, &language);
+        // Asked for in English where nobody can do that now: it is said.
+        if let Some(Err(why)) = &self.english
+            && !matches!(target, Target::Test)
+        {
+            let why = why.split_inclusive(". ").next().unwrap_or_default().trim_end();
+            let said = format!("Not in English: {why}");
+            self.say(said, true, Some(("Open Voice Settings", SETTINGS)), Some(target.clone()), now);
+        }
         let microphone = Some(self.choices.microphone.clone()).filter(|m| !m.is_empty());
         let Some(ear) = &mut self.ear else { return };
         let records = after.is_some() || streams.is_some();
@@ -1419,7 +1453,7 @@ impl Voice {
         }
         // A model hears the recording as it comes.
         let listened = match (listened, streams) {
-            (Ok(recording), Some(way)) => Ok(Box::new(stream::Streamed::begin(recording, way, Some(language.clone()).filter(|l| !l.is_empty()), waker)) as Box<dyn Hearing>),
+            (Ok(recording), Some(way)) => Ok(Box::new(stream::Streamed::begin(recording, way, Some(language.clone()).filter(|l| !l.is_empty()), own.english, waker)) as Box<dyn Hearing>),
             (listened, _) => listened,
         };
         match listened {
@@ -1539,11 +1573,17 @@ impl Voice {
     /// they write them.
     fn cleaned(&self, said: &str, language: &str, own: &Own) -> String {
         let right = own.right(said);
+        let language = if own.english { "en" } else { language };
         if matches!(self.tidying, Some(Tidying::Off)) {
             words::spelled(&right, own.words.terms())
         } else {
             words::cleaned(&right, language, own.words.terms())
         }
+    }
+
+    /// Whether the model that tidies the words also puts them into English.
+    fn tidies_into_english(&self) -> bool {
+        matches!(self.english, Some(Ok(english::By::Tidier)))
     }
 
     /// The language a hearer elsewhere is told, as ISO 639-1: none where
@@ -1571,10 +1611,11 @@ impl Voice {
             let language = Some(language).filter(|l| !l.is_empty());
             let heard = hear(&wav, language.as_deref(), &own.told).map(|raw| {
                 let raw = own.right(raw.trim());
+                let comes = if own.english { Some("en") } else { language.as_deref() };
                 let own = own.words.terms();
                 // The language guessed: the fillers of the person's own
                 // languages, English's and the keyboard's, both left out.
-                let cleaned = |text: &str| match language.as_deref() {
+                let cleaned = |text: &str| match comes {
                     Some(code) => words::cleaned(text, code, own),
                     None => words::cleaned(&words::without_fillers(text, "en"), &keyboard, own),
                 };
@@ -1592,6 +1633,16 @@ impl Voice {
             }
         });
         spawned.ok().map(|_| rx)
+    }
+
+    /// What was heard as one talked, to the model that tidies it where one
+    /// was chosen; none where nothing was said, or it is a test of what hears.
+    fn tidy(&self, s: &Session, waker: &Waker) -> Option<mpsc::Receiver<Result<Answered, String>>> {
+        let said = s.heard();
+        if !matches!(self.tidying, Some(Tidying::Model(..))) || matches!(s.target, Target::Test) || said.is_empty() {
+            return None;
+        }
+        self.send(Arc::default(), Arc::new(move |_, _, _| Ok(said.clone())), s.language.clone(), s.own.clone(), waker)
     }
 
     /// The last recording heard again, by whoever hears now.
@@ -1711,7 +1762,7 @@ impl Voice {
                 }
                 changed = true;
             }
-            Phase::Finishing(mut s, since) if s.after.is_some() => {
+            Phase::Finishing(mut s, since) if s.after.is_some() || s.waiting.is_some() => {
                 self.hear(&mut s, now);
                 changed = true;
                 // Stopped: the recording goes to its hearer.
@@ -1742,6 +1793,12 @@ impl Voice {
                     },
                     None => Some(Err("it could not be asked".to_owned())),
                 };
+                // Heard as it was said, the words are here whatever comes of
+                // the tidying.
+                let answer = match answer {
+                    Some(Err(why)) if s.after.is_none() => Some(Ok(Answered { raw: self.cleaned(&s.heard(), &s.language, &s.own), tidied: None, untidy: Some(why) })),
+                    answer => answer,
+                };
                 match answer {
                     None => {
                         self.tick(waker, Duration::from_millis(100), now);
@@ -1764,9 +1821,11 @@ impl Voice {
                             self.fail(lost, "", Some(target), now);
                         } else if let Some((name, tidied)) = words.tidied.filter(|(_, t)| !t.trim().is_empty() && t.trim() != words.raw.trim()) {
                             self.tidied = Some((target.clone(), tidied, words.raw.clone()));
-                            self.say(format!("Tidied by {name}."), false, Some(("Use the Words as Heard", RAW)), Some(target), now);
+                            let what = if self.tidies_into_english() { "Put into English" } else { "Tidied" };
+                            self.say(format!("{what} by {name}."), false, Some(("Use the Words as Heard", RAW)), Some(target), now);
                         } else if let Some(why) = words.untidy {
-                            self.say(format!("Could not tidy the words ({why}): they are as heard."), true, None, Some(target), now);
+                            let what = if self.tidies_into_english() { "put the words into English" } else { "tidy the words" };
+                            self.say(format!("Could not {what} ({why}): they are as heard."), true, None, Some(target), now);
                         }
                     }
                     Some(Err(why)) => {
@@ -1784,6 +1843,13 @@ impl Voice {
                 let failed = s.failed_or_done();
                 let waited = now.saturating_duration_since(since);
                 if failed || waited >= LAST_WORDS && !s.hearing.pending() || waited >= HEARING_MOST {
+                    if let Some(waiting) = self.tidy(&s, waker) {
+                        s.hearing.cancel();
+                        s.waiting = Some(waiting);
+                        self.tick(waker, Duration::from_millis(100), now);
+                        self.phase = Phase::Finishing(s, now);
+                        return true;
+                    }
                     let (lost, target, name) = (s.lost.take(), s.target.clone(), self.name_of(&s.language));
                     self.land(s, now);
                     // Why it stopped, in place of "Nothing heard".
@@ -2076,8 +2142,17 @@ impl Voice {
                 look.elapsed = now.saturating_duration_since(s.began);
                 look.language = self.name_of(&s.language);
                 look.after = s.after.is_some() || s.hearing.slow();
+                look.ending = match (look.after, s.waiting.is_some()) {
+                    (true, _) => "Transcribing…",
+                    (false, true) if self.tidies_into_english() => "Translating…",
+                    (false, true) => "Tidying…",
+                    (false, false) => "Finishing…",
+                };
                 if let Some(hearer) = s.after.as_ref().or_else(|| self.hearer.as_ref().filter(|h| h.stream.is_some())) {
                     look.language = hearer.told();
+                }
+                if matches!(self.english, Some(Ok(_))) {
+                    look.language += ", in English";
                 }
                 if let Target::Terminal(_, id) = s.target {
                     let (text, settled) = s.so_far(look.finishing, now);

@@ -36,6 +36,9 @@ pub struct Provider {
     /// The models it is known to hear with, the first the one it starts
     /// with: an id and its name.
     pub models: &'static [(&'static str, &'static str)],
+    /// Those of its models that write English of what they hear in any
+    /// language, asked at `{base}/audio/translations`.
+    pub english: &'static [&'static str],
     /// Whether it has models that write: to tidy what was heard; and those
     /// it is known for, the fastest first.
     pub writes: bool,
@@ -62,6 +65,7 @@ pub const OPENROUTER: Provider = Provider {
         ("deepgram/nova-3", "Deepgram Nova-3"),
         ("nvidia/parakeet-tdt-0.6b-v3", "NVIDIA Parakeet TDT v3"),
     ],
+    english: &[],
     writes: true,
     writers: &[("anthropic/claude-haiku-5.5", "Claude Haiku 5.5"), ("openai/gpt-6-luna", "GPT-6 Luna"), ("google/gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite")],
 };
@@ -76,6 +80,7 @@ pub const OPENAI: Provider = Provider {
     key_shape: "sk-…",
     needs_key: true,
     models: &[("gpt-transcribe", "GPT Transcribe"), ("gpt-4o-mini-transcribe", "GPT-4o mini Transcribe"), ("whisper-1", "Whisper")],
+    english: &["whisper-1"],
     writes: true,
     writers: &[("gpt-6-luna", "GPT-6 Luna"), ("gpt-6.1-terra", "GPT-6.1 Terra")],
 };
@@ -90,6 +95,7 @@ pub const GROQ: Provider = Provider {
     key_shape: "gsk_…",
     needs_key: true,
     models: &[("whisper-large-v3-turbo", "Whisper Large v3 Turbo"), ("whisper-large-v3", "Whisper Large v3")],
+    english: &["whisper-large-v3"],
     writes: true,
     writers: &[],
 };
@@ -104,6 +110,7 @@ pub const MISTRAL: Provider = Provider {
     key_shape: "",
     needs_key: true,
     models: &[("voxtral-mini-latest", "Voxtral Mini")],
+    english: &[],
     writes: true,
     writers: &[("mistral-small-latest", "Mistral Small"), ("mistral-large-latest", "Mistral Large")],
 };
@@ -118,6 +125,7 @@ pub const ELEVENLABS: Provider = Provider {
     key_shape: "sk_…",
     needs_key: true,
     models: &[("scribe_v3", "Scribe v3"), ("scribe_v2", "Scribe v2"), ("scribe_v1", "Scribe v1")],
+    english: &[],
     writes: false,
     writers: &[],
 };
@@ -132,6 +140,7 @@ pub const GROK: Provider = Provider {
     key_shape: "xai-…",
     needs_key: true,
     models: &[("grok-voice-transcribe-2.0", "Grok Voice Transcribe 2.0")],
+    english: &[],
     writes: true,
     writers: &[],
 };
@@ -146,6 +155,7 @@ pub const CUSTOM: Provider = Provider {
     key_shape: "If it asks for one",
     needs_key: false,
     models: &[("whisper-1", "whisper-1"), ("Systran/faster-whisper-large-v3", "faster-whisper large-v3")],
+    english: &[],
     writes: true,
     writers: &[],
 };

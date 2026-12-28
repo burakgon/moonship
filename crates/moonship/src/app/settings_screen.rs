@@ -122,6 +122,8 @@ pub enum Part {
     /// by itself, and the person's own words.
     Voice,
     Language,
+    /// What is said in any language stands in English.
+    English,
     TalkKey,
     Sends,
     Silence,
@@ -277,6 +279,8 @@ enum Row {
     Voice,
     HeardBy,
     Language,
+    /// What is said in any language stands in English.
+    English,
     TalkKey,
     /// The fold every row after it in its section stands under.
     Advanced,
@@ -448,7 +452,7 @@ impl Section {
             Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
-                ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::Microphone]),
+                ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
                 ("", &[Row::Advanced]),
                 ("Models and Keys", &[Row::Hears(0), Row::Hears(1), Row::Hears(2), Row::Hears(3), Row::Hears(4), Row::Hears(5), Row::Hears(6), Row::Hears(7), Row::Hears(8), Row::Hears(9)]),
                 ("Listening and Words", &[Row::Silence, Row::Tidy, Row::Words, Row::Sends]),
@@ -669,6 +673,7 @@ impl Row {
             Row::HeardBy => "Heard by",
             Row::Advanced => "Advanced",
             Row::Language => "Language",
+            Row::English => "Translate to English",
             Row::TalkKey => "Talk key",
             Row::Sends => "Send when I stop",
             Row::Silence => "Stop after silence",
@@ -732,6 +737,7 @@ impl Row {
             Row::HeardBy => "who hears voice speech dictation transcribe transcription recognizer provider service model key computer apple whisper openai openrouter groq mistral elevenlabs grok server",
             Row::Advanced => "",
             Row::Language => "language dictation speech locale voice",
+            Row::English => "translate translation english language speak say voice",
             Row::TalkKey => "key hold press shortcut talk push voice",
             Row::Sends => "send return enter automatically submit voice",
             Row::Silence => "silence stop pause timeout voice",
@@ -807,7 +813,7 @@ impl Row {
             Row::After => after_line(settings.rings.done_after),
             Row::HeardBy => return Some(heard_by::state(&crate::app::voice::known(), &settings.voice).0.unwrap_or_else(|| format!("{HERE_HEARS}, another of your computers, a service by your key, or your own server."))),
             Row::Advanced => return None,
-            Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
+            Row::Voice | Row::Language | Row::English | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser if cfg!(not(target_os = "macos")) => "What you sign in to there is kept on this computer, for each of them apart.".into(),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
@@ -842,6 +848,7 @@ impl Row {
             Row::HeardBy => heard_by::state(&known, voice).0,
             Row::Microphone if known.testing || known.tested.is_some() => self.line(settings),
             Row::Language if voice.hears == crate::app::voice::APPLE && voice.language == crate::app::voice::KEYBOARD && known.languages.is_some() && known.keyboard.is_none() => self.line(settings),
+            Row::English if voice.on => crate::app::voice::english::line(&known, voice).err(),
             _ => None,
         }
     }
@@ -928,6 +935,7 @@ impl Row {
             "done-after" => Row::After,
             "voice" => Row::Voice,
             "voice-language" => Row::Language,
+            "voice-english" => Row::English,
             "voice-key" => Row::TalkKey,
             "voice-sends" => Row::Sends,
             "voice-silence" => Row::Silence,
@@ -989,6 +997,7 @@ impl Row {
             Part::HeardBy | Part::Wants => Row::HeardBy,
             Part::Advanced => Row::Advanced,
             Part::Language => Row::Language,
+            Part::English => Row::English,
             Part::TalkKey => Row::TalkKey,
             Part::Sends => Row::Sends,
             Part::Silence => Row::Silence,
@@ -1309,6 +1318,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
             None if voice.language == KEYBOARD => "This Mac recognizes no language of the keyboard by itself. Add one in System Settings, Keyboard, Dictation.".into(),
             None => LANGUAGES_HERE.into(),
         },
+        Row::English => crate::app::voice::english::line(&known(), voice).unwrap_or_else(|why| why),
         Row::TalkKey => voice.key.line(),
         Row::Sends if voice.sends => "What you said is sent once it stands in a chat, or starts the new work. Never in a Terminal.".into(),
         Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_with == SendWith::Held)),
@@ -2037,6 +2047,8 @@ impl SettingsScreen {
             Part::HeardBy | Part::Wants | Part::Advanced | Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words | Part::Pick(_) | Part::Model(_) | Part::ModelField(_) | Part::AddKey(_) | Part::KeyField(_) | Part::Forget(_) | Part::Server | Part::Microphone | Part::Test | Part::Tidy => {
                 now.settings.voice.on
             }
+            // Shut where nobody can do it, and then only to be turned off.
+            Part::English => now.settings.voice.on && (now.settings.voice.english || crate::app::voice::english::line(&crate::app::voice::known(), &now.settings.voice).is_ok()),
             // Not In App, a kind's other ways wait; sounds off, its sound
             // waits too (0.31).
             Part::Way(at, way) if way != 0 => {
@@ -2114,7 +2126,7 @@ impl SettingsScreen {
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) | Part::Advanced => String::new(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::Voice | Part::English | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -2273,7 +2285,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::Voice | Row::Sends | Row::Advanced)
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::Voice | Row::English | Row::Sends | Row::Advanced)
                     || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
@@ -2324,6 +2336,7 @@ impl SettingsScreen {
                     Row::Merged => controls.push((Part::Merged, the::switch_at(right, 0, scale))),
                     Row::NextAfterDone => controls.push((Part::NextAfterDone, the::switch_at(right, 0, scale))),
                     Row::Voice => controls.push((Part::Voice, the::switch_at(right, 0, scale))),
+                    Row::English => controls.push((Part::English, the::switch_at(right, 0, scale))),
                     Row::Sends => controls.push((Part::Sends, the::switch_at(right, 0, scale))),
                     Row::Ring(ring) => {
                         controls.extend(cells(ring));
@@ -2608,6 +2621,7 @@ impl SettingsScreen {
                     Row::HeardBy => vec![Part::HeardBy, Part::Wants],
                     Row::Advanced => vec![Part::Advanced],
                     Row::Language => vec![Part::Language],
+                    Row::English => vec![Part::English],
                     Row::TalkKey => vec![Part::TalkKey],
                     Row::Sends => vec![Part::Sends],
                     Row::Silence => vec![Part::Silence],
@@ -2921,6 +2935,7 @@ impl SettingsScreen {
             Part::Merged => write("done-when-merged", if settings.rings.done_when_merged { "off" } else { "on" }.into()),
             Part::NextAfterDone => write("next-after-done", if settings.next_after_done { "off" } else { "on" }.into()),
             Part::Voice => write("voice", if settings.voice.on { "off" } else { "on" }.into()),
+            Part::English => write("voice-english", if settings.voice.english { "off" } else { "on" }.into()),
             Part::Sends => write("voice-sends", if settings.voice.sends { "off" } else { "on" }.into()),
             Part::Way(at, way) => {
                 let (Some((kind, _)), Some((way, _))) = (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) else { return Answer::default() };
@@ -3457,7 +3472,7 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, style, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
+            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::Voice | Part::English | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
@@ -3470,6 +3485,7 @@ impl SettingsScreen {
                     Part::Merged => settings.rings.done_when_merged,
                     Part::NextAfterDone => settings.next_after_done,
                     Part::Voice => settings.voice.on,
+                    Part::English => settings.voice.english,
                     Part::Sends => settings.voice.sends,
                     _ => settings.sounds,
                 };
@@ -3610,6 +3626,7 @@ impl SettingsScreen {
                 Part::Advanced => "voice-advanced".to_owned(),
                 Part::Language => "voice-language".to_owned(),
                 Part::TalkKey => "voice-key".to_owned(),
+                Part::English => "voice-english".to_owned(),
                 Part::Sends => "voice-sends".to_owned(),
                 Part::Silence => "voice-silence".to_owned(),
                 Part::Words => "voice-words".to_owned(),
@@ -3645,6 +3662,7 @@ impl SettingsScreen {
                 Part::Advanced if Self::usable(part, now) => (if self.advanced { "open" } else { "closed" }).into(),
                 Part::Pick(i) => (if Self::picked(i, now) { "on" } else { "off" }).into(),
                 Part::KeyField(_) => String::new(),
+                Part::English if Self::usable(part, now) => (if now.settings.voice.english { "on" } else { "off" }).into(),
                 Part::Sends if Self::usable(part, now) => (if now.settings.voice.sends { "on" } else { "off" }).into(),
                 Part::Way(..) if Self::usable(part, now) => (if self.ticked(part, now) { "on" } else { "off" }).into(),
                 Part::Way(..) => format!("off {}", if self.ticked(part, now) { "on" } else { "off" }),
@@ -4168,7 +4186,7 @@ mod tests {
         for (section, _) in SECTIONS.into_iter().filter(|(section, _)| !section.page()) {
             let form = on(section).form(&now(&settings), (1360, 3000), 1.);
             for laid in &form.rows {
-                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::Sidebar(_) | Row::Setup), "{:?}", laid.row);
+                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::English | Row::Sidebar(_) | Row::Setup), "{:?}", laid.row);
             }
             for (_, row, lines) in &form.feet {
                 assert!(row.foots() && lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ") == row.line(&settings).unwrap(), "{row:?}");
@@ -4206,19 +4224,22 @@ mod tests {
     }
 
     #[test]
-    fn talking_has_five_rows_in_sight_and_the_rest_under_advanced() {
+    fn talking_has_six_rows_in_sight_and_the_rest_under_advanced() {
         crate::app::voice::know(hearing(&[]));
         let settings = heard_by_apple();
         let now = now(&settings);
-        let five = [Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::Microphone];
+        let six = [Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone];
         let rows = |form: &Form| form.rows.iter().map(|laid| laid.row).collect::<Vec<_>>();
         let mut card = on(Section::Voice);
         for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((420, 700), 1.)] {
             let form = card.form(&now, size, scale);
-            assert_eq!(rows(&form), [&five[..], &[Row::Advanced]].concat());
+            assert_eq!(rows(&form), [&six[..], &[Row::Advanced]].concat());
             assert!(form.heads.iter().map(|(name, _)| *name).eq(["Talking"]));
-            // Bare rows, and one sentence under them.
-            assert!(form.rows.iter().all(|laid| laid.lines.is_empty() && laid.says.is_empty()));
+            // Bare rows, and one sentence under them; but for the one that is
+            // shut, which says why.
+            assert!(form.rows.iter().all(|laid| laid.says.is_empty() && (laid.lines.is_empty() || laid.row == Row::English)));
+            let why = form.rows[4].lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
+            assert!(why.starts_with("Apple Speech writes the language it hears."), "{why}");
             assert!(form.feet.iter().map(|(_, row, _)| *row).eq([Row::Voice]));
             // Advanced stands alone, all of it to be pressed, and says what is
             // in it where there is room beside its name.
@@ -4241,15 +4262,28 @@ mod tests {
         }
         // Pressed, it opens and closes; closed, nothing under it has a stop.
         let form = card.form(&now, (1360, 850), 1.);
-        assert_eq!(card.stops(&now)[2..], [Part::Voice, Part::HeardBy, Part::TalkKey, Part::Language, Part::Microphone, Part::Test, Part::Advanced]);
+        let stops = [Part::Voice, Part::HeardBy, Part::TalkKey, Part::Language, Part::Microphone, Part::Test, Part::Advanced];
+        assert_eq!(card.stops(&now)[2..], stops);
         assert_eq!(card.press(Part::Advanced, &form, &now), Answer::default());
         let form = card.form(&now, (1360, 3000), 1.);
         assert!(form.heads.iter().map(|(name, _)| *name).eq(["Talking", "Models and Keys", "Listening and Words"]));
         let under: Vec<Row> = (0..10).map(Row::Hears).chain([Row::Silence, Row::Tidy, Row::Words, Row::Sends]).collect();
-        assert_eq!(rows(&form), [&five[..], &[Row::Advanced], &under].concat());
-        assert!(form.rows[5].state.is_none() && card.describe(&now, (1360, 850), 1.).contains(" open\n"));
+        assert_eq!(rows(&form), [&six[..], &[Row::Advanced], &under].concat());
+        assert!(form.rows[6].state.is_none() && card.describe(&now, (1360, 850), 1.).contains(" open\n"));
         card.press(Part::Advanced, &form, &now);
-        assert_eq!(card.form(&now, (1360, 850), 1.).rows.len(), 6);
+        assert_eq!(card.form(&now, (1360, 850), 1.).rows.len(), 7);
+        // Written in English where someone can; and on, it is turned off
+        // also where nobody can any more.
+        for (hears, on, there) in [("model", false, true), ("model", true, true), ("apple", true, true), ("apple", false, false)] {
+            let mut settings = heard_by_apple();
+            settings.voice.models = "model=small".into();
+            (settings.voice.hears, settings.voice.english) = (hears.into(), on);
+            let now = super::tests::now(&settings);
+            assert_eq!(card.stops(&now).contains(&Part::English), there, "{hears} {on}");
+            let form = card.form(&now, (1360, 850), 1.);
+            assert_eq!(form.rows[4].lines.is_empty(), hears == "model", "{hears} {on}");
+            assert_eq!(card.press(Part::English, &form, &now).writes, [("voice-english", if on { "off" } else { "on" }.to_owned())], "{hears} {on}");
+        }
         // Off, all but its switch waits.
         let mut settings = heard_by_apple();
         settings.voice.on = false;

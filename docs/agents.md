@@ -307,7 +307,7 @@ The cup is always in the bar, lit with **Kept awake** while it holds, struck thr
 
 Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone beside Send, and talk: the words stand in a chat's field, the **New Work** page or a Terminal, for you to read and send. In a Terminal Moonship never presses Return for you.
 
-Settings › Voice shows five rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
+Settings › Voice shows six rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language**, **Translate to English** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
 
 | Heard by | Where your words go |
 |---|---|
@@ -331,6 +331,7 @@ While you talk, the field shows the level, the language and the time, and says s
 |---|---|
 | Talk key | Whether you hold the key while you talk, press it to start and to stop, or either. Another key you give **Start Talking** in Keyboard Shortcuts starts and stops |
 | Language | The model's own guess, or one of 41. Apple Speech can follow the keyboard |
+| Translate to English | What you say in any language stands in English. A Whisper model writes it so as it hears, on this computer or another of yours, and so does the Whisper of OpenAI and of Groq; after anyone else the model chosen under **Tidy the text** does, once you stop. Where neither can, the switch is shut and says why |
 | Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
 | Stop after silence | How long without a word ends talking that you started with a press |
 | Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |

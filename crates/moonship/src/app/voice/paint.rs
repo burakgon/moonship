@@ -122,10 +122,8 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
         let time_w = p.px(Style::Message.wide("00:00")) + p.px(2.);
         let time_r = Rect { x: strip.x + strip.width - time_w - p.px(4.), width: time_w, ..strip };
         p.text(time_r, &time, Style::Message, Align::End, c.tertiary);
-        let says = if look.finishing && look.after {
-            "Transcribing…".to_owned()
-        } else if look.finishing {
-            "Finishing…".to_owned()
+        let says = if look.finishing {
+            look.ending.to_owned()
         } else if look.loud {
             "Too loud".to_owned()
         } else if look.after {
@@ -227,8 +225,7 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     }
     if text.is_empty() {
         let says = match (look.finishing, look.after) {
-            (true, true) => "Transcribing…",
-            (true, false) => "Finishing…",
+            (true, _) => look.ending,
             (false, true) => "Words come when you stop",
             (false, false) => "Listening…",
         };

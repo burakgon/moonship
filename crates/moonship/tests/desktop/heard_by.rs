@@ -93,7 +93,7 @@ fn a_service_is_chosen_to_hear_by_its_key_and_the_row_says_that_it_was_refused()
     let host = Client::new();
     set(&host, "voice-hears = apple\n");
     let mut app = voice(&host, true);
-    assert_eq!(rows(&mut app), ["talk-instead-of-typing", "heard-by", "talk-key", "language", "microphone", "advanced"]);
+    assert_eq!(rows(&mut app), ["talk-instead-of-typing", "heard-by", "talk-key", "language", "translate-to-english", "microphone", "advanced"]);
     assert_eq!(said(&mut app, "setting voice-heard-by"), ["Apple Speech"]);
     who_hears(&mut app);
     let key = ["OpenRouter", "OpenAI", "Groq", "Mistral", "ElevenLabs", "Grok"].map(|name| format!("{name} | Add Key…"));

@@ -78,19 +78,20 @@ pub struct Streamed {
 
 impl Streamed {
     /// Begins: the model is loaded beside the window while the microphone
-    /// already records; nothing said is lost meanwhile.
-    pub fn begin(recording: Box<dyn Hearing>, way: Way, language: Option<String>, waker: &Waker) -> Streamed {
+    /// already records; nothing said is lost meanwhile. With `english` its
+    /// words are English, whatever is said.
+    pub fn begin(recording: Box<dyn Hearing>, way: Way, language: Option<String>, english: bool, waker: &Waker) -> Streamed {
         let (orders, inbox) = mpsc::channel::<Order>();
         let (tell, told) = mpsc::channel::<Told>();
         let waker = waker.clone();
         let spawned = std::thread::Builder::new().name("voice-model".into()).spawn(move || {
             let language = language.unwrap_or_else(|| "auto".into());
             let model = match way {
-                Way::Here(id) => crate::hear::listen::listen(&id, &language, false).map(Model::Here),
+                Way::Here(id) => crate::hear::listen::listen(&id, &language, english).map(Model::Here),
                 Way::There(route, id) => route
                     .stream(false)
                     .map_err(|_| "That computer cannot be reached.".to_owned())
-                    .and_then(|stream| crate::hear::over::Remote::begin(stream, &id, &language, false))
+                    .and_then(|stream| crate::hear::over::Remote::begin(stream, &id, &language, english))
                     .map(Model::There),
             };
             let mut model = match model {

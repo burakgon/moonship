@@ -81,6 +81,9 @@ pub struct Ask<'a> {
     pub language: Option<&'a str>,
     /// Names and words to expect.
     pub words: &'a [String],
+    /// What is said is written in English: asked of a model that does
+    /// ([`Provider::english`]), and of the person's own server.
+    pub english: bool,
 }
 
 /// A file of ours for a moment, readable by us alone, gone when dropped.
@@ -125,8 +128,11 @@ pub fn transcribe(ask: &Ask<'_>, recording: &[u8]) -> Result<String, Fault> {
         }
         Style::Form => {
             let spare = Spare::with(recording, "wav")?;
-            let mut call = Call::to(&format!("{base}/audio/transcriptions")).file("file", &spare.0, "audio/wav").field("model", ask.model).field("response_format", "json").field("temperature", "0");
-            if let Some(language) = ask.language {
+            // Into English is an address of its own, which guesses the
+            // language and takes none.
+            let to = if ask.english { "translations" } else { "transcriptions" };
+            let mut call = Call::to(&format!("{base}/audio/{to}")).file("file", &spare.0, "audio/wav").field("model", ask.model).field("response_format", "json").field("temperature", "0");
+            if let Some(language) = ask.language.filter(|_| !ask.english) {
                 call = call.field("language", language);
             }
             if !hint.is_empty() {
@@ -251,8 +257,15 @@ pub const CANNOT: &str = "choose who hears speech, give or forget its keys, or h
 /// minutes, and room for its header.
 pub const MOST: usize = 16 << 20;
 
-/// The rules a model tidies dictated words by.
-pub const TIDY_RULES: &str = "You tidy text a person dictated. Fix punctuation, capitals, numbers and lists; follow spoken corrections such as \"scratch that\"; leave out filler words and false starts. Keep their words, their language and their meaning. Add nothing, answer nothing, explain nothing: reply with the tidied text alone.";
+/// The rules a model tidies dictated words by, and writes them in English
+/// where that is asked of it.
+pub fn tidy_rules(english: bool) -> String {
+    let keep = match english {
+        true => "Write it in English: translate what is said in another language, and leave names, commands, paths and code as they are. Keep their meaning.",
+        false => "Keep their words, their language and their meaning.",
+    };
+    format!("You tidy text a person dictated. Fix punctuation, capitals, numbers and lists; follow spoken corrections such as \"scratch that\"; leave out filler words and false starts. {keep} Add nothing, answer nothing, explain nothing: reply with the tidied text alone.")
+}
 
 /// A service ready here, with what it needs: its key, or for the person's
 /// own server its address.
@@ -340,14 +353,15 @@ pub fn serve(words: &[String], payload: &[u8]) -> Result<String, String> {
             }
             Ok(J::obj().with("services", J::Arr(services)).text())
         }
-        "hear" => {
+        // `english` is heard too, and written in English (0.51).
+        "hear" | "english" => {
             let p = provider(word(1))?;
             if payload.len() < 44 || payload.get(..4) != Some(b"RIFF") {
                 return Err("that is no recording".into());
             }
             let language = Some(word(3)).filter(|l| !l.is_empty() && l.len() <= 3 && l.chars().all(|c| c.is_ascii_lowercase()));
             let own = choices.words_in("");
-            let ask = Ask { provider: p, server: &choices.server, model: word(2), language, words: own.terms() };
+            let ask = Ask { provider: p, server: &choices.server, model: word(2), language, words: own.terms(), english: word(0) == "english" };
             transcribe(&ask, payload).map_err(|fault| fault.short())
         }
         "models" => {
