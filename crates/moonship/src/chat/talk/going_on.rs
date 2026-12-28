@@ -29,11 +29,18 @@ use std::time::{Duration, Instant};
 
 /// What is sent at the reset.
 pub const WORDS: &str = "continue";
+/// How the key of that message begins: the time it was to go follows, and
+/// which try it was after a limit that held on.
+const WENT: &str = "go-on-";
 /// Why it does not go on while a message waits; and why what waits does
 /// not go by itself after the turn its plan stopped.
 pub(super) const WAITS: &str = "A message waits to be sent: send it once its plan starts anew.";
 /// Why one whose reset was over when it stopped does not go on.
 const PASSED: &str = "Its plan stopped this turn. The reset time it gave has passed: send a message to go on.";
+/// So long after its limit was found to hold still it tries again, one after
+/// the other; then it gives up, as T3 Code does
+/// (`packages/shared/src/orchestrationV2ThreadError.ts`).
+const AGAIN: [f64; 3] = [120_000.0, 300_000.0, 900_000.0];
 /// How long after the reset it goes: the agent's own clock may be a
 /// little behind this computer's.
 const AFTER: f64 = 20_000.0;
@@ -67,6 +74,9 @@ struct Stopped {
     /// What took off its going on where it could not be known: "terminal"
     /// or "conversation".
     missed: Option<String>,
+    /// Which of its tries after a limit that held on `until` is, 0 where it is
+    /// the reset its agent told.
+    again: usize,
 }
 
 /// It goes on at `at`, as armed at `since` (both ms since 1970) in the
@@ -118,6 +128,9 @@ impl Stopped {
         if let Some(missed) = &self.missed {
             kept.set("missed", missed.as_str());
         }
+        if self.again > 0 {
+            kept.set("again", self.again);
+        }
         kept
     }
 
@@ -133,6 +146,7 @@ impl Stopped {
             offered: kept.flag("offered"),
             unread: kept.flag("unread"),
             missed: kept.str("missed").map(str::to_owned),
+            again: kept.num("again").unwrap_or(0.0) as usize,
         })
     }
 
@@ -299,10 +313,14 @@ impl Talk {
         let name = limit.and_then(|l| l.str("name")).map(str::to_owned);
         let Some(mut stopped) = self.standing().cloned() else { return };
         // A limit taken back keeps the reset it told: the plan started anew.
+        if stopped.again > 0 && until.is_none_or(|until| until <= js::now_ms()) {
+            return;
+        }
         if until.is_none() || (stopped.until == until && (span.is_none() || stopped.span == span)) {
             return;
         }
         stopped.until = until;
+        stopped.again = 0;
         stopped.span = span.or(stopped.span);
         stopped.name = name.or(stopped.name);
         self.keep_stopped(Some(stopped));
@@ -334,16 +352,35 @@ impl Talk {
             offered: false,
             unread: false,
             missed: None,
+            again: 0,
         };
         self.arm(None);
-        self.keep_stopped(Some(stopped));
-        self.offer_going();
+        let until = self.tries_again(&stopped);
+        if let Some((again, until)) = until {
+            // It was to go on, by the setting or a press: so it still is.
+            self.keep_stopped(Some(Stopped { until: Some(until), again, offered: true, ..stopped }));
+            self.arm_at(until);
+        } else {
+            self.keep_stopped(Some(stopped));
+            self.offer_going();
+        }
         // Its fold says that its plan ran out: a field a reader of before
         // passes by, which sees it failed as it did.
         if let Some(mut item) = self.item(turn).filter(|item| item.str("by").is_none()) {
             item.set("by", "plan");
             self.put(item);
         }
+    }
+
+    /// Which try comes next, and when, where the turn that `stopped` is of was
+    /// the chat's own going on and its agent told no reset still to come.
+    fn tries_again(&self, stopped: &Stopped) -> Option<(usize, f64)> {
+        let last = self.item(stopped.user.as_deref()?)?;
+        let went = last.str("key")?.strip_prefix(WENT)?;
+        let tried: usize = went.split_once('-').map_or(Some(0), |(_, again)| again.parse().ok())?;
+        let later = stopped.until.is_some_and(|until| until > stopped.at);
+        let after = AGAIN.get(tried).filter(|_| !later && !stopped.session.is_empty() && self.lined().is_empty())?;
+        Some((tried + 1, stopped.at + after))
     }
 
     /// A person stopped it: it does not go on by itself after that, and
@@ -461,8 +498,9 @@ impl Talk {
             self.arm(None);
             return;
         }
+        let again = self.going.stopped.as_ref().map(|stopped| stopped.again).filter(|again| *again > 0);
         self.arm(None);
-        let key = format!("go-on-{}", armed.at as u64);
+        let key = format!("{WENT}{}{}", armed.at as u64, again.map(|again| format!("-{again}")).unwrap_or_default());
         let request = J::obj().with("key", key.as_str()).with("text", WORDS);
         let _ = self.send(&super::Who::reset(), &key, &request, driver);
     }
@@ -484,7 +522,8 @@ impl Talk {
         }
         let going_at = self.going.armed.as_ref().map(|armed| armed.at);
         if let Some(at) = going_at {
-            state.set("goOn", J::obj().with("at", at));
+            let going = J::obj().with("at", at);
+            state.set("goOn", if stopped.again > 0 { going.with("try", stopped.again).with("tries", AGAIN.len()) } else { going });
         }
         // The one fact, of all that: that it waits for its plan, which way
         // and until when (0.29).
@@ -570,6 +609,33 @@ mod tests {
         talk.go_on_if_due(&mut driver);
         assert_eq!(driver.0, [WORDS, "Wait"], "it went on over a message written meanwhile");
         assert!(talk.state().get("goOn").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Its limit may hold a little longer than was told: it tries again after
+    /// two, five and fifteen minutes, and then no more.
+    #[test]
+    fn a_limit_that_holds_on_is_tried_again_three_times() {
+        let (mut talk, dir) = kept("again");
+        talk.going.fixed = Some(true);
+        let mut driver = Taker::default();
+        stopped(&mut talk, &mut driver, "t0", later());
+        for (n, minutes) in [(1, 2.0), (2, 5.0), (3, 15.0)] {
+            let told = talk.state().get("goOn").unwrap().clone();
+            assert_eq!(told.num("try"), (n > 1).then_some(f64::from(n) - 1.0));
+            reset_came(&mut talk);
+            talk.go_on_if_due(&mut driver);
+            assert_eq!(driver.0.len(), n as usize);
+            stopped(&mut talk, &mut driver, &format!("t{n}"), js::now_ms() - 60_000.0);
+            let told = talk.state().get("goOn").unwrap().clone();
+            assert_eq!((told.num("try"), told.num("tries")), (Some(f64::from(n)), Some(3.0)));
+            let left = told.num("at").unwrap() - js::now_ms();
+            assert!((left - minutes * 60_000.0).abs() < 5_000.0, "{left}");
+        }
+        reset_came(&mut talk);
+        talk.go_on_if_due(&mut driver);
+        stopped(&mut talk, &mut driver, "t4", js::now_ms() - 60_000.0);
+        assert!(talk.state().get("goOn").is_none() && talk.state().get("usedUp").unwrap().flag("passed"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

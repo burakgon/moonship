@@ -196,6 +196,9 @@ impl Talk {
         let long = if case == Case::GoesOn && self.goes_on_itself() {
             let when = stop.until.map_or_else(|| "at the reset".to_owned(), |until| format!("at {}", clock(until)));
             format!("{} goes on {when} by itself.", self.conv.agent_name())
+        } else if let Some((n, of)) = self.conv.state.get("goOn").and_then(|on| on.num("try").zip(on.num("tries"))).filter(|_| case == Case::GoesOn) {
+            let when = stop.until.map(|until| format!(" at {}", clock(until))).unwrap_or_default();
+            format!("Still used up. Tries again{when} ({n} of {of}).")
         } else {
             stop.long(now, &whose, &clock)
         };
@@ -207,7 +210,7 @@ impl Talk {
         let timed = matches!(controls.first(), Some((Press::At, _)));
         match (&plan.fallback, plan.left) {
             // Which limit it waits for.
-            _ if case == Case::GoesOn => words.push(format!("{which} {long}")),
+            _ if case == Case::GoesOn && !long.starts_with("Still") => words.push(format!("{which} {long}")),
             // What the other account has left, where one can go on with it:
             // rather than the time, where a button beside it tells that.
             (Some(to), Some(left)) if controls.iter().any(|(press, _)| *press == Press::Carry) => {
@@ -561,6 +564,9 @@ mod tests {
         };
         let controls = vec!["Don't Go On".to_owned(), "Continue with Personal".to_owned()];
         assert_eq!(told(""), (vec![format!("Work's 5-hour limit is used up. Goes on at {at} unless you write first."), format!("Goes on at {at} unless you write first."), format!("Goes on at {at}.")], controls.clone()));
+        // Its limit held on as it went.
+        let again = format!("Still used up. Tries again at {at} (2 of 3).");
+        assert_eq!(told(r#","try":2,"tries":3"#), (vec![again, format!("Goes on at {at}.")], controls.clone()));
         let own = format!("Claude Code goes on at {at} by itself.");
         let (words, ways) = told(r#","by":"agent""#);
         assert_eq!((words[1].replace("The agent", "Claude Code"), ways), (own, controls));
