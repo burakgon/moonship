@@ -3,6 +3,7 @@
 //! cases. The answer's words stay as the agent wrote them; whoever draws,
 //! copies or tells them reads the line here.
 use std::borrow::Cow;
+use std::ops::Range;
 
 const MARK: &str = "::moonship-visual{";
 /// The longest line looked at, the longest name and the longest title, in
@@ -23,6 +24,13 @@ pub struct Page {
 
 /// The page the whole of `line` shows. None where it is any other line.
 pub fn named(line: &str) -> Option<Page> {
+    shown(line).map(|(page, _)| page)
+}
+
+/// The same, and where in `line` what the page is called begins: its title,
+/// or the file's name where it has none.
+fn shown(line: &str) -> Option<(Page, usize)> {
+    let whole = line;
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line);
     let said = line.trim_start_matches(' ');
@@ -47,7 +55,8 @@ pub fn named(line: &str) -> Option<Page> {
     if title.chars().nth(TITLE).is_some() {
         return None;
     }
-    Some(Page { file: file.to_owned(), title: if title.is_empty() { titled(file) } else { title }.to_owned() })
+    let called = if title.is_empty() { titled(file) } else { title };
+    Some((Page { file: file.to_owned(), title: called.to_owned() }, called.as_ptr() as usize - whole.as_ptr() as usize))
 }
 
 /// Whether `name` is that of a page's file: letters, marks and digits of any
@@ -188,22 +197,92 @@ fn item(line: &str) -> Option<usize> {
     Some(line.len() - said.len() + mark + if (1..=4).contains(&blanks) { blanks } else { 1 })
 }
 
+/// Whether `line`, the last of words that still come, may yet become one that
+/// shows a page.
+fn begun(line: &str) -> bool {
+    let said = line.trim_start_matches(' ');
+    let line_ends = line.contains(['\n', '\r']);
+    !said.is_empty() && line.len() - said.len() <= 3 && !line_ends && line.chars().nth(LINE).is_none() && (MARK.starts_with(said) || said.starts_with(MARK))
+}
+
+/// `text` without its last line where that may yet become one that shows a
+/// page: what is shown of words that still come.
+pub fn coming(text: &str) -> &str {
+    let from = text.rfind('\n').map_or(0, |at| at + 1);
+    if !begun(&text[from..]) {
+        return text;
+    }
+    // In code it is as it stands there.
+    let mut before = lines(&text[..from]);
+    while before.next().is_some() {}
+    if before.code.is_some() { text } else { &text[..from] }
+}
+
 /// The pages `text` shows, in their order.
 pub fn pages(text: &str) -> Vec<Page> {
-    if text.contains(MARK) { lines(text).filter_map(|(_, page)| page).collect() } else { vec![] }
+    placed(text).into_iter().map(|placed| placed.page).collect()
+}
+
+/// A page where an answer shows it.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    /// Its line, with the line's end.
+    pub line: Range<usize>,
+    /// Where what it is called is written.
+    pub called: usize,
+    pub page: Page,
+}
+
+/// The pages `text` shows, each with where it does.
+pub fn placed(text: &str) -> Vec<Placed> {
+    if !text.contains(MARK) {
+        return vec![];
+    }
+    let mut at = 0;
+    let mut all = vec![];
+    for (line, page) in lines(text) {
+        let from = at;
+        at += line.len();
+        if let Some(page) = page {
+            all.push(Placed { line: from..at, called: from + shown(line).map_or(0, |(_, called)| called), page });
+        }
+    }
+    all
 }
 
 /// `text` without the lines that show a page, each with a blank line beside
 /// it: how an answer is copied, quoted, and told in a list or a notification.
 pub fn without(text: &str) -> Cow<'_, str> {
-    if pages(text).is_empty() {
-        return Cow::Borrowed(text);
+    left(text, 0..text.len())
+}
+
+/// What is copied of `text` where only `of` of it was chosen: the same, but
+/// for a part of one such line alone, which is what was meant.
+pub fn chosen(text: &str, of: Range<usize>) -> Cow<'_, str> {
+    let within = |placed: &Placed| {
+        let line = &text[placed.line.clone()];
+        let whole = placed.line.start..placed.line.start + line.trim_end().len();
+        placed.line.start <= of.start && of.end <= whole.end && of != whole
+    };
+    if placed(text).iter().any(within) { Cow::Borrowed(&text[of]) } else { left(text, of) }
+}
+
+fn left(text: &str, of: Range<usize>) -> Cow<'_, str> {
+    if !placed(text).iter().any(|placed| placed.line.start < of.end && of.start < placed.line.end) {
+        return Cow::Borrowed(&text[of]);
     }
-    let mut kept = String::with_capacity(text.len());
+    let mut kept = String::with_capacity(of.len());
     // Whether what stands before the next line is nothing, or ends in a blank
     // one; and whether a page stood there.
     let (mut blank, mut gone) = (true, false);
+    let mut at = 0;
     for (line, page) in lines(text) {
+        let part = at.max(of.start)..(at + line.len()).min(of.end);
+        at += line.len();
+        if part.is_empty() {
+            continue;
+        }
+        let line = &text[part];
         let nothing = line.trim().is_empty();
         if page.is_some() {
             gone = blank;
@@ -262,6 +341,35 @@ mod tests {
             line.push('}');
             assert_eq!(named(&line).is_some(), case.flag("page"), "{}", case.str("about").unwrap());
         }
+    }
+
+    #[test]
+    fn the_last_line_waits_while_it_may_become_one() {
+        for case in cases().arr("coming") {
+            assert_eq!(coming(case.str("md").unwrap()), case.str("shown").unwrap());
+        }
+    }
+
+    #[test]
+    fn what_was_chosen_is_copied_without_the_lines_of_its_pages() {
+        let text = "Here it is:\n\n::moonship-visual{file=\"map-1a2b.html\" title=\"The way there\"}\n\nThe north is slowest.\n";
+        let of = |from: &str, to: &str| chosen(text, text.find(from).unwrap()..text.find(to).unwrap() + to.len());
+        assert_eq!(of("Here", "slowest."), "Here it is:\n\nThe north is slowest.");
+        assert_eq!(of("it is", "The way"), "it is:");
+        assert_eq!(of("way there", "north"), "The north");
+        // The title alone is what was meant.
+        assert_eq!(of("The way", "there"), "The way there");
+        assert_eq!(of("Here", "is:"), "Here it is:");
+        assert_eq!(of("::moonship", "\"}"), "");
+        assert_eq!(chosen("a\r\nb", 0..4), "a\r\nb");
+    }
+
+    #[test]
+    fn a_page_says_where_its_title_is_written() {
+        let text = "ğ\n\n  ::moonship-visual{title=\" The way \" file=\"map.html\"}\r\n::moonship-visual{subtitle=\"x\" file=\"flow-1a2b.html\"}";
+        let placed = placed(text);
+        assert_eq!(placed.iter().map(|one| &text[one.called..one.called + one.page.title.len()]).collect::<Vec<_>>(), ["The way", "flow"]);
+        assert!(text[placed[0].line.clone()].ends_with("\r\n") && placed[1].line.end == text.len());
     }
 
     #[test]

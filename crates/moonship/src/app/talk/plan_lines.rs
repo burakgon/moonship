@@ -134,7 +134,7 @@ pub fn with_rooms(laid: &Laid, strips: &[Strip], rooms: &[Room]) -> Laid {
     for deco in &mut out.decos {
         match deco {
             Deco::Fill { y, height, .. } => (*y, *height) = (*y + down(*y), *height + more(*y, *height)),
-            Deco::Word { y, .. } | Deco::Check { y, .. } | Deco::Copy { y, .. } | Deco::Named { y, .. } | Deco::Does { y, .. } | Deco::Table { y, .. } | Deco::Part { y, .. } | Deco::Sign { y, .. } => *y += down(*y),
+            Deco::Word { y, .. } | Deco::Check { y, .. } | Deco::Copy { y, .. } | Deco::Named { y, .. } | Deco::Does { y, .. } | Deco::Table { y, .. } | Deco::Page { y, .. } | Deco::Part { y, .. } | Deco::Sign { y, .. } => *y += down(*y),
         }
     }
     for pan in &mut out.pans {
@@ -235,7 +235,7 @@ mod tests {
     fn places(laid: &Laid) -> Vec<(f64, f64)> {
         let lines = laid.lines.iter().map(|line| (line.y, line.height));
         let decos = laid.decos.iter().map(|deco| match deco {
-            Deco::Fill { y, height, .. } | Deco::Word { y, height, .. } | Deco::Copy { y, height, .. } | Deco::Named { y, height, .. } | Deco::Does { y, height, .. } | Deco::Table { y, height, .. } | Deco::Part { y, height, .. } => (*y, *height),
+            Deco::Fill { y, height, .. } | Deco::Word { y, height, .. } | Deco::Copy { y, height, .. } | Deco::Named { y, height, .. } | Deco::Does { y, height, .. } | Deco::Table { y, height, .. } | Deco::Page { y, height, .. } | Deco::Part { y, height, .. } => (*y, *height),
             Deco::Check { y, .. } | Deco::Sign { y, .. } => (*y, 0.),
         });
         lines.chain(decos).chain(laid.pans.iter().map(|pan| (pan.y, pan.height))).collect()

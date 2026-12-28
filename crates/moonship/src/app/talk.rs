@@ -90,6 +90,7 @@ mod unheard;
 mod unsent;
 pub(crate) mod view;
 mod whose;
+pub(crate) mod visual;
 mod work;
 mod writing;
 pub(crate) mod panels;
@@ -111,6 +112,7 @@ use crate::app::{
 };
 use crate::app::line_notes::card::Press;
 use desktop::window::{Dropped, Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use view::{Frame, Talk};
@@ -543,7 +545,7 @@ impl Talks {
             talk.even = visible && self.even;
             if talk.poll() | talk.sends_once_ready() {
                 redraw |= visible;
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..))));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..))));
                 if let Some(says) = talk.tip_anew().filter(|_| visible) {
                     view.tip_says(&says);
                 }
@@ -866,6 +868,7 @@ impl Talks {
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
                         (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
+                        (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
@@ -890,6 +893,7 @@ impl Talks {
                             (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
                             (_, Some(Hit::Part(id, press))) => talk.tip_of_part(id, press),
+                            (_, Some(Hit::Page(_, page))) => talk.tip_of_page(&page.file),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),
@@ -1220,7 +1224,7 @@ impl Talks {
     pub fn last_answer(&self, route: &Connection, id: u32) -> Option<String> {
         let talks = self.talks.borrow();
         let talk = talks.iter().find(|t| t.terminal == id && t.route.same(route))?;
-        talk.conv.items.iter().rev().find(|i| i.kind == "text" && !i.str("text").trim().is_empty()).map(|i| i.str("text").to_owned())
+        talk.conv.items.iter().rev().filter(|i| i.kind == "text").map(visual::said).find(|said| !said.trim().is_empty()).map(Cow::into_owned)
     }
 
     /// Hands the chat of `id` a file that stayed behind on another computer,

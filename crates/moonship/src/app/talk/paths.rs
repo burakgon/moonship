@@ -34,7 +34,7 @@ pub struct Paths {
 
 impl Talk {
     /// Whether the turn of an answer is over.
-    fn told_out(&self, item: &Item) -> bool {
+    pub(super) fn told_out(&self, item: &Item) -> bool {
         item.turn.is_none() || self.conv.running().is_none_or(|turn| item.turn.as_ref() != Some(&turn.id))
     }
 
@@ -209,7 +209,7 @@ pub(super) fn each_span(blocks: &mut [Block], parts: &dyn Fn(Span) -> Vec<Span>)
             Block::List { items, .. } => items.iter_mut().for_each(|item| each_span(&mut item.blocks, parts)),
             Block::Notes(notes) => notes.iter_mut().for_each(|note| each_span(&mut note.blocks, parts)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(all),
-            Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
         }
     }
 }

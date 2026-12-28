@@ -117,6 +117,9 @@ pub enum Deco {
     Part { x: f64, y: f64, width: f64, height: f64, press: parts::Press },
     /// A sign that says what the words beside it are.
     Sign { x: f64, y: f64, side: f64, icon: Icon, ink: Ink },
+    /// The card of a page its agent drew, with the width of the button at its
+    /// end: what it says is how that page stands now (`visual`).
+    Page { x: f64, y: f64, width: f64, height: f64, button: f64, shown: super::visual::Shown },
 }
 
 /// A table wider than its room, or code whose lines stay whole: where it is,
@@ -883,6 +886,7 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
                 *y += 13.;
             }
             Block::Table { align, head, rows } => table(align, head, rows, room, x, y, ink, laid),
+            Block::Page(shown) => super::visual::card(shown, (room, x, ink), y, laid),
         }
     }
 }

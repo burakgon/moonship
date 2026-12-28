@@ -62,10 +62,15 @@ impl Action {
 /// the other parts. `under` says whether it is the person's or an answer.
 pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     let _ = (conv, under);
-    // Each with its word (0.30): a sign alone says little.
-    let mut all = vec![Action { id: COPY.into(), icon: Icon::Copy, words: Some("Copy".into()), tip: "Copy its words".into() }];
+    let says = super::visual::said(item).lines().any(|l| !l.trim().is_empty());
+    let mut all = Vec::new();
+    // Each with its word (0.30): a sign alone says little. A page an agent
+    // drew is no words.
+    if says || item.str("text").trim().is_empty() {
+        all.push(Action { id: COPY.into(), icon: Icon::Copy, words: Some("Copy".into()), tip: "Copy its words".into() });
+    }
     // Further actions go here, each with an id of its own part.
-    if item.str("text").lines().any(|l| !l.trim().is_empty()) {
+    if says {
         all.push(Action { id: REPLY.into(), icon: Icon::Chat, words: Some("Reply".into()), tip: "Quote it in the field to answer it".into() });
     }
     all.extend(super::takeback::actions(conv, item, under));
@@ -181,7 +186,7 @@ fn message(conv: &Conversation, item: &Item) -> Option<Message> {
         }
         _ => return None,
     };
-    let words = super::feed::copied(item).to_owned();
+    let words = super::feed::copied(item).into_owned();
     let actions = match of {
         Of::Said => actions(conv, item, Under::Said),
         Of::Answer => actions(conv, item, Under::Answer),

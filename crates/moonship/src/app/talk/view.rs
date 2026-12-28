@@ -264,6 +264,8 @@ pub enum Hit {
     Drawing(String, super::drawing::Press),
     /// A part of an item's text, as the head of a block of code has it.
     Part(String, super::parts::Press),
+    /// A page an item shows.
+    Page(String, super::visual::Shown),
     Jump,
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
@@ -303,6 +305,7 @@ pub struct Talk {
     pub(super) place: super::place::Place,
     pub(super) paths: super::paths::Paths,
     pub(super) numbers: super::pulls::numbers::Numbers,
+    pub(super) pages: super::visual::Pages,
     /// The item a jump led to, and when.
     pub(super) landed: Option<(String, Instant)>,
     /// Where in its text that was written, where it led to a part of it; and
@@ -608,6 +611,9 @@ pub enum Want {
     /// Something in the chat that is talked into waits for the words: talking
     /// ends (0.51).
     EndsSaying,
+    /// A page an agent drew into its answer in the chat of a Terminal, to be
+    /// opened large.
+    Page(u32, Box<super::visual::Whole>),
 }
 
 impl Talk {
@@ -681,6 +687,7 @@ impl Talk {
             place: Default::default(),
             paths: Default::default(),
             numbers: Default::default(),
+            pages: Default::default(),
             landed: None,
             landed_at: None,
             leads: None,
@@ -1015,12 +1022,16 @@ impl Talk {
             self.selection = None;
             self.missing = Default::default();
             self.paths = Default::default();
+            self.pages = Default::default();
             self.messages = Default::default();
             self.find.iter_mut().for_each(super::find::Find::renew);
-            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "find")));
+            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "visual" | "find")));
             self.pictures.renew();
             self.cache.pace = Default::default();
             super::takeback::opened(self);
+        }
+        if changed.epoch || again {
+            self.pages_anew();
         }
         self.follow_ask();
         // An approval past 64 KB came as its beginning: it is fetched whole
@@ -1168,6 +1179,7 @@ impl Talk {
         self.placed(self.origin(frame, height) - f64::from(frame.feed.y) / frame.scale, end);
         self.near(room);
         self.ask_paths(room);
+        self.pages_later();
         (height, end)
     }
 
@@ -1471,7 +1483,7 @@ impl Talk {
     /// The words of item `id` into the clipboard, as they were written: what
     /// was said, or what a step ran.
     pub(super) fn copy_item(&mut self, id: &str) {
-        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).to_owned()).filter(|t| !t.is_empty()) {
+        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).into_owned()).filter(|t| !t.is_empty()) {
             self.copy(id.to_owned(), text);
         }
     }
@@ -1718,6 +1730,7 @@ impl Talk {
             Hit::Picture(id, n) => self.look(id, *n),
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Part(id, press) => self.part_pressed(id, press),
+            Hit::Page(id, page) => self.open_drawn(id, page),
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
@@ -1877,7 +1890,8 @@ impl Talk {
                 (Some(laid), Some(source)) => {
                     let start = from.map_or(0, |from| src_from(laid, from, to, source));
                     let end = to.map_or(source.len(), |(l, c)| src_at(laid, l, c, source));
-                    out.push(source[start..end.max(start)].to_owned());
+                    let chosen = start..end.max(start);
+                    out.push(if item.is_some_and(|item| item.kind == "text") { crate::chat::visuals::line::chosen(source, chosen).into_owned() } else { source[chosen].to_owned() });
                 }
                 (Some(laid), None) => {
                     let lines: Vec<String> = laid
@@ -2018,6 +2032,7 @@ impl Talk {
                     Some(Hit::Read(super::reading::Spot::Table(copies))) => Some(&copies[0]),
                     Some(Hit::Drawing(_, press)) => Some(&press.mark),
                     Some(Hit::Part(id, press)) if *id == row.id => Some(&press.mark),
+                    Some(Hit::Page(_, page)) => Some(&page.file),
                     _ => None,
                 },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
@@ -2025,6 +2040,7 @@ impl Talk {
                 lost: self.lost.is_some(),
                 now: self.conv.now(),
                 said: matches!(row.body, Body::Foot { .. } | Body::Bubble { .. } | Body::Note { .. }).then(|| self.conv.said(&row.id)).flatten(),
+                pages: &self.pages,
             };
             // A plan with notes, or that takes some: their lines on a ground
             // under its words, and their cards in the room between them. One
@@ -2266,6 +2282,7 @@ impl Talk {
                 super::drawing::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
                 super::paths::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
                 super::parts::describe(laid, &row.id, (x + px(text_left(row)), y + px(text_top(row))), frame.feed.y, scale, out);
+                super::visual::describe(laid, &self.pages, &row.id, (x + px(text_left(row)), y + px(text_top(row))), scale, out);
             }
         }
     }
@@ -2704,6 +2721,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 return Some(Hit::File(path, line));
             }
         }
+        if let Some(page) = super::visual::at(laid, tx, ty) {
+            return Some(Hit::Page(row.id.clone(), page));
+        }
         if let Some(formula) = laid.drawings.copy_at(tx, ty) {
             return Some(Hit::Copy(formula.clone()));
         }
@@ -2761,6 +2781,7 @@ struct Near<'s> {
     now: f64,
     /// When what the row says was said.
     said: Option<f64>,
+    pages: &'s super::visual::Pages,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2876,6 +2897,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, inner, pans);
             text::paint(laid, p, t, x, y, inner, hover, pans);
+            super::visual::paint(laid, near.pages, near.code, p, t, (x, y), inner);
             if near.over {
                 laid.drawings.paint_copies(p, t, x, y, hover);
             }
@@ -2889,6 +2911,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, clip, pans);
             text::paint(laid, p, t, x, y, clip, hover, pans);
+            super::visual::paint(laid, near.pages, near.code, p, t, (x, y), clip);
             if near.over {
                 laid.drawings.paint_copies(p, t, x, y, hover);
             }
@@ -3627,7 +3650,7 @@ mod tests {
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
-            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None };
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None, pages: &super::super::visual::Pages::default() };
             // One with nothing to open has no arrow.
             for act in [Some(Act::Turn("t".into())), None] {
                 let mut marks = Vec::new();

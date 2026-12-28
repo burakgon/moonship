@@ -89,6 +89,7 @@ mod temp;
 mod arriving;
 mod turning;
 mod unfit;
+mod drawn;
 mod page_split;
 mod project_flags;
 mod repositories;
@@ -2239,6 +2240,7 @@ impl Viewer {
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),
+                super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
             }
         }
     }

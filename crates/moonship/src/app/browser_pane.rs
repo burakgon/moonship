@@ -441,6 +441,11 @@ impl Browsers {
         }
     }
 
+    /// The page of this App at `address`: its row key, and its number.
+    pub fn at(&self, address: &str) -> Option<(u32, u32)> {
+        self.pages.iter().find(|page| page.there.is_none() && page.address == address).map(|page| (page.key, page.number))
+    }
+
     /// Takes a page that closed away: where it was. As a tab it opens again
     /// right after the one before it, `between`, where that is known.
     pub fn close(&mut self, number: u32, between: Option<Place>) -> Option<Was> {

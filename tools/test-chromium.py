@@ -194,6 +194,29 @@ def check_first_pages(ask, run, url):
     print("The first page of each profile opened", flush=True)
 
 
+def check_written_page(ask, run, folder):
+    """A page the window wrote opens as the file it is, and no other file does,
+    whoever asks. An agent sees that it is open, and works with none of it."""
+    written, other = folder / "latency.html", folder / "other.html"
+    written.write_text("<!doctype html><title>Latency</title><h1>Latency</h1><script>document.title += ' by region'</script>")
+    other.write_text("<!doctype html><title>Other</title>")
+    try:
+        opened = ask(f"page elsewhere open 0 {other.as_uri()}")
+    except RuntimeError as refused:
+        opened = str(refused)
+    assert "browser unavailable" in opened, opened
+    run("open", written.as_uri(), deny=True)
+    page = ask(f"page elsewhere show 0 {written.as_uri()}")
+    there = lambda: next((p for p in run("list") if str(p["page"]) == page and p["title"] == "Latency by region"), None)
+    assert retry(there)["url"] == written.as_uri()
+    assert "web page" in run("eval", page, "document.title", deny=True)
+    run("navigate", page, other.as_uri(), deny=True)
+    assert there()
+    run("close", page)
+    ask("page elsewhere close")
+    print("A page the window wrote opened, and no other file", flush=True)
+
+
 class Door:
     """The way out of another computer's browser, SOCKS as Moonship's own:
     what it was asked for, and one server there, at localhost:3000. Who comes
@@ -1522,6 +1545,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         beside.mkdir()
         subprocess.check_output([cli, "open", "--", "cat"], env=env, cwd=beside, timeout=12)
         check_away(ask, run, moving, tab, beside.resolve())
+        check_written_page(ask, run, home)
         check_first_pages(ask, run, url)
         check_elsewhere(ask, run, httpd.server_address)
         run("close", moving)

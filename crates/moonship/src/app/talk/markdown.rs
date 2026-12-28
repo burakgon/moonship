@@ -43,6 +43,9 @@ pub enum Block {
     Notes(Vec<Note>),
     Rule,
     Table { align: Vec<Align>, head: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
+    /// A page its agent drew, which an answer shows between its blocks
+    /// (`visual`): no Markdown makes one.
+    Page(super::visual::Shown),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1583,6 +1586,7 @@ mod tests {
                 J::obj().with("kind", "notes").with("notes", J::Arr(notes.collect()))
             }
             Block::Rule => J::obj().with("kind", "rule"),
+            Block::Page(shown) => J::obj().with("kind", "page").with("title", shown.title.as_str()),
             Block::Table { align, head, rows } => {
                 let align = align.iter().map(|a| {
                     J::from(match a {
@@ -1701,7 +1705,7 @@ mod tests {
                         assert!(source[*at..].trim_start().starts_with(line.trim_start()), "{line:?} at {at} in {source:?}");
                     }
                 }
-                Block::Rule => {}
+                Block::Rule | Block::Page(_) => {}
             }
         }
     }

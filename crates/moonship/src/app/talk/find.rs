@@ -361,7 +361,7 @@ fn words(item: &Item) -> String {
         }
         "text" | "thought" => {
             let mut out = String::new();
-            shown(&markdown::parse(item.str("text"), item.open()), &mut out);
+            shown(&super::visual::blocks(item.str("text"), item.open()), &mut out);
             out
         }
         "step" => format!("{} {} {}", item.str("about"), item.str("title"), item.str("what")),
@@ -405,6 +405,10 @@ pub(super) fn shown(blocks: &[Block], out: &mut String) {
             Block::List { items, .. } => items.iter().for_each(|item| shown(&item.blocks, out)),
             Block::Notes(notes) => notes.iter().for_each(|note| shown(&note.blocks, out)),
             Block::Rule => {}
+            Block::Page(page) => {
+                out.push_str(&page.title);
+                out.push('\n');
+            }
             Block::Table { head, rows, .. } => {
                 for row in std::iter::once(head).chain(rows) {
                     for cell in row {

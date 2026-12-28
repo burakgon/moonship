@@ -343,7 +343,8 @@ impl Talk {
                 "user" => break,
                 "ask" => return Some(format!("Asked: {}", item.str("title"))),
                 "text" if item.inside.is_none() => {
-                    let line = item.str("text").lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' '])).find(|l| !l.is_empty())?;
+                    let said = super::visual::said(item);
+                    let line = said.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' '])).find(|l| !l.is_empty()).unwrap_or("A page");
                     return Some(if steps > 0 { format!("{} · {line}", super::feed::of_steps(steps)) } else { line.to_owned() });
                 }
                 "step" if item.inside.is_none() => steps += 1,

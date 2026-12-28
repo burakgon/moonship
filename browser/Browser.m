@@ -714,6 +714,9 @@ static NSSet<NSNumber *> *hiddenCommands;
 static BOOL menuDestination(NSString *url) {
   return [url hasPrefix:@"chrome://"] && [menuURLs.allValues containsObject:url];
 }
+// The pages the window wrote and had us show: no other file opens here, and
+// to an agent these are none it may work with.
+static NSMutableSet<NSString *> *writtenPages;
 
 static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
                         cef_request_t *request, int gesture, int redirect) {
@@ -726,6 +729,7 @@ static int beforeBrowse(cef_request_handler_t *self, cef_browser_t *browser, cef
     BOOL internal = [url hasPrefix:@"chrome://"] || [url hasPrefix:@"chrome-extension://"];
     BOOL fromChrome = [page.address hasPrefix:@"chrome://"];
     deny = !(webURL(url) || [url isEqual:@"about:blank"] || [url hasPrefix:@"blob:"] ||
+             [writtenPages containsObject:url] ||
              (internal && (gesture || fromChrome || (redirect && [page.address hasPrefix:@"chrome-extension://"]))) ||
              ([url isEqual:page.address] && menuDestination(url)));
     if (raw)
@@ -1421,7 +1425,8 @@ static Page *newPage(NSView *home, unsigned opener, NSString *url, NSString *ori
     *error = @"Moonship is closing";
     return nil;
   }
-  if (!webURL(url) && ![url isEqual:@"about:blank"] && !menuDestination(url)) {
+  if (!webURL(url) && ![url isEqual:@"about:blank"] && !menuDestination(url) &&
+      ![writtenPages containsObject:url]) {
     *error = @"Expected an HTTP or HTTPS URL";
     return nil;
   }
@@ -1904,7 +1909,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // What this adapter can do, for the window to offer.
   if ([op isEqual:@"features"])
-    return "profiles import elements sound errors downloads find computers";
+    return "profiles import elements sound errors downloads find computers files";
   if ([op isEqual:@"profiles"]) {
     NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *list = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
@@ -2052,13 +2057,15 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // A page opened from a Terminal: its number. "open-in PROFILE FROM URL"
   // and "new-in PROFILE FROM" open it in a profile; else it is the one of
-  // the Terminal's project, or the default.
-  if ([op isEqual:@"open-in"] || [op isEqual:@"new-in"]) {
+  // the Terminal's project, or the default. "show" is "open" for a file the
+  // window wrote.
+  if ([op isEqual:@"open-in"] || [op isEqual:@"show-in"] || [op isEqual:@"new-in"]) {
     if (tokens.count < 3)
       return NULL;
     NSString *profile = tokens[1];
     NSUInteger skip = op.length + profile.length + 2;
-    request = [([op isEqual:@"open-in"] ? @"open " : @"new ") stringByAppendingString:[request substringFromIndex:skip]];
+    NSString *word = [op substringToIndex:op.length - @"-in".length];
+    request = [word stringByAppendingString:[request substringFromIndex:skip - 1]];
     tokens = [request componentsSeparatedByString:@" "];
     op = tokens.firstObject;
     profileNext = profileOffered(profile);
@@ -2090,14 +2097,20 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     assistPump();
     return "ok";
   }
-  if ([op isEqual:@"open"] || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
+  BOOL file = [op isEqual:@"show"];
+  if ([op isEqual:@"open"] || file || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
     unsigned opener = tokens.count > 1 ? [tokens[1] intValue] : 0;
     NSString *url = @"about:blank";
     NSString *error = nil;
     NSString *profile = profileNext ?: profileFor(opener, nil, &error);
     profileNext = nil;
-    if ([op isEqual:@"open"] && tokens.count > 2)
+    if (([op isEqual:@"open"] || file) && tokens.count > 2)
       url = [request substringFromIndex:op.length + [tokens[1] length] + 2];
+    if (file && [url hasPrefix:@"file:///"]) {
+      if (!writtenPages)
+        writtenPages = [NSMutableSet set];
+      [writtenPages addObject:url];
+    }
     if ([op isEqual:@"reopen"]) {
       NSMutableDictionary *last = lastClosed(home, tokens.count > 2 ? computerOf(tokens[2]) : @"");
       if (!last)

@@ -693,7 +693,10 @@ impl StandIn {
         self.next += 1;
         let number = 500_000 + self.next;
         let host = address.split("://").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default();
-        let title = if host.is_empty() { "New Page".into() } else { host.to_owned() };
+        // A file goes by the title that stands in it.
+        let file = address.strip_prefix("file://").and_then(|path| std::fs::read_to_string(path).ok());
+        let titled = file.as_deref().and_then(|page| page.split_once("<title>")?.1.split_once("</title>")).map(|(title, _)| title.to_owned());
+        let title = titled.unwrap_or_else(|| if host.is_empty() { "New Page".into() } else { host.to_owned() });
         let profile = profile.unwrap_or_else(|| if self.new_pages.is_empty() { "default".into() } else { self.new_pages.clone() });
         self.pages.push(Fake {
             number,
@@ -734,15 +737,15 @@ impl StandIn {
     /// The words of the browser's profiles and pages' marks.
     fn ask_more(&mut self, view: View, parts: &[&str], words: &str) -> Option<String> {
         Some(match parts {
-            ["features"] => "profiles import elements sound errors downloads find computers".into(),
+            ["features"] => "profiles import elements sound errors downloads find computers files".into(),
             ["computers", ..] => {
                 self.computers = words.get("computers ".len()..).unwrap_or_default().to_owned();
                 String::new()
             }
             ["computer-of", n] => self.page(n).map(|page| page.computer().to_owned()).unwrap_or_default(),
-            ["open-in", profile, from, url] => {
+            [word @ ("open-in" | "show-in"), profile, from, url] => {
                 let number = self.add_in(view, url, String::new(), Some((*profile).to_owned()));
-                self.done.push(format!("open-in {profile} {from} {url}"));
+                self.done.push(format!("{word} {profile} {from} {url}"));
                 number.to_string()
             }
             // At once, whatever its site has to say, and for good.
@@ -874,7 +877,7 @@ impl StandIn {
             return answer;
         }
         let answer = match parts[..] {
-            ["open", _, url] => self.add(view, url, String::new()).to_string(),
+            ["open" | "show", _, url] => self.add(view, url, String::new()).to_string(),
             ["new", _] => self.add(view, "about:blank", String::new()).to_string(),
             ["closed", ref of @ ..] => {
                 let of = of.first().and_then(|of| of.strip_prefix('@')).unwrap_or_default();

@@ -113,7 +113,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
             if ended_turn(conv, item).is_none() {
                 return all;
             }
-            if side_of(conv).is_some() && !item.str("text").trim().is_empty() {
+            if side_of(conv).is_some() && !super::visual::said(item).trim().is_empty() {
                 all.push(Action { id: ADD.into(), icon: Icon::Chat, words: Some("Add to the Chat".into()), tip: "Quote this answer in the field of the chat it was asked beside".into() });
             }
             if can(conv, "fork") && side_of(conv).is_none() {
@@ -139,7 +139,7 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
         FORK => Ask::Fork { terminal, item: item.to_owned() },
         ADD => {
             let Some(chat) = side_of(&talk.conv) else { return };
-            Ask::Add { terminal, chat: chat.to_owned(), text: it.str("text").to_owned() }
+            Ask::Add { terminal, chat: chat.to_owned(), text: super::visual::said(it).into_owned() }
         }
         _ => return,
     };

@@ -30,6 +30,7 @@ use super::ran::{self, Sign};
 use super::several;
 use super::text::{self, Ink, Laid, Line, Run};
 use crate::app::{glyphs::{Size, Style}, icons::Icon, page, text_field::visible};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -272,13 +273,13 @@ fn is_setup(id: &str) -> bool {
 /// step ran or looked at. A command leaves out the `cd` into the chat's own
 /// folder, as its line does; one whose line has the way into another
 /// repository is copied as it ran.
-pub fn copied(item: &Item) -> &str {
+pub fn copied(item: &Item) -> Cow<'_, str> {
     match item.kind.as_str() {
         "step" => {
             let what = item.str("what");
-            line_of(item).filter(|line| what.is_empty() || what.ends_with(line)).unwrap_or(what)
+            line_of(item).filter(|line| what.is_empty() || what.ends_with(line)).unwrap_or(what).into()
         }
-        _ => item.str("text"),
+        _ => super::visual::said(item),
     }
 }
 
@@ -554,7 +555,7 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             drawing::said(&markdown::typed(words, own), most, parts)
         }
         Lay::Markdown(room) | Lay::Report(room) => {
-            let mut blocks = markdown::parse(written(item), item.open());
+            let mut blocks = super::visual::blocks(written(item), item.open());
             super::paths::link(&mut blocks, item);
             super::pulls::numbers::link(&mut blocks, item);
             Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, parts) }
@@ -1737,7 +1738,8 @@ impl<'a> Builder<'a> {
         // A command's line leaves out the `cd` into the chat's own folder,
         // names another repository by the way there, and has no room for
         // all: opened, the command stands whole over its output.
-        let whole = copied(item).trim_end();
+        let whole = copied(item);
+        let whole = whole.trim_end();
         let what = line_of(item).unwrap_or(whole).trim_end().lines().next().unwrap_or_default().to_owned();
         let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };

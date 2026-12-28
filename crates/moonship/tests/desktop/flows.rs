@@ -37,6 +37,8 @@ mod conversations;
 mod starting;
 #[path = "drawings.rs"]
 mod drawings;
+#[path = "drawn.rs"]
+mod drawn;
 #[path = "dropping.rs"]
 mod dropping;
 #[path = "earlier.rs"]

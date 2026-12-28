@@ -42,7 +42,12 @@ impl Viewer {
     /// takes for that.
     pub(super) fn opens_on(&mut self, view: View, computer: &str, from: u32, url: Option<&str>) -> Result<String, String> {
         self.browser_of(view, computer)?;
-        let (kind, url) = url.map_or(("new", String::new()), |url| ("open", format!(" {url}")));
+        let (kind, url) = match url {
+            None => ("new", String::new()),
+            // A file, which a page is only where this App wrote it.
+            Some(url) if super::drawn::is_ours(url) => ("show", format!(" {url}")),
+            Some(url) => ("open", format!(" {url}")),
+        };
         Ok(if computer == "local" { format!("{kind} {from}{url}") } else { format!("{kind}-in @{computer} {from}{url}") })
     }
 

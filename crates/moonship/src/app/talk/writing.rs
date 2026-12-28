@@ -760,6 +760,10 @@ impl Talk {
                 true
             }
             "pull" => self.pull_told(request, answer),
+            "visual" => {
+                self.page_told(request, answer);
+                true
+            }
             "find" => {
                 if request.str("of").is_some() {
                     self.messages_told(answer);
@@ -2025,7 +2029,8 @@ impl Talk {
     /// Reply: the first lines of a message, quoted in the field.
     pub fn reply(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
-        let lines: Vec<&str> = item.str("text").lines().filter(|l| !l.trim().is_empty()).collect();
+        let said = super::visual::said(item);
+        let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
         if lines.is_empty() {
             return;
         }

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <sched.h>
+#include <set>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -773,6 +774,10 @@ static void CEF_CALLBACK loadFailed(cef_load_handler_t *, cef_browser_t *browser
   redrawPage(page);
 }
 
+// The pages the window wrote and had us show: no other file opens here, and
+// to an agent these are none it may work with.
+static std::set<std::string> writtenPages;
+
 static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *browser,
                                      cef_frame_t *frame, cef_request_t *request, int gesture,
                                      int redirect) {
@@ -791,6 +796,7 @@ static int CEF_CALLBACK beforeBrowse(cef_request_handler_t *, cef_browser_t *bro
   if (page)
     forgetSignIns(page);
   bool allowed = webURL(url) || url == "about:blank" || prefixed(url, "blob:") || inspector ||
+                 writtenPages.count(url) ||
                  (internal && (gesture || fromChrome || typed));
   if (page && allowed)
     captureDismiss(page);
@@ -1525,7 +1531,7 @@ static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, st
     error = "Moonship is closing";
     return nullptr;
   }
-  if (!webURL(url) && url != "about:blank" && !internal) {
+  if (!webURL(url) && url != "about:blank" && !internal && !writtenPages.count(url)) {
     error = "Expected an HTTP or HTTPS URL";
     return nullptr;
   }
@@ -2218,7 +2224,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // What this host can do beside the rest, for the window to offer.
   if (op == "features")
-    return "computers";
+    return "computers files";
   // The computers whose browsers are used here: their folders and doors.
   if (op == "computers") {
     actionResult = setComputers(request.substr(op.size()));
@@ -2336,19 +2342,24 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   }
   // A page opened from a Terminal: its number. "open-in BROWSER FROM URL" and
   // "new-in BROWSER FROM" say which browser it is in, else it is this one's.
-  bool named = op == "open-in" || op == "new-in", blank = op == "new" || op == "new-in";
-  if (op == "open" || blank || op == "reopen" || named) {
+  // "show" is "open" for a file the window wrote.
+  bool file = op == "show" || op == "show-in";
+  bool named = op == "open-in" || op == "show-in" || op == "new-in";
+  bool blank = op == "new" || op == "new-in";
+  if (op == "open" || op == "show" || blank || op == "reopen" || named) {
     const size_t from = named ? 2 : 1;
     unsigned opener =
         tokens.size() > from ? (unsigned)strtoul(tokens[from].c_str(), nullptr, 10) : 0;
     std::string url = "about:blank", computer = named ? browserOf(1) : "";
-    if (op == "open" || op == "open-in") {
+    if (op == "open" || op == "open-in" || file) {
       if (tokens.size() < from + 2)
         return nullptr;
       size_t skip = op.size() + 1;
       for (size_t i = 1; i <= from; i++)
         skip += tokens[i].size() + 1;
       url = request.substr(skip);
+      if (file && prefixed(url, "file:///"))
+        writtenPages.insert(url);
     }
     if (op == "reopen") {
       computer = browserOf(2);

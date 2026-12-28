@@ -24,6 +24,7 @@ Use these variables, which follow the person's theme, also when it changes while
 
 - Give each a fallback, so that the file reads well in any browser: `background: var(--background, #fff); color: var(--foreground, #171717)`. Never set these names yourself.
 - Charts use `--chart-1` to `--chart-6`. A script reads one with `getComputedStyle(document.documentElement).getPropertyValue('--chart-1').trim() || '#2563eb'`.
+- Lines, arrows and axes of a drawing use `--muted-foreground`: `--border` is so faint that it only suits the edge of a box.
 - A mock-up with colours of its own keeps them inside its own element.
 
 ## Show it

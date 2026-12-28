@@ -15,8 +15,9 @@
 //! are given it as they draw it: read from the folder of this conversation,
 //! or of the one it was before it went on as a copy, whose steps say where
 //! that was.
+pub mod colours;
+pub mod large;
 pub mod line;
-mod colours;
 mod document;
 mod markup;
 mod pictures;
