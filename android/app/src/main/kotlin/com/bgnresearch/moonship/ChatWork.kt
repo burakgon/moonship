@@ -450,7 +450,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val why = json.optString("why")
     val flow = remember(item) { FlowPart.of(json) }
     val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty() || json.optJSONObject("list") != null ||
-        flow.isNotEmpty() || findsPlaces(item) || json.has("hits")
+        flow.isNotEmpty() || findsPlaces(item) || json.has("hits") || givesMore(item)
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
     val stop = doing && (stops(item) || room.stopsLine(item))
@@ -544,7 +544,13 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
     val diff = json.optString("diff")
     val hits = remember(item) { SearchHits.of(json) }
     HitsAsked(room, item)
+    WholeAsked(room, item)
+    val read = remember(item) { ReadLines.of(json) }
+    val links = remember(item) { FoundLink.all(json) }
+    if (json.has("input")) GivenBody(item)
     when {
+        read != null -> ReadBody(room, item, pathFrom(room.folder(session), json.optString("what").lineSequence().first().trim()), read, link)
+        links.isNotEmpty() -> LinksBody(item, links, link)
         diff.isNotEmpty() -> {
             // Why it could not be made stands over what it was to be.
             if (item.state != "done" && item.state != "doing" && item.out.isNotBlank()) WorkBox(wide = true) {
