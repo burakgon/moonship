@@ -10,6 +10,7 @@
 //! the agent hears nothing of that.
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
+use super::beside::{ALONG, TWICE};
 use super::feed::line_text;
 use super::in_turn::{self, InTurn};
 use super::markdown::{self, Span};
@@ -575,7 +576,13 @@ impl Talk {
 
     /// What the field says while it is empty and takes one's own answer.
     pub(super) fn own_hint(&self) -> &'static str {
-        if self.question().is_some_and(|q| q.arr("choices").is_empty()) { "Answer in your own words" } else { "Or answer in your own words" }
+        let (Some(q), Some(a)) = (self.question(), &self.asking) else { return "Or answer in your own words" };
+        match () {
+            () if q.arr("choices").is_empty() => "Answer in your own words",
+            () if a.beside_a_choice(a.question, &q) => "Add a note to your choice",
+            () if a.notes && !q.flag("many") => "Or answer in your own words, or add a note to a choice",
+            () => "Or answer in your own words",
+        }
     }
 
     /// Whether one's own answer the field shows has the keys: it is written
@@ -604,10 +611,12 @@ impl Talk {
         let Some(q) = self.question().filter(|q| q.flag("own")) else { return };
         let Some(a) = &mut self.asking else { return };
         a.due = None;
+        // Beside a choice they are a note, and the choice stays.
+        let beside = a.beside_a_choice(a.question, &q);
         let Some(own) = a.own.get_mut(a.question) else { return };
-        own.on = true;
+        own.on = !beside;
         (a.at, a.pointed, a.reveal, a.writing) = (q.arr("choices").len(), true, true, true);
-        if !q.flag("many") {
+        if !q.flag("many") && !beside {
             a.choose_none();
         }
     }
@@ -643,7 +652,8 @@ impl Talk {
     }
 
     /// Chooses choice `n` of the question shown: one alone, or one more of
-    /// many.
+    /// many. One that stands is let go of by another press where words can go
+    /// beside it: they are the answer again then.
     fn pick(&mut self, n: usize) {
         let Some(q) = self.question() else { return };
         let Some(id) = q.arr("choices").get(n).and_then(|c| c.str("id")).map(str::to_owned) else { return };
@@ -657,7 +667,17 @@ impl Talk {
                 list.remove(at);
             }
             None if q.flag("many") => list.push(id),
-            _ => *list = vec![id],
+            Some(_) if !a.notes || a.chose.is_some_and(|chose| chose.elapsed() < TWICE) => {}
+            Some(_) => {
+                list.clear();
+                if let Some(own) = a.own.get_mut(a.question) {
+                    own.on = !own.blank();
+                }
+            }
+            None => {
+                *list = vec![id];
+                a.chose = Some(Instant::now());
+            }
         }
     }
 
@@ -665,7 +685,8 @@ impl Talk {
     /// stands alone, it is the answer. Of several the choice is seen before
     /// the next without an answer comes; with none left it waits for the
     /// button, which sends them all. So it does where something shows each
-    /// choice, unless this one was `seen`, as the row that Return takes is.
+    /// choice, unless this one was `seen`, as the row that Return takes is;
+    /// and where words stand that go beside it as a note.
     pub(super) fn option(&mut self, n: usize, seen: bool) {
         let Some(q) = self.question() else { return };
         if n >= q.arr("choices").len() {
@@ -677,8 +698,9 @@ impl Talk {
         }
         let Some(ask) = self.open_ask() else { return };
         let (count, ends) = (ask.j.arr("questions").len(), ends_several(ask));
+        let Some((stands, noted)) = self.asking.as_ref().map(|a| (a.chosen.get(a.question).is_some_and(|chosen| !chosen.is_empty()), a.note_of(a.question, &q).is_some())) else { return };
         match &mut self.asking {
-            _ if ends || !seen && shows(&q) => {}
+            _ if !stands || ends || noted && count == 1 || !seen && shows(&q) => {}
             Some(a) if count > 1 => {
                 if a.left_open(count).is_some() {
                     a.due = Some(Instant::now() + SEEN);
@@ -768,9 +790,12 @@ impl Talk {
             (a.said, a.unheard) = (Some(super::answers::LINGERS.to_owned()), true);
             return;
         }
-        let mut answers = J::obj();
+        let (mut answers, mut notes) = (J::obj(), J::obj());
         for (k, q) in questions.iter().enumerate() {
             let Some(id) = q.str("id") else { continue };
+            if let Some(note) = a.note_of(k, q) {
+                notes.set(id, note);
+            }
             let mut given: Vec<J> = a.chosen.get(k).cloned().unwrap_or_default().into_iter().map(J::from).collect();
             given.extend(a.own.get(k).filter(|own| own.on && !own.blank()).map(|own| J::from(own.words.field.value.trim())));
             if !given.is_empty() {
@@ -780,7 +805,11 @@ impl Talk {
         (a.said, a.told, a.unheard) = (None, true, false);
         let id = ask.id.clone();
         self.answer_sent = Some(Instant::now());
-        self.ask(J::obj().with("do", "answer").with("ask", id).with("answers", answers));
+        let mut request = J::obj().with("do", "answer").with("ask", id).with("answers", answers);
+        if !notes.members().is_empty() {
+            request.set("notes", notes);
+        }
+        self.ask(request);
     }
 
     /// Whether a key alone would choose or answer in the question shown.
@@ -1120,6 +1149,14 @@ impl Talk {
             let w = Rect { x: left, width: px(button_width(&name, "", false)).min(s.x - left - px(7.)), ..row };
             button(p, t, w, &name, "", Kind::Plain, hover.as_ref() == Some(&pick), false);
             hits.push((pick, w));
+            left += w.width + px(7.);
+        }
+        // That what is written goes with the choice.
+        if asking.note_of(asking.question, q).is_some() {
+            let along = Rect { x: left + px(if left > row.x { 5. } else { 0. }), width: px(text::wide(Style::Entry, ALONG)) + 2, ..row };
+            if along.x + along.width + px(10.) <= s.x {
+                p.text(along, ALONG, Style::Entry, Align::Start, c.secondary);
+            }
         }
         self.card_scroll = scroll;
         if let Some(a) = &mut self.asking {
@@ -1370,6 +1407,122 @@ mod tests {
             talk.composer.set("Then the tests");
             assert!(press(&mut talk, DIGITS[0], modifiers::OPTION, ""));
             assert_eq!((answers(&talk).as_deref(), talk.composer.text()), (Some(r#"{"q1":["red"]}"#), "Then the tests"));
+        }
+
+        /// A question whose agent takes words beside a choice.
+        fn noted(parts: usize) -> String {
+            format!(r#"{},"notes":true"#, question(parts))
+        }
+
+        /// The notes that went with the last answer.
+        fn notes(talk: &Talk) -> Option<String> {
+            talk.asked.iter().rfind(|(_, request)| request.str("do") == Some("answer")).and_then(|(_, request)| Some(request.get("notes")?.text()))
+        }
+
+        fn writes(talk: &mut Talk, words: &str) {
+            talk.write_own();
+            assert!(talk.field().insert(words));
+        }
+
+        /// The moment is over in which another press on a choice is the second
+        /// of a double click.
+        fn later(talk: &mut Talk) {
+            let a = talk.asking.as_mut().unwrap();
+            a.chose = a.chose.and_then(|chose| chose.checked_sub(TWICE));
+        }
+
+        /// Words written first go beside the choice that is made then: it
+        /// waits for the button instead of going alone, and the card says that
+        /// they go along.
+        #[test]
+        fn words_written_before_a_choice_are_a_note_to_it() {
+            let mut talk = asked(&noted(1));
+            assert_eq!(talk.own_hint(), "Or answer in your own words, or add a note to a choice");
+            writes(&mut talk, "a deep one");
+            press(&mut talk, DIGITS[1], modifiers::OPTION, "");
+            assert_eq!((at(&talk).2.as_str(), answers(&talk), talk.own_hint()), ("blue", None, "Add a note to your choice"));
+            let mut said = String::new();
+            talk.describe_cards(&mut said);
+            assert!(said.contains("talk-goes a 0 0 0 0 Your note goes along"), "{said}");
+            // Written on, it stays a note, and the choice stays.
+            assert!(talk.own_has_keys() && talk.field().insert(", like the sea"));
+            assert_eq!(at(&talk).2, "blue");
+            talk.answer_question();
+            assert_eq!((answers(&talk).as_deref(), notes(&talk).as_deref()), (Some(r#"{"q1":["blue"]}"#), Some(r#"{"q1":"a deep one, like the sea"}"#)));
+            // With nothing written a choice is the answer at once, as ever.
+            let mut talk = asked(&noted(1));
+            press(&mut talk, DIGITS[1], 0, "2");
+            assert_eq!((answers(&talk).as_deref(), notes(&talk)), (Some(r#"{"q1":["blue"]}"#), None));
+        }
+
+        /// A choice pressed again is let go of, and the words are an answer of
+        /// their own once more; the second press of a double click lets go of
+        /// nothing.
+        #[test]
+        fn a_choice_let_go_of_leaves_its_note_as_the_answer() {
+            let mut talk = asked(&noted(1));
+            writes(&mut talk, "neither of them");
+            talk.option(0, false);
+            talk.option(0, false);
+            assert_eq!((at(&talk).2.as_str(), answers(&talk)), ("red", None));
+            later(&mut talk);
+            talk.option(0, false);
+            assert_eq!((at(&talk).2.as_str(), answers(&talk)), ("", None));
+            talk.answer_question();
+            assert_eq!((answers(&talk).as_deref(), notes(&talk)), (Some(r#"{"q1":["neither of them"]}"#), None));
+            // Nothing is sent by a press that lets go of a choice alone.
+            let mut talk = asked(&noted(2));
+            talk.option(0, false);
+            seen(&mut talk);
+            talk.card_press(&Pick::Step(0));
+            later(&mut talk);
+            talk.option(0, false);
+            assert!(!seen(&mut talk) && at(&talk) == (0, None, String::new()) && answers(&talk).is_none(), "{:?}", at(&talk));
+        }
+
+        /// Of several questions each keeps its note, which stands after its
+        /// answer in the row at the card's foot; and where several answers can
+        /// be chosen, words are one more of them.
+        #[test]
+        fn each_of_several_questions_keeps_its_note() {
+            let many = r#""of":"choose","title":"Which?","notes":true,"questions":[{"id":"q1","header":"Metal","title":"Which metal?","own":true,"choices":[{"id":"gold","name":"Gold"},{"id":"tin","name":"Tin"}]},{"id":"q2","header":"Colours","title":"Which?","many":true,"own":true,"choices":[{"id":"red","name":"Red"},{"id":"blue","name":"Blue"}]}]"#;
+            let mut talk = asked(many);
+            talk.option(0, false);
+            seen(&mut talk);
+            assert_eq!(talk.own_hint(), "Or answer in your own words");
+            talk.option(1, false);
+            writes(&mut talk, "and green");
+            talk.card_press(&Pick::Step(0));
+            assert_eq!(talk.own_hint(), "Add a note to your choice");
+            writes(&mut talk, "a deep\none");
+            assert_eq!(at(&talk).2, "gold");
+            let in_turn = InTurn::of(talk.open_ask().unwrap(), talk.asking.as_ref().unwrap(), 720.).unwrap();
+            assert_eq!(in_turn.told().collect::<Vec<_>>(), ["Metal | Gold · “a deep one”", "Colours | Blue, and green"]);
+            talk.answer_question();
+            assert_eq!((answers(&talk).as_deref(), notes(&talk).as_deref()), (Some(r#"{"q1":["gold"],"q2":["blue","and green"]}"#), Some(r#"{"q1":"a deep\none"}"#)));
+        }
+
+        /// An agent that takes no words beside a choice gets the choice alone:
+        /// what was written stands in the field once it was taken, and not a
+        /// moment before; and what the field held is under it.
+        #[test]
+        fn words_put_aside_for_a_choice_are_in_the_field_once_that_was_taken() {
+            for (card, words) in [(question(1), "Then the tests\n\na deep one"), (noted(1), "Then the tests")] {
+                let mut talk = asked(&card);
+                talk.composer.set("Then the tests");
+                writes(&mut talk, "a deep one");
+                press(&mut talk, DIGITS[1], modifiers::OPTION, "");
+                if answers(&talk).is_none() {
+                    talk.answer_question();
+                }
+                assert_eq!((answers(&talk).as_deref(), talk.composer.text()), (Some(r#"{"q1":["blue"]}"#), "Then the tests"));
+                let key = talk.asked.iter().rfind(|(_, request)| request.str("do") == Some("answer")).unwrap().0.clone();
+                hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true}}"#)]);
+                assert_eq!(talk.composer.text(), words);
+                hears(&mut talk, &tells("a", &format!(r#"{card},"answer":{{"by":"here","answers":{{"q1":["blue"]}}}}"#), "answered"));
+                talk.follow_ask();
+                assert_eq!(talk.composer.text(), words);
+            }
         }
 
         /// What goes on stays over the field while a question asks, its open

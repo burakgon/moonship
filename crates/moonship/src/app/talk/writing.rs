@@ -647,6 +647,7 @@ impl Talk {
                     Some(error) => self.refused(request, given.as_ref().and_then(|given| given.str("text")), error),
                     // Taken: nothing of it is needed any more.
                     None => {
+                        self.gives_back(request.str("ask").unwrap_or_default());
                         self.answering.retain(|a| request.str("ask") != Some(a.ask.as_str()));
                         self.notes_went(request.str("words").unwrap_or_default());
                     }

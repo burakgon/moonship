@@ -1917,13 +1917,15 @@ fn refused(item: &Item) -> bool {
 
 /// What was answered to one question of a card, in words: the marks in a
 /// choice's name are read, that its agent recommended it is left out, and a
-/// person's own words stand as they are.
+/// person's own words stand as they are, in quotes where they went along as a
+/// note to the choice. After them the names of the files that went with it.
 fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<Span> {
     let plain = |text: &str| Span { text: text::as_is(text), ..Span::default() };
     // Answered in the Terminal: what, is told once all it asks is answered.
     let Some(answers) = answer.get("answers") else { return vec![plain("Answered")] };
+    let id = question.str("id").unwrap_or_default();
     let mut said: Vec<Span> = vec![];
-    for chosen in answers.arr(question.str("id").unwrap_or_default()).iter().filter_map(crate::chat::js::J::as_str) {
+    for chosen in answers.arr(id).iter().filter_map(crate::chat::js::J::as_str) {
         if !said.is_empty() {
             said.push(plain(", "));
         }
@@ -1931,6 +1933,14 @@ fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<S
             Some(name) => said.extend(super::markdown::words(&text::as_is(super::question::recommended(name).0)).into_iter().map(|s| Span { link: None, ..s })),
             None => said.push(plain(chosen)),
         }
+    }
+    let note = answer.get("notes").and_then(|notes| notes.str(id)).map(str::trim).filter(|note| !note.is_empty()).map(|note| format!("“{note}”"));
+    let files = answer.get("files").map_or(&[][..], |files| files.arr(id)).iter().filter_map(|file| file.str("name")).map(str::to_owned);
+    for more in note.into_iter().chain(files) {
+        if !said.is_empty() {
+            said.push(plain(" · "));
+        }
+        said.push(plain(&more));
     }
     if said.is_empty() { vec![plain("Skipped")] } else { said }
 }
@@ -2865,6 +2875,22 @@ mod tests {
         let item = Item::of(crate::chat::js::J::parse(ask).unwrap(), 1).unwrap();
         let (laid, _) = given(&item, item.j.get("answer").unwrap(), "you, here", 700.);
         assert_eq!(laid.lines.iter().map(line_text).collect::<String>(), "Which parts count?  The head, and `mine` · you, here");
+    }
+
+    /// What went beside a choice stands after it: the note in quotes, then
+    /// each file by its name; files alone are an answer too.
+    #[test]
+    fn the_note_and_the_files_that_went_with_an_answer_stand_after_it() {
+        let said = |answer: &str| {
+            let ask = format!(r#"{{"id":"a","kind":"ask","of":"choose","state":"answered","questions":[{{"id":"q1","title":"Where do they go?","choices":[{{"id":"p","name":"Files in the project"}}]}},{{"id":"q2","title":"How often?","choices":[]}}],"answer":{{"by":"here",{answer}}}}}"#);
+            let item = Item::of(crate::chat::js::J::parse(&ask).unwrap(), 1).unwrap();
+            given(&item, item.j.get("answer").unwrap(), "", 900.).0.lines.iter().map(line_text).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(r#""answers":{"q1":["p"]},"notes":{"q1":"One a week, not one a day "},"files":{"q1":[{"name":"page.jpg","path":"/w/page.jpg"}],"q2":[{"name":"one.csv"},{"name":"two.csv"}]}"#),
+            ["Where do they go?  Files in the project · “One a week, not one a day” · page.jpg", "How often?  one.csv · two.csv"]
+        );
+        assert_eq!(said(r#""answers":{"q1":["p"]},"notes":{"q1":" "}"#), ["Where do they go?  Files in the project", "How often?  Skipped"]);
     }
 
     #[test]

@@ -51,12 +51,17 @@ pub(super) fn stand(ask: &Item) -> bool {
 }
 
 /// What was answered to question `n` in words: the names of what was chosen,
-/// and one's own words.
+/// and one's own words, which stand in quotes where they are a note to it.
 pub(super) fn answer_of(asking: &Asking, n: usize, q: &J) -> String {
     let chosen = asking.chosen.get(n).map_or(&[][..], Vec::as_slice);
     let named = |id: &String| q.arr("choices").iter().find(|choice| choice.str("id") == Some(id)).and_then(|choice| choice.str("name")).map_or_else(|| id.clone(), |name| recommended(name).0.to_owned());
-    let own = asking.own.get(n).filter(|own| own.on && !own.blank()).map(|own| own.words.field.value.split_whitespace().collect::<Vec<_>>().join(" "));
-    chosen.iter().map(named).chain(own).collect::<Vec<_>>().join(", ")
+    let in_a_line = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let own = asking.own.get(n).filter(|own| own.on && !own.blank()).map(|own| in_a_line(&own.words.field.value));
+    let answer = chosen.iter().map(named).chain(own).collect::<Vec<_>>().join(", ");
+    match asking.note_of(n, q) {
+        Some(note) => format!("{answer} · “{}”", in_a_line(note)),
+        None => answer,
+    }
 }
 
 impl InTurn {

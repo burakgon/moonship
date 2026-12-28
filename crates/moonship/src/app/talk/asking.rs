@@ -153,6 +153,10 @@ pub struct Asking {
     pub folded: bool,
     /// Of what shows a choice, how far it was moved in its box.
     pub moved: super::preview::Moved,
+    /// Its agent takes words beside a choice, as a note to it (0.51); and when
+    /// the choice that stands was made.
+    pub notes: bool,
+    pub chose: Option<Instant>,
     /// Which of the files that stayed behind are copied after a yes, none at
     /// first; and whether several of them stand in a list.
     pub ticked: Behind,
@@ -477,6 +481,7 @@ impl Talk {
             }
         }
         let now = self.open_ask().map(|ask| (ask.id.clone(), ask.j.arr("questions").len(), super::answers::print(&ask.j)));
+        let notes = self.open_ask().is_some_and(|ask| ask.j.flag("notes"));
         // The same id can come to ask something else: what is asked in a
         // Terminal is first told in its Status's words, and is a question
         // with its answers once the screen was read.
@@ -500,8 +505,8 @@ impl Talk {
                 self.put_card_aside(over);
             } else {
                 let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
-                if carried.is_some() {
-                    self.asking = carried;
+                if let Some(carried) = carried {
+                    self.asking = Some(Asking { notes, ..carried });
                     return;
                 }
             }
@@ -512,17 +517,17 @@ impl Talk {
             return;
         };
         if let Some(asking) = self.back_at_card(&id, print.as_deref().unwrap_or_default()) {
-            self.asking = Some(asking);
+            self.asking = Some(Asking { notes, ..asking });
             return;
         }
         if let Some(asking) = print.as_deref().and_then(|print| self.taken_up(&id, print)) {
-            self.asking = Some(asking);
+            self.asking = Some(Asking { notes, ..asking });
             return;
         }
         let (now, guarded, next) = self.coming();
         let before = !self.composer.empty() || self.saying;
         self.card_scroll = 0.;
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], passed: vec![false; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], passed: vec![false; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), notes, ..Asking::default() });
     }
 
     /// A card that comes now: when, whether it holds keys typed as it
@@ -1308,6 +1313,9 @@ impl Talk {
             if let Some((a, own)) = asking.and_then(|a| Some((a, a.own.get(question).filter(|own| own.on || !own.blank())?))) {
                 let r = self.dock.field;
                 let _ = writeln!(out, "talk-own {} {} {} {} {} {} {}", ask.id, r.x, r.y, r.width, r.height, if a.writing { "written" } else if own.on { "kept" } else { "left" }, own.words.field.value.replace('\n', "⏎"));
+                if ask.j.arr("questions").get(question).is_some_and(|q| a.note_of(question, q).is_some()) {
+                    let _ = writeln!(out, "talk-goes {} 0 0 0 0 {}", ask.id, super::beside::ALONG);
+                }
             }
         }
         if let (Some(a), Some(ask)) = (self.approval(), self.open_ask()) {
