@@ -83,6 +83,7 @@ pub(crate) mod others;
 mod drafts;
 pub(crate) mod panel;
 mod parts;
+mod pasted_links;
 mod paths;
 mod pace;
 pub(crate) mod pills;
@@ -1317,7 +1318,7 @@ impl Talks {
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
                 files if !files.is_empty() && !talk.writes_apart() => talk.attach(&files),
-                _ => talk.paste(text),
+                _ => talk.paste_of(text, view.pasteboard_html().as_deref()),
             },
             Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
                 line.composing = text.clone();

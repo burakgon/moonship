@@ -1267,6 +1267,11 @@ impl View {
     pub fn private_pasteboard_html(self) -> Option<String> {
         self.at(|s| s.clipboard_html.borrow().clone())?
     }
+    /// The HTML beside the text that is pasted, where that is told at once:
+    /// the system's clipboard tells nothing so.
+    pub fn pasteboard_html(self) -> Option<String> {
+        self.private_pasteboard_html()
+    }
     /// Has the window's own pasteboard answer late, as the system's does:
     /// once `private_pasteboard_answers` says so. For tests.
     pub fn private_pasteboard_waits(self) {

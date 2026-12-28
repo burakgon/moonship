@@ -1854,6 +1854,9 @@ impl Talk {
         // while they still know where the words are from.
         let (text, unseen) = crate::chat::unseen::without(told.as_deref().unwrap_or(text));
         if self.pastes_key(&text) {
+        } else if !self.writes_apart() && self.line_written().is_none() && self.composer.links_chosen(&text) {
+            self.composer.recall = None;
+            self.after_edit();
         } else {
             self.paste_seen(&text);
         }

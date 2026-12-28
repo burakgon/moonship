@@ -1748,7 +1748,11 @@ impl View {
 
     /// The HTML beside that: for tests.
     pub fn private_pasteboard_html(self) -> Option<String> {
-        state_of(self.0).pasteboard_name.borrow().as_ref()?;
+        state_of(self.0).pasteboard_name.borrow().is_some().then(|| self.pasteboard_html())?
+    }
+
+    /// The HTML beside the text of the pasteboard Paste uses.
+    pub fn pasteboard_html(self) -> Option<String> {
         let kind = cf::string(HTML).ok()?;
         match self.pasteboard() {
             Ok(pasteboard) => text_of(pasteboard, &kind),
