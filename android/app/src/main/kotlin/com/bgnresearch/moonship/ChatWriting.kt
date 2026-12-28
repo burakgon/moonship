@@ -443,6 +443,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             try {
                 val file = read()
                 when {
+                    // The same one twice says no more to a question than once.
+                    one.card != null && taking()?.key == one.card && files.any { it.name == file.name && it.size == file.size } -> { file.file.delete(); return@launch }
                     // Another question is in front by now, or none.
                     one.card != null && taking()?.key != one.card -> if (!late(file, one.card)) share(shared.let { it.copy(files = it.files + file) })
                     editing?.key == one.of -> { files.add(file); keep.beside = written() }

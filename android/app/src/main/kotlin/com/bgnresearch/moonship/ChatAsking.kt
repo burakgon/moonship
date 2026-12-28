@@ -138,8 +138,6 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     private var going: Job? = null
     /** When a choice was last made. */
     private var choseAt = Long.MIN_VALUE / 2
-    /** How far the person came in the questions of the card in sight. */
-    private var reached: Pair<String, Int>? = null
 
     /** Another choice pressed in that time is for the same question, and is seen as long. */
     private fun goesOn() {
@@ -150,24 +148,16 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         }
     }
 
-    /** To the question before, with its choice or its own words as they were left; none before the first. */
-    fun back() {
-        val card = card as? ChatAsk.Question ?: return
-        val at = card.at(draft(card))
-        if (at == 0) return
-        if (reached?.let { it.first == card.item.id && it.second >= at } != true) reached = card.item.id to at
-        turnTo(card, at - 1)
-    }
+    /** To the question before, and to the one after. */
+    fun back() = go(-1, by = true)
+    fun forth() = go(1, by = true)
 
-    /** On again to one that was there before. */
-    fun forth() {
+    /** To question [to] of the card in sight, or as many further as that says ([by]), with its choice or its own words as they were left. */
+    fun go(to: Int, by: Boolean = false) {
         val card = card as? ChatAsk.Question ?: return
-        val next = card.at(draft(card)) + 1
-        if (reached?.let { it.first == card.item.id && next <= it.second } == true) turnTo(card, next)
-    }
-
-    private fun turnTo(card: ChatAsk.Question, at: Int) {
-        if (card.item.id in answering) return
+        val from = card.at(draft(card))
+        val at = if (by) from + to else to
+        if (at == from || at !in card.all.indices || card.item.id in answering) return
         going?.cancel()
         keeps(card)
         keeper.update(card.item.id, draft(card).copy(at = at))
@@ -354,18 +344,19 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val front = card.front(draft)
         val question = front.optString("id")
         val chosen = draft.chosen[question].orEmpty()
-        if (front.optBoolean("many")) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to if (choice in chosen) chosen - choice else chosen + choice)))
+        val skipped = draft.skipped - question
+        if (front.optBoolean("many")) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to if (choice in chosen) chosen - choice else chosen + choice), skipped = skipped))
         else if (card.notes && chosen == listOf(choice) && clock() - choseAt > TWICE && (writing.instead != null || !draft.own[question].isNullOrBlank() || !draft.files[question].isNullOrEmpty()))
             keeper.update(card.item.id, draft.copy(chosen = draft.chosen - question))
         else {
             choseAt = clock()
-            if (card.notes) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice))))
+            if (card.notes) keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), skipped = skipped))
             else {
                 leaves(draft.own[question])
-                keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question))
+                keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question, skipped = skipped))
             }
             // Where one can see what they would look like, each is looked at first.
-            if (!card.last(card.at(draft)) && choicesOf(front).all { ChatPreview.of(it) == null }) goesOn()
+            if (!card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }) goesOn()
         }
     }
 
@@ -394,13 +385,12 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     /** Whether there is something to give for the question in front. */
     fun answers(card: ChatAsk.Question): Boolean {
         val draft = draft(card)
-        val question = card.front(draft).optString("id")
-        return !draft.chosen[question].isNullOrEmpty() || !draft.own[question].isNullOrBlank() || !draft.files[question].isNullOrEmpty() || writing.instead != null
+        return draft.answers(card.front(draft).optString("id")) || writing.instead != null
     }
 
     /** The question in front is answered with its choice, or with what was written in the field for it; [skip] passes over it. Said from the
-     * field ([words]) the words are the answer, whatever is chosen, unless they can stand beside that. With the last of them all are given. While the
-     * agent does not ask it, it takes no answer and keeps all. */
+     * field ([words]) the words are the answer, whatever is chosen, unless they can stand beside that. Then the next comes that has none; once none is
+     * left all are given. While the agent does not ask it, it takes no answer and keeps all. */
     fun finish(skip: Boolean = false, words: Boolean = false) {
         if (card.let { it is ChatAsk.Question && it.item.id !in answering }) writing.feels(Felt.Heard)
         gives(skip, words)
@@ -413,8 +403,8 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         going?.cancel()
         var draft = draft(card)
         val at = card.at(draft)
-        val last = at == card.all.lastIndex
-        if (last && (keeper.lingers(id) || id !in line.state?.asks.orEmpty())) {
+        val next = card.left(draft)
+        if (next == null && (keeper.lingers(id) || id !in line.state?.asks.orEmpty())) {
             notTaken[id] = QuestionKeeper.LINGERS
             return
         }
@@ -423,18 +413,18 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val own = writing.instead
         if (skip) {
             leaves(draft.own[question], draft.files[question].orEmpty())
-            draft = draft.without(question).copy(chosen = draft.chosen - question)
+            draft = draft.without(question).copy(chosen = draft.chosen - question, skipped = draft.skipped + question)
         } else if (own != null && (words || many || card.notes || draft.chosen[question].isNullOrEmpty())) {
             draft = draft.with(question, own, writing.files.toList()).copy(chosen = if (many || card.notes) draft.chosen else draft.chosen - question)
             // They are kept with the question before they leave the field.
             keeper.update(id, draft)
             writing.given()
         }
-        if (last) {
+        if (next == null) {
             keeper.update(id, draft)
             return give(card, draft)
         }
-        keeper.update(id, draft.copy(at = at + 1))
+        keeper.update(id, draft.copy(at = next))
         turned()
         // As it was left, where it was there before.
         showOwn()

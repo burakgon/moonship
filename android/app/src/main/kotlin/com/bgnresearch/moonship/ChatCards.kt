@@ -142,6 +142,7 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     val json = card.json
     val ready = settled(room, card)
     val asked = remember(json) { Asked.of(json) }
+    val whose = remember(json) { AskedFor.of(json) }
     LaunchedEffect(asks.cut) { if (asks.cut && !asks.missed) asks.fetch() }
     val list = rememberLazyListState()
     val end = remember { BringIntoViewRequester() }
@@ -222,8 +223,9 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
             }
             // Some of what is asked in the agent's own Terminal is only answered there; and once an answer did not go, it can be.
             if (alone || asks.notTaken[card.id] != null) ToTerminal(room, card, main = alone)
-        }, content = if (!body) null else ({
-            AskedBody(asked, title.takeIf { head != it }, list, end, card.id, { scope.launch { toItsEnd() } }) { asks.saw(card) }
+        }, content = if (!body && whose == null) null else ({
+            if (whose != null) AskedForLine(room, whose)
+            if (body) AskedBody(asked, title.takeIf { head != it }, list, end, card.id, { scope.launch { toItsEnd() } }) { asks.saw(card) }
         }))
 }
 
@@ -318,7 +320,7 @@ internal class Asked(
             val folders = trustedIn(json)
             return Asked(file, gone, folders.singleOrNull()?.let(::lastPart)?.ifEmpty { null }, folders.takeIf { it.size > 1 }.orEmpty(),
                 what?.takeUnless { gone != null || file != null && file in it || folders.size > 1 },
-                inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
+                inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, AskedFor.why(json), words("partial"),
                 json.opt("plan") is String || (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
         }
     }

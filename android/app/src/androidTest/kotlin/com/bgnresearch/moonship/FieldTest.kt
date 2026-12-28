@@ -14,8 +14,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -136,7 +138,8 @@ internal class FieldTest {
             getJSONArray("questions").put(question("c2", "Tabs", "Split").getJSONArray("questions").getJSONObject(0).put("id", "q2"))
         }
         main { chat.asks(card) }
-        assertTrue(reads("Layout · 1 of 2"))
+        ui.onNodeWithTag("question-step-0").assertContentDescriptionEquals("Layout, 1 of 2").assertIsSelected()
+        ui.onNodeWithTag("question-step-1").assertContentDescriptionEquals("2, 2 of 2")
         shot("choices")
         ui.onNodeWithTag("choice-look-columns").performScrollTo()
         tap("choice-look-columns")

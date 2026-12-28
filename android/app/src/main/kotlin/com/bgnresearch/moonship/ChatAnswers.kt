@@ -15,14 +15,19 @@ internal data class QuestionDraft(
     /** Words that are the answer, or stand beside the choice that is, where the card takes both ([ChatAsk.Question.notes]). */
     val own: Map<String, String> = emptyMap(),
     val files: Map<String, List<ChatFile>> = emptyMap(),
+    /** The questions the person passed over: they are not come back to by themselves. */
+    val skipped: Set<String> = emptySet(),
 ) {
     /** One's own words, all of them, as they would go into the chat's field. */
     val words: String get() = own.keys.sorted().mapNotNull { own.getValue(it).trim().ifEmpty { null } }.joinToString("\n\n")
     /** All files, in the order of their questions. */
     val allFiles: List<ChatFile> get() = files.keys.sorted().flatMap { files.getValue(it) }
 
+    /** Whether anything was given for [question]. */
+    fun answers(question: String): Boolean = !chosen[question].isNullOrEmpty() || !own[question].isNullOrBlank() || !files[question].isNullOrEmpty()
+
     /** [words] and [added] given for [question] beside what it has. */
-    fun with(question: String, words: String, added: List<ChatFile>) = copy(
+    fun with(question: String, words: String, added: List<ChatFile>) = copy(skipped = skipped - question,
         own = if (words.isEmpty()) own else own + (question to joined(own[question].orEmpty(), words)),
         files = if (added.isEmpty()) files else files + (question to files[question].orEmpty() + added))
     /** Neither words nor files for [question]. */
@@ -32,6 +37,7 @@ internal data class QuestionDraft(
         .put("chosen", JSONObject().apply { for ((question, choices) in chosen) put(question, JSONArray(choices)) })
         .put("own", JSONObject().apply { for ((question, words) in own) put(question, words) })
         .apply { if (files.isNotEmpty()) put("files", JSONObject().apply { for ((question, all) in files) put(question, JSONArray(all.map { it.json() })) }) }
+        .apply { if (skipped.isNotEmpty()) put("skipped", JSONArray(skipped)) }
 
     companion object {
         fun of(json: JSONObject) = QuestionDraft(json.optInt("at"), json.optJSONObject("chosen").lists(),
@@ -40,7 +46,7 @@ internal data class QuestionDraft(
                 files.keys().asSequence().associateWith { question ->
                     files.optJSONArray(question)?.let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }.orEmpty().map(ChatFile::of).filter { it.file.isFile }
                 }.filterValues { it.isNotEmpty() }
-            }.orEmpty())
+            }.orEmpty(), json.optJSONArray("skipped")?.let { all -> (0 until all.length()).map(all::optString) }.orEmpty().toSet())
     }
 }
 

@@ -217,6 +217,14 @@ class ChatAnswerNotesTest {
         // A message takes as many as one likes.
         phone.asks.fold(true)
         assertTrue(phone.writing.takesMore)
+        // The same one twice says no more to a question than once.
+        phone.asks.fold(false)
+        phone.writing.remove(phone.writing.files.last())
+        val twice = File(folder.root, "again").apply { mkdir() }.let { File(it, "0.png") }.apply { writeText("0.png") }
+        phone.writing.take("0.png", {}) { ChatFile("0.png", "text/plain", twice.length(), twice) }
+        soon()
+        assertEquals(ChatWriting.ANSWER_FILES - 1, phone.writing.files.size)
+        assertFalse(twice.exists())
     }
 
     @Test fun filesOfAQuestionThatWentAreInTheFieldAndGoBackToItWithItsWords() = test {

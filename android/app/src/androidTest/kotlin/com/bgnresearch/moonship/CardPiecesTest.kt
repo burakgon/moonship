@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -200,7 +201,7 @@ internal class CardPiecesTest {
         ask(question("c1", "Keep", "Drop").also {
             it.getJSONArray("questions").put(question("c2", "Tabs", "Min", "Split").getJSONArray("questions").getJSONObject(0).put("id", "q2").put("many", true))
         })
-        fun place(number: Int) = ui.onNodeWithText(ui.activity.getString(R.string.chat_plan_of, number, 2), useUnmergedTree = true).assertIsDisplayed()
+        fun place(number: Int) = ui.onNodeWithTag("question-step-${number - 1}").assertIsDisplayed().assertIsSelected()
         place(1)
         press("choice-keep")
         press("question-answer")

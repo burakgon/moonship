@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.json.JSONObject
 
 /** A made-up chat at its own page, in a window whose size, theme, language and size of words can be changed while it stands: so one test presses a thing and, where a run
  * asks for pictures (`-e capture yes`), leaves one of it in each look. */
@@ -58,6 +59,8 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
     /** What a card takes no press before: it has stood there long enough for one to be meant. */
     fun settles() = Thread.sleep(450)
     fun reads(words: String) = ui.onAllNodesWithText(words, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** Whether it is the one that is chosen: a step, a tab. */
+    fun chosen(tag: String) = ui.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().any { it.config.getOrNull(SemanticsProperties.Selected) == true }
     /** All words that carry [tag], or stand in it. */
     fun words(tag: String): String = ui.onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString("\n") { it.text }
 
@@ -84,6 +87,9 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
         /** The phone in light and dark, a narrow one in Turkish, and large words. */
         val LOOKS = arrayOf(Look(), Look("dark"), Look("light", "tr", 360, 780), Look("dark", "en", 411, 860, 1.5f))
         val WIDE = Look("light", "en", 840, 700)
+        fun item(json: String) = JSONObject(json)
+        /** What the chat does since some moments. */
+        fun phase(name: String): JSONObject = JSONObject().put("phase", name).put("turn", JSONObject().put("began", System.currentTimeMillis() - 40_000))
         val SIDEWAYS = Look("dark", "tr", 840, 360)
     }
 }

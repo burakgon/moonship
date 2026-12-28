@@ -38,10 +38,16 @@ internal sealed interface ChatAsk {
         fun at(draft: QuestionDraft): Int = draft.at.coerceIn(0, all.lastIndex)
         fun front(draft: QuestionDraft): JSONObject = all[at(draft)]
 
-        /** Whether question [at] is the last that is asked: of its own, and of those that come one card at a time. Its answer sends what was given for all. */
-        fun last(at: Int): Boolean {
+        /** The first of its questions, from the one in front on and round again, that nothing was given for in [draft] and that was not passed over. */
+        fun left(draft: QuestionDraft): Int? {
+            val from = at(draft)
+            return (1 until all.size).map { (from + it) % all.size }.firstOrNull { one -> all[one].optString("id").let { !draft.answers(it) && it !in draft.skipped } }
+        }
+
+        /** Whether the answer to the question in front sends what was given for all: none of the others is left, nor of those that come one card at a time. */
+        fun last(draft: QuestionDraft): Boolean {
             val (number, count) = item.json.optInt("number") to item.json.optInt("count")
-            return if (all.size == 1 && number > 0 && count > 0) number >= count else at >= all.lastIndex
+            return if (all.size == 1 && number > 0 && count > 0) number >= count else left(draft) == null
         }
 
         /** Words of one's own for one of its questions are no answer to the next. */

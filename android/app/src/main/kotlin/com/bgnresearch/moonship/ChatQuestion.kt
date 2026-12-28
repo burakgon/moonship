@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -47,9 +48,9 @@ import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.scrolls
 import org.json.JSONObject
 
-/** A question of the agent's over the field, one at a time: its choices as rows, Skip and Answer, and the way back to the one before. What is written in
- * the field under it is the answer of one's own, or stands beside the choice where the card takes both, and its files with it; Answer takes it, and so does
- * the field's Send. Its arrow folds it to a line, and the field is for a message then. */
+/** A question of the agent's over the field, one at a time: its choices as rows, Skip and Answer, and the way back to the one before; of several their short names stand over it, each
+ * with what was answered, and lead to it. What is written in the field under it is the answer of one's own, or stands beside the choice where the card takes both, and its files with it;
+ * Answer takes it, and so does the field's Send. Its arrow folds it to a line, and the field is for a message then. */
 @Composable
 internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean, keys: CardKeys, modifier: Modifier, unfold: () -> Unit) {
     val asks = room.asks
@@ -72,6 +73,9 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     val asked = remember(written, wide) { AskedWords.of(written) { wide == 0 || least(it) <= wide } }
     val begins = remember(written) { AskedWords.begins(written) }
     val agent = asker(room)
+    val several = ask.all.size > 1
+    val last = ask.last(draft)
+    val whose = remember(card.json) { AskedFor.of(card.json) }
     val head = if (folded) begins else asked.title?.said ?: t(R.string.card_asks, agent)
     val link = LocalChatLink.current
     val scroll = rememberScrollState()
@@ -79,21 +83,29 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     fun choose(choice: String) { if (asks.takesPress) asks.choose(choice) }
     Keyed(keys, CardKeys.Does(enter = { if (can) finish(skip = false) }.takeIf { !folded }, back = asks::back.takeIf { !folded && at > 0 }, forth = asks::forth.takeIf { !folded },
         fold = { if (folded) unfold() else asks.fold(true) }))
+    // While one writes, what was chosen stands at the end of its line: the words go with that.
+    val picked = if (folded) chosenIn(front, draft).joinToString(", ").ifEmpty { null }?.let(QuestionStep::short) else null
     AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "question-${card.id}",
-        trailing = place(card, at)?.let { (number, count) -> listOfNotNull(headerOf(front), t(R.string.chat_plan_of, number, count)).joinToString(" · ") } ?: cardOf(room, card),
+        trailing = picked ?: place(card, at)?.takeIf { !several || folded }?.let { (number, count) -> listOfNotNull(headerOf(front), t(R.string.chat_plan_of, number, count)).joinToString(" · ") } ?: cardOf(room, card),
         folded = folded, unfold = unfold,
         spoken = if (folded || asked.title != null) t(R.string.card_asks_what, agent, head) else null, scrolls = false, fold = { asks.fold(true) },
         named = asked.title?.let { title -> { MdText(spans(title, link), link, style = Type.heading) } }, answers = {
             Refused(asks.notTaken[card.id], card.id)
             // With nothing to go on to, passing it over stops the agent.
-            val stops = at == ask.all.lastIndex && card.json.optString("skip") == "stop"
-            AnswerPair(t(if (stops) R.string.chat_stop else R.string.card_skip), t(if (ask.last(at)) R.string.card_answer else R.string.next), { finish(skip = true) },
+            val stops = (last || !several) && card.json.optString("skip") == "stop"
+            AnswerPair(t(if (stops) R.string.chat_stop else R.string.card_skip), t(if (last) R.string.card_answer else R.string.next), { finish(skip = true) },
                 { finish(skip = false) }, plainEnabled = ready, mainEnabled = ready && can, busy = waits, plainTag = "question-skip", mainTag = "question-answer",
                 onBack = asks::back.takeIf { at > 0 }, backTag = "question-back")
             ToTerminal(room, card, main = false)
         }) {
         val choices = choicesOf(front)
         val looks = remember(front) { choices.map(ChatPreview::of) }
+        if (whose != null) AskedForLine(room, whose)
+        if (several) {
+            val resources = LocalResources.current
+            val here = room.instead
+            QuestionSteps(QuestionStep.of(ask, draft, here, if (here == null) 0 else room.writing.files.size) { resources.getQuantityString(R.plurals.chat_files, it, it) }, at) { if (ready) asks.go(it) }
+        }
         // With more to read over them, or to see under them, the choices have somewhat more room.
         Column(Modifier.fillMaxWidth().heightIn(max = if (asked.rest.isEmpty() && looks.all { it == null }) most(200.dp) else most(320.dp, .45f)).scrolls(scroll)
             .then(if (many) Modifier else Modifier.selectableGroup()).onSizeChanged { wide = it.width }) {
@@ -133,12 +145,6 @@ private fun leastTable(): (MdBlock.Table) -> Int {
         }
     }
 }
-
-/** The word or two that name one of several questions; as many of them as stand beside a count. */
-private fun headerOf(question: JSONObject): String? = visible((question.opt("header") as? String).orEmpty().trim(), breaks = false).ifEmpty { null }
-    ?.let { if (it.length > HEADER) it.take(HEADER - 1).trimEnd() + "…" else it }
-
-private const val HEADER = 20
 
 /** Which of the cards that wait for an answer this is, where there are several: "1 of 3". */
 @Composable
