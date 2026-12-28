@@ -29,6 +29,26 @@ import Testing
         #expect(talk.asked("send").map { $0["text"] as? String } == ["Draw the ring"])
     }
 
+    /// Who locks the phone right after Send has sent it; what waits for its computer keeps nothing awake.
+    @Test func aMessageOnItsWayKeepsTheAppAwakeUntilItWasTaken() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let others = Awake.held
+        talk.holds = ["send"]
+        talk.feed.write("Draw the ring")
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("send").isEmpty }
+        #expect(Awake.held == others + 1)
+        talk.reply(to: "send")
+        try await talk.until { Awake.held == others }
+        #expect(talk.feed.outbox.isEmpty)
+        talk.lose()
+        talk.feed.write("And its shade")
+        try await talk.press("chat-send")
+        #expect(talk.feed.outbox.map(\.text) == ["And its shade"] && Awake.held == others)
+    }
+
     @Test func aMessageGoesThoughTheAppWasClosedMeanwhile() async throws {
         let talk = try await written("Draw the ring")
         defer { talk.end() }

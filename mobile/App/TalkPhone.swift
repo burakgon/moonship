@@ -65,10 +65,23 @@ enum PhoneHearing {
         return all.map { $0.identifier(.bcp47) }
     }
 
+    /// The system keeps the words of a language for the apps that asked for it, and each may have so many: with
+    /// all of them taken, the one asked for first goes.
+    fileprivate static func reserve(_ module: any SpeechModule) async {
+        guard let locale = (module as? any LocaleDependentSpeechModule)?.selectedLocales.first else { return }
+        let all = await AssetInventory.reservedLocales
+        guard !all.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else { return }
+        if all.count >= AssetInventory.maximumReservedLocales, let first = all.first {
+            await AssetInventory.release(reservedLocale: first)
+        }
+        _ = try? await AssetInventory.reserve(locale: locale)
+    }
+
     /// Fetches `language`; `told` says how far it is, from 0 to 1.
     static func fetch(_ language: String, told: @escaping @MainActor (Double) -> Void) async throws {
         let (all, here) = await recognizers(language)
         guard let module = all.first?.module(), !here else { return }
+        await reserve(module)
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
         let progress = request.progress
         let telling = Task {
@@ -87,15 +100,16 @@ struct PhoneEar: Ear {
     let recognizers: [PhoneHearing.Recognizer]
 
     func listen(
-        _ language: String, names: [String], tell: @escaping @MainActor (Heard) -> Void
+        _ language: String, names: [String], said: KeptSound?, tell: @escaping @MainActor (Heard) -> Void
     ) -> any Hearing {
-        PhoneListening(recognizers, names: names, tell: tell)
+        PhoneListening(recognizers, names: names, said: said, tell: tell)
     }
 }
 
 /// The phone hears one who talks: the microphone's sound goes to a recognizer, and its words come.
 @MainActor private final class PhoneListening: Hearing {
     private let names: [String]
+    let said: KeptSound?
     private let tell: @MainActor (Heard) -> Void
     private let microphone = Microphone()
     private var sound: AsyncStream<AnalyzerInput>.Continuation?
@@ -106,9 +120,14 @@ struct PhoneEar: Ear {
     /// When a word was heard last.
     private var heard = ContinuousClock.now
     private var (ending, over) = (false, false)
+    /// The first time after the phone was started the system takes a while to get ready.
+    var late: Duration? { analyzer == nil ? .seconds(20) : nil }
 
-    init(_ recognizers: [PhoneHearing.Recognizer], names: [String], tell: @escaping @MainActor (Heard) -> Void) {
-        (self.names, self.tell) = (names, tell)
+    init(
+        _ recognizers: [PhoneHearing.Recognizer], names: [String], said: KeptSound?,
+        tell: @escaping @MainActor (Heard) -> Void
+    ) {
+        (self.names, self.said, self.tell) = (names, said, tell)
         work = Task { await run(recognizers) }
     }
 
@@ -121,10 +140,10 @@ struct PhoneEar: Ear {
                 return end(.failed(.microphone))
             } catch {
                 // One that cannot begin leaves it to the next.
-                guard !over, !ending, settled.isEmpty, open.isEmpty, at + 1 < recognizers.count else {
+                guard !over, !ending || said != nil, settled.isEmpty, open.isEmpty, at + 1 < recognizers.count else {
                     return end(.failed(.other))
                 }
-                microphone.stop()
+                microphone.stop {}
             }
         }
         end(.failed(.language))
@@ -134,19 +153,26 @@ struct PhoneEar: Ear {
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
             throw CancellationError()
         }
-        guard !over, !ending else { return }
+        guard !over, !ending || said != nil else { return }
         // The microphone first: what is said until the recognizer is ready waits in the stream.
         let (stream, sound) = AsyncStream.makeStream(of: AnalyzerInput.self)
         self.sound = sound
-        try await microphone.start(as: format) { piece in
-            sound.yield(AnalyzerInput(buffer: piece))
-        } loud: { [weak self] loud in
-            Task { @MainActor in self?.hear(loud) }
-        } stops: { [weak self] in
-            Task { @MainActor in self?.finish() }
+        if let said {
+            for piece in said.pieces(as: format) { sound.yield(AnalyzerInput(buffer: piece)) }
+            sound.finish()
+            ending = true
+        } else {
+            try await microphone.start(as: format) { piece in
+                sound.yield(AnalyzerInput(buffer: piece))
+            } loud: { [weak self] loud in
+                Task { @MainActor in self?.hear(loud) }
+            } stops: { [weak self] in
+                Task { @MainActor in self?.finish() }
+            }
+            if over || ending { ends() } else { tell(.began) }
         }
-        if over || ending { microphone.stop() } else { tell(.began) }
         heard = .now
+        await PhoneHearing.reserve(module)
         let analyzer = SpeechAnalyzer(modules: [module])
         if !names.isEmpty {
             let context = AnalysisContext()
@@ -155,8 +181,11 @@ struct PhoneEar: Ear {
         }
         try await analyzer.start(inputSequence: stream)
         self.analyzer = analyzer
-        // Stopped before it was ready: what was said until then is written out.
-        if ending { try await analyzer.finalizeAndFinishThroughEndOfInput() }
+        // Stopped before it was ready: what was said until then is written out, and has its time from now on.
+        if ending {
+            tell(.words(settled: settled, open: open))
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+        }
         switch module {
         case let module as SpeechTranscriber:
             for try await one in module.results { take(String(one.text.characters), one.isFinal) }
@@ -169,10 +198,12 @@ struct PhoneEar: Ear {
     private func end(_ told: Heard) {
         guard !over else { return }
         over = true
-        microphone.stop()
-        sound?.finish()
+        ends()
         tell(told)
     }
+
+    /// Nothing more is recorded. What was by then is heard.
+    private func ends() { microphone.stop { [sound] in sound?.finish() } }
 
     private func take(_ words: String, _ isFinal: Bool) {
         guard !over else { return }
@@ -197,8 +228,7 @@ struct PhoneEar: Ear {
     func finish() {
         guard !over, !ending else { return }
         ending = true
-        microphone.stop()
-        sound?.finish()
+        ends()
         guard let analyzer else { return }
         Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
     }
@@ -206,19 +236,22 @@ struct PhoneEar: Ear {
     func cancel() {
         guard !over else { return }
         over = true
-        microphone.stop()
-        sound?.finish()
+        ends()
         work?.cancel()
         if let analyzer { Task { await analyzer.cancelAndFinishNow() } }
     }
 }
 
 /// The phone's microphone, in pieces of a twentieth of a second.
-final class Microphone: @unchecked Sendable {
+final class Microphone: Recorder, @unchecked Sendable {
     private let engine = AVAudioEngine()
-    private let queue = DispatchQueue(label: "microphone")
+    /// One for all of them: as one begins where another ends, the sound of the phone is let go before it is
+    /// taken again.
+    private static let queue = DispatchQueue(label: "microphone")
     private var watching = [any NSObjectProtocol]()
     private var runs = false
+    /// Hands on the last of its sound.
+    private var last: (() -> Void)?
 
     /// It could not be had.
     struct None: Error {}
@@ -230,7 +263,7 @@ final class Microphone: @unchecked Sendable {
         loud: @escaping @Sendable (Float) -> Void, stops: @escaping @Sendable () -> Void
     ) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            queue.async { [self] in
+            Self.queue.async { [self] in
                 do {
                     try begin(format, each, loud, stops)
                     done.resume()
@@ -262,6 +295,7 @@ final class Microphone: @unchecked Sendable {
             loud(SoundPieces.loud(piece))
             if let made = pieces.made(of: piece) { each(made) }
         }
+        last = { if let made = pieces.rest() { each(made) } }
         engine.prepare()
         try engine.start()
         let center = NotificationCenter.default
@@ -276,7 +310,12 @@ final class Microphone: @unchecked Sendable {
             center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in stops() })
     }
 
-    func stop() { queue.async { [self] in end() } }
+    func stop(then: @escaping @Sendable () -> Void) {
+        Self.queue.async { [self] in
+            end()
+            then()
+        }
+    }
 
     private func end() {
         watching.forEach(NotificationCenter.default.removeObserver)
@@ -285,6 +324,8 @@ final class Microphone: @unchecked Sendable {
         runs = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        last?()
+        last = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
@@ -296,16 +337,24 @@ final class SoundPieces: @unchecked Sendable {
 
     init(_ converter: AVAudioConverter, _ format: AVAudioFormat) { (self.converter, self.format) = (converter, format) }
 
-    func made(of piece: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        let most = Double(piece.frameLength) * format.sampleRate / piece.format.sampleRate
+    /// What is ready once this piece came: the system keeps the end of each until more comes, up to a
+    /// quarter of a second.
+    func made(of piece: AVAudioPCMBuffer) -> AVAudioPCMBuffer? { turned(piece, room: piece.frameLength) }
+
+    /// What was kept, once no more comes.
+    func rest() -> AVAudioPCMBuffer? { turned(nil, room: 16_384) }
+
+    private func turned(_ piece: AVAudioPCMBuffer?, room: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        let most = Double(room) * format.sampleRate / converter.inputFormat.sampleRate
         guard let made = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(most) + 32) else {
             return nil
         }
-        nonisolated(unsafe) var given: AVAudioPCMBuffer? = piece
+        nonisolated(unsafe) var given = piece
+        let isLast = piece == nil
         var wrong: NSError?
         converter.convert(to: made, error: &wrong) { _, status in
             guard let piece = given else {
-                status.pointee = .noDataNow
+                status.pointee = isLast ? .endOfStream : .noDataNow
                 return nil
             }
             given = nil

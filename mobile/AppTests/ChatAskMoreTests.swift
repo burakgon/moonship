@@ -301,6 +301,85 @@ import UIKit
         #expect(told.files == ["a": ["ring.png"]])
     }
 
+    /// Chosen for the next message and read only once a question was being answered, it goes with that
+    /// message and with no answer.
+    @Test func aFileChosenBeforeTheQuestionCameGoesWithTheNextMessage() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let picked = talk.feed.target()
+        let card = try await talk.ask(card("q1", ["Ring", "Box"]))
+        talk.feed.write("As here")
+        picked.add(file("ring.png"))
+        #expect(talk.feed.filesForCard.isEmpty && talk.feed.instead == "As here")
+        try await talk.until { talk.shows("chat-files-aside") }
+        // A choice goes on to the next question by itself.
+        try await talk.press("ask-choice-1")
+        try await talk.until { talk.feed.given(card).index == 1 }
+        #expect(talk.feed.given(card).files.isEmpty)
+        talk.feed.write("Of tin")
+        try await talk.press("ask-answer")
+        try await talk.until { talk.asks.isEmpty }
+        let told = try #require(given(talk).first)
+        #expect(told.answers == ["a": ["1"], "b": ["Of tin"]] && told.notes == ["a": "As here"] && told.files.isEmpty)
+        // Then it stands in the field again.
+        try await talk.until { talk.feed.attached.map(\.name) == ["ring.png"] && !talk.shows("chat-files-aside") }
+        #expect(talk.feed.draft.isEmpty)
+    }
+
+    /// And also where the question is not answered yet as that message goes, or the app ended meanwhile.
+    @Test(arguments: [false, true]) func thatFileGoesWithAMessageSentBeforeTheAnswer(ended: Bool) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let picked = talk.feed.target()
+        let card = try await talk.ask(card())
+        talk.feed.write("As here")
+        picked.add(file("ring.png"))
+        if ended {
+            talk.startAnew()
+            try await talk.reach()
+            try await talk.appear()
+            try await talk.until { talk.feed.asked != nil }
+            #expect(talk.feed.filesForCard.isEmpty && talk.feed.instead == "As here")
+        }
+        talk.feed.fold(card, true)
+        try await talk.until { talk.feed.attached.map(\.name) == ["ring.png"] && talk.feed.draft.isEmpty }
+        talk.feed.write("Look at this")
+        try await talk.press("chat-send")
+        try await talk.until { !talk.asked("send").isEmpty }
+        #expect((talk.asked("send").first?["files"] as? [Any])?.count == 1 && talk.asked("answer").isEmpty)
+        talk.feed.fold(card, false)
+        #expect(talk.feed.draft == "As here" && talk.feed.attached.isEmpty)
+    }
+
+    /// The chat is open in two windows, and the other hears first that the answer was taken: its files
+    /// went, and are in no field.
+    @Test func theFilesOfAnAnswerAreInNoFieldOfAnotherWindow() async throws {
+        let talk = try await ScriptedChat()
+        let other = try await ScriptedChat(chat: talk.chat)
+        defer {
+            other.end()
+            talk.end()
+        }
+        try await talk.appear()
+        try await other.reach()
+        for one in [other, talk] { _ = try await one.ask(card()) }
+        #expect(talk.feed.writing === other.feed.writing)
+        talk.feed.target().add(file("ring.png"))
+        talk.feed.write("As here")
+        talk.holds = ["answer"]
+        try await talk.press("ask-answer")
+        try await talk.until { !talk.asked("answer").isEmpty }
+        other.withdraw("q1", as: "answered", ["by": "iPad", "answers": ["a": ["As here"]]])
+        try await talk.until { other.feed.asked == nil && other.feed.questions.ask == nil }
+        #expect(talk.feed.attached.isEmpty && talk.feed.draft.isEmpty)
+        talk.withdraw("q1", as: "answered", ["by": "iPad", "answers": ["a": ["As here"]]])
+        talk.reply(to: "answer")
+        try await talk.until { talk.feed.writing.answers.isEmpty }
+        #expect(talk.feed.attached.isEmpty && talk.feed.draft.isEmpty)
+    }
+
     /// The app ended before it heard that its answer was taken: what the chat tells of it went.
     @Test func theFilesOfAnAnswerThatWentDoNotComeBackWithTheApp() async throws {
         let talk = try await ScriptedChat()

@@ -360,6 +360,18 @@
 "Downloading %@." = "%@ indiriliyor.";
 "%@ could not be downloaded. Try again." = "%@ indirilemedi. Yeniden deneyin.";
 "Cannot hear %@ by itself." = "%@ dilini kendi başına dinleyemez.";
+"Checking…" = "Bakılıyor…";
+"Nobody hears there yet. Choose who does in its window, in Settings under Voice." = "Orada henüz kimse dinlemiyor. Kimin dinleyeceğini o bilgisayarın penceresinde, Settings › Voice altında seçin.";
+"With %@, on that computer alone." = "%@ ile, yalnızca o bilgisayarda.";
+"With %@. What you say goes from there to %@." = "%1$@ ile. Söyledikleriniz oradan %2$@ hizmetine gider.";
+"Other Models" = "Diğer Modeller";
+"%@ is not connected. This iPad hears you meanwhile." = "%@ bağlı değil. Bu sırada sizi bu iPad dinliyor.";
+"%@ is not connected. This iPhone hears you meanwhile." = "%@ bağlı değil. Bu sırada sizi bu iPhone dinliyor.";
+"%@ was not reached. What you said is kept." = "%@ bilgisayarına ulaşılamadı. Söyledikleriniz saklandı.";
+"What you said is kept." = "Söyledikleriniz saklandı.";
+"Not all of it was written out. What you said is kept." = "Tümü yazıya dökülmedi. Söyledikleriniz saklandı.";
+"Your words come once you stop" = "Sözleriniz siz durunca yazılır";
+"Writing out what you said…" = "Söyledikleriniz yazılıyor…";
 "Your words are written into the field as you talk. Nothing goes to an agent before you send it." = "Siz konuştukça sözleriniz alana yazılır. Siz göndermeden ajana hiçbir şey gitmez.";
 "Already saved as %@." = "%@ olarak kayıtlı.";
 "Saved addresses changed. Review the computer again." = "Kayıtlı adresler değişti. Bilgisayarı yeniden gözden geçir.";
@@ -1898,6 +1910,8 @@
 "Opened in your browser." = "Tarayıcınızda açıldı.";
 "This is needed." = "Bu gerekli.";
 "This is no number." = "Bu bir sayı değil.";
+"This can be read as %@ or as %@. Write one of them." = "Bu, %@ ya da %@ olarak okunabilir. Birini yazın.";
+"Write it as %@." = "%@ olarak yazın.";
 "Only a whole number fits here." = "Buraya yalnızca tam sayı yazılabilir.";
 "This is no email address." = "Bu bir e-posta adresi değil.";
 "This is no address." = "Bu bir adres değil.";
@@ -2018,6 +2032,8 @@
 "Add another, or change this one" = "Başka bir bilgisayar ekleyin ya da bunu değiştirin";
 "With your password there" = "Oradaki parolanızla";
 "“%@” is no longer on this device. Choose it again." = "“%@” artık bu aygıtta değil. Yeniden seçin.";
+"“%@” goes with your next message." = "“%@” bir sonraki mesajınızla gidecek.";
+"%lld files go with your next message." = "%lld dosya bir sonraki mesajınızla gidecek.";
 "%lld files are no longer on this device. Choose them again." = "%lld dosya artık bu aygıtta değil. Yeniden seçin.";
 /* What closing a tab takes with it, and one that was not closed */
 "Its helper closes with it." = "Yardımcısı da onunla kapanır.";

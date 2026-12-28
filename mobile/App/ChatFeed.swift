@@ -173,9 +173,8 @@ final class ChatFeed {
     var foldedAsk: String?
     /// The next question comes once the choice for this one was seen.
     @ObservationIgnored var goingOn: Task<Void, Never>?
-    /// When a choice was pressed last, and the files of the answer that is on its way.
+    /// When a choice was pressed last.
     @ObservationIgnored var chose: ContinuousClock.Instant?
-    @ObservationIgnored var goes = Set<UUID>()
     /// What was pressed on a card, by its `stand`, while somebody talks: it waits for their last words.
     var pressed: String?
     @ObservationIgnored private var lingerEnd: Task<Void, Never>?
@@ -1848,7 +1847,7 @@ enum ChatSheet: Identifiable, Equatable {
 extension ChatFeed {
     /// The conversation's kept questions, read once its computer names it.
     func takeUpQuestions(chat: String) {
-        let before = questionsKey, key = "questions-" + chat
+        let before = questionsKey, key = ChatWriting.questions + chat
         guard key != before else { return }
         questionsKey = key
         stopLingering()
@@ -1859,11 +1858,12 @@ extension ChatFeed {
     }
 
     fileprivate func keepQuestions() {
-        guard let questionsKey else { return }
+        guard let questionsKey, !writing.isGone else { return }
         if questions == QuestionBook() {
             UserDefaults.standard.removeObject(forKey: questionsKey)
         } else if let data = try? JSONEncoder().encode(questions) {
             UserDefaults.standard.set(data, forKey: questionsKey)
+            writing.keepHome()
         }
     }
 
@@ -1917,6 +1917,7 @@ extension ChatFeed {
         stopLingering()
         put(questions.leave(field: draft))
         leaveFiles()
+        takeAside()
     }
 
     /// The conversation is over, or its Terminal gone, and no question of it
@@ -1937,6 +1938,7 @@ extension ChatFeed {
         put(questions.answered(item, field: draft))
         dropFiles(given: item)
         leaveFiles()
+        takeAside()
         return true
     }
 

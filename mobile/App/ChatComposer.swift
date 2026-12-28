@@ -286,6 +286,12 @@ struct ChatComposer<Over: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat-field-note")
         }
+        if !feed.writing.aside.isEmpty {
+            Text(verbatim: ChatWriting.waits(feed.writing.aside))
+                .font(.footnote).foregroundStyle(Ink.secondary).padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-files-aside")
+        }
         if !feed.writing.missing.isEmpty {
             Text(verbatim: KeptFile.gone(feed.writing.missing))
                 .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
@@ -363,9 +369,7 @@ struct ChatComposer<Over: View>: View {
 
     private var field: some View {
         let name = String(localized: "chat.field", defaultValue: "Message")
-        let hints =
-            feed.talk.phase == .listens
-            ? [String(localized: "You can talk now")] : feed.editing == nil ? feed.wanted : [name]
+        let hints = feed.talk.hint.map { [$0] } ?? (feed.editing == nil ? feed.wanted : [name])
         let proposed = feed.proposed
         // Typed by hand: the conversation's draft follows a moment after.
         return TextField(

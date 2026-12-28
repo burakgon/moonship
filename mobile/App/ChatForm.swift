@@ -101,6 +101,19 @@ struct ChatForm: Equatable {
         else { return nil }
         return number
     }
+
+    /// What a number may be that can be read two ways, a thousand times apart: "1,500" is a thousand and
+    /// a half to one person, and one and a half to another. nil where parts are written with that very
+    /// sign here (`part`), and for any other number. A field of `whole` numbers takes the first alone.
+    static func unclear(
+        _ words: String, whole: Bool, part: String = Locale.current.decimalSeparator ?? "."
+    ) -> ChatFormWrong? {
+        guard let parts = words.wholeMatch(of: /([+-]?[1-9]\d{0,2})([.,])(\d{3})/), whole || parts.2 != part else {
+            return nil
+        }
+        let all = String(parts.1 + parts.3)
+        return .unclear(all, whole ? nil : shown(number(words) ?? 0).replacing(".", with: part))
+    }
 }
 
 /// A form as far as it is filled in on this device. What stands in its fields is what is sent, and
@@ -147,6 +160,10 @@ struct ChatFormFill: Codable, Equatable {
         switch field.kind {
         case .number, .whole:
             guard let number = ChatForm.number(one) else { return .noNumber }
+            // What the server put in is as it means it.
+            if one != field.value.first, let unclear = ChatForm.unclear(one, whole: field.kind == .whole) {
+                return unclear
+            }
             if field.kind == .whole, number != number.rounded() { return .notWhole }
             if let min = field.min, number < min { return .under(ChatForm.shown(min)) }
             if let max = field.max, number > max { return .over(ChatForm.shown(max)) }
@@ -193,6 +210,8 @@ struct ChatFormFill: Codable, Equatable {
 /// What does not fit in a field of a form, said under it.
 enum ChatFormWrong: Equatable {
     case needed, noNumber, notWhole, noEmail, noAddress
+    /// The numbers that it may be, as they are to be written.
+    case unclear(String, String?)
     case under(String)
     case over(String)
     /// Letters of a text, and choices of several.
@@ -205,6 +224,9 @@ enum ChatFormWrong: Equatable {
         switch self {
         case .needed: String(localized: "This is needed.")
         case .noNumber: String(localized: "This is no number.")
+        case .unclear(let whole, let part?):
+            String(localized: "This can be read as \(whole) or as \(part). Write one of them.")
+        case .unclear(let whole, nil): String(localized: "Write it as \(whole).")
         case .notWhole: String(localized: "Only a whole number fits here.")
         case .noEmail: String(localized: "This is no email address.")
         case .noAddress: String(localized: "This is no address.")

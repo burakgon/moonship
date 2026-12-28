@@ -55,12 +55,7 @@ extension ChatFeed {
 
     /// The files in the field that are for the question in front: chosen while the field was
     /// for that, and not for a message.
-    var filesForCard: [Attachment] {
-        guard let taking, ChatAsk.takesMore(taking), extras.empty, editing == nil, let card = writing.card,
-            card == ChatAsk.takes(taking, question: given(taking).index)
-        else { return [] }
-        return attached
-    }
+    var filesForCard: [Attachment] { isAnswer ? attached : [] }
 
     /// The question that a file which is chosen now is for; nil for one of a message.
     var fileAsked: (card: String, question: String)? {
@@ -75,9 +70,9 @@ extension ChatFeed {
     /// with that question where the person went on to another meanwhile. One whose question went is
     /// a message's.
     func add(_ file: Attachment, for asked: (card: String, question: String)?) {
-        guard let asked, let taking, ChatAsk.takesMore(taking) else { return attached.append(file) }
+        guard let asked, let taking, ChatAsk.takesMore(taking) else { return addForMessage(file) }
         let isFront = asked.card == ChatAsk.takes(taking, question: given(taking).index)
-        guard isFront || questions.print.map(asked.card.hasPrefix) == true else { return attached.append(file) }
+        guard isFront || questions.print.map(asked.card.hasPrefix) == true else { return addForMessage(file) }
         let kept = questions.draft.files[asked.question] ?? []
         let there = isFront ? attached : writing.answers.filter { kept.contains($0.id) }
         // The same one twice is one.
@@ -93,6 +88,27 @@ extension ChatFeed {
             questions.draft.files[asked.question] = kept + [file.id]
             writing.answers.append(file)
         }
+    }
+
+    /// One of a message goes with no answer: where the field holds the answer to a question by the time
+    /// it was read, it waits beside that.
+    private func addForMessage(_ file: Attachment) {
+        if isAnswer { writing.aside.append(file) } else { attached.append(file) }
+    }
+
+    /// The field is a message's: what waited beside an answer stands there again.
+    func takeAside() {
+        guard !writing.aside.isEmpty, !isAnswer else { return }
+        attached += writing.aside
+        writing.aside = []
+    }
+
+    /// What stands in the field is given for the question in front, and any file there with it.
+    private var isAnswer: Bool {
+        guard let taking, ChatAsk.takesMore(taking), extras.empty, editing == nil, let card = writing.card else {
+            return false
+        }
+        return card == ChatAsk.takes(taking, question: given(taking).index)
     }
 
     /// The files in the field that are for a question are kept with it, and leave the field.
@@ -122,7 +138,7 @@ extension ChatFeed {
     /// Those of questions that are not asked any more stand in the field, with the words that
     /// were written for these.
     func leaveFiles() {
-        let held = goes.union(questions.draft.files.values.joined())
+        let held = writing.goes.union(questions.draft.files.values.joined())
         let left = writing.answers.filter { !held.contains($0.id) }
         guard !left.isEmpty else { return }
         writing.answers.removeAll { !held.contains($0.id) }
@@ -137,7 +153,7 @@ extension ChatFeed {
         else { return }
         var names = given.values.flatMap { ($0.array ?? []).compactMap { ($0["name"] ?? $0).string } }
         writing.answers.removeAll { file in
-            guard !goes.contains(file.id), let at = names.firstIndex(of: file.name) else { return false }
+            guard !writing.goes.contains(file.id), let at = names.firstIndex(of: file.name) else { return false }
             names.remove(at: at)
             return true
         }

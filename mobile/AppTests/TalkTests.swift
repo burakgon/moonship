@@ -9,6 +9,8 @@ import Testing
 @MainActor final class MadeUpEar: Ear {
     private final class Listening: Hearing {
         weak var ear: MadeUpEar?
+        let said: KeptSound?
+        init(_ said: KeptSound?) { self.said = said }
         func finish() { ear?.finished += 1 }
         func cancel() { ear?.cancelled += 1 }
     }
@@ -17,11 +19,18 @@ import Testing
     private(set) var names = [String]()
     private(set) var (finished, cancelled) = (0, 0)
     private(set) var tell: @MainActor (Heard) -> Void = { _ in }
+    /// What it is told was said before, and what it records of what is said now.
+    private(set) var told = [KeptSound?]()
+    var records: KeptSound?
+    var isLate = false
 
-    func listen(_ language: String, names: [String], tell: @escaping @MainActor (Heard) -> Void) -> any Hearing {
+    func listen(
+        _ language: String, names: [String], said: KeptSound?, tell: @escaping @MainActor (Heard) -> Void
+    ) -> any Hearing {
         asked.append(language)
+        told.append(said)
         (self.names, self.tell) = (names, tell)
-        let listening = Listening()
+        let listening = Listening(said ?? records)
         listening.ear = self
         return listening
     }
@@ -277,6 +286,21 @@ import Testing
         draft.talk.start(ear, "en-US")
         draft.close()
         #expect(ear.cancelled == 2 && Talk.now == nil && !draft.talk.isBusy)
+        #expect(!UIApplication.shared.isIdleTimerDisabled)
+    }
+
+    /// As over a screen that is watched in another window.
+    @Test func theScreenStaysLitForWhoeverElseNeedsIt() {
+        let (other, field) = (Field(), Field())
+        let talk = Talk(into: field)
+        LitScreen.keep(other, true)
+        talk.start(ear, "en-US")
+        talk.drop()
+        #expect(UIApplication.shared.isIdleTimerDisabled)
+        talk.start(ear, "en-US")
+        LitScreen.keep(other, false)
+        #expect(UIApplication.shared.isIdleTimerDisabled)
+        talk.drop()
         #expect(!UIApplication.shared.isIdleTimerDisabled)
     }
 

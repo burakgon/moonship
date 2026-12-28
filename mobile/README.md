@@ -64,7 +64,8 @@ too. For one that is not reached, **Why Can't I Connect?** says what was
 tried, what answered and what to look at.
 
 Removing a computer removes this phone there as well, and takes along the
-computers that only it leads to. Where the phone was removed on the computer,
+computers that only it leads to. With it goes all that you wrote and chose for
+its chats and did not send. Where the phone was removed on the computer,
 it says so, with **Connect Again**. A Mac lets a phone that was connected by
 its code in for up to 90 days, on private networks and Tailscale; **Remove…**
 in Settings › Computers and Phones there takes that back.
@@ -207,6 +208,14 @@ itself, Turkish and English among many languages, so nothing you say leaves it;
 a language may have to be downloaded the first time. Hold the microphone for
 another one. A call, the lock or another app ends it, and what you said until
 then stands in the field. The page of new work has the same microphone.
+
+One of your computers can hear instead, as it does for its own window: choose it
+under **Heard By**, in **Settings › Talk Instead of Typing**, where each says who
+hears there, a model on that computer alone or a service whose key it keeps. The
+sound goes to it over your own connection. Should that break, the phone goes on
+recording and the computer hears all of it once it is back; what nobody could
+write out stays with the field, for **Try Again**. While that computer is away
+the phone hears by itself, and says so.
 
 What you send goes to the top, and its answer is written under it, so that you
 read it from its beginning; the arrow at the foot leads to the end and follows

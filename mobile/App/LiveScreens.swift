@@ -161,10 +161,10 @@ struct LiveScreens: View {
         }
         // The phone does not lock over what is being watched.
         .onChange(of: model.playback.live && phase == .active, initial: true) { _, watching in
-            UIApplication.shared.isIdleTimerDisabled = watching
+            LitScreen.keep(model, watching)
         }
         .onDisappear {
-            UIApplication.shared.isIdleTimerDisabled = false
+            LitScreen.keep(model, false)
             model.leave()
         }
         .addsOver()

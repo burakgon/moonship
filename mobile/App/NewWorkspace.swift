@@ -2080,6 +2080,7 @@ extension Fleet {
             }
         }
         KeptFiles.sweep()
+        ChatWriting.sweep()
     }
 
     /// Goes into what was started where its page still waits for it, once it

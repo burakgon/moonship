@@ -397,7 +397,7 @@ While you talk, the field shows the level, the language and the time, and says s
 
 On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.
 
-On an iPhone or iPad the microphone stands beside Send in a chat and on the page of new work. The device hears by itself, with the recognizer of its system, and nothing you say leaves it; no service hears there, and your keys stay on your computers. Hold the microphone for the language and for who hears; **Settings › Talk Instead of Typing** has both, too.
+On an iPhone or iPad the microphone stands beside Send in a chat and on the page of new work. The device hears by itself, with the recognizer of its system, and nothing you say leaves it. Under **Heard By** you can have one of your computers hear instead, with the models and services it has: the sound goes to that computer over your own connection, and from there to a service only where it says so. Your keys stay on your computers. Hold the microphone for the language and for who hears; **Settings › Talk Instead of Typing** has both, too.
 
 ## Have an answer read aloud
 

@@ -29,8 +29,11 @@ extension ChatFeed {
     }
 
     /// What was filled in goes with its form once that was answered or taken back, unless the same
-    /// one asks again.
+    /// one asks again; and that a page was opened, with its card.
     func followForms() {
+        if !writing.pages.isEmpty {
+            for item in items where item.kind == "ask" && item.state != "open" { writing.pages.remove(item.id) }
+        }
         guard !writing.forms.isEmpty else { return }
         let forms = items.lazy.filter { $0.kind == "ask" && $0["of"]?.string == "form" }
         let asked = Set(forms.filter { $0.state == "open" }.compactMap { ChatForm($0)?.print })
@@ -41,8 +44,8 @@ extension ChatFeed {
 
     /// The page that a server's card leads to was opened from here: the card says so, and can be
     /// answered with that.
-    func openedPage(_ card: ChatItem) { opened.insert("page-" + card.id) }
-    func hasOpenedPage(_ card: ChatItem) -> Bool { opened.contains("page-" + card.id) }
+    func openedPage(_ card: ChatItem) { writing.pages.insert(card.id) }
+    func hasOpenedPage(_ card: ChatItem) -> Bool { writing.pages.contains(card.id) }
 }
 
 /// What a server that the agent works with asks its person, on the plane above the field: a form,

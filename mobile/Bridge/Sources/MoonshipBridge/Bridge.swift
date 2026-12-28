@@ -102,6 +102,8 @@ public final class Bridge {
         let single: Bool
         let blocksRecovery: Bool
         let blocksUpgrade: Bool
+        /// It takes what a person says.
+        let sounds: Bool
         enum Payload {
             case terminal, review, workspace, projects, document
             /// A chat's lines, as its program writes them: no frames.
@@ -167,6 +169,7 @@ public final class Bridge {
 
         init(_ single: Bool, request: Request? = nil, _ receive: @escaping Callback) {
             self.single = single
+            sounds = request?.hearsNow == true
             if case .attach = request, !single {
                 viewer = true
                 screenProgress = .now
@@ -201,6 +204,9 @@ public final class Bridge {
             case .profiles where request?.readsServers == true:
                 blocksRecovery = false
                 blocksUpgrade = single
+            case .hear where request?.hearsNow == true:
+                blocksRecovery = false
+                blocksUpgrade = true
             default:
                 blocksRecovery = single
                 blocksUpgrade = single
@@ -214,6 +220,7 @@ public final class Bridge {
                     // each may take its time.
                     case .terminal where request?.readsVersions == true: 45
                     case .terminal where request?.waitsForServers != nil: request?.waitsForServers ?? 0
+                    case .terminal where request?.hearsFor != nil: request?.hearsFor ?? 0
                     case .terminal: 20
                     // GitHub's own answers through the computer (0.31): as long as
                     // a window waits for a remote one (`projects/mod.rs`).
@@ -886,6 +893,14 @@ public final class Bridge {
             stream.window -= size
             transmit(Packet.make(2, id, Data(chunk)))
         }
+    }
+
+    /// Whether somebody is heard over this stream.
+    func sounds(on id: UInt32) -> Bool { streams[id]?.sounds == true }
+
+    /// Another frame on a stream that is open.
+    func more(_ frame: Data, on id: UInt32) {
+        if streams[id] != nil { transmit(Packet.request(frame, id: id, open: false)) }
     }
 
     public func request(_ request: Request) async throws -> Reply {

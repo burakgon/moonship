@@ -418,6 +418,11 @@ extension Fleet {
                             "\(name) is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones."
                     ))
         }
+        let going = [host] + behind(host)
+        let alone = !computers.contains { one in !going.contains { $0 === one } }
+        if going.contains(where: { ChatWriting.holds(of: $0.id, chats: chats(of: $0.id), alone: alone) }) {
+            all.append(String(localized: "Notes and messages you wrote there and did not send go too."))
+        }
         return all
     }
 
@@ -472,10 +477,15 @@ extension Fleet {
         }
     }
 
+    /// The conversations in its Terminals.
+    private func chats(of id: UUID) -> Set<String> {
+        Set((computers.first { $0.id == id }?.terminals.values).map { $0.compactMap(\.conversation) } ?? [])
+    }
+
     /// Nothing that was written for this computer is kept on this phone any more.
     private func forget(_ id: UUID) {
         (computers.first { $0.id == id }?.projects.shelf ?? .shared).forget(id)
-        ChatWriting.forget(of: id)
+        ChatWriting.forget(of: id, chats: chats(of: id), alone: !computers.contains { $0.id != id })
         list.forget(id)
         KeptLists.forget(id)
         Computer.forget(id)

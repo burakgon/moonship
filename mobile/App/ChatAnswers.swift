@@ -170,6 +170,7 @@ extension ChatFeed {
             if questions.ask != card.id { asking(card) }
             keepWords(for: card)
             writing.card = nil
+            takeAside()
             foldedAsk = card.id
         }
     }
@@ -199,6 +200,7 @@ extension ChatFeed {
         leaveOwn(id)
         questions.draft.files[id] = nil
         leaveFiles()
+        takeAside()
     }
 
     /// Written after a choice, words are the answer in its place, or a note to it.
@@ -251,10 +253,11 @@ extension ChatFeed {
         let given = questions.draft
         let told = ChatAnswer(card, given, files: writing.answers)
         questions.sent(card.id)
-        goes = Set(told.files.values.joined().map(\.id))
+        let writing = writing
+        writing.goes = Set(told.files.values.joined().map(\.id))
         Task {
             if await answer(card, told) { return }
-            goes = []
+            writing.goes = []
             put(questions.unsent(card.id, given, field: draft))
             leaveFiles()
             showOwn(card)
@@ -272,8 +275,9 @@ extension ChatFeed {
             var line = told.line(card.id)
             if let files = try await files(of: told) { line["files"] = files }
             try await session.request(session.seen(line))
-            writing.answers.removeAll { goes.contains($0.id) }
-            goes = []
+            writing.answers.removeAll { writing.goes.contains($0.id) }
+            writing.goes = []
+            takeAside()
             // Answered: nothing of it is carried nor kept. The next question
             // mostly comes before the chat says so.
             if questions.ask == card.id { questions.answered(print: QuestionBook.print(card)) }

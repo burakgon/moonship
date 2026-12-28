@@ -343,6 +343,8 @@ import Testing
     }
 
     @Test func aComputerSaysOnlyWhatIsTrueOfThisPhoneOnIt() async throws {
+        // Words of chats whose computer nobody knows would be those of the last one.
+        ChatWriting.forget(of: UUID(), alone: true)
         let room = Room()
         defer { room.close() }
         let fleet = room.fleet

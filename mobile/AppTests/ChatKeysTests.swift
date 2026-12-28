@@ -159,10 +159,12 @@ import UIKit
         }
         talk.host.selected = 5
         try await Task.sleep(for: .milliseconds(100))
+        // The key that begins to listen ends it.
         try await other.press(.keyboardSpacebar, with: .keyboardLeftGUI, .keyboardLeftShift)
         try await talk.until { ear.asked.count == 1 }
         ear.tell(.began)
-        talk.feed.talk.finish()
+        try await other.press(.keyboardSpacebar, with: .keyboardLeftGUI, .keyboardLeftShift)
+        #expect(ear.finished == 1)
         ear.tell(.ended)
         try await Task.sleep(for: .milliseconds(1_100))
         try await other.press(.keyboardReturnOrEnter, with: .keyboardLeftGUI)

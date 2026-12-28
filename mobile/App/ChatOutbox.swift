@@ -45,7 +45,8 @@ enum ChatOutbox {
         var count: Int { files.count + (extras?.files.count ?? 0) + (chosen?.count ?? 0) }
     }
 
-    private static func name(_ chat: String) -> String { "chat-outbox-" + chat }
+    static let kept = "chat-outbox-"
+    private static func name(_ chat: String) -> String { kept + chat }
 
     static func entries(_ chat: String) -> [Entry] {
         guard let data = UserDefaults.standard.data(forKey: name(chat)) else { return [] }
@@ -148,6 +149,7 @@ extension ChatFeed {
     /// written while the files go up is the next message.
     func sendField(after: Bool, chat: String) {
         goOn(with: chat)
+        takeAside()
         let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty || !attached.isEmpty || !extras.empty else { return }
         Tick.light()
@@ -196,18 +198,27 @@ extension ChatFeed {
     }
 
     /// One after the other, as they were written: a message whose files go
-    /// up first keeps those after it.
+    /// up first keeps those after it. The phone may be locked, or the app left,
+    /// right after Send: it goes nevertheless.
     private func deliver(_ entry: ChatOutbox.Entry) {
         let writing = writing, before = delivery
+        let awake = ready ? Awake() : nil
         delivery = Task {
             await before?.value
+            var going: Task<Void, Never>?
+            defer {
+                Task {
+                    await going?.value
+                    awake?.end()
+                }
+            }
             // Taken back meanwhile, it goes nowhere.
             var stands: Bool { writing.outbox.contains { $0.key == entry.key } }
             guard !ended, stands else { return }
             await heard(entry, writing) {
                 guard let line = try await line(of: entry) else { return done(entry, writing) }
                 // What the chat says to it is heard while the next one goes.
-                Task {
+                going = Task {
                     await heard(entry, writing) {
                         guard stands else { return }
                         try await session.request(line, key: entry.key)

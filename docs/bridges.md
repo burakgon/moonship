@@ -219,7 +219,9 @@ in the menu of **Heard by** in Settings › Voice, then one of its models or
 services. **Another computer**, under **Advanced** there, has the same menu
 for all of them. **Download a Model on studio** downloads one there, with how
 far it has come, and a key that computer lacks can be given to it from here; it
-is kept there as its own keys are.
+is kept there as its own keys are. An iPhone or iPad has a computer hear in the
+same way, under **Settings › Talk Instead of Typing**, with what that computer
+has already.
 
 While you talk, this computer records and sends the sound over the connection
 it already has, about 64 KB a second; the other one hears it and sends the

@@ -67,7 +67,8 @@ Ulaşılamayan bir bilgisayarda **Neden Bağlanamıyorum?** neyin denendiğini,
 neyin yanıt verdiğini ve neye bakacağınızı söyler.
 
 Bir bilgisayarı kaldırmak bu telefonu oradan da kaldırır ve yalnızca onun
-üzerinden bağlı olanları yanında götürür. Telefon bilgisayarda kaldırıldıysa
+üzerinden bağlı olanları yanında götürür. Sohbetleri için yazıp seçtiğiniz ve
+göndermediğiniz her şey de onunla gider. Telefon bilgisayarda kaldırıldıysa
 bunu söyler ve **Yeniden Bağla**’yı gösterir. Mac, koduyla bağlanan bir
 telefonu özel ağlarda ve Tailscale’de en çok 90 gün içeri alır; oradaki
 Settings › Computers and Phones’daki **Remove…** bunu geri alır.
@@ -220,6 +221,14 @@ olmak üzere birçok dili kendisi duyar, bu yüzden söyledikleriniz ondan çık
 bir dilin ilk kullanımda indirilmesi gerekebilir. Başka bir dil için mikrofonu
 basılı tutun. Bir arama, kilit ya da başka bir uygulama dinlemeyi bitirir, o ana
 kadar söyledikleriniz alanda kalır. Yeni iş sayfasında da aynı mikrofon vardır.
+
+Sizi bilgisayarlarınızdan biri de, kendi penceresini dinlediği gibi, dinleyebilir:
+**Ayarlar › Konuşarak Yaz** içindeki **Dinleyen**’den seçin. Orada kimin dinlediği
+de yazar: yalnızca o bilgisayarda çalışan bir model ya da anahtarı orada duran bir
+hizmet. Ses ona kendi bağlantınızdan gider. Bağlantı koparsa telefon kaydetmeyi
+sürdürür, bilgisayar dönünce hepsini dinler; yazıya dökülemeyen ses **Tekrar Dene**
+için alanın yanında kalır. O bilgisayar bağlı değilken telefon kendisi dinler ve
+bunu söyler.
 
 Gönderdiğiniz mesaj en üste çıkar, yanıtı altına yazılır: böylece onu başından
 okursunuz. Alttaki ok sona götürür ve oradan sonrasını izler. **Hakkında**’daki

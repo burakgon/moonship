@@ -57,6 +57,13 @@ final class ChatWriting {
     static func answered(_ by: String) -> String { by + answered }
     private static let answered = " answered it already. What you wrote for it is in the field."
 
+    /// What is said of the files that wait beside an answer.
+    static func waits(_ files: [Attachment]) -> String {
+        files.count == 1
+            ? String(localized: "“\(files[0].name)” goes with your next message.")
+            : String(localized: "\(files.count) files go with your next message.")
+    }
+
     /// A note over the field, in the phone's language.
     static func note(_ note: String) -> LocalizedStringKey {
         switch note {
@@ -80,19 +87,30 @@ final class ChatWriting {
     /// Files chosen for a question of the agent's that is not in front, or whose answer is on
     /// its way (`QuestionDraft.files`): while it is, they stand in the field as its words do.
     var answers: [Attachment] { didSet { if answers.map(\.id) != oldValue.map(\.id) { keepFiles() } } }
+    /// Files chosen for the next message that were read only while the field held the answer to a
+    /// question: they go with none, and are in the field again once that is over.
+    var aside: [Attachment] { didSet { if aside.map(\.id) != oldValue.map(\.id) { keepFiles() } } }
+    /// Those of an answer that is on its way: whichever view of the conversation hears first that it
+    /// was taken, they are not put into the field.
+    @ObservationIgnored var goes = Set<UUID>()
     /// Those of them that are not on this device any more: the field says so
     /// until it is sent or emptied, or another is chosen.
     var missing: [KeptFile] { didSet { if missing != oldValue { keepFiles() } } }
-    /// The computer the chat is on: they go with it.
-    @ObservationIgnored var home: UUID?
+    /// The computer the chat is on: all that is kept of the chat goes with it.
+    @ObservationIgnored var home: UUID? { didSet { if home != oldValue, isKept { keepHome() } } }
+    /// Its computer was removed: nothing of the chat is kept any more, whatever shows it still.
+    @ObservationIgnored private(set) var isGone = false
     /// Messages written here that the chat has not taken yet.
-    var outbox: [ChatOutbox.Entry] { didSet { if let chat, outbox != oldValue { ChatOutbox.save(outbox, chat) } } }
+    var outbox: [ChatOutbox.Entry] {
+        didSet {
+            guard let chat, outbox != oldValue, !isGone else { return }
+            ChatOutbox.save(outbox, chat)
+            if !outbox.isEmpty { keepHome() }
+        }
+    }
     /// A waiting message that is being changed there.
     var editing: ChatEditing? {
-        didSet {
-            guard let chat, editing != oldValue else { return }
-            UserDefaults.standard.set(editing.flatMap { try? Self.json.encode($0) }, forKey: Self.changed + chat)
-        }
+        didSet { if editing != oldValue { keep(editing.flatMap { try? Self.json.encode($0) }, as: Self.changed) } }
     }
     /// Notes on the plans of the conversation, which go with the answers to
     /// them, and what is typed of one.
@@ -101,10 +119,13 @@ final class ChatWriting {
     /// (`ChatForm.print`): it is there again as the sheet is opened next, also after the app ended.
     var forms: [String: ChatFormFill] {
         didSet {
-            guard let chat, forms != oldValue, !Self.pictured else { return }
-            let kept = forms.isEmpty ? nil : try? Self.json.encode(forms)
-            UserDefaults.standard.set(kept, forKey: Self.filled + chat)
+            if forms != oldValue { keep(forms.isEmpty ? nil : try? Self.json.encode(forms), as: Self.filled) }
         }
+    }
+    /// The cards of servers whose page was opened from here: one signs in there, and may come back to
+    /// an app that began anew meanwhile.
+    var pages: Set<String> {
+        didSet { if pages != oldValue { keep(pages.isEmpty ? nil : pages.sorted(), as: Self.opened) } }
     }
     /// The words are a line to run: a "!" was typed into the empty field (`ChatFeed.staysLine`).
     /// That is known here alone and only for now: words that are kept are words.
@@ -112,7 +133,7 @@ final class ChatWriting {
     /// The card the words were begun under (`ChatAsk.takes`): they are its
     /// answer, and no other's.
     var card: String? {
-        didSet { if let chat, card != oldValue { UserDefaults.standard.set(card, forKey: Self.answers + chat) } }
+        didSet { if card != oldValue { keep(card, as: Self.answers) } }
     }
 
     /// What the computer has as the field's draft, by what this phone heard
@@ -126,6 +147,8 @@ final class ChatWriting {
     /// What it would not take: this phone's own, until the field changes.
     @ObservationIgnored var refused: ChatShared?
     @ObservationIgnored private var mark: Data?
+    /// The computer as it is kept with it.
+    @ObservationIgnored private var keptHome: UUID?
 
     /// Those read since the app started, by their conversations.
     static var read = [String: ChatWriting]()
@@ -154,15 +177,18 @@ final class ChatWriting {
         forms =
             chat.flatMap { UserDefaults.standard.data(forKey: Self.filled + $0) }
             .flatMap { try? JSONDecoder().decode([String: ChatFormFill].self, from: $0) } ?? [:]
+        pages = Set(chat.flatMap { UserDefaults.standard.stringArray(forKey: Self.opened + $0) } ?? [])
         agreed = kept?.agreed ?? ChatShared(words)
         said = kept?.said
         let beside = chat.flatMap(Self.beside)
         let chosen = KeptFiles.read(beside?.files ?? [], for: Self.files + (chat ?? ""))
         let given = KeptFiles.read(beside?.answers ?? [], for: Self.files + (chat ?? ""))
+        let later = KeptFiles.read(beside?.aside ?? [], for: Self.files + (chat ?? ""))
         attached = chosen.there
         answers = given.there
-        missing = chosen.missing + given.missing
-        home = beside?.home ?? noted?.home
+        aside = later.there
+        missing = chosen.missing + given.missing + later.missing
+        home = chat.flatMap(Self.home)
         // One that was being written as the app closed is there to be seen.
         plans.resume()
     }
@@ -181,7 +207,7 @@ final class ChatWriting {
     var waits: Bool { !outbox.isEmpty || untold || editing?.leaves == true }
 
     /// Something stands in the field that was not sent.
-    var holdsWords: Bool { ChatAsk.words(text) != nil || !extras.empty || !attached.isEmpty }
+    var holdsWords: Bool { ChatAsk.words(text) != nil || !extras.empty || !attached.isEmpty || !aside.isEmpty }
 
     /// The mark of words that the computer was not told yet.
     private struct Untold: Codable {
@@ -194,8 +220,8 @@ final class ChatWriting {
     private struct Beside: Codable {
         let home: UUID?
         let files: [KeptFile]
-        /// Those chosen for questions (0.51).
-        var answers: [KeptFile]?
+        /// Those chosen for questions (0.51), and those that wait beside an answer (0.52).
+        var answers, aside: [KeptFile]?
     }
 
     /// The notes on its plans, and the computer their chat is on.
@@ -204,9 +230,14 @@ final class ChatWriting {
         let book: PlanBook
     }
 
-    static let files = "chat-files-", plans = "chat-plans-"
+    static let files = "chat-files-", plans = "chat-plans-", questions = "questions-"
     private static let words = "chat-draft-", untold = "chat-untold-", answers = "chat-answers-",
-        changed = "chat-editing-", filled = "chat-forms-"
+        changed = "chat-editing-", filled = "chat-forms-", opened = "chat-pages-"
+    /// All that is kept of a chat, each under one of these with its name; and the computer it is on.
+    private static let all = [
+        words, untold, answers, changed, filled, opened, files, plans, questions, ChatOutbox.kept,
+    ]
+    private static let homes = "chat-home-"
     private static let json: JSONEncoder = {
         let json = JSONEncoder()
         json.outputFormatting = .sortedKeys
@@ -221,15 +252,35 @@ final class ChatWriting {
         #endif
     }
 
+    /// Keeps something of the chat under `name`, or nothing any more.
+    private func keep(_ what: Any?, as name: String) {
+        guard let chat, !Self.pictured, !isGone else { return }
+        UserDefaults.standard.set(what, forKey: name + chat)
+        if what != nil { keepHome() }
+    }
+
+    /// Something of it is kept here.
+    private var isKept: Bool {
+        guard let chat else { return false }
+        return Self.all.contains { UserDefaults.standard.object(forKey: $0 + chat) != nil }
+    }
+
+    /// And which computer it is on, by which all of it goes (`forget(of:)`).
+    func keepHome() {
+        guard let chat, let home, home != keptHome, !Self.pictured, !isGone else { return }
+        keptHome = home
+        UserDefaults.standard.set(home.uuidString, forKey: Self.homes + chat)
+    }
+
     private func keep(words changed: Bool = false) {
-        guard let chat, !Self.pictured else { return }
-        if changed { UserDefaults.standard.set(text.isEmpty ? nil : text, forKey: Self.words + chat) }
+        guard !Self.pictured, !isGone else { return }
+        if changed { keep(text.isEmpty ? nil : text, as: Self.words) }
         // The mark says nothing of the words: as they are typed it stays.
         guard !changed || untold != (mark != nil) else { return }
         let next = untold ? try? Self.json.encode(Untold(agreed: agreed, said: said, beside: extras)) : nil
         guard next != mark else { return }
         mark = next
-        UserDefaults.standard.set(next, forKey: Self.untold + chat)
+        keep(next, as: Self.untold)
     }
 
     private static func beside(_ chat: String) -> Beside? {
@@ -237,12 +288,14 @@ final class ChatWriting {
     }
 
     private func keepFiles() {
-        guard let chat, !Self.pictured else { return }
+        guard let chat, !Self.pictured, !isGone else { return }
         let names = missing + attached.map(KeptFile.init)
-        let beside = Beside(home: home, files: names, answers: answers.isEmpty ? nil : answers.map(KeptFile.init))
-        let kept = names.isEmpty && answers.isEmpty ? nil : try? Self.json.encode(beside)
-        UserDefaults.standard.set(kept, forKey: Self.files + chat)
-        KeptFiles.hold([attached, answers], for: Self.files + chat)
+        let beside = Beside(
+            home: home, files: names, answers: answers.isEmpty ? nil : answers.map(KeptFile.init),
+            aside: aside.isEmpty ? nil : aside.map(KeptFile.init))
+        let kept = names.isEmpty && answers.isEmpty && aside.isEmpty ? nil : try? Self.json.encode(beside)
+        keep(kept, as: Self.files)
+        KeptFiles.hold([attached + aside, answers], for: Self.files + chat)
     }
 
     private static func noted(_ chat: String) -> Noted? {
@@ -250,15 +303,14 @@ final class ChatWriting {
     }
 
     private func keepPlans() {
-        guard let chat, !Self.pictured else { return }
-        let kept = plans == PlanBook() ? nil : try? Self.json.encode(Noted(home: home, book: plans))
-        UserDefaults.standard.set(kept, forKey: Self.plans + chat)
+        keep(plans == PlanBook() ? nil : try? Self.json.encode(Noted(home: home, book: plans)), as: Self.plans)
     }
 
     /// They stand elsewhere now, or their workspace was deleted.
     func dropFiles() {
         attached = []
         answers = []
+        aside = []
         missing = []
     }
 
@@ -269,15 +321,61 @@ final class ChatWriting {
         forms = [:]
     }
 
-    /// The computer was removed: the files chosen for its chats go with it,
-    /// and what was noted on plans there.
-    static func forget(of computer: UUID) {
-        let kept = UserDefaults.standard.dictionaryRepresentation().keys
-        func chats(_ key: String) -> [String] {
-            kept.filter { $0.hasPrefix(key) }.map { String($0.dropFirst(key.count)) }
+    /// The computer was removed: nothing that was written for its chats is kept here any more, and
+    /// what still shows one keeps nothing anew. What was kept before 0.52 does not always say where its
+    /// chat is: that goes where it is one of `chats`, those in the Terminals there, or no other
+    /// computer is left (`alone`).
+    static func forget(of computer: UUID, chats: Set<String> = [], alone: Bool = false) {
+        for chat in kept(of: computer, chats, alone).union(read.filter { $1.home == computer }.keys) {
+            of(chat).leave()
         }
-        for chat in chats(files) where beside(chat)?.home == computer { of(chat).dropFiles() }
-        for chat in chats(plans) where noted(chat)?.home == computer { of(chat).plans = PlanBook() }
+    }
+
+    /// Whether something would go with it that a person wrote or chose.
+    static func holds(of computer: UUID, chats: Set<String> = [], alone: Bool = false) -> Bool {
+        kept(of: computer, chats, alone).contains { chat in
+            [words, changed, filled, files, plans, questions, ChatOutbox.kept].contains {
+                UserDefaults.standard.object(forKey: $0 + chat) != nil
+            }
+        }
+    }
+
+    private static func kept(of computer: UUID, _ chats: Set<String>, _ alone: Bool) -> Set<String> {
+        keptChats().filter { chat in
+            (read[chat]?.home ?? home(chat)).map { $0 == computer } ?? (alone || chats.contains(chat))
+        }
+    }
+
+    private static func keptChats() -> Set<String> {
+        Set(
+            UserDefaults.standard.dictionaryRepresentation().keys.compactMap { key in
+                all.first(where: key.hasPrefix).map { String(key.dropFirst($0.count)) }
+            })
+    }
+
+    /// The computer a chat is on, by what is kept of it.
+    private static func home(_ chat: String) -> UUID? {
+        UserDefaults.standard.string(forKey: homes + chat).flatMap(UUID.init(uuidString:))
+            ?? beside(chat)?.home ?? noted(chat)?.home ?? ChatOutbox.entries(chat).lazy.compactMap(\.home).first
+    }
+
+    private func leave() {
+        guard let chat else { return }
+        for entry in outbox { ChatOutbox.forget(entry) }
+        outbox = []
+        dropFiles()
+        isGone = true
+        (text, extras, card, editing, plans, forms, pages) = ("", ChatDraftExtras(), nil, nil, PlanBook(), [:], [])
+        for name in Self.all + [Self.homes] { UserDefaults.standard.removeObject(forKey: name + chat) }
+        Self.read[chat] = nil
+    }
+
+    /// As the app opens: of a chat that nothing is kept of any more its computer is not either.
+    static func sweep() {
+        let kept = keptChats()
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix(homes) {
+            if !kept.contains(String(key.dropFirst(homes.count))) { UserDefaults.standard.removeObject(forKey: key) }
+        }
     }
 
     // MARK: The computer's draft
@@ -351,7 +449,7 @@ extension ChatFeed {
         // was told: that is not told again, over what is written elsewhere.
         if changesThere { writing.agreed = before.agreed }
         takeUpQuestions(chat: chat)
-        attached += before.attached + before.answers
+        attached += before.attached + before.answers + before.aside
         writing.missing += before.missing
         extras = ChatShared("", extras).with(ChatShared("", before.extras)).extras
         before.dropFiles()

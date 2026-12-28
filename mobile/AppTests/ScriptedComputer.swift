@@ -72,6 +72,15 @@ import Testing
     /// Its answer to what it is asked of its MCP servers, or why it refuses that.
     var servers: (([String]) -> Result<String, Refused>)?
     struct Refused: Error { let why: String }
+    /// Its answer to what it is asked of who hears there, with a recording where one is to be heard; without
+    /// it, it is older than that.
+    var hearing: (([String], Data) -> Result<String, Refused>)?
+    /// What its own models were asked to listen to, and the sound that came for the last one, an empty piece
+    /// where the last words are wanted.
+    private(set) var listening = [[String]](), sound = [Data]()
+    private var hearer: UInt32?
+    /// What was asked so and got no answer yet waits for `hearing` to be there.
+    var holdsHearing = false
     /// A line not whole yet, by its stream.
     private var begun = [UInt32: String]()
     /// The streams the app has opened to each chat, the last one last.
@@ -145,6 +154,15 @@ import Testing
         pipe.pins = { [weak self] id, on in self?.pinned.append([id, on]) }
         pipe.upkeep = { [weak self] words in self?.upkeep.map { (true, $0(words)) } ?? (false, nil) }
         pipe.servers = { [weak self] words in self?.servers?(words) }
+        pipe.hearing = { [weak self] words, recording in
+            self?.holdsHearing == true ? nil : self?.hearing?(words, recording) ?? .failure(Refused(why: "malformed request"))
+        }
+        pipe.listens = { [weak self] id, words in
+            self?.listening.append(words)
+            self?.hearer = id
+            self?.sound = []
+        }
+        pipe.sounds = { [weak self] id, piece in if id == self?.hearer { self?.sound.append(piece) } }
         pipe.moves = { [weak self] id, place in
             self?.moved.append([id, place])
             return self?.movesNone
@@ -205,6 +223,9 @@ import Testing
     func say(_ line: String, in terminal: TerminalID) {
         if let id = open[terminal]?.last { pipe.say(line, on: id) }
     }
+
+    /// The model that listens says a line.
+    func hears(_ line: String) { if let hearer { pipe.reply(hearer, line, told: true) } }
 
     private func wrote(_ words: String, to terminal: TerminalID, on id: UInt32) {
         written[terminal, default: ""] += words
@@ -302,6 +323,9 @@ import Testing
         /// Whether it knows of versions and updates, and what it says.
         var upkeep: (@MainActor ([String]) -> (knows: Bool, said: String?))?
         var servers: (@MainActor ([String]) -> Result<String, Refused>?)?
+        var hearing: (@MainActor ([String], Data) -> Result<String, Refused>?)?
+        var listens: (@MainActor (UInt32, [String]) -> Void)?
+        var sounds: (@MainActor (UInt32, Data) -> Void)?
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
@@ -430,6 +454,21 @@ import Testing
                 switch told {
                 case .success(let text): return reply(id, text, told: true)
                 case .failure(let refused): return reply(id, refused.why)
+                }
+            }
+            // 75 asks something of who hears there, with a recording behind its words, and 140 the same of
+            // its own models, or has one listen; 141 is the sound for that.
+            if all.count >= 9, [75, 140, 141].contains(all[4]) {
+                if all[4] == 141 { return MainActor.assumeIsolated { sounds?(id, Data(all.dropFirst(9))) } }
+                let count = Int(number(all.dropFirst(5)))
+                let asked = words(after: all.dropFirst(9), count)
+                if all[4] == 140, asked.first == "listen" { return MainActor.assumeIsolated { listens?(id, asked) } }
+                let before = asked.reduce(9) { $0 + 4 + $1.utf8.count }
+                let recording = all[4] == 75 ? Data(all.dropFirst(before + 4)) : Data()
+                switch MainActor.assumeIsolated({ hearing?(asked, recording) }) {
+                case .success(let text)?: return reply(id, text, told: true)
+                case .failure(let refused)?: return reply(id, refused.why)
+                case nil: return
                 }
             }
             // Of versions and updates 62 asks for its profiles, 65 for the version of one, 69 which Moonship

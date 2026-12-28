@@ -237,6 +237,13 @@ public enum Request: Sendable {
     /// person wants of it (0.43): `yes later` of all of them, `put PROFILE`.
     /// Asked of a computer whose list tells it.
     case setup([String])
+    /// Talking that is heard there (0.30): `offers`, who hears; `hear SERVICE MODEL LANGUAGE` with a
+    /// recording. A person's alone, as the two below.
+    case voice([String], Data)
+    /// The computer's own models: `models`; `listen MODEL LANGUAGE 0`, after which its stream takes sound
+    /// and gives words.
+    case hear([String])
+    case sound(Data)
     case review(GitReview)
     case workspace(WorkspaceRequest)
     case projects(ProjectRequest)
@@ -431,6 +438,16 @@ public enum Request: Sendable {
         case .setup(let words):
             w.tag(132, UInt32(words.count))
             for word in words { w.string(word) }
+        case .voice(let words, let recording):
+            w.tag(75, UInt32(words.count))
+            for word in words { w.string(word) }
+            w.blob(recording)
+        case .hear(let words):
+            w.tag(140, UInt32(words.count))
+            for word in words { w.string(word) }
+        case .sound(let bytes):
+            w.tag(141)
+            w.blob(bytes)
         }
         guard w.data.count <= 16 << 20 else { throw BridgeFailure.overflow }
         return Data(little: UInt32(w.data.count)) + w.data

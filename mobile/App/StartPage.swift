@@ -1461,7 +1461,7 @@ private struct StartField: View {
                 }
                 .accessibilityIdentifier(waits ? "" : "new-workspace-task")
                 .asking(
-                    !words.isEmpty ? [] : talk.phase == .listens ? [Text("You can talk now")] : [question(now, asks: asks)])
+                    !words.isEmpty ? [] : talk.hint.map { [Text(verbatim: $0)] } ?? [question(now, asks: asks)])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)

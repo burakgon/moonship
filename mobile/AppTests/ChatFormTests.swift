@@ -114,6 +114,30 @@ import Testing
         #expect(fill.wrong(form.fields[4]) == .many(2))
     }
 
+    /// "1,500" is fifteen hundred to one person, and one and a half to another: that is asked, and
+    /// neither is sent for the other.
+    @Test func aNumberThatCanBeReadTwoWaysIsAskedAbout() throws {
+        let cases: [(String, String, ChatFormWrong?)] = [
+            ("1,500", ".", .unclear("1500", "1.5")), ("1.500", ",", .unclear("1500", "1,5")),
+            ("-10,000", ".", .unclear("-10000", "-10")), ("1.500", ".", nil), ("1,500", ",", nil),
+            // No thousands are written so.
+            ("0,125", ".", nil), ("1,50", ".", nil), ("1234,567", ".", nil), ("1500", ".", nil), ("2,5", ".", nil),
+        ]
+        for (words, part, wrong) in cases {
+            #expect(ChatForm.unclear(words, whole: false, part: part) == wrong, "\(words)")
+        }
+        // A whole number has no parts, however they are written here.
+        #expect(ChatForm.unclear("1.500", whole: true, part: ".") == .unclear("1500", nil))
+        let form = try form(field("n", "whole"), field("r", "number", ["value": 1.125]))
+        var fill = ChatFormFill(form)
+        // What the server put in is as it means it.
+        #expect(fill.fits(form))
+        fill[words: form.fields[0]] = "10,000"
+        #expect(fill.wrong(form.fields[0]) == .unclear("10000", nil) && !fill.fits(form))
+        fill[words: form.fields[0]] = "10000"
+        #expect(try sent(fill, form) == #"{"n":10000,"r":1.125}"#)
+    }
+
     @Test func aDayAndADayWithATimeAreWrittenAsTheServerReadsThem() throws {
         let zone = try #require(TimeZone(secondsFromGMT: 3 * 3600))
         let day = Date(timeIntervalSince1970: 1_799_044_200)
@@ -243,8 +267,13 @@ import Testing
         fleet.link = nil
         try await talk.press("ask-page-again")
         #expect(fleet.link?.here == true)
+        fleet.link = nil
+        // One signs in there for a while, and the app was ended meanwhile.
+        talk.startAnew()
+        try await talk.reach()
+        try await talk.appear()
         try await talk.press("ask-page-done")
-        try await talk.until { talk.asks.isEmpty }
+        try await talk.until { talk.asks.isEmpty && talk.feed.writing.pages.isEmpty }
         #expect(talk.asked("answer").map { $0["choice"] as? String } == ["done"])
         // What leads nowhere can only be declined.
         _ = try await talk.ask(page("file:///etc/hosts", id: "q2"))

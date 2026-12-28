@@ -31,6 +31,7 @@ struct FieldSuggestions: View {
     /// A keyboard's Esc: the word stays as it is.
     let close: () -> Void
     let choose: (Row) -> Void
+    @Environment(\.hasKeys) private var hasKeys
     @ScaledMetric(relativeTo: .subheadline) private var high: CGFloat = 40
 
     var body: some View {
@@ -45,7 +46,9 @@ struct FieldSuggestions: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
-        .background { Button("", action: close).keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
+        .background {
+            Button("", action: close).keyboardShortcut(hasKeys ? .cancelAction : nil).opacity(0).accessibilityHidden(true)
+        }
         .accessibilityAction(.escape, close)
     }
 

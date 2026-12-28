@@ -636,9 +636,9 @@ struct ConfirmStep: View {
         }
         // They are compared on two screens: this one stays lit meanwhile.
         .task(id: asks) {
-            guard asks, !UIApplication.shared.isIdleTimerDisabled else { return }
-            UIApplication.shared.isIdleTimerDisabled = true
-            defer { UIApplication.shared.isIdleTimerDisabled = false }
+            guard asks else { return }
+            LitScreen.keep(adding, true)
+            defer { LitScreen.keep(adding, false) }
             try? await Task.sleep(for: .seconds(130))
         }
     }

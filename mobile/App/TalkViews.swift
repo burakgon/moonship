@@ -12,6 +12,9 @@ struct TalkButton: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.hasKeys) private var hasKeys
 
+    /// The window's own key for it, which begins and ends it.
+    static let key = KeyboardShortcut(.space, modifiers: [.command, .shift])
+
     var body: some View {
         Menu {
             TalkLanguages(talk: talk)
@@ -29,7 +32,7 @@ struct TalkButton: View {
             // The window's own key for it.
             if hasKeys {
                 Button("Talk Instead of Typing") { fleet.talk(talk, names: names()) }
-                    .keyboardShortcut(.space, modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true)
+                    .keyboardShortcut(Self.key).opacity(0).accessibilityHidden(true)
             }
         }
     }
@@ -45,7 +48,7 @@ struct TalkSeen: ViewModifier {
         content
             .onAppear { talk.isSeen(true) }
             .onDisappear { talk.isSeen(false) }
-            .onChange(of: phase == .background) { if $1 { talk.leaves() } }
+            .onChange(of: phase == .background) { talk.isAway($1) }
     }
 }
 
@@ -86,6 +89,7 @@ struct TalkCancel: View {
 /// While it listens: how loud it is, the language, for how long, and the microphone in red.
 struct TalkStrip: View {
     let talk: Talk
+    @Environment(\.hasKeys) private var hasKeys
 
     var body: some View {
         HStack(spacing: 0) {
@@ -116,6 +120,7 @@ struct TalkStrip: View {
                     .opacity(talk.phase == .begins ? 0.5 : 1)
             }
             .buttonStyle(.plain).accessibilityLabel(Text("Stop Listening")).accessibilityIdentifier("talk-stop")
+            .keyboardShortcut(hasKeys ? TalkButton.key : nil)
         }
     }
 }
@@ -169,6 +174,19 @@ struct TalkLine: View {
 
     var body: some View {
         switch note {
+        case .trouble where talk.keeps:
+            ChatFieldLine(
+                symbol: "mic.slash", words: words, id: "talk-note", press: "Try Again", pressID: "talk-again"
+            ) {
+                fleet.hearAgain(talk)
+            }
+        case .dropped where talk.keeps:
+            ChatFieldLine(
+                symbol: "mic", words: String(localized: "What you said was taken back."), id: "talk-note",
+                press: "Undo", pressID: "talk-undo"
+            ) {
+                fleet.hearAgain(talk)
+            }
         case .dropped(let words):
             ChatFieldLine(
                 symbol: "mic", words: String(localized: "What you said was taken back."), id: "talk-note",
@@ -183,21 +201,23 @@ struct TalkLine: View {
             ) {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
-        case .trouble(.language), .trouble(.away):
+        case .trouble(.language), .trouble(.away), .trouble(.said):
             ChatFieldLine(
                 symbol: "mic.slash", words: words, id: "talk-note", press: "Heard By…", pressID: "talk-choose"
             ) {
                 fleet.askWhoHears()
             }
-        case .nothing, .trouble:
+        case .nothing, .instead, .trouble:
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: note == .nothing ? "mic" : "mic.slash").accessibilityHidden(true)
+                Image(systemName: isTrouble ? "mic.slash" : "mic").accessibilityHidden(true)
                 Text(verbatim: words).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("talk-note")
             }
-            .font(.footnote).foregroundStyle(note == .nothing ? Ink.secondary : Ink.waitingText).padding(.horizontal, 4)
+            .font(.footnote).foregroundStyle(isTrouble ? Ink.waitingText : Ink.secondary).padding(.horizontal, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var isTrouble: Bool { if case .trouble = note { true } else { false } }
 
     private var words: String {
         switch note {
@@ -207,14 +227,35 @@ struct TalkLine: View {
         case .trouble(.microphone):
             String(localized: "The microphone could not be used. Another app may have it.")
         case .trouble(.language): String(localized: "\(Ears.name(Ears.language)) could not be heard here.")
+        case .instead(let name):
+            ThisPhone.shared.kind == .tablet
+                ? String(localized: "\(name) is not connected. This iPad hears you meanwhile.")
+                : String(localized: "\(name) is not connected. This iPhone hears you meanwhile.")
+        case .trouble(.away(let name)) where talk.keeps:
+            String(localized: "\(name) was not reached. What you said is kept.")
         case .trouble(.away(let name)):
             String(localized: "\(name) was not reached. What you said until then stands here.")
-        case .trouble(.other): String(localized: "It stopped listening. Try again.")
+        case .trouble(.said(let why)) where talk.keeps && !why.isEmpty:
+            ChatWords.local(why) + " " + String(localized: "What you said is kept.")
+        case .trouble(.said(let why)) where !why.isEmpty: ChatWords.local(why)
+        case .trouble(.other) where talk.keeps, .trouble(.said) where talk.keeps:
+            String(localized: "Not all of it was written out. What you said is kept.")
+        case .trouble(.other), .trouble(.said): String(localized: "It stopped listening. Try again.")
         }
     }
 }
 
 extension Talk {
+    /// What the empty field says while somebody talks into it.
+    var hint: String? {
+        switch phase {
+        case .listens where isLate: String(localized: "Your words come once you stop")
+        case .listens: String(localized: "You can talk now")
+        case .ends where isLate: String(localized: "Writing out what you said…")
+        default: nil
+        }
+    }
+
     /// For how long it listens: "0:07".
     var time: String {
         let seconds = max(0, Int((ContinuousClock.now - since) / .seconds(1)))

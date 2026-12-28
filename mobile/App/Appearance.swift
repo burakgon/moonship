@@ -252,6 +252,7 @@ final class Preferences {
         var tool = InspectorTool.changes
         var passed = Set<Data>()
         var talkLanguage = ""
+        var heardBy: HeardBy?
 
         init() {}
 
@@ -273,6 +274,7 @@ final class Preferences {
             tool = read(.tool, tool)
             passed = read(.passed, passed)
             talkLanguage = read(.talkLanguage, talkLanguage)
+            heardBy = read(.heardBy, heardBy)
         }
     }
     private var values: Values {
@@ -313,6 +315,11 @@ final class Preferences {
     var talkLanguage: String {
         get { values.talkLanguage }
         set { values.talkLanguage = newValue }
+    }
+    /// Which of the person's computers hears them; none: this phone itself.
+    var heardBy: HeardBy? {
+        get { values.heardBy }
+        set { values.heardBy = newValue }
     }
     var haptics: Bool {
         get { values.haptics }

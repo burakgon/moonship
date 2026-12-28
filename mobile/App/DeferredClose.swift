@@ -230,12 +230,30 @@ extension Fleet {
 /// until `end`, or as long as the system lets it.
 @MainActor final class Awake {
     private var task = UIBackgroundTaskIdentifier.invalid
+    /// So many keep it awake now.
+    private(set) static var held = 0
 
-    init() { task = UIApplication.shared.beginBackgroundTask { self.end() } }
+    init() {
+        task = UIApplication.shared.beginBackgroundTask { self.end() }
+        if task != .invalid { Self.held += 1 }
+    }
 
     func end() {
+        guard task != .invalid else { return }
         UIApplication.shared.endBackgroundTask(task)
         task = .invalid
+        Self.held -= 1
+    }
+}
+
+/// Who needs the screen lit: it does not lock while there is one. Each says so for itself, and takes back its
+/// own alone.
+@MainActor enum LitScreen {
+    private static var who = Set<ObjectIdentifier>()
+
+    static func keep(_ one: AnyObject, _ isLit: Bool) {
+        if isLit { who.insert(ObjectIdentifier(one)) } else { who.remove(ObjectIdentifier(one)) }
+        UIApplication.shared.isIdleTimerDisabled = !who.isEmpty
     }
 }
 

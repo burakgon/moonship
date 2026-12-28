@@ -11,7 +11,7 @@ import Testing
     let fleet: Fleet
     let host: Computer
     private(set) var terminal: Terminal
-    let chat = UUID().uuidString.replacing("-", with: "").lowercased()
+    let chat: String
     /// What its program says hello as. One that follows a conversation has a
     /// name of its own each time it starts.
     private var program = ""
@@ -76,10 +76,13 @@ import Testing
     /// `follows`: the conversation goes on in the Terminal's own program.
     /// `named`: the computer names it already as its Terminal comes to front.
     /// `computer`: one of the computers of `fleet`, where its Terminal is not in front yet.
+    /// `chat`: the one of another, as a second window of the app has it open.
     init(
         follows: Bool = false, named: Bool = true, agent: (id: String, name: String) = ("claude", "Claude Code"),
-        in fleet: Fleet? = nil, on there: ScriptedComputer? = nil
+        in fleet: Fleet? = nil, on there: ScriptedComputer? = nil, chat: String? = nil
     ) async throws {
+        let chat = chat ?? UUID().uuidString.replacing("-", with: "").lowercased()
+        self.chat = chat
         self.follows = follows
         self.agent = agent
         self.fleet = fleet ?? Fleet(windows: ProfileWindows())
@@ -765,7 +768,7 @@ import Testing
         fleet.shutdown()
         for entry in feed.outbox { ChatOutbox.forget(entry) }
         feed.writing.dropFiles()
-        for name in ["draft", "untold", "answers", "outbox", "editing", "plans"] {
+        for name in ["draft", "untold", "answers", "outbox", "editing", "plans", "forms", "pages", "home"] {
             UserDefaults.standard.removeObject(forKey: "chat-\(name)-" + chat)
         }
         UserDefaults.standard.removeObject(forKey: "questions-" + chat)

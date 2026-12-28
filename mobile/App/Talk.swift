@@ -13,6 +13,8 @@ enum Heard: Equatable {
     case words(settled: String, open: String)
     /// How loud it is, from 0 to 1.
     case level(Float)
+    /// Who hears cannot keep up: the words come later, most of them at the end.
+    case late
     /// Nothing more comes: it was stopped, or nobody said a word for a while.
     case ended
     /// It hears no more, because of this.
@@ -29,6 +31,8 @@ enum TalkTrouble: Equatable {
     case language
     /// Who hears was not reached: the computer of this name.
     case away(String)
+    /// Who hears says itself why it does not.
+    case said(String)
     /// It broke off for a reason of its own.
     case other
 }
@@ -36,8 +40,19 @@ enum TalkTrouble: Equatable {
 /// One who hears what a person says.
 @MainActor protocol Ear {
     /// Listens in the language of the tag `language`; `names` are written as they are here, where
-    /// they are heard.
-    func listen(_ language: String, names: [String], tell: @escaping @MainActor (Heard) -> Void) -> any Hearing
+    /// they are heard. Where something was `said` before, it hears that, and no microphone.
+    func listen(
+        _ language: String, names: [String], said: KeptSound?, tell: @escaping @MainActor (Heard) -> Void
+    ) -> any Hearing
+    /// So long its last words may take after it was stopped.
+    var late: Duration { get }
+    /// Its words come only once all is said.
+    var isLate: Bool { get }
+}
+
+extension Ear {
+    var late: Duration { Talk.late }
+    var isLate: Bool { false }
 }
 
 /// What is being heard.
@@ -46,6 +61,19 @@ enum TalkTrouble: Equatable {
     func finish()
     /// Nothing of it is wanted any more.
     func cancel()
+    /// All that was said, as sound, where that is kept until its words are there.
+    var said: KeptSound? { get }
+    /// All of it is in this language: whether it goes by that, as nothing of it was heard yet.
+    func speaks(_ language: String) -> Bool
+    /// So long the last words may take now, where that is another time than its ear's: it may have yet to
+    /// begin.
+    var late: Duration? { get }
+}
+
+extension Hearing {
+    var said: KeptSound? { nil }
+    var late: Duration? { nil }
+    func speaks(_ language: String) -> Bool { false }
 }
 
 /// Somewhere words are written, and can be said.
@@ -100,12 +128,14 @@ enum TalkNote: Equatable {
     case trouble(TalkTrouble)
     /// What was said was taken back, and can be brought again.
     case dropped(String)
+    /// The computer that is to hear is not connected: the phone hears meanwhile.
+    case instead(String)
 
     /// How long it stands there.
     var stays: Duration {
         switch self {
         case .nothing: .seconds(2.5)
-        case .dropped: .seconds(10)
+        case .dropped, .instead: .seconds(10)
         case .trouble: .seconds(20)
         }
     }
@@ -130,10 +160,16 @@ final class Talk {
     private(set) var language = ""
     private(set) var since = ContinuousClock.now
     let bars = TalkBars()
+    /// Its words come once it was stopped, not while one talks.
+    private(set) var isLate = false
+    /// What was said is kept as sound, for nobody wrote it out: it can be heard once more.
+    private(set) var keeps = false
     var note: TalkNote? {
         didSet {
             fading?.cancel()
-            guard let note else { return }
+            guard let note else { return forget() }
+            // What is kept stands there until something is done with it.
+            if keeps, case .trouble = note { return }
             fading = Task { [weak self] in
                 try? await Task.sleep(for: note.stays)
                 if !Task.isCancelled { self?.note = nil }
@@ -148,6 +184,9 @@ final class Talk {
     @ObservationIgnored private var names = [String]()
     @ObservationIgnored private var hearing: (any Hearing)?
     @ObservationIgnored private var landing: SpokenLanding?
+    /// It, and where its words belong.
+    private typealias Kept = (said: KeptSound, landing: SpokenLanding?)
+    @ObservationIgnored private var kept: Kept?
     /// What is done once the last words are there, and whether also where nobody said any.
     @ObservationIgnored private var then: (act: @MainActor () -> Void, silent: Bool)?
     /// The card that stood over the empty field as the person began to talk: what they say is for that
@@ -159,8 +198,9 @@ final class Talk {
     @ObservationIgnored private var fading: Task<Void, Never>?
     @ObservationIgnored private var leaving: NSObjectProtocol?
     @ObservationIgnored private var awake: Awake?
-    /// How many views of its field are in sight.
+    /// How many views of its field are in sight, and whether their window was put to the back.
     @ObservationIgnored private var seen = 0
+    @ObservationIgnored private var away = false
 
     /// The one that listens now.
     private(set) static weak var now: Talk?
@@ -177,17 +217,19 @@ final class Talk {
         guard hearing != nil else { return }
         hearing?.cancel()
         if let leaving { NotificationCenter.default.removeObserver(leaving) }
-        if Self.now == nil { UIApplication.shared.isIdleTimerDisabled = false }
+        LitScreen.keep(self, false)
         awake?.end()
     }
 
     /// The microphone was pressed: `find` says who hears, and in which language. Where the person has
-    /// to say so first, `asks` asks them.
+    /// to say so first, `asks` asks them. `again`: what was said and nobody wrote out is heard once more.
     func begin(
-        names: [String] = [], _ find: @escaping @MainActor () async -> Ears.Found, asks: @escaping @MainActor () -> Void
+        names: [String] = [], again: Bool = false, _ find: @escaping @MainActor () async -> Ears.Found,
+        asks: @escaping @MainActor () -> Void
     ) {
         guard !isBusy, let field else { return }
-        card = field.card
+        let kept = again ? kept : nil
+        if kept == nil { card = field.card }
         note = nil
         phase = .begins
         bars.clear()
@@ -198,11 +240,15 @@ final class Talk {
             let found = await find()
             // Taken back meanwhile.
             guard let self, mine == turn else { return }
+            // The app was left before the microphone was on.
+            guard kept != nil || !away && UIApplication.shared.applicationState != .background else { return over() }
             switch found {
-            case .ear(let ear, let language): listen(by: ear, language, names)
-            case .trouble(let why): end(.trouble(why))
+            case .ear(let ear, let language, let instead):
+                start(ear, language, names, kept)
+                if let instead, isBusy { note = .instead(instead) }
+            case .trouble(let why): end(.trouble(why), kept)
             case .asks:
-                over()
+                if kept == nil { over() } else { end(.trouble(.language), kept) }
                 asks()
             }
         }
@@ -211,34 +257,36 @@ final class Talk {
     /// Listens by `ear` in `language`. What listened elsewhere ends, and has its words.
     func start(_ ear: any Ear, _ language: String, names: [String] = []) {
         card = field?.card
-        listen(by: ear, language, names)
+        start(ear, language, names, nil)
     }
 
-    private func listen(by ear: any Ear, _ language: String, _ names: [String]) {
+    private func start(_ ear: any Ear, _ language: String, _ names: [String], _ kept: Kept?) {
         guard hearing == nil, let field else { return }
         if let other = Self.now, other !== self { other.finish() }
         Self.now = self
         note = nil
-        landing = SpokenLanding(field.spoken)
+        landing = kept?.landing ?? SpokenLanding(field.spoken)
         since = .now
         bars.clear()
         // Nobody touches the screen while they talk.
-        UIApplication.shared.isIdleTimerDisabled = true
+        LitScreen.keep(self, true)
         // Behind another app, or the lock, nothing is heard: what was said by then is written out.
         leaving = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.leaves() }
         }
-        listen(ear, language, names)
+        listen(ear, language, names, kept?.said)
+        // Nobody talks: the words are all that is waited for.
+        if kept != nil, isBusy, phase != .ends { ends() }
     }
 
-    private func listen(_ ear: any Ear, _ language: String, _ names: [String]) {
-        (self.ear, self.language, self.names) = (ear, language, names)
+    private func listen(_ ear: any Ear, _ language: String, _ names: [String], _ said: KeptSound? = nil) {
+        (self.ear, self.language, self.names, isLate) = (ear, language, names, ear.isLate)
         phase = .begins
         turn += 1
         let mine = turn
-        hearing = ear.listen(language, names: names) { [weak self] heard in
+        hearing = ear.listen(language, names: names, said: said) { [weak self] heard in
             if let self, mine == turn { hear(heard) }
         }
     }
@@ -246,6 +294,10 @@ final class Talk {
     /// From here on it is another language: what was said until now stays.
     func speak(_ language: String, by other: (any Ear)? = nil) {
         guard let ear = other ?? ear, let field, isBusy, phase != .ends, language != self.language else { return }
+        if hearing?.speaks(language) == true {
+            self.language = language
+            return
+        }
         turn += 1
         hearing?.cancel()
         landing?.settle(field.spoken)
@@ -258,9 +310,11 @@ final class Talk {
         case .words(let settled, let open):
             let words = [settled, open].map { SpokenWords.withoutFillers($0, language: language) }
             put(words.filter { !$0.isEmpty }.joined(separator: " "))
+            if phase == .ends { waits() }
         case .level(let level): bars.hear(level)
+        case .late: isLate = true
         case .ended: end(landing?.any == true ? nil : .nothing)
-        case .failed(let why): end(.trouble(why))
+        case .failed(let why): fail(why)
         }
     }
 
@@ -280,26 +334,50 @@ final class Talk {
             return end(.nothing)
         }
         if let then { (self.then, sends) = ((then, silent), true) }
-        guard phase != .ends else { return }
+        if phase != .ends { ends() }
+    }
+
+    private func ends() {
         phase = .ends
         let mine = turn
         hearing?.finish()
         guard isBusy, turn == mine else { return }
-        // Whoever hears may never answer: what stands there by then is what was said.
-        waiting = Task { [weak self] in
-            try? await Task.sleep(for: Self.late)
+        waits()
+    }
+
+    /// Whoever hears may never answer: what stands there by then is what was said. As long as words
+    /// come it is at work.
+    private func waits() {
+        let mine = turn
+        waiting?.cancel()
+        waiting = Task { [weak self, late = hearing?.late ?? ear?.late ?? Self.late] in
+            try? await Task.sleep(for: late)
             guard !Task.isCancelled, let self, turn == mine else { return }
+            if hearing?.said != nil { return fail(.other) }
             hearing?.cancel()
             end(landing?.any == true ? nil : .nothing)
         }
     }
 
-    private func end(_ note: TalkNote?) {
+    /// Nothing of what was said is lost: what stands there stays, and who recorded it has its sound.
+    private func fail(_ why: TalkTrouble) {
+        let left = hearing?.said.map { (said: $0, landing: landing) }
+        hearing?.cancel()
+        end(.trouble(why), left)
+    }
+
+    private func forget() {
+        kept = nil
+        if keeps { keeps = false }
+    }
+
+    private func end(_ note: TalkNote?, _ left: Kept? = nil) {
         let last = then
         let holds = ChatAsk.words(field?.spoken.text ?? "") != nil
         over()
         // With nothing said, what was written there before goes.
         if let last, note == nil || note == .nothing && (holds || last.silent) { return last.act() }
+        if let left { (kept, keeps) = (left, true) }
         self.note = note
     }
 
@@ -309,7 +387,7 @@ final class Talk {
         (waiting, then, hearing, landing, sends, phase) = (nil, nil, nil, nil, false, .idle)
         if let leaving { NotificationCenter.default.removeObserver(leaving) }
         leaving = nil
-        if Self.now === self { UIApplication.shared.isIdleTimerDisabled = false }
+        LitScreen.keep(self, false)
         awake?.end()
         awake = nil
         if Self.now === self { Self.now = nil }
@@ -318,13 +396,19 @@ final class Talk {
     /// What was said since it began is taken back; it can be brought again.
     func drop() {
         guard isBusy else { return }
+        let said = hearing?.said
         hearing?.cancel()
         let back = field.flatMap { landing?.back(from: $0.spoken) }
         over()
         note = nil
-        guard let back, let field else { return }
-        field.says(back.field, for: card)
-        note = .dropped(back.words)
+        if let back, let field {
+            field.says(back.field, for: card)
+            note = .dropped(back.words)
+        } else if let said, said.isLong {
+            // Nothing of it was written out yet: it is there as sound.
+            (kept, keeps) = ((said, nil), true)
+            note = .dropped("")
+        }
     }
 
     /// Its field goes for good: nobody listens for it any more. What was said by now stands there.
@@ -335,10 +419,16 @@ final class Talk {
     }
 
     /// The app goes to the back, or this window of it: what was said by then is written out meanwhile.
-    func leaves() {
+    private func leaves() {
         guard isBusy else { return }
         if awake == nil { awake = Awake() }
         finish()
+    }
+
+    /// Its window is in the back, or is not any more.
+    func isAway(_ away: Bool) {
+        self.away = away
+        if away { leaves() }
     }
 
     /// The words that were taken back stand there again.
