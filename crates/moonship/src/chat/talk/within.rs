@@ -593,7 +593,7 @@ mod tests {
         if !line.is_empty() {
             return request(&line);
         }
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         loop {
             t.look_within(Instant::now(), driver);
             if let Some((_, line)) = t.take_later().into_iter().find(|(known, _)| known == key) {
@@ -613,6 +613,7 @@ mod tests {
         t.take_out().iter().flat_map(|line| request(line).arr("set").to_vec()).collect()
     }
 
+    /// So much later by the clock the chat is looked after by.
     fn later(seconds: u64) -> Instant {
         Instant::now() + Duration::from_secs(seconds)
     }
@@ -719,7 +720,7 @@ mod tests {
         assert_eq!(told_now(&mut t), []);
         records.write("a1", &(asked(1, "Count") + &says(2, "Three.")));
         t.look_within(later(3), &mut driver);
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = crate::patience::patience();
         while !words(&told_now(&mut t)).contains(&"Three.".to_owned()) {
             assert!(Instant::now() < until, "its words never came");
             t.look_within(Instant::now(), &mut driver);

@@ -427,6 +427,13 @@ fn sidebar_of(frame: &[u8]) -> Told {
         wrote.extend((0..at.u32()).map(|_| (at.u32(), at.str(), at.u64(), at.u64())));
         at.take(4);
     }
+    if at.1 < frame.len() {
+        // What is said of a row (0.51), a line each; the flag again.
+        for _ in 0..at.u32() {
+            at.str();
+        }
+        at.take(4);
+    }
     assert_eq!(at.1, frame.len(), "more in the Sidebar than it tells");
     Told { projects, named, since, clock, clock_end, wrote }
 }

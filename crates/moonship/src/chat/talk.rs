@@ -4450,6 +4450,7 @@ mod tests {
         assert_eq!(d.sent, ["first", "second", "second"]);
         // One that does not stop takes messages again.
         let (mut t, mut d, _) = stopped("stops-not");
+        // By the clock the chat is looked after by.
         t.tick(Instant::now() + STOP_GRACE);
         ask(&mut t, &mut d, r#"{"key":"d","do":"send","text":"third"}"#);
         assert_eq!(d.sent, ["first", "second", "third"]);

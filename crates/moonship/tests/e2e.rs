@@ -6426,8 +6426,9 @@ fn a_state_has_its_color_in_the_row_and_the_tab_and_one_only_guessed_has_none() 
         assert!(seen(&mut app, end(shown.find("workspace", &format!("local.{name}")).unwrap())).is_empty(), "the project of {name}");
     }
     assert!(shown.find("agent", &format!("local.{shell}")).is_none());
-    // In front, its tab has the same; seen, what is done is told no more.
-    for (name, id, wanted) in [("blocked", &blocked, &["blocked"][..]), ("error", &error, &["error"]), ("shell", &shell, &[])] {
+    // In front, its tab has the same; seen, what is done or has failed is
+    // told no more.
+    for (name, id, wanted) in [("blocked", &blocked, &["blocked"][..]), ("done", &done, &[]), ("error", &error, &[]), ("shell", &shell, &[])] {
         ms.ok(&["focus", id]);
         let shown = app.describe_until(|d| d.find("pane", id).is_some() && d.find("tab", id).is_some());
         app.settles();

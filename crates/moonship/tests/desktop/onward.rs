@@ -187,6 +187,7 @@ fn done_held_down_or_pressed_twice_is_done_with_one() {
     until(|| talks(&mut app).len() == 4);
     let key = |app: &mut App, kind: &str| app.ask(&format!("key {kind} 1 {:x} 53 73 53", COMMAND | SHIFT));
     key(&mut app, "down");
+    // For so long a hand rests on it.
     let held = Instant::now() + Duration::from_millis(900);
     while Instant::now() < held {
         std::thread::sleep(Duration::from_millis(60));

@@ -164,6 +164,7 @@ fn nothing_makes_way_for_a_command_with_a_slash() {
     assert_eq!(asked(&mut claude), ["background_tasks toolu_1"]);
     answers(&mut claude, false);
     claude.frame(r#"{"type":"command_lifecycle","command_uuid":"/etc/hosts is wrong","state":"started"}"#);
+    // By the clock it is looked after by: the time until it asks again.
     claude.tick(Instant::now() + AGAIN);
     assert_eq!((asked(&mut claude), claude.steered_wake()), (vec![], None));
     // A stop takes it back as any other.

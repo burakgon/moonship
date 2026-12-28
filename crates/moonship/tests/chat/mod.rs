@@ -709,7 +709,7 @@ fn orbit_offers_its_commands_and_its_cards_name_what_they_ask() {
     let id = play_file(&ms, &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/chat/play/orbit.jsonl"));
     let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
     let commands = client.ask(r#"{"do":"commands"}"#);
-    assert!(commands.contains(r#"{"name":"/review","about":"Review a pull request","hint":"[pr]"}"#), "{commands}");
+    assert!(commands.contains(r#"{"name":"/review","about":"Review a pull request","hint":"[pr]","from":"agent"}"#), "{commands}");
     // Orbit waits on a card: the Terminal's Status says what it asks.
     let deadline = patience();
     while !ms.ok(&["status"]).contains(&format!("{id}\tblocked\tpermission\tclaude\tRun cargo bench idle_frames -- --save-baseline hidden?")) {
