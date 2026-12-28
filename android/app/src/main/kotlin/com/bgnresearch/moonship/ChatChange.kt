@@ -1,9 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-
 /** What a line of a change is. */
 internal enum class Tone {
     Same, Added, Removed,
@@ -13,8 +9,9 @@ internal enum class Tone {
     Place, Note
 }
 
-/** A line of a change, its [text] without the sign it begins with. */
-internal class ChangeLine(val tone: Tone, val text: String) {
+/** A line of a change, its [text] without the sign it begins with. Of the name of a file: where that is, its [path], and where it [was] before it moved. [git]: it is none of the
+ * file's, but what Git says of that. */
+internal class ChangeLine(val tone: Tone, val text: String, val path: String = text, val was: String? = null, val git: Boolean = false) {
     /** As it stands in the change, without the half of a break that a line from Windows ends with. */
     val words get() = when (tone) { Tone.Added -> "+"; Tone.Removed -> "-"; Tone.Same -> " "; else -> "" } + text.removeSuffix("\r")
 }
@@ -36,6 +33,8 @@ internal fun changeLines(diff: String): List<ChangeLine> {
     var at = 0
     while (at < all.size) {
         val line = all[at++]
+        // No line of a hunk begins so: this one said that it has more than it has.
+        if (line.startsWith("@@ -") && linesOf(line) != null) { old = 0; new = 0 }
         val outside = old <= 0 && new <= 0
         if (outside) {
             val next = all.getOrNull(at)
@@ -64,7 +63,7 @@ internal fun changeLines(diff: String): List<ChangeLine> {
         }
         val tone = when (line.firstOrNull()) { '+' -> Tone.Added; '-' -> Tone.Removed; '\\' -> Tone.Note; else -> Tone.Same }
         val signed = tone == Tone.Added || tone == Tone.Removed || line.startsWith(' ')
-        lines += ChangeLine(tone, if (signed) line.drop(1) else line)
+        lines += ChangeLine(tone, if (signed) line.drop(1) else line, git = outside && git && tone == Tone.Same && !signed)
         // It is the file's though no hunk has it, so what follows may be too.
         if (outside && (signed || tone == Tone.Same && !git)) names = false
         if (tone == Tone.Removed || tone == Tone.Same) old--
@@ -77,7 +76,8 @@ internal fun changeLines(diff: String): List<ChangeLine> {
 private fun named(before: String, after: String): ChangeLine {
     val old = before.drop(4).removePrefix("a/")
     val new = after.drop(4).removePrefix("b/")
-    return if (new == "/dev/null") ChangeLine(Tone.Gone, old) else ChangeLine(Tone.File, if (old == "/dev/null" || old == new) new else "$old → $new")
+    if (new == "/dev/null") return ChangeLine(Tone.Gone, old)
+    return if (old == "/dev/null" || old == new) ChangeLine(Tone.File, new) else ChangeLine(Tone.File, "$old → $new", new, old)
 }
 
 /** How many lines "@@ -1,3 +1,4 @@" says it has, before the change and after it; null where it does not say. */
@@ -89,17 +89,5 @@ private fun linesOf(hunk: String): Pair<Int, Int>? {
 
 private val HUNK = Regex("^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@")
 
-/** What a step shows of its change: its own line names the file. */
-internal fun stepLines(diff: String) = changeLines(diff).filterNot { it.tone == Tone.File || it.tone == Tone.Gone }
-
 /** Over how many files a change goes, as far as it names them. */
 internal fun changedFiles(diff: String) = changeLines(diff).count { it.tone == Tone.File || it.tone == Tone.Gone }
-
-/** A change as text, its added lines green, its removed ones red, and quiet what is not of a file. */
-internal fun changeText(diff: String, added: Color, removed: Color, quiet: Color) = buildAnnotatedString {
-    for ((index, line) in changeLines(diff).withIndex()) {
-        if (index > 0) append('\n')
-        val color = when (line.tone) { Tone.Added -> added; Tone.Removed -> removed; Tone.Same -> null; else -> quiet }
-        if (color == null) append(line.words) else { pushStyle(SpanStyle(color = color)); append(line.words); pop() }
-    }
-}

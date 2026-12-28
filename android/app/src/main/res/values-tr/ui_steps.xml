@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="step_copy_change">Değişikliği Kopyala</string>
+    <string name="step_no_lines">Hiçbir satır değişmedi.</string>
+    <string name="step_deleted">Silindi</string>
+    <string name="step_lines_apart">Gösterilmeyen satırlar</string>
+    <string name="step_lines_added">Eklenen</string>
+    <string name="step_lines_removed">Çıkarılan</string>
+</resources>

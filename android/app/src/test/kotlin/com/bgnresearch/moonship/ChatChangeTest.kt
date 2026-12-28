@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -13,7 +12,8 @@ class ChatChangeTest {
     }
 
     /** The same as a step has it, without the places. */
-    private fun step(diff: String) = stepLines(diff).filter { it.tone != Tone.Place }.map { it.words }
+    private fun step(diff: String) = ChatChanged.read(diff, ChatChanged.MOST).files.flatMap { it.places }.flatMap { it.lines }
+        .map { line -> when (line.tone) { Tone.Added -> "+"; Tone.Removed -> "-"; else -> " " } + line.text }
 
     /** What is taken out as "-- so" and put in as "++ so" looks like the head of a file, and a line may begin as a place does. */
     @Test fun noLineOfAChangeIsTakenForTheHeadOfAFile() {
@@ -76,13 +76,5 @@ class ChatChangeTest {
         val windows = "$head@@ -1 +1 @@\r\n-a\r\n+b\r\n"
         assertEquals(listOf("@@@ -1 +1 @@␍", "-a␍", "+b␍"), card(windows))
         assertEquals(listOf("-a", "+b"), step(windows))
-    }
-
-    /** Once it is answered it opens to the same lines, and a removed "-- so" is red there too. */
-    @Test fun anAnsweredChangeHasTheColorsOfItsLines() {
-        val text = changeText("--- a/x.sql\n+++ b/x.sql\n@@ -1,2 +1,2 @@\n so\n--- DROP TABLE x;\n+++i;\n", Color.Green, Color.Red, Color.Gray)
-        assertEquals("x.sql\n@@ -1,2 +1,2 @@\n so\n--- DROP TABLE x;\n+++i;", text.text)
-        assertEquals(listOf("x.sql" to Color.Gray, "@@ -1,2 +1,2 @@" to Color.Gray, "--- DROP TABLE x;" to Color.Red, "+++i;" to Color.Green),
-            text.spanStyles.map { text.text.substring(it.start, it.end) to it.item.color })
     }
 }

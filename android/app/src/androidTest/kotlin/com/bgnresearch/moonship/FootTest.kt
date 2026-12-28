@@ -658,8 +658,8 @@ internal class FootTest : Tour() {
         assertTrue(answered, "CHANGELOG.md" in answered && "/dev/null" !in answered)
         tap("answered-a1")
         seen("answered-whole-a1")
-        val change = told("answered-whole-a1")
-        assertTrue(change, "+# 0.18.0" in change && "␊" !in change)
+        val change = lines("answered-whole-a1")
+        assertTrue(change, "# 0.18.0" in change && "- The direction key" in change && "␊" !in change)
         waitFor("the tool's card", 20_000) { room.asking?.id == "a2" }
         seen("step-s1")
         val tool = lines("allow-code-a2")

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,7 +53,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -208,10 +206,10 @@ internal fun Modifier.within(depth: Int): Modifier {
     }.padding(start = step * deep)
 }
 
-/** What a line opens to, or shows as it comes, on a plane under its words. */
+/** What a line opens to, or shows as it comes, on a plane under its words. [wide]: lines of a file or of an output need all the width there is, and begin where the signs do. */
 @Composable
-internal fun WorkBox(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.padding(start = Work.words, top = 4.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Plane.raised), content = content)
+internal fun WorkBox(modifier: Modifier = Modifier, wide: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.padding(start = if (wide) 0.dp else Work.words, top = 4.dp, bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Plane.raised), content = content)
 
 /** What stands under a line of work, in words: what is missing of it, or whose answer was first. */
 @Composable
@@ -421,7 +419,7 @@ internal fun CrewRow(room: ChatRoom, row: ChatRow.Crew) {
 /** What the agent did: what kind of thing, on what, and what came of it. It opens to its change, to its output or to what it found; what a command prints is
  * in sight as it comes. What can be stopped alone has its Stop beside it, while the conversation goes on. */
 @Composable
-internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Step) {
+internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Step, link: (String) -> Unit) {
     val item = room.live(row.item)
     val depth = row.depth
     val json = item.json
@@ -464,7 +462,7 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp))
         if (open) {
             // What a sub-agent said stands under it in rows of its own.
-            if (row.holds?.says != true) StepBody(room, session, state, item)
+            if (row.holds?.says != true) StepBody(room, session, state, item, link)
             ListChanges(item)
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.
@@ -486,34 +484,22 @@ private fun HelperSays(item: ChatItem) {
 }
 
 @Composable
-private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem) {
+private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, item: ChatItem, link: (String) -> Unit) {
     val json = item.json
     val verb = json.optString("verb")
     val diff = json.optString("diff")
     when {
         diff.isNotEmpty() -> {
-            val lines = remember(diff) { stepLines(diff) }
-            val along = rememberScrollState()
-            WorkBox {
-                // Longer lines than the plane is wide move sideways in it, all of them together.
-                Column(Modifier.fillMaxWidth().fadingEdges(along).horizontalScroll(along).width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
-                    for (line in lines.take(FIT)) {
-                        val (ground, color) = when (line.tone) {
-                            Tone.Added -> ink.good.copy(alpha = .14f) to ink.text
-                            Tone.Removed -> ink.danger.copy(alpha = .14f) to ink.text
-                            else -> Color.Transparent to ink.muted
-                        }
-                        Text(line.words.ifEmpty { " " }, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp), color = color, style = Type.code, maxLines = 1, softWrap = false)
-                    }
-                }
-                val rest = lines.size - FIT
-                if (rest > 0) WordButton(pluralStringResource(R.plurals.chat_more_lines, rest, rest), "more-lines-${item.id}", Modifier.padding(horizontal = 12.dp)) {
-                    val what = json.optString("what").lineSequence().first()
-                    val of = session.repositories.place(what, session.workspaceFolder, room.folder(session))
-                    // Of several files it is in Changes.
-                    if (changedFiles(diff) > 1) state.openChanges()
-                    else state.fleet.open(ReviewPage(session, focus = of?.second ?: what, repository = of?.first))
-                }
+            // Why it could not be made stands over what it was to be.
+            if (item.state != "done" && item.state != "doing" && item.out.isNotBlank()) WorkBox(wide = true) {
+                SelectionContainer { Text(remember(item.out) { someOf(item.out, end = false).text }, Modifier.padding(12.dp).testTag("printed-${item.id}"), color = ink.text, style = Type.code) }
+            }
+            ChangeBox(item, link) {
+                val what = json.optString("what").lineSequence().first()
+                val of = session.repositories.place(what, session.workspaceFolder, room.folder(session))
+                // Of several files it is in Changes.
+                if (changedFiles(diff) > 1) state.openChanges()
+                else state.fleet.open(ReviewPage(session, focus = of?.second ?: what, repository = of?.first))
             }
         }
         verb == "agent" && item.out.isNotBlank() -> ReportBox(room, item)
@@ -640,7 +626,7 @@ private fun refused(item: ChatItem): Boolean {
 
 /** A card that was answered stays as a line: what, and whose. */
 @Composable
-internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
+internal fun AnsweredRow(room: ChatRoom, item: ChatItem, link: (String) -> Unit) {
     if (item.state == "answered" && item.json.optString("of") == "choose") return DecidedRow(room, item)
     if (item.json.optString("of") == "secret") return KeptRow(room, item)
     val answer = item.json.optJSONObject("answer")
@@ -689,13 +675,9 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
                 if (by.isNotEmpty()) Text("· $who", color = ink.muted, style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        val added = ink.good
-        val removed = ink.danger
-        val quiet = ink.muted
-        if (code != null && whole) WorkBox {
-            Text(remember(code, diff, added) {
-                if (diff != null) changeText(visible(diff, breaks = false), added, removed, quiet) else AnnotatedString(given(item.json, code))
-            }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("answered-whole-${item.id}"), color = ink.text, style = Type.code)
+        if (diff != null && whole) ChangeBox(item, link, Modifier.testTag("answered-whole-${item.id}"), more = null)
+        else if (code != null && whole) WorkBox {
+            Text(given(item.json, code), Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("answered-whole-${item.id}"), color = ink.text, style = Type.code)
         }
         AnsweredFirst(room, item)
     }

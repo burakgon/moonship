@@ -28,7 +28,43 @@ internal class ReadingScenes(private val ui: AndroidComposeTestRule<*, Component
     private fun ToldChat.before() = tells(said("u1", "Which tests of the timer are slow?"), turn("t1", "done"), step("s1", "t1", "run", "Ran", "cargo test timer"),
         words("w1", "t1", "Two of them:\n\n- `timer_sleeps` waits a whole second for a frame that never comes\n- `timer_wakes` starts three programs, one after the other\n\nBoth can be made to take no time at all."))
 
+    /** Its last turn with all that was done in it, of which these are opened. */
+    private fun ToldChat.opens(vararg steps: JSONObject, open: List<String> = steps.map { it.getString("id") }, then: String = "It has a clock of its own now, which the test moves by hand.") {
+        tells(said("u2", "Then make the first one quick, and leave the other as it is."), turn("t2", "done"), *steps, words("w2", "t2", then))
+        room.opened["t2"] = true
+        for (id in open) room.opened[id] = true
+    }
+
+    private val change = """
+        --- a/src/timer/sleep.rs
+        +++ b/src/timer/sleep.rs
+        @@ -98,6 +98,7 @@
+         #[test]
+         fn timer_sleeps() {
+        -    let clock = Clock::system();
+        -    thread::sleep(Duration::from_millis(1_000));
+        +    let clock = Clock::by_hand();
+        +    clock.goes_on(Duration::from_millis(1_000));
+        +    // The frame it waits for never comes: what counts is that the timer asks for none of them, however long that is.
+             assert!(clock.frames().is_empty());
+         }
+        @@ -212,2 +213,2 @@
+         /// How often a clock is looked at.
+        -const EVERY: u64 = 1_000;
+        +const EVERY: u64 = 250;
+    """.trimIndent()
+    private fun edit(id: String, diff: String, add: Int, del: Int, what: String = "src/timer/sleep.rs") = step(id, "t2", "edit", "Edited", what).put("add", add).put("del", del).put("diff", diff)
+
     val all: Map<String, Scene> = linkedMapOf(
+        "change" to Scene(begins = { it.before(); it.opens(edit("s2", change, 4, 3)) }),
+        "changes" to Scene(begins = { chat ->
+            chat.before()
+            val far = "packages/desktop-window/src/components/conversation/feed/collapsed-sections/CollapsedSectionHeaderWithActions.tsx"
+            chat.opens(edit("s2", "--- a/src/Ölçümler.kt\n+++ b/src/Ölçümler.kt\n@@ -7,2 +7,2 @@\n-val başlık = \"Eski\"\n+val başlık = \"Yeni ölçümler\"\n fun çiz() {}\n--- a/$far\n+++ /dev/null\n@@ -1 +0,0 @@\n-export {}\n",
+                1, 2, what = "src/Ölçümler.kt, $far"),
+                edit("s3", "--- a/$far\n+++ b/$far\n@@ -1204,2 +1204,2 @@\n-\treturn <Header title={t(\"sections.collapsed\")} actions={actions} onToggle={() => setOpen(!open)} />\n+\treturn <Header title={t(\"sections.collapsed.with_actions\")} actions={actions} onToggle={() => setOpen(open => !open)} />\n }\n", 1, 1, far)
+                    .put("state", "failed").put("out", "String to replace not found in file."))
+        }),
         "sent" to Scene(begins = { it.before() }, goesOn = { it.says("u2", "Then make the first one quick, and leave the other as it is.") }),
         "answered" to Scene(begins = { it.before() }, goesOn = { chat ->
             chat.says("u2", "Then make the first one quick, and leave the other as it is.")

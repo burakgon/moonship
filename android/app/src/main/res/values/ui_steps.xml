@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a step of a chat opens to: the change it made. -->
+    <string name="step_copy_change">Copy Change</string>
+    <string name="step_no_lines">No lines changed.</string>
+    <!-- Beside the name of a file that is no more. -->
+    <string name="step_deleted">Deleted</string>
+    <!-- Read out: at a thin line between two places of a file, and before lines that came or went. -->
+    <string name="step_lines_apart">Lines not shown</string>
+    <string name="step_lines_added">Added</string>
+    <string name="step_lines_removed">Removed</string>
+</resources>
