@@ -171,6 +171,16 @@ final class Talk {
 
     init(into field: any SpokenInto) { self.field = field }
 
+    /// Its field went without a word to it, as with a computer that is taken away or a window that is closed:
+    /// nobody is there any more to stop it.
+    isolated deinit {
+        guard hearing != nil else { return }
+        hearing?.cancel()
+        if let leaving { NotificationCenter.default.removeObserver(leaving) }
+        if Self.now == nil { UIApplication.shared.isIdleTimerDisabled = false }
+        awake?.end()
+    }
+
     /// The microphone was pressed: `find` says who hears, and in which language. Where the person has
     /// to say so first, `asks` asks them.
     func begin(
@@ -218,10 +228,7 @@ final class Talk {
         leaving = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.awake = Awake()
-                self?.finish()
-            }
+            MainActor.assumeIsolated { self?.leaves() }
         }
         listen(ear, language, names)
     }
@@ -318,6 +325,20 @@ final class Talk {
         guard let back, let field else { return }
         field.says(back.field, for: card)
         note = .dropped(back.words)
+    }
+
+    /// Its field goes for good: nobody listens for it any more. What was said by now stands there.
+    func stop() {
+        guard isBusy else { return }
+        hearing?.cancel()
+        over()
+    }
+
+    /// The app goes to the back, or this window of it: what was said by then is written out meanwhile.
+    func leaves() {
+        guard isBusy else { return }
+        if awake == nil { awake = Awake() }
+        finish()
     }
 
     /// The words that were taken back stand there again.

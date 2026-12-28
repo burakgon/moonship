@@ -214,8 +214,7 @@ struct ChatComposer<Over: View>: View {
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onChange(of: text) { shut = shut?.moved(to: $1) }
         .onChange(of: stops) { turned = .now }
-        .onAppear { feed.talk.isSeen(true) }
-        .onDisappear { feed.talk.isSeen(false) }
+        .modifier(TalkSeen(talk: feed.talk))
         .onAppear {
             #if DEBUG
                 // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.

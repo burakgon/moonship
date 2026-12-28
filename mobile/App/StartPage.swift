@@ -1488,8 +1488,7 @@ private struct StartField: View {
         }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .onAppear { talk.isSeen(true) }
-        .onDisappear { talk.isSeen(false) }
+        .modifier(TalkSeen(talk: talk))
     }
 
     /// What is asked for. In the largest type a question would be cut.

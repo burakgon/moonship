@@ -706,8 +706,16 @@ import Testing
     }
 
     /// The tab a pane shows.
-    @MainActor @Observable final class Shown { var terminal: Terminal? }
+    @MainActor @Observable final class Shown {
+        var terminal: Terminal?
+        var phase = ScenePhase.active
+    }
     private let shown = Shown()
+    /// How the chat's window stands: in front, or put to the back.
+    var phase: ScenePhase {
+        get { shown.phase }
+        set { shown.phase = newValue }
+    }
 
     private struct Pane: View {
         let host: Computer
@@ -716,7 +724,7 @@ import Testing
         var body: some View {
             if let terminal = shown.terminal {
                 ChatView(host: host, terminal: terminal, feed: terminal.chatFeed(), alone: true)
-                    .id(ObjectIdentifier(terminal))
+                    .id(ObjectIdentifier(terminal)).environment(\.scenePhase, shown.phase)
             } else {
                 Color.clear
             }

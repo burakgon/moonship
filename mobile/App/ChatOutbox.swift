@@ -344,6 +344,7 @@ extension ChatFeed {
     /// not go stays kept, what was written for its question with it.
     func end() {
         ended = true
+        talk.stop()
         detach()
         questionsEnd()
         session.giveUp(CancellationError())

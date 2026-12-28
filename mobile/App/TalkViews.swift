@@ -35,6 +35,20 @@ struct TalkButton: View {
     }
 }
 
+/// Whether its field is in sight: nobody is heard out of sight, also not in a window that was put to the back
+/// while another one of the app stays in front.
+struct TalkSeen: ViewModifier {
+    let talk: Talk
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { talk.isSeen(true) }
+            .onDisappear { talk.isSeen(false) }
+            .onChange(of: phase == .background) { if $1 { talk.leaves() } }
+    }
+}
+
 /// The languages one may talk in, and who hears.
 private struct TalkLanguages: View {
     let talk: Talk

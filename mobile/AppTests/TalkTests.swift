@@ -206,6 +206,93 @@ import Testing
         #expect(field.spoken.text == "One")
     }
 
+    /// Another window of the app stays in front, so that it is not told of the back as a whole.
+    @Test func inAWindowPutToTheBackNobodyIsHeard() async throws {
+        let chat = try await asking()
+        defer { chat.end() }
+        let talk = chat.feed.talk
+        talk.start(ear, "en-US")
+        ear.hears("", "mend the")
+        chat.phase = .background
+        try await chat.until { ear.finished == 1 }
+        ear.hears("mend the parser")
+        ear.tell(.ended)
+        #expect(chat.feed.draft == "Mend the parser" && !talk.isBusy)
+        // One that was pressed as it went begins nothing there.
+        chat.phase = .active
+        try await Task.sleep(for: .milliseconds(100))
+        let (known, knows) = AsyncStream.makeStream(of: Void.self)
+        let ear = ear
+        talk.begin {
+            for await _ in known { break }
+            return .ear(ear, language: "en-US")
+        } asks: {
+        }
+        #expect(talk.isBusy)
+        chat.phase = .background
+        try await chat.until { !talk.isBusy }
+        knows.yield()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ear.asked.count == 1 && !talk.isBusy)
+        // In front again it listens as ever.
+        chat.phase = .active
+        try await Task.sleep(for: .milliseconds(100))
+        talk.start(ear, "en-US")
+        #expect(talk.isBusy && ear.finished == 1)
+        talk.drop()
+    }
+
+    /// The page of new work, in the chat's window.
+    private struct NewWork: View {
+        let chat: ScriptedChat
+        var body: some View { StartPage().environment(\.scenePhase, chat.phase) }
+    }
+
+    @Test func onThePageOfNewWorkNobodyIsHeardInTheBackEither() async throws {
+        let chat = try await asking()
+        defer { chat.end() }
+        try await chat.show(NewWork(chat: chat))
+        try await Task.sleep(for: .milliseconds(300))
+        let draft = chat.fleet.startDraft
+        draft.talk.start(ear, "en-US")
+        ear.hears("", "mend the list")
+        chat.phase = .background
+        try await chat.until { ear.finished == 1 }
+        ear.hears("mend the list of orbit")
+        ear.tell(.ended)
+        #expect(draft.words == "Mend the list of orbit" && !draft.talk.isBusy)
+    }
+
+    /// At the desk its tab is closed, or the window of new work is: nobody would be there to stop it.
+    @Test func whatOneTalksIntoLetsGoOfTheMicrophoneAsItGoes() async throws {
+        let chat = try await asking()
+        defer { chat.end() }
+        let talk = chat.feed.talk
+        talk.start(ear, "en-US")
+        ear.hears("", "mend it")
+        chat.feed.end()
+        #expect(ear.cancelled == 1 && Talk.now == nil && !talk.isBusy && chat.feed.draft == "Mend it")
+        #expect(!UIApplication.shared.isIdleTimerDisabled)
+        let draft = StartDraft()
+        draft.talk.start(ear, "en-US")
+        draft.close()
+        #expect(ear.cancelled == 2 && Talk.now == nil && !draft.talk.isBusy)
+        #expect(!UIApplication.shared.isIdleTimerDisabled)
+    }
+
+    /// As where a computer is taken away in another window: whoever has the field lets go of it, and says nothing.
+    @Test func aFieldThatIsLetGoOfLetsGoOfTheMicrophone() async throws {
+        let field = Field()
+        var talk: Talk? = Talk(into: field)
+        talk?.start(ear, "en-US")
+        ear.hears("", "mend it")
+        #expect(UIApplication.shared.isIdleTimerDisabled)
+        talk = nil
+        for _ in 0..<40 where ear.cancelled == 0 { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(ear.cancelled == 1 && Talk.now == nil && field.spoken.text == "Mend it")
+        #expect(!UIApplication.shared.isIdleTimerDisabled)
+    }
+
     @Test func aPressAsksFirstWhoHears() async throws {
         let field = Field()
         let talk = Talk(into: field)

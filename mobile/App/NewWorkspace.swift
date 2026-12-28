@@ -898,7 +898,10 @@ final class StartDraft {
     }
 
     /// The window is closed: its words wait for the next one that opens.
-    func close() { keeps = false }
+    func close() {
+        talk.stop()
+        keeps = false
+    }
 
     /// The names under which starts may still come up in a project whose
     /// windows are gone, beside the `open` ones.
