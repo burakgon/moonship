@@ -2855,7 +2855,8 @@ mod tests {
         };
         let line = r#"::moonship-visual{file="latency.html" title="Latency"}"#;
         assert_eq!(of(&format!("Look here:\n\n{}", &line[..30])), (0, vec!["Look here:".into()]));
-        assert_eq!(of(&format!("Look here:\n\n{line}\n\nIt fell")), (1, vec!["Look here:".into(), "It fell".into()]));
+        // Its title is a line of the card.
+        assert_eq!(of(&format!("Look here:\n\n{line}\n\nIt fell")), (1, vec!["Look here:".into(), "Latency".into(), "It fell".into()]));
         assert_eq!(of("Look here:\n\n:: is no page"), (0, vec!["Look here:".into(), ":: is no page".into()]));
     }
 
