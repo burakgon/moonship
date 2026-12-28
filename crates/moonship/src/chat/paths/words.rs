@@ -10,6 +10,11 @@ use std::path::PathBuf;
 const BLANKS: usize = 4;
 /// The most a name says.
 const LONGEST: usize = 512;
+/// How many places in a word where a name may end are tried, the last first.
+const TRIED: usize = 4;
+/// Signs that the name of a file does not have, as far as an answer says it
+/// only in part.
+const ODD: &str = ",;:\"'<>|*?=`“”‘’«»\\";
 /// Files that have no ending.
 const KNOWN: [&str; 17] = [
     "Appfile", "Brewfile", "CODEOWNERS", "Caddyfile", "Containerfile", "Dockerfile", "Fastfile", "Gemfile", "Jenkinsfile", "Justfile", "LICENSE", "Makefile", "Podfile", "Procfile", "Rakefile", "Vagrantfile", "justfile",
@@ -37,7 +42,7 @@ impl<'t> Said<'t> {
         // said in the folder its agent went to.
         let path = ["…/", ".../", "./"].iter().find_map(|before| path.strip_prefix(before)).unwrap_or(path);
         let name = path.rsplit('/').next().unwrap_or(path);
-        let odd = |c: char| c.is_control() || ",;:\"'<>|*?=`“”‘’«»\\".contains(c);
+        let odd = |c: char| c.is_control() || ODD.contains(c);
         let fits = !name.is_empty() && path.len() <= LONGEST && !path.starts_with(['/', '~']) && !path.split('/').any(|part| part.is_empty() || part == "..") && !path.contains(odd);
         (fits && (named(name) || code && path.contains('/'))).then_some(Said { words, path, line, code, there: None })
     }
@@ -77,19 +82,19 @@ pub fn said_in<'t>(text: &'t str, looks: &mut Looks, most: usize) -> Vec<Said<'t
             // What stands between them in one line is no block.
             (None, Some(sign)) if long >= 3 && !(sign == '`' && start[long..].contains('`')) => fence = Some((sign, long)),
             (Some((open, most)), Some(sign)) if sign == open && long >= most && start[long..].trim().is_empty() => fence = None,
-            (None, _) => in_line(line, looks, &mut all),
+            (None, _) => in_line(line, looks, &mut all, most),
             _ => {}
         }
         if all.len() >= most {
-            all.truncate(most);
             break;
         }
     }
     all
 }
 
-fn in_line<'t>(line: &'t str, looks: &mut Looks, all: &mut Vec<Said<'t>>) {
-    let mut add = |said: Said<'t>| match all.iter_mut().find(|known| known.words == said.words) {
+/// Takes `said` in with the others: the same words once.
+fn add<'t>(all: &mut Vec<Said<'t>>, said: Said<'t>) {
+    match all.iter_mut().find(|known| known.words == said.words) {
         Some(known) => {
             known.code |= said.code;
             if known.there.is_none() {
@@ -97,15 +102,19 @@ fn in_line<'t>(line: &'t str, looks: &mut Looks, all: &mut Vec<Said<'t>>) {
             }
         }
         None => all.push(said),
-    };
+    }
+}
+
+fn in_line<'t>(line: &'t str, looks: &mut Looks, all: &mut Vec<Said<'t>>, most: usize) {
+    let mut ends = Ends::of(line);
     let mut from = 0;
-    while let Some(first) = line[from..].chars().next() {
+    while let Some(first) = line[from..].chars().next().filter(|_| all.len() < most) {
         let rest = &line[from..];
         if first == '`' {
             let long = rest.len() - rest.trim_start_matches('`').len();
             from += long;
             if let Some(end) = closed(&line[from..], long) {
-                in_code(line[from..from + end].trim(), looks).into_iter().for_each(&mut add);
+                in_code(line[from..from + end].trim(), looks).into_iter().for_each(|said| add(all, said));
                 from += end + long;
             }
             continue;
@@ -114,9 +123,9 @@ fn in_line<'t>(line: &'t str, looks: &mut Looks, all: &mut Vec<Said<'t>>) {
             from += 2;
             continue;
         }
-        let one = if begins_at(line, from) { longest(rest, looks).or_else(|| word(rest, looks)) } else { None };
+        let one = if begins_at(line, from) { ends.longest(from, looks).or_else(|| ends.word(from, looks)) } else { None };
         from += one.as_ref().map_or(first.len_utf8(), |said| said.words.len());
-        one.into_iter().for_each(&mut add);
+        one.into_iter().for_each(|said| add(all, said));
     }
 }
 
@@ -145,35 +154,110 @@ fn in_code<'t>(words: &'t str, looks: &mut Looks) -> Option<Said<'t>> {
     }
 }
 
-/// The longest words at the beginning of `rest` that are the path of a file
-/// which is there.
-fn longest<'t>(rest: &'t str, looks: &mut Looks) -> Option<Said<'t>> {
-    let blank = |(_, c): &(usize, char)| c.is_whitespace();
-    let far = rest.char_indices().filter(blank).nth(BLANKS).map_or(rest.len(), |(at, _)| at);
-    let near = &rest[..far];
-    let slash = near.find('/')?;
-    let ends = near.char_indices().map(|(at, _)| at).chain([far]).filter(|&end| end > slash);
-    ends.rev().filter(|&end| ends_at(rest, end)).find_map(|end| {
-        let words = &rest[..end];
-        let (path, line) = line_in(words);
-        let name = &path[path.rfind('/')? + 1..];
-        let rooted = ["/", "~/", "./", "../"].iter().any(|root| path.starts_with(root));
-        let kind = name.rfind('.').is_some_and(|dot| dot + 1 < name.len());
-        if name.is_empty() || !(rooted || kind || line.is_some()) {
-            return None;
-        }
-        looks.file(path).map(|there| Said { words, path, line, code: false, there: Some(there) })
-    })
+/// A line, and each place in it where words may end. It is gone through once
+/// for all that may begin in it: an answer can have a line of numbers without
+/// a blank that is as long as a book, and each of its places tried with each
+/// other one would take hours.
+struct Ends<'t> {
+    line: &'t str,
+    blanks: Vec<usize>,
+    all: Vec<usize>,
+    /// Those after a path whose last part has an ending, or a line behind it.
+    paths: Vec<usize>,
+    /// Those after what reads as the name of a file, a line behind it or not.
+    names: Vec<usize>,
+    /// Up to where the word goes that was looked at last: to the next blank or
+    /// sign that no name has.
+    word: usize,
 }
 
-/// The word at the beginning of `rest`, where that reads as a name.
-fn word<'t>(rest: &'t str, looks: &mut Looks) -> Option<Said<'t>> {
-    let far = rest.find(char::is_whitespace).unwrap_or(rest.len());
-    if rest[..far].contains("://") {
-        return None;
+impl<'t> Ends<'t> {
+    fn of(line: &'t str) -> Ends<'t> {
+        let mut ends = Ends { line, blanks: Vec::new(), all: Vec::new(), paths: Vec::new(), names: Vec::new(), word: 0 };
+        // Behind the last stroke, the last full stop, and where the number of
+        // a line may begin.
+        let (mut part, mut dot, mut lines) = (0, None, None);
+        for (at, c) in line.char_indices().chain([(line.len(), '\n')]) {
+            if at > 0 && ends_at(line, at) {
+                ends.all.push(at);
+                if lines.is_some() || dot.is_some_and(|dot| dot >= part && dot + 1 < at) {
+                    ends.paths.push(at);
+                }
+                if reads(&line[..lines.unwrap_or(at)]) {
+                    ends.names.push(at);
+                }
+            }
+            match c {
+                '/' => part = at + 1,
+                '.' => dot = Some(at),
+                c if c.is_whitespace() => ends.blanks.push(at),
+                _ => {}
+            }
+            let begins = c == ':' || line[at..].starts_with("#L");
+            if !(c.is_ascii_digit() || begins || "-–L".contains(c)) {
+                lines = None;
+            } else if begins {
+                lines = lines.or(Some(at));
+            }
+        }
+        ends
     }
-    let ends = rest[..far].char_indices().map(|(at, _)| at).chain([far]);
-    ends.rev().filter(|&end| ends_at(rest, end)).find_map(|end| Said::open(&rest[..end], false)).map(|said| Said { there: looks.file(said.path), ..said })
+
+    /// The longest words at `from` that are the path of a file which is
+    /// there.
+    fn longest(&self, from: usize, looks: &mut Looks) -> Option<Said<'t>> {
+        let rest = head(&self.line[from..]);
+        let blank = self.blanks.get(self.blanks.partition_point(|blank| *blank < from) + BLANKS);
+        let near = blank.map_or(rest, |blank| &rest[..rest.len().min(blank - from)]);
+        let slash = near.find('/')?;
+        let rooted = ["/", "~/", "./", "../"].iter().any(|root| near.starts_with(root));
+        let ends = if rooted { &self.all } else { &self.paths };
+        let within = |far: usize| &ends[ends.partition_point(|end| *end <= from + slash)..ends.partition_point(|end| *end <= from + far)];
+        if within(near.len()).is_empty() {
+            return None;
+        }
+        // Behind a folder that is not there is nothing.
+        within(looks.leads(near)).iter().rev().find_map(|end| {
+            let words = &self.line[from..*end];
+            let (path, line) = line_in(words);
+            let name = &path[path.rfind('/')? + 1..];
+            let kind = name.rfind('.').is_some_and(|dot| dot + 1 < name.len());
+            if name.is_empty() || !(rooted || kind || line.is_some()) {
+                return None;
+            }
+            looks.file(path).map(|there| Said { words, path, line, code: false, there: Some(there) })
+        })
+    }
+
+    /// The word at `from`, where that reads as a name.
+    fn word(&mut self, from: usize, looks: &mut Looks) -> Option<Said<'t>> {
+        let rest = &self.line[from..];
+        if rest.starts_with(['/', '~']) {
+            return None;
+        }
+        if self.word <= from {
+            let end = rest.find(|c: char| c.is_whitespace() || c.is_control() || ODD.contains(c)).unwrap_or(rest.len());
+            // With the line it names.
+            let lines = if rest[end..].starts_with(':') { rest[end..].find(|c: char| !(c.is_ascii_digit() || ":-–L".contains(c))).unwrap_or(rest.len() - end) } else { 0 };
+            self.word = from + end + lines;
+        }
+        let far = self.word.min(from + head(rest).len());
+        let ends = &self.names[self.names.partition_point(|end| *end <= from)..self.names.partition_point(|end| *end <= far)];
+        ends.iter().rev().take(TRIED).find_map(|end| Said::open(&self.line[from..*end], false)).map(|said| Said { there: looks.file(said.path), ..said })
+    }
+}
+
+/// As much of `text` as a path with its line can be long.
+fn head(text: &str) -> &str {
+    &text[..(0..=text.len().min(LONGEST)).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0)]
+}
+
+/// Whether the last letters of `text` may be the end of a file's name: what
+/// is before them tells the rest (`named`).
+fn reads(text: &str) -> bool {
+    let from = text.char_indices().rev().take(64).take_while(|(_, c)| c.is_alphanumeric() || "_-.".contains(*c)).last().map_or(text.len(), |(at, _)| at);
+    let last = &text[from..];
+    named(last) || last.rsplit_once('.').is_some_and(|(_, end)| named(&format!("a.{end}")))
 }
 
 /// Whether a path may begin at `at` of `text`: not within a longer word.

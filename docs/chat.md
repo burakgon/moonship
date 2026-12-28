@@ -1679,10 +1679,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      found by what the turn touched, else in the folders
                                                                      its commands worked in, by its name in the
                                                                      repository, in the project's others, and in the copy
-                                                                     a sub-agent works in. Where several are called so
-                                                                     there is "several":[PATH…] (the likeliest first, at
-                                                                     most 12, "more"?:N beside them): a client asks which
-                                                                     and never opens one unasked. A `path` beside
+                                                                     a sub-agent works in. No folder is opened for that
+                                                                     of a command that was refused or waits for a yes,
+                                                                     nor one on another computer. Where several are
+                                                                     called so there is "several":[PATH…] (the likeliest
+                                                                     first, at most 12, "more"?:N beside them): a client
+                                                                     asks which and never opens one unasked. A `path` beside
                                                                      `several` is the one of just these words, where the
                                                                      turn worked on others of them only
     {"key","do":"visual","file":"latency-7c1e.html","have"?:STAMP}   (0.51, where `hello` has "visuals") the page an answer

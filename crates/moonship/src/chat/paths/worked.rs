@@ -2,6 +2,7 @@
 //! shortened is of: the files that the steps before it read and changed,
 //! those their commands name, and the folders these commands worked in.
 
+use super::looks::far;
 use crate::chat::js::J;
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -37,6 +38,16 @@ impl Did {
                 all.extend(other.str("folder").into_iter().flat_map(|folder| named(other).into_iter().map(move |path| format!("{folder}/{path}"))));
             }
             return Did { verb: "edit".into(), what: all.join("\n"), here };
+        }
+        // What was refused, waits for a yes or was stopped may never have run:
+        // nobody opened its folder then, and nor does a look for a name.
+        let ran = match item.str("state") {
+            Some("refused") => false,
+            Some("doing" | "stopped") => text("verb") == "agent" || item.flag("background"),
+            _ => true,
+        };
+        if !ran {
+            return Did::default();
         }
         let mut what = text("what").to_owned();
         // The files of one change to several stand apart in its diff alone.
@@ -178,7 +189,8 @@ impl Worked {
     }
 
     /// The folders that were worked in beside the chat's own, the last first,
-    /// as they were named: few of them, as each is looked in.
+    /// as they were named: few of them, as each is looked in, and none that
+    /// is on another computer.
     pub fn folders(&self) -> &[PathBuf] {
         self.folders.get_or_init(|| {
             let mut all: Vec<PathBuf> = Vec::new();
@@ -187,7 +199,7 @@ impl Worked {
                 went.into_iter().chain(did.here.clone().map(PathBuf::from))
             });
             for folder in begun.chain([self.here.clone()]) {
-                if folder != self.folder && !all.contains(&folder) {
+                if folder != self.folder && !all.contains(&folder) && !far(&folder) {
                     all.push(folder);
                 }
                 if all.len() == FOLDERS {
@@ -412,6 +424,32 @@ mod tests {
         let agent = || J::obj().with("verb", "agent");
         let worked = worked(vec![known(agent(), Some("/w/copy")), known(agent(), Some("?toolu_1"))], vec![], None);
         assert_eq!((worked.folders(), worked.asked_others()), (&["/w/copy".into()][..], true));
+    }
+
+    #[test]
+    fn a_folder_is_not_opened_of_a_command_that_never_ran_nor_one_of_another_computer() {
+        let folders = |state: &str, more: &str, command: &str| {
+            let item = J::parse(&format!(r#"{{"verb":"run","what":"{command}","state":"{state}"{more}}}"#)).unwrap();
+            worked(vec![known(item, None)], vec![], None).folders().iter().map(|folder| folder.display().to_string()).collect::<Vec<_>>().join(" ; ")
+        };
+        for (state, more, wanted) in [
+            ("done", "", "/home/ada/Documents"),
+            ("failed", "", "/home/ada/Documents"),
+            // Its person said no, was not asked yet or stopped it.
+            ("refused", "", ""),
+            ("doing", "", ""),
+            ("stopped", "", ""),
+            // A server that runs on, or ran until then.
+            ("doing", r#","background":true"#, "/home/ada/Documents"),
+            ("stopped", r#","background":true"#, "/home/ada/Documents"),
+        ] {
+            assert_eq!(folders(state, more, "cd ~/Documents && cat notes.md"), wanted, "{state} {more}");
+        }
+        assert_eq!(folders("done", "", "cd /net/studio/w && ls; git -C /Network/Servers/w log; cd /w/server"), "/w/server");
+        // Nor is a file it names looked for, in the turn or before.
+        let refused = || known(J::parse(r#"{"verb":"read","what":"/home/ada/Documents/notes.md","state":"refused"}"#).unwrap(), None);
+        let worked = worked(vec![refused()], vec![refused()], None);
+        assert_eq!([worked.touched("notes.md", true, |_| true), worked.touched("notes.md", false, |_| true)], [[""; 0]; 2].map(|none| none.map(PathBuf::from).to_vec()));
     }
 
     #[test]

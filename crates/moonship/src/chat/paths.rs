@@ -71,6 +71,7 @@ fn told(answers: &[Answer], mut steps: Steps, kept: &Kept) -> J {
     let wanted = all.iter().flat_map(|(said, _)| said).filter(|said| said.there.is_none()).map(Said::name).collect();
     let mut seek = Seek::new(looks, kept, wanted);
     let mut files = |answer: &Answer, (said, worked): (Vec<Said>, Worked)| {
+        seek.looks.begin_at(&answer.folder);
         let from = From { folder: Path::new(&answer.folder), worked: &worked, repositories: &answer.repositories };
         J::Arr(said.iter().filter_map(|said| file(said, &mut seek, &from)).take(FILES).collect())
     };

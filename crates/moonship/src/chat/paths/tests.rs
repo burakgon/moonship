@@ -108,6 +108,44 @@ fn words_that_are_the_path_of_a_file_are_found_with_their_line_and_no_others() {
     assert_eq!((files("i1"), files("i2"), files("i3")), (Some(vec![feed]), Some(vec![feed, "app/feed.rs"]), Some(vec![])));
 }
 
+/// A line as long as all that is read of an answer, without a blank.
+fn long(of: &str) -> String {
+    of.repeat(MOST / of.len())
+}
+
+#[test]
+fn a_line_as_long_as_a_book_without_a_blank_is_gone_through_at_once() {
+    let lab = Lab::new("long", &["src/app/feed.rs", "orbit/web/src/draw.rs"]);
+    lab.git("orbit");
+    let all = ["12,34,", r#"{"a":"b","c":1},"#, "a/b,c/d,", "a/b.c,d/e.f,", "a/b.,c/d.,", "(a", "1.5(2.5(", "x//a.b(", "x$Makefile(", "a.rs:1:1", ".a(", "…/", "`a", "src/a.b,c.d,e.f,g.h,", "/aa,/ab.c,", "ğ(ü.", "a:1,"];
+    for of in all {
+        // Nothing is looked at on the disk: the words alone take no time.
+        let (mut looks, text) = (Looks::new(&lab.at("")), long(of));
+        looks.left = 0;
+        let began = std::time::Instant::now();
+        said_in(&text, &mut looks, WORDS);
+        assert!(began.elapsed() < std::time::Duration::from_secs(4), "{of}: {:?}", began.elapsed());
+    }
+    // What stands before it, in it and after it is found.
+    let text = format!("See src/app/feed.rs and draw.rs:3.\n{}src/app/feed.rs:7,{}draw.rs\nIn src/app/feed.rs:9", &long("12,34,")[..3000], &long("56,78,")[..3000]);
+    let feed = "src/app/feed.rs";
+    assert_eq!(told_of(&lab, &Kept::default(), answer("i1", &text, &lab.at("orbit"))), "draw.rs:3 > orbit/web/src/draw.rs 3 ; draw.rs > orbit/web/src/draw.rs");
+    let drawn = "draw.rs > orbit/web/src/draw.rs";
+    assert_eq!(told_of(&lab, &Kept::default(), answer("i1", &text, &lab.at(""))), format!("{feed} > {feed} ; draw.rs:3 > orbit/web/src/draw.rs 3 ; {feed}:7 > {feed} 7 ; {drawn} ; {feed}:9 > {feed} 9"));
+    // One that names thousands of places is looked at so often and no more,
+    // and leaves the looks of the next answer alone.
+    let mut looks = Looks::new(&lab.at(""));
+    looks.left = 25;
+    let many: String = (0..5000).map(|n| format!("/aa{n},")).collect();
+    assert!(said_in(&many, &mut looks, WORDS).is_empty() && looks.left == 0 && looks.count == 25);
+    assert!(said_in(feed, &mut looks, WORDS)[0].there.is_none());
+    looks.begin_at(&lab.at(""));
+    assert!(said_in(feed, &mut looks, WORDS)[0].there.is_some());
+    // Many of them that read as names are as many as are looked for.
+    let names: String = (0..9000).map(|n| format!("n{n}.rs,")).collect();
+    assert_eq!(said_in(&names, &mut looks, WORDS).len(), WORDS);
+}
+
 #[test]
 fn a_file_named_in_part_is_found_by_its_turn_then_by_its_name_and_never_guessed() {
     let lab = Lab::new("part", &["orbit/crates/web/src/feed.rs", "orbit/crates/web/src/mod.rs", "orbit/crates/core/src/mod.rs", "orbit/crates/core/src/chat/mod.rs", "orbit/Notes.md", "orbit/package.json", "orbit/crates/web/package.json", "orbit/Makefile", "orbit/tools/README", "orbit/e.g"]);

@@ -5,8 +5,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How often the disk may be looked at in a second.
+/// How often the disk may be looked at in a second, and for one answer: that
+/// can name thousands of places that are none.
 const LOOKS: usize = 300;
+const MOST: usize = 900;
+/// How long it may be looked at for one request. What was found by then is
+/// told: whoever asks is told nothing at all where it takes much longer.
+const LONG: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum There {
@@ -25,6 +30,10 @@ pub struct Looks {
     /// How often it was looked at since then.
     since: Instant,
     pub count: usize,
+    /// How often it may be yet for the answer that is looked at, and until
+    /// when for all.
+    pub left: usize,
+    until: Instant,
 }
 
 /// A folder from the root, if `folder` is one.
@@ -34,12 +43,14 @@ fn root(folder: &str) -> Option<PathBuf> {
 
 impl Looks {
     pub fn new(folder: &str) -> Looks {
-        Looks { folder: root(folder), home: std::env::var("HOME").ok().as_deref().and_then(root), known: HashMap::new(), held: HashMap::new(), since: Instant::now(), count: 0 }
+        Looks { folder: root(folder), home: std::env::var("HOME").ok().as_deref().and_then(root), known: HashMap::new(), held: HashMap::new(), since: Instant::now(), count: 0, left: MOST, until: Instant::now() + LONG }
     }
 
-    /// A path that begins nowhere begins at `folder` from now on.
+    /// The next answer is looked at: a path in it that begins nowhere begins
+    /// at `folder`.
     pub fn begin_at(&mut self, folder: &str) {
         self.folder = root(folder);
+        self.left = MOST;
     }
 
     /// The file at `path`, whole, if one is there.
@@ -53,7 +64,14 @@ impl Looks {
     }
 
     pub fn is_file(&mut self, path: &Path) -> bool {
-        self.at(path) == There::File
+        self.at(path) == Some(There::File)
+    }
+
+    /// How far `path` leads through folders that are there: to the stroke
+    /// behind the first part that is none.
+    pub fn leads(&mut self, path: &str) -> usize {
+        let mut strokes = path.match_indices('/').map(|(at, _)| at).filter(|&at| at > 0 && &path[..at] != "~");
+        strokes.find(|&at| !self.whole(&path[..at]).is_some_and(|whole| self.at(&whole) == Some(There::Folder))).unwrap_or(path.len())
     }
 
     /// Whether `name` is in `folder`: an answer says many words that could be
@@ -83,34 +101,43 @@ impl Looks {
         (!path.starts_with("//") && !far(&whole)).then_some(whole)
     }
 
-    /// What is at `path`: nothing where its folder is not there either.
-    fn at(&mut self, path: &Path) -> There {
+    /// What is at `path`: nothing where its folder is not there either. None
+    /// where that was not looked at any more: it may be there for the next.
+    fn at(&mut self, path: &Path) -> Option<There> {
         if let Some(there) = self.known.get(path) {
-            return *there;
+            return Some(*there);
         }
-        let there = if path.parent().is_none_or(|above| self.at(above) == There::Folder) { self.look(path) } else { There::Nothing };
+        let there = match path.parent().map(|above| self.at(above)) {
+            None | Some(Some(There::Folder)) => self.look(path)?,
+            Some(above) => above.map(|_| There::Nothing)?,
+        };
         self.known.insert(path.to_owned(), there);
-        there
+        Some(there)
     }
 
-    fn look(&mut self, path: &Path) -> There {
+    /// None where it was looked at often enough.
+    fn look(&mut self, path: &Path) -> Option<There> {
         if far(path) {
-            return There::Nothing;
+            return Some(There::Nothing);
         }
+        if self.left == 0 || Instant::now() >= self.until {
+            return None;
+        }
+        self.left -= 1;
         if self.count == LOOKS {
             std::thread::sleep(Duration::from_secs(1).saturating_sub(self.since.elapsed()));
             (self.since, self.count) = (Instant::now(), 0);
         }
         self.count += 1;
-        match std::fs::metadata(path) {
+        Some(match std::fs::metadata(path) {
             Ok(it) if it.is_dir() => There::Folder,
             Ok(it) if it.is_file() => There::File,
             _ => There::Nothing,
-        }
+        })
     }
 }
 
 /// Whether a look at `path` alone would reach for another computer.
-fn far(path: &Path) -> bool {
+pub fn far(path: &Path) -> bool {
     ["/net", "/Network"].iter().any(|net| path.starts_with(net))
 }
