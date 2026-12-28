@@ -337,6 +337,14 @@ pub struct Talk {
     /// When a long conversation has to be looked at again: it may have been
     /// left for an hour then.
     cools: Option<Instant>,
+    /// That the disk is nearly full was said.
+    said_full: bool,
+    /// When one that is left alone is compacted by itself, and the turn after
+    /// which that was done last.
+    idles: Option<Instant>,
+    idled: Option<String>,
+    /// Whether that is wanted, as a test has it; else as the settings say.
+    idles_wanted: Option<bool>,
     keys: VecDeque<(String, String)>,
     /// The last request to plan first, for the words sent right behind it.
     plan: Option<unplanned::PlanAsked>,
@@ -594,6 +602,10 @@ impl Talk {
             carries: None,
             helps: Vec::new(),
             cools: None,
+            said_full: false,
+            idles: None,
+            idled: None,
+            idles_wanted: None,
             keys: VecDeque::new(),
             plan: None,
             sends: HashMap::new(),
@@ -2106,7 +2118,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.kin_wake()).min()
     }
 
@@ -3674,6 +3686,7 @@ mod tests {
     /// A driver that takes everything and remembers what it was given.
     #[derive(Default)]
     pub(in crate::chat::talk) struct Taker {
+        pub told_to: Vec<String>,
         pub(in crate::chat::talk) sent: Vec<String>,
         /// Whether a person wrote each.
         persons: Vec<bool>,
@@ -3749,7 +3762,8 @@ mod tests {
         fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
             Ok(())
         }
-        fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+        fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
+            self.told_to.push(format!("{what} {}", request.text()));
             Ok(())
         }
         fn serves(&mut self, session: &str) -> bool {

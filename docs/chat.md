@@ -666,7 +666,9 @@ STATE:
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on, or with
-                                          Moonship's mod after each answer (0.38), and "context" in `can` with it
+                                          Moonship's mod after each answer (0.38), and "context" in `can` with it.
+                                          "kept" (0.53): until when Claude keeps it at hand, in ms, where that is
+                                          an hour and it compacts by itself: going on after that costs all of it
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
      "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
                                           its plan stopped the last turn and nothing happened since: no turn the

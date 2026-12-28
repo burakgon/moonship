@@ -23,6 +23,8 @@ pub struct Switches {
     begins: (bool, bool),
     /// The model that answers has Ultracode.
     has: bool,
+    /// Its program writes its summaries ahead, as Moonship had it.
+    ahead: bool,
     /// What it was asked for that last.
     asked: String,
     /// How fast the last answer of the turn that runs was, "" where that was
@@ -110,6 +112,7 @@ impl Claude {
     /// Its program begins, as `initialize` was `answer`ed: what was chosen
     /// before holds for it too.
     pub(super) fn begins_with_switches(&mut self, answer: &J) {
+        self.switches.ahead = false;
         self.switches.begins.0 = answer.str("fast_mode_state") == Some("on");
         let chosen: Vec<(&str, bool)> = [("fast", self.switches.fast), ("ultracode", self.switches.ultracode)].into_iter().filter_map(|(id, on)| Some((id, on?))).collect();
         self.sets(&chosen);
@@ -122,6 +125,22 @@ impl Claude {
         self.switches.asked = format!("m{}", self.requests);
     }
 
+    /// Has it write its summaries while it works, where its person chose that
+    /// here (0.53). `false` in any settings of their own is theirs, and where
+    /// those are not told nothing is changed.
+    fn prepares_ahead(&mut self, answer: Option<&J>, wanted: bool) {
+        const AHEAD: &str = "precomputeCompactionEnabled";
+        let says = |settings: Option<&J>, name: &str| settings.and_then(|settings| settings.get(name)).cloned();
+        self.compacts_itself = says(answer.and_then(|answer| answer.get("effective")), "autoCompactEnabled") != Some(J::Bool(false));
+        let sources = answer.map(|answer| answer.arr("sources")).unwrap_or_default();
+        let theirs = sources.iter().filter(|one| one.str("source") != Some("flagSettings"));
+        let refused = sources.is_empty() || theirs.clone().any(|one| says(one.get("settings"), AHEAD) == Some(J::Bool(false)));
+        if wanted != self.switches.ahead && !(wanted && refused) {
+            self.switches.ahead = wanted;
+            self.control("apply_flag_settings", J::obj().with("settings", J::obj().with(AHEAD, wanted)));
+        }
+    }
+
     /// Whether `response` says that. A Claude Code that knows of none does
     /// not say.
     pub(super) fn heard_of_switches(&mut self, response: &J) -> bool {
@@ -129,6 +148,7 @@ impl Claude {
             return false;
         }
         self.switches.asked.clear();
+        self.prepares_ahead(response.get("response"), crate::settings::current().chosen.on(crate::settings::Choice::Ahead));
         let applied = response.get("response").and_then(|answer| answer.get("applied")).cloned().unwrap_or_default();
         let (had, was) = (self.switches.has, self.switches.begins);
         self.switches.has = applied.flag("ultracodeAvailable");
@@ -186,6 +206,25 @@ mod tests {
     /// The switches it offers now, each as it stands.
     fn offered(claude: &Claude) -> Vec<String> {
         claude.options().as_arr().iter().filter(|option| matches!(option.str("id"), Some("fast" | "ultracode"))).map(|option| format!("{} {} {:?}", option.str("id").unwrap(), option.str("value").unwrap(), option.str("shown").unwrap())).collect()
+    }
+
+    #[test]
+    fn summaries_are_made_ahead_where_nothing_of_the_persons_own_says_no() {
+        let answer = |sources: &str, more: &str| J::parse(&format!(r#"{{"effective":{{{more}}},"sources":[{sources}]}}"#)).unwrap();
+        let mine = |value: &str| answer(&format!(r#"{{"source":"userSettings","settings":{{{value}}}}}"#), "");
+        const ON: &str = r#"{"subtype":"apply_flag_settings","settings":{"precomputeCompactionEnabled":true}}"#;
+        let mut one = claude();
+        one.prepares_ahead(Some(&mine("")), true);
+        one.prepares_ahead(Some(&mine("")), true);
+        assert_eq!(asked(&mut one), [ON]);
+        one.prepares_ahead(Some(&mine("")), false);
+        assert_eq!(asked(&mut one), [ON.replace("true", "false")]);
+        for answer in [None, Some(answer("", "")), Some(mine(r#""precomputeCompactionEnabled":false"#))] {
+            one.prepares_ahead(answer.as_ref(), true);
+            assert!(asked(&mut one).is_empty(), "{answer:?}");
+        }
+        one.prepares_ahead(Some(&answer("", r#""autoCompactEnabled":false"#)), false);
+        assert!(!one.compacts_itself);
     }
 
     /// What its program was asked for since the last look.

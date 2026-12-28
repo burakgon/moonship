@@ -2702,3 +2702,7 @@
 "There is no plan in that message." = "O mesajda plan yok.";
 "This chat has no folder to save it in." = "Bu sohbetin onu kaydedecek bir klasörü yok.";
 "The plan was not saved in %1$@ (%2$@)." = "Plan %1$@ klasörüne kaydedilemedi (%2$@).";
+"Context compacted while you were away." = "Bağlam siz yokken özetlendi.";
+"Context compacted while you were away: %1$@ → %2$@ tokens." = "Bağlam siz yokken özetlendi: %1$@ → %2$@ token.";
+"The disk is nearly full: %@ left." = "Disk neredeyse dolu: %@ kaldı.";
+"What the agent writes and builds fails once it is." = "Dolduğunda ajanın yazdıkları ve derledikleri başarısız olur.";

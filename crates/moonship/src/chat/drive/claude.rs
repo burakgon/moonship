@@ -167,6 +167,14 @@ pub struct Claude {
     /// How much the conversation may hold, once Claude Code said so.
     window: Option<f64>,
     used: f64,
+    /// When the last request was made, by the clock, and for how many seconds
+    /// Claude keeps the conversation at hand from then on, where it said so.
+    kept: (f64, f64),
+    /// It compacts by itself where a conversation gets too long, as far as
+    /// its settings say.
+    compacts_itself: bool,
+    /// What it compacts now it was asked for as its person was away.
+    idles: bool,
     notes: u64,
     /// The process ended at its start: a resume that found nothing.
     tried_fresh: bool,
@@ -288,6 +296,9 @@ impl Claude {
             before_plan: None,
             window: None,
             used: 0.0,
+            kept: (0., 0.),
+            compacts_itself: true,
+            idles: false,
             notes: 0,
             tried_fresh: false,
             tried_resume: false,
@@ -748,9 +759,11 @@ impl Claude {
             "compact_boundary" => {
                 let meta = frame.get("compact_metadata").cloned().unwrap_or_default();
                 let (pre, post) = (meta.num("pre_tokens"), meta.num("post_tokens"));
-                let text = match (pre, post) {
-                    (Some(pre), Some(post)) => format!("Context compacted: {} → {} tokens.", thousands(pre), thousands(post)),
-                    _ => "Context compacted.".to_owned(),
+                let text = match (pre, post, std::mem::take(&mut self.idles)) {
+                    (Some(pre), Some(post), false) => format!("Context compacted: {} → {} tokens.", thousands(pre), thousands(post)),
+                    (Some(pre), Some(post), true) => format!("Context compacted while you were away: {} → {} tokens.", thousands(pre), thousands(post)),
+                    (.., false) => "Context compacted.".to_owned(),
+                    (.., true) => "Context compacted while you were away.".to_owned(),
                 };
                 self.note("plain", &text, None);
                 // Told as a compaction, with its sizes, for a client that
@@ -1147,6 +1160,7 @@ impl Claude {
                 let message = event.get("message").cloned().unwrap_or_default();
                 self.message = message.str("id").unwrap_or_default().to_owned();
                 self.streams(message.str("id"));
+                self.keeps(message.get("usage"));
                 self.usage(message.get("usage"));
             }
             "content_block_start" => {
@@ -1236,8 +1250,27 @@ impl Claude {
     /// Tells how full the conversation is.
     fn room(&mut self) {
         if let Some(of) = self.window.filter(|_| self.used > 0.0) {
-            self.events.push(Event::State(J::obj().with("context", J::obj().with("used", self.used).with("of", of))));
+            let mut context = J::obj().with("used", self.used).with("of", of);
+            if self.kept.1 >= 3600. && self.compacts_itself {
+                context.set("kept", self.kept.0 + self.kept.1 * 1000.);
+            }
+            self.events.push(Event::State(J::obj().with("context", context)));
         }
+    }
+
+    /// How long Claude keeps the conversation at hand, from now on: what was
+    /// written for five minutes holds all of it no longer than that, and what
+    /// was only read keeps the time it had.
+    fn keeps(&mut self, usage: Option<&J>) {
+        let written = |of: &str| usage.and_then(|usage| usage.get("cache_creation")).and_then(|kept| kept.num(of)).is_some_and(|n| n > 0.);
+        let long = if written("ephemeral_5m_input_tokens") {
+            300.
+        } else if written("ephemeral_1h_input_tokens") {
+            3600.
+        } else {
+            self.kept.1
+        };
+        self.kept = (js::now_ms(), long);
     }
 
     fn assistant(&mut self, frame: &J) {
@@ -2040,6 +2073,7 @@ impl Driver for Claude {
                 }
                 self.may_start()?;
                 self.start()?;
+                self.idles = request.flag("idle");
                 self.guesses_no_more();
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");

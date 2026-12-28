@@ -6,7 +6,7 @@
 //! A failure told with its kind (`chat/failed.rs`, 0.51) brings what helps
 //! along: that is offered until something is said since, and no longer.
 
-use super::{Duration, Instant, J, Talk, js};
+use super::{Driver, Duration, Instant, J, Talk, js};
 use crate::chat::failed::{COMPACT, Failed, GO, Kind};
 
 /// What a press on Continue sends: what was under way may have been done all
@@ -23,12 +23,16 @@ const MUCH: f64 = 200_000.0;
 /// How long it is before the clock is looked at again: it goes on while this
 /// computer sleeps, unlike what the program waits by.
 const LOOKS: f64 = 600_000.0;
+/// So long before Claude lets go of a conversation one that was left alone is
+/// compacted, where its person chose that, and no later than so long before.
+const IDLE: (f64, f64) = (360_000.0, 120_000.0);
 
 impl Talk {
     /// Puts the button there once the last turn came to no good end and
     /// nothing was said since, and takes it away as soon as that is over.
     pub(super) fn look_to_carry_on(&mut self) {
         self.cools = None;
+        self.idles = self.idles_until().map(|due| Instant::now() + Duration::from_millis((due - js::now_ms()).clamp(0.0, LOOKS) as u64));
         let cut = self.cut_off().or_else(|| self.gone_cold());
         let note = cut.as_ref().and_then(|(_, note)| note.clone());
         if let Some(id) = self.carries.take_if(|id| note.as_ref() != Some(id)) {
@@ -74,6 +78,48 @@ impl Talk {
     /// Whether its agent compacts the conversation when it is asked to.
     fn compacts(&self) -> bool {
         self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"))
+    }
+
+    /// When it is compacted by itself, by the clock: a long conversation of
+    /// Claude's that rests after a turn that ended well, while that costs a
+    /// tenth of what reading all of it again does. Never once the moment is
+    /// over, as after this computer slept.
+    fn idles_until(&self) -> Option<f64> {
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !self.compacts() || self.in_terminal() || self.told.flag("follows") || self.head.str("agent") != Some("claude") {
+            return None;
+        }
+        let context = self.told.get("context")?;
+        context.num("used").filter(|used| *used >= MUCH)?;
+        let until = context.num("kept").filter(|until| until - IDLE.1 > js::now_ms())?;
+        let last = self.entries.iter().rfind(|entry| matches!(entry.kind.as_str(), "turn" | "user"))?;
+        let ended = last.kind == "turn" && self.item(&last.id)?.str("end") == Some("done");
+        let behind = self.told.num("background").is_some_and(|n| n > 0.0) || self.goes_on_after();
+        (ended && !behind && self.idled.as_ref() != Some(&last.id) && self.idles_wanted.unwrap_or_else(|| crate::settings::current().chosen.on(crate::settings::Choice::Idle))).then_some(until - IDLE.0)
+    }
+
+    /// Compacts it once that time came: once after each turn, whatever comes
+    /// of it.
+    pub fn compact_while_idle(&mut self, driver: &mut dyn Driver) {
+        if !self.idles.is_some_and(|at| Instant::now() >= at) {
+            return;
+        }
+        self.idles = None;
+        let Some(due) = self.idles_until() else { return };
+        if due > js::now_ms() || driver.blocked() || self.holds() {
+            // Looked at again with whatever is told next, and by the clock.
+            self.idles = Some(Instant::now() + Duration::from_secs(30));
+            return;
+        }
+        self.idled = self.entries.iter().rfind(|entry| entry.kind == "turn").map(|entry| entry.id.clone());
+        let _ = driver.control("compact", &J::obj().with("idle", true));
+    }
+
+    /// Whether that is all that happened since its last turn: nobody is to
+    /// hear of it as of an answer.
+    pub fn compacted_idle(&self) -> bool {
+        let Some(id) = &self.idled else { return false };
+        let since: Vec<&str> = self.entries.iter().rev().take_while(|entry| entry.id != *id).map(|entry| entry.kind.as_str()).collect();
+        since.iter().filter(|kind| **kind == "turn").count() == 1 && !since.contains(&"user")
     }
 
     /// The note of a conversation that is long and was left for a while,
@@ -494,6 +540,38 @@ mod tests {
         for (agent, used, ago, looks) in [("claude", 549_000.0, hour / 2.0, true), ("claude", 90_000.0, 2.0 * hour, false), ("codex", 549_000.0, 2.0 * hour, false)] {
             let (said, waits, ..) = left(agent, used, ago);
             assert_eq!((said, waits), (None, looks), "{agent} {used}");
+        }
+    }
+
+    #[test]
+    fn one_left_alone_is_compacted_once_while_claude_still_has_it_at_hand() {
+        let left = |wanted: bool, used: f64, minutes: f64, end: &str| {
+            let (mut t, mut d) = (talk("idles"), Taker::default());
+            t.idles_wanted = Some(wanted);
+            t.head.set("agent", "claude");
+            t.told.set("can", J::Arr(vec!["compact".into()]));
+            t.told.set("context", J::obj().with("used", used).with("of", 1_000_000.0).with("kept", js::now_ms() + minutes * 60_000.0));
+            t.put(J::obj().with("id", "t1").with("kind", "turn").with("began", js::now_ms() - 5000.0).with("ms", 5000.0).with("end", end));
+            t.publish_state();
+            let waits = t.idles.is_some();
+            t.compact_while_idle(&mut d);
+            (waits, t, d)
+        };
+        let (_, mut t, mut d) = left(true, 549_000.0, 5.0, "done");
+        assert_eq!(d.told_to, [r#"compact {"idle":true}"#]);
+        t.publish_state();
+        t.compact_while_idle(&mut d);
+        assert_eq!(d.told_to.len(), 1, "whatever came of it, once");
+        // Nobody hears of its turn as of an answer, until something is said.
+        t.put(J::obj().with("id", "t2").with("kind", "turn").with("began", js::now_ms()).with("ms", 5.0).with("end", "done"));
+        assert!(t.compacted_idle());
+        d.turns = true;
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut d);
+        assert!(!t.compacted_idle());
+        // Its moment is to come, is over, or never comes.
+        for (wanted, used, minutes, end, waits) in [(true, 549_000.0, 50.0, "done", true), (true, 549_000.0, 1.0, "done", false), (true, 90_000.0, 5.0, "done", false), (true, 549_000.0, 5.0, "stopped", false), (false, 549_000.0, 5.0, "done", false)] {
+            let (did, _, d) = left(wanted, used, minutes, end);
+            assert_eq!((did, d.told_to.len()), (waits, 0), "{wanted} {used} {minutes} {end}");
         }
     }
 

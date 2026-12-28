@@ -2701,3 +2701,7 @@ Update it, then send again.	Güncelleyip yeniden gönderin.
 There is no plan in that message.	O mesajda plan yok.
 This chat has no folder to save it in.	Bu sohbetin onu kaydedecek bir klasörü yok.
 The plan was not saved in %1$s (%2$s).	Plan %1$s klasörüne kaydedilemedi (%2$s).
+Context compacted while you were away.	Bağlam siz yokken özetlendi.
+Context compacted while you were away: %1$s → %2$s tokens.	Bağlam siz yokken özetlendi: %1$s → %2$s token.
+The disk is nearly full: %s left.	Disk neredeyse dolu: %s kaldı.
+What the agent writes and builds fails once it is.	Dolduğunda ajanın yazdıkları ve derledikleri başarısız olur.
