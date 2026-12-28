@@ -73,6 +73,8 @@ pub enum Next {
     Never(Refusal),
     /// These bytes, in one write.
     Type(Vec<u8>),
+    /// The key that sends what stands in the prompt.
+    Sends,
     /// What goes to the program another way goes now ([`Went::Now`]).
     Act,
     /// Nothing yet: the screen is read again, or the driver hears the sign.
@@ -157,7 +159,9 @@ impl Alone {
             None if self.began => Next::Wait,
             None => Next::Later(open::asks()),
         };
+        let next = if next == Next::Sends { Next::Type(watch.sends()) } else { next };
         match next {
+            Next::Sends => Went::On,
             Next::Later(why) if !self.began => {
                 self.open(watch);
                 if now >= self.until {

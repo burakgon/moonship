@@ -126,7 +126,7 @@ impl Line {
             _ => return Next::Never(open::asks()),
         }
         self.at = At::In;
-        Next::Type(RETURN.to_vec())
+        Next::Sends
     }
 }
 
@@ -511,6 +511,7 @@ mod tests {
     fn keys(next: Next) -> String {
         match next {
             Next::Type(bytes) => String::from_utf8(bytes).unwrap(),
+            Next::Sends => "\r".to_owned(),
             other => panic!("not typed: {other:?}"),
         }
     }

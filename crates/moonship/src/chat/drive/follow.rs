@@ -41,6 +41,7 @@ mod measured;
 mod raced;
 mod rests;
 mod retried;
+pub mod sends;
 mod shows;
 pub use shows::untouched;
 mod typed;
@@ -932,7 +933,7 @@ impl Follow {
             Step::Pastes if stands => {
                 let (item, files) = (out.item(), out.paths());
                 // Return as a write of its own, once the paste is in.
-                self.write(b"\r").map(|()| {
+                self.write(&self.watch.sends()).map(|()| {
                     self.reader.expect(&words, files, item);
                     (Step::Lands, now + self.lands)
                 })
@@ -1131,6 +1132,7 @@ impl Follow {
     fn read_on(&mut self) {
         use std::os::unix::fs::MetadataExt;
         let Some(path) = self.path.clone() else { return };
+        self.watch.said_in = Some(path.clone());
         let Ok(mut file) = std::fs::File::open(&path) else {
             self.path = None;
             return;
