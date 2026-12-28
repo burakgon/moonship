@@ -274,6 +274,13 @@ pub struct Order {
 }
 
 impl Order {
+    /// The same in the project's own folder instead of on a branch of its
+    /// own: none where that is no choice, or where several have one task.
+    pub fn in_folder(&self) -> Option<Order> {
+        let can = self.place.branches() && self.begins.is_none() && self.among.is_none() && !self.source.beside;
+        can.then(|| Order { place: Place::Folder, branch: None, takes: vec![], names_takes: false, ..self.clone() })
+    }
+
     /// One that says nothing yet, for a test.
     #[cfg(test)]
     pub fn none() -> Self {
@@ -3872,7 +3879,7 @@ mod tests {
         // Who is on the way to the folder counts as at work there: three
         // quick starts are three, a Terminal only and one that failed none.
         let mut card = opened();
-        let starting = |id: u64, agent: &str| crate::app::starts::Row { id, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/orbit".into(), agent: agent.into(), profile: String::new(), failed: None };
+        let starting = |id: u64, agent: &str| crate::app::starts::Row { id, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/orbit".into(), agent: agent.into(), profile: String::new(), far: None, failed: None };
         bar.starting = vec![starting(1, "Claude Code")];
         assert_eq!(halves(&card, &bar)[0].3, "Claude Code is at work there now");
         bar.starting.push(starting(2, "Codex"));
@@ -3944,7 +3951,7 @@ mod tests {
     fn the_projects_own_folder_is_offered_from_whichever_row_the_page_opens() {
         let mut bar = bar();
         bar.projects.workspaces = vec![row("9c", "/work/.trees/skip", "ms/skip-idle-frames"), row("7f", "/work/orbit", "main")];
-        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/.trees/skip".into(), agent: "Codex".into(), profile: String::new(), failed: None }];
+        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/.trees/skip".into(), agent: "Codex".into(), profile: String::new(), far: None, failed: None }];
         let mut card = opened();
         // Its branches as they are read there: the one checked out first.
         card.known = told(vec![base("ms/skip-idle-frames", "Current branch", 1), base("origin/main", DEFAULT, 2)]);
@@ -4482,7 +4489,7 @@ mod tests {
         // Who is at work in the folder stands in the place of what happens
         // to the files: the tip has that.
         assert_eq!(tip(&card, &bar, form.card.halves[0].rect), None);
-        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/orbit".into(), agent: "Codex".into(), profile: String::new(), failed: None }];
+        bar.starting = vec![crate::app::starts::Row { id: 1, root: "/work/orbit".into(), project: "orbit".into(), name: String::new(), folder: "/work/orbit".into(), agent: "Codex".into(), profile: String::new(), far: None, failed: None }];
         assert_eq!(tip(&card, &bar, form.card.halves[0].rect).as_deref(), Some("On main, in your own files"));
     }
 

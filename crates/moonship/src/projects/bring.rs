@@ -180,6 +180,10 @@ pub(crate) fn along(main: &Path, into: &Path) -> Vec<String> {
     let Some(project) = store.projects.get(root) else { return Vec::new() };
     let (mut failed, mut shown) = (Vec::new(), Vec::new());
     for (path, how) in &project.shared {
+        if super::progress::stopped() {
+            break;
+        }
+        super::progress::says(&format!("{} {path}", if *how == How::Link { "Linking" } else { "Copying" }));
         match bring(main, into, path, *how) {
             Ok(true) => {}
             Ok(false) => shown.push(path.as_str()),

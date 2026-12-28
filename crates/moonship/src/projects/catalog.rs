@@ -622,6 +622,8 @@ impl Snapshot {
                 whole += r#","begin":1"#;
                 // Since 0.52 several agents can be given one task.
                 whole += r#","abreast":1"#;
+                // Since 0.53 one that is made says how far it is.
+                whole += r#","making":1"#;
                 // And what began without a project goes on in one.
                 if self.turns.is_some() {
                     whole += r#","turns":1"#;

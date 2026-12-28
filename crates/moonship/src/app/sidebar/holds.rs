@@ -624,7 +624,7 @@ mod tests {
         let work = |ws: &str| Action::Work { computer: computer(), workspace: ws.into() };
         for holds in [&MAIN, &orbit, &port, &api] {
             let mut bar = window(&core, holds.clone(), &open);
-            bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: None });
+            bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: String::new(), far: None, failed: None });
             let task = |folder: &str, session: &str, terminal| TaskLine { folder: folder.into(), session: session.into(), terminal, ..TaskLine::default() };
             bar.tasks = vec![task("/code/orbit", "", Some(6)), task("/w/port", "kept", None), task("/code/orbit", "", None)];
             let (page, _) = bar.open_page(700, 6, Opening::Link(6));
@@ -680,7 +680,7 @@ mod tests {
         let core = core();
         let see = |holds: &Holds, open: &[Holds]| {
             let mut bar = window(&core, holds.clone(), open);
-            bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: None });
+            bar.starting.push(starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: String::new(), far: None, failed: None });
             (rows(&mut bar), bar)
         };
         let all = ["workspace orbit", "workspace skip", "starting 7", "workspace fix", "workspace atlas", "workspace port", "project No_Project", "temp api", "temp notes"];

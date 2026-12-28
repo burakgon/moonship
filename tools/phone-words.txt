@@ -476,7 +476,7 @@ Use add NAME COMMAND, edit ID, remove ID, allow ID, deny ID or run ID.
 Name a project by its folder on that computer.
 Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, begin, publish, places, check, look, left, left-file, locate, relocate, remove or abreast as projects help says.
 Use projects files ID [KEY], or projects files FOLDER.
-Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--with KEY].
+Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--with KEY] [--watch KEY].
 Use projects join ID REPOSITORY [--from KEY].
 Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.
 Use projects repositories --find WORDS.

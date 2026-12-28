@@ -1260,7 +1260,7 @@ impl Bar {
             folder: String::new(),
             apart: false,
             issue: String::new(),
-            line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
+            line: start.failed.clone().or_else(|| start.far.clone()).unwrap_or_else(|| "Starting…".into()),
             told: start.failed.is_some(),
             age: String::new(),
             state: if start.failed.is_some() { State::Failed } else { State::Working },
@@ -2239,7 +2239,7 @@ mod tests {
     fn the_folder_a_shell_starts_in_is_home_with_its_tile_wherever_its_project_is_named() {
         let mut bar = listing(&[("someone", "", "someone", "", &[1]), ("someone", "/code/someone/notes", "Notes for later", "", &[2])]);
         bar.home = "/code/someone".into();
-        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: None });
+        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), far: None, failed: None });
         let entries = bar.entries();
         let of = |name: &str| entries.iter().find(|entry| entry.name == name).map(|entry| (entry.letters.as_str(), entry.aside.as_str()));
         assert_eq!(of("Home"), Some(("~", "")));
@@ -2557,7 +2557,7 @@ mod tests {
         bar.projects.profiles = Some(vec![profile("claude", Some(1)), profile("claude@work", Some(4)), profile("codex", None)]);
         let mut lead = |profile: &str, failed: bool| {
             let root = "/code/orbit".to_owned();
-            bar.starting = vec![starts::Row { id: 7, root, project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: profile.into(), failed: failed.then(|| "No room".into()) }];
+            bar.starting = vec![starts::Row { id: 7, root, project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: profile.into(), far: None, failed: failed.then(|| "No room".into()) }];
             shown(&mut bar);
             let row = bar.list.places.iter().find(|place| bar.list.entry(place.kind).is_some_and(|(_, entry)| entry.start.is_some())).unwrap().kind;
             match bar.row_says(row, false).unwrap().lead {
@@ -2764,7 +2764,7 @@ mod tests {
         assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
         // A chat is begun in no project. It has its row there from the first
         // moment on, and nothing says that its folder is a project.
-        bar.starting = vec![starts::Row { id: 7, root: String::new(), project: String::new(), name: "Why is the disk full".into(), folder: "/home".into(), agent: "Claude Code".into(), profile: String::new(), failed: None }];
+        bar.starting = vec![starts::Row { id: 7, root: String::new(), project: String::new(), name: "Why is the disk full".into(), folder: "/home".into(), agent: "Claude Code".into(), profile: String::new(), far: None, failed: None }];
         assert_eq!(names(&mut bar)[..3], ["project No_Project", "workspace p50", "agent 50"]);
         assert!(bar.describe().contains(" working Why is the disk full | Starting…\n"));
         assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
@@ -2980,7 +2980,7 @@ mod tests {
         assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(2));
         // So is new work that was not made. While it is made, it asks
         // nothing, whoever has an answer beside it.
-        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: failed.map(str::to_owned) };
+        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), far: None, failed: failed.map(str::to_owned) };
         bar.starting = vec![start(None)];
         // The person wrote there again, so its drawer is open by itself.
         shown(&mut bar);

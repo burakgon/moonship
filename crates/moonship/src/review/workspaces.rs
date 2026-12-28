@@ -786,9 +786,14 @@ fn create(
     if target.symlink_metadata().is_ok() || !making::free(dir, &branch).map_err(|_| Issue::Broken)? {
         return Err(Issue::Conflict);
     }
+    crate::projects::progress::goes_on(crate::projects::progress::Step::Commit);
     creation.status = begins(dir, &base, &mut head, creation.latest, creation.with.as_deref().filter(|_| creation.commit.is_none()));
     ensure_parent(project, home)?;
     let sought = making::Sought { dir: dir.into(), path: target.clone(), work: None, branch: branch.clone(), head: head.clone(), base: base.branch() };
+    if !crate::projects::progress::goes_on(crate::projects::progress::Step::Files) {
+        creation.why = "Nothing was made.".into();
+        return Err(Issue::Check);
+    }
     making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| {
         let (why, stays) = match &unmade {
             making::Unmade::Taken => return Issue::Conflict,

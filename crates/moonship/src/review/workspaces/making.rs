@@ -5,7 +5,8 @@
 //! then a worktree is not made at all.
 use super::super::{FAILED, git, git_with_limit};
 use super::sys;
-use crate::projects::tools::git_said;
+use crate::projects::progress;
+use crate::projects::tools::{git_command, git_said, run};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStrExt;
@@ -84,7 +85,7 @@ impl Turn {
             match sys::try_lock(&folder) {
                 Ok(true) => return Some(Self(Some(folder))),
                 Err(_) => return Some(Self(None)),
-                Ok(false) if Instant::now() >= until => return None,
+                Ok(false) if Instant::now() >= until || progress::stopped() => return None,
                 Ok(false) => std::thread::sleep(Duration::from_millis(25)),
             }
         }
@@ -137,7 +138,12 @@ pub(crate) fn make(it: &Sought, until: Instant) -> Result<(), Unmade> {
     let path = it.path.to_str().ok_or_else(|| Unmade::Why("Its folder has no name Git can write.".into()))?;
     place(it)?;
     let limit = until.saturating_duration_since(Instant::now()).min(LONGEST);
-    let said = git_said(&it.dir, &["worktree", "add", "--quiet", "--no-track", "-b", &it.branch, "--", path, &it.head], limit);
+    let add = ["worktree", "add", "--no-track", "-b", &it.branch, "--", path, &it.head];
+    // Git counts its files for whoever watches, from the first one on.
+    let said = match git_command(&it.dir) {
+        Ok(mut command) if progress::current().is_some() => run(command.args(add).env("GIT_PROGRESS_DELAY", "0"), limit),
+        _ => git_said(&it.dir, &[&add[..2], &["--quiet"], &add[2..]].concat(), limit),
+    };
     if !said.ok {
         // Somebody else's Git made it in between: it is theirs.
         if said.err.contains("a branch named") {
@@ -231,8 +237,14 @@ pub(crate) fn began(folder: &Path) -> Option<String> {
 /// Takes back one that was made just now, where others of the same work
 /// could not be: whether its branch stays all the same.
 pub(crate) fn unmake(it: &Sought) -> bool {
-    let _turn = Turn::of(&it.dir, Instant::now() + Duration::from_secs(20));
-    take_back(it)
+    // Its making may have been cancelled, which never ends this.
+    let watched = progress::current();
+    progress::helps(None);
+    let turn = Turn::of(&it.dir, Instant::now() + Duration::from_secs(20));
+    let stays = take_back(it);
+    drop(turn);
+    progress::helps(watched);
+    stays
 }
 
 /// The worktree, also one Git did not finish and holds locked; its branch,

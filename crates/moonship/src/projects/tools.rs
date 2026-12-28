@@ -1,7 +1,6 @@
 //! Git and GitHub's `gh` as the parts of a project's page run them: never
 //! with a terminal or a prompt, bounded in time, and what they print on
 //! their error stream kept for the person only where it says why.
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -58,9 +57,11 @@ pub(super) fn each<T: Sync, A: Send>(all: &[T], one: impl Fn(&T) -> A + Sync) ->
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
     let said: Mutex<Vec<(usize, A)>> = Mutex::new(Vec::with_capacity(all.len()));
+    let watched = super::progress::current();
     std::thread::scope(|scope| {
         for _ in 0..all.len().min(AT_ONCE) {
             scope.spawn(|| {
+                super::progress::helps(watched.clone());
                 while let Some((at, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, all.get(at)?))) {
                     let answer = one(item);
                     said.lock().unwrap_or_else(|held| held.into_inner()).push((at, answer));
@@ -156,29 +157,44 @@ pub(crate) fn gh(args: &[&str], limit: Duration) -> Option<Said> {
 /// What is said of a program that did not end in time.
 pub(crate) const LONG: &str = "It took too long and was stopped.";
 
-/// Runs `command` to its end or `limit`, its group ended then.
+/// All that `from` gives, no more than `most` of it kept, with whoever
+/// watches how far this is hearing it as it comes.
+fn all_of(mut from: impl std::io::Read, most: usize, watched: Option<(std::sync::Arc<super::progress::Watched>, String)>) -> Vec<u8> {
+    let (mut bytes, mut rest, mut part) = (Vec::new(), Vec::new(), [0u8; 16 << 10]);
+    while bytes.len() < most {
+        match from.read(&mut part) {
+            Ok(0) => break,
+            Ok(n) => {
+                bytes.extend_from_slice(&part[..n]);
+                if let Some((one, of)) = &watched {
+                    one.hears(of, &mut rest, &part[..n]);
+                }
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    bytes
+}
+
+/// Runs `command` to its end or `limit`, its group ended then, and where it
+/// is run for a workspace whose making was cancelled.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> Said {
     use std::os::unix::process::CommandExt;
     let failed = |why: &str| Said { ok: false, out: String::new(), err: why.to_owned() };
     let Ok(mut child) = command.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
         return failed("The program could not be started.");
     };
-    let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else { return failed("The program could not be started.") };
-    let outs = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = (&mut out).take(8 << 20).read_to_end(&mut bytes);
-        bytes
-    });
-    let errs = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = (&mut err).take(1 << 20).read_to_end(&mut bytes);
-        bytes
-    });
+    let watched = super::progress::current().map(|one| (one, command.get_current_dir().map(|dir| dir.display().to_string()).unwrap_or_default()));
+    let (heard, says) = (watched.clone(), watched.clone());
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else { return failed("The program could not be started.") };
+    let outs = std::thread::spawn(move || all_of(out, 8 << 20, heard));
+    let errs = std::thread::spawn(move || all_of(err, 1 << 20, says));
     let deadline = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < deadline && !watched.as_ref().is_some_and(|(one, _)| one.stopped()) => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = crate::sys::signal_group(child.id() as crate::sys::Pid, 9);
                 let _ = child.wait();

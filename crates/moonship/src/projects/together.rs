@@ -6,6 +6,7 @@
 //! anything is made, and where one cannot be made none stays.
 use super::creation::{First, Options, creation_slot, made_alone};
 use super::repositories::{self, Kept, Of, Repository};
+use super::progress::Step;
 use super::tools::each;
 use super::{bring, exchange, loose, names, settings};
 use crate::chat::js::J;
@@ -258,6 +259,7 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
         return Err(why);
     }
     let destination = workspaces::ready(root, project.all.repositories.iter().map(|one| one.folder.as_str())).map_err(Issue::message)?;
+    super::progress::goes_on(Step::Commit);
     // Each at its newest, but for what was said to be taken as it is.
     let newest = each(&parts, |part| {
         let mut point = part.point.clone();
@@ -280,6 +282,9 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
         match creation_slot(&mut core, id, at, &title, &first) {
             Err(Issue::Conflict) => continue,
             other => other.map_err(Issue::message)?,
+        }
+        if !super::progress::goes_on(Step::Files) {
+            return Err("Nothing was made.".into());
         }
         // The folder is the work's from here on.
         match std::fs::DirBuilder::new().mode(0o700).create(&place) {
@@ -307,6 +312,7 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
             };
             return Err(format!("{}: {why} {after}", parts[at].one.name));
         }
+        super::progress::goes_on(Step::Copies);
         // What each brings along, into its own worktree.
         let all: Vec<(&Part<'_>, &Sought)> = parts.iter().zip(&sought).collect();
         warnings.extend(each(&all, |(part, sought)| along(&part.one.name, &part.one.folder, &sought.path)).into_iter().flatten());
@@ -317,6 +323,11 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
             let part = |(part, sought): &(&Part<'_>, &Sought)| J::obj().with("id", part.one.id.as_str()).with("folder", sought.path.to_string_lossy().into_owned());
             let made = made_alone(id, &title, own.unwrap_or(at), &sought, &warnings.join(" "));
             return Ok(made.with("place", at).with("parts", J::Arr(others.iter().map(part).collect())).text());
+        }
+        // From here on it is there: what was cancelled before is taken back.
+        if !super::progress::goes_on(Step::Agent) {
+            let kept = unmake(&sought, &vec![true; sought.len()]);
+            return Err(nothing(&place, &branch, &parts, &kept));
         }
         // One word for all of them, where they begin from the same.
         let mut from = parts.iter().map(|part| part.point.called());

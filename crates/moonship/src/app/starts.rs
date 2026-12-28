@@ -10,6 +10,7 @@ use super::{
     sidebar::Bar,
 };
 use crate::{
+    chat::js::J,
     projects::{NAME_USED, first_line},
     review::workspaces::Issue,
     wire::{self, Reply, Request},
@@ -55,6 +56,134 @@ pub struct Start {
     files: Arc<AtomicBool>,
     /// What the list had of this project before.
     before: HashSet<String>,
+    /// How far it is, where its computer tells that.
+    pub watch: Option<Watch>,
+}
+
+/// How far a workspace is, as its computer tells by the key it is made with.
+pub struct Watch {
+    key: String,
+    asked: Option<mpsc::Receiver<Option<Far>>>,
+    next: Instant,
+    pub far: Option<Far>,
+    /// It was cancelled, and what comes instead of it.
+    pub then: Option<Then>,
+    stopping: Option<mpsc::Receiver<bool>>,
+}
+
+/// What comes instead of a workspace that is cancelled while it is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Then {
+    /// The page with what was written for it.
+    Page,
+    /// The same work in the project's own folder.
+    Folder,
+}
+
+/// The step that is under way, how many files are there of how many, and the
+/// last lines that were printed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Far {
+    pub step: usize,
+    pub files: Option<(u64, u64)>,
+    pub says: Vec<String>,
+}
+
+/// The steps by the words the computer has for them, and as they are called.
+pub const STEPS: [(&str, &str); 4] = [("commit", "Finding the commit"), ("files", "Making the files"), ("copies", "Copying what Git leaves out"), ("agent", "Starting the agent")];
+
+/// So long it is not asked how far one is: most are there by then. And so
+/// long after an answer the next question comes.
+const FIRST_LOOK: Duration = Duration::from_millis(600);
+const LOOKS: Duration = Duration::from_millis(500);
+
+impl Far {
+    fn read(body: &str) -> Option<Self> {
+        let told = J::parse(body).filter(|told| told.str("state") == Some("making"))?;
+        let step = STEPS.iter().position(|(word, _)| told.str("step") == Some(word))?;
+        let files = told.num("done").zip(told.num("of")).filter(|(done, of)| *of > 0. && done <= of).map(|(done, of)| (done as u64, of as u64));
+        Some(Self { step, files, says: told.arr("says").iter().filter_map(J::as_str).map(str::to_owned).collect() })
+    }
+
+    /// How many of its files are there, of a hundred, while they are written.
+    pub fn percent(&self) -> Option<u64> {
+        self.files.filter(|_| self.step == 1).map(|(done, of)| done * 100 / of)
+    }
+
+    /// The step in the line of its row.
+    fn line(&self) -> String {
+        let step = STEPS[self.step].1;
+        self.percent().map_or_else(|| format!("{step}…"), |percent| format!("{step}, {percent}%"))
+    }
+}
+
+impl Watch {
+    fn new(view: View) -> Self {
+        view.waker().wake_after(FIRST_LOOK + Duration::from_millis(1));
+        Self { key: begin::key(), asked: None, next: Instant::now() + FIRST_LOOK, far: None, then: None, stopping: None }
+    }
+
+    /// Takes what its computer answered, and asks it again after a while.
+    /// Whether it says something new.
+    fn tend(&mut self, view: View, connection: &Connection) -> bool {
+        let mut new = false;
+        if let Some(stopping) = &self.stopping
+            && let Err(mpsc::TryRecvError::Disconnected) | Ok(_) = stopping.try_recv().inspect(|went| {
+                // The computer was not reached: it is made on.
+                if !went {
+                    (self.then, new) = (None, true);
+                }
+            })
+        {
+            self.stopping = None;
+        }
+        if let Some(asked) = &self.asked {
+            match asked.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return new,
+                Ok(far) if far.is_some() && far != self.far => (self.far, new) = (far, true),
+                _ => {}
+            }
+            (self.asked, self.next) = (None, Instant::now() + LOOKS);
+            view.waker().wake_after(LOOKS + Duration::from_millis(1));
+        }
+        if Instant::now() < self.next {
+            return new;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (way, key, waker) = (connection.clone(), self.key.clone(), view.waker());
+        let asking = std::thread::Builder::new().name("making".into()).spawn(move || {
+            let far = projects::request(&way, &["making", &key]).ok().and_then(|body| Far::read(&body));
+            if tx.send(far).is_ok() {
+                waker.wake();
+            }
+        });
+        if asking.is_ok() {
+            self.asked = Some(rx);
+        }
+        new
+    }
+
+    /// Cancels it. One that is ready already comes as ever; else what it is
+    /// made with answers that it was not made.
+    fn stop(&mut self, view: View, connection: &Connection, then: Then) {
+        if self.then.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (way, key, waker) = (connection.clone(), self.key.clone(), view.waker());
+        let asking = std::thread::Builder::new().name("making".into()).spawn(move || {
+            let went = match projects::request(&way, &["making", &key, "stop"]) {
+                Err(why) => why == crate::projects::progress::READY,
+                Ok(_) => true,
+            };
+            if tx.send(went).is_ok() {
+                waker.wake();
+            }
+        });
+        if asking.is_ok() {
+            (self.then, self.stopping) = (Some(then), Some(rx));
+        }
+    }
 }
 
 /// How the list shows it.
@@ -72,6 +201,8 @@ pub struct Row {
     /// The profile that is started in, as "claude@work": its row has the mark
     /// of that from the first moment on.
     pub profile: String,
+    /// Which step of it is under way, where its computer says so.
+    pub far: Option<String>,
     /// Why it was not made.
     pub failed: Option<String>,
 }
@@ -107,8 +238,10 @@ impl Start {
         let (latest, named) = (projects.tasks, projects.named_workspaces);
         let files = Arc::new(AtomicBool::new(false));
         let brings = files.clone();
+        let watch = (projects.making && order.place.branches() && order.begins.is_none()).then(|| Watch::new(view));
+        let key = watch.as_ref().map(|watch| watch.key.clone());
         let working = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
-            let made = make(&route, &job, (latest, named), &names);
+            let made = make(&route, &job, key.as_deref(), (latest, named), &names);
             let goes = made.is_ok().then(|| awaited(&route, &job)).filter(|files| !files.is_empty());
             brings.store(goes.is_some(), Ordering::Relaxed);
             if tx.send(made).is_ok() {
@@ -130,7 +263,32 @@ impl Start {
                 Err(_) => State::Failed("This computer has no room for another task right now.".into()),
             },
             before,
+            watch,
         }
+    }
+
+    /// Hears how far it is while it is made. Whether that is new.
+    pub fn tend(&mut self, view: View) -> bool {
+        let goes = matches!(self.state, State::Underway(_));
+        goes && self.watch.as_mut().is_some_and(|watch| watch.tend(view, &self.connection))
+    }
+
+    /// Cancels it while it is made, for what comes `then`.
+    pub fn stop(&mut self, view: View, then: Then) {
+        if let (State::Underway(_), Some(watch)) = (&self.state, &mut self.watch) {
+            watch.stop(view, &self.connection, then);
+        }
+    }
+
+    /// What was to come instead of it, where it was cancelled.
+    pub fn then(&self) -> Option<Then> {
+        self.watch.as_ref()?.then
+    }
+
+    /// Whether it came to nothing as it was cancelled, with nothing left of
+    /// it that the person has to know of.
+    pub fn cancelled(&self) -> bool {
+        self.then().is_some() && self.failed().is_some_and(|why| why == crate::projects::progress::NOTHING)
     }
 
     pub fn poll(&mut self) -> Option<News> {
@@ -249,6 +407,7 @@ impl Start {
             folder: self.order.folder().to_owned(),
             agent: self.agent(),
             profile: profile_of(&self.order.agent).to_owned(),
+            far: self.watch.as_ref().and_then(|watch| if watch.then.is_some() { Some("Cancelling…".into()) } else { watch.far.as_ref().map(Far::line) }),
             failed: self.failed().map(str::to_owned),
         }
     }
@@ -298,15 +457,15 @@ fn names_of(words: &str, who: &str, used: &HashSet<String>) -> Vec<String> {
 /// Asks the computer for it. The others of one task that are made at the same
 /// moment may move the branch they all start from: then nothing was made, and
 /// it is asked once more, by where that is now.
-fn make(connection: &Connection, order: &Order, knows: (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+fn make(connection: &Connection, order: &Order, watch: Option<&str>, knows: (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
     let mut over = None;
-    let mut made = make_once(connection, order, knows, used, &mut over);
+    let mut made = make_once(connection, order, watch, knows, used, &mut over);
     for _ in 0..2 {
         let moved = matches!(&made, Err(why) if why.ends_with(Issue::Changed.message()));
         if order.among.is_none() || !moved {
             break;
         }
-        made = make_once(connection, order, knows, used, &mut over);
+        made = make_once(connection, order, watch, knows, used, &mut over);
     }
     made
 }
@@ -315,7 +474,8 @@ fn make(connection: &Connection, order: &Order, knows: (bool, bool), used: &Hash
 /// nothing was made then. An earlier Moonship does not fetch the `latest`
 /// commit, nor is a workspace `named` there. The files that went `over` to
 /// another computer do so once.
-fn make_once(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>, over: &mut Option<Vec<String>>) -> Result<Made, String> {
+#[allow(clippy::too_many_arguments)]
+fn make_once(connection: &Connection, order: &Order, watch: Option<&str>, (latest, named): (bool, bool), used: &HashSet<String>, over: &mut Option<Vec<String>>) -> Result<Made, String> {
     let folder = match order.begins.as_ref().map(|begins| (&begins.what, begins)) {
         Some((What::Loose(folder), _)) => Some(folder),
         // What is made or brought first goes there as one order.
@@ -416,6 +576,10 @@ fn make_once(connection: &Connection, order: &Order, (latest, named): (bool, boo
         // Those that have one task begin at one commit, and are compared.
         if let Some(among) = order.among.as_ref().filter(|_| order.place.branches()) {
             args.extend(["--with", &among.key]);
+        }
+        // Under this key it says how far it is, and is cancelled.
+        if let Some(watch) = watch.filter(|_| args[0] == "create") {
+            args.extend(["--watch", watch]);
         }
         // The repositories that get it, and where each starts that does not
         // start from its usual branch.
@@ -560,6 +724,18 @@ mod tests {
         assert_eq!(names("Login", &used).next().unwrap(), "Login 2");
         assert_eq!(names("Search", &used).take(3).collect::<Vec<_>>(), ["Search", "Search 2", "Search 3"]);
         assert_eq!(names("Search", &used).count(), 20, "it gives up in the end");
+    }
+
+    #[test]
+    fn how_far_one_is_stands_in_its_line_step_by_step() {
+        let far = |rest: &str| Far::read(&format!(r#"{{"version":1,"state":"making",{rest}}}"#));
+        let files = far(r#""step":"files","done":90,"of":200,"says":["Preparing worktree"]"#).unwrap();
+        assert_eq!((files.line().as_str(), files.says.len()), ("Making the files, 45%", 1));
+        // Once the files are there, how many they were says nothing more.
+        assert_eq!(far(r#""step":"copies","done":200,"of":200,"says":[]"#).unwrap().line(), "Copying what Git leaves out…");
+        // A step of a later Moonship, and one that is over.
+        assert_eq!(far(r#""step":"polish","says":[]"#), None);
+        assert_eq!(Far::read(r#"{"version":1,"state":"made","step":"agent","says":[]}"#), None);
     }
 
     #[test]

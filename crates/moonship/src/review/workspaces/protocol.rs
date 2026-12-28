@@ -491,11 +491,21 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             }
             let created = create(&root, &project, &home, base, &name, creation)?;
             creation.head.clone_from(&created.head);
+            use crate::projects::progress::{Step, goes_on};
+            goes_on(Step::Copies);
             creation.incomplete = include::setup(main, &created.path).is_err();
             // The folders the project brings along, as its settings say.
             creation.unbrought = crate::projects::bring::along(Path::new(main), Path::new(&created.path));
             if creation.alone {
                 return Ok(Answer::Created(created));
+            }
+            // From here on it is there: what was cancelled before is taken
+            // back as if it could not be made.
+            if !goes_on(Step::Agent) {
+                let made = making::Sought { dir: root.into(), path: created.path.clone().into(), work: None, branch: created.branch.clone(), head: created.head.clone(), base: None };
+                let stays = making::unmake(&made);
+                creation.why = making::after(&made.path, &made.branch, &[project.name.as_str()][..usize::from(stays)]);
+                return Err(Issue::Check);
             }
             // Before its row stands in a list, which says so then.
             if let Some(key) = &creation.with {

@@ -143,6 +143,7 @@ struct Directory {
     temps: bool,
     named_workspaces: bool,
     tasks: bool,
+    making: bool,
     agents: Vec<String>,
     task_agents: Vec<String>,
     chat_agents: Vec<String>,
@@ -397,6 +398,8 @@ fn decode(body: &str) -> Option<Directory> {
         temps: says("tempProjects"),
         named_workspaces: says("sharedWorkspaces"),
         tasks: says("workspaceTasks"),
+        // Since 0.53: it tells how far a workspace is that it makes.
+        making: root.get("making").is_some(),
         // Before 0.17 a computer did not tell which of them take a task.
         task_agents: names("taskAgents").unwrap_or_else(|| agents.iter().filter(|name| crate::agents::interactive(name)).cloned().collect()),
         // Since 0.18: the agents the computer can talk with in a chat.
@@ -538,6 +541,9 @@ pub struct Projects {
     /// the programs there that take one. Since 0.17, as are other names for
     /// workspaces and their end.
     pub tasks: bool,
+    /// The computer tells how far a workspace is while it makes it, and
+    /// cancels it: since 0.53.
+    pub making: bool,
     pub task_agents: Vec<String>,
     /// The agents the computer can talk with in a chat; none before 0.18.
     pub chat_agents: Vec<String>,
@@ -1002,6 +1008,7 @@ impl Projects {
         self.actions = rows.actions;
         self.agent_models = rows.agent_models;
         self.tasks = rows.tasks;
+        self.making = rows.making;
         self.named_workspaces = rows.named_workspaces;
         self.marks = rows.marks;
         self.missing = rows.missing;

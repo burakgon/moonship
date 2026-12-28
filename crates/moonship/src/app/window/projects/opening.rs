@@ -13,6 +13,8 @@ use super::handing::{self, Words};
 use crate::asleep;
 use pane::Input;
 
+mod steps;
+
 const INPUT_WAIT: Duration = Duration::from_secs(3);
 const OPEN_WAIT: Duration = Duration::from_secs(15);
 /// A workspace takes longer: its branch is fetched and its files are written
@@ -886,6 +888,9 @@ impl Viewer {
         if self.again_input(view, event) {
             return true;
         }
+        if self.steps_input(view, event) {
+            return true;
+        }
         // What the agent asks that was woken for words is answered in its
         // Terminal as ever, while they wait on.
         let answers = self.answers_question(event);
@@ -1168,7 +1173,8 @@ impl Viewer {
         job = back;
         // One that is still being made says itself what a lost connection
         // did to it: the card comes back with its words and files.
-        if job.start.is_some_and(|id| self.starting.making(id)) && !job.route.retired() && Instant::now() < job.deadline {
+        // As long as its steps are told, it may take as long as it takes.
+        if job.start.is_some_and(|id| self.starting.making(id) && (Instant::now() < job.deadline || self.starting.tells(id))) && !job.route.retired() {
             self.project_actions.opening = Some(job);
             return;
         }
@@ -1440,6 +1446,9 @@ impl Viewer {
         if job.asks() {
             return (format!("Answer {} first. What you sent goes in then.", job.label), false);
         }
+        if let Some(says) = self.steps_say() {
+            return (says, false);
+        }
         let verb = if job.start.is_some() { "Starting" } else { "Opening" };
         let what = if job.for_sleeper() && !job.typed() { "sent" } else { "typed" };
         let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you {what} goes to {}", job.label) };
@@ -1454,6 +1463,11 @@ impl Viewer {
         // The words begin at 34 and end 38 before "Esc", or 12 before the
         // button, which stands 48 from the end.
         let beside = if button > 0 { 34. + 12. + 48. } else { 84. };
+        // One whose steps are told has them under its line, which is one then.
+        if let Some(area) = self.steps_area() {
+            let room = area.width - (self.glyphs.scale * beside).round() as i32;
+            return (area, crate::app::tasks_page::lines_of(says, Style::Tab, room, 1, self.glyphs.scale));
+        }
         let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * beside).round() as i32 + button, HIGH);
         let low = self.told_of().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
         let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
@@ -1478,6 +1492,7 @@ impl Viewer {
         };
         let (says, _) = self.opening_says();
         rows.push_str(&format!("opening {state} {} {says}\n", self.opening_area(&says).0));
+        self.describe_steps(rows);
         if let Some(button) = self.again_button() {
             rows.push_str(&format!("button opening-again {button} {}\n", crate::app::computers::TRY_AGAIN));
         }
@@ -1536,6 +1551,7 @@ impl Viewer {
         if let Some(button) = again {
             crate::app::look::button(&mut p, button, crate::app::computers::TRY_AGAIN, None, crate::app::look::Kind::Plain, crate::app::look::State::REST, &self.theme);
         }
+        self.draw_steps(&mut p);
     }
 }
 

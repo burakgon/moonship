@@ -106,7 +106,7 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
     Ok(text)
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--with KEY].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--with KEY] [--watch KEY].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const TEMP: &str = "Use projects temp [FOLDER] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
@@ -134,6 +134,8 @@ pub(super) struct Options<'a> {
     pub alone: bool,
     /// What it is one of several for ([`super::abreast`]).
     pub with: Option<&'a str>,
+    /// By what whoever waits for it asks how far it is ([`super::progress`]).
+    pub watch: Option<&'a str>,
 }
 
 /// A starting point's key, as `projects bases` tells it.
@@ -178,6 +180,7 @@ fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
             }
             "--commit" if create && result.commit.is_none() && result.base.is_none() => result.commit = Some(value),
             "--with" if create && result.with.is_none() && super::abreast::key_ok(value) => result.with = Some(value),
+            "--watch" if create && result.watch.is_none() && super::abreast::key_ok(value) => result.watch = Some(value),
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
             "--model" if result.choice.model.is_empty() && !result.choice.none => {
@@ -232,13 +235,14 @@ pub(super) fn checked(args: &[&str]) -> Result<(), String> {
 }
 
 pub(super) fn create(core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
-    created(core, id, title, options(args, CREATE)?)
+    create_from(core, id, title, args, None)
 }
 
 /// The same from what goes by another name than its options say: a pull
 /// request, which they know by its commit.
 pub(super) fn create_from(core: UnixStream, id: &str, title: &str, args: &[&str], called: Option<first::From>) -> Result<String, String> {
-    created(core, id, title, Options { called, ..options(args, CREATE)? })
+    let options = Options { called, ..options(args, CREATE)? };
+    super::progress::watched(options.watch, || created(core, id, title, options))
 }
 
 /// A new branch of project `id` from its usual one, in a folder of its own,

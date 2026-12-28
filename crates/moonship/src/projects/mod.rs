@@ -41,6 +41,7 @@ mod making;
 mod order;
 mod places;
 pub(crate) mod ports;
+pub(crate) mod progress;
 pub(crate) mod repositories;
 pub(crate) mod settings;
 pub(crate) mod tools;
@@ -156,6 +157,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         says where one of them starts
   create ID NAME --with KEY             one of several workspaces for one task: all made
                                         with the same KEY, 8 to 64 letters and digits
+  create ID NAME --watch KEY            the same, for making KEY to say how far it is
+  making KEY [stop]                     how far the workspace that is made with this KEY
+                                        is, and what Git prints; stop cancels it
   abreast ID [keep|apart|again]         who else was given the task of this workspace,
                                         and what each changed; keep has the others
                                         proposed by cleanup, apart keeps them all, and
@@ -682,6 +686,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
+    }
+    if !remote && let ["making", key, stop @ ..] = args
+        && matches!(stop, [] | ["stop"])
+    {
+        return progress::answer(key, !stop.is_empty());
     }
     if !remote && let ["join", row, id, options @ ..] = args {
         return creation::join(stream, row, id, options);

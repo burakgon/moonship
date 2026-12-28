@@ -329,6 +329,15 @@ The card asks three things: what is to be done, who does it, and where.
   and commits that are nowhere else, and asks once. Then they are put away as
   any workspace is: nothing of theirs is lost, and **Undo** brings them back.
   **Keep All** ends the comparing, and each goes on as work of its own.
+- **While it is made** (0.53). Where a workspace takes more than a moment, a card
+  at the foot shows its steps: the commit is found, the files are made, with how
+  many of them are there, what Git leaves out is copied, and the agent starts.
+  Under them stand the last lines that Git printed. **Cancel** stops it, takes
+  back what was made of it, and has the page back with all you wrote. **Work in
+  the Project Folder** stops it too, and starts the same work in the project’s
+  own folder. **Esc** puts the card away
+  and the workspace is made on; its row in the list says how far it is, and a
+  press on that has the card back. It needs Moonship 0.53 on its computer.
 - **Where it goes.** The two places stand at the foot of the card, each with
   what happens to your files. **Project Folder** is the project’s own folder,
   with your files as they are: “On main, with your 3 uncommitted files”. Work
@@ -928,6 +937,8 @@ moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --
 moonship projects create WORKSPACE "Search tests" --repositories ID,ID --from ID KEY
 moonship projects create WORKSPACE "Search tests · Codex" --agent codex --task - --with KEY < task.txt
 moonship projects abreast WORKSPACE [keep|apart|again]
+moonship projects create WORKSPACE "Search tests" --latest KEY --watch KEY
+moonship projects making KEY [stop]
 moonship projects join WORKSPACE REPOSITORY [--from KEY]
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
@@ -1024,6 +1035,15 @@ moonship projects remove FOLDER [--look | KEY]
   asked for at once or one of them much later; one with `--commit` begins at
   that. `list` then has `"abreast":"KEY"` on the row of each, until you choose
   among them, and `"abreast":1` where the computer takes this.
+- `--watch KEY` has it say how far it is while it is made (0.53): KEY is 8 to 64
+  letters and digits that whoever asks makes up, a new one for each start.
+  `making KEY` answers `{"version":1,"state":"making","step":"files","done":90,
+  "of":9000,"says":["…"]}`: `state` is `making`, `made`, `failed`, `cancelled` or
+  `none`, `step` one of `commit`, `files`, `copies` and `agent`, `done` and `of`
+  count the files, and `says` are the last lines that were printed. `making KEY
+  stop` cancels it. The `create` ends with “Cancelled. Nothing was made.” then, or
+  with what of it is still there. One that is ready is not taken back: “It is
+  ready already.” `list` has `"making":1` where the computer takes this.
 - `abreast ID` says who else was given the task of a workspace, and that
   itself: `{"version":1,"workspaces":[{"id","name","folder","branch","added",
   "removed","files"}],"kept":"ID"}`. The three numbers are what changed since

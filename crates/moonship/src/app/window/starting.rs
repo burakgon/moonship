@@ -10,7 +10,7 @@ use crate::app::{
     new_work::{Aim, Do, Kind, On},
     new_workspace::{Change, Draft, Drafts, Drawer, NewWorkspace, Of, Order, Part, Place, Room, Source, Work},
     sidebar::{Goes, Holds},
-    starts::{self, Landed, Made, News, Start},
+    starts::{self, Landed, Made, News, Start, Then},
     talk::Fill,
 };
 
@@ -288,6 +288,22 @@ impl Starting {
     /// This one is still being made: what becomes of it is told by itself.
     pub(super) fn making(&self, id: u64) -> bool {
         self.starts.iter().any(|start| start.id == id && start.underway())
+    }
+
+    pub(super) fn start(&self, id: u64) -> Option<&Start> {
+        self.starts.iter().find(|start| start.id == id)
+    }
+
+    /// Whether its computer tells how far it is.
+    pub(super) fn tells(&self, id: u64) -> bool {
+        self.start(id).and_then(|start| start.watch.as_ref()).is_some_and(|watch| watch.far.is_some())
+    }
+
+    /// Cancels it, for what comes `then`.
+    pub(super) fn stop(&mut self, view: View, id: u64, then: Then) {
+        if let Some(start) = self.starts.iter_mut().find(|start| start.id == id) {
+            start.stop(view, then);
+        }
     }
 }
 
@@ -1195,7 +1211,8 @@ impl Viewer {
         let Some(at) = self.starting.starts.iter().position(|start| start.id == id) else { return };
         let there = self.starting.set_down();
         let start = self.starting.starts.remove(at);
-        let says = start.failed().unwrap_or_default().to_owned();
+        // Whoever cancelled it knows why it was not made.
+        let says = start.failed().filter(|_| !start.cancelled()).unwrap_or_default().to_owned();
         let (computer, key) = start.order.kept_by(self.connection.name());
         self.starting.drafts.again(&computer, &key, &start.order.words);
         let task = start.order.among.as_ref().map(|among| among.key.clone());
@@ -1368,6 +1385,11 @@ impl Viewer {
                 News::Failed(id) => self.start_failed(view, id),
             }
         }
+        for start in &mut self.starting.starts {
+            if start.tend(view) {
+                view.request_frame();
+            }
+        }
         self.list_starts(view);
         self.tend_behind(view);
     }
@@ -1400,6 +1422,9 @@ impl Viewer {
     }
 
     fn start_failed(&mut self, view: View, id: u64) {
+        if self.goes_on_in_folder(view, id) {
+            return;
+        }
         if !self.waits_for(id) {
             if self.comes_too(view, id) {
                 return;
@@ -1413,6 +1438,25 @@ impl Viewer {
         // as it was written.
         self.stop_waiting(view);
         self.reopen(view, id);
+    }
+
+    /// One that was cancelled for the project's own folder begins there, as
+    /// the one it was: what was typed for it and whoever waits for it stay
+    /// with it. What of the first is still there is said.
+    fn goes_on_in_folder(&mut self, view: View, id: u64) -> bool {
+        let Some(at) = self.starting.starts.iter().position(|start| start.id == id && start.then() == Some(Then::Folder)) else { return false };
+        let start = &self.starting.starts[at];
+        let cancelled = start.failed().is_some_and(|why| why.starts_with(crate::projects::progress::CANCELLED));
+        let (Some(order), true, route) = (start.order.in_folder(), cancelled, start.connection.clone()) else { return false };
+        let left = start.failed().filter(|_| !start.cancelled()).map(str::to_owned);
+        let Some(bar) = self.bar_at(&route) else { return false };
+        self.starting.starts[at] = Start::new(view, id, route, &bar.projects, order);
+        if let Some(left) = left {
+            self.toast(view, None, left, None);
+        }
+        self.list_starts(view);
+        view.request_frame();
+        true
     }
 
     /// Tells each computer's list of those on their way to it.
