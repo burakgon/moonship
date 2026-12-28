@@ -438,6 +438,7 @@ enum WorkspaceState: Int, Comparable {
             front: selected.map(open.contains) == true,
             pinned: row.terminals.contains(where: layout.pins.contains), agents: agents, helpers: helpers,
             time: time, state: .quiet)
+        entry.shells = tabs.filter { !followed($0) }.map { self.time(of: $0).wrote }.max() ?? 0
         // A piece of work goes as its agent does. With that one alone the
         // person was there when they were last in any tab of it. The agents of a
         // branch that has several say it themselves.
@@ -624,6 +625,9 @@ struct ListEntry: Identifiable {
     /// When the person last wrote anywhere in it and last looked at it, by
     /// its computer's clock.
     var time = Wrote.never
+    /// When they last gave a command to a shell that is open in it: those have
+    /// no row.
+    var shells: UInt64 = 0
     var state: WorkspaceState
 
     /// It works in a folder of its own, not in its project's: on a branch of

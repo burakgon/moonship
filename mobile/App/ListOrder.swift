@@ -16,10 +16,25 @@ struct ListOrder: Sendable {
         /// Its computer and its folder: one name for good.
         let key: String
         var pinned = false
-        /// When the person last wrote in it, by this phone's clock: 0 where
-        /// they never did, or nobody knows.
+        /// When the person last wrote in it at all, by this phone's clock: 0
+        /// where they never did, or nobody knows.
         var wrote: UInt64 = 0
+        /// The same of what is open there and has no row: its shells.
+        var shells: UInt64 = 0
         var rows = [Line]()
+
+        /// By what it stands: by the last they wrote in what is there. What was
+        /// closed, or put away, holds it up no more, as nothing one sees there
+        /// would say why. Where it has no row, or nobody knows of any, it is by
+        /// when they last wrote in it at all.
+        var stands: UInt64 {
+            let last = rows.map(\.wrote).max() ?? 0
+            return last > 0 ? max(last, shells) : wrote
+        }
+
+        /// None of its rows says that: it has none, or they gave a command to a
+        /// shell since.
+        var untold: Bool { rows.allSatisfy { $0.wrote < stands } }
     }
 
     /// A piece of work or an agent in it.
@@ -132,7 +147,7 @@ struct ListOrder: Sendable {
         let before = free(now) ? [:] : drawers
         drawers = [:]
         // Pinned ones as their computer lists them.
-        return Self.sorted(told, pinned: \.pinned, wrote: { $0.pinned ? 0 : $0.wrote }).map { one in
+        return Self.sorted(told, pinned: \.pinned, wrote: { $0.pinned ? 0 : $0.stands }).map { one in
             let rows = Self.sorted(one.rows, pinned: \.pinned, wrote: \.wrote)
             let drawer = before[one.key].map { hold(now, one, rows, $0) } ?? begin(now, one, rows)
             drawers[one.key] = drawer
@@ -150,7 +165,7 @@ struct ListOrder: Sendable {
         case .opened(let at)? where Self.since(at, now): open = true
         default:
             hands[told.key] = nil
-            open = Self.since(told.wrote, now) || rows.contains { $0.alive || $0.front }
+            open = Self.since(told.stands, now) || rows.contains { $0.alive || $0.front }
         }
         // Never all of them: the last written stays.
         let older = rows.dropFirst().filter { $0.older(now) }.map(\.key)

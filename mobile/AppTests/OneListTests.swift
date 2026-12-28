@@ -29,6 +29,24 @@ import Testing
         #expect(names.map { many["/" + $0] } == [7, 1, 6, 3, 4, 5, 0, 2, 5])
     }
 
+    /// What is in something begins under the name of that, so that no
+    /// conversation is taken for a project. With room for few words, in a narrow
+    /// list or with large text, it is less far in, and still further than what
+    /// it is in; and names keep most of the room.
+    @Test func whatIsInAProjectStandsUnderItsName() {
+        for (scale, width, whole) in [
+            (1, 402, true), (1.35, 402, true), (1, 320, true), (1.35, 320, false), (3.1, 402, false), (3.1, 320, false),
+        ] as [(CGFloat, CGFloat, Bool)] {
+            let size = ListMetrics(scale: scale, width: width)
+            let room = { deep in width - size.words(deep) - size.outside - size.inside }
+            for deep in 1...3 {
+                let far = size.start(deep) - size.start(deep - 1)
+                #expect(whole ? size.start(deep) == size.words(deep - 1) : far > 12, "\(scale) in \(width): \(far)")
+                #expect(room(deep) > room(0) * 0.6, "\(scale) in \(width): \(room(deep)) of \(room(0))")
+            }
+        }
+    }
+
     /// Typed without the marks of its letters a word finds the one that has them, and what an
     /// agent does is found as its name is.
     @Test func aSearchNeedsNoMarksOnItsLetters() {

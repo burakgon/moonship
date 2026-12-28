@@ -50,7 +50,7 @@ private final class ListOrderMarker {}
                 try #require(told[project].rows.firstIndex { $0.key == key }, "line \(at + 1)")
             }
             // What stands before the first thing that happens is one telling.
-            if !["case", "project", "row", "new"].contains(words[0]) { _ = order.take(now, told) }
+            if !["case", "project", "row", "shell", "new"].contains(words[0]) { _ = order.take(now, told) }
             switch (words[0], words.count) {
             case ("case", 2): (order, told, now, name, cases) = (ListOrder(), [], start, words[1], cases + 1)
             case ("project", 4):
@@ -61,6 +61,10 @@ private final class ListOrderMarker {}
                 let one = try project(words[1])
                 told[one].wrote = max(told[one].wrote, row.wrote)
                 told[one].rows.append(row)
+            case ("shell", 3):
+                let one = try project(words[1])
+                told[one].shells = try ago(words[2], now)
+                told[one].wrote = max(told[one].wrote, told[one].shells)
             case ("tells", 4):
                 let (one, wrote) = (try project(words[1]), try ago(words[3], now))
                 told[one].rows[try row(one, words[2])].wrote = wrote
@@ -102,7 +106,7 @@ private final class ListOrderMarker {}
     @Test func theListStandsAsTheSharedCasesSay() throws {
         let url = try #require(Bundle(for: ListOrderMarker.self).url(forResource: "order", withExtension: "txt"))
         let (cases, lists) = try Self.run(String(contentsOf: url, encoding: .utf8))
-        #expect(cases >= 25 && lists >= 35, "\(cases) cases, \(lists) lists")
+        #expect(cases >= 28 && lists >= 45, "\(cases) cases, \(lists) lists")
     }
 
     /// Whoever pins a row sees it go to the top of its project at once, also

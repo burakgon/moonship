@@ -35,6 +35,9 @@ struct KeptList: Codable, Equatable {
         let hue: Int
         let pinned, archived: Bool
         let time: Wrote
+        /// By what it stood in the list. None in one that was kept while that
+        /// was `time`: its rows say it then.
+        var stands: UInt64?
         let entries: [Entry]
     }
 
@@ -59,7 +62,7 @@ struct KeptList: Codable, Equatable {
                 })
             return Drawer(
                 root: drawer.root, name: drawer.name, letters: drawer.letters, hue: drawer.hue, pinned: drawer.pinned,
-                archived: drawer.archived, time: drawer.time,
+                archived: drawer.archived, time: drawer.time, stands: drawer.told { time, _ in time }.stands,
                 entries: drawer.entries.enumerated().compactMap { at, entry in
                     let agents = entry.agents.filter { whole.contains(at) || alone.contains($0.id) }
                     guard entry.start == nil, entry.place == .own || whole.contains(at) || !agents.isEmpty else {
@@ -86,7 +89,8 @@ struct KeptList: Codable, Equatable {
             var drawer = ListDrawer(
                 id: ListDrawer.key(host, kept.root), host: host, kind: kept.root.isEmpty ? .loose : .project,
                 root: kept.root, name: kept.name, letters: kept.letters, hue: kept.hue, place: place,
-                pinned: kept.pinned, archived: kept.archived, lost: true, time: when(kept.time), ahead: ahead)
+                pinned: kept.pinned, archived: kept.archived, lost: true, time: when(kept.time), ahead: ahead,
+                shells: kept.stands ?? 0)
             drawer.entries = kept.entries.map { computer.entry($0, in: kept, before: byWrote == nil, when) }
             computer.settle(&drawer)
             return drawer

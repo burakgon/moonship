@@ -57,6 +57,8 @@ struct SessionRows: View {
     /// Something is typed: a session it does not find is no news.
     let searching: Bool
     let size: ListMetrics
+    /// How far in they stand.
+    let deep: Int
     /// Shells stand above: the sessions stand apart from them.
     var apart = false
     /// Asks the multiplexer again.
@@ -81,13 +83,13 @@ struct SessionRows: View {
                     Button("Try Again", action: again).buttonStyle(.borderless).font(.system(size: size.line))
                         .foregroundStyle(Brand.blue)
                 }
-                .padding(.horizontal, size.outside + size.inside).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
+                .padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
                 .sessionLine()
             } else if read.names.isEmpty {
                 Text("No sessions found").font(.system(size: size.line)).foregroundStyle(Ink.secondary)
-                    .padding(.horizontal, size.outside + size.inside).frame(minHeight: size.short)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
+                    .frame(minHeight: size.short).frame(maxWidth: .infinity, alignment: .leading)
                     .sessionLine()
             }
         }
@@ -106,7 +108,7 @@ struct SessionRows: View {
             .accessibilityIdentifier("sessions-multiplexer")
         }
         // The multiplexer's name ends where the rows' signs end.
-        .padding(.leading, size.outside + size.inside).padding(.trailing, size.outside + size.inside)
+        .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
         .padding(.top, apart ? 6 + size.between : 12).frame(minHeight: 32)
     }
 
@@ -117,7 +119,8 @@ struct SessionRows: View {
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: "rectangle.stack").font(.system(size: size.mark * 0.85))
-                    .foregroundStyle(Ink.secondary).frame(width: size.column)
+                    .foregroundStyle(Ink.secondary)
+                    .frame(width: size.column(deep), alignment: deep > 0 ? .leading : .center)
                 Text(verbatim: name).font(.system(size: size.name)).lineLimit(1)
                     .padding(.leading, size.gap)
                 Spacer(minLength: 8)
@@ -126,9 +129,10 @@ struct SessionRows: View {
                         .font(.system(size: size.line)).foregroundStyle(Ink.secondary)
                 }
             }
-            .padding(.horizontal, size.inside).frame(minHeight: size.single).contentShape(.rect)
+            .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
+            .frame(minHeight: size.single).contentShape(.rect)
         }
-        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .buttonStyle(.plain)
         .disabled(!host.canInteract)
         .accessibilityValue(
             open ? Text(String(localized: "conversation.open", defaultValue: "Open")) : Text(verbatim: ""))
@@ -159,15 +163,15 @@ struct SessionRows: View {
                         .foregroundStyle(Ink.secondary).accessibilityLabel("Current")
                 }
             }
-            .padding(.leading, size.inside + size.column + size.gap).padding(.trailing, size.inside)
+            .padding(.leading, size.words(deep)).padding(.trailing, size.outside + size.inside)
             .frame(minHeight: size.helper)
             .background(alignment: .leading) {
                 Rectangle().fill(Ink.edge).frame(width: 1.5)
-                    .padding(.leading, size.inside + size.column / 2 - 0.75)
+                    .padding(.leading, size.start(deep) + size.column(deep) / 2 - 0.75)
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .buttonStyle(.plain)
         .disabled(!host.canInteract)
         .accessibilityIdentifier("session-tab-" + tab.id)
     }

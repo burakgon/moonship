@@ -8,6 +8,8 @@ import UIKit
 struct ListMetrics {
     /// The person's text size: 1 at the standard one.
     let scale: CGFloat
+    /// How wide the list is; 0 before that is known.
+    var width: CGFloat = 0
     var signs: CGFloat { min(scale, 1.5) }
     /// The heading of a drawer that is open, and of one that is shut, which is
     /// a row itself.
@@ -36,13 +38,10 @@ struct ListMetrics {
     var helperTall: CGFloat { 48 * scale }
     var helperWords: CGFloat { 15 * scale }
     var helperSign: CGFloat { 16 * signs }
-    /// So far in stands what belongs to another row: what is at its head is
-    /// under that one's name.
-    var step: CGFloat { head + gap }
     /// Over a project that is open, and under one.
     let between: CGFloat = 14
-    /// The column of the projects' tiles, and the room between it and the
-    /// words, which begin at one place in every row.
+    /// The column of the projects' tiles, and the room between what is at the
+    /// head of a row and its words.
     var column: CGFloat { 30 * signs }
     let gap: CGFloat = 10
     /// Between what stands at the end of a row.
@@ -51,8 +50,19 @@ struct ListMetrics {
     /// face to the row's signs: together the margin of the search above.
     let outside: CGFloat = 8
     let inside: CGFloat = 8
-    /// Where the words begin.
-    var words: CGFloat { outside + inside + column + gap }
+    /// Where what is at the head of a row begins, by how deep it stands: a
+    /// project's tile at 0, and the mark of what belongs to something under the
+    /// name of that, so that nobody takes a conversation for a project. In a list
+    /// with room for few words it is half so far in: names keep most of it.
+    func start(_ deep: Int) -> CGFloat {
+        guard deep > 0 else { return outside + inside }
+        let far = column + gap + CGFloat(deep - 1) * (head + gap)
+        return outside + inside + (width > 0 && width < 270 * scale ? far / 2 : far)
+    }
+    /// How wide the column is in which that stands, and where the words begin
+    /// after it.
+    func column(_ deep: Int) -> CGFloat { deep > 0 ? head : column }
+    func words(_ deep: Int) -> CGFloat { start(deep) + column(deep) + gap }
     /// So much a computer's name keeps beside a long one of a project, and with
     /// its sign.
     var place: CGFloat { 62 * min(scale, 1.5) + ComputerSign.width(line) + ComputerSign.gap }
@@ -344,8 +354,8 @@ struct RowLook {
     /// whom the marks say nothing.
     var maker: String?, branch: String?
     var pull: PullNote?
-    /// How far in it stands.
-    var deep = 0
+    /// How far in it stands under its project, which is 0.
+    var deep = 1
     /// A Helper's, smaller than the agent's it stands under.
     var helper = false
     /// It is what the work beside the list shows.
@@ -373,17 +383,12 @@ struct RowLook {
 struct WorkRow: View {
     let look: RowLook
     let size: ListMetrics
-    /// How wide the list is.
-    let width: CGFloat
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.colorScheme) private var scheme
 
     private var named: CGFloat { look.helper ? size.helperWords : size.name }
     private var signed: CGFloat { look.helper ? size.helperSign : size.sign }
-    /// Where its words begin, and where what is at its head does: under its
-    /// project's tile, or under the name of the row it belongs to.
-    private var words: CGFloat { size.words + CGFloat(look.deep) * size.step }
-    private var start: CGFloat { look.deep == 0 ? size.outside + size.inside : words - size.step }
+    private var start: CGFloat { size.start(look.deep) }
     /// Between a name and the mark of its branch.
     private static let near: CGFloat = 5
 
@@ -391,7 +396,7 @@ struct WorkRow: View {
         let large = type.isAccessibilitySize
         HStack(alignment: large ? .firstTextBaseline : .center, spacing: size.gap) {
             head
-                .frame(width: words - size.gap - start, alignment: look.deep == 0 ? .center : .leading)
+                .frame(width: size.column(look.deep), alignment: .leading)
                 // In the middle of the letters of the name's first line.
                 .alignmentGuide(.firstTextBaseline) { [named] in $0[VerticalAlignment.center] + named * 0.35 }
             says
@@ -497,7 +502,7 @@ struct WorkRow: View {
     private var room: CGFloat {
         let ends = (look.state.rests ? 0 : signed + size.apart) + (look.apart ? size.fork + Self.near : 0)
         let pull = look.pull.map { wide("#\($0.number)", size.line, .regular) + size.apart } ?? 0
-        return width - words - size.outside - size.inside - ends - pull
+        return size.width - size.words(look.deep) - size.outside - size.inside - ends - pull
     }
 
     private func wide(_ words: String, _ size: CGFloat, _ weight: UIFont.Weight) -> CGFloat {
@@ -507,7 +512,7 @@ struct WorkRow: View {
     /// In a narrow list the time of one at work goes before its name is cut to
     /// a few letters.
     private var tells: Bool {
-        guard width > 0, !look.state.rests, let age = look.age else { return true }
+        guard size.width > 0, !look.state.rests, let age = look.age else { return true }
         let words = wide(ListAge.words(age), size.age, .regular) + size.apart
         return room - words >= min(wide(look.name, named, .medium), 6 * named)
     }
@@ -516,7 +521,7 @@ struct WorkRow: View {
     /// one under the project begins alike for so long that both would be
     /// cut to the same text.
     private var cut: Text.TruncationMode {
-        guard look.shared > 0, width > 0 else { return .tail }
+        guard look.shared > 0, size.width > 0 else { return .tail }
         return wide(String(look.name.prefix(look.shared)) + "…", named, .medium) >= room ? .middle : .tail
     }
 }

@@ -385,7 +385,7 @@ import Testing
             ]
             let before = try JSONDecoder().decode(KeptList.self, from: JSONSerialization.data(withJSONObject: told))
             #expect(
-                rows(before) == ["0 look", "1 Look into it 60", "1 Second opinion 120", "0 Fix the list 600"], "\(wrote)")
+                rows(before) == ["1 look", "2 Look into it 60", "2 Second opinion 120", "1 Fix the list 600"], "\(wrote)")
         }
         // Kept by now, one that they only looked at has no age here either.
         var drawer = ListDrawer(
@@ -402,6 +402,49 @@ import Testing
         let kept = try JSONDecoder().decode(KeptList.self, from: JSONEncoder().encode(KeptList([drawer])))
         let agent = try #require(kept.drawers(on: UUID(), called: "Studio").first?.entries.first?.agents.first)
         #expect(agent.name == "Fix the list" && agent.time == drawer.time && agent.age == nil)
+    }
+
+    /// While its computer does not answer a project stays where it stood: by
+    /// what is there and by its shells, of which nothing else is kept. One that
+    /// was kept before stands by its rows.
+    @Test func aProjectThatIsKeptStandsByWhatWasThere() throws {
+        let now = UInt64(Date.now.timeIntervalSince1970)
+        /// A project they wrote in so many seconds ago, in what was closed
+        /// there since; in the one conversation it has; and in a shell.
+        func project(_ name: String, closed: UInt64, row: UInt64, shell: UInt64? = nil) -> ListDrawer {
+            var drawer = ListDrawer(
+                id: name, host: UUID(), kind: .project, root: "/code/" + name, name: name,
+                time: Wrote(at: now - closed))
+            var entry = ListEntry(
+                row: Projects.Row(workspace: nil, folder: drawer.root, terminals: [1]), place: .own,
+                root: drawer.root, project: name, name: name, letters: "", hue: 0, state: .quiet)
+            entry.agents = [
+                ListAgent(id: 1, mark: "codex", name: "Fix it", line: "", time: Wrote(at: now - row), state: .quiet)
+            ]
+            entry.shells = shell.map { now - $0 } ?? 0
+            drawer.entries = [entry]
+            ListComputer(rows: [], facts: [:], layout: Sidebar()).settle(&drawer)
+            return drawer
+        }
+        /// The projects as they stand, each with how long ago its heading says.
+        func stands(_ kept: Data) throws -> [String] {
+            let list = try JSONDecoder().decode(KeptList.self, from: kept)
+            let drawers = list.drawers(on: UUID(), called: "Studio", at: Date(timeIntervalSince1970: TimeInterval(now)))
+            let page = ListPage(drawers, ListOrder.fresh(drawers))
+            return page.rows.filter { $0.kind == .project }.map { row in
+                page.drawers[row.drawer].name + (page.heading(row).age.map { " \($0)" } ?? "")
+            }
+        }
+        let kept = try JSONEncoder().encode(
+            KeptList([
+                project("orbit", closed: 60, row: 1200), project("notes", closed: 600, row: 7200, shell: 600),
+                project("atlas", closed: 900, row: 900),
+            ]))
+        #expect(try stands(kept) == ["notes 600", "atlas", "orbit"])
+        var before = try #require(JSONSerialization.jsonObject(with: kept) as? [String: Any])
+        let drawers = try #require(before["drawers"] as? [[String: Any]])
+        before["drawers"] = drawers.map { $0.filter { $0.key != "stands" } }
+        #expect(try stands(JSONSerialization.data(withJSONObject: before)) == ["atlas", "orbit", "notes"])
     }
 
     /// A second computer that is reached over SSH alone has one drawer, by when

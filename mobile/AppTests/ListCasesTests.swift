@@ -299,7 +299,7 @@ private final class ListCasesMarker {}
             let heading = page.heading(row)
             let goes = drawer.lost ? "lost" : heading.state.rests ? "" : word(heading.state)
             if drawer.coming != nil {
-                words = ["0", "coming", drawer.name, goes, age(heading.age), heading.line, computer]
+                words = ["\(row.deep)", "coming", drawer.name, goes, age(heading.age), heading.line, computer]
             } else {
                 let door =
                     switch row.door {
@@ -308,11 +308,11 @@ private final class ListCasesMarker {}
                     case .none: ""
                     }
                 words = [
-                    "0", "project", drawer.name, goes, age(heading.age), door,
+                    "\(row.deep)", "project", drawer.name, goes, age(heading.age), door,
                     heading.count > 0 ? "\(heading.count)" : "", drawer.branch ?? "", pull, computer,
                 ]
             }
-        case .older(let count): words = ["0", "older", "\(count) more"]
+        case .older(let count): words = ["\(row.deep)", "older", "\(count) more"]
         case .away, .sessions: words = ["\(row.kind)"]
         case .task, .agent, .helper, .folder:
             let look = page.look(row)

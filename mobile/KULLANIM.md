@@ -82,9 +82,10 @@ ajanlarınızın üstündeki satır sizi soruya geri götürür.
 **Ajanlar**, bütün bilgisayarlarınızın tek listesidir. En son yazdığınız proje,
 hangi bilgisayarda olursa olsun, en üsttedir; yazdığınız anda oraya çıkar.
 Ajanların yaptıkları da sizin bir yere yalnızca bakmanız da sırayı değiştirmez.
-Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla **Bildirimler**,
-zamanlanmış işlerle **Görevler** ve pull request’ler, projeler, bilgisayarlar,
-kullanım, güncellemeler ve ayarlarla **Diğer**.
+Kapattığınız ya da listeden kaldırdığınız bir konuşma projesini artık üstte
+tutmaz. Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla
+**Bildirimler**, zamanlanmış işlerle **Görevler** ve pull request’ler,
+projeler, bilgisayarlar, kullanım, güncellemeler ve ayarlarla **Diğer**.
 
 Bir proje, oraya son yazdığınızdan sonra on iki saat açık durur; içindeki bir
 ajan çalışıyor, soruyor, hata vermiş ya da okumadığınız bir yanıt bırakmışsa
@@ -96,15 +97,15 @@ sayfa açılır; dokunmak hiçbir şey başlatmaz. Projenin karesine dokunmak on
 yalnızca açar ya da kapatır ve bu, oraya yazana kadar böyle kalır. Kapalı bir
 projenin işareti sizi bekleyen ajana götürür.
 
-Projenin altında işleri durur, en son yazdığınız en üstte. On iki saattir
-yazmadıklarınız **6 tane daha** gibi tek bir satırın arkasındadır. Her konuşma
-ajanının işaretiyle başlar; hesabı orada yeni işlerin başladığı hesap değilse
-işaret o hesabın rengindedir. Adı burada, sekmesinde ve sohbetinin üstünde
-aynıdır. Satırın sonunda nasıl gittiği görünür: çalışırken bir halka, sizi
-beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir onay, hata verdiyse
-kırmızı bir işaret ya da oraya ne kadar önce yazdığınız. İkinci satır yalnızca
-size bir şey söylendiğinde gelir: bir soru, okumadığınız bir yanıt, bir hata.
-Bir ajanın açtığı Yardımcı onun altında durur.
+Projenin işleri adının altında, bir adım içeride durur; en son yazdığınız en
+üsttedir. On iki saattir yazmadıklarınız **6 tane daha** gibi tek bir satırın
+arkasındadır. Her konuşma ajanının işaretiyle başlar; hesabı orada yeni işlerin
+başladığı hesap değilse işaret o hesabın rengindedir. Adı burada, sekmesinde ve
+sohbetinin üstünde aynıdır. Satırın sonunda nasıl gittiği görünür: çalışırken
+bir halka, sizi beklerken turuncu bir işaret, bitip okunmadıysa yeşil bir onay,
+hata verdiyse kırmızı bir işaret ya da oraya ne kadar önce yazdığınız. İkinci
+satır yalnızca size bir şey söylendiğinde gelir: bir soru, okumadığınız bir
+yanıt, bir hata. Bir ajanın açtığı Yardımcı onun altında durur.
 
 Projenin kendi klasöründeki konuşmaların hepsi aynı hizada durur. Kendi
 dalında tek başına çalışan konuşmanın adından sonra bir dal işareti vardır.

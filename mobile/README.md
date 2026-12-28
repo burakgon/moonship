@@ -78,7 +78,8 @@ agents leads back to it.
 
 **Agents** is one list of all your computers. The project you wrote in last is
 on top, whichever computer it is on: what you write in is there at once. What
-its agents do moves nothing, and neither does a look at it. Beside it are
+its agents do moves nothing, and neither does a look at it. A conversation you
+closed or put away no longer holds its project up. Beside it are
 **Notifications**, with who waits for you and what happened; **Tasks**, the
 scheduled ones; and **More**, with pull requests, projects, computers, Usage,
 Updates, MCP Servers and Settings.
@@ -92,15 +93,15 @@ there is none the page to begin work there opens; nothing starts by the tap. A
 tap on its tile only opens or shuts it, and that holds until you write there.
 The sign of a shut project goes to the agent that waits for you.
 
-Under a project stands its work, what you wrote in last on top. What you left
-for twelve hours is behind one line, such as **6 more**. Every conversation
-begins with its agent's mark, in the colour of its account where that is not
-the one new work starts with there. It is called the same here, on its tab and
-over its chat. At its end stands how it goes: a ring while it works, amber when
-it waits for you, a green check when it is done and unread, red when it failed;
-or how long ago you wrote there. It has a second line only for what is said to
-you: a question, an answer you have not read, a failure. A Helper an agent
-opened hangs under it.
+A step in under a project's name stands its work, what you wrote in last on
+top. What you left for twelve hours is behind one line, such as **6 more**.
+Every conversation begins with its agent's mark, in the colour of its account
+where that is not the one new work starts with there. It is called the same
+here, on its tab and over its chat. At its end stands how it goes: a ring while
+it works, amber when it waits for you, a green check when it is done and
+unread, red when it failed; or how long ago you wrote there. It has a second
+line only for what is said to you: a question, an answer you have not read, a
+failure. A Helper an agent opened hangs under it.
 
 Conversations in the project's own folder all stand at one level. One on a
 branch of its own has the sign of a branch after its name. A branch with

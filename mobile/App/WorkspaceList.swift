@@ -251,7 +251,7 @@ struct WorkspaceList: View {
     /// Asks the multiplexers anew.
     @State private var sessionsAsked = UUID()
 
-    private var size: ListMetrics { ListMetrics(scale: scale) }
+    private var size: ListMetrics { ListMetrics(scale: scale, width: width) }
     /// The computers whose plans can be asked now.
     private var plannable: Set<UUID> {
         Set(fleet.computers.filter { $0.canInteract && $0.agentProfiles != nil }.map(\.id))
@@ -693,7 +693,7 @@ struct WorkspaceList: View {
         Group {
             switch row.kind {
             case .project: heading(row, of: page, on: host, lit: lit)
-            case .sessions: shellRows(host, search)
+            case .sessions: shellRows(host, search, deep: row.deep)
             case .older(let count): older(count, row, of: page)
             case .away(let kind, let count): awayLine(kind, count, row)
             case .task, .agent, .helper, .folder: work(row, of: page, on: host, lit: lit)
@@ -713,7 +713,8 @@ struct WorkspaceList: View {
 
     /// The heading of a drawer: its tile, which opens and shuts it, and the
     /// rest of the row, which leads to its work. Shut it says how much is in it
-    /// and what asks most of the person, or how long ago they wrote there.
+    /// and what asks most of the person, or how long ago they wrote there; open
+    /// that alone, and only where none of its rows does.
     private func heading(_ row: ListRow, of page: ListPage, on host: Computer, lit: Bool) -> some View {
         let drawer = page.drawers[row.drawer]
         let told = page.heading(row)
@@ -857,7 +858,7 @@ struct WorkspaceList: View {
         return Button {
             fleet.follow(page.lead(.name, row), of: drawer)
         } label: {
-            WorkRow(look: look, size: size, width: width).contentShape(.rect)
+            WorkRow(look: look, size: size).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: look.spoken))
@@ -900,7 +901,7 @@ struct WorkspaceList: View {
         Button {
             fleet.follow(page.lead(.name, row), of: page.drawers[row.drawer])
         } label: {
-            quiet(Text("\(count) more"), "chevron.right")
+            quiet(Text("\(count) more"), "chevron.right", deep: row.deep)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("older-" + page.drawers[row.drawer].name)
@@ -922,7 +923,7 @@ struct WorkspaceList: View {
                 if open { openedAway.remove(row.id) } else { openedAway.insert(row.id) }
             }
         } label: {
-            quiet(Text(verbatim: "\(words) \(count)"), open ? "chevron.down" : "chevron.right")
+            quiet(Text(verbatim: "\(words) \(count)"), open ? "chevron.down" : "chevron.right", deep: row.deep)
                 .overlay(alignment: .leading) {
                     // Of the whole list, it has a sign where the projects have theirs.
                     if kind == .archived, !type.isAccessibilitySize {
@@ -939,34 +940,35 @@ struct WorkspaceList: View {
     }
 
     /// A line under the rows, that more of them stand behind.
-    private func quiet(_ words: Text, _ sign: String) -> some View {
+    private func quiet(_ words: Text, _ sign: String, deep: Int) -> some View {
         HStack(spacing: 7) {
             words.font(.system(size: size.line)).monospacedDigit()
             Image(systemName: sign).font(.system(size: 11 * size.signs, weight: .semibold))
             Spacer(minLength: 0)
         }
         .foregroundStyle(Ink.tertiary)
-        .padding(.leading, size.words).padding(.trailing, size.outside + size.inside)
+        .padding(.leading, size.words(deep)).padding(.trailing, size.outside + size.inside)
         .frame(minHeight: size.more).contentShape(.rect)
     }
 
     // MARK: Computers reached over SSH
 
-    /// The shells and the sessions of a computer reached over SSH alone.
-    @ViewBuilder private func shellRows(_ host: Computer, _ search: CommandSearch) -> some View {
+    /// The shells and the sessions of a computer reached over SSH alone, under
+    /// its name where the list has more than that one.
+    @ViewBuilder private func shellRows(_ host: Computer, _ search: CommandSearch, deep: Int) -> some View {
         let its = shells(of: host, search)
         if !its.shells.isEmpty {
             HeadingWords("Shells")
-                .padding(.horizontal, size.outside + size.inside).padding(.top, 12).padding(.bottom, 5)
-                .frame(minHeight: 28)
+                .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
+                .padding(.top, 12).padding(.bottom, 5).frame(minHeight: 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(its.shells, id: \.self) { shell($0, on: host) }
+            ForEach(its.shells, id: \.self) { shell($0, on: host, deep: deep) }
         }
         if host.online {
             SessionRows(
                 host: host, read: sessions[host.id], names: its.sessions,
                 tool: Binding(get: { tool(of: host) }, set: { tools[host.id] = $0 }), searching: !search.isEmpty,
-                size: size, apart: !its.shells.isEmpty
+                size: size, deep: deep, apart: !its.shells.isEmpty
             ) {
                 sessionsAsked = UUID()
             }
@@ -974,7 +976,7 @@ struct WorkspaceList: View {
     }
 
     /// A shell of an SSH computer, by the name of its tab.
-    private func shell(_ id: TerminalID, on host: Computer) -> some View {
+    private func shell(_ id: TerminalID, on host: Computer, deep: Int) -> some View {
         let terminal = host.terminals[id]
         let name = terminal.map { $0.menuName.isEmpty ? $0.facts.displayName : $0.menuName } ?? "SSH"
         let state = host.state(of: id)
@@ -984,18 +986,24 @@ struct WorkspaceList: View {
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: "apple.terminal").font(.system(size: size.mark * 0.85)).foregroundStyle(Ink.secondary)
-                    .frame(width: size.column)
+                    .frame(width: size.column(deep), alignment: deep > 0 ? .leading : .center)
                 Text(verbatim: name).font(.system(size: size.name)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     .padding(.leading, size.gap)
                 Spacer(minLength: 8)
                 if host.online { StatusGlyph(state: .init(state), size: size.sign) }
             }
-            .padding(.horizontal, size.inside).frame(minHeight: size.single)
-            .background { if lit { RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12)) } }
+            .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
+            .frame(minHeight: size.single)
+            .background {
+                if lit {
+                    RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
+                        .padding(.leading, size.start(deep) - size.inside).padding(.trailing, size.outside)
+                }
+            }
             .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityValue(Text(verbatim: state.spoken ?? ""))
         .accessibilityIdentifier("shell-row-\(id)")
