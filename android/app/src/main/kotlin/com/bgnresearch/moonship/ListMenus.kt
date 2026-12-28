@@ -58,7 +58,7 @@ private fun MenuRows.sleepRow(group: MenuGroup, page: ListPage, host: Computer, 
 /** A workspace as a thing of its own: whether it stands first, its name, whether it may ring, whether its agents sleep. Where its [first] agent was given a name in its tab, that is
  * what all of it is called. The row of a branch with several has none: its name, [called], is the work's alone, and each of them keeps its own. */
 private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?, first: Session?, called: String) = group {
-    pinRow(this, host, ws, project = null)
+    pinRow(this, host, ws)
     val tab = first?.takeIf { it.facts.name.isNotBlank() }?.let { Target(it) }
     if (tab == null) renameRow(this, page, host, ws, called)
     else item(t(R.string.home_rename), G.Pencil, "row-rename") { ListFoot.renaming = Renaming(page.fleet.spot, host, tab = tab) }
@@ -66,13 +66,13 @@ private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo,
     sleepRow(this, page, host, ws.terminals)
 }
 
-/** A project in the lists of all devices of its computer: whether it stands first, whether it was taken out with all that is in it, and the name of its own
- * folder and whether the agents there sleep, where that is there. A computer that keeps no more than its pinned Terminals has none of the second. */
+/** A project in the lists of all devices of its computer, where that keeps it: whether it stands first, whatever is pinned in it, and whether it was taken out with all that is in it;
+ * and the name of its own folder and whether the agents there sleep, where that is there. */
 private fun MenuRows.projectRows(page: ListPage, host: Computer, block: Block) = group {
     val ws = block.workspace ?: return@group
     val own = block.own != null
     val keeps = host.projects.listing.shelves && ws.id.isNotEmpty()
-    if (own || keeps) pinRow(this, host, ws.takeIf { own }, project = if (keeps) ws.root else null, ws.pinned)
+    if (keeps) item(t(if (block.pinned) R.string.home_unpin else R.string.pin), if (block.pinned) G.PinOff else G.Pin, "row-pin") { host.board.pinProject(ws.root, !block.pinned) }
     if (block.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
     else if (keeps) item(t(R.string.home_archive), G.Archive, "project-archive") { host.board.archiveProject(ws.root) }
     if (own) {
@@ -81,20 +81,17 @@ private fun MenuRows.projectRows(page: ListPage, host: Computer, block: Block) =
     }
 }
 
-/** What puts a row before the others: the [project] itself, where its computer keeps that, else a Terminal that is open in [ws]. All that puts it there goes at
- * once. */
-private fun MenuRows.pinRow(group: MenuGroup, host: Computer, ws: WorkspaceInfo?, project: String?, lifted: Boolean = false) {
-    val pinned = ws?.terminals.orEmpty().filter { it in host.sidebar.pins }
-    fun pin(ids: List<Int>, on: Boolean) { for (id in ids) if (id in host.sessions) host.perform(Request.pin(id, on)) }
-    if (lifted || pinned.isNotEmpty()) return group.item(t(R.string.home_unpin), G.PinOff, "row-pin") {
-        if (lifted && project != null) host.board.pinProject(project, false)
-        pin(pinned, false)
-    }
-    val open = if (project == null) listOfNotNull(ws?.let(host.projects::destination)?.id) else emptyList()
-    if (project != null || open.isNotEmpty()) group.item(t(R.string.pin), G.Pin, "row-pin") {
-        if (project != null) host.board.pinProject(project, true)
-        pin(open, true)
-    }
+/** What puts a piece of work before the others in its project: a Terminal that is open in [ws]. All that puts it there goes at once. */
+private fun MenuRows.pinRow(group: MenuGroup, host: Computer, ws: WorkspaceInfo) {
+    val pinned = ws.terminals.filter { it in host.sidebar.pins }
+    if (pinned.isNotEmpty()) return unpinRow(group, host, pinned)
+    val open = host.projects.destination(ws)?.id ?: return
+    group.item(t(R.string.pin), G.Pin, "row-pin") { if (open in host.sessions) host.perform(Request.pin(open, true)) }
+}
+
+/** What takes that back from these [terminals]. */
+private fun MenuRows.unpinRow(group: MenuGroup, host: Computer, terminals: List<Int>) = group.item(t(R.string.home_unpin), G.PinOff, "row-pin") {
+    for (id in terminals) if (id in host.sessions) host.perform(Request.pin(id, false))
 }
 
 private fun MenuRows.renameRow(group: MenuGroup, page: ListPage, host: Computer, ws: WorkspaceInfo, called: String = ws.name) {
@@ -135,6 +132,16 @@ private fun MenuRows.leaveRows(page: ListPage, host: Computer, ws: WorkspaceInfo
     }
 }
 
+/** Closes all that is open in the row of work in the project's own folder, which leaves the list with that. Its folder is the project's, and nothing is deleted. */
+private fun MenuRows.closeRow(page: ListPage, host: Computer, row: TaskRow) = group {
+    val parents = host.sidebar.parents
+    val tabs = row.entry.workspace.terminals.filter { id -> generateSequence(parents[id]) { parents[it] }.none { it in host.sessions } }.mapNotNull(host.sessions::get)
+        .sortedBy { it.id != (row.agent?.terminal ?: row.entry.last) }
+    if (tabs.isNotEmpty()) item(t(R.string.close), G.X, "row-close", note = if (tabs.size > 1) t(R.string.home_close_tabs, tabs.size) else null) {
+        CloseIntent.of(tabs, visibleText(row.entry.name)) { ListFoot.closing = RowClosing(page.fleet.spot, host, it) }
+    }
+}
+
 internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.() -> Unit)? {
     if (!host.interactive) return null
     val ws = row.entry.workspace
@@ -144,7 +151,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
         row.agent?.let { turnRows(page.fleet, host, it.terminal) }
         keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] }, called = if (row.entry.branches) row.entry.name else ws.name)
         startRows(page, host, ws)
-        leaveRows(page, host, ws)
+        if (ws.apart) leaveRows(page, host, ws) else closeRow(page, host, row)
     }
 }
 
@@ -176,13 +183,13 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
 internal fun folderRows(page: ListPage, host: Computer, row: FolderRow): (MenuRows.() -> Unit)? {
     if (!host.interactive || row.entry.last == null) return null
     val alone = row.entry.workspace.terminals.singleOrNull()
-    if (alone != null) return tabRows(page, host, alone, null, null)
-    return { group { pinRow(this, host, row.entry.workspace, project = null) } }
+    if (alone != null) return tabRows(page, host, alone, null, null, pinned = row.pinned)
+    return { group { pinRow(this, host, row.entry.workspace) } }
 }
 
-/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away by itself, and [muting] by what it is muted then. Its tab is the
- * agent's own: a file that lies over it there stays as it is. */
-internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRow?, put: ListMark.Put?, muting: ListRow? = mark): (MenuRows.() -> Unit)? {
+/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away by itself, and [muting] by what it is muted then; [pinned] where the row says that
+ * it is. Its tab is the agent's own: a file that lies over it there stays as it is. */
+internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRow?, put: ListMark.Put?, muting: ListRow? = mark, pinned: Boolean = false): (MenuRows.() -> Unit)? {
     val session = host.sessions[terminal]?.takeIf { host.interactive } ?: return null
     val target = Target(session)
     val fleet = page.fleet
@@ -190,6 +197,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
         if (mark != null) markRows(page, host, mark, put)
         turnRows(fleet, host, terminal)
         group {
+            if (pinned) unpinRow(this, host, listOf(terminal))
             item(t(R.string.home_rename_tab), G.Pencil, "tab-rename") { ListFoot.renaming = Renaming(fleet.spot, host, tab = target) }
             item(t(R.string.session_copy_number), G.Copy, "tab-number") {
                 session.copyNumber()
@@ -199,7 +207,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
             sleepRow(this, page, host, listOf(terminal))
         }
         group {
-            item(t(R.string.home_close_tab), G.X, "tab-close", danger = true) { CloseIntent.of(session) { ListFoot.closing = RowClosing(fleet.spot, host, it) } }
+            item(t(R.string.close), G.X, "tab-close") { CloseIntent.of(session) { ListFoot.closing = RowClosing(fleet.spot, host, it) } }
         }
     }
 }

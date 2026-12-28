@@ -222,6 +222,8 @@ internal class Entry(
     /** When a person last gave a command to a shell that is open in it: that has no row. */
     val shells: Long = 0,
 ) {
+    /** Work in the project's own folder of which nothing is open any more: it has no row, and nothing of it counts. A branch has one for as long as it is there, for its files. */
+    val closed get() = !own && !workspace.apart && last == null
     /** Several conversations are in it. A program that is no agent and wants the person is none. */
     private val several get() = agents.count { it.talks } > 1
     /** Its row is that of its branch, and each of its conversations has one a step in under that: on a branch of its own, where there are several. */
@@ -313,6 +315,8 @@ internal class ProjectRow(
     val since: Long?,
     /** Its computer, where it says which one that is. */
     val on: On?,
+    /** What is in front is in it and was archived, so that it has no row. */
+    val front: Boolean = false,
 ) : Row(block.stock.id, "p/" + block.root, depth = 0) {
     /** The computer beside a project's name. */
     enum class On { Here, There }
@@ -379,13 +383,12 @@ internal val Row.signal: Signal get() = when (this) {
     else -> Signal.None
 }
 
-/** What stands at its head; none where nothing is open there. */
+/** What stands at its head: none is without one but a heading, which has its tile, and a line that others are under. */
 internal val Row.mark: RowMark? get() = when (this) {
-    is TaskRow -> agent?.mark ?: if (entry.workspace.apart) RowMark.Branch else entry.last?.let { RowMark.Shell }
+    is TaskRow -> agent?.mark ?: if (entry.workspace.apart) RowMark.Branch else RowMark.Shell
     is AgentRow -> agent.mark
     is HelperRow -> helper.mark
-    is FolderRow -> entry.last?.let { RowMark.Shell }
-    is ShellRow -> RowMark.Shell
+    is FolderRow, is ShellRow -> RowMark.Shell
     // It has the mark of the agent it was asked for before that one is there.
     is StartRow -> start.order.let { it.profile?.agent ?: it.agent }.takeIf { it.isNotEmpty() }?.let { RowMark.Talk(AgentProgram.named(it)?.chatName ?: it, hue) } ?: RowMark.Shell
     else -> null

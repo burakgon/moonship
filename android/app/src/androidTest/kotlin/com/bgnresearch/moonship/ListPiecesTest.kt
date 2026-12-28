@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
@@ -30,8 +31,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.Wrote
 import org.junit.Assert.assertEquals
@@ -212,6 +216,132 @@ internal class ListPiecesTest {
             ui.onNodeWithTag(row).performTouchInput { click(Offset(2f, centerY)) }
             ui.waitUntil("$row was opened", 5_000) { list.fleet.selected === host && host.selected == terminal }
         }
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** What the menu of a [row] offers, as TalkBack has it too. */
+    private fun offers(row: String) = ui.onNodeWithTag(row).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+    private fun choose(row: String, choice: String) {
+        ui.onNodeWithTag(row).performTouchInput { longClick() }
+        wait(choice)
+        ui.onNodeWithTag(choice).performClick()
+        ui.waitUntil("the menu is gone", 5_000) { !there(choice) }
+    }
+
+    /** What puts a row away or keeps it quiet takes a branch whole: with several conversations it is at the branch's own row, in the menu and under a finger, and none of those has it. What
+     * is in the project's own folder is put away by itself, and closed there: nothing of it is deleted, as a branch is. */
+    @Test fun aRowOffersWhatIsItsOwn() {
+        lateinit var studio: ToldComputer
+        shows {
+            studio = computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1)), works = listOf(
+                    ToldWork("w1", ToldTab(3, "Retry uploads", wrote = hours(3)), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(4, "Name the layers", wrote = hours(4)), ToldTab(5, "Read the tiles once", wrote = hours(5)), branch = "tiles"),
+                    ToldWork("w3", ToldTab(6, "Look at the report", wrote = hours(6)), apart = false)))
+                wire()
+            }
+        }
+        val whole = listOf(R.string.list_mark_done, R.string.home_snooze, R.string.list_mute).map { words(it) }
+        val (archive, delete, close) = listOf(R.string.home_archive, R.string.delete_space, R.string.close).map { words(it) }
+        val all = (whole + archive + delete + close).toSet()
+        for ((row, has) in listOf("agent-row-1" to whole + close, "workspace-w-orbit-w1" to whole + archive + delete, "workspace-w-orbit-w2" to whole + archive + delete,
+            "agent-row-4" to listOf(close), "agent-row-5" to listOf(close), "workspace-w-orbit-w3" to whole + archive + close)) assertEquals(row, has.toSet(), offers(row).intersect(all))
+        assertTrue(words(R.string.home_rename_tab) in offers("agent-row-4"))
+        // A finger brings nothing out behind one of those on the branch, and behind that what is offered.
+        for (row in listOf("agent-row-4", "agent-row-5")) {
+            ui.onNodeWithTag(row).performTouchInput { swipeLeft() }
+            ui.waitForIdle()
+            assertTrue(row, !there("swipe-snooze") && !there("swipe-archive"))
+            ui.onNodeWithTag(row).performTouchInput { swipeRight() }
+            ui.waitForIdle()
+        }
+        assertEquals(emptyList<String>(), studio.heard.filter { it.startsWith("done") })
+        ui.onNodeWithTag("workspace-w-orbit-w2").performTouchInput { swipeLeft() }
+        wait("swipe-snooze")
+        assertTrue(there("swipe-archive"))
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** Work in the project's own folder closes with all that is open in it, after one question where something may be lost, and is told by its own name while that can be taken back. */
+    @Test fun workInTheProjectsOwnFolderClosesWithAllThatIsOpenInIt() {
+        lateinit var studio: ToldComputer
+        shows {
+            studio = computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1)), works = listOf(
+                    ToldWork("w3", ToldTab(6, "Look at the report", wrote = hours(6)), ToldTab(7, "zsh", maker = null), ToldTab(8, "A second opinion", wrote = hours(6), under = 6), apart = false)))
+                wire()
+            }
+        }
+        val host = studio.host
+        choose("workspace-w-orbit-w3", "row-close")
+        // Its computer does not say what runs there.
+        wait("confirm-action")
+        assertTrue(ui.onAllNodes(hasText(words(R.string.session_close_title, "Look at the report"), substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(ui.onAllNodes(hasText(ui.activity.resources.getQuantityString(R.plurals.delete_tabs, 2, 2), substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        // It takes no press that meets it as it comes.
+        Thread.sleep(500)
+        ui.onNodeWithTag("confirm-action").performClick()
+        ui.waitUntil("it is on its way", 5_000) { host.pendingClose != null }
+        assertEquals("Look at the report" to listOf(true, true, true, false), host.pendingClose?.name to listOf(6, 7, 8, 1).map { host.sessions[it]?.closing })
+        ui.runOnUiThread { host.finishClose() }
+        ui.waitUntil("both of its tabs are closed", 5_000) { studio.heard.count { it.startsWith("close ") } == 2 }
+        assertEquals(listOf("close 6", "close 7"), studio.heard.filter { it.startsWith("close ") }.sorted())
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** A pin is taken back where it is seen: a project's menu goes by its own, whatever is pinned in it, and a conversation has its own. */
+    @Test fun aPinIsTakenBackAtWhatHasIt() {
+        lateinit var studio: ToldComputer
+        shows {
+            studio = computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1), pinned = true), ToldTab(2, "Say why a build failed", wrote = hours(2)), works = listOf(
+                    ToldWork("w1", ToldTab(3, "Retry uploads", wrote = hours(3), pinned = true), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(4, "Name the layers", wrote = hours(4)), ToldTab(5, "Read the tiles once", wrote = hours(5)), branch = "tiles")))
+                project("notes", ToldTab(6, "Sort the drafts", wrote = hours(7)), pinned = true)
+                wire()
+            }
+        }
+        val (pin, unpin) = words(R.string.pin) to words(R.string.home_unpin)
+        for ((row, has) in listOf("project-orbit" to setOf(pin), "project-notes" to setOf(unpin), "agent-row-1" to setOf(unpin), "agent-row-2" to emptySet(), "agent-row-6" to emptySet(),
+            "workspace-w-orbit-w1" to setOf(unpin), "workspace-w-orbit-w2" to setOf(pin))) assertEquals(row, has, offers(row).intersect(setOf(pin, unpin)))
+        fun heard(row: String, words: String) {
+            choose(row, "row-pin")
+            ui.waitUntil("“$words” is heard of ${studio.heard}", 5_000) { studio.heard.any { it.startsWith(words) } }
+        }
+        heard("agent-row-1", "unpin 1")
+        heard("workspace-w-orbit-w1", "unpin 3")
+        heard("workspace-w-orbit-w2", "pin 4")
+        heard("project-orbit", "settings /code/orbit pinned on")
+        heard("project-notes", "settings /code/notes pinned off")
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** Beside the work the line that what is open there is folded under is lit for it, and once that is pressed its own row; what was archived has none, and is told by its project. */
+    @Test fun whatIsOpenBesideTheListIsLitAlsoWhereItWasPutAway() {
+        val settings = Preferences(ui.activity)
+        fun put(how: ListMark.Put) = ListMark(how, System.currentTimeMillis() / 1000 + 90_000, System.currentTimeMillis() / 1000 - 600, ListMark.Why.Person)
+        ui.runOnUiThread {
+            list = ToldList(ui.activity).apply {
+                computer("Studio") {
+                    project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1)), ToldTab(2, "Say why a build failed", wrote = hours(2), put = put(ListMark.Put.Done)), works = listOf(
+                        ToldWork("w1", ToldTab(3, "Retry uploads", wrote = hours(3)), branch = "retry-uploads", put = put(ListMark.Put.Archived)),
+                        ToldWork("w2", ToldTab(4, "Name the layers", wrote = hours(4)), ToldTab(5, "Read the tiles once", wrote = hours(5)), branch = "tiles", put = put(ListMark.Put.Snoozed))))
+                    project("notes", ToldTab(6, "Sort the drafts", wrote = days(2)), archived = true)
+                }
+            }
+        }
+        ui.setContent { MoonTheme(settings) { InWindow(300.dp, 640.dp) { Home(list.fleet, beside = true) } } }
+        val rows = listOf("project-orbit", "agent-row-1", "away-done", "away-snoozed", "away-archived", "agent-row-2", "workspace-w-orbit-w2", "agent-row-5")
+        fun lit(terminal: Int): List<String> {
+            ui.runOnUiThread { list.fleet.show(list.fleet.saved.first(), terminal) }
+            ui.waitForIdle()
+            return rows.filter { there(it) && ui.onNodeWithTag(it).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Selected) == true }
+        }
+        assertEquals(listOf("agent-row-1", "away-done", "project-orbit", "away-snoozed", "away-archived"), listOf(1, 2, 3, 5, 6).map { lit(it).single() })
+        ui.onNodeWithTag("away-done").performClick()
+        ui.onNodeWithTag("away-snoozed").performClick()
+        ui.waitForIdle()
+        assertEquals(listOf("agent-row-2", "agent-row-5"), listOf(2, 5).map { lit(it).single() })
         ui.runOnUiThread { list.over() }
     }
 

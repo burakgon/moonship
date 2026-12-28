@@ -78,7 +78,9 @@ class OrderCasesTest {
                 "project" -> told += Order.Told(words[1], ago(words[2]), pinned = words[3] == "pin")
                 "row" -> find(words[1]).let { one ->
                     val row = so(Order.Line(words[2], ago(words[3])), words[4])
-                    told[one] = told[one].copy(wrote = maxOf(told[one].wrote, row.wrote), rows = told[one].rows + row)
+                    // Of what a program began its project does not have the time: nobody wrote there.
+                    val wrote = if ("begun" in words[4].split(',')) 0 else row.wrote
+                    told[one] = told[one].copy(wrote = maxOf(told[one].wrote, wrote), rows = told[one].rows + row)
                 }
                 "shell" -> find(words[1]).let { one ->
                     val shells = ago(words[2])
@@ -142,13 +144,18 @@ class OrderCasesTest {
 
     private fun so(row: Order.Line, what: String): Order.Line {
         val words = what.split(',').filter { it != "-" }
-        assertTrue(what, words.all { it in setOf("works", "asks", "failed", "unread", "front", "pin") })
-        return row.copy(alive = words.any { it != "front" && it != "pin" }, front = "front" in words, pinned = "pin" in words)
+        assertTrue(what, words.all { it in LIVES || it in setOf("front", "pin", "begun") })
+        return row.copy(alive = words.any(LIVES::contains), front = "front" in words, pinned = "pin" in words)
     }
 
     private fun written(shown: Order.Shown): String {
         if (!shown.open) return "${shown.key}=-"
         val rows = shown.rows.dropLast(shown.older) + if (shown.older > 0) listOf("+${shown.older}") else emptyList()
         return "${shown.key}=${rows.joinToString(",")}"
+    }
+
+    private companion object {
+        /** By which of them a row is alive. */
+        val LIVES = setOf("works", "asks", "failed", "unread")
     }
 }

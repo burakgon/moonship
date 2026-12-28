@@ -235,7 +235,7 @@ internal class HomeListFlowTest : Tour() {
         val last = heading(all.last())
         see(heading(all.first()))
         val top = place(heading(all.first())).y
-        main { host.perform(Request.pin(host.projects.listing.workspaces.first { it.project == all.last() }.terminals.first(), true)) }
+        main { host.board.pinProject(host.projects.listing.workspaces.first { it.project == all.last() }.root, true) }
         ui.waitUntil(12_000) { exists(last) && abs(place(last).y - top) <= 1f }
         // Once a search is over the list is where it was.
         val limits = agent("Limits for four routes")
@@ -261,7 +261,7 @@ internal class HomeListFlowTest : Tour() {
         val ages = listOf(words(R.string.ago_now)) + (1..5).map { context.resources.getQuantityString(R.plurals.list_minutes, it, it) }
         assertTrue("since when in $said", ages.any { said.endsWith(it) })
         assertEquals(listOf(R.string.list_mark_done, R.string.home_snooze, R.string.home_rename_tab, R.string.session_copy_number, R.string.list_mute,
-            R.string.home_close_tab).map(::words),
+            R.string.close).map(::words),
             config(row)[SemanticsActions.CustomActions].map { it.label })
         // A heading says whether its drawer is open, and one of its actions opens and shuts that.
         val orbit = heading("orbit")

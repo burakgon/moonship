@@ -76,7 +76,7 @@ internal class StartOrder(
     }
 }
 
-/** New work on its way: it stands in the list until the computer's list has it, and where it did not start, until the person sends it anew or takes it away. */
+/** New work on its way: it stands in the list until that has what it started, and where it did not start, until the person sends it anew or takes it away. */
 @Stable
 internal class Starting(val draft: StartDraft, val order: StartOrder,
     /** The workspaces the computer had when it was sent, by their ids. */
@@ -129,6 +129,13 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
     fun listed(listing: ProjectListing): WorkspaceInfo? {
         val name = called?.takeIf { named }?.lowercase() ?: return null
         return listing.workspaces.firstOrNull { it.root == order.source.root && it.id.isNotEmpty() && it.id !in before && it.name.lowercase() == name }
+    }
+
+    /** Whether the list has a row for what it started, so that its own goes: a branch has one from the moment it is there, and any other work once a Terminal of it is [known]. */
+    fun stands(listing: ProjectListing, known: (Int) -> Boolean): Boolean {
+        val made = made
+        val item = (if (made != null) listing.workspace(made) else listed(listing)) ?: return false
+        return item.apart || if (made != null) known(made) else item.terminals.any(known)
     }
 
     /** What the computer's list tells of one no answer came to. */

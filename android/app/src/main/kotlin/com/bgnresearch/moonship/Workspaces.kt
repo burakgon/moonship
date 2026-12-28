@@ -438,8 +438,7 @@ internal fun isReading(host: Computer): Boolean {
 
 /** New work on its way here that the list does not have yet, and what did not start. */
 internal fun Computer.starts(fleet: Fleet, listing: ProjectListing): List<Starting> = fleet.starts.filter { start ->
-    val made = start.made
-    start.order.computer == id && if (made != null) listing.workspace(made) == null else start.failure != null && !start.unsure || start.listed(listing) == null
+    start.order.computer == id && (start.made == null && start.failure != null && !start.unsure || !start.stands(listing, sessions::containsKey))
 }
 
 /** This computer as new work sees it, with who is at work in its folders as the list tells it. */

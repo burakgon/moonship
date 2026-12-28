@@ -210,8 +210,8 @@ internal suspend fun Fleet.came(start: Starting, terminal: Int, host: Computer, 
         if (start.draft.start === start) start.draft.start = null
         if (said && words) app.starts.end(start.draft) else app.starts.keep()
     }
-    // Its row stands until the list has the workspace.
-    withTimeoutOrNull(2_000) { snapshotFlow { host.projects.listing.workspace(terminal) }.first { it != null } }
+    // Its row stands until the list has one for what it started.
+    withTimeoutOrNull(2_000) { snapshotFlow { start.stands(host.projects.listing, host.sessions::containsKey) }.first { it } }
     starts.remove(start)
 }
 

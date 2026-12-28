@@ -212,14 +212,14 @@ internal fun OfferedCopy(session: Session, notices: Notices) {
     }
 }
 
-/** A tab of [host] that closes in a moment, told in the app's one line over whatever foot is there, with Undo: over the list, the other tabs and
+/** A tab of [host] that closes in a moment, or all of a row, told in the app's one line over whatever foot is there, with Undo: over the list, the other tabs and
  * places, and for as long as it can be taken back. A page or a sheet that opens has done with it: it closes then. "Close Now" is there for a
  * long press and for TalkBack. One that is there still, as its computer went away before it was asked, is told of too. */
 @Composable
 internal fun Closing(host: Computer, notices: Notices) {
     val item = host.pendingClose
     val session = item?.session
-    val said = session?.let { t(R.string.frame_closing, visibleText(it.tabTitle)) }.orEmpty()
+    val said = item?.let { t(R.string.frame_closing, it.name) }.orEmpty()
     val undo = t(R.string.frame_undo)
     val now = t(R.string.frame_close_now)
     DisposableEffect(item, notices) {

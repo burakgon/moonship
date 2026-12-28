@@ -206,8 +206,8 @@ internal val Row.pulls: WorkspaceInfo?
     }
 
 /** A folded line at the foot of an open project: its rows marked Done, or snoozed, with how many; a press opens it. At the end of the list it is that of the archived
- * projects. */
-internal class AwayRow(computer: String, key: String, val kind: String, val count: Int, val open: Boolean) : Row(computer, key, depth = if (kind == ARCHIVED) 0 else 1)
+ * projects. [front]: what is in front is among those. */
+internal class AwayRow(computer: String, key: String, val kind: String, val count: Int, val open: Boolean, val front: Boolean = false) : Row(computer, key, depth = if (kind == ARCHIVED) 0 else 1)
 
 /** By what the line of the archived projects is opened. */
 internal const val ARCHIVED = "archived"
@@ -217,7 +217,7 @@ internal fun ListMarks.put(row: ListRow, now: Long): ListMark.Put? = marks[row]?
 
 /** What the list is to show: what a person chose in its head, and what they typed to find something. */
 internal data class ListChoice(
-    /** "all", or what needs the person, works, was looked at today, or is archived. */
+    /** "all", or what needs the person, works, was written in today, or is archived. */
     val filter: String = "all",
     /** No line of what is Done. */
     val hideDone: Boolean = false,
@@ -262,20 +262,21 @@ internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): L
  * and folded at its foot what is snoozed or Done, where [open] opens that. What is archived is out; a project that is so waits with the others under one line at the end.
  *
  * A filter shows what it names and nothing that was put away, under its project, whatever drawer is shut: what needs the person (it asks, it failed; a question that sleeps too),
- * what works, what was looked at since [startOfDay], or what is archived. So does a search: of a project that is found, by the name of its computer too, all there is.
+ * what works, what was written in since [startOfDay], or what is archived. So does a search: of a project that is found, by the name of its computer too, all there is.
  *
  * With [several] computers every project says which one it is on, that of the one here too. */
 internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, choice: ListChoice = ListChoice(), several: Boolean = false, startOfDay: Long = 0,
     open: (String) -> Boolean = { false }): List<Row> {
     fun on(block: Block) = if (!several || choice.only != null) null else if (block.stock.here) ProjectRow.On.Here else ProjectRow.On.There
-    fun heading(block: Block, open: Boolean?, pieces: List<Piece>, one: Order.Shown? = null): Row {
+    fun heading(block: Block, open: Boolean?, pieces: List<Piece>, one: Order.Shown? = null, rows: List<Row> = emptyList()): Row {
         val lost = block.stock.lost
         if (block.coming != null) return ComingRow(block, block.coming, if (lost) Signal.None else block.coming.signal, if (lost) Said() else block.coming.line, on(block))
         val sum = if (open == false) block.sum(pieces) else null
         // What is in an open one says itself how long ago it was, but for a shell.
         val place = one?.place ?: block.told(pieces, now).place
         val time = place.wrote.takeIf { it > 0 && (open != true || place.untold) && (sum == null || sum.signal == Signal.None) }
-        return ProjectRow(block, open, sum, block.leads(pieces), time, on(block))
+        val front = one != null && block.pieces.any { it.front && it.rows.first().put == ListMark.Put.Archived && it.rows.none(rows::contains) }
+        return ProjectRow(block, open, sum, block.leads(pieces), time, on(block), front)
     }
     val out = ArrayList<Row>()
     val by = blocks.filter { choice.only == null || it.stock.id == choice.only }.associateBy { it.key }
@@ -291,7 +292,7 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
                 pieces.flatMap { piece -> piece.kept { choice.shows(block, piece, it, startOfDay) } }.takeIf { it.isNotEmpty() || named }
             }
             if (rows == null) continue
-            out += heading(block, true, pieces, one)
+            out += heading(block, true, pieces, one, rows)
             out += rows
         }
         return out
@@ -315,12 +316,12 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
             val key = "$kind/${block.root}"
             val unfolded = open("${block.stock.id}/$key")
             // As many as were put away: a piece of work once, however many agents it has.
-            out += AwayRow(block.stock.id, key, kind, those.size, unfolded)
+            out += AwayRow(block.stock.id, key, kind, those.size, unfolded, those.any { it.front })
             if (unfolded) out += those.flatMap { it.rows }
         }
     }
     if (archived.isEmpty()) return out
-    out += AwayRow("", ARCHIVED, ARCHIVED, archived.size, open("/$ARCHIVED"))
+    out += AwayRow("", ARCHIVED, ARCHIVED, archived.size, open("/$ARCHIVED"), archived.any { block -> block.pieces.any { it.front } })
     if (open("/$ARCHIVED")) for (block in archived) {
         val unfolded = open("$ARCHIVED/${block.key}")
         out += heading(block, unfolded.takeIf { block.pieces.isNotEmpty() }, block.pieces)
@@ -347,7 +348,8 @@ private fun ListChoice.shows(block: Block, piece: Piece, row: Row, startOfDay: L
     // It needs the person now: it asks, it failed, or nothing goes on without them after its plan's stop.
     filter == "needs" -> row.signal.wants && row.signal != Signal.Done
     filter == "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
-    else -> maxOf(piece.time.looked, piece.time.wrote, piece.mark?.let { block.stock.sidebar.list?.touched?.get(it) } ?: 0) >= startOfDay
+    // That they looked at it is no use of it.
+    else -> piece.time.wrote >= startOfDay
 }
 
 /** How a project on its way goes, where no chat of its own says it. That a person stopped it is no failure. */

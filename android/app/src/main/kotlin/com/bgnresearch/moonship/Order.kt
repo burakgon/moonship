@@ -7,7 +7,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     data class Told(
         /** Its computer and its folder: one name for good. */
         val key: String,
-        /** When the person last wrote in it at all, by this phone's clock: 0 where they never did, or nobody knows. */
+        /** When the person last wrote in it at all, by this phone's clock: 0 where they never did, or nobody knows. What an agent or a scheduled task began in it is later than that. */
         val wrote: Long = 0,
         val rows: List<Line> = emptyList(),
         val pinned: Boolean = false,
@@ -16,9 +16,12 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
         /** By when it stood as its computer told what is there, where that is not known any more. */
         val stood: Long? = null,
     ) {
-        /** What was closed, or put away, holds a project up no more: nothing one sees there would say why. Where it has no row, or nobody knows of any, it stands by when they last wrote
-         * in it at all. */
-        val place = (stood ?: rows.maxOfOrNull { it.wrote }?.takeIf { it > 0 }?.let { maxOf(it, shells) } ?: wrote).let { at -> Place(at, untold = rows.all { it.wrote < at }) }
+        /** What was closed, or put away, holds a project up no more: nothing one sees there would say why; nor does what they did not begin and never wrote in. Where nothing else is left,
+         * or nobody knows of any, it stands by when they last wrote in it at all. */
+        val place = (stood ?: rows.map { it.wrote }.filter(::theirs).maxOrNull()?.takeIf { it > 0 }?.let { maxOf(it, shells) } ?: wrote).let { at -> Place(at, untold = rows.none { it.wrote == at }) }
+
+        /** Whether a row that was written in [at] this time has that by what the person did: a program that begins one leaves the project's where it was. */
+        private fun theirs(at: Long) = wrote == 0L || at <= wrote
     }
 
     /** By what a project stands: when the person last [wrote] in what is there. [untold]: none of its rows says so, as they gave a command to a shell since. */
@@ -27,6 +30,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
     /** A piece of work or an agent in it. */
     data class Line(
         val key: String,
+        /** When they last wrote in it, or when it was begun, whoever did. */
         val wrote: Long = 0,
         /** It works, asks, failed, or has an answer nobody read. */
         val alive: Boolean = false,
@@ -133,8 +137,7 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
                 fresh(told.place.wrote, now) || rows.any { it.alive || it.front }
             }
         }
-        // Never all of them: the last written stays.
-        return Drawer(open, told.wrote, rows.mapTo(HashSet()) { it.key }, rows.drop(1).filter { it.older(now) }.mapTo(HashSet()) { it.key })
+        return Drawer(open, told.wrote, rows.mapTo(HashSet()) { it.key }, older(now, rows))
     }
 
     /** The same while they use it: it neither shuts nor opens, and nothing goes under its line, but for what they write in and what is new. */
@@ -148,9 +151,16 @@ internal class Order(hands: Map<String, Hand> = emptyMap()) {
                 drawer.all = false
             }
         }
-        rows.filter { it.older(now) && it.key !in drawer.known }.mapTo(drawer.older) { it.key }
+        val under = older(now, rows)
+        drawer.older += under - drawer.known
+        drawer.older.retainAll(under)
         drawer.known = rows.mapTo(HashSet()) { it.key }
-        drawer.older.retainAll(rows.drop(1).filter { it.older(now) }.mapTo(HashSet()) { it.key })
+    }
+
+    /** Those of a project's [rows] that may go under the line, never all of them: the last written stays, also under pinned ones. */
+    private fun older(now: Long, rows: List<Line>): MutableSet<String> {
+        val stays = rows.maxByOrNull { it.wrote }
+        return rows.filter { it !== stays && it.older(now) }.mapTo(HashSet()) { it.key }
     }
 
     companion object {

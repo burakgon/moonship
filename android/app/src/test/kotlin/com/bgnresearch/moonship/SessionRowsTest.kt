@@ -273,11 +273,15 @@ class SessionRowsTest {
     // Closing
 
     @Test fun aTabGoesAtOnceOnlyWhereNothingRunsAndNothingIsLost() {
-        assertTrue(closesAtOnce(running = false, helpers = 0, words = false))
-        assertFalse(closesAtOnce(running = true, helpers = 0, words = false))
-        assertFalse("What runs there is not known", closesAtOnce(running = null, helpers = 0, words = false))
-        assertFalse(closesAtOnce(running = false, helpers = 1, words = false))
-        assertFalse("What was not sent goes with it", closesAtOnce(running = false, helpers = 0, words = true))
+        val rests = listOf(false)
+        assertTrue(closesAtOnce(rests, helpers = 0, words = false))
+        assertFalse(closesAtOnce(listOf(true), helpers = 0, words = false))
+        assertFalse("What runs there is not known", closesAtOnce(listOf(null), helpers = 0, words = false))
+        assertFalse(closesAtOnce(rests, helpers = 1, words = false))
+        assertFalse("What was not sent goes with it", closesAtOnce(rests, helpers = 0, words = true))
+        // Of several that close together no one may run anything.
+        assertTrue(closesAtOnce(listOf(false, false), helpers = 0, words = false))
+        for (other in listOf(true, null)) assertFalse("$other", closesAtOnce(listOf(false, other), helpers = 0, words = false))
     }
 
     @Test fun aTabThatWasNamedStillKnowsWhatItIsCalledWithoutThatName() {

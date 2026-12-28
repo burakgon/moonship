@@ -23,10 +23,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -48,10 +51,11 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with many projects on three of them, with a computer that does not answer, with
- * work in no project, with a project on its way, with what is pinned and new work that starts, with long names, with one computer alone, with none of them having anything; on a narrow
- * phone, an ordinary one and beside the work of a wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names of the projects stand in
- * one column, those of what is in them a step in and those under a branch or an agent one more, what is at the end of a row stands in another, the arrow lies on no word, no name that has
- * room is cut, and no branch is there that one cannot read. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
+ * work in no project, with a project on its way, with what is pinned and new work that starts, with what an agent began and what was closed, with what was put away, with long names, with
+ * one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a wide window; and what the menus of its rows offer. It holds what is
+ * true of all of it: what can be pressed is large enough for a finger, the names of the projects stand in one column, those of what is in them a step in and those under a branch or an
+ * agent one more, what is at the end of a row stands in another, the arrow lies on no word, no name that has room is cut, and no branch is there that one cannot read. With `capture=yes`
+ * it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
 @RunWith(Parameterized::class)
 internal class ListGalleryTest(private val look: Look) {
     companion object {
@@ -73,6 +77,8 @@ internal class ListGalleryTest(private val look: Look) {
     private val wrong = mutableListOf<String>()
     private lateinit var list: ToldList
     private var shown by mutableStateOf<Pair<String, DpSize>?>(null)
+
+    private fun put(how: ListMark.Put) = (System.currentTimeMillis() / 1000).let { now -> ListMark(how, now + 90_000, now - 600, ListMark.Why.Person) }
 
     /** What the computers have, by the name of the picture. */
     private val pages: Map<String, ToldList.() -> Unit> = linkedMapOf(
@@ -184,6 +190,31 @@ internal class ListGalleryTest(private val look: Look) {
             }
             computer("render-node") { project("tide", ToldTab(1, "Which of the two is right", wrote = days(8)), color = 3, pinned = true) }.answers(false)
         },
+        "begun" to {
+            // In two of them an agent began a tab minutes ago where nobody wrote for days: they stand by that all the same, the one shut and the other open for as long as it works there. Of
+            // what was begun in a project's own folder there is what is open, and a branch is there also with nothing open.
+            computer("Studio") {
+                project("lumen", ToldTab(1, "Name the layers", wrote = hours(2)), works = listOf(ToldWork("Look at the report", apart = false),
+                    ToldWork("w2", ToldTab(2, "Say why a build failed", wrote = hours(4)), ToldTab(3, "zsh", maker = null), apart = false),
+                    ToldWork("Retry uploads", branch = "retry-uploads")), color = 6)
+                project("orbit", ToldTab(4, "Keep the list still under a finger", wrote = days(3)), ToldTab(5, "Read what came in overnight", wrote = minutes(9), begun = true), mark = "O", color = 2)
+                project("notes", ToldTab(6, "Sort the drafts", wrote = hours(20)), ToldTab(7, "Read them again", wrote = hours(22)), color = 4)
+            }
+            computer("workbench") {
+                project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", wrote = days(4)), ToldTab(2, "Count the stations", "working", since = minutes(3), wrote = minutes(3), begun = true,
+                    maker = AgentProgram.Codex), color = 1)
+                project("atlas", ToldTab(3, "Read the tiles once", wrote = days(6)), color = 3)
+            }
+        },
+        "done" to {
+            // Beside the work the first of them is what is open there.
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Say why a build failed", wrote = hours(9), put = put(ListMark.Put.Done)), ToldTab(2, "Keep the list still under a finger", wrote = hours(1)),
+                    works = listOf(ToldWork("w1", ToldTab(3, "Retry uploads that break off", wrote = hours(3)), branch = "retry-uploads"),
+                        ToldWork("w2", ToldTab(4, "Name the threads", "error", "The disk is full.", wrote = hours(10)), put = put(ListMark.Put.Snoozed))), mark = "O", color = 2)
+                project("notes", ToldTab(5, "Sort the drafts", wrote = days(2)), color = 4)
+            }
+        },
         "long" to {
             val long = "a-library-that-reads-every-station-of-the-northern-sea"
             computer("Ada’s MacBook Pro in the Office") {
@@ -209,8 +240,6 @@ internal class ListGalleryTest(private val look: Look) {
         },
         "away" to {
             computer("Studio") {
-                val now = System.currentTimeMillis() / 1000
-                fun put(how: ListMark.Put) = ListMark(how, now + 90_000, now - 600, ListMark.Why.Person)
                 project("orbit", ToldTab(1, "Keep the list still under a finger", wrote = hours(1)), works = listOf(
                     ToldWork("w1", ToldTab(2, "Retry uploads that break off", wrote = hours(3)), put = put(ListMark.Put.Done)),
                     ToldWork("w2", ToldTab(3, "Say why a build failed", "done", "It says it now.", wrote = hours(9)), put = put(ListMark.Put.Snoozed))), mark = "O", color = 2)
@@ -231,7 +260,8 @@ internal class ListGalleryTest(private val look: Look) {
 
     @After fun over() = ui.runOnUiThread { list.over() }
 
-    @Test fun everyStateInThisLook() {
+    /** The list as it is in this look, with nothing in it before [show]. */
+    private fun begin() {
         val settings = Preferences(ui.activity)
         settings.selectTheme(look.theme)
         ui.runOnUiThread {
@@ -250,19 +280,48 @@ internal class ListGalleryTest(private val look: Look) {
                 }
             }
         }
-        for (size in listOf(NARROW, PHONE, BESIDE)) for ((name, tells) in pages) {
-            if (asked("sizes")?.let { "${size.width.value.toInt()}" in it } == false || asked("pages")?.let { name in it } == false) continue
-            ui.runOnUiThread {
-                shown = null
-                list.over()
-                list.tells()
-                // Beside the work what is open there is lit.
-                if (size == BESIDE) list.fleet.saved.first().let { host -> host.sessions.keys.minOrNull()?.let { list.fleet.show(host, it) } }
-                shown = name to size
-            }
+    }
+
+    private fun show(name: String, size: DpSize) {
+        ui.runOnUiThread {
+            shown = null
+            list.over()
+            pages.getValue(name)(list)
+            // Beside the work what is open there is lit.
+            if (size == BESIDE) list.fleet.saved.first().let { host -> host.sessions.keys.minOrNull()?.let { list.fleet.show(host, it) } }
+            shown = name to size
+        }
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(3_000)
+        ui.waitForIdle()
+    }
+
+    private fun wanted(name: String, size: DpSize) = asked("sizes")?.let { "${size.width.value.toInt()}" in it } != false && asked("pages")?.let { name in it } != false
+
+    /** What the rows of a project offer: itself, a conversation and a piece of work in its own folder, a branch with several and one of those. */
+    @Test fun theMenusInThisLook() {
+        if (!wanted("menus", PHONE)) return
+        begin()
+        for ((page, row, name) in listOf(Triple("many", "workspace-w-coastal-tide-tables-w2", "branch"), Triple("many", "agent-row-14", "on-branch"), Triple("many", "agent-row-12", "own"),
+            Triple("begun", "workspace-w-lumen-w2", "work"), Triple("pinned", "project-orbit", "project"), Triple("pinned", "agent-row-1", "pinned"))) {
+            show(page, PHONE)
+            ui.onNodeWithTag(row).performTouchInput { longClick() }
+            ui.waitUntil(5_000) { ui.onAllNodes(hasClickAction() and hasAnyAncestor(isPopup())).fetchSemanticsNodes().isNotEmpty() }
+            ui.mainClock.advanceTimeBy(1_000)
             ui.waitForIdle()
-            ui.mainClock.advanceTimeBy(3_000)
-            ui.waitForIdle()
+            val dp = ui.density.density
+            for (one in ui.onAllNodes(hasClickAction() and hasAnyAncestor(isPopup())).fetchSemanticsNodes()) if (one.size.height < 47.5f * dp || one.size.width < 43.5f * dp)
+                wrong += "$look menu of $name: ${one.tag} is too small for a finger, ${one.size.width / dp} by ${one.size.height / dp}"
+            shot("$look-411-menu-$name")
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test fun everyStateInThisLook() {
+        begin()
+        for (size in listOf(NARROW, PHONE, BESIDE)) for (name in pages.keys) {
+            if (!wanted(name, size)) continue
+            show(name, size)
             // How far each of them is its computer is asked for.
             if (name == "coming") ui.waitUntil(5_000) { ui.onAllNodesWithText("43", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size == 2 }
             if (name == "away") for (line in listOf("away-snoozed", "away-done", "away-archived")) {

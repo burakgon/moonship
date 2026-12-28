@@ -59,13 +59,14 @@ internal class ToldList(private val activity: ComponentActivity) {
     }
 }
 
-/** A tab of a computer that is told, with how long ago a person last [wrote] there or [looked] at it and [since] when it goes as it does, all in seconds. An agent of [maker] holds the
- * conversation [title], in the account of [profile] where that is not the agent's own; without one it is a shell, or a program by that name. */
+/** A tab of a computer that is told, with how long ago a person last [wrote] there or [looked] at it and [since] when it goes as it does, all in seconds; one that was [begun] then by an
+ * agent or a scheduled task they never wrote in, and its project has nothing of that time. An agent of [maker] holds the conversation [title], in the account of [profile] where that is
+ * not the agent's own; without one it is a shell, or a program by that name. */
 internal class ToldTab(val id: Int, val title: String, val status: String = "idle", val says: String = "", val wrote: Long? = null, val looked: Long? = wrote, val since: Long? = null,
     val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null, val profile: String? = null,
-    val pinned: Boolean = false)
+    val pinned: Boolean = false, val begun: Boolean = false, val put: ListMark? = null)
 
-/** A piece of work in a folder of its own with its [tabs], or one that shares the project's. */
+/** A piece of work in a folder of its own with its [tabs], or one that shares the project's where it is not [apart]. */
 internal class ToldWork(val name: String, vararg val tabs: ToldTab, val branch: String = "work", val apart: Boolean = true, val named: Boolean = false, val wrote: Long? = null,
     val pull: JSONObject? = null, val put: ListMark? = null)
 
@@ -90,7 +91,7 @@ internal class ToldComputer(val host: Computer) {
         pinned: Boolean = false, archived: Boolean = false, pull: JSONObject? = null) {
         val root = "/code/$name"
         fun info(id: String, called: String, folder: String, on: String, of: Array<out ToldTab>, named: Boolean) = WorkspaceInfo(id, name, root, called, folder, on, of.map { it.id },
-            git = true, color = color, mark = mark, pinned = pinned, archived = archived, named = named)
+            git = true, deletable = folder != root, color = color, mark = mark, pinned = pinned, archived = archived, named = named)
         projects += Folder(info("w-$name", name, root, branch, tabs, false), tabs.toList(), wrote, pull)
         for (work in works) projects += Folder(info("w-$name-${work.name}", work.name, if (work.apart) "/ws/$name/${work.name}" else root, if (work.apart) work.branch else branch, work.tabs, work.named),
             work.tabs.toList(), work.wrote, work.pull, work.put)
@@ -134,7 +135,7 @@ internal class ToldComputer(val host: Computer) {
         fun ago(seconds: Long?) = if (seconds == null) 0 else now - seconds
         fun ToldTab.time() = Wrote(ago(wrote), ago(looked))
         fun List<Wrote>.last() = Wrote(maxOfOrNull { it.wrote } ?: 0, maxOfOrNull { it.looked } ?: 0)
-        fun Folder.time() = if (wrote != null) Wrote(ago(wrote), ago(wrote)) else tabs.map { it.time() }.last()
+        fun Folder.time(begun: Boolean = true) = if (wrote != null) Wrote(ago(wrote), ago(wrote)) else tabs.filter { begun || !it.begun }.map { it.time() }.last()
         val tabs = (projects + temps).flatMap { it.tabs } + comes
         host.sessions.keys.retainAll(tabs.map { it.id })
         for (tab in tabs) {
@@ -148,9 +149,9 @@ internal class ToldComputer(val host: Computer) {
         host.now("sidebar", Sidebar(tabs.filter { it.under == null }.map { Pane.Terminal(it.id) }, pins = tabs.filter { it.pinned }.map { it.id }.toSet(), unseen = tabs.filter { it.unseen }.map { it.id }.toSet(),
             parents = tabs.mapNotNull { tab -> tab.under?.let { tab.id to it } }.toMap(), since = tabs.mapNotNull { tab -> tab.since?.let { tab.id to now - it } }.toMap(),
             profiles = tabs.mapNotNull { tab -> tab.profile?.let { tab.id to it } }.toMap(), list = ListMarks(all.flatMap { folder -> folder.tabs.map { it.id to folder.info.id } }.toMap(),
-                all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap(),
+                all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap() + tabs.mapNotNull { tab -> tab.put?.let { ListRow(terminal = tab.id) to it } },
                 wrote = WroteTimes(all.associate { it.info.id to it.time() }, tabs.associate { it.id to it.time() },
-                    projects.groupBy { it.info.root }.mapValues { (_, those) -> those.map { it.time() }.last() } + ("" to temps.map { it.time() }.last())))))
+                    projects.groupBy { it.info.root }.mapValues { (_, those) -> those.map { it.time(begun = false) }.last() } + ("" to temps.map { it.time() }.last())))))
         if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, workspaceTasks = true, profiles = profiles, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
     }
 

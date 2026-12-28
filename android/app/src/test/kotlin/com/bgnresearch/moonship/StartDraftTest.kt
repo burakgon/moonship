@@ -180,6 +180,21 @@ class StartDraftTest {
         assertFalse(start.waits)
     }
 
+    /** One in the project's own folder has no row before a Terminal of it is known: until then "Starting…" stands there. */
+    @Test fun aStartHasItsRowUntilTheListHasOneForWhatItMade() {
+        val draft = draftOf().apply { choose(orbit, "studio"); begin("Fix it") }
+        fun row(folder: String, vararg terminals: Int) = ProjectListing(listOf(orbit, WorkspaceInfo("new", "orbit", "/w/orbit", "Fix it", folder, "main", terminals.toList())))
+        val (own, branch) = "/w/orbit" to "/w/trees/new"
+        val start = Starting(draft, order(draft), setOf("orbit")).apply { asks("Fix it") }
+        fun stands(listing: ProjectListing, vararg known: Int) = start.stands(listing) { it in known }
+        assertEquals(listOf(false, false, false, true), listOf(stands(ProjectListing(listOf(orbit))), stands(row(own)), stands(row(own, 7)), stands(row(own, 7), 7)))
+        assertEquals(listOf(true, true), listOf(stands(row(branch)), stands(row(branch, 7))))
+        // Its computer answered which Terminal it is.
+        start.made = 7
+        assertEquals(listOf(false, false, false, true), listOf(stands(row(own)), stands(row(own, 7)), stands(row(own, 7, 8), 8), stands(row(own, 7), 7)))
+        assertTrue(stands(row(branch, 7)))
+    }
+
     @Test fun aNameIsOneStartsUntilTheListHasItOrNothingCanComeOfItAnyMore() {
         val drafts = open()
         fun start(words: String): Starting {

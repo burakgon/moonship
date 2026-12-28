@@ -100,10 +100,9 @@ internal class Computer(
     var coreVersion by mutableStateOf<String?>(null)
     /** The readings being asked now, by the id they are asked by, and how many times at once. */
     val askingPlans = mutableStateMapOf<String, Int>()
-    /** How far the computer's clock is from this phone's, in seconds, as it last said with its Sidebar. */
-    var clockOffset: Long? = null
-        private set
     private val steady = SteadyClock(app.settings.file, id)
+    /** How far the computer's clock is from this phone's, in seconds, as it last said with its Sidebar. */
+    val clockOffset: Long? get() = steady.last
     /** The same as it is held for the times that have to be one second here however often they are told ([SteadyClock]). */
     var clockAhead = 0L
         private set
@@ -630,8 +629,10 @@ internal class Computer(
         // Nor is that of one that went while the phone was away: the list that says so is on its way.
         client.onSizeError = { id -> if (bridge === client && online && sessions[id]?.closing == false) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
+        steady.asked()
         client.watchSidebar(onRetry = {
             if (bridge === client) {
+                steady.asked()
                 health = health.copy(restoredLists = health.restoredLists + 1)
                 record(LinkEvent.ListRetry)
             }
@@ -883,13 +884,9 @@ internal class Computer(
         if (first) established()
         // Its ages are counted by this phone's clock from here on: the computer's may be hours off. What a plan read says
         // its time by the computer's, so the difference is kept.
-        val here = System.currentTimeMillis() / 1000
-        if (layout.clock != 0L) (layout.clock - here).let {
-            clockOffset = it
-            clockAhead = steady.ahead(it)
-        }
+        if (layout.clock != 0L) clockAhead = steady.ahead(layout.clock, System.currentTimeMillis() / 1000)
         val before = sidebar
-        sidebar = layout.byClock(here, clockAhead)
+        sidebar = layout.byClock(layout.clock - clockAhead)
         looked.keep(sidebar.unseen)
         for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)
         // A tone that waited for this answer: its plan's stop, where it names one, decides.
@@ -1267,20 +1264,20 @@ internal class Computer(
         reconcile()
     }
 
-    /** A tab on its way to be closed, and the helpers that close with it. What runs there lives until the time for Undo is over, or the person
+    /** A tab on its way to be closed, or all of a row, and the helpers that close with it. What runs there lives until the time for Undo is over, or the person
      * goes on to something else: only Undo and a lost connection call it off. It is asked for once, and never again on a new connection. */
-    inner class PendingClose(val session: Session, private val helpers: List<Session>, val duration: Long) {
-        private val targets = listOf(session) + helpers
+    inner class PendingClose(val session: Session, others: List<Session>, private val helpers: List<Session>, val name: String, val duration: Long) {
+        private val tabs = listOf(session) + others
+        private val targets = tabs + helpers
         private val token = connectionId
-        val name = visibleText(session.tabTitle)
         val due = now() + duration
         var job: Job? = null
         /** It was closed elsewhere meanwhile, or another has its number. */
-        val gone get() = sessions[session.id] !== session
+        val gone get() = tabs.none { sessions[it.id] === it }
         /** The connection it was closed over is there still. */
         val reached get() = interactive && token == connectionId
-        /** A helper that has ended by itself meanwhile is not asked for. */
-        val request get() = Request.close(session.id, helpers.filter { sessions[it.id] === it }.map { it.id })
+        /** What has ended by itself meanwhile is not asked for. */
+        val requests get() = tabs.filter { sessions[it.id] === it }.map { tab -> Request.close(tab.id, helpers.filter { sessions[it.id] === it }.map { it.id }) }
 
         fun pause() = targets.forEach {
             it.closing = true
@@ -1308,13 +1305,15 @@ internal class Computer(
     /** A tab that is there still, though it was to close, by its name. */
     var unclosed by mutableStateOf<String?>(null)
 
-    /** Closes Terminal [id] once the time for Undo is over, with those of its [helpers] that are to go with it. False where it cannot be asked for. */
-    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean): Boolean {
-        val targets = (listOf(id) + helpers).distinct().map { sessions[it] ?: return false }
+    /** Closes Terminal [id] once the time for Undo is over, with the [others] of its row in the list, and those of their [helpers] that are to go with them; [called] is what that is told
+     * by, else by its own name. False where it cannot be asked for. */
+    fun scheduleClose(id: Int, helpers: List<Int>, accessible: Boolean, others: List<Int> = emptyList(), called: String? = null): Boolean {
+        val tabs = (listOf(id) + others).distinct().map { sessions[it] ?: return false }
+        val with = helpers.distinct().map { sessions[it] ?: return false }
         // One waits at a time. Whoever closes another has done with the one before.
         finishClose()
-        if (!interactive || targets.any { it.closing }) return false
-        val ticket = PendingClose(targets.first(), targets.drop(1), if (accessible) 20_000L else 8_000L)
+        if (!interactive || (tabs + with).any { it.closing }) return false
+        val ticket = PendingClose(tabs.first(), tabs.drop(1), with, called ?: visibleText(tabs.first().tabTitle), if (accessible) 20_000L else 8_000L)
         pendingClose = ticket
         ticket.pause()
         ticket.job = scope.launch {
@@ -1350,10 +1349,14 @@ internal class Computer(
             }
             else -> {
                 val chats = ticket.chats
-                current.submit(ticket.request) { result ->
+                val requests = ticket.requests
+                val answers = mutableListOf<Boolean>()
+                for (request in requests) current.submit(request) { result ->
+                    answers += result.isSuccess
+                    if (answers.size < requests.size) return@submit
                     ticket.release()
                     when {
-                        result.isSuccess -> lost(chats)
+                        answers.all { it } -> lost(chats)
                         ticket.gone -> Unit
                         current.active -> unclosed = ticket.name
                         else -> unanswered += ticket

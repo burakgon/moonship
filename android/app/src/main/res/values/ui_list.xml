@@ -57,7 +57,7 @@
     <string name="home_new_tab">New Tab</string>
     <string name="home_from_here">New Workspace from Here…</string>
     <string name="home_pull">Pull Request #%1$d</string>
-    <string name="home_close_tab">Close Tab</string>
+    <string name="home_close_tabs">%1$d tabs</string>
     <string name="home_unpin">Unpin</string>
     <string name="home_fold">Fold Project</string>
     <string name="home_unfold">Show Project</string>

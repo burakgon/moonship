@@ -154,14 +154,40 @@ internal fun leftName(computer: String) = "left.$computer"
 /** It has told all that the list has of it since the app was started. A break of the link takes nothing of that back. */
 internal val Computer.told get() = board.whole || projects.legacy || projects.read && sidebar.ordered.all(facts::containsKey)
 
-/** How much later the clock of a computer is than this phone's, held for as long as it is about the same: a time that is told twice has to be the same second here both times. */
+/** How much later the clock of a computer is than this phone's, held for as long as it is about the same: a time that is told twice has to be the same second here both times.
+ *
+ * What was told while the phone slept comes to it as it wakes, and seems to be of a clock that is less far ahead, by as long as it waited: all of the list would be of just now. So less
+ * counts at once only in what was asked for just now, or where that clock was set back, and else once it is told again a while later. */
 internal class SteadyClock(private val file: SharedPreferences, private val computer: String) {
+    /** This phone keeps it. */
     private var held: Long? = null
+        get() = field ?: (if (file.contains(name(computer))) file.getLong(name(computer), 0) else null).also { field = it }
+    /** What that clock said last; none where it told nothing since it was asked. */
+    private var clock: Long? = null
+    /** Since when it seems to be less far ahead, and by how much. */
+    private var less: Pair<Long, Long>? = null
+    /** How much later it was as it said so last, to the second and without what waited on its way; none until it did. */
+    var last: Long? = null
+        private set
 
-    /** [ahead]: how much later it was just now, in seconds. */
-    fun ahead(ahead: Long): Long {
-        val before = held ?: if (file.contains(name(computer))) file.getLong(name(computer), 0) else null
-        if (before != null && abs(before - ahead) <= APART) return before.also { held = it }
+    /** It is asked anew, as on a new link. */
+    fun asked() { clock = null }
+
+    /** How much later it is, in seconds, where it said [told] and it was [now] here. */
+    fun ahead(told: Long, now: Long): Long {
+        val ahead = told - now
+        fun near(other: Long) = abs(ahead - other) <= APART
+        val asked = clock.let { it == null || told < it }
+        clock = told
+        val before = held
+        val waits = less?.takeIf { near(it.second) }
+        if (before != null && !near(before) && ahead < before && !asked && (waits == null || now - waits.first <= APART)) {
+            less = waits ?: (now to ahead)
+            return before
+        }
+        less = null
+        last = ahead
+        if (before != null && near(before)) return before
         held = ahead
         file.edit { putLong(name(computer), ahead) }
         return ahead

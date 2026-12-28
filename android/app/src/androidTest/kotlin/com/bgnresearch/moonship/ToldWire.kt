@@ -10,7 +10,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import kotlinx.coroutines.runBlocking
 
 /** The wire to a computer that is made up. What is asked of it in words, by the number of that request and those, [answers] says at once, or refuses with a [No]; a new name for a tab it
- * hears as "tab", its number and that; of anything else it knows nothing. */
+ * hears as "tab", its number and that, a pin as "pin" or "unpin" and its number, and that it is to close as "close" and that; of anything else it knows nothing. */
 internal class ToldWire(private val answers: (request: Int, words: List<String>) -> String) : BytePipe {
     /** What a computer refuses, in its own words. */
     class No(words: String) : Exception(words)
@@ -54,8 +54,13 @@ internal class ToldWire(private val answers: (request: Int, words: List<String>)
 
     private fun answer(request: ByteBuffer): ByteArray {
         val number = request.get().toInt() and 255
-        if (number == RENAME) {
-            val _ = answers(number, listOf("tab", "${request.getInt()}", ByteArray(request.getInt()).also(request::get).decodeToString()))
+        if (number in TABS) {
+            val tab = "${request.getInt()}"
+            val _ = answers(number, when (number) {
+                PIN -> listOf(if (request.get().toInt() == 1) "pin" else "unpin", tab)
+                CLOSE -> listOf("close", tab)
+                else -> listOf("tab", tab, ByteArray(request.getInt()).also(request::get).decodeToString())
+            })
             return byteArrayOf(3)
         }
         if (number !in WORDS) return words(4, "Unknown request.")
@@ -68,7 +73,10 @@ internal class ToldWire(private val answers: (request: Int, words: List<String>)
         const val PROJECTS = 56
         const val LIST = 130
         const val AGENTS = 62
-        const val RENAME = 29
+        private const val PIN = 16
+        private const val RENAME = 29
+        private const val CLOSE = 35
         private val WORDS = setOf(PROJECTS, LIST, AGENTS)
+        private val TABS = setOf(PIN, RENAME, CLOSE)
     }
 }

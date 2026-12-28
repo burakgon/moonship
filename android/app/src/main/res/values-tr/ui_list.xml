@@ -57,7 +57,7 @@
     <string name="home_new_tab">Yeni Sekme</string>
     <string name="home_from_here">Buradan Yeni Çalışma Alanı…</string>
     <string name="home_pull">Pull Request #%1$d</string>
-    <string name="home_close_tab">Sekmeyi Kapat</string>
+    <string name="home_close_tabs">%1$d sekme</string>
     <string name="home_unpin">Sabitlemeyi Kaldır</string>
     <string name="home_fold">Projeyi Katla</string>
     <string name="home_unfold">Projeyi Aç</string>

@@ -166,7 +166,7 @@ internal fun listStep(beside: Boolean): Dp {
 internal fun space(row: Row, above: Row?): Dp = when {
     above == null -> 0.dp
     row is AwayRow -> if (row.kind == ARCHIVED) ListSize.between / 2 else 0.dp
-    row is ProjectRow && row.open != true -> if (above.shut || above is AwayRow) 0.dp else ListSize.between
+    row is ProjectRow && row.open != true -> if (above.shut || above is AwayRow && above.kind == ARCHIVED) 0.dp else ListSize.between
     row is ProjectRow || row is ComingRow -> ListSize.between
     else -> 0.dp
 }
@@ -187,7 +187,7 @@ internal fun ListLine(page: ListPage, host: Computer, row: Row, above: Row?, gon
         is StartRow -> StartLine(page, host, row)
         is OlderRow -> OlderLine(page, row, gone)
         is ShellRow -> ShellLine(page, host, row, gone)
-        is AwayRow -> AwayLine(page, row)
+        is AwayRow -> AwayLine(page, host, row)
     }
 }
 
@@ -697,7 +697,7 @@ private fun AgentLine(page: ListPage, host: Computer, row: AgentRow, gone: Boole
     RowFrame(page, row.id, "agent-row-${agent.terminal}",
         told(agent.name, row.pinned, agent.made, null, null, muted, agent.signal, until ?: agent.tells.words(page.now), row.since.takeIf { until == null }, page.now),
         high = if (until != null || !agent.tells.isEmpty) ListSize.tall else ListSize.low, depth = row.depth, lit = lit, faded = faded(row, gone), press = { page.show(host, agent.terminal) },
-        menu = tabRows(page, host, agent.terminal, mark, row.put, muting), asks = snoozes(page, host, mark), swipe = if (mark == null) null else swipe(page, host, row),
+        menu = tabRows(page, host, agent.terminal, mark, row.put, muting, row.pinned), asks = snoozes(page, host, mark), swipe = if (mark == null) null else swipe(page, host, row),
         mark = { RowHead(row.mark, rests = (agent.signal.rests || until != null) && !lit) }) {
         NameAndNews(page, host, agent.name, agent.shared, lit, pinned = row.pinned, muted = muted, pull = null, signal = agent.signal, tells = agent.tells, since = row.since, until = until)
     }
@@ -710,7 +710,7 @@ private fun HelperLine(page: ListPage, host: Computer, row: HelperRow, gone: Boo
     val lit = lit(page, host, row)
     RowFrame(page, row.id, "helper-${helper.terminal}", told(helper.name, row.pinned, helper.made, null, null, false, helper.signal, helper.tells.words(page.now), helper.since, page.now),
         high = if (helper.tells.isEmpty) ListSize.low else ListSize.tall, depth = row.depth, lit = lit, faded = faded(row, gone), press = { page.show(host, helper.terminal) },
-        menu = tabRows(page, host, helper.terminal, null, null), mark = { RowHead(row.mark, rests = helper.signal.rests && !lit) }) {
+        menu = tabRows(page, host, helper.terminal, null, null, pinned = row.pinned), mark = { RowHead(row.mark, rests = helper.signal.rests && !lit) }) {
         NameAndNews(page, host, helper.name, 0, lit, pinned = row.pinned, muted = false, pull = null, signal = helper.signal, tells = helper.tells, since = helper.since, until = null)
     }
 }
@@ -763,26 +763,29 @@ private fun ShellLine(page: ListPage, host: Computer, row: ShellRow, gone: Boole
 @Composable
 private fun OlderLine(page: ListPage, row: OlderRow, gone: Boolean) {
     val words = pluralStringResource(R.plurals.list_older, row.count, row.count)
-    RowFrame(page, row.id, "older-" + row.block.name, words, depth = row.depth, faded = if (gone) AWAY else 1f, press = { page.fleet.list.more(row.block) }) { Folded(words, open = false) }
+    RowFrame(page, row.id, "older-" + row.block.name, words, depth = row.depth, faded = if (gone) AWAY else 1f, press = { page.fleet.list.more(row.block) }) {
+        Folded(words, open = false, lit = false)
+    }
 }
 
 /** "Snoozed 2" or "Done 3" at a project's foot, and "Archived 3" at the end of the list: a press shows them there, or folds them away again. */
 @Composable
-private fun AwayLine(page: ListPage, row: AwayRow) {
+private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
+    val lit = lit(page, host, row)
     val words = t(when (row.kind) {
         "done" -> R.string.home_done
         ARCHIVED -> R.string.home_archived
         else -> R.string.home_snoozed
     })
-    RowFrame(page, row.id, "away-${row.kind}", "$words, ${row.count}", depth = row.depth, state = t(if (row.open) R.string.home_unfolded else R.string.home_folded),
-        press = { page.fleet.list.feet[row.id] = !row.open }) { Folded("$words ${row.count}", row.open) }
+    RowFrame(page, row.id, "away-${row.kind}", "$words, ${row.count}", depth = row.depth, lit = lit, state = t(if (row.open) R.string.home_unfolded else R.string.home_folded),
+        press = { page.fleet.list.feet[row.id] = !row.open }) { Folded("$words ${row.count}", row.open, lit) }
 }
 
-/** A line that others are folded under, with the arrow of that after its words. */
+/** A line that others are folded under, with the arrow of that after its words; bright where it is [lit] for one of those. */
 @Composable
-private fun Folded(words: String, open: Boolean) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-    Text(words, Modifier.weight(1f, fill = false), color = ink.quiet, style = ListType.line.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Glyph(if (open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 13.dp.grown())
+private fun Folded(words: String, open: Boolean, lit: Boolean) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+    Text(words, Modifier.weight(1f, fill = false), color = if (lit) ink.text else ink.quiet, style = ListType.line.copy(fontFeatureSettings = "tnum"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Glyph(if (open) G.ChevronDown else G.ChevronRight, tint = if (lit) ink.muted else ink.quiet, size = 13.dp.grown())
 }
 
 /** A conversation the search found that has no row: its title over whose it is and where, on which computer [on] where the list has several, and whether it is open or runs
@@ -955,10 +958,13 @@ internal fun lineInk(signal: Signal) = when (signal) {
 }
 
 /** Whether a row is of what is open beside the list: an agent's or a Helper's row stands for itself, that of a piece of work for any other Terminal there, and a project's for a
- * Terminal in its own folder, or while its drawer is shut for all in it (the window's `in_front`). While new work is written it is what that is for. */
+ * Terminal in its own folder, or while its drawer is shut for all in it (the window's `in_front`). What was put away is lit by the line it is folded under, and what was archived by
+ * its project's name. While new work is written it is what that is for. */
 internal fun lit(page: ListPage, host: Computer, row: Row): Boolean {
     if (!page.beside) return false
     page.fleet.newWork?.let { return it.lights(host, row) }
+    // The line of the archived projects is of no computer.
+    if (row is AwayRow) return row.front && !row.open
     if (page.fleet.selected !== host) return false
     val focus = host.selected ?: return false
     return when (row) {
@@ -967,7 +973,7 @@ internal fun lit(page: ListPage, host: Computer, row: Row): Boolean {
         is AgentRow -> row.agent.terminal == focus
         is TaskRow -> focus in row.entry.workspace.terminals && !row.entry.hasRow(focus)
         is FolderRow -> focus in row.entry.workspace.terminals
-        is ProjectRow -> row.block.entries.any { entry ->
+        is ProjectRow -> row.front || row.block.entries.any { entry ->
             focus in entry.workspace.terminals && (row.open != true || entry.each && !entry.hasRow(focus) && !(entry.workspace.temp && entry.agents.isEmpty()))
         }
         is ComingRow, is StartRow, is OlderRow, is AwayRow -> false

@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Coming
+import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -64,8 +65,6 @@ internal class Piece(val rows: List<Row>, val time: Wrote, val pinned: Boolean =
     init { rows.first().pinned = pinned }
 
     val key get() = rows.first().key
-    /** By what its computer keeps where the person put it away. */
-    val mark get() = rows.first().listRow()
     /** A piece of work without an agent. */
     val empty get() = (rows.first() as? TaskRow)?.entry?.agents?.isEmpty() == true
     fun line() = Order.Line(key, time.wrote, alive = rows.any { !it.signal.rests }, front, pinned)
@@ -80,7 +79,7 @@ internal class Block(
     /** Its own folder first, where that is there. */
     val entries: List<Entry>,
     val pieces: List<Piece>,
-    /** When a person last wrote in it at all, also in what was closed there since, and last looked at it. */
+    /** When a person last wrote in it at all, also in what was closed there since, and last looked at it. What an agent or a scheduled task began in it is later than that. */
     val time: Wrote,
     /** It is on its way itself. */
     val coming: Coming? = null,
@@ -98,7 +97,7 @@ internal class Block(
     val archived = entries.any { it.workspace.archived }
 
     /** Where its name leads: to the conversation the person last wrote in, or where there is none, to the Terminal they last looked at. With nothing open there it is the page where new
-     * work is written. [pieces] are those the list shows: what was put away is led to only where nothing else is there. */
+     * work is written. [pieces] are those the list shows: what was put away is led to only where nothing else is there, and so is what was begun later than they wrote there at all. */
     fun leads(pieces: List<Piece> = this.pieces): Leads? {
         if (coming != null) return coming.terminal?.takeIf { coming.state != Coming.State.Failed }?.let(Leads::Tab) ?: Leads.Way(coming)
         // A piece of work is as late as its row says; of several agents in it each has its own time beside that.
@@ -112,7 +111,7 @@ internal class Block(
                     else -> null
                 }?.takeIf { it.talks }?.let { Way(Leads.Tab(it.terminal), last(listOf(piece.time, it.time)), it.time, it.terminal) }
             }
-        }.maxWithOrNull(compareBy({ it.row.wrote }, { it.row.looked }, { it.own.wrote }, { it.own.looked }, { -it.terminal }))?.to
+        }.maxWithOrNull(compareBy({ it.row.wrote <= time.wrote }, { it.row.wrote }, { it.row.looked }, { it.own.wrote }, { it.own.looked }, { -it.terminal }))?.to
         return written(pieces) ?: written(this.pieces) ?: entries.filter { it.last != null }.maxByOrNull { it.time.looked }?.last?.let(Leads::Tab)
             ?: this.pieces.filter { it.rows.first() is ShellRow }.maxByOrNull { it.time.looked }?.rows?.first()?.itself ?: begins
     }
@@ -124,12 +123,14 @@ internal class Block(
         else -> workspace?.let { Leads.Page(it) }
     }
 
-    /** What is told of [pieces] while it is shut: how many they are, and the sign of the one that asks most. */
+    /** What is told of it while it is shut: how many [pieces] the list shows of it, and the sign of the one that asks most. With what was put away the person is through, however it
+     * ended: of that only a question counts, and nothing of what was archived. */
     fun sum(pieces: List<Piece>): Sum {
-        val rows = pieces.flatMap { it.rows }
-        val most = rows.maxByOrNull { it.signal }?.takeUnless { it.signal.rests }
+        val most = this.pieces.flatMap { it.rows }.filter { it.put == null || it.put != ListMark.Put.Archived && it.signal == Signal.Waiting }.maxByOrNull { it.signal }
+            ?.takeUnless { it.signal.rests }
         // A branch counts by its conversations.
-        return Sum(rows.count { it !is HelperRow && (it as? TaskRow)?.entry?.branches != true }, most?.signal ?: Signal.None, most?.takeIf { it.signal.wants }?.itself, most?.called.orEmpty())
+        return Sum(pieces.flatMap { it.rows }.count { it !is HelperRow && (it as? TaskRow)?.entry?.branches != true }, most?.signal ?: Signal.None, most?.takeIf { it.signal.wants }?.itself,
+            most?.called.orEmpty())
     }
 
     companion object {
@@ -151,8 +152,9 @@ internal fun Stock.blocks(): List<Block> {
     fun block(root: String, name: String, entries: List<Entry>, starts: List<Starting>, way: Coming? = null): Block {
         val pieces = entries.flatMap(making::pieces) + starts.map { Piece(listOf(StartRow(id, it, begun[it.id])), Wrote(it.began / 1000, 0)) }
         distinguish(pieces)
-        val time = if (way != null) Wrote(way.since ?: 0, 0)
-            else last(listOfNotNull(sidebar.list?.wrote?.projects?.get(root)) + entries.map { it.time } + starts.map { Wrote(it.began / 1000, 0) })
+        // Its computer knows of all they wrote there. What is on its way from this phone it does not tell yet.
+        val told = sidebar.list?.wrote?.projects?.get(root)?.takeIf { it.wrote > 0 }
+        val time = if (way != null) Wrote(way.since ?: 0, 0) else last((told?.let(::listOf) ?: entries.map { it.time }) + starts.map { Wrote(it.began / 1000, 0) })
         return Block(this, root, name, entries, pieces, time, way)
     }
     val sent = starts.groupBy { if (it.order.source.temp) "" else it.order.source.root }
@@ -217,11 +219,13 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
         if (told != null) told.terminals[terminal] ?: NEVER
         else (touched[ListRow(terminal = terminal)] ?: sidebar.since[terminal] ?: 0).let { Wrote(it, it) }
 
-    /** The same of a workspace: at the latest when it was the last of its own. */
+    /** The same of a workspace: by what is open there, and only where nothing is by itself, since what was closed there counts for it as little as for its project. What was written to a
+     * Helper was written to its agent too, and one that nobody wrote to was begun by that. */
     private fun time(ws: WorkspaceInfo): Wrote {
-        val own = ws.terminals.map(::time)
-        if (told != null) return last(listOfNotNull(told.workspaces[ws.id]) + own)
-        return touched[ListRow(workspace = ws.id)]?.let { Wrote(it, it) } ?: last(own)
+        val open = last(ws.terminals.filter { it in tabs && it !in sidebar.parents }.map(::time))
+        if (told == null) return touched[ListRow(workspace = ws.id)]?.let { Wrote(it, it) } ?: open
+        val itself = told.workspaces[ws.id] ?: NEVER
+        return if (open.wrote > 0) Wrote(open.wrote, maxOf(open.looked, itself.looked)) else last(listOf(itself, open))
     }
 
     /** By what a row says what is in it. What is neither an agent nor a chat is any program. */
@@ -261,6 +265,7 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
     }
 
     fun pieces(entry: Entry): List<Piece> {
+        if (entry.closed) return emptyList()
         val id = stock.id
         fun helpers(depth: Int, under: (Helper) -> Boolean) = entry.helpers.filter(under).map { HelperRow(id, depth, entry, it) }
         fun piece(rows: List<Row>, time: Wrote, pinned: Boolean, terminals: List<Int>) = Piece(rows, time, pinned, front = stock.front != null && stock.front in terminals)
