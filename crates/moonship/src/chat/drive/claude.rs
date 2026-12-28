@@ -759,7 +759,7 @@ impl Claude {
         let shown = match (&self.model, &self.answering) {
             (None, Some(id)) => self.model_name(id),
             (None, None) => found
-                .and_then(|m| m.str("description").and_then(|d| d.split_once(" · ")).map(|(name, _)| name.to_owned()).or_else(|| m.str("resolvedModel").map(|id| self.model_name(id))))
+                .and_then(|m| m.str("description").and_then(default_named).map(str::to_owned).or_else(|| m.str("resolvedModel").map(|id| self.model_name(id))))
                 .unwrap_or_else(|| found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned()),
             (Some(_), _) => found.and_then(|m| m.str("displayName")).unwrap_or(&model).to_owned(),
         };
@@ -2795,6 +2795,16 @@ fn patch(result: &J, path: &str) -> Option<(String, usize, usize)> {
     Some((diff, add, del))
 }
 
+/// The model a default stands for, as its description says it: "Opus 5.5 ·
+/// For complex work", or "Use the default model (currently Opus 5.6) · …".
+fn default_named(about: &str) -> Option<&str> {
+    let first = about.split_once(" · ").map(|(first, _)| first);
+    if let Some((_, rest)) = first.unwrap_or(about).split_once("(currently ") {
+        return rest.split_once(')').map(|(name, _)| name.trim()).filter(|name| !name.is_empty());
+    }
+    first.filter(|name| !name.starts_with("Use the default"))
+}
+
 /// A model's name as its id reads: `claude-haiku-4-5-20251001` is "Haiku
 /// 4.5", `claude-sonnet-5[1m]` "Sonnet 5"; another id is itself.
 pub(super) fn model_name(id: &str) -> String {
@@ -3263,6 +3273,12 @@ mod tests {
         assert_eq!(model_name("claude-haiku-4-5-20251001"), "Haiku 4.5");
         assert_eq!(model_name("claude-sonnet-5[1m]"), "Sonnet 5");
         assert_eq!(model_name("gpt-9"), "gpt-9");
+        // The default says which one it stands for, in either form.
+        assert_eq!(default_named("Opus 5.5 · For complex work"), Some("Opus 5.5"));
+        assert_eq!(default_named("Use the default model (currently Opus 5.6) · $4/$20 per Mtok"), Some("Opus 5.6"));
+        assert_eq!(default_named("Use the default model (currently Opus 5.6)"), Some("Opus 5.6"));
+        assert_eq!(default_named("Use the default model · For everyday work"), None);
+        assert_eq!(default_named("For everyday work"), None);
     }
 
     #[test]
