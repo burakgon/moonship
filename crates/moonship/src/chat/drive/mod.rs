@@ -188,6 +188,16 @@ pub fn beside<'a>(command: &str, folder: &str, repositories: impl FnOnce() -> &'
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_path_at_the_start_is_no_command() {
+        for path in ["/etc/hosts is wrong", "/tmp/a.txt", "/src/main.rs\nsecond line", "// a comment"] {
+            assert!(super::begins_with_a_path(path), "{path}");
+        }
+        for words in ["/compact", "/compact keep docs/a.md", "/plugin:do it", "docs/a.md", "", "/"] {
+            assert!(!super::begins_with_a_path(words), "{words}");
+        }
+    }
+
+    #[test]
     fn a_command_is_named_without_going_into_the_chats_own_folder_first() {
         let folder = "/private/tmp/ml/Moonship Workspaces/orbit-05598913/write-a-function";
         let short = |command: &str| super::short(command, folder).map(str::to_owned);
@@ -922,6 +932,12 @@ pub fn by_its_path(file: &J) -> Option<String> {
 /// the words stay in the prompt. Both leave the space out of the message.
 pub fn closed(words: &str) -> String {
     format!("{words}{}", if words.ends_with('\\') { " " } else { "" })
+}
+
+/// Whether `text` begins with a path and not with a command to the agent: a
+/// second slash in its first word says so.
+pub fn begins_with_a_path(text: &str) -> bool {
+    text.strip_prefix('/').is_some_and(|rest| rest.split(char::is_whitespace).next().is_some_and(|word| word.contains('/')))
 }
 
 /// What follows a message's words for a file given by its path: the path,

@@ -5,7 +5,7 @@
 //! none of them goes.
 
 use super::{J, NOT_SENT, Talk, Who, several, unseen};
-use crate::chat::drive::{UNTRUSTED, path_words};
+use crate::chat::drive::{Driver, UNTRUSTED, begins_with_a_path, path_words};
 use crate::projects::begin::Start;
 
 /// How a client calls itself, at most.
@@ -30,10 +30,14 @@ fn no(by: &str) -> String {
     format!("It is being changed on {by}.")
 }
 
+/// Why none of what waits goes while somebody has one of them in their field.
+pub(super) const CHANGED: &str = "Nothing goes while one of them is being changed.";
+
 /// Whether `item` goes by itself: a command to the agent is one only at the
 /// beginning of a message, and a scheduled task's words are its run's.
 fn alone(item: &J) -> bool {
-    item.str("text").is_some_and(|text| text.trim_start().starts_with('/')) || item.get("task").is_some()
+    let command = |text: &str| text.starts_with('/') && !begins_with_a_path(text);
+    item.str("text").is_some_and(|text| command(text.trim_start())) || item.get("task").is_some()
 }
 
 impl Talk {
@@ -183,7 +187,7 @@ impl Talk {
     /// files. The keys they were sent with are its own, too. One that goes
     /// alone stays as it is, and so do those behind it.
     pub fn as_one(&mut self) {
-        let mut waiting = self.queue().into_iter().filter_map(|id| self.memory(&id).cloned()).collect::<Vec<_>>().into_iter();
+        let mut waiting = self.lined().into_iter().filter_map(|id| self.memory(&id).cloned()).collect::<Vec<_>>().into_iter();
         let Some(mut first) = waiting.next().filter(|first| !alone(first)) else { return };
         let (id, before) = (first.str("id").unwrap_or_default().to_owned(), first.clone());
         let mut gone = Vec::new();
@@ -201,9 +205,13 @@ impl Talk {
             }
             let with = first.arr("with").iter().cloned().chain(item.arr("with").iter().cloned()).chain((!key.is_empty()).then(|| J::from(key))).collect();
             let unseen = [&first, &item].iter().filter_map(|item| item.num("unseen")).sum::<f64>();
+            let awaits: Vec<J> = first.arr("awaits").iter().chain(item.arr("awaits")).cloned().collect();
             first = first.with("text", text).with("files", J::Arr(files)).with("with", J::Arr(with));
             if unseen > 0. {
                 first.set("unseen", unseen);
+            }
+            if !awaits.is_empty() {
+                first.set("awaits", J::Arr(awaits));
             }
             gone.extend(item.str("id").map(str::to_owned));
         }
@@ -214,6 +222,23 @@ impl Talk {
         for key in first.arr("with").iter().filter_map(J::as_str) {
             self.sends.insert(key.to_owned(), id.clone());
         }
+    }
+
+    /// `{"do":"go"}`: what waits goes, in its order, whatever held it; with
+    /// `"as":"one"` (0.51) as one message.
+    pub(super) fn go(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        match request.str("as") {
+            None => {}
+            Some("one") if self.is_edited() => return Err(CHANGED.into()),
+            Some("one") => self.as_one(),
+            Some(_) => return Err("What waits goes one by one, or as one.".into()),
+        }
+        self.held = None;
+        self.next(driver);
+        if driver.blocked() && !self.lined().is_empty() {
+            driver.waiting();
+        }
+        Ok(J::obj())
     }
 
     /// Whether somebody changes one of the messages that wait: none of them
@@ -306,7 +331,7 @@ mod tests {
     /// A person's messages `words`, which wait for an agent that does not
     /// take any yet: their ids.
     fn waiting(talk: &mut Talk, driver: &mut Taker, words: &[&str]) -> Vec<String> {
-        words.iter().map(|text| id_of(asks(talk, &person(), &J::obj().with("key", format!("k-{}", text.replace('/', ""))).with("do", "send").with("text", *text).with("when", "after"), driver))).collect()
+        words.iter().map(|text| id_of(asks(talk, &person(), &J::obj().with("key", format!("k-{}", text.replace(['/', ' '], ""))).with("do", "send").with("text", *text).with("when", "after"), driver))).collect()
     }
 
     fn mac() -> Who {
@@ -444,5 +469,30 @@ mod tests {
             let again = asks(&mut talk, &person(), &J::obj().with("key", key).with("do", "send").with("text", "").with("when", "after"), &mut driver);
             assert_eq!(id_of(again), ids[0], "{key}");
         }
+    }
+
+    /// By hand it is the same (0.51), whatever held them: with their files,
+    /// those on their way too, and not while somebody changes one.
+    #[test]
+    fn the_person_sends_all_that_waits_as_one_message() {
+        let mut talk = talk("go-as-one");
+        let mut driver = Taker::default();
+        driver.turns = true;
+        asks(&mut talk, &person(), &request(r#"{"key":"w","do":"send","text":"work"}"#), &mut driver).unwrap();
+        let ids = waiting(&mut talk, &mut driver, &["one", "two", "/etc/hosts is wrong", "/review", "three"]);
+        let awaiting = talk.item(&ids[1]).unwrap().with("awaits", J::Arr(vec![J::obj().with("name", "photo.jpg").with("from", "iPhone")]));
+        talk.put(awaiting);
+        assert!(talk.state().arr("can").iter().any(|can| can.as_str() == Some("together")));
+        let go = |more: &str| request(&format!(r#"{{"key":"g{}","do":"go"{more}}}"#, more.len()));
+        asks(&mut talk, &person(), &request(&format!(r#"{{"key":"c","do":"change","id":"{}"}}"#, ids[0])), &mut driver).unwrap();
+        assert_eq!(asks(&mut talk, &person(), &go(r#","as":"one""#), &mut driver), Err(super::CHANGED.to_owned()));
+        asks(&mut talk, &person(), &request(&format!(r#"{{"key":"d","do":"change","id":"{}","end":true}}"#, ids[0])), &mut driver).unwrap();
+        assert!(asks(&mut talk, &person(), &go(r#","as":"two""#), &mut driver).is_err());
+        assert_eq!(texts(&talk).len(), 5);
+        // While a turn runs they wait for its end together.
+        asks(&mut talk, &person(), &go(r#", "as":"one""#), &mut driver).unwrap();
+        assert_eq!(texts(&talk), ["one\n\ntwo\n\n/etc/hosts is wrong", "/review", "three"]);
+        assert_eq!(talk.item(&ids[0]).unwrap().arr("awaits").len(), 1);
+        assert_eq!(driver.sent, ["work"]);
     }
 }

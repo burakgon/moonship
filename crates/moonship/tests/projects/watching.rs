@@ -347,5 +347,5 @@ esac
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let log = log();
-    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn Pull request #12: ").is_some_and(|turn| steer < turn)), "{log}");
+    assert!(log.find("steer next now go on").is_some_and(|steer| log.find("turn Pull request #12: ").is_some_and(|turn| steer < turn)), "{log}");
 }

@@ -938,19 +938,18 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
     assert!(!kept.iter().any(|k| k.contains("the task's words") || k.contains("Morning check")), "{kept:?}");
 }
 
-/// Claude Code takes words sent into a turn up as a turn of their own,
-/// cutting the one under way short (the real lab of 0.29): sent now into
-/// the person's turn, a task's words begin one, which its run follows.
+/// Claude Code takes words sent into a turn while its answer streams up as
+/// a turn of their own, once that is whole (the real lab, 2.1.358): sent now
+/// into the person's turn, a task's words begin one, which its run follows.
 #[test]
 fn a_task_s_words_the_person_sends_into_their_own_turn_begin_one_of_their_own_that_the_run_follows() {
     let ms = agents();
     // Words that keep the stand-in's turn going once they are in it.
     let (task, _, mut person, message) = busy_with(&ms, "wait");
     person.ask(&format!(r#"{{"do":"now","id":"{message}"}}"#));
-    super::claude::logged(&ms, "steer now wait");
-    // The person's turn is cut short by the message, and says so.
-    person.until(|l| l.contains(r#""of":"cut""#));
-    person.until(|l| l.contains(r#""end":"stopped""#) && l.contains(r#""by":"message""#));
+    super::claude::logged(&ms, "steer next wait");
+    // The person's turn comes to its end before it.
+    person.until(|l| l.contains(r#""end":"done""#));
     let deadline = patience();
     while newest(&ms, &task).contains(r#""met":"""#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));

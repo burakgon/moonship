@@ -147,7 +147,6 @@ impl Claude {
             Ok(match what {
                 "mcp" => mcp_servers(&answer),
                 "context" => context(&answer, &self.folder),
-                "background" if answer.get("backgrounded").is_some_and(|b| *b == J::Bool(false)) => return self.answer_panel(key, Err("Claude Code could not put it in the background.".into())),
                 "signin" => {
                     let mut told = J::obj();
                     if let Some(url) = answer.str("authUrl") {
@@ -221,7 +220,8 @@ impl Claude {
                 if !self.working {
                     return Err("Nothing runs that can go to the background.".into());
                 }
-                self.ask_claude(key, "background", "background_tasks", J::obj().with("tool_use_id", tool))
+                self.moves(tool, Some(key));
+                Ok(None)
             }
             ("shell", _) if request.flag("stop") => {
                 let shell = self.parity.shell.as_mut().ok_or("Nothing runs.")?;

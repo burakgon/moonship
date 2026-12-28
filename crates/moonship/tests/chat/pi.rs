@@ -113,14 +113,15 @@ fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_i
     assert!(chosen.contains(r#""shown":"Argon""#), "{chosen}");
     assert!(log(&ms).contains("model stand/argon"), "{}", log(&ms));
     // A message sent while it works waits in Pi's queue; Stop takes it back
-    // as Esc does in Pi, and it waits in the chat's.
+    // as Esc does in Pi, and it waits in the chat's for the person's word.
     send(&mut client, "wait for it");
     let waiting = send(&mut client, "and then this");
     assert!(comes(|| log(&ms).contains("steer and then this")), "{}", log(&ms));
-    let stopped = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
+    let stopped = client.ask_lines(r#"{"do":"stop"}"#).join("\n");
+    let stopped = stopped + &client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""held":"Paused since you stopped it.""#)).join("\n");
     assert!(stopped.contains(r#""end":"stopped""#), "{stopped}");
     assert!(stopped.contains(&format!(r#""id":"{waiting}""#)) && stopped.contains(r#""state":"waiting""#), "{stopped}");
-    assert!(log(&ms).contains("cleared and then this"), "{}", log(&ms));
+    assert!(log(&ms).contains("cleared and then this") && !log(&ms).contains("prompt and then this"), "{}", log(&ms));
 }
 
 #[test]

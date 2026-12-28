@@ -1234,8 +1234,8 @@ sub turn {
                             return;
                         }
                         logged('meanwhile', ($next->{type} // ''), ($next->{priority} // ''), ($next->{request}{subtype} // ''));
-                        if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'now') {
-                            # Taken into the turn that runs, as Claude takes it.
+                        if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'next') {
+                            # Read in the turn that runs, as Claude reads it with a tool's result.
                             out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
                             out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                             next;
@@ -1417,26 +1417,27 @@ sub turn {
         begin_message($msg);
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => 'Working' } }, common() });
+        my $streams = 1;
         while (defined(my $next = take())) {
-            if (($next->{type} // '') eq 'user' && ($next->{priority} // '') eq 'now') {
-                # Cut what streams, and go on with the message.
-                logged('steer', 'now', $next->{message}{content}[-1]{text});
+            if (($next->{type} // '') eq 'user') {
+                # As Claude Code 2.1.358 takes one that came while an answer streams: that goes on to its end, and
+                # the message begins a turn of its own.
+                logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
                 out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
-                out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, terminal_reason => 'aborted_streaming', user_message_uuid => $uuid, common() });
-                out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', common() });
+                if ($streams) {
+                    out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => ' to its end' } }, common() });
+                    out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => 'text', text => 'Working to its end' }] }, common() });
+                    out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => $_, index => 0 }, common() }) for 'content_block_stop', 'message_stop';
+                }
+                result($uuid, user_message_uuids => [$uuid]);
+                out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
                 out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
                 out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                 begin_message("${msg}s");
                 stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
                 # Steered with "wait", the turn goes on until it is stopped.
-                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { $uuid = $next->{uuid}; next; }
-                return finish($next->{uuid});
-            }
-            if (($next->{type} // '') eq 'user') {
-                logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
-                out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
-                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
-                next;
+                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { ($uuid, $streams) = ($next->{uuid}, 0); next; }
+                return finish($next->{uuid}, user_message_uuids => [$next->{uuid}]);
             }
             next unless ($next->{type} // '') eq 'control_request';
             logged('request', $next->{request}{subtype});
@@ -1450,11 +1451,73 @@ sub turn {
         }
         exit 0;
     }
+    if ($word eq 'build') {
+        # A command in front, as Claude Code 2.1.358 told of one as a message came into its turn: it can put it in the
+        # background only once it lists it as a task, and reads the message with its result then. With "never" it
+        # lists it not at all. Stopped, it would begin a turn with what it was not asked to give back.
+        begin_message($msg);
+        tool_use($msg, 'toolu_b', 'Bash', { command => 'make', description => 'Build it' });
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'message_stop' }, common() });
+        my ($listed, @queued) = (0);
+        my $says = sub { out({ type => 'control_response', response => { subtype => 'success', request_id => $_[0]{request_id}, response => $_[1] } }) };
+        my $reads = sub {
+            out({ type => 'user', message => $_[0]{message}, parent_tool_use_id => undef, uuid => $_[0]{uuid}, isReplay => JSON::PP::true, session_id => $session });
+            out({ type => 'command_lifecycle', command_uuid => $_[0]{uuid}, state => 'started', common() });
+        };
+        while (defined(my $next = take())) {
+            if (($next->{type} // '') eq 'user') {
+                logged('steer', $next->{priority} // 'none', ($next->{client_composed} ? 'words ' : '') . $next->{message}{content}[-1]{text});
+                out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
+                push @queued, $next;
+                next;
+            }
+            next unless ($next->{type} // '') eq 'control_request';
+            my $what = $next->{request}{subtype};
+            logged('request', $what);
+            if ($what eq 'background_tasks' && !$listed) {
+                $says->($next, { backgrounded => JSON::PP::false });
+                next if $text =~ /never/;
+                $listed = 1;
+                system_('task_started', task_id => 'b1', tool_use_id => 'toolu_b', is_backgrounded => JSON::PP::false);
+            } elsif ($what eq 'background_tasks') {
+                system_('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_bash', description => 'Build it' }]);
+                system_('task_updated', task_id => 'b1', patch => { is_backgrounded => JSON::PP::true });
+                $says->($next, { backgrounded => JSON::PP::true });
+                tool_result('toolu_b', 'Command was manually backgrounded by user with ID: b1.', { stdout => '', stderr => '', interrupted => JSON::PP::false, backgroundTaskId => 'b1', backgroundOutputPath => "$ENV{HOME}/b1.output", backgroundedByUser => JSON::PP::true });
+                $reads->($_) for @queued;
+                begin_message("${msg}b");
+                stream_text("${msg}b", 0, 'text', 'Read meanwhile: ' . join(', ', map { $_->{message}{content}[-1]{text} } @queued));
+                out({ type => 'command_lifecycle', command_uuid => $_->{uuid}, state => 'completed', common() }) for @queued;
+                finish($uuid, user_message_uuids => [$uuid, map { $_->{uuid} } @queued]);
+                # It ends once the test says so.
+                select undef, undef, undef, 0.05 until -e "$ENV{HOME}/built";
+                system_('task_updated', task_id => 'b1', patch => { status => 'completed' });
+                system_('task_notification', task_id => 'b1', tool_use_id => 'toolu_b', status => 'completed', summary => 'Background command "Build it" completed (exit code 0)');
+                system_('background_tasks_changed', tasks => []);
+                return;
+            } elsif ($what eq 'cancel_async_message') {
+                my $id = $next->{request}{message_uuid};
+                my $held = grep { $_->{uuid} eq $id } @queued;
+                @queued = grep { $_->{uuid} ne $id } @queued;
+                out({ type => 'command_lifecycle', command_uuid => $id, state => 'cancelled', common() }) if $held;
+                $says->($next, { cancelled => $held ? JSON::PP::true : JSON::PP::false });
+            } elsif ($what eq 'interrupt') {
+                $says->($next, { still_queued => [map { $_->{uuid} } @queued] });
+                out({ type => 'user', parent_tool_use_id => undef, message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => 'toolu_b', content => 'It was stopped.', is_error => JSON::PP::true }] },
+                      tool_use_result => 'User rejected tool use', tool_result_meta => [{ id => 'toolu_b', non_execution_kind => 'user-rejected', call_ended => 'stopped_during_run' }], common() });
+                out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, stop_reason => 'tool_use', terminal_reason => 'aborted_tools', user_message_uuids => [$uuid], common() });
+                out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', common() });
+                unshift @later, @queued;
+                state('idle') unless @queued;
+                return;
+            }
+        }
+        exit 0;
+    }
     if ($word eq 'count') {
-        # As Claude Code 2.1.353 did in the real lab of 0.29: a message sent
-        # into the turn with priority now cuts the answer that streams; the
-        # part cut ends with a success that tells no reason to stop, and the
-        # message is taken up as a turn of its own, with a result of its own.
+        # As Claude Code 2.1.358 did in the real lab: a message sent into the
+        # turn while its answer streams waits for the end of that, and is
+        # taken up as a turn of its own, with a result of its own.
         begin_message($msg);
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => 'counting 1 2' } }, common() });
@@ -1462,8 +1525,9 @@ sub turn {
             next unless ($next->{type} // '') eq 'user';
             logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
             out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
-            out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => 'text', text => 'counting 1 2' }] }, common() });
-            out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, stop_reason => undef, result => 'counting 1 2', user_message_uuids => [$uuid], common() });
+            out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => ' 3 4' } }, common() });
+            out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => 'text', text => 'counting 1 2 3 4' }] }, common() });
+            out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, stop_reason => 'end_turn', result => 'counting 1 2 3 4', user_message_uuids => [$uuid], common() });
             out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
             out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
             out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });

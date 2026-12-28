@@ -716,6 +716,12 @@ has no `turn`; a message sent into a running turn has it.
             was sent into stays there; one that waited until that was over begins the next: it gets a new `at` then, after
             all of that turn, and no `turn`. Those that waited together begin one turn. A client says under it
             "Waiting to be read", and, where its `turn` has the `end` "stopped", "Not read before you stopped it."
+            Nothing is cut off for one (0.51): Claude Code reads it with the next result of a tool, or once the answer
+            that streams is whole, which then is a turn of its own. So that this comes soon, a command or a sub-agent
+            that its turn waits for goes on in the background meanwhile (`background` on its step), a command from three
+            seconds after it began on, and not one whose end another of the same moment waits for. A stop takes back
+            what an agent has not read, as Claude Code and Pi let it: it is `waiting` again, at the head of the queue,
+            which is `held`, "Paused since you stopped it."
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
             agent orders, were left out of it; once it goes, a note says so under it.
             `"changing":{"by":"iPhone"}` (0.50) on one that waits: somebody edits it there, and nothing of the queue goes
@@ -985,7 +991,8 @@ has no `turn`; a message sent into a running turn has it.
             as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
             one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
             "Cut short by the message you sent." under what that turn said. Where the turn had ended by itself as
-            the message came, it is `done` and has neither.
+            the message came, it is `done` and has neither. A message of 0.51 cuts nothing off: only an agent that does
+            so by itself is told of so.
             A Codex turn stopped in an answer whose words Codex kept none of has a note `kept-TURN`, `"of":"cut"`,
             plain, under them: "Codex kept none of this answer, and will not know these words." Codex's words of a plan
             used up are a plain note with no `turn`, drawn in sight after the turn they end (0.29).
@@ -1390,6 +1397,14 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      planning was refused to it is refused for the same
                                                                      reason
     {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
+                                                                     `"as":"one"` (0.51, where `can` has "together") sends
+                                                                     all that waits as one message, each under the one
+                                                                     before with an empty line between, their files
+                                                                     together: the first of them, whose `with` names the
+                                                                     keys of the others, which are gone. A command to the
+                                                                     agent and a scheduled task's words stay messages of
+                                                                     their own. While a turn runs they wait for its end so.
+                                                                     Refused while somebody changes one of them;
                                                                      `files` (0.29) as in `send`, in place of its own;
                                                                      drop also takes back (0.29) a `sending` message that
                                                                      waits with a `why` for the agent to be in front again,
@@ -1778,7 +1793,9 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      sent as words
     {"key","do":"shell","stop":true}                                 stops the line that runs
     {"key","do":"background"}                                        the command the agent runs now goes on in the
-                                                                     background (Claude Code)
+                                                                     background (Claude Code): since 0.51 also in its
+                                                                     first three seconds, the answer to this then comes
+                                                                     once Claude Code could put it there
     {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
                                                                      the head as `thinking`
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own

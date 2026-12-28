@@ -206,6 +206,9 @@ Accept: %s
 %s could not be read.
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
+This conversation is a chat in Moonship.
+Where a result says “manually backgrounded by user”, Moonship moved that command or agent to the background so that you read a message of the user's sooner.
+It says nothing about what the user wants of it.
 Moonship does not answer %s
 Go on where you left off.
 Check first whether your last step was done, so that it is not done twice.

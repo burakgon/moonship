@@ -304,23 +304,78 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
 }
 
 #[test]
-fn a_message_sent_into_a_turn_is_read_at_its_next_step_and_a_stop_ends_the_turn_and_all_in_it() {
+fn a_message_sent_into_a_turn_is_read_once_its_answer_is_whole_and_a_stop_ends_the_turn_and_all_in_it() {
     let (ms, _, mut client) = claude_chat();
     send(&mut client, "wait for me");
     client.until(|l| l.contains(r#""text":"Working""#));
     let steer = send(&mut client, "also this");
-    let turn = quiet(&mut client);
-    assert!(logged(&ms, "steer ").contains("steer now also this"));
-    // The message read as a turn of its own, never unsure; the turn it cut
-    // short says so (0.29).
+    let turn = client.until(|l| l.contains("Steered: also this")).join("\n") + &quiet(&mut client);
+    assert!(logged(&ms, "steer ").contains("steer next also this"));
+    // The message is read as a turn of its own, never unsure, and the answer
+    // before it is there to its end.
     assert!(turn.contains(&format!(r#""id":"{steer}","kind":"user""#)) && turn.contains(r#""state":"sent""#) && !turn.contains("unsure"), "{turn}");
-    assert!(turn.contains("Steered: also this") && turn.contains(r#""end":"stopped","ms""#) && turn.contains(r#""by":"message""#) && turn.contains(r#""end":"done""#), "{turn}");
-    assert!(turn.contains(r#""of":"cut","text":"Cut short by the message you sent.""#), "{turn}");
+    assert!(turn.contains(r#""text":"Working to its end"}"#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(!turn.contains(r#""end":"stopped""#) && !turn.contains(r#""of":"cut""#), "{turn}");
     send(&mut client, "wait again");
     client.until(|l| l.contains(r#""text":"Working""#));
     let ended = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
     assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""text":"Working"}"#), "{ended}");
     assert!(log(&ms).contains("request interrupt"));
+}
+
+/// A command that Claude waits for goes on in the background while a message
+/// waits to be read: as soon as Claude Code can put it there.
+#[test]
+fn a_message_sent_while_a_command_runs_is_read_at_once_and_the_command_goes_on_behind_it() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "build it");
+    client.until(|l| l.contains(r#""what":"make""#));
+    let steer = send(&mut client, "also this");
+    let waits = client.until(|l| item(l, &steer).is_some_and(|item| item.contains(r#""unread":true"#))).join("\n");
+    let turn = waits + &client.until(|l| l.contains("Read meanwhile: also this")).join("\n") + &quiet(&mut client);
+    let said = log(&ms);
+    let moves = said.matches("request background_tasks").count();
+    assert!(said.contains("steer next also this") && moves == 2 && !said.contains("request interrupt"), "{said}");
+    // Its result says that the person did it: Claude knows better.
+    let begins = said.lines().find(|line| line.starts_with("control initialize")).unwrap_or_default();
+    assert!(begins.contains("Moonship moved that command or agent to the background so that you read a message"), "{begins}");
+    // Read in the turn it was sent into, which goes on; nothing was stopped.
+    let message = turn.lines().rev().find_map(|l| item(l, &steer)).unwrap_or_default();
+    assert!(message.contains(r#""state":"sent""#) && !message.contains("unread"), "{turn}");
+    assert!(!turn.contains(r#""end":"stopped""#) && !turn.contains(r#""of":"cut""#), "{turn}");
+    let step = turn.lines().rev().find_map(|l| item(l, "toolu_b")).unwrap_or_default();
+    assert!(step.contains(r#""state":"doing""#) && step.contains(r#""background":true"#), "{turn}");
+    std::fs::write(ms.dir.join("home/built"), "").unwrap();
+    client.until(|l| item(l, "toolu_b").is_some_and(|step| step.contains(r#""state":"done""#)));
+}
+
+/// Claude Code would begin a turn with what it has not read, the moment the
+/// one that runs is stopped: that comes back, and waits for the person's
+/// word as whatever else waited.
+#[test]
+fn a_stop_takes_back_what_was_not_read_and_nothing_of_it_is_lost() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "build and never move");
+    client.until(|l| l.contains(r#""what":"make""#));
+    let first = send(&mut client, "/etc/hosts is wrong");
+    let second = send(&mut client, "and that");
+    logged(&ms, "steer next and that");
+    assert!(log(&ms).contains("steer next words /etc/hosts is wrong"), "{}", log(&ms));
+    let mut all = client.ask_lines(r#"{"do":"stop"}"#).join("\n");
+    all += &client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""held":"Paused since you stopped it.""#)).join("\n");
+    assert!(all.contains(r#""end":"stopped""#), "{all}");
+    for id in [&first, &second] {
+        let message = all.lines().rev().find_map(|l| item(l, id)).unwrap_or_else(|| panic!("{all}"));
+        assert!(message.contains(r#""state":"waiting""#) && !message.contains("unread") && !message.contains(r#""turn""#), "{message}");
+    }
+    let said = log(&ms);
+    assert!(said.matches("request cancel_async_message").count() == 2 && said.find("request cancel_async_message") < said.find("request interrupt"), "{said}");
+    assert!(!said.contains("turn /etc/hosts") && !said.contains("turn and that"), "{said}");
+    // In their order, once the person says so.
+    let went = client.ask_lines(r#"{"do":"go"}"#).join("\n") + &client.until(|l| l.contains("You said: and that")).join("\n");
+    assert!(went.contains("You said: /etc/hosts is wrong"), "{went}");
+    let said = log(&ms);
+    assert!(said.find("turn /etc/hosts is wrong") < said.find("turn and that"), "{said}");
 }
 
 /// A message sent into a turn that asks something is read once that is
@@ -405,11 +460,10 @@ fn a_conversation_begun_anew_after_a_going_back_has_nothing_of_the_one_before() 
     assert!(!log(&ms).contains("--fork-session"), "{}", log(&ms));
 }
 
-/// The real lab of 0.29 (F): Claude Code 2.1.353 cut the answer that
-/// streamed for a message sent now, ended what it cut as a success, and
-/// took the message up as a turn of its own.
+/// The real lab: Claude Code 2.1.358 reads a message that comes while its
+/// answer streams once that is whole, and takes it up as a turn of its own.
 #[test]
-fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_the_answer_it_cut_says_so() {
+fn a_message_sent_while_an_answer_streams_begins_a_turn_of_its_own_with_its_files_kept_and_cuts_nothing_off() {
     let ms = agents();
     // The chat's folder is in Git: the files of each turn are kept.
     let folder = ms.dir.join("folder");
@@ -431,7 +485,7 @@ fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_
     send(&mut client, "count for me");
     let mut lines = client.until(|l| l.contains("counting 1 2"));
     let steer = send(&mut client, "say: second");
-    // The answer the second one cut may be told before this one is taken.
+    // The answer before the second one may be over before this one is taken.
     lines.extend(client.ask_lines(r#"{"do":"send","text":"say: third","when":"after"}"#));
     let third = field(lines.last().unwrap(), "id").unwrap();
     lines.extend(client.until(|l| l.contains(&format!(r#""id":"{third}""#)) && l.contains(r#""state":"sent""#)));
@@ -453,15 +507,13 @@ fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_
     let all = lines.join("\n");
     // An item as it was told last, within its line.
     let last = |id: &str| all.lines().rev().find_map(|l| item(l, id)).unwrap_or_else(|| panic!("{id}: {all}"));
-    assert!(logged(&ms, "steer ").contains("steer now say: second"));
+    assert!(logged(&ms, "steer ").contains("steer next say: second"));
     let turns = turns_in(&all);
     assert_eq!(turns.len(), 3, "{all}");
-    // The answer it cut short says so where it was cut; its turn stopped
-    // for the message, never done by itself.
-    let cut = last(&turns[0]);
-    assert!(cut.contains(r#""end":"stopped""#) && cut.contains(r#""by":"message""#), "{cut}");
-    let note = last(&format!("cut-{}", turns[0]));
-    assert!(note.contains(&format!(r#""turn":"{}""#, turns[0])) && note.contains("Cut short by the message you sent."), "{note}");
+    // The answer under way is there whole, and its turn done by itself.
+    let before = last(&turns[0]);
+    assert!(before.contains(r#""end":"done""#) && !before.contains(r#""by":"message""#), "{before}");
+    assert!(all.contains("counting 1 2 3 4") && !all.contains(r#""of":"cut""#), "{all}");
     // The message stands as one sent while nothing ran, and begins a turn
     // of its own whose files were kept before it went; so does the one
     // that waited after it.

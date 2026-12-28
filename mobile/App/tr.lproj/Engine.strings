@@ -2449,3 +2449,4 @@
 "%@’s service" = "%@ hizmeti";
 "The model’s service" = "Modelin hizmeti";
 "What waits goes one by one, or as one." = "Bekleyenler ya tek tek ya da tek bir mesaj olarak gider.";
+"It has ended already." = "Zaten bitti.";

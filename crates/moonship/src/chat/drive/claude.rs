@@ -9,6 +9,7 @@ pub mod cut;
 pub mod narration;
 mod parity;
 mod servers;
+mod steered;
 pub(in crate::chat) mod tools;
 
 pub(super) use parity::context;
@@ -208,6 +209,8 @@ pub struct Claude {
     called: String,
     /// What it asks that needs no card.
     asking: asking::Asking,
+    /// What makes way for a message sent into its turn.
+    steered: steered::Steered,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
     /// What it was told of the person's MCP servers.
@@ -287,6 +290,7 @@ impl Claude {
             said_inside: HashMap::new(),
             called: String::new(),
             asking: Default::default(),
+            steered: Default::default(),
             parity: Default::default(),
             told: Default::default(),
             fork: None,
@@ -443,7 +447,9 @@ impl Claude {
         let mut command = crate::agents::command(&path);
         // What the profile adds comes first: where both say a thing, the
         // chat's own word is the later one.
-        command.args(profile_words());
+        let profile = profile_words();
+        let says_more = profile.iter().any(|word| word.starts_with("--append-system-prompt"));
+        command.args(profile);
         // The project's other repositories, which it asks nothing about
         // here: the gate did. Moonship's hook tells it of them as it starts.
         self.given = self.gate.folders();
@@ -511,7 +517,13 @@ impl Claude {
         self.booted = Some(Instant::now());
         self.begins_without_servers();
         self.events.push(Event::State(J::obj().with("phase", "starting")));
-        let initialize = J::obj().with("type", "control_request").with("request_id", "initialize").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null));
+        let mut request = J::obj().with("subtype", "initialize").with("hooks", J::Null);
+        // It would take the place of what the profile has Claude Code add
+        // there itself.
+        if !says_more {
+            request.set("appendSystemPrompt", steered::TOLD);
+        }
+        let initialize = J::obj().with("type", "control_request").with("request_id", "initialize").with("request", request);
         if let Some(process) = self.process.as_mut() {
             process.say(&initialize.text());
         }
@@ -587,7 +599,7 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) {
+        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) {
             return;
         }
         if response.str("request_id") != Some("initialize") {
@@ -731,6 +743,7 @@ impl Claude {
             "task_started" => {
                 if let (Some(task), Some(tool)) = (frame.str("task_id"), frame.str("tool_use_id")) {
                     self.tasks.insert(task.to_owned(), Task { tool: tool.to_owned(), behind: frame.flag("is_backgrounded") });
+                    self.is_listed(tool);
                     // Known by its task now: it can be stopped alone.
                     if let Some(behind) = self.behind.get_mut(tool)
                         && !behind.item.flag("stop")
@@ -743,6 +756,9 @@ impl Claude {
             "task_updated" => {
                 let task = frame.str("task_id").unwrap_or_default();
                 let patch = frame.get("patch").cloned().unwrap_or_default();
+                if let Some(task) = self.tasks.get_mut(task).filter(|_| patch.flag("is_backgrounded")) {
+                    task.behind = true;
+                }
                 if let (Some(how), Some(tool)) = (ended_as(patch.str("status")), self.tasks.get(task).map(|t| t.tool.clone())) {
                     self.finish(&tool, how, None, None);
                 }
@@ -819,6 +835,7 @@ impl Claude {
                 continue;
             }
             let id = block.str("tool_use_id").unwrap_or_default().to_owned();
+            self.has_result(&id);
             let result = frame.get("tool_use_result").cloned().unwrap_or_default();
             if let Some((name, input)) = self.listed.remove(&id) {
                 if self.tasked.came(&name, &input, &result) {
@@ -1053,6 +1070,7 @@ impl Claude {
                 self.tries_no_more();
                 let message = event.get("message").cloned().unwrap_or_default();
                 self.message = message.str("id").unwrap_or_default().to_owned();
+                self.streams(message.str("id"));
                 self.usage(message.get("usage"));
             }
             "content_block_start" => {
@@ -1093,6 +1111,7 @@ impl Claude {
                 }
             }
             "message_delta" => self.usage(event.get("usage")),
+            "message_stop" => self.streams(None),
             _ => {}
         }
     }
@@ -1178,7 +1197,12 @@ impl Claude {
                     }
                     self.events.push(Event::Set(item));
                 }
-                "tool_use" => self.tool_use(block, inside.clone()),
+                "tool_use" => {
+                    self.tool_use(block, inside.clone());
+                    if inside.is_none() {
+                        self.calls(block.str("id").unwrap_or_default(), block.str("name").unwrap_or_default(), block.get("input").unwrap_or(&J::Null), &id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1395,6 +1419,7 @@ impl Claude {
         }
         self.blocks.clear();
         self.streamed.clear();
+        self.steered_ends("It has ended already.");
         self.ours = left;
         self.own = false;
         self.result = false;
@@ -1512,6 +1537,7 @@ impl Claude {
         }
         self.blocks.clear();
         self.streamed.clear();
+        self.steered_ends("It has ended already.");
         self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
         self.events.push(Event::Ended(how));
         self.called();
@@ -1536,6 +1562,7 @@ impl Claude {
         let Some(process) = self.process.take() else { return };
         self.panels_lost();
         self.asking_lost();
+        self.steered_ends("Claude Code stopped before it answered.");
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
@@ -1636,7 +1663,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1654,6 +1681,7 @@ impl Driver for Claude {
         }
         self.servers_tick(now);
         self.asking_tick(now);
+        self.steered_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -1690,11 +1718,15 @@ impl Driver for Claude {
             .with("parent_tool_use_id", J::Null)
             .with("session_id", self.session.as_str());
         if message.steer {
-            // Read at its next step; while it compacts, after, as `now`
-            // would start the compaction over (orca.md, trap 6); and while
-            // it asks something, once that is answered: `now` stops what it
-            // waits for.
-            line.set("priority", if self.compacting || !self.asks.is_empty() { "next" } else { "now" });
+            // Read at its next step, and nothing is cut off for it: `now`
+            // throws away the answer that streams, starts a compaction over
+            // (orca.md, trap 6) and ends what it asks.
+            line.set("priority", "next");
+            // What begins with a slash it keeps for a turn of its own, as it
+            // may be a command: a path says that it is none.
+            if super::begins_with_a_path(&text) {
+                line.set("client_composed", true);
+            }
             self.ours.push(uuid.clone());
         } else {
             self.ours = vec![uuid.clone()];
@@ -1703,6 +1735,7 @@ impl Driver for Claude {
         self.say(line);
         if message.steer {
             self.events.push(Event::Waits(message.id.to_owned(), true));
+            self.makes_way();
         } else {
             self.working = true;
             self.own = false;
@@ -1800,6 +1833,7 @@ impl Driver for Claude {
             }
             self.lost();
         } else {
+            self.takes_the_unread_back();
             self.control("interrupt", J::obj());
         }
         Ok(())

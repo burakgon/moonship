@@ -291,6 +291,8 @@ pub struct Talk {
     stopping: Option<Instant>,
     /// The stop asked has not ended the turn in `STOP_GRACE`.
     stuck: bool,
+    /// What waits stays there after that stop, for the person's word.
+    stop_holds: bool,
     /// The note that has the button to go on.
     carries: Option<String>,
     /// When a long conversation has to be looked at again: it may have been
@@ -524,6 +526,7 @@ impl Talk {
             state_text: String::new(),
             stopping: None,
             stuck: false,
+            stop_holds: false,
             carries: None,
             cools: None,
             keys: VecDeque::new(),
@@ -1738,6 +1741,11 @@ impl Talk {
                     if driver.asleep() {
                         self.past.push(id);
                     }
+                    // Sent into a turn the person then stopped: it waits as
+                    // whatever waited at that moment does.
+                    if self.stopping.is_some() && self.stop_holds && self.held.is_none() {
+                        self.hold(PAUSED);
+                    }
                 }
             }
             Event::Ended(end) => self.settle(end),
@@ -1995,8 +2003,9 @@ impl Talk {
         if !self.helper {
             can.push(J::from("move"));
             // One of them is changed where it stands, and none goes meanwhile
-            // (0.50).
+            // (0.50); and all go as one message (0.51).
             can.push(J::from("change"));
+            can.push(J::from("together"));
         }
         can.push(J::from("draft"));
         // Edit, Dismiss and one that goes again in its own place (0.48).
@@ -2304,14 +2313,7 @@ impl Talk {
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
                 "go" if self.helper => driver.go_on().map(|()| J::obj()),
-                "go" => {
-                    self.held = None;
-                    self.next(driver);
-                    if driver.blocked() && !self.lined().is_empty() {
-                        driver.waiting();
-                    }
-                    Ok(J::obj())
-                }
+                "go" => self.go(request, driver),
                 "page" => self.page(request),
                 "find" => self.find(request),
                 "item" => match request.str("id").and_then(|id| self.item(id)) {
@@ -2547,6 +2549,7 @@ impl Talk {
             }
             return Ok(J::obj());
         }
+        self.stop_holds = !self.helper && !go_on;
         driver.stop(hard)?;
         // In a Terminal Esc was pressed once more: it has its time anew.
         let again = self.stuck && self.told.flag("follows");
@@ -2556,7 +2559,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.helper && !self.lined().is_empty() && !go_on {
+        if self.stop_holds && !self.lined().is_empty() {
             let why = self.held.take().unwrap_or_else(|| PAUSED.into());
             self.hold(&why);
         }
@@ -3009,7 +3012,7 @@ impl Talk {
             return Err(moved::ON_ITS_WAY.into());
         }
         if self.is_edited() {
-            return Err("Nothing goes while one of them is being changed.".into());
+            return Err(before::CHANGED.into());
         }
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         let another = self.sent_there(&mut item, request)?;
