@@ -1807,6 +1807,32 @@ mod turns {
         assert!(!follow.works(), "no turn runs");
     }
 
+    /// Stopped before the Status was looked at even once, a message is back
+    /// in the prompt as that is: it is said at once, and not first told as a
+    /// turn that was stopped, with its words left in both places.
+    #[test]
+    fn a_message_stopped_before_the_first_look_at_the_status_is_known_to_be_back_in_the_prompt() {
+        let start = Instant::now();
+        let mut follow = follower(&Arc::new(Mutex::new(Core::Tells("idle"))), start);
+        (follow.told.status, follow.told.reports) = ("idle".into(), 3);
+        follow.reader.expect("Draw", Vec::new(), J::obj().with("id", "i1").with("kind", "user").with("text", "Draw"));
+        follow.runs(now_ms());
+        follow.reader.typed_now("Draw", &[], now_ms());
+        follow.stopped = follow.reader.turn();
+        // Right before Return was through it stands there, too.
+        follow.ends_at_rest(start);
+        follow.stands_again("Draw");
+        assert!(failed(&follow.events()).is_empty());
+        // It worked and rested before the first look at it.
+        follow.worked = None;
+        follow.told.reports = 5;
+        follow.no_more_to_stop();
+        follow.ends_at_rest(start);
+        follow.stands_again("Draw");
+        assert_eq!(failed(&follow.events()), [("Draw".to_owned(), "Stopped before Claude Code read it.".to_owned())]);
+        assert!(follow.reader.turn().is_none());
+    }
+
     #[test]
     fn a_core_out_of_reach_for_a_minute_ends_it_with_its_message_told_not_sent_and_it_waits_ever_longer_meanwhile() {
         let core = Arc::new(Mutex::new(Core::Tells("blocked")));

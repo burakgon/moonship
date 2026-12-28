@@ -74,7 +74,10 @@ impl Follow {
                 }
             }
             worked => {
-                let begun = || Worked { turn: turn.clone(), read, at: now, works, stopped: false, since: now, reports: self.told.reports };
+                // It may have worked and rested between two looks at the
+                // Status, before the first of them.
+                let reports = self.runs.map_or(self.told.reports, |(reports, _)| reports);
+                let begun = || Worked { turn: turn.clone(), read, at: now, works, stopped: false, since: now, reports };
                 let mut last = worked.take().filter(|before| before.turn == turn).unwrap_or_else(begun);
                 (last.read, last.at, last.works) = (read, now, last.works || works);
                 *worked = Some(last);
@@ -95,7 +98,7 @@ impl Follow {
             }
             return;
         }
-        let stopped = worked.stopped;
+        let stopped = worked.stopped || self.stopped.as_ref() == Some(&worked.turn);
         let Some(ours) = self.reader.taken_back(words) else { return };
         self.worked = None;
         if ours && stopped {
