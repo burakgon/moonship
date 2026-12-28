@@ -1,4 +1,5 @@
 /target
+/draw/target
 .DS_Store
 # What Python compiles as the tools import one another.
 __pycache__/
