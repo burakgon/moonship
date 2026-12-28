@@ -106,6 +106,8 @@ internal class Starting(val draft: StartDraft, val order: StartOrder,
     var taken = false
     /** Its words are still on their way: a chat's with files go once it is there. */
     var sending by mutableStateOf(false)
+    /** Whoever began it wrote on more work: it is told as it is there. */
+    var stays = false
     /** The window of the app that follows it. */
     var watched: Any? = null
 

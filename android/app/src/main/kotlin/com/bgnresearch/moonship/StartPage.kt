@@ -70,6 +70,23 @@ internal open class StartPage(val drafts: StartDrafts, draft: StartDraft, privat
         drafts.left(before)
     }
 
+    /** What is sent next leaves the page where it is, empty and for the same place, agent and model. */
+    var remains = false
+    /** [start] went from here: where the page is to stay, more work can be written on it at once. */
+    fun went(start: Starting) {
+        if (!remains) return
+        remains = false
+        val before = start.draft
+        val next = drafts.begin()
+        next.follows(before)
+        val aim = before.aim
+        if (aim is StartAim.Loose) next.choose(aim, before.computer) else if (aim == null) next.choose(if (before.place == StartPlace.Row) before.row ?: before.source else before.source, before.computer.orEmpty())
+        next.place = before.place
+        start.stays = true
+        show(next)
+        call()
+    }
+
     /** From now on the page is for something else: a project of the list, or for [aim]. Where nothing is written on it, the words that wait there come. */
     private fun go(on: String?, item: WorkspaceInfo? = null, aim: StartAim? = null) {
         val before = draft

@@ -177,6 +177,7 @@ private fun Fleet.begin(page: NewWork, order: StartOrder, host: Computer) {
     draft.start = start
     page.sent = start
     app.starts.keep()
+    page.went(start)
     host.scope.launch { if (order.loose != null) without(start, order.loose, host) else bring(start, host) }
 }
 
@@ -246,6 +247,7 @@ private fun Fleet.entered(start: Starting, terminal: Int, host: Computer) {
         start.draft.aim is StartAim.New -> app.starts.kept.used(StartKind.New)
         start.draft.aim is StartAim.Loose -> app.starts.kept.used(StartKind.None)
     }
+    tellsStarted(start, terminal, host)
     host.scope.launch { host.projects.refresh() }
     host.scope.launch { enter(start, terminal, host) }
 }

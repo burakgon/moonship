@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- New work that starts while its page stays for more. -->
+    <string name="start_stay">Başlat ve Burada Kal</string>
+    <string name="start_started">Başladı: %1$s</string>
+</resources>

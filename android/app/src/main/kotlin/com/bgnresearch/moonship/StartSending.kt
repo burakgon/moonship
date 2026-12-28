@@ -85,7 +85,15 @@ internal fun Fleet.send(page: NewWork, now: StartNow) {
     page.sent = start
     starts.add(start)
     app.starts.keep()
+    page.went(start)
     host.scope.launch { begin(start, first, host) }
+}
+
+/** What was started from a page that stayed is there: it is said in passing, with the way to it. */
+internal fun Fleet.tellsStarted(start: Starting, terminal: Int, host: Computer) {
+    if (!start.stays) return
+    start.stays = false
+    notices.say(Notice(app.getString(R.string.start_started, visibleText(start.name)), action = app.getString(R.string.open), tag = "start-started") { host.scope.launch { go(host, terminal, start.order.standIn) } })
 }
 
 /** How it is started here is how the next one is, where the computer does not say that. */
@@ -201,6 +209,7 @@ internal suspend fun Fleet.came(start: Starting, terminal: Int, host: Computer, 
     start.made = terminal
     app.starts.holds(start)
     start.sending = start.order.byLine
+    tellsStarted(start, terminal, host)
     host.scope.launch { host.projects.refresh() }
     host.scope.launch { enter(start, terminal, host) }
     host.scope.launch {

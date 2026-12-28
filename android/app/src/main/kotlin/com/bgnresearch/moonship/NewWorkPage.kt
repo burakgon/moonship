@@ -80,6 +80,7 @@ import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.More
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net
 import com.bgnresearch.moonship.kit.NetLine
@@ -550,10 +551,15 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     val scope = rememberCoroutineScope()
     // What is being said is part of it: what the button does is done once the page has the last of the words.
     val go: () -> Unit = {
+        page.remains = false
         if (!talk.busy) press() else talk.finish { scope.launch {
             repeat(2) { withFrameNanos {} }
             pressed()
         } }
+    }
+    val stay: () -> Unit = {
+        go()
+        page.remains = true
     }
     var looked by remember(draft) { mutableStateOf<ChatFile?>(null) }
     looked?.let { file -> AttachedLook(draft.files, file) { looked = null } }
@@ -568,7 +574,7 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
             add = { if (talk.busy) TalkCancel(talk) else AddFiles(page.fleet, draft, enabled = sent == null && asks, talker) },
             talk = { if (sent == null && !talk.busy && talker.there) TalkButton(talker) },
             listens = if (talk.busy) ({ TalkStrip(talker) }) else null,
-            act = { StartButton(page, view, go) },
+            act = { StartButton(page, view, go, stay) },
             // Large words leave room for what stands over them.
             share = if (largeText) .25f else .4f, under = named, pieces = pieces) {
             CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
@@ -601,12 +607,18 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
 /** The one button: the arrow of a chat where it only starts, else what it does by its name. While something is missing it is the step that leads there, in grey, and never cannot be
  * pressed. */
 @Composable
-private fun StartButton(page: NewWork, view: StartView, press: () -> Unit) {
+private fun StartButton(page: NewWork, view: StartView, press: () -> Unit, stay: () -> Unit) {
     val sent = page.sent != null
     val step = view.step
     val waits = !sent && (page.opening || view.waits || page.draft.talk.sends)
     if (sent || step == null && view.verb == StartVerb.Start)
-        return RoundButton(t(R.string.new_work_start), "start-workspace", able = !sent && !waits, waits, lit = !sent && view.ready, press = press)
+        return Box {
+            var open by remember { mutableStateOf(false) }
+            val able = !sent && !waits
+            RoundButton(t(R.string.new_work_start), "start-workspace", able, waits, lit = !sent && view.ready,
+                more = if (view.ready) More(t(R.string.start_stay)) { open = true } else null, press = press)
+            MenuPopup(open && able, { open = false }) { group { item(t(R.string.start_stay), G.ArrowUp, "start-stay", onClick = stay) } }
+        }
     val words = t(step?.words ?: view.verb.words)
     val source = remember { MutableInteractionSource() }
     val ground = if (step == null) Brand.blue else ink.text.copy(alpha = .14f)

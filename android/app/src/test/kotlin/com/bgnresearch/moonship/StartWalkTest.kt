@@ -69,6 +69,30 @@ class StartWalkTest {
         stands("workbench", "workbench", "~/Downloads")
     }
 
+    /** What is started from a page that stays leaves it empty, for the same place and agent. */
+    @Test fun aPageThatStaysTakesMoreWorkForTheSamePlaceAndAgent() = walk {
+        words("Aramayı hızlandır")
+        page.draft.choose("codex")
+        page.draft.place = StartPlace.Folder
+        val before = draft
+        fun sends() = Starting(draft, page.now.order()!!, emptySet()).also {
+            draft.sent(it.order.ask)
+            draft.start = it
+            page.sent = it
+            page.went(it)
+        }
+        // Usually the page waits for what it began.
+        assertFalse(sends().stays)
+        assertTrue(page.draft === before && page.sent != null)
+        page.remains = true
+        val start = sends()
+        assertTrue(start.stays)
+        assertTrue(page.draft !== before && page.sent == null && draft.empty)
+        assertEquals(listOf(before.computer, before.source?.id, "codex", StartPlace.Folder), listOf(draft.computer, draft.source?.id, draft.agent, draft.place))
+        assertEquals("Aramayı hızlandır", start.draft.words)
+        assertFalse(page.remains)
+    }
+
     @Test fun aProjectsFolderIsStartedAsThatProject() = walk {
         kind(StartKind.None)
         page.loose("/Users/ada/Developer/atlas")
