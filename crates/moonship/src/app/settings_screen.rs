@@ -127,6 +127,8 @@ pub enum Part {
     NextAfterDone,
     /// Whether agents may draw pages into their answers.
     AnswerPages,
+    /// The field for how names are written (0.52).
+    Names,
     /// When a renewed limit and a banked reset about to end are told, on
     /// their rows (0.31).
     RenewedWhen,
@@ -297,6 +299,8 @@ enum Row {
     After,
     NextAfterDone,
     AnswerPages,
+    /// How the names that are made from what was said are written.
+    Names,
     Voice,
     HeardBy,
     Language,
@@ -470,7 +474,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn]), ("Pictures of Windows", &[Row::WindowPicture, Row::WindowWords]), ("Claude Code", &[Row::Unchecked])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Names", &[Row::Names]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn]), ("Pictures of Windows", &[Row::WindowPicture, Row::WindowWords]), ("Claude Code", &[Row::Unchecked])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -697,6 +701,7 @@ impl Row {
             Row::Merged => "When its pull request is merged",
             Row::NextAfterDone => "Open the next one after Done or Snooze",
             Row::AnswerPages => "Pages in answers",
+            Row::Names => "How names are written",
             Row::After => "When finished and left alone",
             Row::Voice => "Talk instead of typing",
             Row::HeardBy => "Heard by",
@@ -766,6 +771,7 @@ impl Row {
             Row::Merged => "done merged pull request automatically mark",
             Row::NextAfterDone => "done snooze next conversation advance waiting sonraki sohbet",
             Row::AnswerPages => "chart diagram graph table mock-up mockup html visual drawing artifact page grafik çizim",
+            Row::Names => "name title rename conversation chat automatic made said rule ad isim sohbet",
             Row::After => "done days untouched automatically mark old stale idle",
             Row::Voice => "voice talk dictation speech microphone mic speak",
             Row::HeardBy => "who hears voice speech dictation transcribe transcription recognizer provider service model key computer apple whisper openai openrouter groq mistral elevenlabs grok server",
@@ -849,6 +855,7 @@ impl Row {
             Row::Merged => "Unless an agent there works, asks or failed. This archives and deletes nothing.".into(),
             Row::NextAfterDone => "The one that waits for you, else the next below it in the list.".into(),
             Row::AnswerPages => "Lets agents draw charts, diagrams and mock-ups into what they write.".into(),
+            Row::Names => "What an agent is told as it makes a conversation's name from what was said there, such as “at most five words, in English”.".into(),
             Row::After => after_line(settings.rings.done_after),
             Row::HeardBy => return Some(heard_by::state(&crate::app::voice::known(), &settings.voice).0.unwrap_or_else(|| format!("{HERE_HEARS}, another of your computers, a service by your key, or your own server."))),
             Row::Advanced => return None,
@@ -897,7 +904,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::WindowPicture | Row::Unchecked | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
+        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::WindowPicture | Row::Unchecked | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Names | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -978,6 +985,7 @@ impl Row {
             "done-when-merged" => Row::Merged,
             "next-after-done" => Row::NextAfterDone,
             "chat-pages" => Row::AnswerPages,
+            "chat-names" => Row::Names,
             "done-after" => Row::After,
             "voice" => Row::Voice,
             "voice-language" => Row::Language,
@@ -1041,6 +1049,7 @@ impl Row {
             Part::Merged => Row::Merged,
             Part::NextAfterDone => Row::NextAfterDone,
             Part::AnswerPages => Row::AnswerPages,
+            Part::Names => Row::Names,
             Part::After => Row::After,
             Part::RenewedWhen => Row::Ring(4),
             Part::ResetsWhen => Row::Ring(5),
@@ -1519,13 +1528,14 @@ impl Part {
 
     /// Whether it is a field typed in.
     fn field(self) -> bool {
-        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_)) || matches!(self, Part::Git(row) if row.kind() == GitKind::Field)
+        matches!(self, Part::Command | Part::Folder | Part::Names | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_)) || matches!(self, Part::Git(row) if row.kind() == GitKind::Field)
     }
 
     /// The setting a field writes.
     fn field_name(self) -> &'static str {
         match self {
             Part::Command => "command",
+            Part::Names => "chat-names",
             Part::Words => "voice-words",
             Part::SoundFile => "sound-file",
             Part::Quiet => "quiet-hours",
@@ -1539,7 +1549,7 @@ impl Part {
 
     /// The part of a field by the setting it writes.
     fn of_field(name: &str) -> Option<Part> {
-        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server, Part::Git(GitRow::Instructions), Part::Git(GitRow::Prefix)].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
+        [Part::Command, Part::Folder, Part::Names, Part::Words, Part::SoundFile, Part::Quiet, Part::Server, Part::Git(GitRow::Instructions), Part::Git(GitRow::Prefix)].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
     }
 }
 
@@ -2191,6 +2201,7 @@ impl SettingsScreen {
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
+            Part::Names => visible(&settings.chat_names),
             Part::Words => visible(&word_lines::seam(&settings.voice.words)),
             Part::Model(i) => model_label(i, settings),
             Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => {
@@ -2463,6 +2474,7 @@ impl SettingsScreen {
                         controls.push(play);
                     }
                     Row::Quiet => controls.push((Part::Quiet, at(right, px(150.).min(room), CONTROL))),
+                    Row::Names => controls.push((Part::Names, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL))),
                     Row::Words => {
                         let width = px(word_lines::WIDE).min(room).max(px(190.).min(room));
                         let height = match &self.typing {
@@ -2715,6 +2727,7 @@ impl SettingsScreen {
                     Row::Merged => vec![Part::Merged],
                     Row::NextAfterDone => vec![Part::NextAfterDone],
                     Row::AnswerPages => vec![Part::AnswerPages],
+                    Row::Names => vec![Part::Names],
                     Row::After => vec![Part::After],
                     Row::Voice => vec![Part::Voice],
                     Row::HeardBy if Self::shows(Part::Wants, now).is_empty() => vec![Part::HeardBy],
@@ -2847,6 +2860,7 @@ impl SettingsScreen {
         let settings = now.settings;
         match part {
             Part::Command => settings.command.clone(),
+            Part::Names => settings.chat_names.clone(),
             Part::Words => settings.voice.words.clone(),
             Part::SoundFile => settings.rings.sound_file.clone(),
             Part::Quiet => quiet_words(settings.rings.quiet),
@@ -3559,7 +3573,7 @@ impl SettingsScreen {
                     Part::ModelField(_) => "The model's name, as the service writes it",
                     Part::Server => "http://localhost:8000/v1",
                     Part::Command => "Login shell",
-                    Part::Git(_) => "None yet",
+                    Part::Names | Part::Git(_) => "None yet",
                     Part::SoundFile => "Moonship's tones",
                     // Its format, as its sentence gave it.
                     Part::Quiet => "22:00-08:00",
@@ -3733,6 +3747,7 @@ impl SettingsScreen {
                 Part::Merged => "done-when-merged".to_owned(),
                 Part::NextAfterDone => "next-after-done".to_owned(),
                 Part::AnswerPages => "chat-pages".to_owned(),
+                Part::Names => "chat-names".to_owned(),
                 Part::After => "done-after".to_owned(),
                 Part::RenewedWhen => "renewed-when".to_owned(),
                 Part::ResetsWhen => "resets-when".to_owned(),

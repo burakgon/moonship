@@ -77,6 +77,8 @@ pub(super) enum Offer {
     Work(crate::app::new_work::Do),
     /// One that could not be made leaves the list.
     Dismiss(u64),
+    /// A name for a conversation, made of what was said in it.
+    CallAnew(String, u32),
     /// Another step of a repository in front, by its id, or a look at it;
     /// and one for several of them.
     Step(String, Option<Step>),
@@ -1006,6 +1008,7 @@ impl Viewer {
             None => {}
         }
         menu.add("Rename…", rename);
+        self.anew_item(menu, self.connection.name(), &crate::rows::Row::Terminal(id));
         // What an agent is told to ask or to read this one by.
         menu.add("Copy Terminal Number", Offer::Copy(id.to_string()));
         if shows == Some(true) {
@@ -1121,6 +1124,7 @@ impl Viewer {
                 menu.caption(&bar.row_words(computer, &row));
                 menu.add("Open", Offer::List(away.clone()));
                 self.far_rename_item(&mut menu, computer, workspace);
+                self.anew_item(&mut menu, computer, &row);
                 if let Some(shell) = self.turnable_in(computer, workspace) {
                     self.turn_item(&mut menu, computer, shell);
                 }
@@ -1179,6 +1183,7 @@ impl Viewer {
                 menu.caption(&bar.row_words(&computer, &row));
                 menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
                 self.far_item(&mut menu, &computer, "Rename…", Offer::RenameThere(computer.clone(), row.clone()));
+                self.anew_item(&mut menu, &computer, &row);
                 self.turn_item(&mut menu, &computer, terminal);
                 let several = self.tidy_items(&mut menu, &computer, row.clone(), None);
                 menu.rule();
@@ -1287,6 +1292,7 @@ impl Viewer {
             Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Work(what) => self.page_does(view, what),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
+            Offer::CallAnew(computer, terminal) => self.call_anew(view, &computer, terminal),
             Offer::Step(of, step) => self.take_step(view, &of, step),
             Offer::StepAll(all) => self.take_step_for_all(view, all),
             Offer::Ship(of, pick) => self.ship_pick(view, &of, pick),

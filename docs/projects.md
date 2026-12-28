@@ -602,6 +602,13 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 - **Rename…** in the menu of a row changes its name, on its tab and over its chat
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.
+  The conversation is given the name too, also in its agent's own list, so that
+  it is found by it once its tab is closed.
+- **Name It from What Was Said**, under Rename…, has an agent write the name: the
+  one of the conversation itself, beside it. The row goes by the new one at once,
+  and **Undo** in the corner gives the old one back. **How names are written** in
+  Settings › Chat takes your words for all of them, such as “at most five words,
+  in English”.
 - Files or words dropped on the row of a conversation open it with them in its
   field, on another computer too, for you to write what they are for. Nothing is
   sent, and an agent that sleeps sleeps on.

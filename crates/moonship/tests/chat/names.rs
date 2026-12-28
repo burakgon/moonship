@@ -231,3 +231,43 @@ fn a_name_is_made_of_what_was_said_and_changes_nothing_until_it_is_sent_back() {
     assert!(client.ask(r#"{"do":"name","text":"Son satır düşüyor"}"#).contains(r#""ok":true"#));
     called(&ms, &id, "Son satır düşüyor");
 }
+
+/// From its tab, a name goes to the conversation as well; and one made of what
+/// was said takes its place at once, and gives way again with Undo.
+#[test]
+fn a_tab_that_is_renamed_names_its_conversation_and_a_name_is_made_of_what_was_said_there() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let (id, mut client) = chat(&ms, &["--agent", "claude"]);
+    send(&mut client, "hello there");
+    turn(&mut client, "done");
+    called(&ms, &id, "hello there");
+    let mut app = AppWindow::open_app(&ms);
+    app.ask("resize 1280 800");
+    let shown = app.describe_until(|shown| shown.find("tab", &id).is_some());
+    right_click(&mut app, shown.center("tab", &id), "");
+    assert_eq!(app.ask("context-choose Rename…"), "ok");
+    assert_eq!(app.ask("select-all"), "ok");
+    assert_eq!(app.ask("commit Mend the parser"), "ok");
+    key(&mut app, "down", 0x24, 0, RETURN);
+    client.until(|line| line.contains(r#""title":"Mend the parser""#));
+    std::fs::write(ms.dir.join("home/writes"), "Son satır düşüyor").unwrap();
+    let shown = app.describe_until(|shown| shown.find("tab", &id).is_some());
+    right_click(&mut app, shown.center("tab", &id), "");
+    assert_eq!(app.ask("context-choose Name It from What Was Said"), "ok");
+    client.until(|line| line.contains(r#""title":"Son satır düşüyor""#));
+    called(&ms, &id, "Son satır düşüyor");
+    let deadline = patience();
+    let [x, y, width, height] = loop {
+        let scene = app.ask("describe").replace("\\n", "\n");
+        if scene.lines().any(|line| line.starts_with("toast ") && line.ends_with("Named “Son satır düşüyor” | Undo")) {
+            break app.describe().find("toast", "0").unwrap();
+        }
+        assert!(Instant::now() < deadline, "it never said so: {scene}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // Undo stands at the end of the line.
+    app.click_at((x + width - 40, y + height / 2));
+    client.until(|line| line.contains(r#""title":"Mend the parser""#));
+    called(&ms, &id, "Mend the parser");
+}

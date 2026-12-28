@@ -101,6 +101,7 @@ mod stepping;
 pub(crate) mod takeback;
 mod taken;
 pub(crate) mod cut;
+pub(crate) mod once;
 pub(crate) mod teams;
 pub(crate) mod text;
 mod there;
@@ -1441,6 +1442,11 @@ impl Talks {
     /// Whether the chat of `id` can do `what` now, as its program says.
     pub fn can(&self, route: &Connection, id: u32, what: &str) -> bool {
         self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_some_and(|t| t.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what)))
+    }
+
+    /// Whether its program says that it cannot, where it was opened here.
+    pub fn can_not(&self, route: &Connection, id: u32, what: &str) -> bool {
+        self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_some_and(|t| t.conv.ready && !t.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what)))
     }
 
     /// The options of the chat in Terminal `terminal`: for its menus.

@@ -129,6 +129,7 @@ impl Viewer {
             self.join_repository_item(&mut menu, ws);
             if bar.projects.tasks {
                 menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));
+                self.anew_item(&mut menu, computer, &Row::Workspace(ws.id.clone()));
             }
         }
         // A workspace's row pins its Terminals.

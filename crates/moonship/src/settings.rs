@@ -51,7 +51,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 71] = [
+pub const NAMES: [&str; 72] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -75,6 +75,8 @@ pub const NAMES: [&str; 71] = [
     // A picture of the window in front, by keys that work in every app, and
     // its words with it (0.52).
     "window-picture", "window-picture-words",
+    // How the names that an agent makes from what was said are written (0.52).
+    "chat-names",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -271,6 +273,9 @@ pub struct Settings {
     /// whether what the window says goes along (0.52).
     pub window_picture: bool,
     pub window_words: bool,
+    /// How the names that an agent makes from what was said in a conversation
+    /// are written, in the person's words; empty for its own way (0.52).
+    pub chat_names: String,
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
     pub usage_used: bool,
@@ -316,6 +321,7 @@ impl Default for Settings {
             chat_pages: true,
             window_picture: false,
             window_words: false,
+            chat_names: String::new(),
             usage_used: false,
             git: Default::default(),
         }
@@ -563,6 +569,12 @@ impl Settings {
                 };
                 *(if name == "window-picture" { &mut self.window_picture } else { &mut self.window_words }) = on;
             }
+            "chat-names" => {
+                if value.len() > 2000 || value.chars().any(char::is_control) {
+                    return Err("chat-names is one line of up to 2000 bytes".into());
+                }
+                self.chat_names = value.into();
+            }
             "usage-shows" => {
                 self.usage_used = match value {
                     "left" => false,
@@ -613,6 +625,7 @@ impl Settings {
             "chat-pages" => self.chat_pages = now.chat_pages,
             "window-picture" => self.window_picture = now.window_picture,
             "window-picture-words" => self.window_words = now.window_words,
+            "chat-names" => self.chat_names.clone_from(&now.chat_names),
             "usage-shows" => self.usage_used = now.usage_used,
             _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.keep(name, &now.git),
             "voice" | "voice-language" | "voice-english" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
@@ -680,6 +693,9 @@ impl fmt::Display for Settings {
             if on {
                 writeln!(f, "{name} = on")?;
             }
+        }
+        if !self.chat_names.is_empty() {
+            writeln!(f, "chat-names = {}", self.chat_names)?;
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
@@ -1264,6 +1280,17 @@ mod tests {
         let (kept, told) = Settings::parse("window-picture = yes\nwindow-picture-words = 1\n", &settings);
         assert!(kept.window_picture && kept.window_words);
         assert_eq!(told.iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>(), ["window-picture is on or off, not \"yes\"", "window-picture-words is on or off, not \"1\""]);
+    }
+
+    #[test]
+    fn how_names_are_written_is_one_line_of_ones_own_words() {
+        assert!(Settings::default().chat_names.is_empty() && !Settings::default().to_string().contains("chat-names"));
+        let (settings, told) = Settings::parse("chat-names = At most five words, in Turkish\n", &Settings::default());
+        assert!(told.is_empty() && settings.to_string().contains("\nchat-names = At most five words, in Turkish\n"), "{told:?}");
+        assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()).0, settings);
+        let (kept, told) = Settings::parse(&format!("chat-names = {}\n", "a".repeat(2001)), &settings);
+        assert!(kept.chat_names == settings.chat_names && told[0].1 == "chat-names is one line of up to 2000 bytes", "{told:?}");
+        assert!(Settings::parse("chat-names =\n", &settings).0.chat_names.is_empty());
     }
 
     #[test]

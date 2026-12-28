@@ -115,6 +115,7 @@ mod recents;
 mod row_drops;
 mod teams;
 mod cut;
+mod called;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -697,6 +698,7 @@ fn open(
         talks: Default::default(),
         teams: Default::default(),
         cut_offs: Default::default(),
+        called: Default::default(),
         voice: Default::default(),
         reader: Default::default(),
         voice_remote: None,
@@ -1482,6 +1484,8 @@ pub(super) struct Viewer {
     teams: super::talk::teams::Teams,
     /// The conversations that were cut off, while they are gone on with.
     cut_offs: cut::CutOffs,
+    /// Names on their way to conversations, and those being written.
+    called: called::Called,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
     /// What is read aloud (0.51).
@@ -1754,6 +1758,7 @@ impl Handler for Viewer {
         }
         self.tend_teams(view);
         self.tend_cut_offs(view);
+        self.tend_called(view);
         self.tell_unstarted(view);
         // A picture that was to be opened before it was here.
         self.chat_wants(view);
@@ -4384,9 +4389,13 @@ impl Viewer {
     fn name_work(&mut self, view: View, route: &Connection, id: String, name: String) {
         let (Some(to), Some(bar)) = (self.requests_to(route), self.bar_of(route)) else { return };
         let kept = bar.keeps_names();
+        let first = bar.first_agent(&id, false);
         if let Some(first) = bar.first_agent(&id, kept).filter(|_| !name.trim().is_empty()) {
             let own = if kept { String::new() } else { name.clone() };
             let _ = to.send((Request::Rename { id: first, name: own }, None));
+        }
+        if let Some(first) = first {
+            self.call(view, route, first, &name);
         }
         self.name_workspace(view, route, id, name);
     }
@@ -4396,7 +4405,9 @@ impl Viewer {
     /// is given to the work, which keeps it once the tab is closed.
     fn name_terminal(&mut self, view: View, route: &Connection, id: u32, name: String) {
         let (Some(to), Some(bar)) = (self.requests_to(route), self.bar_of(route)) else { return };
-        match Some(bar).filter(|bar| bar.keeps_names()).and_then(|bar| bar.named_with(id)) {
+        let with = Some(bar).filter(|bar| bar.keeps_names()).and_then(|bar| bar.named_with(id));
+        self.call(view, route, id, &name);
+        match with {
             Some((workspace, own)) if !name.trim().is_empty() => {
                 if own {
                     let _ = to.send((Request::Rename { id, name: String::new() }, None));
