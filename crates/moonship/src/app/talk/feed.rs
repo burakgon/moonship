@@ -1613,9 +1613,12 @@ impl<'a> Builder<'a> {
                 let room = width - indent;
                 let laid = self.laid(item, 0, Lay::Markdown(room));
                 // A long answer before the newest folds, with Show All.
-                let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id) && !self.opened.kept.contains(&item.id);
+                // A plan that was answered is told by its first lines, as a
+                // message of one's own is (0.53).
+                let (most_high, folded) = if item.j.flag("plan") { (LONG_SAID, FOLDED_SAID) } else { (LONG_TEXT, FOLDED_TEXT) };
+                let long = depth == 0 && !item.open() && laid.folds(most_high, folded) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id) && !self.opened.kept.contains(&item.id);
                 let whole = self.opened.whole.contains(&item.id);
-                let height = if long && !whole { FOLDED_TEXT } else { laid.height };
+                let height = if long && !whole { folded } else { laid.height };
                 let there = laid.stands.clone();
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);
                 self.laid_by(Lay::Markdown(room));
@@ -2522,11 +2525,11 @@ mod tests {
         assert_eq!(plan(&build(&c, &mut cache, &opened, 600., 0.)), (whole.0 + 60., whole.1 + 60.));
         opened.noted.insert("p".into(), Noted { waits: true, rooms: vec![] });
         assert_eq!(plan(&build(&c, &mut cache, &opened, 600., 0.)), whole);
-        // Answered it folds as any long answer does, with the notes it has.
+        // Answered it folds to its first lines, with the notes it has.
         opened.noted.insert("p".into(), Noted { waits: false, rooms: vec![Room { id: 1, under: 3, height: 60. }] });
         opened.toggle(&Act::Turn("t".into()));
         let folded = plan(&build(&c, &mut cache, &opened, 600., 0.));
-        assert_eq!(folded, (FOLDED_TEXT, whole.1 + 60.));
+        assert_eq!(folded, (FOLDED_SAID, whole.1 + 60.));
     }
 
     /// A turn that ran tests, as its chat tells it.
