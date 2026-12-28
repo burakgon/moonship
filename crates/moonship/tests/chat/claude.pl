@@ -81,6 +81,9 @@ if (@ARGV == 2 && $ARGV[0] eq 'stop') {
     exit 0;
 }
 if ($resume && !-e $file) {
+    # On both, as the real one: the turn it was to be is none.
+    $| = 1;
+    print qq({"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: $session"],"session_id":"$session"}\n);
     print STDERR "No conversation found with session ID: $session\n";
     exit 1;
 }

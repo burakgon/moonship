@@ -40,6 +40,8 @@ use std::time::{Duration, Instant};
 /// How long `initialize` may take before the agent is taken for lost: a
 /// busy computer and many MCP servers can make it a minute or more.
 const BOOT: Duration = Duration::from_secs(300);
+/// What it says of a conversation it is to resume and has no record of.
+const NO_RECORD: &str = "No conversation found";
 
 #[derive(Debug)]
 struct Block {
@@ -1542,6 +1544,10 @@ impl Claude {
     }
 
     fn result(&mut self, frame: &J) {
+        // It ends with that next, and is begun anew (`is_gone`).
+        if !self.tried_fresh && frame.flag("is_error") && frame.arr("errors").iter().filter_map(J::as_str).any(|error| error.contains(NO_RECORD)) {
+            return;
+        }
         self.spend(frame);
         // Small models help on the way: the conversation's is the largest.
         let window = frame.get("modelUsage").and_then(|u| u.members().iter().filter_map(|(_, m)| m.num("contextWindow")).reduce(f64::max));
@@ -1811,7 +1817,8 @@ impl Claude {
         let unconfirmed: Vec<(String, String)> = self.sent.drain().filter(|(_, (_, started))| !started).map(|(uuid, (item, _))| (uuid, item)).collect();
         // Claude refused the session as it was named: it is started again
         // the other way, with what it was given, as it says.
-        let again = if last.contains("No conversation found") && !self.tried_fresh {
+        let mut held = std::mem::take(&mut self.held);
+        let again = if last.contains(NO_RECORD) && !self.tried_fresh {
             // A resume that found no transcript: begin again under the same
             // id, and say that what came before is not known to Claude.
             self.tried_fresh = true;
@@ -1820,7 +1827,13 @@ impl Claude {
             if self.fork.take().is_some() {
                 self.events.push(Event::Head(J::obj().with("fork", J::Null)));
             }
-            self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
+            let now: Vec<String> = unconfirmed.iter().map(|(_, item)| item.clone()).collect();
+            let words = if self.hands_over(&mut held, &now) {
+                "Claude Code has no record of this conversation on this computer. It was given what was said here, and goes on from there."
+            } else {
+                "Claude Code has no record of this conversation on this computer: it goes on without what was said before."
+            };
+            self.note("warn", words, None);
             true
         } else if last.contains("is already in use") && !self.tried_resume {
             // Claude has it already: it is resumed.
@@ -1832,7 +1845,6 @@ impl Claude {
             false
         };
         if again {
-            let held = std::mem::take(&mut self.held);
             if self.start().is_ok() {
                 self.held = held;
                 for (uuid, item) in unconfirmed {
@@ -1841,6 +1853,7 @@ impl Claude {
                 return;
             }
         }
+        drop(held);
         // Before it was ready nothing was written to it: what it was given
         // was not sent. After, it may have arrived.
         let started = was_ready;

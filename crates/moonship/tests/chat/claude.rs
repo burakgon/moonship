@@ -660,7 +660,8 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     // What was said goes before it: Claude is given all of it once.
     logged(&ms, "turn You are taking over a conversation");
     let turn = quiet(&mut client);
-    assert!(turn.contains("Claude Code has no record of this conversation") && turn.contains("You said: still there?"), "{turn}");
+    assert!(turn.contains("Claude Code has no record of this conversation") && turn.contains("You said: You are taking over"), "{turn}");
+    assert!(!turn.contains("could not finish") && !turn.contains("No conversation found"), "{turn}");
     // The message it was given again is known to have arrived.
     assert!(turn.lines().any(|l| l.contains(r#""text":"still there?""#) && l.contains(r#""state":"sent""#)), "{turn}");
 }
