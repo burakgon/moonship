@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.ChatOption
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.kit.SwitchRow
+import com.bgnresearch.moonship.kit.Type
 
 /** Which profile a chat runs in, and its agent. */
 internal object ChatStart {
@@ -73,7 +75,15 @@ internal fun ChatStartsWith(room: ChatRoom, close: () -> Unit) {
                 modelWhy = model?.why?.let { saidSentences(it) }, effortWhy = effort?.why?.let { saidSentences(it) },
                 tags = "chat-start-model" to "chat-start-effort",
             )
+            // What can be on or off, as the program names it.
+            for (one in SWITCHES.mapNotNull { chat?.option(it) }) {
+                SwitchRow(said(one.name), one.value == "on", Modifier.padding(top = 4.dp), "chat-start-${one.id}", enabled = room.there && !one.locked) { room.option(one.id, if (it) "on" else "off") }
+                (one.why ?: one.choices.firstOrNull { it.id == "on" }?.about)?.let { Text(saidSentences(it), Modifier.padding(horizontal = 16.dp), color = ink.muted, style = Type.small) }
+            }
             if (profile != null && agent != null) PlanSection(host.reading(profile), agent, host.clockNow, Modifier.testTag("chat-start-plan"))
         }
     }
 }
+
+/** The choices of a chat that are on or off. */
+private val SWITCHES = listOf("fast", "ultracode", "thinking")
