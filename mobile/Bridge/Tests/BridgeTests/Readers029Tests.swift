@@ -188,9 +188,9 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(PlanStop(case: .usedUp, until: nil, limit: String(repeating: "é", count: 30)).limit.utf8.count == 48)
         #expect(PlanStop(case: .usedUp, until: nil, limit: "a\u{7}b").limit == "usage limit")
         // As the note of a failed turn tells it, by its name or without one.
-        let note = PlanStop(failure: line(#"{"kind":"limit","until":1800003600000,"name":"5-hour limit"}"#))
+        let note = PlanStop(failure: .object(line(#"{"kind":"limit","until":1800003600000,"name":"5-hour limit"}"#)))
         #expect(note == PlanStop(case: .usedUp, until: 1_800_003_600, limit: "5-hour limit"))
-        #expect(PlanStop(failure: line(#"{"kind":"limit"}"#)) == PlanStop(case: .usedUp, until: nil, limit: PlanStop.unnamed))
+        #expect(PlanStop(failure: .object(line(#"{"kind":"limit"}"#))) == PlanStop(case: .usedUp, until: nil, limit: PlanStop.unnamed))
         // The bell's kind of it.
         let bell = try #require(ListNotices.reading(#"{"notifications":[{"number":1,"kind":"limit","title":"Claude Code reached its 5-hour limit"}]}"#))
         #expect(bell.notifications.first?.kind == .limit)
