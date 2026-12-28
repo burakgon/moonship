@@ -500,16 +500,32 @@ impl Printed {
     }
 
     /// Keeps the end, from the beginning of a line where one is near, in the
-    /// colours that held there, and never from within a code.
+    /// colours that held there, and never from within a code. The code that
+    /// puts those back counts as well: a window takes an output that is longer
+    /// than what it is told of one for all there is, and copied that.
     fn shorten(&mut self) {
-        if self.text.len() <= self.most {
-            return;
+        let (mut start, mut pen, mut room) = (0, Pen::default(), self.most);
+        let mut code = String::new();
+        while self.text.len() - start + code.len() > self.most && start < self.text.len() {
+            let from = std::mem::replace(&mut start, self.beginning(room));
+            pen = pen_after(&self.text[from..start], pen);
+            code = if pen == Pen::default() { String::new() } else { pen.code() };
+            room = self.most.saturating_sub(code.len());
         }
+        if start > 0 {
+            self.left_out += plain(&self.text[..start]).len();
+            self.text.replace_range(..start, &code);
+        }
+    }
+
+    /// Where the last `room` bytes begin: at a line where one is near, else
+    /// at a whole character that is in no code.
+    fn beginning(&self, room: usize) -> usize {
         let b = self.text.as_bytes();
-        let mut start = b.len() - self.most;
+        let mut start = b.len().saturating_sub(room);
         let line = b[start.saturating_sub(1)..].iter().position(|c| *c == b'\n').map(|k| start.saturating_sub(1) + k);
         match line {
-            Some(line) if line < start + self.most.div_ceil(4) => start = line + 1,
+            Some(line) if line < start + room.div_ceil(4) => start = line + 1,
             _ => {
                 if let Some(code) = b[..start].iter().rposition(|c| *c == ESC) {
                     let end = end_of(b, code).map_or(start, |(end, _)| end);
@@ -520,11 +536,7 @@ impl Printed {
                 }
             }
         }
-        let gone = &self.text[..start];
-        let pen = pen_after(gone, Pen::default());
-        self.left_out += plain(gone).len();
-        let kept = self.text.split_off(start);
-        self.text = if pen == Pen::default() { kept } else { pen.code() + &kept };
+        start
     }
 }
 
@@ -673,13 +685,21 @@ mod tests {
         assert_eq!(printed.left_out() + printed.text().len(), lines.concat().len());
         assert!(printed.text().starts_with("line ") && printed.text().ends_with("line 1999\n"), "{}", &printed.text()[..20]);
         assert_eq!(feed(["abcdefgh\nij\nklmnop"], 8).text(), "klmnop");
-        assert_eq!(feed(["\u{1b}[31mred\n", "still red\n", "and here"], 10).text(), "\u{1b}[0;31mand here");
-        // The colour put back can be longer than what went.
-        let mut cut = feed(["\u{1b}[31m!xxxxxxxx"], 8);
-        assert_eq!((cut.text(), cut.left_out()), ("\u{1b}[0;31mxxxxxxxx", 1));
+        assert_eq!(feed(["\u{1b}[31mred\n", "still red\n", "and here"], 16).text(), "\u{1b}[0;31mand here");
+        // The colour put back can be longer than what went, and has its room.
+        let mut cut = feed(["\u{1b}[31m!xxxxxxxx"], 13);
+        assert_eq!((cut.text(), cut.left_out()), ("\u{1b}[0;31mxxxxxx", 3));
         cut.add("\r\u{1b}[Kok");
         assert!(cut.left_out() > 0);
-        assert_eq!(feed(["\u{1b}[31mxxxxxxxx"], 8).left_out(), 0);
+        assert_eq!(feed(["\u{1b}[31;1;31;1;31;1mxxxxxxxx"], 17).left_out(), 0);
+        for most in 40..400 {
+            let lines: String = (0..30).map(|n| format!("\u{1b}[1;38;5;{n};48;2;200;{n};3mline {n}\n")).collect();
+            for text in [lines, format!("\u{1b}[4;38;5;44m{}", "wide ".repeat(100)), format!("\u{1b}[36m{}", "ığ".repeat(200))] {
+                let printed = feed([text.as_str()], most);
+                assert!(printed.text().len() <= most && printed.text().len() + 60 > most && printed.text().starts_with("\u{1b}["), "{most}: {}", printed.text());
+                assert_eq!(printed.left_out(), plain(&text).len() - plain(printed.text()).len());
+            }
+        }
         for most in 1..20 {
             let printed = feed(["aaaa\u{1b}[31mbbbb\u{1b}[0mcccc"], most);
             let words = plain(printed.text()).into_owned();

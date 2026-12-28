@@ -4769,7 +4769,7 @@ mod tests {
         assert!(whole.ends_with(&kept) && kept.len() > OUT_KEPT / 2 && step.str("out").unwrap().len() <= OUT_KEPT + OUT_KEPT / 4);
         let sent = &last.arr("set")[0];
         let shown = letters(sent.str("out").unwrap());
-        assert!(whole.ends_with(&shown) && shown.len() > OUT_SHOWN / 2 && sent.str("out").unwrap().len() < OUT_SHOWN + 20, "{}", sent.str("out").unwrap());
+        assert!(whole.ends_with(&shown) && shown.len() > OUT_SHOWN / 2 && sent.str("out").unwrap().len() <= OUT_SHOWN, "{}", sent.str("out").unwrap());
         // What is left out is told in letters, whatever it was cut from.
         assert_eq!(sent.num("cut"), Some((whole.len() - shown.len()) as f64));
     }
@@ -4794,14 +4794,18 @@ mod tests {
         t.put(step("\u{1b}[?25l⠋ working\r\u{1b}[K 10%\r100%\r\n\u{1b}]0;npm\u{7}\u{1b}[32madded\u{1b}[39m 3 packages\r\n"));
         assert_eq!(t.item("s1").unwrap().str("out"), Some("100%\n\u{1b}[32madded\u{1b}[39m 3 packages\n"));
         t.take_out();
-        t.put(step(&format!("\u{1b}[31m{}", "one more line\n".repeat(600))));
-        let out = t.take_out();
-        let line = J::parse(out.last().unwrap()).unwrap();
-        let item = &line.arr("set")[0];
-        let sent = item.str("out").unwrap();
-        assert!(sent.starts_with("\u{1b}[0;31mone more line\n") && sent.len() <= OUT_SHOWN + 7, "{:?}", &sent[..30]);
-        assert_eq!(item.num("cut"), Some(600. * 14. - (sent.len() - 7) as f64));
-        assert_eq!(t.item("s1").unwrap().str("out").unwrap().len(), 600 * 14 + 5);
+        // With the code that puts them back it is never longer than one
+        // without: by that a window knows that there is more to ask for.
+        for (text, begins) in [("one more line\n".repeat(600), "\u{1b}[0;31mone more line\n"), ("0123456789".repeat(1000), "\u{1b}[0;31m")] {
+            t.put(step(&format!("\u{1b}[31m{text}")));
+            let out = t.take_out();
+            let line = J::parse(out.last().unwrap()).unwrap();
+            let item = &line.arr("set")[0];
+            let sent = item.str("out").unwrap();
+            assert!(sent.starts_with(begins) && sent.len() <= OUT_SHOWN && sent.len() > OUT_SHOWN - 20, "{:?}", &sent[..30]);
+            assert_eq!(item.num("cut"), Some((text.len() - (sent.len() - 7)) as f64));
+            assert_eq!(t.item("s1").unwrap().str("out").unwrap().len(), text.len() + 5);
+        }
     }
 
     #[test]
