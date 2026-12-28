@@ -30,6 +30,8 @@ pub mod prompt;
 pub mod servers;
 pub mod setup;
 pub mod side;
+mod silence;
+mod unstarted;
 pub mod socket;
 pub mod transcript;
 pub mod watch;

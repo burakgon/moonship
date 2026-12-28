@@ -7,6 +7,7 @@ use super::super::Event;
 use super::super::claude::says::recovered;
 use super::super::claude::tries;
 use super::super::prompt;
+use super::super::silence;
 use super::{Follow, now_ms};
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
@@ -24,13 +25,15 @@ pub(super) struct Retried {
     /// What is said of it: which try in words, and when that is; and which.
     said: Option<(String, f64)>,
     tried: u32,
+    /// That nothing came for long, in words.
+    silent: Option<String>,
 }
 
 impl Follow {
     /// Something came of the turn that runs.
     pub(super) fn stirs(&mut self) {
         self.retried.stirred = Some(Instant::now());
-        self.retried.said = None;
+        (self.retried.said, self.retried.silent) = (None, None);
     }
 
     /// What came is an answer after some tries: it says so in its turn.
@@ -56,7 +59,7 @@ impl Follow {
             self.answered_after_all();
         }
         if !self.may_retry() {
-            if self.retried.said.take().is_some() {
+            if self.retried.said.take().is_some() | self.retried.silent.take().is_some() {
                 self.tell_state();
             }
             return;
@@ -66,6 +69,9 @@ impl Follow {
         }
         self.retried.looked = Some(now);
         let Some(screen) = self.screen().ok().filter(|screen| !screen.modes().synchronized) else { return };
+        // That nothing came at all, where the screen says nothing of a try.
+        let since = self.retried.stirred.unwrap_or(now);
+        self.retried.silent = silence::says(since, now);
         let said = prompt::retries(&screen).map(|(why, tried, of, seconds)| {
             let words = tries(why, Some((tried, of)));
             self.retried.tried = tried;
@@ -84,7 +90,7 @@ impl Follow {
     pub(super) fn retries_state(&self) -> [(&'static str, J); 2] {
         match &self.retried.said {
             Some((words, until)) => [("doing", J::from(words.as_str())), ("until", J::from(until.round()))],
-            None => [("doing", J::Null), ("until", J::Null)],
+            None => [("doing", self.retried.silent.as_deref().map_or(J::Null, J::from)), ("until", J::Null)],
         }
     }
 }

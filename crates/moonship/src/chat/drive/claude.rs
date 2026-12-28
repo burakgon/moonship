@@ -638,6 +638,7 @@ impl Claude {
             }
             return;
         };
+        self.heard_from();
         match frame.str("type").unwrap_or_default() {
             "control_response" => self.answered(&frame),
             "control_request" => self.asked(&frame),
@@ -1914,7 +1915,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.live.wake()).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).chain(self.steered_wake()).chain(self.silence_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1934,6 +1935,7 @@ impl Driver for Claude {
         self.servers_tick(now);
         self.asking_tick(now);
         self.steered_tick(now);
+        self.silence_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -1981,6 +1983,8 @@ impl Driver for Claude {
             }
         } else {
             self.ours = vec![uuid.clone()];
+            self.goal_goes_on();
+            self.heard_from();
         }
         self.sent.insert(uuid, (message.id.to_owned(), false));
         self.say(line);

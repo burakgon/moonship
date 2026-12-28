@@ -799,7 +799,8 @@ Terminal's Status stays working, in the words of the newest of those steps. It e
 while the conversation is compacted (that has a line of its own) and at rest. What it says, the first that holds:
 "Stopping…"; "Starting Claude Code"; what the agent waits for or tries again, as it says itself ("Claude is overloaded,
 retrying (3 of 10)", also in a followed chat since 0.53, where it is read off the screen of its Terminal while Claude Code
-shows it there); the main agent's newest step under way, by its `about`, else as in `turn.doing`, with "and 2 more"
+shows it there), or, where Claude Code has said nothing for ten minutes while it waits for an answer, "No answer for 10
+minutes", in tens (0.53); the main agent's newest step under way, by its `about`, else as in `turn.doing`, with "and 2 more"
 where others run beside it, or "Waiting for 3 agents" where all of them are sub-agents; "Thinking", "Writing"; "Waiting for
 Claude" until the first word, thought or step of the turn; "Working" where the Terminal says so and no turn is known. At
 rest, while sub-agents still work in the background: "Waiting for 3 agents", since the first of them began; a server left
