@@ -101,7 +101,7 @@ fn done_leads_to_who_waits_on_another_computer_and_undo_back_to_this_one() {
     agent_reads(&mut app, &other, "waiting back now First look | Which port?");
     app.ask(DONE);
     agent_reads(&mut app, &other, "waiting front now First look | Which port?");
-    assert_eq!(talks(&mut app), [other.clone()]);
+    assert_eq!(talks(&mut app), std::slice::from_ref(&other));
     press_offer(&mut app);
     agent_reads(&mut app, &one, "quiet front now Second look | Ready");
     agent_reads(&mut app, &other, "waiting back now First look | Which port?");
