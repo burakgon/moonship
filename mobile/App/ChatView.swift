@@ -213,6 +213,7 @@ struct ChatView: View {
                     ChatAbreastLine(host: host, terminal: terminal)
                     if let goal = feed.state?.goal, !feed.over { ChatGoalLine(feed: feed, goal: goal) }
                     if !composing { ChatSideStrip(host: host, feed: feed) }
+                    if let put = host.putMark(of: terminal.id) { ChatPutLine(host: host, id: terminal.id, mark: put) }
                     // The least of all: where nothing else stands there.
                     if layer == nil, notice == nil, feed.elsewhere.isEmpty {
                         if let pull = feed.pullInSight {
@@ -961,9 +962,10 @@ private struct ChatAnswerFoot: View {
         let fork = feed.forkable(answer) ? feed.goOnWords(host: host, terminal: terminal, at: answer.id, way: nil) : nil
         let replies = terminal.chatTakesWords && feed.within == nil && !answer.copied.isEmpty
         let reads = feed.readsAloud(answer)
-        if fork != nil || replies || reads || said != nil {
+        let shares = !answer.copied.isEmpty
+        if fork != nil || replies || reads || shares || said != nil {
             Menu {
-                ChatSaidOver(said: said, empty: fork == nil && !replies && !reads) {
+                ChatSaidOver(said: said, empty: fork == nil && !replies && !reads && !shares) {
                     if replies {
                         Button("Reply", systemImage: "arrowshape.turn.up.left") { feed.reply(to: answer) }
                             .accessibilityIdentifier("chat-reply")
@@ -973,6 +975,7 @@ private struct ChatAnswerFoot: View {
                             .accessibilityIdentifier("chat-fork-here")
                     }
                     if reads { ChatAloudItems(answer: answer, feed: feed) }
+                    if shares { ChatShareAnswer(answer: answer) }
                 }
             } label: {
                 Image(systemName: "ellipsis").chatFont(size: 13.5, weight: .medium).foregroundStyle(ink)

@@ -3111,6 +3111,7 @@
 "%@ has a file of that name already. This plan would take its place." = "%@ içinde bu adda bir dosya zaten var. Bu plan onun yerini alır.";
 "Replace" = "Değiştir";
 "Saved in %@ as %@" = "%1$@ içine %2$@ adıyla kaydedildi";
+"Snooze Until…" = "Şu Zamana Kadar Ertele…";
 "That is no longer in this chat." = "Bu artık bu sohbette yok.";
 "Remark on the Quote" = "Alıntıya Not";
 "What you say to it" = "Buna ne demek istersiniz?";
@@ -3120,3 +3121,4 @@
 "Ultracode" = "Ultracode";
 "The same model answers sooner and costs more." = "Aynı model daha çabuk yanıtlar ve daha pahalıdır.";
 "Claude works with many agents by itself." = "Claude kendiliğinden birçok ajanla çalışır.";
+"put.archived" = "Arşivlendi";

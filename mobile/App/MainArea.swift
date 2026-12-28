@@ -391,6 +391,7 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("workspace-pull")
             }
         }
+        if terminal.showsChatView { ChatPutItems(host: host, id: terminal.id, say: fleet.sleepVoice(in: terminal)) }
         Section { TurnItem(host: host, terminal: terminal.id) }
         Section {
             Button("Find", systemImage: "magnifyingglass") {
