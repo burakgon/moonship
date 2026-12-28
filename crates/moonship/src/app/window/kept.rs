@@ -1,7 +1,8 @@
-//! What is done with a conversation besides going on with it: its ID is
-//! copied, the command that resumes it in any terminal and the path of its
-//! record, by the menu of its tab and by its row in Search; and there one that
-//! is closed is deleted for good, once its person said so.
+//! What is done with a conversation besides going on with it: a link to it is
+//! copied, as a message names it, its ID, the command that resumes it in any
+//! terminal and the path of its record, by the menu of its tab and by its row
+//! in Search; and there one that is closed is deleted for good, once its person
+//! said so.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::conversations::Conversation;
@@ -9,6 +10,7 @@ use crate::app::finder::look::{self, Told};
 use crate::app::icons::Icon;
 use crate::app::projects;
 use crate::app::question::{Question, Tone, Words};
+use crate::app::talk::pills::Talked;
 use crate::conversations::look::{by_command, kept_apart};
 
 /// Which one: as its computer lists it, or the one a Terminal there holds.
@@ -21,6 +23,8 @@ pub(super) enum Which {
 /// What of it is copied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
+    /// How a message says it, for another agent to read it by.
+    Link,
     Id,
     Resume,
     Record,
@@ -29,7 +33,7 @@ pub(super) enum Part {
 /// What its computer was asked.
 #[derive(Default)]
 pub(super) struct Kept {
-    copying: Option<(Part, mpsc::Receiver<Result<Told, String>>)>,
+    copying: Option<(Part, Talked, mpsc::Receiver<Result<Told, String>>)>,
     deleting: Vec<Deleting>,
 }
 
@@ -46,6 +50,7 @@ impl Viewer {
         let journal = matches!(which, Which::Listed(conversation) if conversation.journal);
         let mut parts = Menu::new();
         let mut add = |title: &str, part: Part| parts.add(title, Offer::CopyOf(route.clone(), Box::new(which.clone()), part));
+        add("Link", Part::Link);
         add("ID", Part::Id);
         if by_command(agent) && !journal {
             add("Resume Command", Part::Resume);
@@ -58,8 +63,18 @@ impl Viewer {
 
     /// Copies it once its computer said it.
     pub(super) fn copy_of(&mut self, view: View, route: Connection, which: Which, part: Part) {
-        if let (Which::Listed(conversation), Part::Id) = (&which, part) {
-            return self.copy_and_say(view, &conversation.id);
+        let (name, agent) = match &which {
+            Which::Listed(conversation) => (conversation.title.clone(), conversation.agent.clone()),
+            Which::Open(id) => {
+                let Some(bar) = self.bar_at(&route) else { return };
+                let agent = bar.agent_in(*id).map(|agent| agent.chat_name().to_owned());
+                (bar.name(*id).into_owned(), agent.unwrap_or_default())
+            }
+        };
+        let mut link = Talked { name, on: route.remote().then(|| route.name().to_owned()), agent, session: String::new() };
+        if let (Which::Listed(conversation), Part::Id | Part::Link) = (&which, part) {
+            link.session.clone_from(&conversation.id);
+            return self.copy_and_say(view, &if part == Part::Id { link.session } else { link.words() });
         }
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
@@ -73,7 +88,7 @@ impl Viewer {
             }
         });
         match asking {
-            Ok(_) => self.kept.copying = Some((part, rx)),
+            Ok(_) => self.kept.copying = Some((part, link, rx)),
             Err(_) => self.tell_failure(view, look::UNREAD),
         }
     }
@@ -138,11 +153,12 @@ impl Viewer {
 
     /// Takes what the computers answered.
     pub(super) fn tend_kept(&mut self, view: View) {
-        if let Some((part, answer)) = &self.kept.copying {
+        if let Some((part, _, answer)) = &self.kept.copying {
             let (part, told) = (*part, answer.try_recv());
             if !matches!(told, Err(mpsc::TryRecvError::Empty)) {
-                self.kept.copying = None;
-                match told.unwrap_or_else(|_| Err(look::UNREAD.into())).and_then(|told| part.of(&told)) {
+                let link = self.kept.copying.take().map(|(_, link, _)| link);
+                let words = told.unwrap_or_else(|_| Err(look::UNREAD.into())).and_then(|told| part.of(&told));
+                match words.map(|words| link.filter(|_| part == Part::Link).map(|link| Talked { session: words.clone(), ..link }.words()).unwrap_or(words)) {
                     Ok(words) => self.copy_and_say(view, &words),
                     Err(why) => self.tell_failure(view, &why),
                 }
@@ -191,6 +207,8 @@ impl Part {
     /// This part of what its computer told: why there is none, else.
     fn of(self, told: &Told) -> Result<String, String> {
         let (words, none) = match self {
+            // What it is read by.
+            Part::Link => (&told.id, "Nothing was said in this conversation yet."),
             Part::Id => (&told.id, "This conversation has no ID yet."),
             Part::Resume => (&told.resume, "No command resumes this conversation."),
             Part::Record => (&told.record, "This conversation has no file of its own."),

@@ -793,10 +793,13 @@ until you type.
   **Agents open as** in Settings says **Chat**, else in a terminal with the
   agent's own command.
 - **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a
-  Terminal**, as far as the agent can. **Copy Conversation** there copies its
-  **ID**, the **Resume Command** that goes on with it in any terminal of its
+  Terminal**, as far as the agent can. **Copy Conversation** there copies a
+  **Link** to it, the words a message names it with: paste them into another
+  conversation and that agent can read this one, and a press on them opens it.
+  Or its **ID**, the **Resume Command** that goes on with it in any terminal of its
   computer, in its folder and its profile, or the **Path of Its Record**, the
-  file its agent keeps it in. The menu of the tab of an open one has the same.
+  file its agent keeps it in. The menu of the tab of an open one has the same, and
+  the “…” at the head of its chat has **Copy Link**.
 - **Delete…** in that menu deletes one for good, once you say so: what its
   agent and Moonship keep of it goes to the Trash of its computer. The files it
   changed stay as they are. One that is open in a tab or runs elsewhere is not

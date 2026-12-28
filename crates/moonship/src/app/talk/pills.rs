@@ -444,6 +444,23 @@ impl Talked {
         Worded::read(words)?.talked()
     }
 
+    /// `text` as it goes into a message for `computer`: a link to a
+    /// conversation of that one, copied here, is read there without a way to
+    /// it.
+    pub fn told_on(text: &str, computer: &str) -> Option<String> {
+        let mut told = String::new();
+        let mut from = 0;
+        for (at, _) in text.match_indices('“').filter(|_| text.len() <= LONG) {
+            let there = Worded::read(&text[at..]).filter(|worded| at >= from && worded.on().is_some_and(|(on, _)| on == Some(computer)));
+            if let Some((long, talked)) = there.and_then(|worded| Some((worded.long, worded.talked()?))) {
+                told.push_str(&text[from..at]);
+                told.push_str(&Talked { on: None, ..talked }.words());
+                from = at + long;
+            }
+        }
+        (from > 0).then(|| told + &text[from..])
+    }
+
     /// What is said of it to who points at it.
     fn says(&self) -> String {
         let with = Agent::offered(&self.agent).map_or(String::new(), |agent| format!(" with {}", agent.title()));
@@ -659,6 +676,10 @@ mod tests {
         let long = Talked { name: "word ".repeat(40), ..blanks };
         assert_eq!(long.words().split_once('”').unwrap().0.chars().count(), 1 + 79 + 1);
         assert!(named(&known, "“Mend” (moonship chat read claude) “Mend” (moonship chat send claude:1 “Mend” (see claude:1)").is_empty());
+        // Pasted for its own computer it is one of there.
+        let both = format!("As {there} and {here}, on “workbench” (moonship --on workbench).");
+        assert_eq!(Talked::told_on(&both, "workbench").unwrap(), both.replacen("--on workbench ", "", 1));
+        assert!(Talked::told_on(&both, "studio").is_none() && Talked::told_on(here, "local").is_none());
     }
 
     /// A computer and an agent are told by the command that reaches them.

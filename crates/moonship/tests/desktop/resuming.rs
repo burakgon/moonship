@@ -24,7 +24,7 @@ const MENU_ITEM: &str = "item Resume a Conversation…\tcommand:\ty\t100000\t83"
 
 /// What the menu of one offers besides going on with it, whose agent keeps it
 /// in a file of its own; what its submenu has stands at the end.
-const REST: [&str; 4] = ["Delete…", "ID", "Resume Command", "Path of Its Record"];
+const REST: [&str; 5] = ["Delete…", "Link", "ID", "Resume Command", "Path of Its Record"];
 
 /// The key Search names for it.
 const KEY: &str = if cfg!(target_os = "macos") { "⌘Y" } else { "Ctrl+Shift+Y" };
@@ -164,7 +164,7 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     // file of its own: nothing else is offered.
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume in a Terminal", "ID", "Resume Command"]);
+    assert_eq!(app.menu(), ["Resume in a Terminal", "Link", "ID", "Resume Command"]);
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RETURN, 0);
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains(&format!("\npane {chat} ")));
@@ -354,6 +354,8 @@ fn one_is_copied_by_its_id_its_command_and_its_record_and_deleted_once_it_is_sai
         until(|| !app.menu().is_empty());
         app.choose(offer);
     };
+    offers(&mut app, "Link");
+    until(|| app.ask("pasteboard").trim() == format!("ok “Flaky bridge test” (moonship chat read claude:{ONE})"));
     offers(&mut app, "ID");
     until(|| app.ask("pasteboard").trim() == format!("ok {ONE}"));
     offers(&mut app, "Resume Command");
@@ -369,6 +371,9 @@ fn one_is_copied_by_its_id_its_command_and_its_record_and_deleted_once_it_is_sai
     assert!(menu.ends_with(&REST[1..].iter().map(|item| (*item).to_owned()).collect::<Vec<_>>()) && !menu.contains(&"Delete…".to_owned()), "{menu:?}");
     app.choose("Resume Command");
     until(|| app.ask("pasteboard").trim() == format!("ok cd {orbit} && codex resume {codex}"));
+    app.menu_of(&format!("tab {terminal}"));
+    app.choose("Link");
+    until(|| app.ask("pasteboard").trim().ends_with(&format!("(moonship chat read codex:{codex})")));
     app.ask("command 83");
     listed(&mut app, 5);
     send_key(&mut app, DOWN, 0);
@@ -549,7 +554,7 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     app.ask("command 83");
     assert_eq!(listed(&mut app, 2), ["*Quiet the import | Gemini CLI | 3m", "Flaky bridge test | Claude Code | 12m"]);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume as a Chat", "Delete…", "ID", "Path of Its Record"]);
+    assert_eq!(app.menu(), ["Resume as a Chat", "Delete…", "Link", "ID", "Path of Its Record"]);
     send_key(&mut app, ESCAPE, 0);
     // Found by what was said alone: under its head, each with who said it.
     app.search("jitter");

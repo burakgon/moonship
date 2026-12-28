@@ -87,6 +87,13 @@ impl Viewer {
         {
             menu.keyed("Show Terminal", Offer::Show(id, false), Command::SwitchForm);
         }
+        // For another agent to read it by, as its words name it in a message.
+        if let Some(bar) = &self.bar
+            && bar.projects.conversations
+            && self.talks.has_answer(route, id)
+        {
+            menu.add("Copy Link", Offer::CopyOf(route.clone(), Box::new(super::kept::Which::Open(id)), super::kept::Part::Link));
+        }
         // What the agent's program does to the conversation itself.
         let (compact, clear) = (self.talks.can(route, id, "compact"), self.talks.can(route, id, "clear"));
         if compact || clear {

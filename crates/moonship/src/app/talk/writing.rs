@@ -1797,6 +1797,8 @@ impl Talk {
         if self.paste_on_card(text) {
             return;
         }
+        let told = super::pills::Talked::told_on(text, self.route.name());
+        let text = told.as_deref().unwrap_or(text);
         if !self.helper() && !self.writes_apart() && !self.composer.editor.in_code() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
