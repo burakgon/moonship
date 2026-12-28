@@ -5,6 +5,8 @@
 //! client asks for the list, and as long as somebody is there and one works.
 
 use super::super::drive::Driver;
+use super::super::drive::claude::tools::{AGENT, RUN};
+use super::super::drive::flows;
 use super::super::drive::nested::{All, Nested};
 use super::{J, PAGE_BYTES, Talk, wire};
 use std::collections::HashMap;
@@ -34,7 +36,17 @@ pub(super) struct Others {
     /// Somebody who is there has the list, and what becomes of them is told
     /// nowhere else.
     listed: bool,
+    /// The steps that began a run of a workflow, by Claude's names for those
+    /// (0.53), and how many of the last items were looked through for
+    /// them.
+    runs: HashMap<String, String>,
+    sought: usize,
+    /// Somebody is there.
+    pub here: bool,
 }
+
+/// The most runs that are looked at, the newest.
+const RUNS: usize = 16;
 
 impl Others {
     pub fn wake(&self) -> Option<Instant> {
@@ -56,7 +68,20 @@ impl Others {
         }
     }
 
-    fn look(&mut self, all: All) {
+    /// Step `item` began a run of a workflow: its members are looked for. One
+    /// that is taken up again is the newest step's.
+    pub fn begins_run(&mut self, item: &J) {
+        let run = item.get(AGENT).and_then(|agent| agent.str(RUN));
+        if let Some((run, step)) = run.zip(item.str("id")) {
+            self.runs.insert(run.to_owned(), step.to_owned());
+            if self.here {
+                self.due = Some(Instant::now());
+            }
+        }
+    }
+
+    fn look(&mut self, mut all: All) {
+        all.runs = self.runs.clone();
         let mut nested = self.known.take().unwrap_or_default();
         let (tell, heard) = mpsc::channel();
         let look = move || {
@@ -73,6 +98,7 @@ impl Talk {
     /// The list of them all. None where that is answered later, by its key.
     pub(super) fn agents(&mut self, key: &str, driver: &mut dyn Driver) -> Option<Result<J, String>> {
         let Some(all) = driver.sub_agents() else { return Some(Ok(self.all_agents())) };
+        self.finds_runs(usize::MAX);
         let others = &mut self.within.others;
         if others.heard.is_none() {
             others.look(all);
@@ -100,15 +126,19 @@ impl Talk {
             let works = known.as_ref().is_some_and(Nested::works);
             others.known = known;
             let ids: Vec<String> = news.iter().filter_map(|step| step.str("id").map(str::to_owned)).collect();
+            let runs = !others.runs.is_empty();
             others.steps.extend(ids.iter().cloned().zip(news));
-            others.due = (follows && (works || own)).then(|| now + OFTEN);
+            others.due = ((follows || runs) && (works || own)).then(|| now + OFTEN);
             let waiting = std::mem::take(&mut others.waiting);
             // Who has the list already is told what is another in it.
-            let had = std::mem::replace(&mut others.listed, follows);
+            let had = std::mem::replace(&mut others.listed, follows || runs);
             let told: Vec<J> = ids.iter().filter(|_| had).filter_map(|id| self.other(id)).map(|step| wire(&step)).collect();
             if !told.is_empty() {
                 self.flush_growth();
                 self.line(J::obj().with("set", J::Arr(told)));
+            }
+            if runs {
+                self.flows_told(&ids);
             }
             for key in waiting {
                 let all = self.all_agents();
@@ -119,6 +149,33 @@ impl Talk {
             if let Some(all) = driver.sub_agents() {
                 others.look(all);
             }
+        }
+    }
+
+    /// Looks for the runs of workflows among the last `most` items, once.
+    pub(super) fn finds_runs(&mut self, most: usize) {
+        let from = self.entries.len().saturating_sub(most);
+        if self.within.others.sought >= most {
+            return;
+        }
+        let steps: Vec<J> = (from..self.entries.len()).rev().filter(|&index| self.marks_of(index).agent()).filter_map(|index| self.item(&self.entries[index].id)).filter(|step| step.get(AGENT).is_some_and(|agent| agent.str(RUN).is_some())).take(RUNS).collect();
+        self.within.others.sought = most;
+        // The oldest first: a run belongs to the step that took it up last.
+        for step in steps.iter().rev() {
+            self.within.others.begins_run(step);
+        }
+    }
+
+    /// What the steps of the runs say of their members, where some of those,
+    /// by `ids`, are another than they were.
+    fn flows_told(&mut self, ids: &[String]) {
+        let mut steps: Vec<String> = ids.iter().filter_map(|id| self.within.others.get(id)?.str("in").map(str::to_owned)).filter(|step| self.within.others.runs.values().any(|of| of == step)).collect();
+        steps.sort_unstable();
+        steps.dedup();
+        for step in steps {
+            let members: Vec<&J> = self.within.others.steps.values().filter(|member| member.str("in") == Some(&step)).collect();
+            let flow = flows::told(&members);
+            self.learns_of(&step, J::obj().with("flow", flow));
         }
     }
 
@@ -231,7 +288,7 @@ mod tests {
             Lies::At(Place { path: self.0.of(name), folder: "/orbit".into(), steps: vec![(step.str("id").unwrap_or_default().to_owned(), 0.0)] })
         }
         fn sub_agents(&mut self) -> Option<All> {
-            Some(All { kept: side::folder(&self.0.main()), folder: "/orbit".into(), steps: HashMap::new() })
+            Some(All { kept: side::folder(&self.0.main()), folder: "/orbit".into(), ..All::default() })
         }
     }
 
@@ -319,6 +376,46 @@ mod tests {
         assert_eq!(asks(&mut t, &mut there, "k3", r#""do":"item","id":"n2""#).get("item").and_then(|item| item.str("what")), Some("Read the parser"));
         // The conversation itself has none of them.
         assert_eq!(told(asks(&mut t, &mut there, "k4", r#""do":"page""#).arr("items")).len(), 2);
+    }
+
+    /// A run of a workflow: its step says how far the phases are, without
+    /// anybody asking for a list, and each member opens from there.
+    #[test]
+    fn the_step_of_a_workflow_tells_its_members_as_they_come_and_they_open() {
+        let records = Records::new("agents-flow");
+        let folder = side::folder(&records.main()).join("workflows/wf_1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let journal = |lines: &[&str]| std::fs::write(folder.join("journal.jsonl"), lines.join("\n")).unwrap();
+        let began = r#"{"type":"started","agentId":"m1","label":"review:parser","phase":"Review"}"#;
+        journal(&[began]);
+        std::fs::write(folder.join("agent-m1.jsonl"), asked(3, "Look") + &says(9, "It is fine.")).unwrap();
+        let mut t = talk("agents-flow");
+        t.told.set("follows", true);
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1000}"#));
+        let mut run = step("w", "review-orbit", "doing", 1.0);
+        run.set("agent", J::obj().with("run", "wf_1"));
+        t.put(run);
+        // Nobody is there: nothing is looked at.
+        assert_eq!(t.within.others.wake(), None);
+        t.looked_at(1);
+        let mut there = There(&records);
+        let later = |seconds: u64| Instant::now() + Duration::from_secs(seconds);
+        looks(&mut t, &mut there, later(1));
+        let flow = |t: &mut Talk| t.item("w").unwrap().get("agent").and_then(|agent| agent.get("flow")).map(J::text).unwrap_or_default();
+        assert!(flow(&mut t).starts_with(r#"[{"name":"Review","had":1,"done":0,"failed":0,"members":[{"id":"flow-m1","what":"review:parser","state":"doing""#), "{}", flow(&mut t));
+        let told = wire(&t.item("w").unwrap());
+        assert!(told.get("agent").unwrap().str("run").is_none());
+        journal(&[began, r#"{"type":"result","agentId":"m1","result":"Fine."}"#]);
+        looks(&mut t, &mut there, later(4));
+        assert!(flow(&mut t).contains(r#""done":1"#), "{}", flow(&mut t));
+        let step = asks(&mut t, &mut there, "k1", r#""do":"item","id":"flow-m1""#);
+        assert_eq!(step.get("item").map(|item| (item.str("in"), item.str("out"), item.str("turn"))), Some((Some("w"), Some("Fine."), Some("t1"))));
+        t.looked_at(0);
+        looks(&mut t, &mut there, later(60));
+        assert_eq!(t.within.others.wake(), None);
+        // Somebody comes again: it is found, and looked at once more.
+        t.looked_at(1);
+        assert!(t.within.others.wake().is_some());
     }
 
     #[test]

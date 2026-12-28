@@ -32,6 +32,9 @@ const LOOK: u64 = 1 << 20;
 const MOST: usize = 16;
 /// How far behind a step the first of what is in it stands.
 const NEAR: usize = 200;
+/// How many of the last items are looked through for runs of workflows as
+/// somebody comes.
+const NEAR_RUNS: usize = 400;
 /// How much of what it was given goes with its step; `item` has all of it.
 const TASK: usize = 300;
 
@@ -115,6 +118,7 @@ impl Within {
 pub(super) fn told(mut step: J) -> J {
     let Some(mut agent) = step.get(AGENT).cloned().filter(|_| step.str("verb") == Some("agent")) else { return step };
     agent.remove("id");
+    agent.remove(tools::RUN);
     if let Some(task) = agent.str("task").filter(|task| task.len() > TASK).map(|task| task.chars().take(TASK).collect::<String>()) {
         agent.set("task", task);
     }
@@ -126,6 +130,7 @@ pub(super) fn told(mut step: J) -> J {
 pub(super) fn whole(mut step: J) -> J {
     if let Some(mut agent) = step.get(AGENT).cloned() {
         agent.remove("id");
+        agent.remove(tools::RUN);
         step.set(AGENT, agent);
     }
     step
@@ -523,6 +528,7 @@ impl Talk {
         }
         self.within.stirred = true;
         self.within.others.stirred(Instant::now());
+        self.within.others.begins_run(&item);
         if let Some(mut agent) = item.str("id").and_then(|id| self.item(id)).and_then(|old| old.get(AGENT).cloned()) {
             for (key, value) in item.get(AGENT).map(J::members).unwrap_or_default() {
                 agent.set(key, value.clone());
@@ -566,6 +572,9 @@ impl Talk {
         if count == 0 {
             self.within.open.clear();
             self.forget_agents();
+        } else {
+            self.within.others.here = true;
+            self.finds_runs(NEAR_RUNS);
         }
     }
 }

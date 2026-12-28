@@ -2690,3 +2690,14 @@ The list of repositories could not be read.	Depoların listesi okunamadı.
 It was left as it is: %s	Olduğu gibi bırakıldı: %s
 Uses %s GB; this Mac is short of memory.	%s GB kullanıyor; bu Mac’te bellek azaldı.
 Uses %s GB; this computer is short of memory.	%s GB kullanıyor; bu bilgisayarda bellek azaldı.
+Running a workflow	İş akışı çalıştırıyor
+Ran a workflow	İş akışı çalıştırdı
+Running a workflow %s	İş akışı çalıştırıyor: %s
+Running a workflow: %s	İş akışı çalıştırıyor: %s
+Ran a workflow: %s	İş akışı çalıştırdı: %s
+Update %s on its computer, then send again.	%s programını kendi bilgisayarında güncelleyip yeniden gönderin.
+This %s is too old for this chat.	Bu %s sürümü bu sohbet için fazla eski.
+Update it, then send again.	Güncelleyip yeniden gönderin.
+There is no plan in that message.	O mesajda plan yok.
+This chat has no folder to save it in.	Bu sohbetin onu kaydedecek bir klasörü yok.
+The plan was not saved in %1$s (%2$s).	Plan %1$s klasörüne kaydedilemedi (%2$s).

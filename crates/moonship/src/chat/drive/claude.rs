@@ -1015,7 +1015,7 @@ impl Claude {
         {
             item.set("exit", code);
         }
-        if matches!(name.as_str(), "Agent" | "Task")
+        if matches!(name.as_str(), "Agent" | "Task" | "Workflow")
             && let Some(Said::Report(report)) = said
             && let report = report.trim()
             && !report.is_empty()
@@ -2435,7 +2435,7 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
         "Skill" if !failed && content.starts_with("Launching skill") => item.set(crate::chat::ran::TAME, true),
         // A sub-agent's report alone, never the words Claude wraps it
         // in for itself; none where the report is inside the step.
-        "Task" | "Agent" => {
+        "Task" | "Agent" | "Workflow" => {
             tools::learns(&mut item, tools::told_of(result));
             let report = report_of(result, &content);
             if !report.is_empty() && said.is_none_or(|said| said.trim() != report) {

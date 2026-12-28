@@ -68,6 +68,11 @@ pub fn record_of(record: &Path, name: &str) -> Option<PathBuf> {
     if !valid(name) || own.is_file() {
         return valid(name).then_some(own);
     }
+    // A member of a workflow's run is kept with that.
+    let runs = std::fs::read_dir(folder(record).join("workflows")).into_iter().flatten().flatten();
+    if let Some(member) = runs.map(|run| run.path().join(&file)).find(|path| path.is_file()) {
+        return Some(member);
+    }
     let beside = std::fs::read_dir(record.parent()?).ok()?.flatten().map(|entry| entry.path().join("subagents").join(&file));
     beside.into_iter().find(|path| path.is_file())
 }
@@ -353,7 +358,7 @@ pub(super) fn step_at(steps: &[(String, f64)], when: f64) -> Option<&str> {
 
 /// What a member of a workflow is given, without the words Claude Code puts
 /// around it.
-fn unframed(words: &str) -> String {
+pub(super) fn unframed(words: &str) -> String {
     let framed = words.starts_with("[Workflow harness").then(|| words.split_once(":\n")).flatten();
     match framed {
         Some((_, task)) => task.lines().map(|line| line.strip_prefix("  ").unwrap_or(line)).collect::<Vec<_>>().join("\n"),

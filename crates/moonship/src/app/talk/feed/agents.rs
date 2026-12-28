@@ -4,6 +4,7 @@
 //! once all are over.
 
 use super::*;
+use crate::chat::js::J;
 
 /// How many sub-agents begun in a row are one line, and how many of more are
 /// in sight under it while they work.
@@ -11,6 +12,8 @@ const GROUP: usize = 3;
 const SEEN: usize = 5;
 /// The part of the first of them that the line over them is.
 const ALL: u8 = 12;
+/// The part of its step that the first member of a workflow is.
+const MEMBER: u8 = 60;
 
 /// What a Stop in `row` ends, as `Act::Halt` has it: its step, or all of the
 /// sub-agents the row is the line over.
@@ -64,6 +67,43 @@ fn states(group: &[&Item]) -> String {
     let states = [(of("done"), "done"), (of("doing"), "working"), (of("failed"), "failed"), (of("stopped"), "stopped"), (of("refused"), "not allowed")];
     let words: Vec<String> = states.iter().filter(|(n, _)| *n > 0).map(|(n, word)| format!("{n} {word}")).collect();
     if words.len() == 1 && matches!(group[0].str("state"), "done" | "doing") { String::new() } else { words.join(", ") }
+}
+
+/// Whether the step of sub-agent `item` is a run of a workflow, which has many.
+fn is_flow(item: &Item) -> bool {
+    item.j.get("agent").is_some_and(|agent| agent.get("flow").is_some()) || item.str("title").ends_with(" a workflow")
+}
+
+/// Whether what a workflow came back with is data for its agent.
+pub(super) fn is_data(item: &Item) -> bool {
+    !flow(item).is_empty() && [item.str("came"), item.str("out")].iter().any(|said| said.trim_start().starts_with(['{', '[']))
+}
+
+fn flow(item: &Item) -> &[J] {
+    item.j.get("agent").map(|agent| agent.arr("flow")).unwrap_or_default()
+}
+
+/// How far the phases of a workflow are: "Review 5 of 5, 1 failed · Verify 1 of 3".
+pub(super) fn phases(item: &Item) -> Option<String> {
+    let count = |phase: &J, key: &str| phase.num(key).unwrap_or(0.).max(0.);
+    let one = |phase: &J| {
+        let name = phase.str("name").filter(|name| !name.is_empty()).unwrap_or("Sub-agents");
+        let over = count(phase, "done") + count(phase, "failed");
+        let failed = Some(count(phase, "failed")).filter(|n| *n > 0.).map_or(String::new(), |n| format!(", {n} failed"));
+        format!("{} {over} of {}{failed}", visible(name), count(phase, "had"))
+    };
+    let all: Vec<String> = flow(item).iter().map(one).collect();
+    (!all.is_empty()).then(|| all.join(" · "))
+}
+
+/// The step of a member of a workflow, by its id, as the step of the run tells
+/// it: enough to open its conversation.
+pub fn member(c: &Conversation, id: &str) -> Option<J> {
+    fn of<'c>(item: &'c Item, id: &str) -> Option<(&'c Item, J)> {
+        flow(item).iter().flat_map(|phase| phase.arr("members")).find(|member| member.str("id") == Some(id)).map(|member| (item, member.clone()))
+    }
+    let (run, member) = c.items.iter().rev().filter(|item| is_agent(item)).find_map(|item| of(item, id))?;
+    Some(member.with("kind", "step").with("verb", "agent").with("in", run.id.as_str()).with("turn", run.turn.as_deref().unwrap_or_default()).with("at", run.j.num("at").unwrap_or_default()).with("agent", J::obj().with("opens", true)))
 }
 
 /// The sign of a sub-agent that is over, or of several.
@@ -141,6 +181,39 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The members of a workflow under its line, by their phases: each opens
+    /// its conversation.
+    pub(super) fn members(&mut self, item: &'a Item, depth: usize, indent: f64) {
+        let (left, room) = (indent + 25., self.width - indent - 25.);
+        let (mut part, mut more) = (MEMBER, 0.);
+        for phase in flow(item) {
+            let members = phase.arr("members");
+            more += phase.num("had").unwrap_or(0.) - members.len() as f64;
+            for member in members.iter().take((u8::MAX - part) as usize) {
+                let state = member.str("state").unwrap_or_default();
+                let spins = state == "doing";
+                let (icon, ink) = sign(state == "failed", state == "stopped");
+                let time = if spins { member.num("began").filter(|began| *began > 1e12).map(|began| self.now - began) } else { member.num("ms") };
+                let mut right: Vec<(String, Ink)> = time.filter(|ms| *ms >= 1000.).map(|ms| (super::took(ms), Ink::Tertiary)).into_iter().collect();
+                if matches!(state, "failed" | "stopped") {
+                    right.insert(0, (state.to_owned(), ink));
+                }
+                let name = member.str("what").map(visible).filter(|name| !name.is_empty()).unwrap_or_else(|| "Sub-agent".into());
+                fit(room, &page::cut(Style::Tab, &name, 120, 1.), &mut right, false);
+                let (_, to) = step_room(room, "", &right, false);
+                let verb = page::cut(Style::Tab, &name, (to - TOLD).max(24.) as i32, 1.);
+                let what = phase.str("name").map(visible).unwrap_or_default();
+                let body = Body::Step { icon, ink, verb, told: false, what, letters: letters("agent"), right, depth: depth + 1, opens: true, open: false, spins, stop: false, talks: false };
+                let act = member.str("id").map(|id| Act::Aside(id.to_owned()));
+                self.push(item, part, Kind::Step, 28., left, room, body, act);
+                part += 1;
+            }
+        }
+        if more > 0. {
+            self.push(item, 22, Kind::Fold, 28., left, room, Body::Fold { label: format!("{more} more in Sub-agents"), open: false, warn: false }, None);
+        }
+    }
+
     /// What a sub-agent came back with, under its line: an answer, which reads
     /// as any other, and a long one from its beginning.
     pub(super) fn report(&mut self, item: &'a Item, indent: f64) {
@@ -172,9 +245,13 @@ impl<'a> Builder<'a> {
                 Some(if own { words } else { format!("{} {words}", last.str("title")).trim().to_owned() })
             })
         };
-        let says = if state == "doing" { does() } else { item.j.str("came").map(str::to_owned) };
+        let flow = phases(item);
+        // What a workflow comes back with is often data, which says nothing in a line.
+        let came = item.j.str("came").filter(|_| !is_data(item)).map(str::to_owned);
+        let says = if state == "doing" { flow.or_else(does) } else { came.or(flow) };
         let says = says.map(|says| visible(says.trim())).filter(|says| !says.is_empty());
-        let what = if alone { std::iter::once("Sub-agent".to_owned()).chain(says).collect::<Vec<_>>().join(" · ") } else { says.unwrap_or_default() };
+        let kind = if is_flow(item) { "Workflow" } else { "Sub-agent" };
+        let what = if alone { std::iter::once(kind.to_owned()).chain(says).collect::<Vec<_>>().join(" · ") } else { says.unwrap_or_default() };
         (icon, ink, task(item), what)
     }
 }
@@ -190,6 +267,23 @@ mod tests {
 
     fn rows(steps: &[String], end: &str, opened: &Opened) -> Vec<String> {
         rows_of(&steps.iter().map(String::as_str).collect::<Vec<_>>(), end, opened)
+    }
+
+    #[test]
+    fn a_workflow_says_how_far_its_phases_are_and_opened_has_its_members_each_with_its_conversation() {
+        let set = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":1},{"id":"w","kind":"step","turn":"t","at":2,"verb":"agent","title":"Running a workflow","what":"review-orbit","state":"doing","began":1999999940000,"agent":{"flow":[{"name":"Review","had":2,"done":1,"failed":1,"members":[{"id":"flow-1","what":"review:parser","state":"done","ms":12000},{"id":"flow-2","what":"review:notes","state":"failed"}]},{"name":"Verify","had":3,"done":0,"failed":0,"members":[{"id":"flow-3","what":"verify:all","state":"doing"}]}]}}]}"#;
+        let conv = conversation(&[set]);
+        let line = |opened: &Opened| {
+            let built = build(&conv, &mut Cache::default(), opened, 700., 2_000_000_000_000.);
+            built.rows.iter().filter_map(|row| if let Body::Step { verb, what, .. } = &row.body { Some((verb.clone(), what.clone(), row.act.clone())) } else { None }).collect::<Vec<_>>()
+        };
+        let press = |id: &str| Some(Act::Aside(id.into()));
+        assert_eq!(line(&Opened::default()), [("review-orbit".into(), "Workflow · Review 2 of 2, 1 failed · Verify 0 of 3".into(), Some(Act::Step("w".into())))]);
+        let mut opened = Opened::default();
+        opened.steps.insert("w".into());
+        assert_eq!(line(&opened)[1..], [("review:parser".into(), "Review".into(), press("flow-1")), ("review:notes".into(), "Review".into(), press("flow-2")), ("verify:all".into(), "Verify".into(), press("flow-3"))]);
+        let step = member(&conv, "flow-2").unwrap();
+        assert_eq!((step.str("in"), step.str("what"), step.get("agent").unwrap().flag("opens")), (Some("w"), Some("review:notes"), true));
     }
 
     #[test]

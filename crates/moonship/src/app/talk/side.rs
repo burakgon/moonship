@@ -573,14 +573,15 @@ impl Talk {
         if self.side.as_ref().is_some_and(|side| side.trail.len() == 1 && side.id() == id) {
             return self.close_side();
         }
-        let Some(step) = self.conv.get(id).map(|item| item.j.clone()).filter(opens) else { return };
+        let step = self.conv.get(id).map(|item| item.j.clone()).or_else(|| feed::member(&self.conv, id));
+        let Some(step) = step.filter(opens) else { return };
         self.hold_pressed(&Act::Step(id.to_owned()));
-        self.reading.close();
         self.open_side_of(step);
     }
 
     /// The same by its step, also where that is not held here.
     pub(super) fn open_side_of(&mut self, step: J) {
+        self.reading.close();
         self.selection = None;
         self.side = Some(Box::new(Side::new(self, step)));
         self.side_goes_on();
@@ -1182,6 +1183,21 @@ mod tests {
             assert_eq!((asked.str("in"), asked.str("before"), asked.get("folded")), (Some("s"), Some("x"), None));
             // Esc and × lead back to the chat, which stands as it did.
             assert!(talk.side_shuts() && talk.side.is_none() && !talk.side_shuts());
+        }
+
+        /// A member of a workflow is no item of the chat, which says of it only
+        /// what stands on the step of the run.
+        #[test]
+        fn a_member_of_a_workflow_opens_from_its_line_and_stays() {
+            let mut talk = chat();
+            talk.followed = true;
+            hears(&mut talk, &[r#"{"n":2,"set":[{"id":"t","kind":"turn","at":1,"began":1},{"id":"w","kind":"step","verb":"agent","turn":"t","at":3,"what":"review","state":"doing","agent":{"flow":[{"name":"Review","had":1,"done":1,"failed":0,"members":[{"id":"flow-1","what":"review:notes","state":"done"}]}]}}]}"#.to_owned()]);
+            talk.conv.more = false;
+            talk.line = Some(Line::within(Default::default()).0);
+            talk.press(&Hit::Act(Act::Aside("flow-1".into())));
+            let first = key(&talk, "page");
+            hears(&mut talk, &[format!(r#"{{"re":"{first}","items":[{{"id":"x","kind":"text","in":"flow-1","turn":"t","at":3.5,"text":"Fine."}}],"more":false}}"#)]);
+            assert!(said(&mut talk).contains(&"x".to_owned()));
         }
 
         #[test]

@@ -1007,6 +1007,13 @@ program's clock. One read back from a record that does not say has none.
             Claude Code tells that one ended while work of its own goes on in the background, after which it may go on by
             itself: it is `done`, "Its own work in the background goes on." in `why` and `came`, and `doing` again, as the
             same step, once it writes again.
+            **A run of Claude Code's own workflow** (0.53) is such a step, "Running a workflow", `what` its name. Its
+            `agent` has `"flow":[{"name":"Review","had":5,"done":2,"failed":1,"members":[{"id","what","state","began"?,"ms"?}]}]`:
+            its phases in the order they began, how many sub-agents each has, how many are done and how many failed, and the
+            first 60 of all by the ids of their steps. Those steps are in no page: they come with `agents` and by `set`, `in`
+            the step of the run, `agent.phase` the phase, and open as any other. A run writes a journal beside its members'
+            records, which is looked at every two seconds while it goes on and a client is there. A member that was at work
+            as the run ended is `stopped`, and none that ended works again.
             Codex and Antigravity end the step that began one at once and the sub-agent goes on in a conversation of
             its own (0.38), so a step of theirs that was `done` is `doing` again, under the title "Asking a
             sub-agent", for as long as the sub-agent works, and once more when it is given more: with Codex the step
@@ -1827,13 +1834,6 @@ nothing loads again. From there too it reads how high the page is, which the pag
 known, then what it holds, at least 80 and at most 4,000 in a window and 1,600 on a phone, above which it scrolls inside. One
 that grew ten times in a row, each within half a second, grows no more.
 
-### What a client asks
-
-Every request has a `key` the client makes up (a UUID; the program takes 1 to 96 letters, digits, `.`, `_`, `-`); the same
-key again gives the same answer and does nothing twice. A `send`'s key stays with its message, so this holds after a
-restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
-request changed is told before its answer.
-
 **The page of an MCP server's tool** (0.53). A server may have a page for what a tool of its answers (MCP Apps: `_meta.ui`
 with `resourceUri` on the tool, `text/html` as the resource). Moonship reads it as the server is tried in Settings › MCP, or
 signed in to there, keeps it by its hash beside its own list, and the tool in that list has `"app":"HASH.app"`. As such a tool
@@ -1843,6 +1843,13 @@ a page as any other, under the same rules: on its card until Show Page unless th
 Linux, sealed as it says there. It is told its tool's input and result, and the colours; what it asks for besides is refused:
 it calls no tool, reads nothing of the server and opens no link by itself. A page that names other places than those above is
 not kept, and a server that was never tried here has none.
+
+### What a client asks
+
+Every request has a `key` the client makes up (a UUID; the program takes 1 to 96 letters, digits, `.`, `_`, `-`); the same
+key again gives the same answer and does nothing twice. A `send`'s key stays with its message, so this holds after a
+restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
+request changed is told before its answer.
 
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
@@ -2208,6 +2215,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      1.5, 4 and 10 s; `large`, over 512 KB without its
                                                                      pictures; `not-text`; `outside`, no name of a page's
                                                                      or a link that leads elsewhere
+    {"key","do":"save-plan","id":ITEM,"over"?:true}                  (0.53, where `can` has "save-plan") the plan of an item
+                                                                     with `plan` as a file into the chat's folder, named
+                                                                     after its heading → {"re","name":"add-a-login.md",
+                                                                     "in":"orbit"}. Where another file has the name nothing
+                                                                     is written and `"there":true` says so: `over` writes
+                                                                     over it, which a client asks the person first
     {"key","do":"visual","folder":true}                              (0.51) the folder a page for this conversation goes
                                                                      into, made where it is not there → {"re","visual":
                                                                      {"folder":PATH}}. `moonship chat show` asks so
@@ -2215,12 +2228,6 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint",
                                                                      "from"?,"path"?,"short"?}]}: `about` is all that it
-    {"key","do":"save-plan","id":ITEM,"over"?:true}                  (0.53, where `can` has "save-plan") the plan of an item
-                                                                     with `plan` as a file into the chat's folder, named
-                                                                     after its heading → {"re","name":"add-a-login.md",
-                                                                     "in":"orbit"}. Where another file has the name nothing
-                                                                     is written and `"there":true` says so: `over` writes
-                                                                     over it, which a client asks the person first
                                                                      says of itself, `from` whose it is, "project", "you",
                                                                      "plugin NAME" or "agent" (its own), `path` the file
                                                                      that says what it does, `short` what the agent's own

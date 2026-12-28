@@ -1815,7 +1815,11 @@ impl<'a> Builder<'a> {
                 right.push((format!("−{}", of_lines(del as u64)), Ink::Red));
             }
         }
-        let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
+        let mut kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
+        // The members of a workflow stand by their phases.
+        if agents::phases(item).is_some() {
+            kids.retain(|kid| !is_agent(kid));
+        }
         match state {
             "doing" if waits => right.push(("waits for you".to_owned(), Ink::Amber)),
             "doing" => right.extend(super::now::time(self.c.since(item, self.now), self.now).map(|time| (time, Ink::Tertiary))),
@@ -1872,7 +1876,7 @@ impl<'a> Builder<'a> {
         let cut = verb == "run" && (about.is_some() || what != whole || across() > to - from);
         // What it does now, where a few words of it can be read.
         let what = agent.map_or(what, |(.., says)| if to - from < 48. { String::new() } else { says });
-        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty() || output::silent(item);
+        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty() || output::silent(item) || agents::phases(item).is_some();
         // A sub-agent's report stands among what it did, where that is told.
         let prints = !output::said(item).trim().is_empty() && !kids.iter().any(|kid| kid.kind == "text");
         // A new workspace's setup shows what it says while it runs and
@@ -1912,6 +1916,8 @@ impl<'a> Builder<'a> {
             let room = width - indent - 25.;
             if has("diff") {
                 self.change(item, indent);
+            } else if agents::is_data(item) {
+                // Each of its members has its own words below.
             } else if verb == "agent" && prints {
                 self.report(item, indent);
             } else if cut || prints || output::silent(item) {
@@ -1927,6 +1933,7 @@ impl<'a> Builder<'a> {
         }
         // What a sub-agent does lies under its line once that is opened.
         if open {
+            self.members(item, depth, indent);
             let wrong = self.wrong_in(kids.iter());
             self.wrong.extend(wrong);
             for kid in kids {
@@ -2189,13 +2196,6 @@ mod tests {
     /// An arrow stands over a finished turn only where a press on it brings
     /// something into sight, whatever of the work shows.
     #[test]
-    fn the_arrow_over_a_turn_stands_only_where_a_press_opens_something() {
-        let items = [
-            ("a thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"What to do","ms":9000,"open":false}"#),
-            ("a brief thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm","ms":900,"open":false}"#),
-            ("a plan", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{"text":"One","state":"done"}]}"#),
-            ("a plan with nothing in it", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[]}"#),
-    #[test]
     fn a_step_in_the_browser_knows_its_page_and_large_changes_are_counted_in_short() {
         use crate::chat::ran::page_of;
         assert_eq!(page_of("moonship browser open http://localhost:3000", "4\nOrbit\n"), Some(4));
@@ -2217,6 +2217,13 @@ mod tests {
         assert!(!said("/tidy", "") && !said("Hello", r#",{"id":"x","kind":"text","turn":"t","at":3,"text":"Hi."}"#));
     }
 
+    #[test]
+    fn the_arrow_over_a_turn_stands_only_where_a_press_opens_something() {
+        let items = [
+            ("a thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"What to do","ms":9000,"open":false}"#),
+            ("a brief thought", r#"{"id":"h","kind":"thought","turn":"t","at":2,"text":"Hm","ms":900,"open":false}"#),
+            ("a plan", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{"text":"One","state":"done"}]}"#),
+            ("a plan with nothing in it", r#"{"id":"p","kind":"plan","turn":"t","at":2,"steps":[]}"#),
             ("a blank text", r#"{"id":"b","kind":"text","turn":"t","at":2,"text":"  "}"#),
             ("a step that goes on", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Runs","what":"make","state":"doing"}"#),
             ("a step", r#"{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"make","state":"done"}"#),

@@ -1296,7 +1296,7 @@ impl Driver for Follow {
 
     fn sub_agents(&mut self) -> Option<super::nested::All> {
         let kept = super::side::folder(self.path.as_ref()?);
-        Some(super::nested::All { kept, folder: self.told.folder.clone(), steps: self.reader.sub_agents() })
+        Some(super::nested::All { kept, folder: self.told.folder.clone(), steps: self.reader.sub_agents(), ..Default::default() })
     }
 
     /// What Claude Code wrote down last is read, and what is on its way to

@@ -22,6 +22,7 @@ pub(in crate::chat::drive) fn describe(name: &str, input: &J, folder: &str) -> (
         "WebFetch" => ("fetch", "Fetching", "Fetched", s("url")),
         "WebSearch" => ("fetch", "Searching the web", "Searched the web", s("query")),
         "Task" | "Agent" => ("agent", "Asking a sub-agent", "Asked a sub-agent", s("description")),
+        "Workflow" => ("agent", RUNNING, "Ran a workflow", flow_name(input)),
         "SendMessage" => ("tool", "Sending a message", "Sent a message", s("summary")),
         "ToolSearch" => ("tool", "Looking for tools", "Looked for tools", s("query").trim_start_matches("select:").replace(',', ", ")),
         "Skill" => ("tool", "Using a skill", "Used a skill", s("skill")),
@@ -35,6 +36,27 @@ pub(in crate::chat::drive) fn describe(name: &str, input: &J, folder: &str) -> (
         },
     };
     (verb, doing.to_owned(), done.to_owned(), what)
+}
+
+/// The title of a step that began a run of a workflow, while that goes on.
+const RUNNING: &str = "Running a workflow";
+
+/// What a workflow is called: by its name, else as the script that is given
+/// with the call says at its beginning.
+fn flow_name(input: &J) -> String {
+    let given = input.str("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned);
+    let script = || {
+        let meta = input.str("script")?.split_once("meta")?.1;
+        let meta: String = meta.chars().take(2000).collect();
+        let says = |key: &str| {
+            let after = meta.split_once(&format!("{key}:"))?.1.trim_start();
+            let quote = after.chars().next().filter(|quote| matches!(quote, '\'' | '"' | '`'))?;
+            after[1..].split(quote).next().map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned)
+        };
+        says("name").or_else(|| says("description"))
+    };
+    let file = || input.str("scriptPath").and_then(|path| path.rsplit('/').next()).map(|file| file.trim_end_matches(".js").to_owned());
+    given.or_else(script).or_else(file).and_then(|name| line(&name)).unwrap_or_default()
 }
 
 /// The most of the agent's own words on a step.
@@ -77,8 +99,13 @@ fn seeks(name: &str, input: &J) -> Option<J> {
 /// What is told of a sub-agent on its step (0.51), each once it is known:
 /// its kind, its model and how hard that thinks, the tokens it holds, how many
 /// tools it used, what it was given, Claude's name for it (`id`), and whether
-/// its conversation can be read (`opens`).
+/// its conversation can be read (`opens`). Of a workflow the name of its run
+/// ([`RUN`]) and its phases with their members (`flow`).
 pub(in crate::chat) const AGENT: &str = "agent";
+
+/// Claude's name for a run of a workflow, on the step that began it. It is for
+/// this program alone.
+pub(in crate::chat) const RUN: &str = "run";
 
 /// What Claude asks for as it begins a sub-agent, or sends one a message.
 pub(in crate::chat::drive) fn asked(input: &J) -> J {
@@ -121,12 +148,19 @@ pub(in crate::chat) fn learns(step: &mut J, more: J) -> bool {
     new
 }
 
+fn is_flow(result: &J) -> bool {
+    result.str("taskType") == Some("local_workflow")
+}
+
 /// What the result of the tool that began a sub-agent says of it.
 pub(in crate::chat::drive) fn told_of(result: &J) -> J {
     let mut agent = J::obj();
     if let Some(id) = result.str("agentId").or_else(|| result.str("resumedAgentId")).filter(|id| !id.is_empty()) {
         agent.set("id", id);
         agent.set("opens", true);
+    }
+    if let Some(run) = result.str("runId").filter(|run| is_flow(result) && crate::chat::drive::flows::valid(run)) {
+        agent.set(RUN, run);
     }
     if let Some(kind) = result.str("agentType").filter(|kind| !kind.is_empty()) {
         agent.set("type", kind);
@@ -205,7 +239,7 @@ pub(in crate::chat::drive) fn goes_on(name: &str, result: &J) -> Option<String> 
         "SendMessage" => told("resumedAgentId"),
         _ => told("backgroundTaskId").or_else(|| {
             let on = result.flag("isAsync") || result.str("status") == Some("async_launched") || name == "Skill" && result.flag("background");
-            on.then(|| told("agentId").unwrap_or_default())
+            on.then(|| told(if is_flow(result) { "taskId" } else { "agentId" }).unwrap_or_default())
         }),
     }
 }
@@ -235,6 +269,9 @@ pub(in crate::chat::drive) fn again(item: &mut J, name: &str) {
 
 /// The title of a step of `name` that ended.
 pub(in crate::chat::drive) fn done(item: &J, name: &str, input: &J, folder: &str) -> String {
+    if name == "Workflow" || item.str("title") == Some(RUNNING) {
+        return "Ran a workflow".into();
+    }
     if item.str("verb") == Some("agent") { "Asked a sub-agent".into() } else { describe(name, input, folder).2 }
 }
 
@@ -352,6 +389,19 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workflow_goes_by_its_name_and_its_step_keeps_the_run_it_began() {
+        let called = |input: &str| describe("Workflow", &J::parse(input).unwrap(), "/orbit").3;
+        assert_eq!(called(r#"{"script":"export const meta = {\n  name: 'review-orbit',\n  description: \"Looks\",\n}\nphase('Review')"}"#), "review-orbit");
+        assert_eq!(called(r#"{"script":"export const meta = { description: \"Looks twice\" }"}"#), "Looks twice");
+        assert_eq!((called(r#"{"name":"tidy"}"#), called(r#"{"scriptPath":"/tmp/flows/tidy.js"}"#), called("{}")), ("tidy".into(), "tidy".into(), String::new()));
+        let result = J::parse(r#"{"status":"async_launched","taskType":"local_workflow","taskId":"w1","runId":"wf_1-2"}"#).unwrap();
+        assert_eq!((goes_on("Workflow", &result).as_deref(), told_of(&result).text()), (Some("w1"), r#"{"run":"wf_1-2"}"#.to_owned()));
+        let step = begun("t", "Workflow", &J::parse(r#"{"name":"tidy"}"#).unwrap(), "/orbit");
+        // Where it is told of by its step alone, too.
+        assert_eq!((done(&step, "Workflow", &J::obj(), ""), done(&step, "Agent", &J::obj(), "")), ("Ran a workflow".into(), "Ran a workflow".into()));
+    }
 
     fn asked_for(input: &str) -> String {
         asked(&J::parse(input).unwrap()).text()

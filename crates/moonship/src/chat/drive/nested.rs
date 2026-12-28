@@ -6,6 +6,7 @@
 //! of it stands at the end of its record.
 
 use super::claude::{iso_ms, tools};
+use super::flows::Flows;
 use super::follow::inside;
 use super::side;
 use crate::chat::js::J;
@@ -16,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// How much of a record's beginning is read for when it began.
 const BEGINS: u64 = 64 << 10;
 /// How much of what one said last goes along.
-const SAID: usize = 2000;
+pub(super) const SAID: usize = 2000;
 
 /// Where all sub-agents of a conversation are written down, the folder their
 /// work is told from, and the steps those worked for that the conversation
@@ -26,6 +27,9 @@ pub struct All {
     pub kept: PathBuf,
     pub folder: String,
     pub steps: HashMap<String, Vec<(String, f64)>>,
+    /// The steps that began a run of a workflow, by Claude's names for those
+    /// ([`Flows`]).
+    pub runs: HashMap<String, String>,
 }
 
 /// What the note on a sub-agent says.
@@ -56,6 +60,7 @@ pub struct Nested {
     kept: PathBuf,
     notes: HashMap<String, Note>,
     told: HashMap<String, Told>,
+    flows: Flows,
 }
 
 impl Nested {
@@ -76,12 +81,14 @@ impl Nested {
         }
         let mut names: Vec<String> = self.notes.iter().filter(|(_, note)| note.by.is_some()).map(|(name, _)| name.clone()).collect();
         names.sort_unstable();
-        names.into_iter().filter_map(|name| self.step(&name, all)).collect()
+        let mut news: Vec<J> = names.into_iter().filter_map(|name| self.step(&name, all)).collect();
+        news.extend(self.flows.look(all));
+        news
     }
 
     /// Whether one of them works.
     pub fn works(&self) -> bool {
-        self.told.values().any(|told| !told.ended)
+        self.told.values().any(|told| !told.ended) || self.flows.works()
     }
 
     /// The step of the sub-agent `name`, where that is another than was told.
@@ -163,7 +170,7 @@ fn began(path: &Path) -> Option<f64> {
 
 /// What a sub-agent said last, by the `end` of its record, when anything was
 /// written there last, and whether that is why it failed.
-fn said(end: &[u8]) -> (Option<String>, f64, bool) {
+pub(super) fn said(end: &[u8]) -> (Option<String>, f64, bool) {
     let (mut words, mut last, mut failed) = (None, 0.0_f64, false);
     for line in end.split(|byte| *byte == b'\n').filter(|line| !line.starts_with(b"{\"type\":\"api-request")) {
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { continue };
@@ -191,7 +198,7 @@ mod tests {
     const DAY: f64 = 1_798_452_000_000.0;
 
     fn all(records: &Records) -> All {
-        All { kept: side::folder(&records.main()), folder: "/orbit".into(), steps: HashMap::from([("a1".to_owned(), vec![("one".to_owned(), DAY + 1000.0), ("later".to_owned(), DAY + 30_000.0)])]) }
+        All { kept: side::folder(&records.main()), folder: "/orbit".into(), steps: HashMap::from([("a1".to_owned(), vec![("one".to_owned(), DAY + 1000.0), ("later".to_owned(), DAY + 30_000.0)])]), ..All::default() }
     }
 
     fn told(steps: &[J]) -> Vec<String> {

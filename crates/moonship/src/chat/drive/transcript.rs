@@ -1376,7 +1376,7 @@ impl Transcript {
         item.set("title", tools::done(&item, &open.name, &open.input, &self.folder));
         if !self.lean {
             match open.name.as_str() {
-                "Agent" | "Task" | "SendMessage" | "Skill" => {
+                "Agent" | "Task" | "Workflow" | "SendMessage" | "Skill" => {
                     if let Some(report) = tag(words, "result").map(str::trim).filter(|r| !r.is_empty()) {
                         item.set("out", report);
                     }
