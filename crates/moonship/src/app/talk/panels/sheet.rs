@@ -133,6 +133,12 @@ pub trait Kind {
     fn title(&self) -> String;
     /// What it asks the chat's program for, at once and on Refresh.
     fn look(&self) -> Option<J>;
+    /// What it asks for beside that, and the answer: nothing waits for it, and
+    /// where it does not come nothing is said (0.53).
+    fn also(&self) -> Option<J> {
+        None
+    }
+    fn also_took(&mut self, _answer: &J) {}
     /// The answer to `look`.
     fn took(&mut self, answer: &J);
     /// Whether it has been told what to show.
@@ -270,7 +276,9 @@ impl Sheet {
         match self.kind.look() {
             Some(look) => {
                 self.asking = true;
-                Reply::taken().and(Do::Ask(look))
+                let mut reply = Reply::taken().and(Do::Ask(look));
+                reply.does.extend(self.kind.also().map(Do::Ask));
+                reply
             }
             None => Reply::taken(),
         }
@@ -733,6 +741,12 @@ impl Panel for Sheet {
                         self.chosen = None;
                     }
                 }
+            }
+            return true;
+        }
+        if self.kind.also().is_some_and(|also| also.str("do") == request.str("do")) {
+            if error.is_none() {
+                self.kind.also_took(answer);
             }
             return true;
         }

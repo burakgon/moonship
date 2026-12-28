@@ -576,6 +576,11 @@ impl Talk {
         let Some(step) = self.conv.get(id).map(|item| item.j.clone()).filter(opens) else { return };
         self.hold_pressed(&Act::Step(id.to_owned()));
         self.reading.close();
+        self.open_side_of(step);
+    }
+
+    /// The same by its step, also where that is not held here.
+    pub(super) fn open_side_of(&mut self, step: J) {
         self.selection = None;
         self.side = Some(Box::new(Side::new(self, step)));
         self.side_goes_on();
@@ -653,8 +658,11 @@ impl Talk {
     pub(super) fn side_goes_on(&mut self) -> bool {
         let Some(mut side) = self.side.take() else { return false };
         // Its chat tells of another conversation now, or it is there no more.
-        let first = side.trail[0].str("id").unwrap_or_default();
-        if self.conv.ready && !self.conv.more && self.conv.get(first).is_none() {
+        // One that lies in another's conversation is none of its items, and is
+        // there as long as the turn it came in is.
+        let first = &side.trail[0];
+        let held = ["id", "turn"].iter().filter(|key| **key == "id" || first.str("in").is_some()).filter_map(|key| first.str(key)).any(|id| self.conv.get(id).is_some());
+        if self.conv.ready && !self.conv.more && !held {
             self.opened.rev += 1;
             return true;
         }

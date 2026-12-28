@@ -11,6 +11,7 @@ use super::super::chips::Fill;
 use super::sheet::{Kind, Line, Row, Tone, button};
 use super::{Place, look};
 use crate::app::icons::Icon;
+use crate::app::talk::reading::{End, Work};
 use crate::chat::js::J;
 
 pub struct Agents {
@@ -20,11 +21,31 @@ pub struct Agents {
     told: Option<J>,
     /// Those at work now: what each was begun for, and what it does.
     working: Vec<(String, String)>,
+    /// Those it began in tabs of their own (0.53).
+    tabs: Vec<Work>,
+    /// All the conversation had, by their steps, the newest first, as its
+    /// program told them (0.53); and those of them that ended since, or that it
+    /// does not list, as the chat has them.
+    had: Vec<J>,
+    ended: Vec<J>,
+}
+
+/// How many of those that ended show.
+const ENDED: usize = 60;
+
+/// How one that ended ended: none of one at work.
+fn ended(step: &J) -> Option<(&'static str, Tone)> {
+    Some(match step.str("state")? {
+        "done" => ("Done", Tone::Good),
+        "failed" => ("Failed", Tone::Bad),
+        "stopped" => ("Stopped", Tone::Quiet),
+        _ => return None,
+    })
 }
 
 impl Agents {
     pub fn new(agent: &str, place: Place) -> Agents {
-        Agents { agent: agent.to_owned(), place, told: None, working: vec![] }
+        Agents { agent: agent.to_owned(), place, told: None, working: vec![], tabs: vec![], had: vec![], ended: vec![] }
     }
 }
 
@@ -33,6 +54,18 @@ fn kind_words(kind: &str) -> &'static str {
         "project" => "This project",
         "user" => "Yours",
         _ => "Built in",
+    }
+}
+
+impl Agents {
+    /// Those that ended, the newest first, each once: as the chat has it now,
+    /// else as it was told.
+    fn over(&self) -> Vec<(&J, (&'static str, Tone))> {
+        let known = |id: Option<&str>| self.ended.iter().find(|step| step.str("id") == id);
+        let mut all: Vec<&J> = self.had.iter().map(|step| known(step.str("id")).unwrap_or(step)).collect();
+        let since: Vec<&J> = self.ended.iter().filter(|step| !self.had.iter().any(|had| had.str("id") == step.str("id"))).collect();
+        all.splice(0..0, since);
+        all.into_iter().filter_map(|step| Some((step, ended(step)?))).collect()
     }
 }
 
@@ -49,6 +82,21 @@ impl Kind for Agents {
         self.told.is_some()
     }
 
+    fn also(&self) -> Option<J> {
+        Some(J::obj().with("do", "agents"))
+    }
+
+    fn also_took(&mut self, answer: &J) {
+        self.had = answer.arr("agents").to_vec();
+    }
+
+    fn said(&self) -> Option<String> {
+        let ended = self.over();
+        let count = |word: &str| ended.iter().filter(|(_, (how, _))| *how == word).count();
+        let said: Vec<String> = [(self.working.len(), "working"), (count("Done"), "done"), (count("Failed"), "failed"), (count("Stopped"), "stopped")].into_iter().filter(|(n, _)| *n > 0).map(|(n, word)| format!("{n} {word}")).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
+    }
+
     fn took(&mut self, answer: &J) {
         if answer.get("agents").is_some() {
             self.told = Some(answer.clone());
@@ -57,6 +105,8 @@ impl Kind for Agents {
 
     fn follows(&mut self, conv: &Conversation) {
         self.working = crate::app::talk::reading::works(conv).into_iter().filter(|work| work.agent).map(|work| (work.title, work.under)).collect();
+        self.tabs = crate::app::talk::reading::tabs(conv);
+        self.ended = conv.items.iter().rev().filter(|item| item.kind == "step" && item.str("verb") == "agent" && ended(&item.j).is_some()).take(ENDED).map(|item| item.j.clone()).collect();
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -70,6 +120,34 @@ impl Kind for Agents {
             }
         } else if told.flag("untold") {
             lines.push(Line::Say(format!("{} does not say which sub-agents work now.", self.agent), Tone::Quiet, vec![]));
+        }
+        if !self.tabs.is_empty() {
+            lines.push(Line::Heading("In tabs of their own".into()));
+        }
+        for tab in &self.tabs {
+            let (word, tone) = match tab.ended {
+                None if tab.asks => ("Asks you", Tone::Warn),
+                None => ("Working", Tone::Working),
+                Some((End::Done, _)) => ("Done", Tone::Good),
+                Some((End::Failed, _)) => ("Failed", Tone::Bad),
+                Some((End::Stopped, _)) => ("Stopped", Tone::Quiet),
+            };
+            lines.push(Line::Row(Row { dot: Some(tone), title: tab.title.clone(), under: tab.under.clone(), value: word.into(), press: tab.tab.map(|id| format!("tab:{id}")), ..Row::default() }));
+        }
+        let over = self.over();
+        if !over.is_empty() {
+            lines.push(Line::Heading("Ended".into()));
+        }
+        for (step, (how, tone)) in over.iter().take(ENDED) {
+            let task = step.str("what").unwrap_or_default().lines().next().unwrap_or_default();
+            let title = if task.is_empty() { "Sub-agent" } else { task };
+            let of = step.get("agent");
+            let word = |key: &str| of.and_then(|agent| agent.str(key)).filter(|word| !word.is_empty());
+            let took = step.num("ms").filter(|ms| *ms >= 1000.).map(crate::app::talk::feed::took);
+            let value: Vec<String> = word("model").map(str::to_owned).into_iter().chain(took).collect();
+            let press = of.is_some_and(|agent| agent.flag("opens")).then(|| step.str("id")).flatten().map(|id| format!("over:{id}"));
+            let under = step.str("came").filter(|came| !came.trim().is_empty()).unwrap_or(how).to_owned();
+            lines.push(Line::Row(Row { dot: Some(*tone), title: title.to_owned(), note: word("type").unwrap_or_default().to_owned(), under, value: value.join(" · "), press, inner: step.str("in").is_some(), ..Row::default() }));
         }
         lines.push(Line::Heading("Types".into()));
         if all.is_empty() {
@@ -109,6 +187,16 @@ impl Kind for Agents {
     fn act(&mut self, act: &str, _typed: &str) -> Vec<Do> {
         match act.split_once(':') {
             Some(("open", path)) => vec![self.place.open(path), Do::Close],
+            // Its own conversation, beside the chat.
+            Some(("over", id)) => {
+                let step = self.over().into_iter().find(|(step, _)| step.str("id") == Some(id)).map(|(step, _)| step.clone());
+                step.map(|step| Do::Then(Box::new(move |talk: &mut crate::app::talk::view::Talk| talk.open_side_of(step)))).into_iter().chain([Do::Close]).collect()
+            }
+            Some(("tab", id)) => {
+                let id = id.parse().ok();
+                let go = move |talk: &mut crate::app::talk::view::Talk| talk.wants.extend(id.map(crate::app::talk::Want::Visit));
+                vec![Do::Then(Box::new(go)), Do::Close]
+            }
             Some(("use", name)) => {
                 let text = format!("Use the {name} sub-agent to ");
                 vec![Do::Then(Box::new(move |talk| talk.fill(&Fill { text, ..Fill::default() }))), Do::Close]
@@ -130,7 +218,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn those_at_work_go_from_an_open_list_as_they_end() {
+    fn those_at_work_stand_among_the_ended_of_an_open_list_as_they_end() {
         let mut agents = Agents::new("Codex", Place::default());
         agents.took(&J::obj().with("agents", J::Arr(vec![])));
         let mut conv = Conversation::default();
@@ -143,7 +231,23 @@ mod tests {
         assert!(working(&agents));
         told(&mut conv, 2, "done");
         agents.follows(&conv);
-        assert!(!working(&agents) && !agents.lines().iter().any(|line| matches!(line, Line::Heading(words) if words == "Working now")));
+        assert!(working(&agents) && !agents.lines().iter().any(|line| matches!(line, Line::Heading(words) if words == "Working now")));
+    }
+
+    /// Those that ended stay in the list, also the ones that are not in the
+    /// part of the conversation which is held here, each once.
+    #[test]
+    fn those_that_ended_are_listed_with_what_came_of_them_and_how_many_there_were() {
+        let mut agents = Agents::new("Claude Code", Place::default());
+        agents.took(&J::obj().with("agents", J::Arr(vec![])));
+        let mut conv = Conversation::default();
+        conv.apply(&J::parse(r#"{"n":1,"set":[{"id":"b","kind":"step","verb":"agent","what":"Mend the reader","state":"done","ms":61000,"came":"It reads.","agent":{"type":"Explore","model":"Haiku 5.5","opens":true}},{"id":"c","kind":"step","verb":"agent","what":"Look at the list","state":"doing"}]}"#).unwrap());
+        agents.follows(&conv);
+        agents.also_took(&J::parse(r#"{"agents":[{"id":"b","kind":"step","verb":"agent","what":"Mend the reader","state":"doing"},{"id":"a","kind":"step","verb":"agent","what":"Survey the tests","state":"failed"}]}"#).unwrap());
+        let rows: Vec<[String; 3]> = agents.lines().iter().filter_map(|line| if let Line::Row(row) = line { Some([row.title.clone(), row.under.clone(), row.value.clone()]) } else { None }).collect();
+        assert_eq!(rows, [["Look at the list", "", ""], ["Mend the reader", "It reads.", "Haiku 5.5 · 1 m 1 s"], ["Survey the tests", "Failed", ""]]);
+        assert_eq!(agents.said().as_deref(), Some("1 working · 1 done · 1 failed"));
+        assert_eq!(agents.act("over:b", "").len(), 2);
     }
 
     #[test]

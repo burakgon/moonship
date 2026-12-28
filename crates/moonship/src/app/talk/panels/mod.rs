@@ -134,12 +134,12 @@ pub fn open(talk: &mut Talk, of: &'static str) {
         REVIEW => Box::new(review::Review::new()),
         _ => return,
     };
-    let look = kind.look().filter(|_| !reading);
+    let looks: Vec<J> = if reading { vec![] } else { kind.look().map(|look| [Some(look), kind.also()]).into_iter().flatten().flatten().collect() };
     talk.open_panel(of, Box::new(sheet::Sheet::new(of, &name, kind, reading)));
     if let Some(open) = talk.panel.as_mut() {
         open.reading = reading;
     }
-    if let Some(look) = look {
+    for look in looks {
         let key = talk.ask(look);
         if let Some(open) = talk.panel.as_mut() {
             open.keys.push(key);

@@ -42,6 +42,9 @@ const GAP: f64 = 6.;
 pub struct Work {
     pub id: String,
     pub agent: bool,
+    /// The Terminal of an agent that this one began in a tab of its own: a
+    /// press leads there (0.53).
+    pub tab: Option<u32>,
     pub title: String,
     pub what: String,
     /// The letters `what` is in.
@@ -76,6 +79,7 @@ impl Work {
         Work {
             id: item.id.clone(),
             agent,
+            tab: None,
             title: if alone { words.clone() } else { item.str("title").to_owned() },
             what: if alone { String::new() } else { words },
             letters: letters(item.str("verb")),
@@ -107,7 +111,11 @@ impl Work {
     /// The line under a sub-agent's name: that it is one, where no more is
     /// known of it.
     fn below(&self) -> &str {
-        if self.agent && self.under.is_empty() { "Sub-agent" } else { &self.under }
+        if self.tab.is_some() && self.under.is_empty() {
+            "In a tab of its own"
+        } else if self.agent && self.under.is_empty() {
+            "Sub-agent"
+        } else { &self.under }
     }
 }
 
@@ -122,6 +130,27 @@ pub fn works(conv: &Conversation) -> Vec<Work> {
     let open: HashSet<&str> = conv.going().filter(|item| item.kind == "ask").filter_map(|item| item.j.str("in")).collect();
     let on = conv.going().filter(|item| item.kind == "step" && item.inside.is_none());
     on.filter(|item| item.j.flag("background") || of_agent(item)).map(|item| Work { asks: open.contains(item.id.as_str()), ..Work::on(item, conv) }).collect()
+}
+
+/// The agents this one began in tabs of their own (`moonship ask`, `moonship
+/// assign`), as the chat's program tells of them: those at work or that ask,
+/// and those that are done, stopped or failed, whose tabs are there still. The
+/// first begun first (0.53).
+pub fn tabs(conv: &Conversation) -> Vec<Work> {
+    let one = |helper: &crate::chat::js::J| {
+        let word = |key: &str| helper.str(key).unwrap_or_default().trim().to_owned();
+        let tab = word("terminal").parse().ok()?;
+        let (at, says, about) = (word("at"), word("says"), word("about"));
+        let ended = match at.as_str() {
+            "works" | "asks" => None,
+            "failed" => Some((End::Failed, None)),
+            "stopped" => Some((End::Stopped, None)),
+            _ => Some((End::Done, None)),
+        };
+        let under = [says, about].into_iter().find(|words| !words.is_empty()).unwrap_or_default();
+        Some(Work { id: format!("tab-{tab}"), agent: true, tab: Some(tab), title: super::text::as_is(&word("name")), what: String::new(), letters: Style::Entry, since: None, stop: false, asks: at == "asks", under: super::text::as_is(&under), under_since: None, ended })
+    };
+    conv.state.arr("helpers").iter().filter_map(one).collect()
 }
 
 /// The sub-agents that ended beside those at work, in a turn of theirs or
@@ -361,6 +390,14 @@ impl Talk {
 mod tests {
     use super::*;
     use crate::chat::js::J;
+
+    #[test]
+    fn agents_in_tabs_of_their_own_are_known_by_their_tab_whatever_became_of_them() {
+        let mut conv = Conversation::default();
+        conv.apply(&J::parse(r#"{"n":1,"state":{"helpers":[{"terminal":"7","name":"Codex","at":"works","about":"Look at the list"},{"terminal":"8","name":"Pi","at":"asks","says":"Which one?","about":"Tidy"},{"terminal":"9","name":"Codex","at":"failed"},{"name":"Codex","at":"works"}]}}"#).unwrap());
+        let all: Vec<_> = tabs(&conv).into_iter().map(|work| (work.tab, work.asks, work.under, work.ended.map(|(end, _)| end))).collect();
+        assert_eq!(all, [(Some(7), false, "Look at the list".into(), None), (Some(8), true, "Which one?".into(), None), (Some(9), false, String::new(), Some(End::Failed))]);
+    }
 
     #[test]
     fn a_sub_agent_is_listed_with_what_it_does_and_the_ended_beside_it_the_worst_first() {

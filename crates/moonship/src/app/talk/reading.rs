@@ -10,7 +10,7 @@ use super::model::{Conversation, Item};
 use super::takeback::Ask;
 use super::view::{Frame, Talk, Want};
 use super::work::over;
-pub use super::work::{Work, works};
+pub use super::work::{End, Work, tabs, works};
 use crate::app::card::{self, Paint, tint};
 use crate::app::glyphs::Style;
 use crate::app::icons::Icon;
@@ -155,6 +155,7 @@ impl Reading {
     /// the view is away from the end are told by "Jump to Latest".
     pub fn heard(&mut self, conv: &Conversation, follow: bool, renewed: bool) {
         (self.works, self.over) = (works(conv), over(conv));
+        self.works.extend(tabs(conv).into_iter().filter(|work| work.ended.is_none()));
         if self.works.is_empty() {
             self.listed = false;
         }
@@ -610,6 +611,9 @@ impl Talk {
     /// Opens the step of what goes on by itself, and has it brought into view
     /// as soon as it is here.
     pub fn go_to_work(&mut self, id: &str) {
+        if let Some(tab) = self.reading.works.iter().find(|work| work.id == id).and_then(|work| work.tab) {
+            return self.wants.push(Want::Visit(tab));
+        }
         self.opened.steps.insert(id.to_owned());
         self.opened.rev += 1;
         self.reading.bring = Some(id.to_owned());

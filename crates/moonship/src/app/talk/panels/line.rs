@@ -141,6 +141,8 @@ pub struct Laid {
 /// these, 2, "3 at work".
 pub fn work_words(works: &[Work], narrow: u8) -> Vec<(String, bool)> {
     let agents = works.iter().filter(|w| w.agent).count();
+    // One in a tab of its own is no sub-agent of the agent's.
+    let called = if works.iter().any(|w| w.tab.is_some()) { "agent" } else { "sub-agent" };
     if narrow > 1 && (1..works.len()).contains(&agents) {
         return vec![(format!("{} at work", works.len()), true)];
     }
@@ -152,7 +154,7 @@ pub fn work_words(works: &[Work], narrow: u8) -> Vec<(String, bool)> {
         if line.chars().count() > NAME { format!("{}…", line.chars().take(NAME - 1).collect::<String>().trim_end()) } else { line.to_owned() }
     });
     let commands = alone.or_else(|| said(works.len() - agents, "command", " in the background"));
-    [said(agents, "sub-agent", " working").map(|words| (words, true)), commands.map(|words| (words, false))].into_iter().flatten().collect()
+    [said(agents, called, " working").map(|words| (words, true)), commands.map(|words| (words, false))].into_iter().flatten().collect()
 }
 
 impl Talk {
