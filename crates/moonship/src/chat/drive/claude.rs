@@ -1129,6 +1129,11 @@ impl Claude {
                 let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
                 if let Some(mut block) = self.blocks.remove(&id) {
                     if narration::narrates(&block.signature) {
+                        // Said to the person, and nothing: no words are shown.
+                        if block.text.trim().is_empty() {
+                            self.events.push(Event::Gone(vec![block.id]));
+                            return;
+                        }
                         block.kind = "text";
                     }
                     let mut item = J::obj().with("id", block.id.as_str()).with("kind", block.kind).with("text", block.text.as_str());
@@ -3051,11 +3056,16 @@ mod review_tests {
             claude.frame(&event(&format!(r#"{{"type":"content_block_stop","index":{at}}}"#)));
         }
         claude.frame(&block("I look at the parser.", narration, "\"toolu_1\""));
+        // One without a word is none.
+        claude.frame(&event(r#"{"type":"content_block_start","index":2,"content_block":{"type":"thinking","thinking":"","signature":""}}"#));
+        claude.frame(&event(&format!(r#"{{"type":"content_block_delta","index":2,"delta":{{"type":"signature_delta","signature":"{narration}"}}}}"#)));
+        claude.frame(&event(r#"{"type":"content_block_stop","index":2}"#));
         let told: Vec<String> = claude.events().into_iter().filter_map(|e| match e {
+            Event::Gone(ids) => Some(format!("gone {}", ids.join(" "))),
             Event::Set(item) => Some(format!("{}{} {} {}{}", if item.flag("open") { "~" } else { "" }, item.str("kind")?, item.str("id")?, item.str("text")?, if item.get("ms").is_some() { ", timed" } else { "" })),
             _ => None,
         }).collect();
-        assert_eq!(told, ["~thought m1.0 ", "thought m1.0 Hm., timed", "~thought m1.1 ", "text m1.1 I run the tests.", "text m1.s1 I look at the parser."]);
+        assert_eq!(told, ["~thought m1.0 ", "thought m1.0 Hm., timed", "~thought m1.1 ", "text m1.1 I run the tests.", "text m1.s1 I look at the parser.", "~thought m1.2 ", "gone m1.2"]);
     }
 
     /// What a sub-agent runs in another folder, or in a copy of the project,

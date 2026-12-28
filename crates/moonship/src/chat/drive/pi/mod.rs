@@ -810,8 +810,10 @@ impl Pi {
                 }
                 // Only now is it known what of it was no thought.
                 for (at, part) in message.arr("content").iter().enumerate().filter(|(_, part)| file::narrates(part)) {
-                    let words = J::obj().with("id", format!("th-{}-{}-{at}", self.nonce, self.answers)).with("kind", "text").with("text", part.str("thinking").unwrap_or_default());
-                    self.events.push(Event::Set(words));
+                    let id = format!("th-{}-{}-{at}", self.nonce, self.answers);
+                    if let Some(words) = part.str("thinking").filter(|words| !words.trim().is_empty()) {
+                        self.events.push(Event::Set(J::obj().with("id", id).with("kind", "text").with("text", words)));
+                    }
                 }
                 if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
                     self.current = Some(format!("{provider}/{model}"));
@@ -1581,12 +1583,15 @@ mod tests {
             r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"Hm."}}"#,
             r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":1,"delta":"I run the tests."}}"#,
             r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":1,"content":"I run the tests."}}"#,
-            r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Hm.","thinkingSignature":"CAQSFQoQCBIYAjgBQgh0aGlua2luZxIBAA=="},{"type":"thinking","thinking":"I run the tests.","thinkingSignature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="}],"stopReason":"toolUse"}}"#,
+            r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Hm.","thinkingSignature":"CAQSFQoQCBIYAjgBQgh0aGlua2luZxIBAA=="},{"type":"thinking","thinking":"I run the tests.","thinkingSignature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="},{"type":"thinking","thinking":" ","thinkingSignature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="}],"stopReason":"toolUse"}}"#,
         ] {
             p.line(line);
         }
+        let told = sets(&p.events());
+        // One without a word is none.
+        assert!(told.iter().all(|item| item.str("kind") != Some("text") || item.str("text").is_some_and(|text| !text.trim().is_empty())), "{told:?}");
         let mut last: Vec<(String, String)> = Vec::new();
-        for item in sets(&p.events()).iter().filter(|item| item.str("text").is_some_and(|text| !text.is_empty())) {
+        for item in told.iter().filter(|item| item.str("text").is_some_and(|text| !text.is_empty())) {
             let (id, kind) = (item.str("id").unwrap().to_owned(), item.str("kind").unwrap().to_owned());
             last.retain(|(known, _)| *known != id);
             last.push((id, kind));
