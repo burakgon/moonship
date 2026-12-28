@@ -377,7 +377,7 @@ extension ChatFeed {
 
     /// An answer's first lines, quoted: what a reply to it begins with.
     func reply(to answer: ChatItem) {
-        let lines = answer.text.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }
+        let lines = answer.copied.split(whereSeparator: \.isNewline).filter { !$0.allSatisfy(\.isWhitespace) }
         quote((lines.prefix(4) + (lines.count > 4 ? ["…"] : [])).joined(separator: "\n"))
     }
 

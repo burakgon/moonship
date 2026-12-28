@@ -866,7 +866,7 @@ private struct RunLine: View {
             .accessibilityRemoveTraits(go == nil && !unfolds ? .isButton : [])
             .accessibilityIdentifier("task-run-" + run.id)
             if open && !run.answer.isEmpty {
-                ChatMarkdownView(blocks: ChatMarkdown.blocks(run.answer)).textSelection(.enabled)
+                ChatMarkdownView(blocks: ChatMarkdown.blocks(ChatVisual.without(run.answer))).textSelection(.enabled)
                     .padding(.leading, side + 10)
             }
         }

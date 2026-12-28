@@ -58,13 +58,13 @@ import SwiftUI
     @concurrent private static func exchanges(
         _ turns: [Turn], _ before: [String: [MarkdownBlock]]
     ) async -> [Exchange] {
-        turns.map { Exchange(turn: $0, answer: before[$0.answer] ?? ChatMarkdown.blocks($0.answer)) }
+        turns.map { Exchange(turn: $0, answer: before[$0.answer] ?? ChatMarkdown.blocks(ChatVisual.without($0.answer))) }
     }
 
     /// What the person wrote went: it is in sight at once, before all is read anew.
     func sent(_ turn: Turn) {
         guard !exchanges.contains(where: { $0.id == turn.id }) else { return }
-        exchanges.append(Exchange(turn: turn, answer: ChatMarkdown.blocks(turn.answer)))
+        exchanges.append(Exchange(turn: turn, answer: ChatMarkdown.blocks(ChatVisual.without(turn.answer))))
     }
 }
 
@@ -307,9 +307,12 @@ private struct AskedExchange: View {
             if !exchange.answer.isEmpty {
                 ChatMarkdownView(blocks: exchange.answer, said: agent).textSelection(.enabled)
                 if !turn.pending && turn.state != .needsInput {
-                    ChatCopyButton(words: turn.answer, worded: newest, ink: newest ? Ink.secondary : Ink.tertiary)
-                        .padding(.leading, newest ? -8 : -14)
-                        .accessibilityIdentifier("conversation-copy")
+                    ChatCopyButton(
+                        words: ChatVisual.without(turn.answer), worded: newest,
+                        ink: newest ? Ink.secondary : Ink.tertiary
+                    )
+                    .padding(.leading, newest ? -8 : -14)
+                    .accessibilityIdentifier("conversation-copy")
                 }
             }
         }

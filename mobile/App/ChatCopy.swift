@@ -56,9 +56,10 @@ extension ChatItem {
     /// What is copied of it: its words as they were written, or what a step
     /// ran or looked at. A command leaves out the way into the chat's own
     /// folder, as its line does; one whose line has the way into another
-    /// repository is copied as it ran.
+    /// repository is copied as it ran. An answer leaves out the lines that show
+    /// a page.
     var copied: String {
-        guard kind == "step" else { return text }
+        guard kind == "step" else { return isAnswer ? ChatVisual.without(text) : text }
         let (what, short) = (self["what"]?.string ?? "", self["short"]?.string ?? "")
         return !short.isEmpty && (what.isEmpty || what.hasSuffix(short)) ? short : what
     }

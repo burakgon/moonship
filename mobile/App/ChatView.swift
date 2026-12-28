@@ -285,7 +285,7 @@ extension EnvironmentValues {
 /// that is being written is read on.
 @MainActor final class ChatRead {
     private static let most = 80
-    private var read = [String: MarkdownReading]()
+    private var read = [String: AnswerReading]()
     private var order = [String]()
 
     func blocks(_ item: ChatItem) -> [MarkdownBlock] {
@@ -296,7 +296,7 @@ extension EnvironmentValues {
                 order.removeFirst(Self.most / 2)
             }
         }
-        return read[item.id, default: MarkdownReading()].blocks(of: item.text, open: item.open)
+        return read[item.id, default: AnswerReading()].blocks(of: item.text, open: item.open, pages: item.isAnswer)
     }
 }
 
@@ -306,7 +306,10 @@ private struct ChatAnswerWords: View {
     let item: ChatItem
     let feed: ChatFeed
     var quiet = false
+    /// The computer it was said on.
+    var host: Computer?
     @Environment(\.codeFiles) private var files
+    @Environment(Fleet.self) private var fleet
 
     var body: some View {
         let blocks = feed.linked.linked(feed.read.blocks(item), of: item.id, in: files)
@@ -314,6 +317,7 @@ private struct ChatAnswerWords: View {
             ChatMarkdownView(blocks: blocks).foregroundStyle(Ink.secondary).environment(\.chatInk, Ink.secondary)
         } else {
             ChatMarkdownView(blocks: blocks, said: feed.agentName)
+                .environment(\.chatComputer, host.map(fleet.computerName) ?? "")
         }
     }
 }
@@ -398,7 +402,7 @@ struct ChatRowView: View {
         case .text(let item, _) where item["plan"]?.bool == true:
             ChatPlan(item: item, terminal: terminal, feed: feed)
         case .text(let item, _):
-            ChatAnswerWords(item: item, feed: feed)
+            ChatAnswerWords(item: item, feed: feed, host: host)
         case .thought(let item):
             ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
         case .plan(let item):
@@ -501,7 +505,7 @@ struct ChatRowView: View {
     @ViewBuilder private func line(_ item: ChatItem) -> some View {
         switch item.kind {
         case "text":
-            ChatMarkdownView(blocks: ChatMarkdown.blocks(item.text, open: item.open)).padding(.vertical, 6)
+            ChatMarkdownView(blocks: item.blocks).padding(.vertical, 6)
         case "thought":
             ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
         default:
@@ -802,9 +806,13 @@ private struct ChatAnswerFoot: View {
             if let ran { button(ran, short: short).padding(.trailing, worded ? 8 : 4) }
             if let words {
                 let ink = newest ? Ink.secondary : Ink.tertiary
-                ChatCopyButton(words: words.copied, worded: worded, ink: ink)
-                    .padding(.horizontal, worded ? 0 : -4)
-                    .accessibilityIdentifier("chat-copy")
+                let copied = words.copied
+                // One that shows a page and says nothing has nothing to copy.
+                if !copied.isEmpty {
+                    ChatCopyButton(words: copied, worded: worded, ink: ink)
+                        .padding(.horizontal, worded ? 0 : -4)
+                        .accessibilityIdentifier("chat-copy")
+                }
                 if more { self.more(words, ink: ink) }
                 if timed, let said {
                     Text(verbatim: said).chatFont(size: ChatType.small, digits: true).foregroundStyle(Ink.tertiary)
@@ -823,7 +831,7 @@ private struct ChatAnswerFoot: View {
     /// What else can be done with an answer, under when it was said.
     @ViewBuilder private func more(_ answer: ChatItem, ink: Color) -> some View {
         let fork = feed.forkable(answer) ? feed.goOnWords(host: host, terminal: terminal, at: answer.id, way: nil) : nil
-        let replies = terminal.chatTakesWords
+        let replies = terminal.chatTakesWords && !answer.copied.isEmpty
         if fork != nil || replies || said != nil {
             Menu {
                 ChatSaidOver(said: said, empty: fork == nil && !replies) {

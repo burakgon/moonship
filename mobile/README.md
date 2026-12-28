@@ -321,6 +321,10 @@ diagram, or **Open Large**, to see it over the whole screen, closer with two
 fingers and with **Share**; **Show Text** brings its text. What cannot be
 drawn stays text and says why.
 
+A page an agent drew into its answer, as a chart, stands there by its name
+and says on which computer you see it. Copy and Reply take the words around
+it alone.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button

@@ -55,6 +55,8 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case rule
     /// Alignment per column: none, left, center or right.
     case table(align: [String], head: [[MarkdownSpan]], rows: [[[MarkdownSpan]]])
+    /// A page that its agent drew, in an answer alone (`ChatVisual`).
+    case page(DrawnPage)
 }
 
 /// On which lines of the text a block was written, or an item of a list:
@@ -155,7 +157,7 @@ public enum ChatMarkdown {
             case .quote(let inside): words(inside)
             // Its items stand under each other: in a line they need a sign between them.
             case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
-            case .rule: ""
+            case .rule, .page: ""
             case .table(_, let head, let rows): ([head] + rows).joined().map(said).joined(separator: " · ")
             }
         }.joined(separator: " ")

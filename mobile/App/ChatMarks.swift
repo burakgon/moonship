@@ -40,7 +40,7 @@ struct ChatPiece: Equatable {
                     if number > 0 || !inset.isEmpty { pieces[0].gap = .line }
                     return pieces
                 }
-            case .rule:
+            case .rule, .page:
                 return []
             case .table(_, let head, let rows):
                 return ([head] + rows).enumerated().flatMap { row, cells in
@@ -62,13 +62,13 @@ struct ChatPiece: Equatable {
         switch row {
         case .user(let item) where item.part != nil: of(ChatMarkdown.blocks(item.text))
         case .user(let item): item.ownWords.isEmpty ? [] : [ChatPiece(path: [0], words: item.ownWords)]
-        case .text(let item, _): of(ChatMarkdown.blocks(item.text, open: item.open))
+        case .text(let item, _): of(item.blocks)
         case .thought(let item) where opened.contains(item.id): of(ChatMarkdown.blocks(item.text, open: item.open))
         case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
             // What a sub-agent said stands among them.
             shown.enumerated().flatMap { at, item in
                 item.kind == "text" || item.kind == "thought" && opened.contains(item.id)
-                    ? of(ChatMarkdown.blocks(item.text, open: item.open), path: [at]) : []
+                    ? of(item.blocks, path: [at]) : []
             }
         case .note(let item) where item.clone == nil:
             [ChatPiece(path: [0], words: ChatNote.words(item))]

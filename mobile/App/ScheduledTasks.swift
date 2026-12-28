@@ -390,7 +390,7 @@ enum TaskWords {
     /// The lines under it: what its agent said last, and what else there is
     /// to say of it (`about`). One that did not end well says that first.
     static func lines(_ run: TaskRun) -> [(words: String, about: Bool)] {
-        let said = (words: ChatMarkdown.line(run.answer), about: false)
+        let said = (words: ChatMarkdown.line(ChatVisual.without(run.answer)), about: false)
         let about = (words: about(run), about: true)
         return (["done", "quiet"].contains(run.end) ? [said, about] : [about, said]).filter { !$0.words.isEmpty }
     }
