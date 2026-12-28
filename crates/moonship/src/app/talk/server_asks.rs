@@ -77,8 +77,10 @@ impl Talk {
     pub(super) fn open_page(&mut self) {
         let Some(url) = self.open_ask().filter(|ask| of_page(&ask.j)).and_then(|ask| ask.j.str("url")).map(str::to_owned) else { return };
         self.wants.push(Want::OpenOutside(self.terminal, url));
+        // Done and Open Again stand by now where this was pressed: the second
+        // press of a double one is for neither.
         if let Some(asking) = &mut self.asking {
-            asking.opened = true;
+            (asking.opened, asking.came) = (true, Some(std::time::Instant::now()));
         }
     }
 }
@@ -146,6 +148,29 @@ fn in_plain_letters(part: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A double press on Open Page opens it once, and says nothing to the
+    /// server.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_double_press_on_open_page_is_no_answer() {
+        use super::super::asking::tests::heard::{chat, hears, tells};
+        let mut talk = chat();
+        hears(&mut talk, &tells("a1", r#""of":"link","title":"Sign in to go on.","url":"https://notes.example/in","choices":[{"id":"done","name":"Done","main":true},{"id":"decline","name":"Decline","no":true}]"#, "open"));
+        talk.follow_ask();
+        let asking = talk.asking.as_mut().unwrap();
+        (asking.drawn, asking.seen_end, asking.guarded, asking.next, asking.since, asking.came) = (true, true, false, false, None, None);
+        let answers = |talk: &Talk| talk.asked.iter().filter(|(_, request)| request.str("do") == Some("answer")).count();
+        let opened = |talk: &Talk| talk.wants.iter().filter(|want| matches!(want, Want::OpenOutside(_, url) if url == "https://notes.example/in")).count();
+        talk.card_press(&Pick::Choice(OPEN.into()));
+        for again in [DONE, OPEN, "decline"] {
+            talk.card_press(&Pick::Choice(again.into()));
+        }
+        assert_eq!((opened(&talk), answers(&talk)), (1, 0));
+        talk.asking.as_mut().unwrap().came = None;
+        talk.card_press(&Pick::Choice(DONE.into()));
+        assert_eq!((opened(&talk), answers(&talk)), (1, 1));
+    }
 
     /// Where a page is, is said as the web has it: no name to sign in with, no
     /// letter of another script and no other slash passes for it.
