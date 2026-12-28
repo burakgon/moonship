@@ -248,7 +248,7 @@ struct ChatMessagesPage: View {
                     stack.close()
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: ChatVisible.text(one.line)).lineLimit(2).multilineTextAlignment(.leading)
+                        Text(verbatim: ChatVisible.text(wordless.contains(one.line) ? ChatWords.local(one.line) : one.line)).lineLimit(2).multilineTextAlignment(.leading)
                         if let said = ChatTime.said(one.said, ahead: feed.hello?.ahead ?? 0) {
                             Text(verbatim: said).font(.subheadline).foregroundStyle(Ink.secondary)
                         }
@@ -363,3 +363,6 @@ extension AttributedString {
         return lit
     }
 }
+
+/// What the computer says of a message that has pictures and no words.
+private let wordless: Set = ["A picture", "Pictures"]

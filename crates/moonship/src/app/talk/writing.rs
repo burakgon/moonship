@@ -406,7 +406,8 @@ impl Talk {
         // The field shows the caret where the keys write in it: one's own
         // answer takes them once it is written in, or is the row the arrows
         // are at; and a note that is written has them.
-        let caret_here = !self.writes_note() && !self.types_on_card() && (!own || self.own_has_keys());
+        // Nor has it them while a field over the conversation does.
+        let caret_here = !self.writes_note() && !self.types_on_card() && (!own || self.own_has_keys()) && self.reading.renaming.is_none() && !self.messages.sought();
         let stop = self.stops() && self.can("stop");
         // What is being said is sent by it too, but not where Stop stands: no
         // button takes another's place for that.

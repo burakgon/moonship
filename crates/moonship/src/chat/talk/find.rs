@@ -3,7 +3,7 @@
 
 use super::{J, Talk};
 use crate::{
-    chat::{diff, printed},
+    chat::{diff, outline, printed},
     letters,
 };
 use std::time::{Duration, Instant};
@@ -15,6 +15,8 @@ const LONG: Duration = Duration::from_millis(200);
 /// How much of a line is told, and of that what stands before the words.
 const LINE: usize = 160;
 const BEFORE: usize = 40;
+/// Behind so many words of sub-agents an answer is not looked for.
+const TRIES: usize = 20;
 
 /// What an item says, as a person reads it: not what a command printed or an
 /// edit changed, which a client asks for by itself.
@@ -120,10 +122,14 @@ impl Talk {
             if of == Some("user") && (item.str("state") == Some("waiting") || item.str("in").is_some()) {
                 continue;
             }
-            let (said, came) = (line(item, words), if outs { came(item, words) } else { None });
+            // Every message of the person's has a line, whatever it is of.
+            let listed = words.is_empty() && entry.kind == "user";
+            let said = if listed { Some((cut(outline::line(item), words), 1)) } else { line(item, words) };
+            let came = if outs { came(item, words) } else { None };
             let of_these = |found: &Option<(String, usize)>| found.as_ref().map_or(0, |(_, times)| *times);
             let (times, out) = (of_these(&said) + of_these(&came), of_these(&came));
             let Some((line, _)) = said.or(came) else { continue };
+            let text = Some(outline::words(item.str("text").unwrap_or_default())).filter(|text| listed && !text.is_empty() && *text != line);
             let mut told = J::obj().with("id", entry.id.as_str()).with("kind", entry.kind.as_str()).with("at", entry.at).with("line", line);
             if times > 1 {
                 told.set("times", times as u64);
@@ -143,6 +149,12 @@ impl Talk {
             if let Some(began) = self.said_at(at) {
                 told.set("said", began);
             }
+            if let Some(text) = text {
+                told.set("text", text);
+            }
+            if listed {
+                self.tell_what_came(at, &mut told);
+            }
             found.push(told);
         }
         let mut told = J::obj().with("found", J::Arr(found));
@@ -151,6 +163,28 @@ impl Talk {
             told.set("before", self.entries[at].id.as_str());
         }
         Ok(told)
+    }
+
+    /// Says of the message at `at` what came of it: the last the agent said in
+    /// the turn it began, or what it asks since, and how many steps that took,
+    /// where the turn has it. Of one sent into a turn, what was said next.
+    fn tell_what_came(&self, at: usize, told: &mut J) {
+        let (into, after) = (self.entries[at].turn.is_some(), &self.entries[at + 1..]);
+        let ends = after.iter().position(|entry| entry.kind == "user" && (into || entry.turn.is_none())).unwrap_or(after.len());
+        let after = &after[..ends];
+        // A sub-agent's words are no answer.
+        let read = |entry: &super::Entry| self.item(&entry.id).filter(|item| item.get("in").is_none());
+        let of = |kinds: &'static [&str]| after.iter().filter(move |entry| kinds.contains(&entry.kind.as_str()));
+        let said = if into { of(&["text"]).find_map(read) } else { of(&["text", "ask"]).rev().take(TRIES).find_map(read) };
+        if let Some(asked) = said.as_ref().filter(|said| said.str("kind") == Some("ask")) {
+            told.set("asked", outline::asked(asked));
+        } else if let Some(answer) = said.and_then(|said| outline::answered(said.str("text")?)) {
+            told.set("answer", answer);
+        }
+        let steps: f64 = if into { 0. } else { of(&["turn"]).filter_map(|turn| self.item(&turn.id)?.num("steps")).sum() };
+        if steps > 0. {
+            told.set("steps", steps);
+        }
     }
 
     /// When the message at `at` was said, in ms since 1970: as the turn began
@@ -225,5 +259,40 @@ mod tests {
         let (first, on) = found(&t, r#"{"of":"user"}"#);
         assert_eq!((first.len(), on.as_deref()), (MOST, Some("m0")));
         assert_eq!(found(&t, r#"{"of":"user","before":"m0"}"#), (vec!["u1 Mend the redirect".into()], None));
+    }
+
+    #[test]
+    fn each_message_of_the_persons_is_told_with_what_came_of_it() {
+        let mut t = talk("find-came");
+        for item in [
+            r#"{"id":"u1","kind":"user","text":"Mend the parser\nand say why it lost the last line"}"#,
+            r#"{"id":"t1","kind":"turn","began":1766700000000,"ms":9000,"end":"done","steps":3}"#,
+            r#"{"id":"x1","kind":"text","turn":"t1","text":"I look at it first."}"#,
+            r#"{"id":"s1","kind":"step","turn":"t1","verb":"agent","title":"Agent","state":"done"}"#,
+            r#"{"id":"u2","kind":"user","turn":"t1","text":"> **src/a.rs**\n> let a = 1;\n\nAnd this one"}"#,
+            r#"{"id":"x2","kind":"text","turn":"t1","text":"That one **too**. Then the rest."}"#,
+            r#"{"id":"x3","kind":"text","turn":"t1","text":"It keeps the last line now. It was cut."}"#,
+            r#"{"id":"x4","kind":"text","turn":"t1","in":"s1","text":"A report"}"#,
+            r#"{"id":"u3","kind":"user","text":"","files":[{"name":"a.png","type":"image/png"}]}"#,
+            r#"{"id":"t2","kind":"turn","began":1766700100000}"#,
+            r#"{"id":"x5","kind":"text","turn":"t2","text":"One question."}"#,
+            r#"{"id":"a1","kind":"ask","turn":"t2","of":"choose","state":"open","title":"Which **one**?"}"#,
+            r#"{"id":"u4","kind":"user","text":"Go on"}"#,
+        ] {
+            t.put(request(item));
+        }
+        let told = t.find(&request(r#"{"of":"user"}"#)).unwrap();
+        let of = |item: &J| ["id", "line", "text", "answer", "asked"].map(|name| item.str(name).unwrap_or("-").to_owned()).join(" | ") + &item.num("steps").map_or(String::new(), |n| format!(" | {n}"));
+        assert_eq!(
+            told.arr("found").iter().map(of).collect::<Vec<_>>(),
+            [
+                "u4 | Go on | - | - | -",
+                "u3 | A picture | - | - | Which one?",
+                "u2 | And this one | - | That one too. | -",
+                "u1 | Mend the parser | Mend the parser and say why it lost the last line | It keeps the last line now. | - | 3",
+            ]
+        );
+        // Only where all of them are asked for.
+        assert!(t.find(&request(r#"{"of":"user","words":"parser"}"#)).unwrap().arr("found")[0].get("answer").is_none());
     }
 }

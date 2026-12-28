@@ -793,7 +793,8 @@ pub const APP: [Menu; 7] = [
             // ⌃G, as editors have it, is the file's own: with the
             // Terminal in front it is the program's.
             Do("Go to Line…", Command::GoToLine as isize, "", 0),
-            Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
+            // In a chat, one of what the person said.
+            Do("Go to Heading, Definition or Message…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
             // ⌥↓ and ⌥↑ are the diff's own keys: in a chat they go through
             // the messages, so the menu bar cannot hold them for one.
             Do("Next Change", Command::NextChange as isize, "", 0),

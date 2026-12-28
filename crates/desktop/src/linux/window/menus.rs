@@ -100,7 +100,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
             &["Next Waiting Agent", "Main Window", "Notifications", "Notification Settings…"],
             &["Back", "Forward", "Recent Conversations…", "Next Tab", "Previous Tab"],
             &["Pull Requests…", "Scheduled Tasks", "New Scheduled Task…"],
-            &["Go to Line…", "Go to Heading or Definition…", "Next Change", "Previous Change", "Add Note…"],
+            &["Go to Line…", "Go to Heading, Definition or Message…", "Next Change", "Previous Change", "Add Note…"],
         ],
     ),
     (

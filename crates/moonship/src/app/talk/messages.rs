@@ -2,8 +2,12 @@
 //! shows those around the one the pointer is at, and the keys that go from one
 //! to the next. They are those of the whole conversation (0.49): the program
 //! tells the ones from before the part that is held here, and going to one of
-//! those has the pages up to it come first.
+//! those has the pages up to it come first. The one that is sought among many
+//! is found by typing (`sought`).
 
+mod sought;
+
+use self::sought::{FIELD, Sought};
 use super::feed::{Body, Built, Row};
 use super::model::Conversation;
 use super::reading::Spot;
@@ -13,7 +17,7 @@ use crate::app::glyphs::Style;
 use crate::app::renderer::Align;
 use crate::app::sidebar::Rect;
 use crate::app::theme::Theme;
-use crate::chat::js::J;
+use crate::chat::{js::J, outline};
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
@@ -47,14 +51,24 @@ pub struct Said {
     pub asked: bool,
 }
 
-/// One the program told: its place in the conversation, its first line, and
-/// when it was said.
+/// One the program told: its place in the conversation, its first line and,
+/// where that is more, how it begins, what came of it, and when it was said.
 #[derive(Debug)]
 struct Told {
     id: String,
     at: f64,
     line: String,
+    text: Option<String>,
+    came: Option<Came>,
     said: Option<f64>,
+}
+
+/// What came of a message, in a line: how many steps and what was answered,
+/// or what the agent asks since.
+#[derive(Debug, Clone, PartialEq)]
+struct Came {
+    says: String,
+    asks: bool,
 }
 
 /// They are counted from the first of all: those told that are not held yet,
@@ -70,6 +84,8 @@ pub struct Messages {
     /// turned that has not come to a message yet.
     around: Option<usize>,
     turned: f64,
+    /// What is looked for among them, while the card's field has the keys.
+    sought: Option<Sought>,
 }
 
 impl Messages {
@@ -84,9 +100,14 @@ impl Messages {
     /// The part that is held begins elsewhere now, or other messages are in
     /// it.
     pub fn renew(&mut self, conv: &Conversation, held: Vec<Said>) {
+        let lit = self.around.filter(|&n| self.sought.is_some() && n < self.count()).map(|n| self.id(n).to_owned());
         self.held = held;
         let first = conv.first().map_or(f64::INFINITY, |item| item.at);
         self.older = self.told.partition_point(|told| told.at < first);
+        if let Some(lit) = lit {
+            self.around = self.number(&lit).or(self.count().checked_sub(1));
+        }
+        self.fit(conv);
     }
 
     /// What lies before item `at` is let go: of the messages in it as much is
@@ -94,8 +115,13 @@ impl Messages {
     pub fn let_go(&mut self, conv: &Conversation, at: usize) {
         let first = conv.items.get(at).map_or(f64::INFINITY, |item| item.at);
         let mut known: HashSet<String> = self.told.iter().map(|told| told.id.clone()).collect();
-        let goes = self.held.iter().filter_map(|said| conv.get(&said.id)).filter(|item| item.at < first && known.insert(item.id.clone()));
-        let told: Vec<Told> = goes.map(|item| Told { id: item.id.clone(), at: item.at, line: first_line(item.str("text")).to_owned(), said: conv.said(&item.id) }).collect();
+        let goes = self.held.iter().filter(|said| conv.get(&said.id).is_some_and(|item| item.at < first) && known.insert(said.id.clone()));
+        let told: Vec<Told> = goes
+            .filter_map(|said| {
+                let item = conv.get(&said.id)?;
+                Some(Told { id: said.id.clone(), at: item.at, line: first_line(conv, said).to_owned(), text: Some(outline::words(item.str("text"))), came: what_came(conv, &said.id), said: conv.said(&said.id) })
+            })
+            .collect();
         self.told.extend(told);
         self.told.sort_by(|a, b| a.at.total_cmp(&b.at));
         // All of them are known then, where none was missing.
@@ -116,8 +142,10 @@ impl Messages {
     /// The pointer went to another part of the chat, or to none.
     pub fn hovers(&mut self, spot: Option<&Spot>) {
         match spot {
+            // With the keys in it the card stays as it is.
+            _ if self.sought.is_some() => {}
             Some(Spot::Mark(n)) => self.around = Some(*n),
-            Some(Spot::Message(_) | Spot::Messages) => {}
+            Some(Spot::Message(_) | Spot::Messages | Spot::Sought) => {}
             _ => self.around = None,
         }
         self.turned = 0.;
@@ -125,8 +153,46 @@ impl Messages {
 }
 
 /// What is shown of a message in one line.
-fn first_line(text: &str) -> &str {
-    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A picture")
+fn first_line<'a>(conv: &'a Conversation, said: &Said) -> &'a str {
+    conv.get(&said.id).map_or("", |item| outline::line(&item.j))
+}
+
+impl Came {
+    fn of(steps: usize, answer: Option<String>, asked: Option<String>) -> Option<Came> {
+        let asks = asked.is_some();
+        let steps = Some(steps).filter(|steps| *steps > 0 && !asks).map(super::feed::of_steps);
+        let said: Vec<String> = steps.into_iter().chain(asked.map(|asked| format!("Asked: {asked}")).or(answer)).collect();
+        (!said.is_empty()).then(|| Came { says: said.join(" · "), asks })
+    }
+}
+
+/// What came of message `id`, which is held: the last the agent said in the
+/// turn it began, or what it asks since, after as many steps as the line of
+/// that turn says; of one sent into a turn, what was said next.
+fn what_came(conv: &Conversation, id: &str) -> Option<Came> {
+    let at = conv.index_of(id)?;
+    let (into, after) = (conv.items[at].turn.is_some(), &conv.items[at + 1..]);
+    let ends = after.iter().position(|item| item.kind == "user" && (into || item.turn.is_none())).unwrap_or(after.len());
+    // A sub-agent's words are no answer.
+    let own = || after[..ends].iter().filter(|item| item.inside.is_none());
+    // One without words shows a page, and goes by what that is called.
+    let page = |text: &str| crate::chat::visuals::line::placed(text).first().map(|placed| placed.page.title.clone());
+    let answered = |item: &super::model::Item| outline::answered(item.str("text")).or_else(|| page(item.str("text")));
+    if into {
+        return Came::of(0, own().find(|item| item.kind == "text").and_then(answered), None);
+    }
+    let last = own().rev().find(|item| matches!(item.kind.as_str(), "text" | "ask"));
+    let (asked, answer) = match last {
+        Some(card) if card.kind == "ask" => (Some(outline::asked(&card.j)), None),
+        last => (None, last.and_then(answered)),
+    };
+    let steps = |turn: Option<&str>| own().filter(|item| item.kind == "step" && item.turn.as_deref() == turn).count();
+    let of_turn = |turn: &super::model::Item| {
+        let told = turn.j.num("steps").map(|steps| steps as usize).or_else(|| conv.steps_of(&turn.id));
+        told.unwrap_or_else(|| if conv.follows(turn) { steps(Some(&turn.id)) } else { 0 })
+    };
+    let turns = own().filter(|item| item.kind == "turn").map(of_turn).sum::<usize>();
+    Came::of(turns + steps(None), answer, asked)
 }
 
 /// The person's messages in the feed, where their rows are.
@@ -201,21 +267,27 @@ impl Rail {
     }
 }
 
-/// Which of `count` messages the card shows around the one at `around`: as
-/// many either way, and at an end more of the other side.
-fn shown(around: usize, count: usize) -> std::ops::Range<usize> {
-    let many = count.min(SHOWN);
-    let from = around.saturating_sub(SHOWN / 2).min(count - many);
+/// Which of `count` messages the card shows around the one at `around`, where
+/// it has room for `rows`: as many either way, and at an end more of the other
+/// side.
+fn shown(around: usize, count: usize, rows: usize) -> std::ops::Range<usize> {
+    let many = count.min(rows);
+    let from = around.saturating_sub(rows / 2).min(count - many);
     from..from + many
 }
 
-/// The card, in pixels: the row of each message, and under the one it is
-/// around what came of it.
+/// The card, in pixels: its field, where they are more than it shows or the
+/// keys are in it, the row of each message, and under the one it is around
+/// what came of it. In place of the rows it says that there is none.
 struct Card {
     card: Rect,
+    field: Option<Rect>,
     around: usize,
+    /// Which of those listed the first row is.
+    first: usize,
     rows: Vec<(usize, Rect)>,
-    under: Option<String>,
+    none: Option<Rect>,
+    under: Option<Came>,
 }
 
 impl Talk {
@@ -237,7 +309,11 @@ impl Talk {
 
     /// What the program told of them, the newest first.
     pub(super) fn messages_told(&mut self, answer: &J) {
-        let told = |found: &J| Some(Told { id: found.str("id")?.to_owned(), at: found.num("at")?, line: found.str("line")?.to_owned(), said: found.num("said") });
+        let told = |found: &J| {
+            let of = |name: &str| found.str(name).map(str::to_owned);
+            let came = Came::of(found.num("steps").map_or(0, |steps| steps as usize), of("answer"), of("asked"));
+            Some(Told { id: of("id")?, at: found.num("at")?, line: of("line")?, text: of("text"), came, said: found.num("said") })
+        };
         let told: Vec<Told> = answer.arr("found").iter().rev().filter_map(told).collect();
         let messages = &mut self.messages;
         messages.around = messages.around.map(|n| n + told.len());
@@ -252,6 +328,9 @@ impl Talk {
     /// What of the rail, or of its card, is at a point.
     pub(super) fn messages_at(&self, frame: &Frame, x: f64, y: f64) -> Option<Spot> {
         if let Some(card) = self.messages_card(frame).filter(|card| card.card.contains(x, y)) {
+            if card.field.is_some_and(|field| field.contains(x, y)) {
+                return Some(Spot::Sought);
+            }
             let row = card.rows.iter().find(|(_, row)| (f64::from(row.y)..f64::from(row.y + row.height)).contains(&y));
             return Some(row.map_or(Spot::Messages, |(n, _)| Spot::Message(*n)));
         }
@@ -262,27 +341,59 @@ impl Talk {
         wide.contains(x, y).then(|| Spot::Mark(rail.message(y, count)))
     }
 
-    /// The card, while the pointer is at the rail or on it.
+    /// The card, while the pointer is at the rail or on it, or the keys are in
+    /// its field.
     fn messages_card(&self, frame: &Frame) -> Option<Card> {
-        let count = self.messages.count();
-        let (rail, around) = (rail(frame, count)?, self.messages.around?.min(count - 1));
-        let under = around.checked_sub(self.messages.older).and_then(|held| self.reply_to(&self.messages.held[held].id));
-        let rows = shown(around, count);
-        let high = |n: usize| ROW + if n == around && under.is_some() { UNDER } else { 0. };
-        let height = 2. * PAD + rows.clone().map(high).sum::<f64>();
-        // The one it is around stands beside its place on the rail.
-        let over = PAD + (around - rows.start) as f64 * ROW + ROW / 2.;
-        let width = frame.px(WIDE).min(frame.column.width - frame.px(20.));
-        let (least, most) = (frame.feed.y + frame.px(4.), frame.feed.y + frame.feed.height - frame.px(height + 4.));
-        let y = (rail.height(around, count) - frame.px(over)).min(most).max(least);
-        let card = Rect { x: rail.rect.x - frame.px(REACH) - width, y, width, height: frame.px(height) };
-        let mut down = PAD;
-        let row = |n: usize| {
-            let (top, foot) = (frame.px(down), frame.px(down + high(n)));
-            down += high(n);
-            (n, Rect { x: card.x + frame.px(PAD), y: card.y + top, width: card.width - 2 * frame.px(PAD), height: foot - top })
+        let messages = &self.messages;
+        let (count, listed) = (messages.count(), messages.listed());
+        let (rail, sought) = (rail(frame, count), messages.sought.as_ref());
+        if rail.is_none() && sought.is_none() {
+            return None;
+        }
+        let around = messages.around?.min(count.saturating_sub(1));
+        let field = if sought.is_some() || count > SHOWN { FIELD } else { 0. };
+        // As many as the conversation has room for.
+        let room = f64::from(frame.feed.height) / frame.scale - 8. - 2. * PAD - field - UNDER;
+        let rows = ((room / ROW) as usize).clamp(1, SHOWN);
+        let place = messages.place(around).min(listed.saturating_sub(1));
+        let rows = match sought.and_then(|sought| sought.first) {
+            Some(first) => {
+                let first = first.min(listed - listed.min(rows));
+                first..listed.min(first + rows)
+            }
+            None => shown(place, listed, rows),
         };
-        Some(Card { card, around, rows: rows.map(row).collect(), under })
+        let under = Some(around).filter(|&n| listed > 0 && rows.contains(&place) && messages.nth(place) == n).and_then(|n| self.came_of(n));
+        let high = |k: usize| ROW + if k == place && under.is_some() { UNDER } else { 0. };
+        let height = field + 2. * PAD + rows.clone().map(high).sum::<f64>() + if rows.is_empty() { ROW } else { 0. };
+        let width = frame.px(WIDE).min(frame.column.width - frame.px(20.));
+        let x = rail.as_ref().map_or(frame.column.x + frame.column.width, |rail| rail.rect.x - frame.px(REACH)) - width;
+        let y = match (sought.and_then(|sought| sought.top), &rail) {
+            (Some(top), _) => frame.feed.y + frame.px(top),
+            // The one it is around stands beside its place on the rail.
+            (None, Some(rail)) => rail.height(around, count) - frame.px(field + PAD + (place - rows.start) as f64 * ROW + ROW / 2.),
+            (None, None) => frame.feed.y,
+        };
+        let (least, most) = (frame.feed.y + frame.px(4.), frame.feed.y + frame.feed.height - frame.px(height + 4.));
+        let card = Rect { x, y: y.min(most).max(least), width, height: frame.px(height) };
+        let line = |from: f64, to: f64| Rect { x: card.x + frame.px(PAD), y: card.y + frame.px(from), width: card.width - 2 * frame.px(PAD), height: frame.px(to) - frame.px(from) };
+        let mut down = field + PAD;
+        let none = rows.is_empty().then(|| line(down, down + ROW));
+        let first = rows.start;
+        let row = |k: usize| {
+            let from = down;
+            down += high(k);
+            (messages.nth(k), line(from, down))
+        };
+        Some(Card { card, field: (field > 0.).then(|| line(0., field)), around, first, rows: rows.map(row).collect(), none, under })
+    }
+
+    /// What came of message `n`.
+    fn came_of(&self, n: usize) -> Option<Came> {
+        match n.checked_sub(self.messages.older) {
+            Some(held) => what_came(&self.conv, &self.messages.held.get(held)?.id),
+            None => self.messages.told[n].came.clone(),
+        }
     }
 
     /// The wheel at the rail, or on its card, goes from message to message:
@@ -297,6 +408,12 @@ impl Talk {
         self.messages.turned += dy;
         let rows = (self.messages.turned / NOTCH).trunc();
         self.messages.turned -= rows * NOTCH;
+        if self.messages.sought.is_some() {
+            let moved = self.roll_listed(frame, -rows as isize);
+            // Another row is under the pointer now.
+            self.reading.hover = self.messages_at(frame, x, y).filter(|spot| !matches!(spot, Spot::Mark(_))).or(self.reading.hover.take());
+            return Some(moved);
+        }
         let now = (was as f64 - rows).clamp(0., most as f64) as usize;
         self.messages.around = Some(now);
         // Another row is under the pointer now.
@@ -309,7 +426,7 @@ impl Talk {
     /// Goes to message `n`, or, by the rail, to the one its card is around.
     pub(super) fn message_press(&mut self, spot: &Spot) {
         let n = match spot {
-            Spot::Mark(n) => self.messages.around.unwrap_or(*n),
+            Spot::Mark(n) => self.messages.around.filter(|_| self.messages.sought.is_none()).unwrap_or(*n),
             Spot::Message(n) => *n,
             _ => return,
         };
@@ -318,6 +435,7 @@ impl Talk {
 
     /// One that is not held yet is gone to once the pages up to it are here.
     fn go_to_message(&mut self, n: usize) {
+        self.messages.close();
         self.messages.around = None;
         if n >= self.messages.count() {
             return;
@@ -357,29 +475,8 @@ impl Talk {
             let told = &self.messages.told[n];
             return (&told.line, told.said);
         };
-        let id = &self.messages.held[held].id;
-        (first_line(self.conv.get(id).map_or("", |item| item.str("text"))), self.conv.said(id))
-    }
-
-    /// The first line of the answer to message `id`: what came after it
-    /// first, in its turn.
-    fn reply_to(&self, id: &str) -> Option<String> {
-        let at = self.conv.items.iter().position(|i| i.id == id)?;
-        let mut steps = 0;
-        for item in self.conv.items.iter().skip(at + 1) {
-            match item.kind.as_str() {
-                "user" => break,
-                "ask" => return Some(format!("Asked: {}", item.str("title"))),
-                "text" if item.inside.is_none() => {
-                    let said = super::visual::said(item);
-                    let line = said.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*', ' '])).find(|l| !l.is_empty()).unwrap_or("A page");
-                    return Some(if steps > 0 { format!("{} · {line}", super::feed::of_steps(steps)) } else { line.to_owned() });
-                }
-                "step" if item.inside.is_none() => steps += 1,
-                _ => {}
-            }
-        }
-        (steps > 0).then(|| super::feed::of_steps(steps))
+        let said = &self.messages.held[held];
+        (first_line(&self.conv, said), self.conv.said(&said.id))
     }
 
     pub(super) fn paint_rail(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
@@ -410,31 +507,41 @@ impl Talk {
         }
     }
 
-    pub(super) fn paint_messages(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) {
-        let Some(Card { card, around, rows, under }) = self.messages_card(frame) else { return };
+    /// The card. Where the caret of its field is, while that has the keys.
+    pub(super) fn paint_messages(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
+        let shown = self.messages_card(frame)?;
         let c = &t.chrome;
-        card::small(card, 12., frame.scale, t, p.marks);
-        let lit = if let Some(Spot::Message(n)) = self.reading.hover { n } else { around };
+        card::small(shown.card, 12., frame.scale, t, p.marks);
+        let caret = self.paint_sought(&shown, p, t);
+        let Card { around, rows, under, .. } = shown;
+        let lit = self.lit_message();
         let now = self.conv.now();
         for (n, row) in rows {
-            if n == lit {
+            if Some(n) == lit {
                 p.fill(row, 7., c.hover);
             }
             let line = Rect { x: row.x + p.px(8.), width: row.width - p.px(16.), height: p.px(ROW), ..row };
             let (words, said) = self.message(n);
             let time = said.and_then(|at| super::under::when(at, now, crate::sys::utc_offset((at / 1000.) as u64))).unwrap_or_default();
             let wide = if time.is_empty() { 0 } else { p.px(Style::Note.wide(&time) + 12.) };
-            p.text(Rect { width: line.width - wide, ..line }, words, Style::Tab, Align::Start, if n == lit { c.label } else { c.secondary });
+            let said = Rect { width: line.width - wide, ..line };
+            let found = self.found_in(n, f64::from(said.width) / p.scale);
+            let words = found.as_ref().map_or(words, |(words, _)| words);
+            p.text(said, words, Style::Tab, Align::Start, if Some(n) == lit { c.label } else { c.secondary });
+            if let Some((words, at)) = &found {
+                sought::underline(p, said, words, at, t);
+            }
             p.text(line, &time, Style::Note, Align::End, c.tertiary);
-            if let Some(under) = under.as_ref().filter(|_| n == around) {
-                let asked = self.messages.held[n - self.messages.older].asked;
-                p.text(Rect { y: line.y + p.px(ROW - 5.), height: p.px(UNDER), ..line }, under, Style::Note, Align::Start, if asked { c.status[2] } else { c.secondary });
+            if let Some(Came { says, asks }) = under.as_ref().filter(|_| n == around) {
+                p.text(Rect { y: line.y + p.px(ROW - 5.), height: p.px(UNDER), ..line }, says, Style::Note, Align::Start, if *asks { c.status[2] } else { c.secondary });
             }
         }
+        caret
     }
 
     /// The rail and its card, in words.
     pub(super) fn describe_messages(&self, frame: &Frame, out: &mut String) {
+        self.describe_card(frame, out);
         let (terminal, messages) = (self.terminal, &self.messages);
         let Some(rail) = rail(frame, messages.count()) else { return };
         let top = self.top + 13.;
@@ -446,10 +553,24 @@ impl Talk {
             let asked = (*first..first + count).filter_map(|n| messages.held.get(n.checked_sub(messages.older)?)).any(|said| said.asked);
             let _ = writeln!(out, "talk-mark {}/{first} {} {} {} {} {words}{}", messages.id(*first), r.x, y - frame.px(3.), r.width, frame.px(6.), if asked { " asked" } else { "" });
         }
-        let Some(Card { card, rows, under, .. }) = self.messages_card(frame) else { return };
-        let _ = writeln!(out, "talk-messages {terminal} {} {} {} {}{}", card.x, card.y, card.width, card.height, under.map(|words| format!(" under {words}")).unwrap_or_default());
+    }
+
+    fn describe_card(&self, frame: &Frame, out: &mut String) {
+        let (terminal, messages) = (self.terminal, &self.messages);
+        let Some(Card { card, field, rows, under, .. }) = self.messages_card(frame) else { return };
+        let _ = writeln!(out, "talk-messages {terminal} {} {} {} {}{}", card.x, card.y, card.width, card.height, under.map(|came| format!(" under {}", came.says)).unwrap_or_default());
+        if let Some(field) = field {
+            let says = match (&messages.sought, messages.typed()) {
+                (None, _) => "",
+                (_, None) => " keys",
+                (_, Some(typed)) => &format!(" keys {} typed {typed}", self.found_words()),
+            };
+            let _ = writeln!(out, "talk-messages-field {terminal} {} {} {} {}{says}", field.x, field.y, field.width, field.height);
+        }
+        let lit = self.lit_message();
         for (n, row) in rows {
-            let _ = writeln!(out, "talk-message {} {} {} {} {} {}", messages.id(n), row.x, row.y, row.width, row.height, self.message(n).0);
+            let found = self.found_in(n, f64::from(row.width) / frame.scale - 16.).map_or_else(|| self.message(n).0.to_owned(), |(words, at)| format!("{}[{}]{}", &words[..at.start], &words[at.clone()], &words[at.end..]));
+            let _ = writeln!(out, "talk-message {} {} {} {} {} {}{found}", messages.id(n), row.x, row.y, row.width, row.height, if Some(n) == lit { "lit " } else { "" });
         }
     }
 }
@@ -460,7 +581,7 @@ mod tests {
 
     #[test]
     fn the_card_shows_as_many_either_way_and_at_an_end_more_of_the_other_side() {
-        assert_eq!([shown(20, 40), shown(0, 40), shown(39, 40), shown(1, 3)], [17..24, 0..7, 33..40, 0..3]);
+        assert_eq!([shown(20, 40, 7), shown(0, 40, 7), shown(39, 40, 7), shown(1, 3, 7), shown(20, 40, 3), shown(0, 0, 7)], [17..24, 0..7, 33..40, 0..3, 19..22, 0..0]);
     }
 
     /// The mark of a message is that of one that waits for its person only
@@ -482,7 +603,7 @@ mod tests {
         let mut conv = Conversation::default();
         conv.apply(&J::parse(r#"{"hello":1,"epoch":"e","find":true,"part":{"from":50,"more":true,"left":{}}}"#).unwrap());
         conv.apply(&J::parse(r#"{"n":1,"set":[{"id":"u5","kind":"user","at":50,"text":"Five","state":"sent"}]}"#).unwrap());
-        let told = |n: u32| Told { id: format!("u{n}"), at: f64::from(n * 10), line: String::new(), said: None };
+        let told = |n: u32| Told { id: format!("u{n}"), at: f64::from(n * 10), line: String::new(), text: None, came: None, said: None };
         let held = |n: u32| Said { id: format!("u{n}"), y: 0., asked: false };
         let mut messages = Messages { told: (1..5).map(told).collect(), ..Messages::default() };
         messages.renew(&conv, vec![held(5)]);
@@ -491,5 +612,44 @@ mod tests {
         conv.older(&J::parse(r#"{"items":[{"id":"u3","kind":"user","at":30,"text":"Three"},{"id":"u4","kind":"user","at":40,"text":"Four"}],"more":true}"#).unwrap());
         messages.renew(&conv, vec![held(3), held(4), held(5)]);
         assert_eq!((messages.count(), messages.older, messages.id(1), messages.id(2)), (5, 2, "u2", "u3"));
+    }
+
+    #[test]
+    fn what_came_of_a_message_is_the_last_that_was_said_after_as_many_steps_as_its_turn_says() {
+        let step = |id: &str, turn: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"{turn}","verb":"run","title":"Ran","what":"ls","state":"done"}}"#);
+        let say = |id: &str, turn: &str, text: &str| format!(r#"{{"id":"{id}","kind":"text","turn":"{turn}","text":"{text}"}}"#);
+        let ask = |id: &str| format!(r#"{{"id":"{id}","kind":"user","text":"Look"}}"#);
+        let turn = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"turn","began":1000{more}}}"#);
+        let ended = r#","ms":9000,"end":"done""#;
+        let came = |part: &str, items: &[String]| {
+            let items: Vec<String> = items.iter().enumerate().map(|(at, item)| item.replacen('{', &format!(r#"{{"at":{},"#, at + 1), 1)).collect();
+            let mut conv = Conversation::default();
+            conv.apply(&J::parse(&format!(r#"{{"hello":1,"epoch":"e","part":{part}}}"#)).unwrap());
+            conv.apply(&J::parse(&format!(r#"{{"n":1,"set":[{}]}}"#, items.join(","))).unwrap());
+            // What the line of the turn says of its steps.
+            let built = super::super::feed::build(&conv, &mut Default::default(), &Default::default(), 700., 0.);
+            let line = built.rows.iter().find_map(|row| if let Body::Fold { label, .. } = &row.body { Some(label.clone()) } else { None }).unwrap_or_default();
+            (what_came(&conv, "u1").map_or_else(|| "-".into(), |came| format!("{}{}", came.says, if came.asks { "?" } else { "" })), line)
+        };
+        let all = r#"{"from":1,"more":false,"left":{}}"#;
+        let begins = say("x1", "t1", "I look at it first.");
+        let ends = say("x2", "t1", "It is **right** now. All of it is.");
+        // Before the first word one step was done, and three in all.
+        let held = [ask("u1"), turn("t1", ended), step("s1", "t1"), begins.clone(), step("s2", "t1"), step("s3", "t1"), ends.clone(), ask("u2"), turn("t2", ""), say("x3", "t2", "Another")];
+        assert_eq!(came(all, &held), ("3 steps · It is right now.".into(), "Worked for 9 s · 3 steps".into()));
+        // It was told folded: with the number the program told.
+        let folded = r#"{"from":1,"more":false,"left":{"t1":243}}"#;
+        assert_eq!(came(folded, &[ask("u1"), turn("t1", ended), step("s3", "t1"), ends.clone()]), ("243 steps · It is right now.".into(), "Worked for 9 s · 243 steps".into()));
+        // A question that waits, and what is said after it.
+        let asks = r#"{"id":"a1","kind":"ask","turn":"t1","of":"choose","state":"open","title":"Which one?"}"#.to_owned();
+        assert_eq!(came(all, &[ask("u1"), turn("t1", ""), step("s1", "t1"), begins.clone(), asks.clone()]).0, "Asked: Which one??");
+        assert_eq!(came(all, &[ask("u1"), turn("t1", ""), step("s1", "t1"), asks.clone(), ends.clone()]).0, "1 step · It is right now.");
+        // What a sub-agent says is no answer, and one sent into the work has
+        // what was said next.
+        let report = r#"{"id":"r1","kind":"text","turn":"t1","in":"s1","text":"A report"}"#.to_owned();
+        assert_eq!(came(all, &[ask("u1"), turn("t1", ""), step("s1", "t1"), report]).0, "1 step");
+        let into = r#"{"id":"u1","kind":"user","turn":"t1","text":"This one too"}"#.to_owned();
+        assert_eq!(came(all, &[ask("u0"), turn("t1", ended), into, step("s1", "t1"), begins, ends]).0, "I look at it first.");
+        assert_eq!(came(all, &[ask("u1")]).0, "-");
     }
 }

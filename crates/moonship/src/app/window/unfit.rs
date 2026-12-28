@@ -14,16 +14,16 @@ impl Viewer {
         );
         let why = match command {
             _ if lineless && Self::of_lines(command) => "Open a text file first.",
-            _ if of_chats && opening => "This chat is still opening.",
+            _ if opening && (of_chats || matches!(command, Command::GoToSymbol)) => "This chat is still opening.",
             _ if of_chats => "Show a chat first.",
             Command::GoToLine
             | Command::FindAndReplace
             | Command::BlameLine
             | Command::NextChange
             | Command::PreviousChange
-            | Command::GoToSymbol
             | Command::AddNote
             | Command::WordWrap => "Open a file first.",
+            Command::GoToSymbol => "Open a file or a chat first.",
             Command::OpenInNewWindow | Command::OpenInMainWindow => "Choose a project or a workspace in the list first.",
             Command::ShowWaitingAgent => "No agent waits.",
             Command::SwitchConversation => "There is no other conversation to go to.",

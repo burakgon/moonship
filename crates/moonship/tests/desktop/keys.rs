@@ -38,9 +38,9 @@ fn window(host: &Client) -> App {
 fn a_command_that_nothing_in_front_is_for_says_what_it_needs() {
     let host = Client::new();
     let mut app = window(&host);
-    let file = [322, 323, 326, 327, 328, 329, 330, 331].map(|command| (command, "Open a file first."));
+    let file = [322, 323, 326, 327, 328, 330, 331].map(|command| (command, "Open a file first."));
     let chat = [180, 181, 182].map(|command| (command, "Show a chat first."));
-    let others = [(82, "This Terminal has no chat to show."), (24, "No agent waits."), (45, "There is nothing to go back to."), (46, "There is nothing to go forward to.")];
+    let others = [(329, "Open a file or a chat first."), (82, "This Terminal has no chat to show."), (24, "No agent waits."), (45, "There is nothing to go back to."), (46, "There is nothing to go forward to.")];
     let said = |app: &mut App| -> Vec<String> {
         let scene = app.scene();
         scene.lines().filter(|line| line.starts_with("toast ")).map(|line| line.splitn(7, ' ').nth(6).unwrap().to_owned()).collect()

@@ -59,9 +59,10 @@ pub enum Spot {
     /// The head's "…".
     More,
     /// The rail, at the person's message of a number; the row of one in its
-    /// card, and the rest of that.
+    /// card, the field over those, and the rest of that.
     Mark(usize),
     Message(usize),
+    Sought,
     Messages,
     /// A chip of the line above the field: what goes on.
     Line(super::panels::line::Part),
@@ -558,6 +559,7 @@ impl Talk {
     /// what changed in them, so Changes is read anew with it, as at a turn's
     /// end: in the middle of one it can know less than the card.
     pub(super) fn toggle_about(&mut self, anchor: Anchor) {
+        self.messages.close();
         self.reading.toggle_about(anchor);
         self.conv.ended |= self.reading.about.is_some();
     }
@@ -590,7 +592,7 @@ impl Talk {
                     self.wants.push(Want::Reading(Read::More(self.terminal, r)));
                 }
             }
-            Spot::Mark(_) | Spot::Message(_) | Spot::Messages => self.message_press(spot),
+            Spot::Mark(_) | Spot::Message(_) | Spot::Messages | Spot::Sought => self.message_press(spot),
             Spot::Line(Part::Work) => {
                 self.reading.about = None;
                 self.reading.listed = !self.reading.listed;
@@ -636,6 +638,7 @@ impl Talk {
     /// The name is written anew in its place, all of it selected.
     pub(super) fn start_renaming(&mut self) {
         self.reading.put_away();
+        self.messages.close();
         self.reading.renaming = Some(TextField::new(self.reading.title.clone(), true));
     }
 
@@ -677,16 +680,20 @@ impl Talk {
     }
 
     /// The field of one line that has the keys before the message's: the
-    /// name written anew, or that of a panel over it.
+    /// name written anew, the one over the person's messages, or that of a
+    /// panel over it.
     pub(super) fn line_written(&mut self) -> Option<&mut TextField> {
-        let question = self.question_shown();
         if self.types_on_card() {
             return self.line_on_card();
         }
-        match &mut self.reading.renaming {
-            Some(name) => Some(name),
-            None => self.panel.as_mut().filter(|_| !question)?.panel.field(),
+        if self.reading.renaming.is_some() {
+            return self.reading.renaming.as_mut();
         }
+        if self.messages.sought() {
+            return self.message_field();
+        }
+        let question = self.question_shown();
+        self.panel.as_mut().filter(|_| !question)?.panel.field()
     }
 
     pub(super) fn rename_type(&mut self, text: &str) {
@@ -781,7 +788,7 @@ impl Talk {
     /// strip's list, the card about the conversation. Where the caret of the
     /// name written anew is.
     pub(super) fn paint_over(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) -> Option<Rect> {
-        self.paint_messages(frame, p, t);
+        let sought = self.paint_messages(frame, p, t);
         self.paint_list(frame, p, t, spin);
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
         if let Some((card, places)) = self.about_place(frame, &lines) {
@@ -792,7 +799,7 @@ impl Talk {
             }
             p.marks.push(Mark::Clip(None));
         }
-        self.reading.caret.filter(|_| self.reading.renaming.is_some())
+        self.reading.caret.filter(|_| self.reading.renaming.is_some()).or(sought)
     }
 
     fn paint_line(&self, line: &Line, r: Rect, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) {
@@ -939,6 +946,10 @@ impl Talk {
     /// A press outside a card that is open puts it away, and does nothing
     /// else; whether it did.
     pub(super) fn read_put_away(&mut self, hit: Option<&super::view::Hit>) -> bool {
+        let of_messages = matches!(hit, Some(super::view::Hit::Read(Spot::Mark(_) | Spot::Message(_) | Spot::Sought | Spot::Messages)));
+        if !of_messages && self.messages.close() {
+            return true;
+        }
         if self.reading.about.is_none() && !(self.reading.listed && self.reading.list_floats()) {
             return false;
         }

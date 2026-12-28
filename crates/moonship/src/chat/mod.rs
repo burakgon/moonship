@@ -75,6 +75,8 @@ mod kept;
 mod kin;
 pub(crate) use kin::began_at;
 pub mod mended;
+/// A person's messages in a line each, with what came of them (0.52).
+pub(crate) mod outline;
 /// What the Core tells the program that keeps the files of agents at work in
 /// Terminals, and whether such work was left without an end.
 pub(crate) use kept::beside::{Told as AtWork, left_open};

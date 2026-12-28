@@ -365,6 +365,7 @@ internal fun AboutMessages(room: ChatRoom, leave: (() -> Unit)?, back: () -> Uni
                 empty = if (finding.sought.isEmpty()) PlaceWords(t(R.string.about_messages_none), icon = G.MessagesSquare) else PlaceWords(t(R.string.no_results), icon = G.Search))
         }
         val list = rememberLazyListState()
+        val says = engineSays()
         val keyboard = LocalSoftwareKeyboardController.current
         LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() } }
         // The next of them come before the last of those told is in sight.
@@ -378,7 +379,7 @@ internal fun AboutMessages(room: ChatRoom, leave: (() -> Unit)?, back: () -> Uni
                     room.go(one, "", shows)
                 }.tagged("message-${one.id}")) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                        NameText(visibleText(one.line), maxLines = 2)
+                        NameText(visibleText(if (one.line in WORDLESS) says(one.line) else one.line), maxLines = 2)
                         if (one.said != null) Text(saidWhen(room, one.said), color = ink.muted, style = Type.second)
                     }
                 }
@@ -387,3 +388,6 @@ internal fun AboutMessages(room: ChatRoom, leave: (() -> Unit)?, back: () -> Uni
         }
     }
 }
+
+/** What the computer says of a message that has pictures and no words. */
+private val WORDLESS = setOf("A picture", "Pictures")

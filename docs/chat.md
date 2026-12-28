@@ -2082,7 +2082,13 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      `more` it did not come to the beginning: asked again
                                                                      with the `before` it told. "of":"user" looks through
                                                                      the person's messages alone, and with no `words` finds
-                                                                     every one of them, each by its first line
+                                                                     every one of them, each by its first line behind what
+                                                                     it quotes, or by what goes along with it; with that
+                                                                     (0.52) "text"?, the first 200 letters of it on one
+                                                                     line where that is more, "answer"? or "asked"?, the
+                                                                     last the agent said in the turn it began, or asks
+                                                                     since, in a sentence, and "steps"?, how many that took;
+                                                                     of one sent into a turn, what was said next
 
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
                                                                      longest parts cut, and `cut` says so

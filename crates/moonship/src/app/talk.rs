@@ -448,7 +448,7 @@ impl Talks {
     pub fn close_cards(&mut self) -> bool {
         let mut closed = false;
         for talk in self.talks.get_mut() {
-            closed |= talk.reading.put_away();
+            closed |= talk.reading.put_away() | talk.messages.close();
         }
         closed
     }
@@ -953,6 +953,7 @@ impl Talks {
                         (Some(composer::Press::Said), _) if talk.composer.said_in().is_none() => Pointer::Arrow,
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
+                        (None, Some(Hit::Read(reading::Spot::Sought))) => Pointer::Text,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
                         (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
@@ -1031,7 +1032,7 @@ impl Talks {
                     }
                     return Some(None);
                 }
-                if m.button == 0 && talk.point_in_name(&frame, m) {
+                if m.button == 0 && (talk.point_in_name(&frame, m) || talk.point_in_messages(&frame, m)) {
                     talk.selection = None;
                     view.request_frame();
                     return Some(focus);
@@ -1162,6 +1163,9 @@ impl Talks {
                 }
                 // Close Tab closes the chat's own small card alone.
                 Command::CloseTerminal if talk.reading.card_open() => talk.reading.close(),
+                Command::CloseTerminal if talk.messages.close() => {}
+                Command::GoToSymbol => talk.seek_message(&frame),
+                Command::PreviousMessage | Command::NextMessage if talk.messages.sought() => talk.step_listed(&frame, if *n == Command::PreviousMessage as isize { -1 } else { 1 }),
                 Command::PageUp | Command::PageDown => talk.page_by(&frame, *n == Command::PageUp as isize, None, desktop::window::less_motion()),
                 Command::PreviousMessage => {
                     talk.step_message(false);
@@ -1177,6 +1181,7 @@ impl Talks {
                 _ => return None,
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.renaming.is_some() => talk.rename_key(view, k),
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.messages.sought() => talk.message_key(&frame, view, k),
             Event::Key(k) if talk.page_key(&frame, k, scale, desktop::window::less_motion()) => {}
             Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && talk.reading.card_open() => talk.reading.close(),
             // The card about the conversation, open: a number pressed for it
@@ -1210,6 +1215,7 @@ impl Talks {
             }
             Event::Text(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
             Event::Paste(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
+            Event::Text(text) | Event::Paste(text) if talk.messages.sought() => talk.message_typed(text, matches!(event, Event::Paste(_))),
             Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } if talk.fieldless() => {}
             Event::Text(text) => {
                 talk.selection = None;

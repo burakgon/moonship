@@ -20,11 +20,11 @@ pub(super) fn copies_and_pastes(pane: &Pane) -> (bool, bool) {
 }
 
 /// Whether a chat's card ends before the chat hears `event`: a press beside
-/// it, or the keys that open the card under the chat's name in its place.
+/// it, or the keys that open a card of the chat's own in its place.
 pub(super) fn gives_way(event: &Event) -> bool {
     match event {
         Event::Mouse(m) => m.kind == MouseKind::Down,
-        Event::Command(n) => Command::numbered(*n) == Some(Command::AboutConversation),
+        Event::Command(n) => matches!(Command::numbered(*n), Some(Command::AboutConversation | Command::GoToSymbol)),
         _ => false,
     }
 }
