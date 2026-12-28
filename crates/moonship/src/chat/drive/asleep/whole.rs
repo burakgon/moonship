@@ -5,6 +5,7 @@
 //! found again too.
 
 use crate::chat::drive::Event;
+use crate::chat::drive::claude::tools::learns;
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,6 +44,11 @@ impl Whole {
                 if let Some(item) = self.at.get(&id).and_then(|&at| self.items[at].as_mut()) {
                     let grown = item.str(field).unwrap_or_default().to_owned() + &text;
                     item.set(field, grown);
+                }
+            }
+            Event::Agent { step, more } => {
+                if let Some(item) = self.at.get(&step).and_then(|&at| self.items[at].as_mut()) {
+                    learns(item, more);
                 }
             }
             Event::Gone(ids) => ids.iter().filter_map(|id| self.at.remove(id)).for_each(|at| self.items[at] = None),

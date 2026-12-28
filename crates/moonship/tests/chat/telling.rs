@@ -77,7 +77,8 @@ fn a_sub_agent_an_acp_agent_names_works_past_the_turn_and_asks_under_its_name() 
     send(&mut client, "helper");
     let begun = client.until(|l| l.contains(r#""phase":"asking""#) && l.contains(r#""background":1"#)).join("\n");
     let step = begun.lines().rfind(|l| l.contains(r#""verb":"agent""#)).unwrap_or_else(|| panic!("no sub-agent: {begun}"));
-    assert!(step.contains(r#""title":"Asking a sub-agent","what":"Bench runner","state":"doing","background":true"#) && step.contains(r#""stop":true"#), "{step}");
+    // With what it was given, and that what it says can be read.
+    assert!(step.contains(r#""title":"Asking a sub-agent","what":"Bench runner","state":"doing","agent":{"task":"Run cargo bench.","opens":true},"background":true"#) && step.contains(r#""stop":true"#), "{step}");
     let own = field(step, "id").unwrap();
     assert!(begun.contains(r#""end":"done""#), "{begun}");
     // What it says is its own, and so is its room.

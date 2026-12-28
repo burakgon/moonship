@@ -25,6 +25,7 @@ pub mod pi;
 pub mod prompt;
 pub mod servers;
 pub mod setup;
+pub mod side;
 pub mod socket;
 pub mod transcript;
 pub mod watch;
@@ -533,6 +534,9 @@ pub enum Event {
     /// first, each with when it `began`, else what it did last, and when that
     /// was. With none of them, nothing is known of it.
     Inside { step: String, own: Vec<J>, last: f64 },
+    /// What is known now of the sub-agent of step `step` (0.51), as its step
+    /// tells it (`agent`): what is not named here stays as it was told.
+    Agent { step: String, more: J },
     /// It was never given to the agent, whose process did not start: it
     /// failed, and may be sent again.
     NotSent(String),
@@ -802,6 +806,11 @@ pub trait Driver {
     }
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
+    /// Where the conversation of the sub-agent whose step is `step` can be read
+    /// (0.51), or that of the `member` of the run it is.
+    fn side(&mut self, _step: &J, _member: Option<&str>) -> side::Lies {
+        side::Lies::Inside
+    }
     /// Once the agent it follows in a Terminal sleeps: its watch over that
     /// Terminal, and what the Core told. It rests from then on, with all it
     /// told; a message it was given and did not type goes back to the queue

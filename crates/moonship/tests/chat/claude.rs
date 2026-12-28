@@ -710,6 +710,15 @@ fn long_lines_broken_bytes_frames_it_never_heard_of_and_sub_agents_go_through() 
     let grep = agent.lines().rfind(|l| l.contains(r#""id":"toolu_grep""#)).unwrap();
     assert!(grep.contains(r#""verb":"search""#) && grep.contains(r#""in":"toolu_task""#) && grep.contains(r#""state":"done""#), "{grep}");
     assert!(agent.contains(r#""text":"Found 2 callers.","in":"toolu_task""#), "{agent}");
+    // Its step says what it was given and as what, and that its conversation
+    // can be read: what lies in that step, and nothing else.
+    let step = agent.lines().filter_map(|l| item(l, "toolu_task")).next_back().unwrap();
+    assert!(step.contains(r#""agent":{"type":"general-purpose","task":"Find callers of draw""#) && step.contains(r#""opens":true"#), "{step}");
+    let page = client.ask(r#"{"do":"page","in":"toolu_task"}"#);
+    let (grep, found) = (page.find(r#""id":"toolu_grep""#), page.find("Found 2 callers."));
+    assert!(grep.is_some() && grep < found && page.matches(r#""in":"toolu_task""#).count() == 2 && !page.contains("The sub-agent found them.") && page.contains(r#""more":false"#), "{page}");
+    let before = client.ask(&format!(r#"{{"do":"page","in":"toolu_task","before":"{}"}}"#, field(&page[page.rfind(r#"{"id":"#).unwrap()..], "id").unwrap()));
+    assert!(before.contains("toolu_grep") && !before.contains("Found 2 callers."), "{before}");
     send(&mut client, "stream");
     let stream = quiet(&mut client);
     let step = stream.lines().rfind(|l| l.contains(r#""id":"toolu_run""#)).unwrap();

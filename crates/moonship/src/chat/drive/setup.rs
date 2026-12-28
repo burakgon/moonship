@@ -692,6 +692,10 @@ impl Driver for Setup {
         self.inner.clients(count);
     }
 
+    fn side(&mut self, step: &J, member: Option<&str>) -> super::side::Lies {
+        self.inner.side(step, member)
+    }
+
     fn can_go_back(&self) -> bool {
         self.inner.can_go_back()
     }

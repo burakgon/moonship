@@ -6,6 +6,8 @@
 //! same conversation, its follower goes on, and the message goes the way
 //! every message goes. A note at the end says how the agent stands.
 
+use super::claude::tools::AGENT;
+use super::side::{self, Lies};
 use super::watch::{EVERY, SLOWEST, Told, Watch, worked};
 use super::{Back, Driver, Event, Message, Recorder, open, pi, prompt};
 use crate::asleep::{ASKS, NOT_KEPT, TALK_NOT_WOKEN, TALK_WAKING};
@@ -531,6 +533,18 @@ impl Driver for Asleep {
             Some(inner) => inner.clients(count),
             None => self.watch.clients(count),
         }
+    }
+
+    /// Of one that sleeps since before anybody looked, too.
+    fn side(&mut self, step: &J, member: Option<&str>) -> Lies {
+        if let Some(inner) = self.inner_mut() {
+            return inner.side(step, member);
+        }
+        let record = super::claude::transcript_anywhere(&self.session).filter(|_| self.agent == "claude" && step.str("verb") == Some("agent"));
+        let Some((record, id)) = record.zip(step.str("id")) else { return Lies::Inside };
+        let known = step.get(AGENT).and_then(|agent| agent.str("id")).map(str::to_owned);
+        let name = known.or_else(|| side::begun_by(&side::folder(&record), id));
+        side::lies(&record, "", step, name.as_deref(), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
     }
 
     fn end(&mut self) {

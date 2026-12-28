@@ -176,6 +176,8 @@ fn a_sub_agent_is_called_as_the_agent_calls_it_or_by_what_it_was_told() {
     told(&mut a, "c1", r#"{"sessionUpdate":"session_message","messageId":"m2","senderSessionId":"c1","content":[{"type":"text","text":"They pass"}]}"#);
     told(&mut a, "c1", &given("session_message", "m3", r#"[{"type":"text","text":"And now this"}]"#));
     assert_eq!(said(&mut a), ["step Asking a sub-agent Find out why doing +background", "step Asking a sub-agent Find out why the tests fail doing +background"]);
+    // All of what it was given is told of it.
+    assert_eq!(a.helpers.kin["c1"].step.as_ref().unwrap().get("agent").unwrap().str("task"), Some("Find out why the tests fail\nAll of them."));
     names(&mut a, "root", "c1", r#","title":"Investigator""#);
     names(&mut a, "root", "c1", r#","title":null,"description":"Looks into it""#);
     assert_eq!(said(&mut a), ["step Asking a sub-agent Investigator doing +background", "step Asking a sub-agent Find out why the tests fail doing +background"]);

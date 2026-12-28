@@ -186,6 +186,51 @@ fn a_followed_conversation_says_what_a_sub_agent_does_and_what_came_of_it() {
     assert!(ended.contains(r#""came":"Out of room.""#) && !ended.contains("\"does\""), "{ended}");
 }
 
+/// All of it stands in that record, which is read once a client asks for it,
+/// and told on as it grows; so is that of one it began itself.
+#[test]
+fn a_sub_agents_whole_conversation_in_a_terminal_is_read_once_a_client_asks_and_goes_on() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let folder = super::gone_back::transcript(&ms, &super::gone_back::began_with(&ms)).with_extension("").join("subagents");
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, records: &[String]| {
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(format!("agent-{name}.jsonl"))).unwrap();
+        let records = records.iter().map(|record| record.replacen(r#""isSidechain":false"#, &format!(r#""isSidechain":true,"agentId":"{name}""#), 1) + "\n").collect::<String>();
+        file.write_all(records.as_bytes()).unwrap();
+    };
+    let result = |uuid: &str, of: &str, words: &str, more: &str| format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"{of}","type":"tool_result","content":"{words}"}}]}},"toolUseResult":{more},"uuid":"{uuid}","timestamp":"2026-12-16T15:01:09.000Z"}}"#);
+    let says = |uuid: &str, words: &str, at: &str| tool(uuid, "x", "x", "{}", at).replacen(r#"{"type":"tool_use","id":"x","name":"x","input":{}}"#, &format!(r#"{{"type":"text","text":"{words}"}}"#), 1);
+    let launched = |uuid: &str, of: &str, name: &str| result(uuid, of, "Launched.", &format!(r#"{{"isAsync":true,"status":"async_launched","agentId":"{name}","resolvedModel":"claude-haiku-5-5"}}"#));
+    let deep = r#"{"description":"Count them","subagent_type":"Explore","prompt":"Count"}"#;
+    write("a1b2", &[user("s0", "Look at all of it.", "01:02"), tool("s1", "toolu_test", "Bash", r#"{"command":"make test"}"#, "01:03"), result("s2", "toolu_test", "3 passed", r#"{"stdout":"3 passed"}"#), tool("s3", "toolu_deep", "Agent", deep, "01:05"), result("s4", "toolu_deep", "There are three.", r#"{"status":"completed","agentId":"c3d4","resolvedModel":"claude-haiku-5-5"}"#)]);
+    write("c3d4", &[user("d0", "Count", "01:06"), says("d1", "There are three.", "01:07")]);
+    records(&ms, "look", &[user("u-look", "Look", "01:00"), tool("a-look", "toolu_look", "Agent", r#"{"description":"Look around","prompt":"Look at all of it."}"#, "01:01"), launched("r-look", "toolu_look", "a1b2")]);
+    say(&ms, &id, "append look", "appended", 1);
+    let (mut client, first) = Client::reach(&ms, &id);
+    let step = client.told(&first, |l| item(l, "toolu_look").is_some_and(|step| step.contains(r#""opens":true"#))).pop().unwrap_or_else(|| first.join("\n"));
+    assert!(step.contains(r#""task":"Look at all of it.""#) && !step.contains("a1b2"), "{step}");
+    // Nothing of what it does is among the conversation's items.
+    assert!(!first.join("\n").contains("toolu_test"), "{first:?}");
+    let page = client.ask(r#"{"do":"page","in":"toolu_look"}"#);
+    let (test, own) = (page.find(r#""id":"toolu_test""#), page.find(r#""id":"toolu_deep""#));
+    assert!(test.is_some() && test < own && page.matches(r#""in":"toolu_look""#).count() == 2 && page.contains(r#""out":"3 passed""#) && !page.contains("Look at all of it."), "{page}");
+    let nested = client.ask(r#"{"do":"page","in":"toolu_deep"}"#);
+    assert!(nested.contains("There are three.") && nested.contains(r#""in":"toolu_deep""#) && !nested.contains("toolu_test"), "{nested}");
+    // What comes to either is told to whoever is there, in its step.
+    let (mut other, _) = Client::reach(&ms, &id);
+    write("a1b2", &[says("s5", "Three rooms.", "01:20")]);
+    for client in [&mut client, &mut other] {
+        let told = client.until(|l| l.contains("Three rooms.")).pop().unwrap();
+        assert!(told.contains(r#""in":"toolu_look""#), "{told}");
+    }
+    assert!(client.ask(r#"{"do":"item","id":"toolu_test"}"#).contains("3 passed"));
+    // Its record is gone: that is said in plain words.
+    std::fs::remove_file(folder.join("agent-c3d4.jsonl")).unwrap();
+    assert!(client.ask(r#"{"do":"page","in":"toolu_deep"}"#).contains("no longer on this computer"));
+    assert!(client.ask(r#"{"do":"page","in":"toolu_none"}"#).contains("There is no such item."));
+}
+
 /// One that a window started runs below no Keeper: who speaks to it is asked
 /// of the Core all the same, as for a chat's own program.
 #[test]

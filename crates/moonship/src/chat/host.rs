@@ -414,6 +414,7 @@ impl Host {
                     // Before the first is answered: what is followed may be
                     // over since the last one left.
                     self.driver.clients(self.clients.len());
+                    self.talk.looked_at(self.clients.len());
                 } else if fd == self.closing.as_raw_fd() {
                     // The agent's guard ends what is left here.
                     self.talk.closes();
@@ -443,6 +444,7 @@ impl Host {
             super::drive::process::reap(now);
             self.driver.tick(now);
             self.talk.tick(now);
+            self.talk.look_within(now, &mut *self.driver);
             self.late_there(now);
             self.forms(now);
             self.begins();
@@ -460,6 +462,7 @@ impl Host {
                 tripped(&self.talk.chat, &self.path, &late, self.idle);
             }
             self.driver.clients(self.clients.len());
+            self.talk.looked_at(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
                 self.driver.rest();

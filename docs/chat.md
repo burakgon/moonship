@@ -849,6 +849,18 @@ program's clock. One read back from a record that does not say has none.
             sub-agent, and never that it works on something. `came` is what came of one that ended, in one line: why it
             failed, as its `why` says ("You've hit your weekly limit · resets 9pm"), else how its report begins; none
             where there is neither, or it was stopped, and `state` says it. A client lists those that ended beside the ones at work.
+            `"agent":{"type"?:"Explore","model"?:"Opus 5.6","effort"?:"high","tokens"?:41200,"uses"?:14,"task"?,"opens"?:true}`
+            (0.51) on such a step is what is known of the sub-agent: the kind it was begun as, by that one's own name; its
+            model as people call it, and how hard that thinks; how many tokens it holds and how many tools it used; the
+            first 300 characters of what it was given, of which the whole `item` has all. Each is there once it is known
+            and may come later by `set`; none is made up, and no agent tells all of them. `opens` says that what it said
+            and did can be read (`page` with `in`, below): the items in its step, where the agent tells the chat of them.
+            Claude Code in its Terminal tells nothing of it; there the record it keeps of each sub-agent is read, whole,
+            once a client asks, and what comes to that is told to every client from then on, as items in that step (`set`),
+            for as long as the sub-agent works and a client is there. No such item stands in the conversation itself:
+            none comes in its pages, in `find` or in the first part after `hello`, and after a lost connection a client
+            asks for the page again. A message it was sent is a `user` item `"by":"Claude"`; what it was begun with is
+            `task` alone. A sub-agent it began itself is a step in it that opens the same way.
             Claude Code tells that one ended while work of its own goes on in the background, after which it may go on by
             itself: it is `done`, "Its own work in the background goes on." in `why` and `came`, and `doing` again, as the
             same step, once it writes again.
@@ -1606,6 +1618,14 @@ are refused: a client that lets a person change what waits takes it back with `d
          "turn":"t-1f…" (0.48)                                         all of that turn, at most 200 items at a time, the last
                                                                      of them first: with `more`, the next are asked for
                                                                      `before` the first that came
+         "in":"i32" (0.51)                                             what lies in that step of a sub-agent, and nothing of
+                                                                     what others it began do in turn: the newest `count`,
+                                                                     or those before `before`. A client asks only where
+                                                                     the step says `"agent":{"opens":true}`: an older
+                                                                     program passes `in` by. Empty where the sub-agent
+                                                                     wrote nothing yet; an error in plain words where its
+                                                                     record is gone ("What this sub-agent said and did is
+                                                                     no longer on this computer.")
 
     {"key","do":"find","words":"redirect","before"?:ID}              (0.49, where `hello` has "find") the items that say these
                                                                      words, the newest first → {"re","found":[{"id",

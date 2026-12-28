@@ -2512,3 +2512,5 @@ The form has no field “%s”.	Formda “%s” alanı yok.
 %1$s: At most %2$s letters.	%1$s: En çok %2$s harf.
 An answer takes up to %s files.	Bir yanıt en fazla %s dosya alır.
 This agent takes no notes and no files with an answer.	Bu ajan bir yanıtla birlikte not ya da dosya almaz.
+What this sub-agent said and did is no longer on this computer.	Bu alt ajanın söyledikleri ve yaptıkları artık bu bilgisayarda yok.
+This computer has no room to read it. Free some, then try again.	Bu bilgisayarda onu okuyacak yer yok. Biraz yer açıp tekrar deneyin.

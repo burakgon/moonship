@@ -817,3 +817,5 @@ Moved to
 The person turns a conversation into a project themselves.
 A program can do this for its own Terminal alone.
 Use turn-look TERMINAL, turn TERMINAL KEY WHERE or turn-undo TERMINAL.
+The coordinator sent a message while you were working:
+Address this before completing your current task.

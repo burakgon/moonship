@@ -51,7 +51,87 @@ pub(in crate::chat::drive) fn begun(id: &str, name: &str, input: &J, folder: &st
     if matches!(name, "SendMessage" | "ToolSearch" | "TaskStop" | "KillShell" | "TaskOutput" | "BashOutput" | "PushNotification" | "ListAgents") {
         item.set(TAME, true);
     }
+    learns(&mut item, asked(input));
     item
+}
+
+/// What is told of a sub-agent on its step (0.51), each once it is known:
+/// its kind, its model and how hard that thinks, the tokens it holds, how many
+/// tools it used, what it was given, Claude's name for it (`id`), and whether
+/// its conversation can be read (`opens`).
+pub(in crate::chat) const AGENT: &str = "agent";
+
+/// What Claude asks for as it begins a sub-agent, or sends one a message.
+pub(in crate::chat::drive) fn asked(input: &J) -> J {
+    let said = |key: &str| input.str(key).map(str::trim).filter(|said| !said.is_empty());
+    let mut agent = J::obj();
+    if let Some(kind) = said("subagent_type") {
+        agent.set("type", kind);
+    }
+    if let Some(model) = said("model").filter(|model| *model != "inherit") {
+        agent.set("model", model_called(model));
+    }
+    if let Some(task) = said("prompt").or_else(|| said("message")) {
+        agent.set("task", task);
+    }
+    agent
+}
+
+/// A model as people call it, also one that is asked for by its family alone.
+fn model_called(model: &str) -> String {
+    let name = super::model_name(model);
+    match name.split_at_checked(1) {
+        Some((first, rest)) if name == model && model.bytes().all(|b| b.is_ascii_lowercase()) => first.to_uppercase() + rest,
+        _ => name,
+    }
+}
+
+/// Adds what is known now of the sub-agent of `step`; whether that is more,
+/// or another, than was told of it. Of any other step nothing is.
+pub(in crate::chat) fn learns(step: &mut J, more: J) -> bool {
+    if step.str("verb") != Some("agent") || more.members().is_empty() {
+        return false;
+    }
+    let before = step.get(AGENT).cloned();
+    let mut agent = before.clone().unwrap_or_else(J::obj);
+    for (key, value) in more.members() {
+        agent.set(key, value.clone());
+    }
+    let new = before.as_ref() != Some(&agent);
+    step.set(AGENT, agent);
+    new
+}
+
+/// What the result of the tool that began a sub-agent says of it.
+pub(in crate::chat::drive) fn told_of(result: &J) -> J {
+    let mut agent = J::obj();
+    if let Some(id) = result.str("agentId").or_else(|| result.str("resumedAgentId")).filter(|id| !id.is_empty()) {
+        agent.set("id", id);
+        agent.set("opens", true);
+    }
+    if let Some(kind) = result.str("agentType").filter(|kind| !kind.is_empty()) {
+        agent.set("type", kind);
+    }
+    if let Some(model) = result.str("resolvedModel").filter(|model| !model.is_empty()) {
+        agent.set("model", model_called(model));
+    }
+    for (key, of) in [("tokens", "totalTokens"), ("uses", "totalToolUseCount")] {
+        if let Some(count) = result.num(of).filter(|count| *count > 0.0) {
+            agent.set(key, count);
+        }
+    }
+    agent
+}
+
+/// What a frame of Claude Code's says a sub-agent used so far.
+pub(in crate::chat::drive) fn used(usage: Option<&J>) -> J {
+    let mut agent = J::obj();
+    for (key, of) in [("tokens", "total_tokens"), ("uses", "tool_uses")] {
+        if let Some(count) = usage.and_then(|usage| usage.num(of)).filter(|count| *count > 0.0) {
+            agent.set(key, count);
+        }
+    }
+    agent
 }
 
 /// Words on one line, not too long; none of nothing.
@@ -235,5 +315,34 @@ impl Tasks {
         };
         let steps = self.0.iter().map(step).collect();
         J::obj().with("id", format!("plan-{turn}")).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", turn)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked_for(input: &str) -> String {
+        asked(&J::parse(input).unwrap()).text()
+    }
+
+    #[test]
+    fn what_a_sub_agent_was_begun_as_is_named_as_people_name_it() {
+        assert_eq!(asked_for(r#"{"subagent_type":"Explore","model":"haiku","prompt":" Look. "}"#), r#"{"type":"Explore","model":"Haiku","task":"Look."}"#);
+        assert_eq!(asked_for(r#"{"model":"claude-opus-5-6","message":"Go on"}"#), r#"{"model":"Opus 5.6","task":"Go on"}"#);
+        // The model of the one that begins it is not said to be asked for.
+        assert_eq!(asked_for(r#"{"model":"inherit","subagent_type":""}"#), "{}");
+        assert_eq!((model_called("gpt-9"), model_called(""), model_called("ğ")), ("gpt-9".to_owned(), String::new(), "ğ".to_owned()));
+    }
+
+    #[test]
+    fn what_is_known_of_a_sub_agent_grows_and_only_its_step_says_it() {
+        let mut step = J::obj().with("id", "a").with("verb", "agent");
+        assert!(learns(&mut step, J::obj().with("type", "Explore").with("tokens", 10.0)));
+        assert!(!learns(&mut step, J::obj().with("tokens", 10.0)) && !learns(&mut step, J::obj()));
+        assert!(learns(&mut step, J::obj().with("tokens", 20.0)));
+        assert_eq!(step.get(AGENT).unwrap().text(), r#"{"type":"Explore","tokens":20}"#);
+        let mut other = J::obj().with("id", "b").with("verb", "run");
+        assert!(!learns(&mut other, J::obj().with("tokens", 10.0)) && other.get(AGENT).is_none());
     }
 }

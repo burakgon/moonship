@@ -20,6 +20,7 @@ pub(super) use parity::context;
 pub(super) use questions::{answered_card, choice_id};
 
 use super::process::Process;
+use super::side::{self, Lies};
 use super::{Driver, Event, Message, plan_text};
 use crate::agents::folders::{self, Folders};
 use crate::chat::failed::{self, Failed, Kind, Limit};
@@ -782,6 +783,7 @@ impl Claude {
                     }
                 }
             }
+            "task_progress" => self.learns(frame.str("tool_use_id"), tools::used(frame.get("usage"))),
             "task_updated" => {
                 let task = frame.str("task_id").unwrap_or_default();
                 let patch = frame.get("patch").cloned().unwrap_or_default();
@@ -795,6 +797,7 @@ impl Claude {
             "task_notification" => {
                 let task = frame.str("task_id").unwrap_or_default();
                 let tool = frame.str("tool_use_id").map(str::to_owned).or_else(|| self.tasks.get(task).map(|t| t.tool.clone()));
+                self.learns(tool.as_deref(), tools::used(frame.get("usage")));
                 if let (Some(how), Some(tool)) = (ended_as(frame.str("status")), tool) {
                     let said = frame.str("summary").map(|said| if frame.flag("summary_is_report") { Said::Report(said) } else { Said::Summary(said) });
                     self.finish(&tool, how, frame.str("output_file").filter(|f| !f.is_empty()), said);
@@ -885,11 +888,19 @@ impl Claude {
         }
     }
 
+    /// Claude says more of the sub-agent of step `step`.
+    fn learns(&mut self, step: Option<&str>, more: J) {
+        if let Some(step) = step.filter(|_| !more.members().is_empty()) {
+            self.events.push(Event::Agent { step: step.to_owned(), more });
+        }
+    }
+
     /// A step stays `doing` past its result, through the end of its turn,
     /// with the time it began, until Claude says how it ended.
     fn goes_on(&mut self, tool: Tool, result: &J) {
         let began = js::now_ms() - tool.began.elapsed().as_millis() as f64;
         let mut item = tools::on(tool.item, &tool.name, began);
+        tools::learns(&mut item, tools::told_of(result));
         // Claude stops one task alone, by the id it gave it.
         if self.task_of(&tool.id).is_some() || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
             item.set("stop", true);
@@ -1207,6 +1218,9 @@ impl Claude {
         if inside.is_none() {
             self.tries_no_more();
             self.answered_fast(&message);
+        }
+        if let Some(model) = message.str("model").filter(|model| !model.is_empty() && !model.starts_with('<')) {
+            self.learns(inside.as_deref(), J::obj().with("model", model_name(model)));
         }
         let id = message.str("id").unwrap_or_default().to_owned();
         for block in message.arr("content") {
@@ -1699,6 +1713,17 @@ impl Claude {
 }
 
 impl Driver for Claude {
+    /// What a sub-agent does here is told in items as it does it. What it did
+    /// in the Terminal, before the chat took the conversation back, stands in
+    /// its record.
+    fn side(&mut self, step: &J, _member: Option<&str>) -> Lies {
+        let id = step.str("id").filter(|id| step.str("verb") == Some("agent") && !self.tools.contains_key(*id) && !self.behind.contains_key(*id));
+        let Some((id, record)) = id.zip(transcript(&self.session)) else { return Lies::Inside };
+        let known = step.get(tools::AGENT).and_then(|agent| agent.str("id")).map(str::to_owned);
+        let Some(name) = known.or_else(|| side::begun_by(&side::folder(&record), id)) else { return Lies::Inside };
+        side::lies(&record, &self.folder, step, Some(&name), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         let mut fds = self.process.as_ref().map(Process::fds).unwrap_or_default();
         fds.extend(self.shell_fds());
@@ -2346,6 +2371,7 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
         // A sub-agent's report alone, never the words Claude wraps it
         // in for itself; none where the report is inside the step.
         "Task" | "Agent" => {
+            tools::learns(&mut item, tools::told_of(result));
             let report = report_of(result, &content);
             if !report.is_empty() && said.is_none_or(|said| said.trim() != report) {
                 item.set("out", report);
@@ -2913,6 +2939,13 @@ pub fn transcript(session: &str) -> Option<PathBuf> {
     kept_in(&config, session)
 }
 
+/// The same where only the conversation is known, and whose it is not: in the
+/// home of whichever account has it.
+pub fn transcript_anywhere(session: &str) -> Option<PathBuf> {
+    let others = || crate::profiles::homes().into_iter().filter(|(_, agent, _)| *agent == crate::agents::Agent::Claude);
+    transcript(session).or_else(|| others().find_map(|(.., home)| kept_in(&home, session)))
+}
+
 /// Where the Claude Code in process `pid` keeps the transcript of
 /// `session`: in that process's own home, which another account has
 /// elsewhere; as for all once the process is gone.
@@ -3081,6 +3114,29 @@ mod review_tests {
         assert_eq!(sent(r#"{"description":"Look"}"#), None);
         assert_eq!(sent(r#"{"description":"Look","isolation":"worktree"}"#).as_deref(), Some("?toolu_1"));
         assert_eq!(sent(r#"{"description":"Look","cwd":"/w-2"}"#).as_deref(), Some("/w-2"));
+    }
+
+    /// What Claude Code tells of a sub-agent as it works: each on its step.
+    #[test]
+    fn a_sub_agents_step_says_its_kind_its_model_and_what_it_used() {
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+        let mut says = |frame: &str| {
+            claude.frame(frame);
+            let told = claude.events().into_iter().filter_map(|event| match event {
+                Event::Set(item) if item.str("id") == Some("toolu_1") => Some(item.get(tools::AGENT)?.text()),
+                Event::Agent { step, more } if step == "toolu_1" => Some(format!("+{}", more.text())),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        let asked = r#"{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"Look","prompt":"Look at all of it.","subagent_type":"Explore"}}]},"parent_tool_use_id":null}"#;
+        assert_eq!(says(asked), [r#"{"type":"Explore","task":"Look at all of it."}"#]);
+        assert_eq!(says(r#"{"type":"assistant","message":{"id":"m2","model":"claude-haiku-5-5","content":[{"type":"text","text":"I look."}]},"parent_tool_use_id":"toolu_1"}"#), [r#"+{"model":"Haiku 5.5"}"#]);
+        assert_eq!(says(r#"{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"toolu_1","usage":{"total_tokens":9100,"tool_uses":3,"duration_ms":800}}"#), [r#"+{"tokens":9100,"uses":3}"#]);
+        // Told nothing it says nothing.
+        assert_eq!(says(r#"{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"toolu_1","usage":{"total_tokens":0}}"#), Vec::<String>::new());
+        let ended = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"All of it."}]},"tool_use_result":{"status":"completed","agentId":"a1","agentType":"Explore","resolvedModel":"claude-haiku-5-5","totalTokens":12000,"totalToolUseCount":5}}"#;
+        assert_eq!(says(ended), [r#"{"type":"Explore","task":"Look at all of it.","id":"a1","opens":true,"model":"Haiku 5.5","tokens":12000,"uses":5}"#]);
     }
 
     /// One that ends while its own work in the background goes on is told of

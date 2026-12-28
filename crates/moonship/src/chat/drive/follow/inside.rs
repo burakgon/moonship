@@ -4,7 +4,8 @@
 //! once a second at most and only while somebody looks.
 use super::Follow;
 use crate::chat::drive::Event;
-use crate::chat::drive::claude::{iso_ms, tools};
+use crate::chat::drive::claude::{held, iso_ms, model_name, tools};
+use crate::chat::drive::side::{self, Lies};
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
@@ -14,6 +15,8 @@ use std::time::{Duration, Instant};
 /// How much of a record's end is read, and how often each is looked at.
 const END: u64 = 64 << 10;
 const EVERY: Duration = Duration::from_secs(1);
+/// How many tokens more, or fewer, one has to hold for that to be told.
+const NOTICED: f64 = 500.0;
 /// What is written later than this after one ended, in milliseconds, it wrote
 /// as it went on.
 const AFTER: f64 = 2000.0;
@@ -31,9 +34,18 @@ pub(super) struct Inside {
     /// beside the records (`agent-ID.meta.json`), each read once.
     begun: HashMap<String, String>,
     notes: HashSet<String>,
+    /// What was told of each last.
+    told: HashMap<String, J>,
 }
 
 impl Inside {
+    /// The records are in `folder` from here on.
+    fn looks_in(&mut self, folder: PathBuf) {
+        if folder != self.folder {
+            *self = Inside { seen: self.seen, at: self.at, folder, ..Inside::default() };
+        }
+    }
+
     /// The name Claude has for the sub-agent of step `step`, as the notes say.
     fn name(&mut self, step: &str) -> Option<String> {
         if !self.begun.contains_key(step) {
@@ -51,6 +63,24 @@ impl Inside {
             }
         }
         self.begun.get(step).cloned()
+    }
+
+    /// What is known of the sub-agent `name`, whose step is `step`, by the
+    /// `end` of its record: none where nothing of it is another than was told.
+    fn knows(&mut self, step: &str, name: &str, end: &[u8]) -> Option<J> {
+        let mut more = answered(end).with("id", name).with("opens", true);
+        let told = self.told.get(step);
+        let near = |tokens: f64| told.and_then(|told| told.num("tokens")).is_some_and(|before| (tokens - before).abs() < NOTICED);
+        if more.num("tokens").is_some_and(near)
+            && let Some(before) = told.and_then(|told| told.get("tokens")).cloned()
+        {
+            more.set("tokens", before);
+        }
+        if told == Some(&more) {
+            return None;
+        }
+        self.told.insert(step.to_owned(), more.clone());
+        Some(more)
     }
 }
 
@@ -76,10 +106,8 @@ impl Follow {
         let subagents = self.reader.subagents();
         self.inside.read.retain(|step, _| subagents.iter().any(|one| one.step == *step));
         let Some(path) = self.path.as_ref().filter(|_| !subagents.is_empty()) else { return };
-        let folder = path.with_extension("").join("subagents");
-        if folder != self.inside.folder {
-            self.inside = Inside { seen: true, at: self.inside.at, folder: folder.clone(), ..Inside::default() };
-        }
+        let folder = side::folder(path);
+        self.inside.looks_in(folder.clone());
         for one in subagents {
             let named = if one.task.is_empty() { self.inside.name(&one.step) } else { Some(one.task.clone()) };
             let Some(name) = named.filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))) else { continue };
@@ -88,7 +116,11 @@ impl Follow {
             if self.inside.read.insert(one.step.clone(), size) == Some(size) {
                 continue;
             }
-            let (own, last) = end_of(&path).map_or((Vec::new(), 0.0), |end| at_what(&end, &self.told.folder));
+            let end = end_of(&path).unwrap_or_default();
+            let (own, last) = at_what(&end, &self.told.folder);
+            if let Some(more) = self.inside.knows(&one.step, &name, &end) {
+                self.events.push(Event::Agent { step: one.step.clone(), more });
+            }
             if let Some(ended) = one.ended {
                 if last <= ended + AFTER {
                     continue;
@@ -101,6 +133,22 @@ impl Follow {
     }
 }
 
+impl Follow {
+    /// Where the sub-agent of `step` is written down.
+    pub(super) fn lies(&mut self, step: &J) -> Lies {
+        let (Some(id), Some(record), Some("agent")) = (step.str("id"), &self.path, step.str("verb")) else { return Lies::Inside };
+        if let Some((name, steps)) = self.reader.sub_agent(id) {
+            return side::lies(record, &self.told.folder, step, Some(name), steps.to_vec());
+        }
+        let known = step.get(tools::AGENT).and_then(|agent| agent.str("id")).map(str::to_owned);
+        let name = known.or_else(|| {
+            self.inside.looks_in(side::folder(record));
+            self.inside.name(id)
+        });
+        side::lies(record, &self.told.folder, step, name.as_deref(), vec![(id.to_owned(), step.num("began").unwrap_or(0.0))])
+    }
+}
+
 /// The end of the file at `path`.
 fn end_of(path: &Path) -> Option<Vec<u8>> {
     let mut file = std::fs::File::open(path).ok()?;
@@ -109,6 +157,30 @@ fn end_of(path: &Path) -> Option<Vec<u8>> {
     let mut end = Vec::new();
     file.take(END).read_to_end(&mut end).ok()?;
     Some(end)
+}
+
+/// What the last answer in the `end` of a sub-agent's record says of it: its
+/// kind, the model that gives it, how hard that thinks, and the tokens it
+/// holds.
+fn answered(end: &[u8]) -> J {
+    let answer = |line: &[u8]| {
+        let head = &line[..line.len().min(256)];
+        let record = (!head.starts_with(b"{\"type\":\"api-request")).then(|| std::str::from_utf8(line).ok().and_then(J::parse_agent)).flatten()?;
+        let message = record.get("message").filter(|_| record.str("type") == Some("assistant"))?;
+        let model = message.str("model").filter(|model| !model.is_empty() && !model.starts_with('<'))?;
+        let mut agent = J::obj().with("model", model_name(model));
+        if let Some(kind) = record.str("attributionAgent").filter(|kind| !kind.is_empty()) {
+            agent.set("type", kind);
+        }
+        if let Some(effort) = record.str("effort") {
+            agent.set("effort", effort);
+        }
+        if let Some(tokens) = message.get("usage").map(held).filter(|tokens| *tokens > 0.0) {
+            agent.set("tokens", tokens);
+        }
+        Some(agent)
+    };
+    end.split(|byte| *byte == b'\n').rev().find_map(answer).unwrap_or_else(J::obj)
 }
 
 /// What a sub-agent is at, by the `end` of its record: its tools that have no
@@ -186,5 +258,24 @@ mod tests {
         let end = end_of(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!((end.len() as u64, at(&String::from_utf8(end).unwrap()).0), (END, "r6, Ran Build it".into()));
+    }
+
+    #[test]
+    fn its_last_answer_says_its_kind_its_model_and_what_it_holds_and_that_is_told_once() {
+        let says = |more: &str, model: &str, tokens: u32| format!(r#"{{"parentUuid":null,"isSidechain":true,"type":"assistant","message":{{"model":"{model}","content":[],"usage":{{"input_tokens":{tokens},"cache_read_input_tokens":100}}}}{more}}}"#) + "\n";
+        let kind = r#","effort":"high","attributionAgent":"Explore""#;
+        let first = says(kind, "claude-haiku-5-5", 1000);
+        assert_eq!(answered(b""), J::obj());
+        assert_eq!(answered(&first.as_bytes()[20..]), J::obj());
+        // What Claude Code writes itself is no answer of a model.
+        let record = first + &says("", "<synthetic>", 9) + "{\"type\":\"api-request\"}\n{\"type\":\"user\",\"message\":{\"model\":\"x\"}}\n";
+        let mut inside = Inside::default();
+        let told = inside.knows("t1", "a1", record.as_bytes()).unwrap();
+        assert_eq!(told.text(), r#"{"model":"Haiku 5.5","type":"Explore","effort":"high","tokens":1100,"id":"a1","opens":true}"#);
+        assert_eq!(inside.knows("t1", "a1", record.as_bytes()), None);
+        // A few tokens more are not told, many are; and another model is.
+        assert_eq!(inside.knows("t1", "a1", (record.clone() + &says(kind, "claude-haiku-5-5", 1400)).as_bytes()), None);
+        assert_eq!(inside.knows("t1", "a1", (record.clone() + &says(kind, "claude-haiku-5-5", 1700)).as_bytes()).unwrap().num("tokens"), Some(1800.0));
+        assert_eq!(inside.knows("t1", "a1", (record + &says(kind, "claude-opus-5-6", 1700)).as_bytes()).unwrap().str("model"), Some("Opus 5.6"));
     }
 }

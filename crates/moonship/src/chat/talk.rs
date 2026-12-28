@@ -44,6 +44,7 @@ mod times;
 mod todos;
 mod unplanned;
 mod unread;
+mod within;
 mod worked;
 
 /// Why something else waits for a message whose files are being kept: a
@@ -368,6 +369,8 @@ pub struct Talk {
     /// What the agent does now, and what each of its sub-agents.
     now: now::Now,
     subagents: subagents::Subagents,
+    /// The conversations of sub-agents that clients have open.
+    within: within::Within,
     /// When the folders of the project's repositories were found, for the
     /// lines of commands, and which they are.
     repositories: Option<(Instant, Vec<String>)>,
@@ -576,6 +579,7 @@ impl Talk {
             list: None,
             now: now::Now::default(),
             subagents: subagents::Subagents::default(),
+            within: within::Within::default(),
             repositories: None,
             copying: None,
             keeps_first: false,
@@ -942,6 +946,7 @@ impl Talk {
     }
 
     pub fn take_out(&mut self) -> Vec<String> {
+        self.opens_now();
         self.waits_still();
         self.counts_again();
         std::mem::take(&mut self.out)
@@ -972,6 +977,7 @@ impl Talk {
         let Some(item) = self.normalize(item) else { return false };
         let item = self.joined(self.helped(item));
         let item = self.subagents.keeps(item);
+        let item = self.knows_still(item);
         let item = self.came(item);
         let item = self.in_sight(item);
         let id = item.str("id").unwrap_or_default().to_owned();
@@ -1034,6 +1040,7 @@ impl Talk {
         self.ran_note(&item, before.as_ref(), new);
         self.sight_note(&item, was, before.as_ref());
         self.joins_note(&item, was, before.as_ref());
+        self.within_note(&item, new);
         let held = kind != "user" || self.message_is(&item);
         held && (streams || place.is_some())
     }
@@ -1793,6 +1800,7 @@ impl Talk {
             Event::Begins { id, again: false } => self.begins_next(&id),
             Event::Begins { .. } => {}
             Event::Inside { step, own, last } => self.is_inside(&step, own, last),
+            Event::Agent { step, more } => self.learns_of(&step, more),
             Event::Unread(id) => {
                 let first = self.queue().first().and_then(|q| self.entries.get(self.ids[q]).map(|e| e.at));
                 if let Some(mut item) = self.memory(&id).cloned() {
@@ -1982,7 +1990,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.within.wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2168,6 +2176,7 @@ impl Talk {
     /// Tells clients the state when it changed.
     pub fn publish_state(&mut self) {
         self.keep_works();
+        self.opens_now();
         self.look_to_carry_on();
         self.look_inside();
         self.look_now();
@@ -2404,12 +2413,18 @@ impl Talk {
                 "draft" => self.draft(who, request),
                 "go" if self.helper => driver.go_on().map(|()| J::obj()),
                 "go" => self.go(request, driver),
+                "page" if request.str("in").is_some() => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.page_in(&key, request, driver) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 "page" => self.page(request),
                 "find" => self.find(request),
-                "item" => match request.str("id").and_then(|id| self.item(id)) {
-                    Some(item) => Ok(J::obj().with("item", bounded(item, ITEM_BYTES))),
-                    None => Err("There is no such item.".into()),
-                },
+                "item" => self.whole_item(request),
                 "picture" => self.picture(request),
                 "paths" => {
                     if !self.later.waits(&key) {
@@ -2442,7 +2457,7 @@ impl Talk {
                 "part" => self.part(request),
                 "go-on" => self.go_on(request),
                 "act" if matches!(request.str("action"), Some(super::failed::AT_RESET | super::failed::GO_ON)) => self.go_on(&J::obj()),
-                "act" => match (request.str("id").and_then(|id| self.item(id)), request.str("action").unwrap_or_default()) {
+                "act" => match (request.str("id").and_then(|id| self.item_or_within(id)), request.str("action").unwrap_or_default()) {
                     (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
                         Some(instead) => Err(instead),
                         None => driver.act(&item, action).map(|()| J::obj()),
@@ -3220,7 +3235,7 @@ impl Talk {
     fn picture(&mut self, request: &J) -> Result<J, String> {
         let number = |name: &str| request.num(name).unwrap_or(0.0).max(0.0) as usize;
         let id = request.str("id").unwrap_or_default();
-        let item = self.item(id).ok_or("There is no such item.")?;
+        let item = self.item_or_within(id).ok_or("There is no such item.")?;
         let told = match item.str("kind") {
             Some("user") => item.arr("files").get(number("n")),
             // Those that went with an answer, one after the other.
@@ -3300,7 +3315,7 @@ pub fn wire(item: &J) -> J {
     if item.str("kind") != Some("step") {
         return item.clone();
     }
-    let mut item = item.clone();
+    let mut item = within::told(item.clone());
     if let Some(out) = item.str("out").filter(|out| out.len() > OUT_SHOWN).map(str::to_owned) {
         let (kept, dropped) = tail(&out, OUT_SHOWN);
         let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;

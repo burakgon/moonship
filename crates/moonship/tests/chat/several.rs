@@ -197,9 +197,12 @@ fn a_going_back_leaves_what_another_agent_did_in_the_other_repository() {
     let exe = ms.dir.join("moonship");
     let there = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent claude", all[1].display(), exe.display())]);
     let (mut other, _) = Client::hello(&ms, &there, r#"{"hello":1,"app":"test","last":40}"#);
+    let mut before = None;
     let mut theirs = |words: &str| {
         send(&mut other, words);
-        other.until(|l| l.contains(r#""after":""#));
+        // A turn may be told again after its end: the one before is not it.
+        let told = other.until(|l| l.contains(r#""after":""#) && field(l, "id") != before).pop().unwrap();
+        before = field(&told, "id");
     };
     // It sits there and does nothing: the turn is the one agent's, in both.
     let (first, told) = writes(&mut client, "one");

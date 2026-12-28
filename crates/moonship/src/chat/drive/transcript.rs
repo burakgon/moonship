@@ -114,6 +114,12 @@ pub struct Transcript {
     /// What each sub-agent was begun for, by the same name: what it writes to
     /// Claude is told as from that.
     begun: HashMap<String, String>,
+    /// What is told of each on its steps, and these with when each began: one
+    /// that was set to work again has several.
+    known: HashMap<String, (J, Vec<(String, f64)>)>,
+    /// This is the record of a sub-agent, which nobody typed anything into: all
+    /// lines of it are its own.
+    pub side: bool,
     /// The tasks Claude keeps a list of, and the calls about them that wait
     /// for their result.
     tasked: tools::Tasks,
@@ -367,8 +373,9 @@ impl Transcript {
 
     /// Whether a line may tell anything: most of a transcript's bytes are
     /// requests, listings and snapshots no item is made of, passed over
-    /// before they are parsed.
-    pub fn wanted(line: &[u8]) -> bool {
+    /// before they are parsed. The lines of a sub-agent are none of the
+    /// conversation's, but of its own record (`side`) they are all.
+    pub fn wanted(line: &[u8], side: bool) -> bool {
         let head = &line[..line.len().min(192)];
         if let Some(rest) = head.strip_prefix(b"{\"type\":\"") {
             return [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|kind| rest.starts_with(kind));
@@ -376,12 +383,12 @@ impl Transcript {
         if let Some(at) = find(head, b"\"attachment\":{\"type\":\"") {
             return [&b"queued_command\""[..], b"plan_mode\"", b"task_status\""].iter().any(|kind| head[at + 22..].starts_with(kind));
         }
-        find(head, b"\"isSidechain\":true").is_none()
+        side || find(head, b"\"isSidechain\":true").is_none()
     }
 
     /// One line of the transcript.
     pub fn line(&mut self, line: &[u8]) {
-        if !Self::wanted(line) {
+        if !Self::wanted(line, self.side) {
             return self.passed(line);
         }
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
@@ -802,6 +809,9 @@ impl Transcript {
             self.wrote(&uuid, &origin, who, when);
             return;
         }
+        if self.side {
+            return self.given(&uuid, &words, record, origin.str("kind") == Some("coordinator"));
+        }
         if origin.str("kind") == Some("auto-continuation") {
             self.next(record);
             self.goes_on(&uuid, "The usage limit was over, so it went on by itself.", None, when);
@@ -880,6 +890,19 @@ impl Transcript {
         self.begin(format!("t-{uuid}"), when);
         self.said = self.turn_id().map(|turn| Said { when, words: spaced(&same(&words)), id, turn });
         self.with_more = self.begins > 0;
+    }
+
+    /// What a sub-agent was given, in its own record: what it was begun for,
+    /// and what the agent that began it told it `later`, in Claude Code's own
+    /// words around that.
+    fn given(&mut self, uuid: &str, words: &str, record: &J, later: bool) {
+        const TOLD: &str = "The coordinator sent a message while you were working:\n";
+        const THEN: &str = "\n\nAddress this before completing your current task.";
+        if words.trim().is_empty() || record.flag("isMeta") && !later || record.flag("isCompactSummary") {
+            return;
+        }
+        let words = words.strip_prefix(TOLD).map_or(words, |words| words.strip_suffix(THEN).unwrap_or(words));
+        self.set(J::obj().with("id", format!("u-{uuid}")).with("kind", "user").with("text", words).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Claude"));
     }
 
     /// Messages that waited together go together, as one turn: the one that
@@ -1026,7 +1049,8 @@ impl Transcript {
         let result = if matches!(told, J::Obj(_)) { told.clone() } else { J::obj() };
         // It goes on in the background: a sub-agent, a command, a monitor.
         if let Some(task) = tools::goes_on(&open.name, &result) {
-            let item = tools::on(open.item, &open.name, open.began);
+            let mut item = tools::on(open.item, &open.name, open.began);
+            self.knows(&task, &mut item, &result, &open.input, open.began);
             self.set(item.clone());
             let output = result.str("backgroundOutputPath").map(str::to_owned);
             let until = result.num("timeoutMs").filter(|_| open.name == "Monitor" && !result.flag("persistent")).map(|ms| when + ms);
@@ -1058,7 +1082,10 @@ impl Transcript {
         {
             self.begun.entry(task.to_owned()).or_insert_with(|| tools::called(&open.item));
         }
-        let item = open.item.with("ms", (when - open.began).max(0.0));
+        let mut item = open.item.with("ms", (when - open.began).max(0.0));
+        if let Some(task) = result.str("agentId") {
+            self.knows(task, &mut item, &result, &open.input, open.began);
+        }
         let mut item = step_end(item, &open.name, &open.input, block, &result, how, &self.folder, None);
         pictures::give(&mut item, block.get("content"), self.place(&id));
         if self.lean {
@@ -1069,6 +1096,32 @@ impl Transcript {
         }
         self.set(item.with(ENDED, when));
         self.events.extend(words.map(Event::Set));
+    }
+
+    /// The step `item`, begun with `input` at `began`, is work of the sub-agent
+    /// Claude calls `task`: it says what its `result` tells of that one, and of
+    /// one that had ended and works again what was known.
+    fn knows(&mut self, task: &str, item: &mut J, result: &J, input: &J, began: f64) {
+        if task.is_empty() || item.str("verb") != Some("agent") {
+            return;
+        }
+        let (known, steps) = self.known.entry(task.to_owned()).or_insert_with(|| (J::obj(), Vec::new()));
+        let mut more = known.clone();
+        for (key, value) in tools::asked(input).members().iter().chain(tools::told_of(result).members()) {
+            more.set(key, value.clone());
+        }
+        tools::learns(item, more);
+        let agent = item.get(tools::AGENT).cloned().unwrap_or_default();
+        *known = ["type", "model", "effort"].iter().filter_map(|key| Some((*key, agent.get(key)?))).fold(J::obj(), |known, (key, value)| known.with(key, value.clone()));
+        if let Some(step) = item.str("id").filter(|step| !steps.iter().any(|(known, _)| known == step)) {
+            steps.push((step.to_owned(), began));
+        }
+    }
+
+    /// The sub-agent whose work step `step` is, by Claude's name for it, with
+    /// all steps it worked for and when each began.
+    pub fn sub_agent(&self, step: &str) -> Option<(&str, &[(String, f64)])> {
+        self.known.iter().find(|(_, (_, steps))| steps.iter().any(|(known, _)| known == step)).map(|(task, (_, steps))| (task.as_str(), steps.as_slice()))
     }
 
     /// Claude goes on by itself where no turn runs, for `why`: that is said
@@ -1237,6 +1290,8 @@ impl Transcript {
                 _ => {}
             }
         }
+        let count = |name: &str| tag(words, name).and_then(|count| count.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        tools::learns(&mut item, tools::used(Some(&J::obj().with("total_tokens", count("subagent_tokens").max(count("total_tokens"))).with("tool_uses", count("tool_uses")))));
         let summary = tag(words, "summary").filter(|_| item.str("verb") == Some("agent"));
         if let Some(why) = summary.and_then(|summary| tools::why_ended(how, summary)) {
             item.set("why", why);
@@ -1450,6 +1505,7 @@ impl Transcript {
                 let who = self.writer(&origin);
                 return self.wrote(uuid, &origin, who, self.last);
             }
+            Some("coordinator") if self.side => return self.given(uuid, &words, record, true),
             Some(kind) if kind != "human" => return,
             _ if tagged(&words) => return,
             _ => {}
@@ -1564,12 +1620,15 @@ mod tests {
 
     #[test]
     fn requests_listings_and_snapshots_are_passed_over_unparsed() {
-        assert!(!Transcript::wanted(br#"{"type":"api-request-blob","sessionId":"x","blob":"..."}"#));
-        assert!(!Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"skill_listing","x":1}}"#));
-        assert!(Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"queued_command","prompt":"a"}}"#));
-        assert!(Transcript::wanted(br#"{"type":"queue-operation","operation":"enqueue"}"#));
-        assert!(Transcript::wanted(br#"{"parentUuid":"a","isSidechain":false,"promptId":"p","type":"user"}"#));
-        assert!(!Transcript::wanted(br#"{"parentUuid":"a","isSidechain":true,"type":"user"}"#));
+        assert!(!Transcript::wanted(br#"{"type":"api-request-blob","sessionId":"x","blob":"..."}"#, false));
+        assert!(!Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"skill_listing","x":1}}"#, false));
+        assert!(Transcript::wanted(br#"{"parentUuid":null,"isSidechain":false,"attachment":{"type":"queued_command","prompt":"a"}}"#, false));
+        assert!(Transcript::wanted(br#"{"type":"queue-operation","operation":"enqueue"}"#, false));
+        assert!(Transcript::wanted(br#"{"parentUuid":"a","isSidechain":false,"promptId":"p","type":"user"}"#, false));
+        assert!(!Transcript::wanted(br#"{"parentUuid":"a","isSidechain":true,"type":"user"}"#, false));
+        // Of a sub-agent's own record they are its lines.
+        assert!(Transcript::wanted(br#"{"parentUuid":"a","isSidechain":true,"type":"user"}"#, true));
+        assert!(!Transcript::wanted(br#"{"type":"api-request","isSidechain":true}"#, true));
     }
 
     #[test]
@@ -2564,6 +2623,34 @@ mod tests {
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(steps(&items)[2], "t3|Asked a sub-agent|Build them|done|15");
         assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "There is one.", "Mended."]);
+    }
+
+    #[test]
+    fn a_sub_agents_step_says_what_is_known_of_that_and_so_does_the_one_that_set_it_to_work_again() {
+        let agent = |lines: &[String], step: &str| {
+            let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+            items.iter().find(|item| item.str("id") == Some(step)).unwrap().get(tools::AGENT).unwrap().text()
+        };
+        let mut lines = vec![ASKS.to_owned(), calls("t1", 1, "Agent", r#"{"description":"Rooms","prompt":"Look at the rooms.","subagent_type":"Explore","model":"haiku"}"#)];
+        assert_eq!(agent(&lines, "t1"), r#"{"type":"Explore","model":"Haiku","task":"Look at the rooms."}"#);
+        // Launched: with the model that really answers, and Claude's name for it.
+        lines.push(came("t1", 2, r#"{"isAsync":true,"status":"async_launched","agentId":"helper","resolvedModel":"claude-haiku-5-5"}"#));
+        assert_eq!(agent(&lines, "t1"), r#"{"type":"Explore","model":"Haiku 5.5","task":"Look at the rooms.","id":"helper","opens":true}"#);
+        lines.push(hears(11, "<task-id>helper</task-id>\\n<tool-use-id>t1</tool-use-id>\\n<status>completed</status>\\n<summary>Agent finished</summary>\\n<usage><subagent_tokens>18200</subagent_tokens><tool_uses>4</tool_uses><duration_ms>9000</duration_ms></usage>"));
+        assert_eq!(agent(&lines, "t1"), r#"{"type":"Explore","model":"Haiku 5.5","task":"Look at the rooms.","id":"helper","opens":true,"tokens":18200,"uses":4}"#);
+        lines.extend([calls("t2", 20, "SendMessage", r#"{"to":"helper","summary":"Build them","message":"Now build."}"#), came("t2", 21, r#"{"success":true,"message":"Resuming agent helper","resumedAgentId":"helper"}"#)]);
+        assert_eq!(agent(&lines, "t2"), r#"{"type":"Explore","model":"Haiku 5.5","task":"Now build.","id":"helper","opens":true}"#);
+        // One that Claude waited for says it all with its end.
+        lines.extend([calls("t3", 30, "Task", r#"{"description":"Halls","prompt":"Look"}"#), came("t3", 39, r#"{"status":"completed","agentId":"other","agentType":"general-purpose","resolvedModel":"claude-opus-5-6","totalTokens":5100,"totalToolUseCount":2,"content":[{"type":"text","text":"Two."}]}"#)]);
+        assert_eq!(agent(&lines, "t3"), r#"{"task":"Look","id":"other","opens":true,"type":"general-purpose","model":"Opus 5.6","tokens":5100,"uses":2}"#);
+        // Whose record is asked for by which steps, and when each began.
+        let mut reader = Transcript::new("/w");
+        lines.iter().for_each(|line| reader.line(line.as_bytes()));
+        let known = |step: &str| reader.sub_agent(step).map(|(name, steps)| (name.to_owned(), steps.iter().map(|(step, began)| format!("{step} {}", began % 60_000.)).collect::<Vec<_>>()));
+        assert_eq!((known("t2"), known("t3"), known("t9")), (Some(("helper".into(), vec!["t1 1000".into(), "t2 20000".into()])), Some(("other".into(), vec!["t3 30000".into()])), None));
+        // No other step has any of it.
+        lines.extend([calls("t4", 41, "Bash", r#"{"command":"ls","model":"haiku","prompt":"x"}"#), came("t4", 42, r#"{"stdout":""}"#)]);
+        assert!(read(&lines.iter().map(String::as_str).collect::<Vec<_>>()).iter().find(|item| item.str("id") == Some("t4")).unwrap().get(tools::AGENT).is_none());
     }
 
     /// Claude Code writes a notice down as it comes in and once more as Claude

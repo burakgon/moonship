@@ -224,7 +224,8 @@ fn helped(lines: &str) -> String {
     let step = lines.lines().rfind(|l| l.contains(r#""title":"Asking a sub-agent""#)).unwrap_or_else(|| panic!("no sub-agent: {lines}"));
     let id = step.split(r#"{"id":""#).find(|part| part.contains(r#""title":"Asking a sub-agent""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
     let step = item(lines, &id).unwrap();
-    assert!(step.contains(r#""state":"doing","background":true,"began":1"#) && !step.contains(r#""stop""#), "{step}");
+    // With what it is and what it was given.
+    assert!(step.contains(r#""state":"doing","agent":{"type":"Command Runner","task":""#) && step.contains(r#"},"background":true,"began":1"#) && !step.contains(r#""stop""#), "{step}");
     id
 }
 

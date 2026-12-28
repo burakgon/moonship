@@ -1142,6 +1142,10 @@ impl Driver for Follow {
         self.comes(Instant::now());
     }
 
+    fn side(&mut self, step: &J, _member: Option<&str>) -> super::side::Lies {
+        self.lies(step)
+    }
+
     /// What Claude Code wrote down last is read, and what is on its way to
     /// it is over: a message not sent yet goes back, one sent may have come.
     fn slept(&mut self) -> Option<(Watch, Told)> {

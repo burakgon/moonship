@@ -3,6 +3,7 @@
 //! told by its name, or not at all.
 
 use crate::chat::diff;
+use crate::chat::drive::claude::tools::learns;
 use crate::chat::drive::claude::{iso_ms, shown_path};
 use crate::chat::drive::{line, short, step as shown};
 use crate::chat::failed::{Failed, Kind};
@@ -275,8 +276,14 @@ fn called(step: &J) -> Option<J> {
 /// A sub-agent it asked to do something.
 fn asked(step: &J) -> J {
     let given = given(step);
-    let words = of(step, "invokeSubagent").arr("subagents").first().and_then(|one| one.str("initialPrompt")).or_else(|| given.str("Prompt")).unwrap_or_default();
-    made(step, "agent", ("Asking a sub-agent", "Asked a sub-agent"), line(words))
+    let first = of(step, "invokeSubagent").arr("subagents").first();
+    let words = first.and_then(|one| one.str("initialPrompt")).or_else(|| given.str("Prompt")).unwrap_or_default();
+    let mut item = made(step, "agent", ("Asking a sub-agent", "Asked a sub-agent"), line(words));
+    let kind = first.and_then(|one| one.str("role").filter(|role| !role.is_empty()).or_else(|| one.str("typeName")));
+    let known = [("type", kind), ("task", Some(words.trim()))];
+    let known = known.into_iter().filter_map(|(key, said)| Some((key, said.filter(|said| !said.is_empty())?)));
+    learns(&mut item, known.fold(J::obj(), |agent, (key, said)| agent.with(key, said)));
+    item
 }
 
 /// The sub-agents a step began: the conversation of each, and what it is for.
@@ -625,6 +632,14 @@ mod tests {
         ] {
             assert_eq!(said(kind, status, &more), wanted, "{kind} {more}");
         }
+    }
+
+    #[test]
+    fn a_sub_agents_step_says_what_it_was_given_and_what_it_was_begun_as() {
+        let of = |more: &str| items(&step("INVOKE_SUBAGENT", "RUNNING", more), "s1", "/w/orbit").remove(0).get("agent").map(J::text);
+        assert_eq!(of(r#""invokeSubagent":{"subagents":[{"role":"Reader","typeName":"research","initialPrompt":"Read it all\nand say"}]}"#).as_deref(), Some(r#"{"type":"Reader","task":"Read it all\nand say"}"#));
+        assert_eq!(of(r#""invokeSubagent":{"subagents":[{"typeName":"research"}]}"#).as_deref(), Some(r#"{"type":"research"}"#));
+        assert_eq!(of(r#""invokeSubagent":{}"#), None);
     }
 
     /// For the chat's own program: a window is not told of either.

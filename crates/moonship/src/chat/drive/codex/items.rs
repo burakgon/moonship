@@ -4,6 +4,7 @@
 
 use crate::chat::beside;
 use crate::chat::drive::claude::shown_path;
+use crate::chat::drive::claude::tools::learns;
 use crate::chat::drive::{PARTIAL, line, step};
 use crate::chat::form;
 use crate::chat::js::J;
@@ -257,7 +258,16 @@ fn asked(item: &J, done: bool) -> Option<J> {
     if done && !words.is_empty() {
         step.set("out", words.join("\n\n"));
     }
+    learns(&mut step, helper(item));
     Some(step)
+}
+
+/// What Codex says of a sub-agent: its model, how hard that thinks, and what
+/// it was given.
+fn helper(item: &J) -> J {
+    let said = |key: &str| item.str(key).map(str::trim).filter(|said| !said.is_empty());
+    let known = [("model", "model"), ("effort", "reasoningEffort"), ("task", "prompt")];
+    known.into_iter().filter_map(|(key, of)| Some((key, said(of)?))).fold(J::obj(), |agent, (key, said)| agent.with(key, said))
 }
 
 /// What a sub-agent did, told of it by its name.
@@ -269,7 +279,9 @@ fn met(item: &J) -> Option<J> {
         _ => "Heard from a sub-agent",
     };
     let name = item.str("agentPath").unwrap_or_default().rsplit('/').next().unwrap_or_default();
-    Some(step("agent", (title, title), name, "done"))
+    let mut step = step("agent", (title, title), name, "done");
+    learns(&mut step, helper(item));
+    Some(step)
 }
 
 /// How an item is called in the chat: as Codex calls it, while that fits.
@@ -748,6 +760,9 @@ mod tests {
         assert!(told(r#"{"type":"webSearch","id":"w","query":"rust kqueue","action":{"type":"search","query":"rust kqueue","queries":null}}"#, true).contains(r#""title":"Searched the web","what":"rust kqueue""#));
         assert!(told(r#"{"type":"webSearch","id":"w","query":"","action":{"type":"openPage","url":"https://e.com"}}"#, true).contains(r#""title":"Opened","what":"https://e.com""#));
         assert!(told(r#"{"type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"completed","prompt":"Look\nthere","agentsStates":{}}"#, true).contains(r#""verb":"agent","title":"Asked a sub-agent","what":"Look","state":"done""#));
+        // What it was given, whole, and who does it, where Codex says that.
+        assert!(told(r#"{"type":"collabAgentToolCall","id":"a","tool":"spawnAgent","status":"completed","prompt":"Look\nthere","model":"gpt-9","reasoningEffort":"low","agentsStates":{}}"#, true).contains(r#""agent":{"model":"gpt-9","effort":"low","task":"Look\nthere"}"#));
+        assert!(!told(r#"{"type":"collabAgentToolCall","id":"a","tool":"wait","status":"completed","prompt":null,"model":"gpt-9","agentsStates":{}}"#, true).contains(r#""agent":"#));
         assert_eq!(told(r#"{"type":"reasoning","id":"r","summary":[],"content":[]}"#, true), "");
         assert_eq!(told(r#"{"type":"reasoning","id":"r","summary":["**One**","Two"],"content":["raw"]}"#, true), r#"{"id":"r","kind":"thought","text":"**One**\n\nTwo"}"#);
         assert_eq!(told(r#"{"type":"hookPrompt","id":"h"}"#, true), "");

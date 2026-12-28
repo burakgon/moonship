@@ -59,8 +59,9 @@ fn went(step: &J) -> Went {
 /// reading it again.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Marks {
-    /// In a sub-agent's step.
+    /// In a sub-agent's step, and a mark of which.
     pub inside: bool,
+    pub lies: u64,
     /// In sight of its turn also while that is folded.
     pub stays: bool,
     /// Goes on: a turn that runs, a step at work.
@@ -94,7 +95,13 @@ impl Marks {
         };
         let verb = VERBS.iter().position(|verb| *verb == says("verb")).unwrap_or(VERBS.len()) as u8;
         let back = item.num("began").zip(item.num("ms")).map(|(began, ms)| began + ms).filter(|_| kind == "step" && !goes && item.flag("background") && !inside);
-        Marks { inside, stays, goes, joins: kind == "turn" && item.get(JOINS).is_some(), back, met: met(item), went, verb }
+        let lies = item.str("in").map_or(0, Marks::lies_in);
+        Marks { inside, lies, stays, goes, joins: kind == "turn" && item.get(JOINS).is_some(), back, met: met(item), went, verb }
+    }
+
+    /// What marks an item that lies in step `step`: never 0.
+    pub fn lies_in(step: &str) -> u64 {
+        step.bytes().fold(0xcbf2_9ce4_8422_2325, |mark, byte| (mark ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)) | 1
     }
 
     /// Between two turns that belong together: the agent went on by itself.
@@ -352,7 +359,7 @@ impl Talk {
     /// A turn as it is told that ended before anybody counted what is in it.
     pub(super) fn as_counted(&self, item: J) -> J {
         let not_yet = item.str("kind") == Some("turn") && item.get("end").is_some() && item.get(STEPS).is_none();
-        if not_yet { self.counted(item) } else { item }
+        if not_yet { self.counted(item) } else { self.opens_as_told(item) }
     }
 
     /// Turns of which something is another since they were counted are counted

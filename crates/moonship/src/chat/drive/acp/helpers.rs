@@ -9,6 +9,7 @@
 use super::voice::Voice;
 use super::{Acp, reason};
 use crate::chat::drive::Event;
+use crate::chat::drive::claude::tools::learns;
 use crate::chat::js::{self, J};
 use crate::chat::ran::{HERE, within};
 use std::collections::HashMap;
@@ -60,6 +61,12 @@ impl Helper {
     fn name(&self) -> String {
         let given = self.given.as_ref().map_or("", |(_, words)| words.as_str());
         [self.title.as_str(), given, self.about.as_str()].into_iter().map(line).find(|words| !words.is_empty()).unwrap_or_default()
+    }
+
+    /// What it was given, as its step says it.
+    fn task(&self) -> J {
+        let given = self.given.as_ref().map(|(_, words)| words.trim()).filter(|words| !words.is_empty());
+        given.map_or_else(J::obj, |words| J::obj().with("task", words))
     }
 
     fn works(&self) -> bool {
@@ -211,6 +218,7 @@ impl Acp {
         if let Some(inside) = inside {
             step.set("in", inside);
         }
+        learns(&mut step, helper.task());
         helper.voice = Voice::inside(&own);
         helper.step = Some(step);
         helper.prompts = self.prompts;
@@ -220,10 +228,11 @@ impl Acp {
     /// Its step says what it is called now, and whether it can be stopped.
     fn helper_shown(&mut self, id: &str) {
         let Some(helper) = self.helpers.kin.get_mut(id) else { return };
-        let (name, stops) = (helper.name(), helper.stops && helper.works());
+        let (name, stops, task) = (helper.name(), helper.stops && helper.works(), helper.task());
         let Some(step) = helper.step.as_mut() else { return };
         let was = step.clone();
         step.set("what", name);
+        learns(step, task);
         if stops {
             step.set("stop", true);
         } else {
