@@ -87,6 +87,8 @@ pub enum Body {
     Ran { sign: Sign, words: Vec<String>, open: bool },
     /// What Ran, opened.
     WhatRan { lines: Vec<ran::Line> },
+    /// The pull requests a turn opened, and how many of them are left out.
+    Pulls { lines: Vec<super::pulls::Line>, left: usize },
     /// The buttons under what a turn came to: Copy, and the actions of
     /// other parts (`under`).
     Foot { actions: Vec<Action> },
@@ -533,6 +535,14 @@ pub enum Lay {
     Report(f64),
 }
 
+/// The words of a note with `more` under them, quieter.
+fn below(laid: &Laid, more: &str, room: f64) -> Rc<Laid> {
+    let mut whole = laid.clone();
+    let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Secondary };
+    whole.height += text::paragraph(&text::plain(more), look, room, 0., whole.height, &mut whole.lines);
+    Rc::new(whole)
+}
+
 /// An item's words laid out as a row shows them, their parts seen as `parts`
 /// says.
 pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
@@ -546,6 +556,7 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         Lay::Markdown(room) | Lay::Report(room) => {
             let mut blocks = markdown::parse(written(item), item.open());
             super::paths::link(&mut blocks, item);
+            super::pulls::numbers::link(&mut blocks, item);
             Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, parts) }
         }
         // Agents write a thought as they write an answer: it reads as one,
@@ -554,7 +565,8 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         Lay::Note(room) => {
             let mut lines = vec![];
             let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Label };
-            let mut height = text::paragraph(&text::plain(item.str("text")), look, room, 0., 0., &mut lines);
+            let words = super::pulls::news::words(item).unwrap_or_else(|| text::plain(item.str("text")));
+            let mut height = text::paragraph(&words, look, room, 0., 0., &mut lines);
             let more = item.str("more");
             if !more.is_empty() {
                 height += text::paragraph(&text::plain(more), text::Look { ink: Ink::Secondary, ..look }, room, 0., height, &mut lines);
@@ -630,6 +642,8 @@ pub enum Act {
     Undo,
     /// It is to go on in the folder that was made in this turn.
     Becomes(String),
+    /// A pull request, by its address, and what is done with it.
+    Pull(String, super::pulls::Does),
 }
 
 #[derive(Debug, Clone)]
@@ -678,6 +692,8 @@ pub struct Opened {
     pub code_whole: Vec<(f64, bool)>,
     /// The plans whose lines take notes or have some, by their text's id.
     pub noted: HashMap<String, Noted>,
+    /// What was asked of pull requests, by their addresses.
+    pub pulls: HashMap<String, super::pulls::Doing>,
     /// The turn opened last whose steps are still on their way.
     pub coming: Option<String>,
     /// The card that stands over the field, where a person went to it: the
@@ -1574,10 +1590,7 @@ impl<'a> Builder<'a> {
                 let mut laid = self.laid(item, 0, Lay::Note(room));
                 let from = super::asking::where_again(self.c, item);
                 if let Some(from) = &from {
-                    let mut whole = (*laid).clone();
-                    let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Secondary };
-                    whole.height += text::paragraph(&text::plain(from), look, room, 0., whole.height, &mut whole.lines);
-                    laid = Rc::new(whole);
+                    laid = below(&laid, from, room);
                 }
                 // Its buttons, or the one of a note that has one.
                 let button = |a: &crate::chat::js::J| Some((a.str("id")?.to_owned(), a.str("name")?.to_owned()));
@@ -1588,13 +1601,19 @@ impl<'a> Builder<'a> {
                 // Going on at the reset is the line over the field's: the
                 // note stays a record of when the plan ran out.
                 actions.retain(|(id, _)| id != "continue-at-reset");
+                // What helps where the checks of a pull request failed.
+                let (step, why) = super::pulls::news::step(item, &self.c.state, &self.opened.pulls);
+                actions.extend(step);
+                if let Some(why) = &why {
+                    laid = below(&laid, why, room);
+                }
                 let height = laid.height.max(20.) + 8. + if actions.is_empty() { 0. } else { 40. };
                 let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
                 // Once the plan is back, a record in the quiet ink: a plan
                 // that ran out was no failure to warn of.
-                let tone = if plan_note(item) { "plain" } else { super::asleep::tone(item) };
+                let tone = if plan_note(item) { "plain" } else { super::pulls::news::tone(item).unwrap_or_else(|| super::asleep::tone(item)) };
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: tone.to_owned(), actions }, act);
-                if from.is_none() {
+                if from.is_none() && why.is_none() {
                     self.laid_by(Lay::Note(room));
                 }
             }
@@ -1981,6 +2000,7 @@ pub fn words(row: &Row) -> String {
         Body::Becomes { name } => format!("{name} {BECOMES}"),
         Body::Ran { words, .. } => words.join(" "),
         Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
+        Body::Pulls { lines, .. } => lines.iter().map(super::pulls::Line::told).collect::<Vec<_>>().join("\n"),
         Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
@@ -2054,6 +2074,7 @@ mod tests {
                 Body::Summary { files, .. } => format!("summary {files}"),
                 Body::Ran { words, open, .. } => format!("ran {}{}", words.join(" / "), if *open { " open" } else { "" }),
                 Body::WhatRan { lines } => format!("what ran {}", lines.len()),
+                Body::Pulls { lines, left } => format!("pulls {} of {}", lines.len(), lines.len() + left),
                 Body::Foot { .. } => "foot".into(),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })

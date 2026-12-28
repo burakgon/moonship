@@ -9,6 +9,8 @@ use crate::json::quoted;
 const UNREAD: &str = "GitHub did not answer. Check the connection on this computer, then refresh.";
 const ODD: &str = "GitHub answered in a way this Moonship does not know. Refresh, or open it on GitHub.";
 const UNDONE: &str = "GitHub did not do it. Refresh to see where it stands, then try again.";
+/// Why a merge has to wait that GitHub itself holds.
+pub(super) const RULES: &str = "The repository's rules block the merge for now.";
 const NO_LOG: &str = "GitHub keeps no log of this check here. Open it on GitHub.";
 
 const FIND: &str = r#"query($owner:String!,$name:String!,$branch:String!){
@@ -45,6 +47,125 @@ const PAGE: &str = r#"query($owner:String!,$name:String!,$number:Int!){
     }
   }
 }"#;
+
+/// What is asked of each where several are looked at in one request: how it
+/// stands, and nothing that is said on it.
+const SHORT: &str = "fragment short on PullRequest{
+  id number title url state isDraft updatedAt author{ login }
+  isCrossRepository headRefName headRefOid baseRefName viewerCanUpdateBranch
+  isMergeQueueEnabled mergeQueueEntry{ position } autoMergeRequest{ mergeMethod }
+  mergeable mergeStateStatus reviewDecision additions deletions changedFiles
+  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:100){ nodes{ __typename
+    ... on CheckRun{ name status conclusion completedAt }
+    ... on StatusContext{ context state }
+  } } } } } }
+}";
+
+/// The request for `pulls`, each by its repository and its number: one
+/// repository is asked for once, however many are of it.
+fn several(pulls: &[(String, u64)]) -> Option<String> {
+    let mut of: Vec<(&str, Vec<u64>)> = Vec::new();
+    for (repo, number) in pulls {
+        match of.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(repo)) {
+            Some((_, numbers)) => numbers.push(*number),
+            None => of.push((repo, vec![*number])),
+        }
+    }
+    let mut query = "query{ viewer{ login }".to_owned();
+    for (at, (repo, numbers)) in of.iter().enumerate() {
+        // Letters, digits, dots, dashes and underscores alone.
+        let (owner, name) = super::github::repository(&format!("https://github.com/{repo}")).ok().and_then(|repo| repo.split_once('/').map(|(owner, name)| (owner.to_owned(), name.to_owned())))?;
+        query += &format!(" r{at}: repository(owner:{},name:{}){{ nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod", quoted(&owner), quoted(&name));
+        for number in numbers {
+            query += &format!(" p{number}: pullRequest(number:{number}){{ ...short }}");
+        }
+        query += " }";
+    }
+    Some(J::obj().with("query", format!("{query} }}\n{SHORT}")).text())
+}
+
+/// What such a request was answered: those there are, each with its
+/// repository as GitHub names it.
+fn read_several(text: &str, now: u64) -> Option<Vec<(String, Page)>> {
+    let root = J::parse(text)?;
+    let data = root.get("data")?;
+    let mut all = Vec::new();
+    for (_, r) in data.members().iter().filter(|(key, _)| key.starts_with('r')) {
+        let Some(repo) = r.str("nameWithOwner") else { continue };
+        let asked = r.members().iter().filter(|(key, _)| key.strip_prefix('p').is_some_and(|number| number.bytes().all(|b| b.is_ascii_digit())));
+        all.extend(asked.filter_map(|(_, pr)| Some((repo.to_owned(), page_of(data, r, pr, repo, now)?))));
+    }
+    Some(all)
+}
+
+/// The request for what a number is, whichever of the two it is.
+fn either(repo: &str, number: u64) -> Option<String> {
+    let one = several(&[(repo.to_owned(), number)])?;
+    let query = J::parse(&one)?.str("query")?.replacen(&format!("p{number}: pullRequest(number:{number}){{ ...short }}"), &format!("of: issueOrPullRequest(number:{number}){{ __typename ... on PullRequest{{ ...short }} ... on Issue{{ number title url state updatedAt author{{ login }} comments{{ totalCount }} labels(first:4){{ nodes{{ name }} }} }} }}"), 1);
+    Some(J::obj().with("query", query).text())
+}
+
+/// What a number is on GitHub.
+#[derive(Debug)]
+pub(super) enum Either {
+    Pull(Box<Page>),
+    /// As a client is told of an issue.
+    Issue(J),
+}
+
+fn read_either(text: &str, now: u64) -> Option<(String, Either)> {
+    let root = J::parse(text)?;
+    let data = root.get("data")?;
+    let r = data.get("r0")?;
+    let (repo, of) = (r.str("nameWithOwner")?, r.get("of")?);
+    let either = match of.str("__typename")? {
+        "PullRequest" => Either::Pull(Box::new(page_of(data, r, of, repo, now)?)),
+        "Issue" => {
+            let number = of.num("number").filter(|n| *n >= 1. && n.fract() == 0. && *n < 1e10)? as u64;
+            let state = word(of.str("state"), &[("OPEN", "open"), ("CLOSED", "closed")])?;
+            let labels = nodes(of.get("labels")).iter().filter_map(|label| label.str("name")).map(|name| J::from(line(name))).collect();
+            Either::Issue(
+                J::obj()
+                    .with("url", format!("https://github.com/{repo}/issues/{number}"))
+                    .with("repo", repo)
+                    .with("number", number)
+                    .with("kind", "issue")
+                    .with("title", line(of.str("title")?))
+                    .with("state", state)
+                    .with("author", login(of.get("author")))
+                    .with("updated", host::seconds(of.str("updatedAt").unwrap_or_default()))
+                    .with("comments", of.get("comments").and_then(|comments| comments.num("totalCount")).filter(|n| (0. ..1e9).contains(n)).unwrap_or(0.) as u64)
+                    .with("labels", J::Arr(labels)),
+            )
+        }
+        _ => return None,
+    };
+    Some((repo.to_owned(), either))
+}
+
+impl Github {
+    /// What `number` of its repository is, an issue or a pull request, and
+    /// how it stands, with the repository as GitHub names it.
+    pub(super) fn either(&self, number: u64) -> Result<(String, Either), String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        read_either(&self.graphql(&either(&self.repo, number).ok_or(ODD)?, UNREAD)?, now).ok_or_else(|| ODD.to_owned())
+    }
+
+    /// How each of `pulls` stands, in one request. Where one of them is not
+    /// to be had, GitHub's program fails for all: each is asked for by itself
+    /// then, a few at most, and what it says of the others counts.
+    pub(super) fn standing(&self, pulls: &[(String, u64)]) -> Result<Vec<(String, Page)>, String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let ask = |pulls: &[(String, u64)]| read_several(&self.graphql(&several(pulls).ok_or(ODD)?, UNREAD)?, now).ok_or_else(|| ODD.to_owned());
+        match ask(pulls) {
+            Err(_) if pulls.len() > 1 => {
+                let each: Vec<_> = pulls.iter().take(8).map(|one| ask(std::slice::from_ref(one))).collect();
+                if each.iter().all(Result::is_err) { Err(UNREAD.into()) } else { Ok(each.into_iter().flatten().flatten().collect()) }
+            }
+            answer => answer,
+        }
+    }
+}
 
 fn login(value: Option<&J>) -> String {
     value.and_then(|author| author.str("login")).unwrap_or("ghost").to_owned()
@@ -137,6 +258,7 @@ fn check(node: &J, now: u64) -> Option<Check> {
                 url: node.str("detailsUrl").filter(|url| url.starts_with("https://")).unwrap_or_default().to_owned(),
                 seconds,
                 run,
+                ended,
             })
         }
         "StatusContext" => Some(Check {
@@ -147,6 +269,7 @@ fn check(node: &J, now: u64) -> Option<Check> {
             url: node.str("targetUrl").filter(|url| url.starts_with("https://")).unwrap_or_default().to_owned(),
             seconds: 0,
             run: String::new(),
+            ended: 0,
         }),
         _ => None,
     }
@@ -183,10 +306,15 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
     }
     let data = root.get("data")?;
     let r = data.get("repository")?;
+    page_of(data, r, r.get("pullRequest")?, repo, now)
+}
+
+/// One pull request `pr` of repository `r`, as an answer's `data` has them;
+/// of what was not asked for it says nothing.
+fn page_of(data: &J, r: &J, pr: &J, repo: &str, now: u64) -> Option<Page> {
     if !r.str("nameWithOwner")?.eq_ignore_ascii_case(repo) {
         return None;
     }
-    let pr = r.get("pullRequest")?;
     let number = pr.num("number").filter(|n| *n >= 1. && n.fract() == 0. && *n < 1e10)? as u64;
     let url = pr.str("url")?;
     if !url.eq_ignore_ascii_case(&format!("https://github.com/{repo}/pull/{number}")) {
@@ -208,7 +336,7 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
     }
     let blocked = match pr.str("mergeStateStatus").unwrap_or_default() {
         "BEHIND" => "The branch is behind its base.",
-        "BLOCKED" => "The repository's rules block the merge for now.",
+        "BLOCKED" => RULES,
         "DIRTY" => "It conflicts with its base.",
         "UNSTABLE" => "Some checks did not pass.",
         "DRAFT" => "It is a draft.",
@@ -588,6 +716,48 @@ mod tests {
               {{"id":"R_2","author":{{"login":"sam"}},"state":"COMMENTED","body":"","submittedAt":"2026-12-19T10:05:40Z","url":"https://github.com/team/Orbit/pull/128#pullrequestreview-2"}}]}}
             }}}}}}}}"#
         )
+    }
+
+    #[test]
+    fn several_are_asked_for_in_one_request_each_repository_once() {
+        let one = |repo: &str, number| (repo.to_owned(), number);
+        let request = several(&[one("team/Orbit", 128), one("team/server", 8), one("Team/orbit", 130)]).unwrap();
+        let query = J::parse(&request).unwrap().str("query").unwrap().to_owned();
+        assert_eq!((query.matches("repository(").count(), query.matches("...short").count(), query.matches("nameWithOwner").count()), (2, 3, 2));
+        assert!(query.contains(r#"r0: repository(owner:"team",name:"Orbit")"#) && query.contains("p130: pullRequest(number:130)") && query.contains(r#"r1: repository(owner:"team",name:"server")"#), "{query}");
+        // What is no repository's name never gets into a request.
+        assert_eq!(several(&[one("team/a\"){ x }", 1)]), None);
+        // Each says how it stands, one that is gone nothing.
+        let page = J::parse(&answer()).unwrap();
+        let of = page.get("data").and_then(|data| data.get("repository")).unwrap();
+        let mut r = of.clone();
+        let pr = r.get("pullRequest").unwrap().clone();
+        r.remove("pullRequest");
+        let told = J::obj().with("data", J::obj().with("viewer", J::obj().with("login", "alex")).with("r0", r.with("p128", pr).with("p130", J::Null)).with("r1", J::Null));
+        let all = read_several(&told.text(), 0).unwrap();
+        assert_eq!(all.len(), 1);
+        let (repo, page) = &all[0];
+        assert_eq!((repo.as_str(), page.number, page.checks_state(), page.added, page.removed, page.checks.len()), ("team/Orbit", 128, "failing", 12, 3, 3));
+    }
+
+    #[test]
+    fn a_number_is_read_as_the_issue_or_the_pull_request_it_is() {
+        let request = either("team/Orbit", 128).unwrap();
+        let query = J::parse(&request).unwrap().str("query").unwrap().to_owned();
+        assert!(query.contains("of: issueOrPullRequest(number:128){") && !query.contains("p128") && query.contains("fragment short on PullRequest"), "{query}");
+        assert_eq!(either("team/a\"){ x }", 1), None);
+        let mut r = J::parse(&answer()).unwrap().get("data").and_then(|data| data.get("repository")).unwrap().clone();
+        let pr = r.get("pullRequest").unwrap().clone().with("__typename", "PullRequest");
+        r.remove("pullRequest");
+        let told = |of: J| J::obj().with("data", J::obj().with("viewer", J::obj().with("login", "alex")).with("r0", r.clone().with("of", of))).text();
+        let Some((repo, Either::Pull(page))) = read_either(&told(pr), 0) else { panic!() };
+        assert_eq!((repo.as_str(), page.number, page.checks_state()), ("team/Orbit", 128, "failing"));
+        let issue = J::parse(r#"{"__typename":"Issue","number":12,"title":"Lists\u202e jump","url":"https://github.com/team/Orbit/issues/12","state":"CLOSED","updatedAt":"2026-12-19T10:20:30Z","author":null,"comments":{"totalCount":4},"labels":{"nodes":[{"name":"bug"}]}}"#).unwrap();
+        let Some((_, Either::Issue(issue))) = read_either(&told(issue), 0) else { panic!() };
+        assert_eq!((issue.str("title"), issue.str("state"), issue.str("author"), issue.num("comments"), issue.arr("labels").len()), (Some("Lists jump"), Some("closed"), Some("ghost"), Some(4.), 1));
+        assert_eq!(issue.num("updated"), Some(host::seconds("2026-12-19T10:20:30Z") as f64));
+        // There is none.
+        assert!(read_either(&told(J::Null), 0).is_none());
     }
 
     #[test]

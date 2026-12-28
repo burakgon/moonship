@@ -7,6 +7,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::talk::{Hit, Want};
+use crate::app::talk::pulls::{self, Does, numbers};
 use crate::app::talk::under::{Message, Of};
 
 /// The word of the one that is not the row's.
@@ -23,7 +24,15 @@ impl Viewer {
                 // One of several files: which, as a press asks.
                 let several = self.talks.several(&self.connection, terminal, &uri);
                 if several.is_empty() {
-                    self.link_items(&mut menu, terminal, uri);
+                    // Its page here first, where it leads to a pull request.
+                    let pull = self.talks.pull_at(&self.connection, terminal, &uri);
+                    if let Some((page, _)) = &pull {
+                        menu.add("Open Pull Request", Offer::Said(terminal, page.clone()));
+                    }
+                    self.link_items(&mut menu, terminal, numbers::of(&uri).unwrap_or(&uri).to_owned());
+                    if let Some((_, url)) = &pull {
+                        self.keeps_item(&mut menu, terminal, url);
+                    }
                 }
                 for (name, file) in several {
                     menu.add(format!("Open {name}"), Offer::Said(terminal, file));
@@ -37,6 +46,16 @@ impl Viewer {
                     menu.add("Copy Path", Offer::Copy(whole));
                 }
             }
+            Some(hit) if pulls::of(&hit).is_some() => {
+                let url = pulls::of(&hit).unwrap_or_default();
+                menu.add("Open Pull Request", Offer::Said(terminal, pulls::press(url, Does::Open)));
+                for (words, does) in self.talks.ways_of(&self.connection, terminal, url) {
+                    menu.add(words, Offer::Said(terminal, pulls::press(url, does)));
+                }
+                menu.rule();
+                self.link_items(&mut menu, terminal, url.to_owned());
+                self.keeps_item(&mut menu, terminal, url);
+            }
             Some(Hit::Picture(id, n)) => menu.add("Copy Picture", Offer::Pick(terminal, crate::app::talk::looking::copy_of(&id, n))),
             _ => {}
         }
@@ -45,6 +64,13 @@ impl Viewer {
             self.message_items(&mut menu, terminal, &message);
         }
         self.offer_at(view, menu, None);
+    }
+
+    /// Whether the pull request at `url` is one of the chat's, to be changed.
+    fn keeps_item(&self, menu: &mut Menu, terminal: u32, url: &str) {
+        if let Some((words, does)) = self.talks.keeps(&self.connection, terminal, url) {
+            menu.add(words, Offer::Said(terminal, pulls::press(url, does)));
+        }
     }
 
     fn message_items(&self, menu: &mut Menu, terminal: u32, message: &Message) {

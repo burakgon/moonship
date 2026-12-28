@@ -20,7 +20,7 @@ impl Talk {
         // What a sub-agent says is from the folder it was sent to.
         let sent = of.and_then(|step| self.ran.here(step)).filter(|here| here.starts_with('/'));
         let folder = sent.or_else(|| self.stood_as(id)).unwrap_or(self.folder()).to_owned();
-        Some(Answer { id: id.to_owned(), text: text.to_owned(), around: self.done_around(id, made), repositories: Box::new(several::reader(folder.as_ref())), folder })
+        Some(Answer { id: id.to_owned(), text: text.to_owned(), around: self.done_around(id, made), repositories: Box::new(several::reader(folder.as_ref())), pulls: self.pulls_of(item.str("turn")), folder })
     }
 
     fn done_around(&self, id: &str, made: &mut HashMap<usize, Arc<Did>>) -> Around {

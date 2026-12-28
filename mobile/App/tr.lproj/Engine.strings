@@ -2534,3 +2534,10 @@
 "Terminal %@ holds no conversation." = "Terminal %@ içinde konuşma yok.";
 "Nothing was said in this conversation yet." = "Bu konuşmada henüz bir şey söylenmedi.";
 "Only a conversation at rest can be marked as unread." = "Yalnızca bekleyen bir konuşma okunmadı olarak işaretlenebilir.";
+"Name a pull request by its address." = "Pull request’i adresiyle belirtin.";
+"Name a pull request or an issue on GitHub by its address." = "GitHub’daki pull request’i ya da issue’yu adresiyle belirtin.";
+"Checks passed on %1$@ at %2$@." = "%1$@ için denetimler geçti (%2$@).";
+"Checks failed on %1$@ at %2$@." = "%1$@ için denetimler başarısız oldu (%2$@).";
+"%1$@ was merged into %2$@." = "%1$@, %2$@ dalına birleştirildi.";
+"%@ was merged." = "%@ birleştirildi.";
+"%@ was closed without being merged." = "%@ birleştirilmeden kapatıldı.";

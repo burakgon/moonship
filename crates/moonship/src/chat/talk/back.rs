@@ -24,7 +24,7 @@ pub const ACCESS: &str = "access";
 /// named by that: it was told before the agent had written it down (0.51).
 pub const RECORD: &str = "record";
 pub const RAN: &str = "ran";
-const CARRIED: [&str; 8] = [CHECKPOINT, "files", "add", "del", "named", ACCESS, RAN, super::moved::MADE];
+const CARRIED: [&str; 9] = [CHECKPOINT, "files", "add", "del", "named", ACCESS, RAN, super::moved::MADE, super::pulls::PULLS];
 
 /// A turn that began or ended, for its checkpoint.
 #[derive(Debug, Clone, PartialEq)]

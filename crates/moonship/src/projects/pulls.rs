@@ -948,7 +948,7 @@ impl Note {
     /// pull request by its number. Of one that this note is not of nothing
     /// is noted, else the watcher would go on with that one in place of the
     /// workspace's own; whether it is.
-    fn looked(id: &str, repo: &str, branch: &str, page: &Page) -> bool {
+    pub(super) fn looked(id: &str, repo: &str, branch: &str, page: &Page) -> bool {
         let mut before = Self::read(id).unwrap_or_default();
         if before.strays(repo, page) {
             Self::forget(id);

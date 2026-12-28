@@ -477,7 +477,7 @@ fn failed(reason: String) -> String {
     if reason == crate::projects::UNKNOWN { UPDATE.into() } else { reason }
 }
 
-fn method_words(method: Method) -> &'static str {
+pub(super) fn method_words(method: Method) -> &'static str {
     match method {
         Method::Squash => "Squash and Merge",
         Method::Merge => "Merge",
@@ -2735,7 +2735,7 @@ fn cut_end(style: Style, text: &str, room: f64) -> String {
     })
 }
 
-fn state_ink(state: &str, theme: &Theme) -> Rgb {
+pub(super) fn state_ink(state: &str, theme: &Theme) -> Rgb {
     match state {
         "merged" => MERGED,
         "closed" => theme.status_label("error"),

@@ -42,14 +42,19 @@ impl Talk {
     /// Whether `hit` is a button that does nothing now: an agent is woken at
     /// its computer, which cannot be reached.
     pub(super) fn off(&self, hit: &Hit) -> bool {
-        self.lost.is_some() && matches!(hit, Hit::Act(Act::Note(_, action)) if action == WAKE)
+        let lost = self.lost.is_some();
+        match hit {
+            Hit::Act(Act::Note(_, action)) => lost && action == WAKE || super::pulls::news::off(action, lost),
+            Hit::Act(Act::Pull(_, does)) => lost && *does != super::pulls::Does::Open,
+            _ => false,
+        }
     }
 }
 
 /// How the button of a note looks: `lost` while its computer cannot be
 /// reached.
 pub(super) fn button(action: &str, lost: bool, lit: bool) -> State {
-    State::hover(lit).off(lost && action == WAKE)
+    State::hover(lit).off(lost && action == WAKE || super::pulls::news::off(action, lost))
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -38,7 +38,7 @@ impl Drop for Lab {
 }
 
 fn answer(id: &str, text: &str, folder: &str) -> Answer {
-    Answer { id: id.into(), text: text.into(), folder: folder.into(), around: Around::default(), repositories: Box::new(Vec::new) }
+    Answer { id: id.into(), text: text.into(), folder: folder.into(), around: Around::default(), repositories: Box::new(Vec::new), pulls: Vec::new() }
 }
 
 /// Steps of a turn, the nearest first: a word for each, and what it did.
@@ -224,4 +224,19 @@ fn it_is_looked_for_where_its_agent_worked_in_the_other_repositories_and_in_the_
     // What a sub-agent made in its own copy, only where one was asked.
     assert_eq!(said("web/src/new.rs", "orbit", &[]), "");
     assert_eq!(said("web/src/new.rs and new.rs", "orbit", &[("agent", "Draws the new part")]), "web/src/new.rs > orbit/.claude/worktrees/agent-1/web/src/new.rs ; new.rs > orbit/.claude/worktrees/agent-1/web/src/new.rs");
+}
+
+#[test]
+fn the_pull_requests_and_issues_an_answer_names_are_told_beside_its_files() {
+    let lab = Lab::new("pulls", &["src/a.rs"]);
+    lab.git("");
+    std::fs::write(lab.0.join(".git/config"), "[remote \"origin\"]\n\turl = git@github.com:team/orbit.git\n").unwrap();
+    let folder = lab.at("src");
+    let mut opened = answer("i1", "I opened #3 for #12, see a.rs.", &folder);
+    opened.pulls.push((Pull::at("https://github.com/team/orbit/pull/3").unwrap(), true));
+    let told = told(&[opened, answer("i2", "Nothing.", &folder)], Steps::new(None), &Kept::default());
+    assert_eq!(told.get("paths").unwrap().arr("i1").len(), 1);
+    assert_eq!(told.get("pulls").unwrap().text(), r##"{"i1":[{"words":"#3","url":"https://github.com/team/orbit/pull/3"},{"words":"#12","url":"https://github.com/team/orbit/issues/12"}]}"##);
+    // An answer that names none adds nothing.
+    assert_eq!(super::told(&[answer("i2", "Nothing.", &folder)], Steps::new(None), &Kept::default()).get("pulls"), None);
 }

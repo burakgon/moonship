@@ -88,6 +88,12 @@ impl Github {
         why.map_or(Ok(gh), |why| Err(why.into()))
     }
 
+    /// The same without a look first at who is signed in: for what is asked
+    /// in passing, and says nothing where it is not answered.
+    pub(super) fn at_once(repo: String) -> Result<Self, String> {
+        Ok(Self { program: crate::agents::github_program().ok_or(INSTALL)?, repo })
+    }
+
     /// Why `gh`, whose own check failed and `said` this, has no sign-in to go
     /// by; none where it has one after all. It calls the token invalid
     /// whether GitHub refuses it, the keychain that holds it is shut, as for

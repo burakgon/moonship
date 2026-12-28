@@ -47,6 +47,7 @@ pub(crate) mod paths;
 mod play;
 /// What a program printed, in its colours and without a code (0.51).
 pub(crate) mod printed;
+pub(crate) mod pulls;
 pub(crate) mod ran;
 pub(crate) mod several;
 mod show;

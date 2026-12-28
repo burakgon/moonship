@@ -624,6 +624,11 @@ request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 whose branch goes to GitHub, its terminals open or not, and the token stays
 with GitHub CLI. Each look runs as a process of its own that the Core starts
 and ends, so an answer it cannot read never stops the Core.
+The pull requests that [conversations](chat.md#the-pull-requests-of-a-conversation)
+have go with it, whatever branch and repository they are of: one request for
+all that an open chat shows, and none for one that is merged or closed. While
+checks run and somebody has them in sight there, they are read every half
+minute.
 `pull-watch = off` in the settings of that computer, or **Watch pull
 requests** in Settings, stops the looking; a pull request's page still reads
 it when it is opened.

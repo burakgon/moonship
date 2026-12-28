@@ -6,6 +6,7 @@
 //! parts it: what was done before that is under the line on top, what followed
 //! it under one of its own.
 
+use super::super::pulls;
 use super::*;
 use crate::chat::js::J;
 
@@ -475,6 +476,19 @@ impl<'a> Builder<'a> {
                 self.y += 9.;
                 self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
             }
+        }
+        self.pulled(parts);
+    }
+
+    /// The pull requests they opened, a line each.
+    fn pulled(&mut self, parts: &[Part<'a>]) {
+        let [first, ..] = parts else { return };
+        let all: Vec<&J> = parts.iter().flat_map(|part| part.turn.j.arr(pulls::PULLS)).collect();
+        let opens = pulls::opens(&first.turn.id);
+        let (lines, left, height) = pulls::lines(&all, &self.c.state, &self.opened.pulls, self.opened.runs.contains(&opens), self.width);
+        if !lines.is_empty() {
+            self.y += 9.;
+            self.push(first.turn, 16, Kind::Box, height, 0., self.width, Body::Pulls { lines, left }, None);
         }
     }
 

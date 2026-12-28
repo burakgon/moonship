@@ -37,11 +37,16 @@ pub(crate) fn start() {
         None => EVERY,
     };
     let _ = std::thread::Builder::new().name("pull-watch".into()).spawn(move || {
+        let mut rests = every;
         loop {
-            std::thread::sleep(every);
+            std::thread::sleep(rests);
+            let begun = Instant::now();
             if crate::settings::current().pull_watch {
                 look_apart();
             }
+            // From one's beginning to the next one's: a look goes on while
+            // somebody waits for checks.
+            rests = every.saturating_sub(begun.elapsed()).max(every.min(Duration::from_secs(5)));
         }
     });
 }
@@ -71,9 +76,14 @@ fn look_apart() {
     }
 }
 
-/// The look itself, as `moonship projects pull-watch --once` runs it.
+/// The look itself, as `moonship projects pull-watch --once` runs it; and
+/// with it those that chats show, whatever they are of.
 pub(crate) fn once() {
-    look();
+    let begun = Instant::now();
+    let mut read = Vec::new();
+    look(&mut read);
+    super::pull_facts::saw(&read);
+    super::pull_facts::watched(begun);
 }
 
 /// A repository of a workspace as the list tells it: what is noted of its
@@ -171,7 +181,8 @@ fn page_of(id: &str, gh: &super::github::Github, branch: &str, before: &mut Opti
     page
 }
 
-fn look() {
+/// What it reads from GitHub goes into `read`, each with its repository.
+fn look(read: &mut Vec<(String, Page)>) {
     let Some(list) = workspaces() else { return };
     let agents = agents();
     // A note of a workspace that is gone goes too.
@@ -198,6 +209,9 @@ fn look() {
         let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
         if rings && before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
+        }
+        if rings {
+            read.push((gh.repo.clone(), page.clone()));
         }
         pages.insert(&open.folder, page.clone());
         if open.name.is_some() && list[..at].iter().any(|other| other.row != open.row && other.folder == open.folder && !other.terminals.is_empty()) {

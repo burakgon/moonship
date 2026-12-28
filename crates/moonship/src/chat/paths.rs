@@ -6,6 +6,7 @@
 
 use super::asked::Later;
 use super::js::J;
+use super::pulls::{Pull, named};
 use super::several::Place;
 use std::path::Path;
 
@@ -37,6 +38,9 @@ pub struct Answer {
     pub folder: String,
     pub around: Around,
     pub repositories: Box<dyn Fn() -> Vec<Place> + Send>,
+    /// The pull requests of the conversation, each with whether the answer's
+    /// own turn opened it.
+    pub pulls: Vec<(Pull, bool)>,
 }
 
 /// Looks, for the request with `key`, which files the answers it asks for
@@ -76,7 +80,9 @@ fn told(answers: &[Answer], mut steps: Steps, kept: &Kept) -> J {
         J::Arr(said.iter().filter_map(|said| file(said, &mut seek, &from)).take(FILES).collect())
     };
     let told = answers.iter().zip(all).map(|(answer, all)| (answer.id.clone(), files(answer, all))).collect();
-    J::obj().with("paths", J::Obj(told)).with("names", true)
+    let told = J::obj().with("paths", J::Obj(told)).with("names", true);
+    let pulls: Vec<(String, J)> = answers.iter().map(|answer| (answer.id.clone(), J::Arr(named::told(&answer.text, &answer.folder, &answer.pulls)))).filter(|(_, named)| !named.as_arr().is_empty()).collect();
+    if pulls.is_empty() { told } else { told.with("pulls", J::Obj(pulls)) }
 }
 
 /// What `said` is told as: nothing where no file is called so.

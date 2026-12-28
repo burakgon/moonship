@@ -302,6 +302,7 @@ pub struct Talk {
     pub(super) follow: bool,
     pub(super) place: super::place::Place,
     pub(super) paths: super::paths::Paths,
+    pub(super) numbers: super::pulls::numbers::Numbers,
     /// The item a jump led to, and when.
     pub(super) landed: Option<(String, Instant)>,
     /// Where in its text that was written, where it led to a part of it; and
@@ -675,6 +676,7 @@ impl Talk {
             follow: true,
             place: Default::default(),
             paths: Default::default(),
+            numbers: Default::default(),
             landed: None,
             landed_at: None,
             leads: None,
@@ -896,7 +898,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.number_waits() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();
@@ -1043,6 +1045,7 @@ impl Talk {
         let _size = super::size::held();
         self.lay_notes(width);
         let now = self.conv.now();
+        self.pulls_look(now);
         let told = || ["now", "compacting"].iter().any(|told| self.conv.state.get(told).is_some());
         // What a turn left going counts on as well: over it, and in its row.
         let ticking = self.conv.running().is_some() || told() || self.conv.turn_waits() || self.built.as_ref().is_some_and(|(_, built)| built.ticks);
@@ -1544,6 +1547,7 @@ impl Talk {
             }
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
+            Act::Pull(url, does) => self.tip_of_pull(url, *does),
             Act::Under(item, id) => {
                 let rows = &self.built.as_ref()?.1.rows;
                 rows.iter().filter(|r| r.id == *item).find_map(|r| match &r.body {
@@ -1647,6 +1651,7 @@ impl Talk {
                     Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
+                    Act::Note(id, action) if self.press_news(id, action) => {}
                     // What was not copied is brought once more, from here.
                     Act::Note(id, action) if action == COPY_AGAIN => {
                         self.bring_again(id);
@@ -1688,10 +1693,15 @@ impl Talk {
                         let path = path.clone();
                         self.play(&path);
                     }
+                    Act::Pull(url, does) => {
+                        let (url, does) = (url.clone(), *does);
+                        self.pull_press(&url, does);
+                    }
                     _ => {}
                 }
             }
             Hit::Link(url) if super::paths::several(url).is_some() => self.ask_which(url),
+            Hit::Link(url) if super::pulls::numbers::of(url).is_some() => self.press_number(url),
             Hit::Link(url) => self.wants.push(Want::Open(self.terminal, url.clone())),
             Hit::File(path, line) => {
                 let (path, line) = (path.clone(), *line);
@@ -2007,7 +2017,7 @@ impl Talk {
                 copied,
                 lost: self.lost.is_some(),
                 now: self.conv.now(),
-                said: matches!(row.body, Body::Foot { .. } | Body::Bubble { .. }).then(|| self.conv.said(&row.id)).flatten(),
+                said: matches!(row.body, Body::Foot { .. } | Body::Bubble { .. } | Body::Note { .. }).then(|| self.conv.said(&row.id)).flatten(),
             };
             // A plan with notes, or that takes some: their lines on a ground
             // under its words, and their cards in the room between them. One
@@ -2026,7 +2036,7 @@ impl Talk {
                 }
                 p.marks.push(Mark::Clip(Some(frame.feed)));
             }
-            turns |= super::ran::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
+            turns |= super::ran::turns(&row.body) || super::pulls::turns(&row.body) || matches!(row.body, Body::Now { .. } | Body::Divider { running: true, .. });
             // A step has the match shown in its line, or in the box under it;
             // a thought, whose line is the same, in its own words.
             if matches!((&row.body, found), (Body::Step { .. }, Some((_, Some(_))))) && self.conv.get(&row.id).is_some_and(|item| item.kind == "step") {
@@ -2165,6 +2175,7 @@ impl Talk {
                 Body::Ran { open: true, .. } => "ran-open",
                 Body::Ran { .. } => "ran",
                 Body::WhatRan { .. } => "what-ran",
+                Body::Pulls { .. } => "pulls",
                 Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
@@ -2222,6 +2233,9 @@ impl Talk {
                 for (n, line) in lines.iter().enumerate() {
                     let _ = writeln!(out, "talk-ran-line {}/{n} {x} {} {w} {} {}", row.id, y + px(line.y), px(line.height), line.told(crate::chat::js::now_ms()));
                 }
+            }
+            if let Body::Pulls { lines, .. } = &row.body {
+                super::pulls::describe(lines, (x, y, w), scale, out);
             }
             if let Some(chips) = chips_of(row) {
                 let px = |v: f64| (v * scale).round() as i32;
@@ -2627,6 +2641,10 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         let line = &lines[super::ran::line_at(lines, y)?];
         return line.act.clone().map(Hit::Act).or_else(|| chip_at(&line.tiles, x, y - line.y));
     }
+    if let Body::Pulls { lines, left } = &row.body {
+        let rest = || (*left > 0).then(|| Act::Run(super::pulls::opens(&row.id)));
+        return Some(x).filter(|x| (0.0..=row.width).contains(x)).and_then(|x| super::pulls::at(lines, x, y).or_else(rest)).map(Hit::Act);
+    }
     if let Body::Change { more: Some(_), laid } = &row.body
         && y > laid.height
     {
@@ -2784,6 +2802,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let left = match (&row.body, places.last()) {
                 (Body::Bubble { .. }, Some((_, left, ..))) => left - 8. - wide,
                 (Body::Bubble { .. }, None) => -super::under::ASIDE - 4. - wide,
+                // Behind the words of a note.
+                (Body::Note { laid, .. }, _) => laid.lines.first().and_then(|line| line.runs.last()).map_or(0., |run| run.x + run.width) + 24. + 10.,
                 (_, Some((_, left, _, width))) => left + width + 8.,
                 (_, None) => 0.,
             };
@@ -3004,9 +3024,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 "past" => (Some(Icon::Warn), Ink::Secondary),
                 quiet => (super::asleep::sign(quiet, spin), Ink::Secondary),
             };
+            let (icon, shade) = super::pulls::news::sign(tone, t).map_or((icon, ink.rgb(t)), |(icon, shade)| (Some(icon), shade));
             let left = if icon.is_some() { px(24.) } else { 0 };
             if let Some(icon) = icon {
-                p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(20.) }, icon, 15., ink.rgb(t));
+                p.sized(Rect { x, y: y + px(2.), width: px(15.), height: px(20.) }, icon, 15., shade);
             }
             let tinted = text::Laid {
                 lines: laid.lines.iter().cloned().map(|mut l| {
@@ -3060,6 +3081,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 paint_chips(&line.tiles, p, t, (x, y + px(line.y)), want);
             }
         }
+        Body::Pulls { lines, left } => super::pulls::paint(p, t, Rect { x, y, width: w, height: h }, (lines, *left), hovered, near.lost, spin),
         Body::Foot { .. } => {}
         Body::Summary { files, file, place, add, del } => {
             let r = Rect { x, y, width: w, height: h };

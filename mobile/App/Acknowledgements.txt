@@ -1521,6 +1521,8 @@ Kotlin and JavaScript. That is in
       crates/moonship/src/tasks/schedule.rs
   which folders a new branch shares with the one it began on
       crates/moonship/src/projects/bring.rs
+  which scripts open a pull request, and what in words is the number of one
+      crates/moonship/src/chat/pulls/
 
 and in the tests that lie beside these.
 

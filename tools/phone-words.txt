@@ -30,6 +30,7 @@ file chat/drive/prompt
 file chat/drive/socket.rs
 file chat/holds
 file chat/play.rs
+file chat/pulls/shell_cases.rs
 file chat/ran.rs
 file chat/ran/
 file chat/show.rs

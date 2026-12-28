@@ -51,6 +51,13 @@ program of that computer began, and that comes back to `localhost`, comes back
 to that computer from your default browser too. Where Moonship has no browser,
 every link opens in your default browser.
 
+In a chat a number is a link too, `#12` where the repository of the folder is
+on GitHub, `team/orbit#12` anywhere. Rest on one for what it is: its title, how
+it stands, who began it and how its checks go. A pull request of the
+repository you work in opens on its page in Moonship, everything else on
+GitHub. Right-click the address or the number of a pull request for **Open
+Pull Request**, and for **Add to Chat** or **Remove from Chat**.
+
 On a phone, see [Browser and Screens](../mobile/README.md#browser-and-screens).
 
 ## Tabs and the page beside a Terminal

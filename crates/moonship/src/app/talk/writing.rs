@@ -754,6 +754,7 @@ impl Talk {
                 self.paths_told(answer);
                 true
             }
+            "pull" => self.pull_told(request, answer),
             "find" => {
                 if request.str("of").is_some() {
                     self.messages_told(answer);

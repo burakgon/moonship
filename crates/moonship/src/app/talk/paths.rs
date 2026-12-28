@@ -8,6 +8,7 @@
 use super::feed::Body;
 use super::markdown::{Block, CODE, Span};
 use super::model::Item;
+use super::pulls::numbers;
 use super::text::Laid;
 use super::view::{Hit, Talk, Want, linked};
 use crate::app::connection::Connection;
@@ -71,7 +72,8 @@ impl Talk {
             if answer.flag("names") && self.conv.get(id).is_some_and(|item| super::feed::written(item).contains('`')) {
                 files.push(J::obj().with("all", true));
             }
-            if let Some(rev) = self.conv.keep(id, NAMED, J::Arr(files))
+            let files = self.conv.keep(id, NAMED, J::Arr(files));
+            if let Some(rev) = self.numbers_told(id, answer).or(files)
                 && let Some(asked) = self.paths.asked.get_mut(id)
             {
                 asked.0 = rev;
@@ -107,9 +109,11 @@ impl Talk {
         home.and_then(|home| path.strip_prefix(home.trim_end_matches('/')).filter(|rest| rest.starts_with('/')).map(|rest| format!("~{rest}"))).unwrap_or_else(|| path.to_owned())
     }
 
-    /// What a rest on a link says that leads to no one file yet.
+    /// What a rest on a link says that leads to no one file yet, or to an
+    /// issue or a pull request.
     pub(super) fn tip_of_link(&self, link: &str) -> Option<String> {
-        several(link).map(|several| format!("{} files are called so: a press asks which", several.paths.len() + several.more)).or_else(|| self.tip_of_address(link))
+        let which = several(link).map(|several| format!("{} files are called so: a press asks which", several.paths.len() + several.more));
+        which.or_else(|| self.tip_of_number(link)).or_else(|| self.tip_of_address(link))
     }
 
     /// What a rest on a link to a file says: which it is, as its words may
@@ -187,46 +191,58 @@ pub fn link(blocks: &mut [Block], item: &Item) {
     let mut files: Vec<(String, String)> = item.j.arr(NAMED).iter().filter_map(to).collect();
     if !files.is_empty() {
         files.sort_by_key(|(words, _)| std::cmp::Reverse(words.len()));
-        in_blocks(blocks, &files);
+        each_span(blocks, &|span| named(span, &files));
     }
 }
 
-fn in_blocks(blocks: &mut [Block], files: &[(String, String)]) {
+/// Every span of `blocks` as `parts` makes it of one or several.
+pub(super) fn each_span(blocks: &mut [Block], parts: &dyn Fn(Span) -> Vec<Span>) {
+    let all = |spans: &mut Vec<Span>| *spans = std::mem::take(spans).into_iter().flat_map(parts).collect();
     for block in blocks {
         match block {
-            Block::Paragraph(spans) | Block::Heading(_, spans) => in_spans(spans, files),
-            Block::Quote(blocks) | Block::Callout { blocks, .. } => in_blocks(blocks, files),
+            Block::Paragraph(spans) | Block::Heading(_, spans) => all(spans),
+            Block::Quote(blocks) | Block::Callout { blocks, .. } => each_span(blocks, parts),
             Block::Folded { title, blocks, .. } => {
-                in_spans(title, files);
-                in_blocks(blocks, files);
+                all(title);
+                each_span(blocks, parts);
             }
-            Block::List { items, .. } => items.iter_mut().for_each(|item| in_blocks(&mut item.blocks, files)),
-            Block::Notes(notes) => notes.iter_mut().for_each(|note| in_blocks(&mut note.blocks, files)),
-            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(|cell| in_spans(cell, files)),
+            Block::List { items, .. } => items.iter_mut().for_each(|item| each_span(&mut item.blocks, parts)),
+            Block::Notes(notes) => notes.iter_mut().for_each(|note| each_span(&mut note.blocks, parts)),
+            Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(all),
             Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
         }
     }
 }
 
-fn in_spans(spans: &mut Vec<Span>, files: &[(String, String)]) {
+/// The parts of a span, those of its words that name a file as links to it.
+fn named(mut span: Span, files: &[(String, String)]) -> Vec<Span> {
     let named = |words: &str| files.iter().find(|(one, _)| one == words).map(|(_, to)| to.clone());
-    let one = |mut span: Span| {
-        match &span.link {
-            _ if span.drawn.is_some() => {}
-            // Written as a link: to the file its target names.
-            Some(target) => span.link = named(target).or(span.link),
-            // Code is the name of one whole or not at all.
-            None if span.style & CODE != 0 => span.link = named(span.text.trim()),
-            None => return apart(span, files),
-        }
-        vec![span]
-    };
-    *spans = std::mem::take(spans).into_iter().flat_map(one).collect();
+    match &span.link {
+        _ if span.drawn.is_some() => {}
+        // Written as a link: to the file its target names.
+        Some(target) => span.link = named(target).or(span.link),
+        // Code is the name of one whole or not at all.
+        None if span.style & CODE != 0 => span.link = named(span.text.trim()),
+        None => return apart(span, files),
+    }
+    vec![span]
 }
 
 /// The span with each of the words in it that name a file as one of its own,
 /// a link to that at its line.
 fn apart(span: Span, files: &[(String, String)]) -> Vec<Span> {
+    let text = &span.text;
+    let (mut places, mut at) = (Vec::new(), 0);
+    while let Some(first) = text[at..].chars().next() {
+        let named = files.iter().find(|(words, _)| text[at..].starts_with(words) && begins_at(text, at) && ends_at(text, at + words.len()));
+        at += named.map_or(first.len_utf8(), |(words, _)| words.len());
+        places.extend(named.map(|(words, to)| (at - words.len()..at, to.clone())));
+    }
+    parted(&span, places)
+}
+
+/// `span` in parts, with a link at each of `links`, which follow each other.
+pub(super) fn parted(span: &Span, links: Vec<(std::ops::Range<usize>, String)>) -> Vec<Span> {
     let text = &span.text;
     let part = |from: usize, to: usize, link: Option<String>| Span {
         text: text[from..to].to_owned(),
@@ -236,19 +252,13 @@ fn apart(span: Span, files: &[(String, String)]) -> Vec<Span> {
         end: if to == text.len() { span.end } else { span.src + to },
         drawn: None,
     };
-    let (mut parts, mut from, mut at) = (Vec::new(), 0, 0);
-    while let Some(first) = text[at..].chars().next() {
-        let named = files.iter().find(|(words, _)| text[at..].starts_with(words) && begins_at(text, at) && ends_at(text, at + words.len()));
-        let Some((words, to)) = named else {
-            at += first.len_utf8();
-            continue;
-        };
-        if from < at {
-            parts.push(part(from, at, None));
+    let (mut parts, mut from) = (Vec::new(), 0);
+    for (words, to) in links {
+        if from < words.start {
+            parts.push(part(from, words.start, None));
         }
-        from = at + words.len();
-        parts.push(part(at, from, Some(to.clone())));
-        at = from;
+        from = words.end;
+        parts.push(part(words.start, words.end, Some(to)));
     }
     if from < text.len() {
         parts.push(part(from, text.len(), None));
@@ -256,17 +266,21 @@ fn apart(span: Span, files: &[(String, String)]) -> Vec<Span> {
     parts
 }
 
-/// The links to files in a row's words, for the control channel's `describe`.
+/// The links in a row's words, for the control channel's `describe`.
 pub fn describe(laid: &Laid, id: &str, x: i32, y: i32, scale: f64, out: &mut String) {
     let px = |v: f64| (v * scale).round() as i32;
     for line in &laid.lines {
         for run in &line.runs {
-            let place = format!("{id} {} {} {} {}", x + px(line.x + run.x), y + px(line.y), px(run.width), px(line.height));
+            let place = format!("{} {} {} {}", x + px(line.x + run.x), y + px(line.y), px(run.width), px(line.height));
             let Some(link) = &run.link else { continue };
             if let Some(several) = several(link) {
-                let _ = writeln!(out, "talk-which {place} {} {}", several.paths.len() + several.more, run.text);
+                let _ = writeln!(out, "talk-which {id} {place} {} {}", several.paths.len() + several.more, run.text);
+            } else if let Some(url) = numbers::of(link) {
+                let _ = writeln!(out, "talk-number {id}/{url} {place} {}", run.text);
             } else if let Some((path, at)) = linked(link) {
-                let _ = writeln!(out, "talk-file {place} {path} {at}");
+                let _ = writeln!(out, "talk-file {id} {place} {path} {at}");
+            } else {
+                let _ = writeln!(out, "talk-link {id}/{link} {place} {}", run.text);
             }
         }
     }

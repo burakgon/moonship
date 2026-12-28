@@ -133,6 +133,8 @@ mod projects_page;
 mod reading;
 #[path = "readable.rs"]
 mod readable;
+#[path = "chat_pulls.rs"]
+mod chat_pulls;
 #[path = "pull_page.rs"]
 mod pull_page;
 #[path = "repositories.rs"]

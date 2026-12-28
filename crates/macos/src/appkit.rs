@@ -1370,6 +1370,14 @@ impl View {
         }
     }
 
+    /// Other words for the tip of what the pointer is on still: one that
+    /// shows goes on with them.
+    pub fn tip_says(self, text: &str) {
+        if state_of(self.0).tip.say(text) {
+            self.own_waker().wake();
+        }
+    }
+
     /// The tip of what the pointer is on in this window, held long enough
     /// to be shown, unless a press put it away.
     pub fn held_tip(&self) -> Option<String> {

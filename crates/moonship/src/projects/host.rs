@@ -39,6 +39,9 @@ pub(crate) struct Check {
     pub url: String,
     /// How long it ran, or runs, in seconds.
     pub seconds: u64,
+    /// When it ended, in seconds since 1970, where its host tells that; for
+    /// what is noted here of a pull request, and told no client.
+    pub ended: u64,
     /// The run of the host's own CI it is a job of, which a rerun names;
     /// none for a check another service reports.
     pub run: String,
@@ -424,7 +427,7 @@ impl Page {
             reviewers: list("reviewers").iter().filter_map(|r| Some(Reviewer { name: r.str("name")?.to_owned(), state: one_of(r.str("state"), &["requested", "approved", "changes", "commented", "dismissed"]) })).collect(),
             checks: list("checks")
                 .iter()
-                .filter_map(|c| Some(Check { name: c.str("name")?.to_owned(), state: one_of(c.str("state"), &CHECKS), required: c.flag("required"), job: said(c, "job"), url: said(c, "url"), seconds: count(c, "seconds"), run: said(c, "run") }))
+                .filter_map(|c| Some(Check { name: c.str("name")?.to_owned(), state: one_of(c.str("state"), &CHECKS), required: c.flag("required"), job: said(c, "job"), url: said(c, "url"), seconds: count(c, "seconds"), run: said(c, "run"), ended: 0 }))
                 .collect(),
             threads: list("threads")
                 .iter()
@@ -558,7 +561,7 @@ mod tests {
             auto: Some(Method::Squash),
             host: "GitHub",
             reviewers: vec![Reviewer { name: "sam".into(), state: "approved" }],
-            checks: vec![Check { name: "test".into(), state: "failing", required: true, job: "9".into(), url: "u".into(), seconds: 61, run: "77".into() }],
+            checks: vec![Check { name: "test".into(), state: "failing", required: true, job: "9".into(), url: "u".into(), seconds: 61, run: "77".into(), ended: 0 }],
             threads: vec![Thread { id: "T".into(), path: "a.rs".into(), line: 3, outdated: true, comments: vec![Comment { id: "C".into(), kind: "comment", ..Comment::default() }], ..Thread::default() }],
             ..Page::default()
         };

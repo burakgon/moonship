@@ -65,6 +65,7 @@ mod plan_notes;
 mod planning;
 mod preview;
 mod printed;
+pub mod pulls;
 mod question;
 mod ran;
 mod return_key;
@@ -540,7 +541,10 @@ impl Talks {
             talk.even = visible && self.even;
             if talk.poll() | talk.sends_once_ready() {
                 redraw |= visible;
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. })));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..))));
+                if let Some(says) = talk.tip_anew().filter(|_| visible) {
+                    view.tip_says(&says);
+                }
                 if let Some(open) = &mut talk.panel {
                     open.panel.state(&talk.conv.state);
                     open.panel.follows(&talk.conv);
@@ -919,6 +923,7 @@ impl Talks {
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
+                        talk.points();
                         talk.dock_hover = dock;
                         talk.panel_tip = panel_tip;
                         view.request_frame();
@@ -967,7 +972,7 @@ impl Talks {
                         // link, a file or a picture what can be done with
                         // that first.
                         let item = talk.message_at(&frame, m.x, m.y);
-                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..)));
+                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Act(feed::Act::Pull(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
                         }

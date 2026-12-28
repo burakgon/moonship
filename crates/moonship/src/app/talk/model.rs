@@ -215,6 +215,8 @@ impl Conversation {
         let turn = match (&item.turn, item.kind.as_str()) {
             (None, "user") => self.items[at + 1..].iter().find(|next| next.kind != "user").filter(|next| next.kind == "turn")?,
             (Some(turn), "text") => self.get(turn).filter(|turn| turn.j.get("end").is_some())?,
+            // One that says so itself (0.51).
+            (_, "note") => return item.j.num("when").filter(|when| *when > 1e12),
             _ => return None,
         };
         let took = if item.kind == "text" { turn.j.num("ms")? } else { 0. };

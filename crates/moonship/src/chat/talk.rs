@@ -33,6 +33,7 @@ mod not_sent;
 #[cfg(test)]
 pub use going_on::reset_came;
 pub mod now;
+mod pulls;
 mod ran;
 mod replies;
 mod sight;
@@ -383,6 +384,8 @@ pub struct Talk {
     pub keeps_first: bool,
     /// Whether it goes on when its plan starts anew.
     going: going_on::GoingOn,
+    /// The pull requests it opened, and those linked to it.
+    pulls: pulls::Pulls,
     /// parity: how many messages went to the agent, and whether they wait
     /// for the chat to go on in the conversation its Terminal form held.
     sent_count: u64,
@@ -584,6 +587,7 @@ impl Talk {
             copying: None,
             keeps_first: false,
             going: going_on::GoingOn::default(),
+            pulls: pulls::Pulls::default(),
             sent_count: 0,
             taking_up: false,
             outside_git: false,
@@ -1041,6 +1045,7 @@ impl Talk {
         self.sight_note(&item, was, before.as_ref());
         self.joins_note(&item, was, before.as_ref());
         self.within_note(&item, new);
+        self.pulls_note(&item);
         let held = kind != "user" || self.message_is(&item);
         held && (streams || place.is_some())
     }
@@ -1994,7 +1999,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.within.wake()).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.within.wake()).chain(self.pulls_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2029,6 +2034,7 @@ impl Talk {
         if self.cools.is_some_and(|at| now >= at) {
             self.look_to_carry_on();
         }
+        self.pulls_tick(now);
     }
 
     /// The state as it is: `phase` from what runs and waits, unless the
@@ -2140,6 +2146,9 @@ impl Talk {
                 state.set(key, value.clone());
             }
         }
+        if let Some(pulls) = self.pulls_state() {
+            state.set(pulls::PULLS, pulls);
+        }
         if self.helper {
             state.set("helper", true);
         }
@@ -2184,6 +2193,7 @@ impl Talk {
         self.look_to_carry_on();
         self.look_inside();
         self.look_now();
+        self.pulls_told();
         let state = self.state();
         let text = state.text();
         if text != self.state_text {
@@ -2217,6 +2227,7 @@ impl Talk {
             .with("clock", js::now_ms())
             .with("paths", true)
             .with("visuals", true)
+            .with("pulls", true)
             .with("find", true);
         // A copy of another chat says of which, and how (0.29).
         let mut head = head;
@@ -2445,6 +2456,15 @@ impl Talk {
                         super::visuals::ask(&mut self.later, &key, request, agent, session, self.journal.so_far().ok());
                     }
                     return String::new();
+                }
+                "pull" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match self.pull(&key, request) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
                 }
                 "commands" if self.helper => Ok(J::obj().with("commands", J::Arr(Vec::new()))),
                 "commands" => {

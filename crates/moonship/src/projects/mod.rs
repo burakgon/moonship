@@ -15,6 +15,7 @@ mod pull_more;
 pub(crate) mod host;
 mod names;
 pub(crate) mod pulls;
+pub(crate) mod pull_facts;
 mod tail;
 mod together;
 pub(crate) mod watch;
@@ -356,6 +357,11 @@ fn typed(args: &[&str]) -> Result<(), String> {
     // not for people, so not in the help.
     if let ["pull-watch", "--once"] = args {
         watch::once();
+        return Ok(());
+    }
+    // The same for a chat, whose commands opened one or changed it.
+    if let ["pull-watch", "--soon"] = args {
+        pull_facts::soon();
         return Ok(());
     }
     // The one look at every project without Git, as an update brings it.

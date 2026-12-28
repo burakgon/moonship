@@ -33,6 +33,13 @@ impl Tip {
         }
     }
 
+    /// Other words for what the pointer is on still, as more comes to be
+    /// known of it: a tip that shows goes on with them, and one that is to
+    /// show waits no longer for that. Whether one was held.
+    pub fn say(&self, text: &str) -> bool {
+        self.0.borrow_mut().as_mut().map(|held| text.clone_into(&mut held.text)).is_some()
+    }
+
     /// The tip held long enough to be shown, unless a press put it away.
     pub fn held(&self) -> Option<String> {
         self.0.borrow().as_ref().filter(|held| !held.put_away && held.since.elapsed() >= AFTER).map(|held| held.text.clone())

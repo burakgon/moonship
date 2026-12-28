@@ -494,7 +494,7 @@ when it already holds a part of this chat; `by` is how its answers are signed, e
 answers with
 
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit",
-     "clock":1797…,"paths":true,"find":true,"visuals":true}
+     "clock":1797…,"paths":true,"find":true,"visuals":true,"pulls":true}
 
 (`clock` is the time by the program's computer, 0.48: a client whose own differs by more than a second counts what is told
 as "since then" by that one) and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
@@ -678,6 +678,8 @@ STATE:
      "wants":[{"path":".env"}]?,          files the person ticked in the question: the client whose answer had them, or
                                           that pressed Try Again, brings each with `bring` (0.50)
      "begins":true?,                      its start still waits for what it was ordered with (0.50): no agent is there yet
+     "pulls":[{"url","repo","number",…}]?,the pull requests of the conversation, and how each stands (0.51): "The pull
+                                          requests of a conversation" below
      "then":"terminal"?,                  this program only stands in for an agent that opens in this Terminal (0.50): a
                                           client shows all of a chat but its field, which is there only while a message
                                           that waits is being changed
@@ -1039,6 +1041,7 @@ program's clock. One read back from a record that does not say has none.
             "Recap: ". Claude Code's own words to the person, on a limit for one, are plain or warning notes in the turn
             they came in (0.48).
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
+            `"of":"pull"` (0.51): what came of a pull request ("The pull requests of a conversation" below).
             `"of":"clone"` (0.50), the first of a chat whose folder was cloned for it: "Cloned ada/orbit to
             ~/Developer/orbit", with `"clone":{"address","folder"}`. `"of":"copied"` (0.50): "Copied .env from This Mac".
             `"of":"made|added|place|branch"` (0.50), before all else in a chat that was begun in something new, with the
@@ -1065,7 +1068,7 @@ program's clock. One read back from a record that does not say has none.
             An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
-    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"named"?,"access"?,"ran"?,
+    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"named"?,"access"?,"ran"?,"pulls"?,
              "steps"?,"failed"?,"keeps"?:["i31","i40"],"parts"?:[{"from"?,"ms"?,"steps","failed"?}]}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             Once it ended it says what a client needs to fold it, however much of it that client holds (0.51), and once
@@ -1172,6 +1175,8 @@ program's clock. One read back from a record that does not say has none.
             turn was told before that and its id says something else.
             `"ran"` (0.39), once it ended: which tests, checks and other commands ran in it and how they ended, the
             pictures and recordings it left and what the person allowed: "What ran in a turn" below.
+            `"pulls":[{"url","repo","number"}]` (0.51): the pull requests that came to the conversation with it, twelve
+            at most, which a client shows under it once it ended: "The pull requests of a conversation" below.
             `"made":{"folder","name"}` (0.50), once it ended, of a conversation without a project: the folder its agent
             made in it, which could be its project as it is. A client has "foto-adlari Turn into Project…" there, where
             a turn in a project has its changed files. Of several it is the last one made. It is `null` again once the
@@ -1353,6 +1358,58 @@ ran" there. A client of before passes both members by.
 It is made once and kept, as only the program that saw a step end knows when that was and where it began. A fork has it as
 the chat it comes from had it, a turn from before 0.39 none, and what Undo brings back has its own again. A conversation
 taken from its Terminal into a chat gets it from the agent's record there and from the looks kept of its files (below).
+
+### The pull requests of a conversation
+
+A conversation has the pull requests that its turns opened (0.51), those of others that they brought commits to, and
+those that somebody added to it. The program finds the first in the commands themselves and in what they printed
+(`chat/pulls.rs`), never in what the agent says: a command `gh pr create` or `glab mr create`, however it is wrapped,
+with the address on a line of its own in its output; none of a line where another command may have printed it, as a list
+of them, nor one that was there before ("already exists"). Of a `git push` it reads which branch went where, and has the
+pull request where a workspace of this computer has it on that branch. Each stands on the turn it came with, in `pulls`:
+the one that opened it, or brought commits to it first, or the last one as it was added; also after the conversation is
+followed anew and its long output is not read again.
+
+How they stand is in the state, for all of the conversation, twenty at most: those that may still change first, the last to
+come first among them.
+
+    "pulls":[{"url","repo":"team/orbit","number":3,"own"?:true,"turn"?:"i12","title","state":"open|draft|merged|closed",
+              "author","branch","base","head","updated","add","del","checks":{"of","passed","failed","running"},
+              "conflict"?:true,"review":"none|required|approved|changes","next"?:"resolve|ready|fix|merge",
+              "methods":["squash","merge","rebase"]}]
+
+`turn` is the one it stands on. `own` is there where the repository is the one the conversation works in: a client
+writes "#3" then, else "server #3". Without `state` nothing is known of it: it is being read, the person has turned the
+look at pull requests off, or it is on another server than GitHub; a client shows its number, which leads to its page.
+`checks` leaves out what was skipped or cancelled. `next` is the one step the pull request's own page has for it, what
+stands in the way first: a conflict, a draft, failed checks, else the merge; it is left out while others are waited for,
+where the person may not do it, and where the page has another step. `methods` are the ways its repository allows, its
+usual one first.
+
+No chat asks GitHub by itself; one that a person points at is asked about once a minute at most (`pull` with "about").
+It says which it has in sight, in a file that the Core's look at the pull requests of the workspaces reads
+(`projects/pull_facts.rs`, docs/shipping.md), and that look takes them along in one request for all. One more look is
+taken as one is opened, as one comes in sight that nobody read for five minutes, and after a command that may have
+changed one (`git push`, `gh pr merge|edit|close|reopen|ready`). While checks run and somebody has them in sight they
+are read every half minute. One that is merged or closed is not read again, one without news for two weeks only as its
+chat is opened, and none where the settings have `pull-watch = off`.
+
+What comes of one is told in the conversation, once each, as a note `"of":"pull"` at its end: "Checks passed on #3 at
+8d5f74b.", "Checks failed on …", "#3 was merged into main.", "#3 was closed without being merged."
+
+    note    {"tone":"plain","of":"pull","text","url","repo","number","own"?:true,"says":"passed|failed|merged|closed","commit"?,"when"}
+
+`commit` is the whole name of the commit whose checks came out, `when` the time that was, in milliseconds since 1970, by
+GitHub's clock where that tells it. A client leads from the words to the pull request and to the commit, and may offer
+the step that helps under a note that says `failed` as long as the state has `"next":"fix"` for that `commit`. Checks
+are told as the first of them failed or as all have passed, and again where they ran anew for the same commit and came
+out once more. No note comes into a turn that runs: it waits for its end; and in a chat that nobody had open it comes as
+somebody opens it. How a pull request stood when it was read for the first time is no news. The agent is told nothing by
+a note; it is told by the watcher, where the person opened the eye on the pull request's page. What was told is kept
+beside what is the conversation's, in the state folder's `chats/pulls/AGENT-SESSION.json`: a conversation followed anew
+has its notes where they stood, though the agent's record knows none.
+
+What is done with one is asked with `pull` ("What a client asks").
 
 ### The files of agents in Terminals
 
@@ -1660,6 +1717,26 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      are there, and an empty `data` is its end. `bytes`
                                                                      may differ from the item's. "The picture is no longer
                                                                      there." once its file is gone
+    {"key","do":"pull","of":URL,"what":"fix|resolve|ready|merge|link|unlink|about","how"?,"head"?}
+                                                                     (0.51, where `hello` has "pulls") what is done with
+                                                                     a pull request of `pulls`.
+                                                                     "fix" and "resolve" → `{"re","text"}`: the words that
+                                                                     ask the agent to mend its failed checks, with the
+                                                                     end of their logs, or its conflict; a client puts
+                                                                     them in its field, to be read before they are sent.
+                                                                     "ready" ends a draft. "merge" merges it, in the way
+                                                                     `how` ("merge", "squash", "rebase") and only at the
+                                                                     commit `head` the person saw; a client asks first,
+                                                                     and names the way. "link" adds one to the
+                                                                     conversation by its address, on its last turn,
+                                                                     "unlink" takes one off, for good or until it is
+                                                                     linked. "about" → `{"re","about"}`: what
+                                                                     any issue or pull request on GitHub is, by either
+                                                                     address, `kind` "pull" with what `pulls` has of one,
+                                                                     or "issue" with "title", "state":"open|closed",
+                                                                     "author", "updated", "comments":4 and "labels". An
+                                                                     `error` says in a sentence why it was not done.
+                                                                     Never for a program inside a Terminal
     {"key","do":"paths","of":["i31","i32"]}                          (0.48, where `hello` has "paths") which files these
                                                                      answers (`text` items, and from 0.51 on a
                                                                      sub-agent's step for its report in `out`; at most
@@ -1686,7 +1763,17 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      first, at most 12, "more"?:N beside them): a client
                                                                      asks which and never opens one unasked. A `path` beside
                                                                      `several` is the one of just these words, where the
-                                                                     turn worked on others of them only
+                                                                     turn worked on others of them only. Beside "paths"
+                                                                     stands "pulls"?:{"i31":[{"words":"#12","url":…}]}
+                                                                     (0.51) of the answers that name an issue or a pull
+                                                                     request on GitHub by its number: "#12" of the
+                                                                     repository the conversation works in, or of one it
+                                                                     has a pull request with that number in,
+                                                                     "team/orbit#12" of any. A client makes links of
+                                                                     these words where they stand by themselves in plain
+                                                                     words, never in code or in another link. The address
+                                                                     is `…/pull/12` where it is known to be one, else
+                                                                     `…/issues/12`, which GitHub leads on from
     {"key","do":"visual","file":"latency-7c1e.html","have"?:STAMP}   (0.51, where `hello` has "visuals") the page an answer
                                                                      shows → {"re","visual":{"file","stamp","path",
                                                                      "sealed":false,"html":"<!doctype html>…"}}: the whole
