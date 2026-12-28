@@ -80,7 +80,9 @@ import UIKit
         #expect(!talk.shows("chat-abreast"))
         try await three(talk)
         try await talk.until { talk.shows("chat-abreast") }
-        #expect(talk.label("chat-abreast") == String(localized: "\(2) others work on this"))
+        // Their Terminals are not open here: none is known to be at it still.
+        #expect(talk.label("chat-abreast") == String(localized: "\(2) others worked on this"))
+        #expect(ChatAbreastLine.says(2, true) == String(localized: "\(2) others work on this"))
         try await talk.press("abreast-compare")
         #expect(talk.fleet.openPages.map(\.page) == [.abreast])
         talk.answers["brief"] = #""last":{"answer":"**Done** with it.","ran":"2 of 14 tests failed","well":false}"#

@@ -289,11 +289,11 @@ extension Fleet {
         open(carried.session, of: feed, in: terminal, on: there)
     }
 
-    private func open(_ session: String, of feed: ChatFeed, in terminal: Terminal, on host: Computer) {
+    func open(_ session: String, agent: String? = nil, of feed: ChatFeed, in terminal: Terminal, on host: Computer) {
         guard host.canInteract, let bridge = host.bridge else {
             return feed.problemWithSend = Self.noWay(to: computerName(host))
         }
-        let agent = feed.hello?.agent ?? ""
+        let agent = agent ?? feed.hello?.agent ?? ""
         let own = terminal.chatID != nil
         let before = currentTerminal
         Task {

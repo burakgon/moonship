@@ -1072,6 +1072,7 @@ struct ChatBlocked: View {
         let title: String =
             switch state {
             case .usedUp?, nil: String(localized: "Plan used up")
+            case .goesOn? where feed.state?.goOnTry != nil && until != nil: Self.again(feed.state?.goOnTry, at: until, now: now)
             case .goesOn?, .anew?: stop.map { PlanStopWords.line($0, now: now) } ?? long
             default: long
             }
@@ -1202,6 +1203,12 @@ struct ChatBlocked: View {
     }
 
     enum Press: Hashable { case off, now, at, carry }
+
+    /// Its plan was used up still as it went on: when it tries again.
+    static func again(_ one: (at: Int, of: Int)?, at: UInt64?, now: UInt64) -> String {
+        guard let one, let at else { return "" }
+        return String(localized: "Still used up. Tries again at \(PlanStopWords.read(at, now: now)) (\(one.at) of \(one.of)).")
+    }
 
     /// What the line says and what it offers, case by case as the window's
     /// (`talk/going_on.rs`), in the words of its plan's stop.

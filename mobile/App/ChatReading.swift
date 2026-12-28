@@ -436,7 +436,7 @@ struct ChatRunningRow: View {
 
 /// A part of About, where a command opens it.
 enum ChatAboutPart: Hashable {
-    case top, context, running, todos, mcp
+    case top, pulls, context, running, todos, family, mcp
 
     init?(_ sheet: ChatSheet?) {
         switch sheet {
@@ -484,6 +484,15 @@ struct ChatAboutPage: View {
         ScrollViewReader { reader in
             List {
                 Section { facts }.listSectionSeparator(.hidden, edges: .top).id(ChatAboutPart.top)
+                let pulls = feed.state?.pulls ?? []
+                if !pulls.isEmpty {
+                    Section {
+                        ForEach(pulls) { ChatPullRow(host: host, terminal: terminal, feed: feed, pull: $0) }
+                    } header: {
+                        SectionTitle("Pull Requests")
+                    }
+                    .id(ChatAboutPart.pulls)
+                }
                 if feed.state?.context != nil || feed.state?.usage != nil || feed.tellsContext {
                     Section {
                         context
@@ -500,6 +509,13 @@ struct ChatAboutPage: View {
                     }
                     .id(ChatAboutPart.running)
                 }
+                if feed.state?.servers.isEmpty == false {
+                    Section {
+                        ChatServerRows(feed: feed, host: host, terminal: terminal)
+                    } header: {
+                        SectionTitle("Servers It Started")
+                    }
+                }
                 if !steps.isEmpty {
                     let done = steps.count { $0.state == .done }
                     Section {
@@ -511,6 +527,21 @@ struct ChatAboutPage: View {
                     }
                     .id(ChatAboutPart.todos)
                     .accessibilityIdentifier("chat-panel-todos")
+                }
+                if let from = feed.family.from {
+                    Section {
+                        ChatFamilyRows(host: host, terminal: terminal, feed: feed, kin: [from], brings: false)
+                    } header: {
+                        SectionTitle("Came From")
+                    }
+                    .id(ChatAboutPart.family)
+                }
+                if !feed.family.came.isEmpty {
+                    Section {
+                        ChatFamilyRows(host: host, terminal: terminal, feed: feed, kin: feed.family.came, brings: true)
+                    } header: {
+                        SectionTitle("Began Here")
+                    }
                 }
                 Section {
                     if can.contains("agents") {
@@ -585,6 +616,7 @@ struct ChatAboutPage: View {
             }
         }
         .task(id: feed.helpersApart) { await feed.bringHelpers() }
+        .task(id: feed.state?.cameRevision) { await feed.family.read(feed, again: true) }
         .task {
             guard feed.tellsServers else { return }
             let told = try? await feed.session.request(["do": "look", "at": "mcp"])

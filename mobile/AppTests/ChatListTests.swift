@@ -280,7 +280,7 @@ import UIKit
             ]
         }
         talk.begin(with: [done] + words(2, 40) + [last] + work)
-        talk.feed.opened = ["t"]
+        talk.feed.opened = ["t", ChatFeed.shut + "l"]
         talk.feed.shows = .everything
         try await talk.appear()
         let list = try #require(self.list(talk.field?.window))

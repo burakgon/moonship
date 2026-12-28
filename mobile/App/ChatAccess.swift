@@ -324,7 +324,7 @@ struct ChatSlash: Identifiable, Equatable {
         /// Words into the field; sent as the agent's own command.
         case words
         case panel(ChatPanel)
-        case clear, compact, plan, model, fork, changes
+        case clear, compact, plan, model, fork, side, changes
         /// Shown dimmed (0.31): a panel the phone has not got yet.
         case computerOnly
 
@@ -350,7 +350,7 @@ struct ChatSlash: Identifiable, Equatable {
 
     /// Commands that open a panel the phones have not got in this round:
     /// left out rather than opening nothing.
-    static let notHere: Set<String> = ["/memory", "/permissions", "/review", "/drafts", "/btw", "/side"]
+    static let notHere: Set<String> = ["/memory", "/permissions", "/review", "/drafts"]
 
     /// Moonship's own commands for this chat, those it can do now.
     @MainActor static func own(_ feed: ChatFeed) -> [ChatSlash] {
@@ -379,6 +379,8 @@ struct ChatSlash: Identifiable, Equatable {
         add("/plan", String(localized: "Plan first, and change nothing until you agree"), .plan, ChatAccess(feed.state)?.plan != nil)
         add("/model", String(localized: "Choose the model and effort"), .model, ChatStart.option(feed.state, "model") != nil)
         add("/fork", String(localized: "A new chat that goes on from the last answer"), .fork, can.contains("fork"))
+        let asks = String(localized: "Ask beside the conversation: nothing of it stays here")
+        for name in ["/btw", "/side"] { add(name, asks, .side, can.contains("fork") && !feed.isSide) }
         add("/diff", String(localized: "The changes in this workspace"), .changes, true)
         return list
     }

@@ -329,6 +329,9 @@ struct ChatComposer<Over: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("chat-files-aside")
         }
+        if let cold = feed.state?.cold, feed.state?.can.contains("shorten") == true, !empty, !working, feed.editing == nil {
+            ChatColdLine(feed: feed, cold: cold)
+        }
         if !feed.writing.missing.isEmpty {
             Text(verbatim: KeptFile.gone(feed.writing.missing))
                 .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 4)
@@ -688,7 +691,8 @@ struct ChatComposer<Over: View>: View {
                     ground: sends ? AnyShapeStyle(Brand.blue) : AnyShapeStyle(Plane.field))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(feed.isLine ? Text("Run") : Text("Send"))
+            .accessibilityLabel(
+                feed.isLine ? Text("Run") : feed.state?.cold?.first == true ? Text("Compact and Send") : Text("Send"))
             .accessibilityIdentifier("chat-send")
             .background {
                 // A key is always meant. With nothing to send it is a card's, for its Allow.
@@ -791,6 +795,8 @@ struct ChatComposer<Over: View>: View {
             } else {
                 feed.problemWithSend = String(localized: "Available after the first answer.")
             }
+        case .side:
+            if let why = feed.openSide(words, on: host, in: terminal) { feed.problemWithSend = why } else { words = "" }
         case .changes: fleet.open(.changes, of: terminal.id, on: host)
         case .computerOnly: break
         }

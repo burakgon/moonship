@@ -321,3 +321,12 @@ private struct AbreastRow: View {
         ChatPiece.of(ChatMarkdown.blocks(answer)).map(\.words).joined(separator: "\n")
     }
 }
+
+extension Computer {
+    /// One of several on a task is still at it, or asks something.
+    func works(_ all: [ProjectWorkspace]) -> Bool {
+        all.contains { item in
+            projects.rows.first { $0.workspace?.id == item.id }?.terminals.contains { !state(of: $0).rests && state(of: $0) != .done } == true
+        }
+    }
+}

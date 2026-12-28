@@ -211,9 +211,15 @@ struct ChatView: View {
                 if host.online {
                     ChatMemoryLine(host: host, terminal: terminal, feed: feed)
                     ChatAbreastLine(host: host, terminal: terminal)
+                    if let goal = feed.state?.goal, !feed.over { ChatGoalLine(feed: feed, goal: goal) }
+                    if !composing { ChatSideStrip(host: host, feed: feed) }
                     // The least of all: where nothing else stands there.
-                    if layer == nil, notice == nil, feed.elsewhere.isEmpty, ChatStatusLine.shows(feed) {
-                        ChatStatusLine(feed: feed)
+                    if layer == nil, notice == nil, feed.elsewhere.isEmpty {
+                        if let pull = feed.pullInSight {
+                            ChatPullLine(host: host, terminal: terminal, feed: feed, pull: pull)
+                        } else if ChatStatusLine.shows(feed) {
+                            ChatStatusLine(feed: feed)
+                        }
                     }
                 }
             }

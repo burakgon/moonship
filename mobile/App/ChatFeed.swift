@@ -197,6 +197,7 @@ final class ChatFeed {
     let keys = ChatKeys()
     /// What was done here of what waits elsewhere, and of what Helpers ask.
     let around = ChatAroundHere()
+    let family = ChatFamily()
     /// A link that was chosen in the menu of one that a finger was held on.
     var linkChosen: ChatLinkChosen?
     let onward = ChatMoving()
@@ -909,9 +910,26 @@ final class ChatFeed {
         stand.presses()
         let turns = ChatTogether.all(with: turn, in: items)
         if !opened.isDisjoint(with: turns) { return opened.subtract(turns) }
+        // The last one stands open by itself where it was stopped: a press shuts it.
+        if let stopped = Self.stopped(items), turns.contains(stopped), session.left[stopped] == nil,
+            opened.insert(Self.shut + stopped).inserted
+        {
+            return
+        }
         for turn in turns where session.left[turn] == nil && lacks(turn) { cut.insert(turn) }
         opened.formUnion(turns)
     }
+
+    /// The last turn, where it was stopped and nothing was said since: what it had done stays to be read until the next
+    /// one begins.
+    static func stopped(_ items: [ChatItem]) -> String? {
+        guard let last = items.last(where: { $0.kind == "turn" }), last["end"]?.string == "stopped",
+            !items.contains(where: { $0.kind == "user" && $0.at > last.at && $0.state != "waiting" && $0.turn == nil })
+        else { return nil }
+        return last.id
+    }
+    /// Before the id of such a one: a person shut it.
+    static let shut = "shut-"
 
     /// The rest of a turn is asked for again.
     func again(_ turn: String) {
@@ -1358,6 +1376,7 @@ final class ChatFeed {
         for (first, turns) in joined.parts where turns.contains(where: { opened.contains($0.id) }) {
             if turns.allSatisfy({ left[$0.id] == nil }) { stood.insert(first) }
         }
+        if let last = Self.stopped(items), left[last] == nil, !opened.contains(shut + last) { stood.insert(units[last] ?? last) }
         for item in joined.went.isEmpty ? [] : items where joined.went[item.id] != nil {
             guard opened.contains(ChatTogether.part + item.id), let unit = item.turn.flatMap({ units[$0] }) else { continue }
             if joined.turns(unit).allSatisfy({ left[$0.id] == nil }) { stood.insert(ChatTogether.part + item.id) }

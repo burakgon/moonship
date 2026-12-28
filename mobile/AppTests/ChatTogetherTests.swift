@@ -87,7 +87,7 @@ import Testing
         #expect(said(all, opened: ["t1"], left: ["t2": 9])[1] == "done 34000, 12 steps")
         // What ended it is how the last ended, and what all come to is as the program counts it.
         let whole: [String: Any] = ["whole": ["turns": 2, "ms": 90_000, "steps": 31, "failed": 1]]
-        #expect(said(asked("I wait.", whole) + woke(2, "So.", over.merging(["end": "stopped"]) { $1 }))[1] == "stopped 90000, 31 steps, 1 failed")
+        #expect(said(asked("I wait.", whole) + woke(2, "So.", over.merging(["end": "stopped"]) { $1 }))[1] == "stopped 90000, 31 steps, 1 failed, open")
     }
 
     /// Once another conversation has begun in the same chat, or one of before goes on there, nothing the agent does

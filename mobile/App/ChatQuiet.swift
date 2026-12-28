@@ -39,13 +39,23 @@ struct ChatAbreastLine: View {
     let terminal: Terminal
     @Environment(Fleet.self) private var fleet
 
+    /// `works`: one of them is still at it, or asks something.
+    static func says(_ others: Int, _ works: Bool) -> String {
+        if works {
+            return others == 1 ? String(localized: "1 other works on this") : String(localized: "\(others) others work on this")
+        }
+        return others == 1 ? String(localized: "1 other worked on this") : String(localized: "\(others) others worked on this")
+    }
+
     var body: some View {
-        let others = host.projects.abreast(with: terminal.id).count - 1
+        let all = host.projects.abreast(with: terminal.id)
+        let others = all.count - 1
+        let works = host.works(all)
         if others > 0 {
             HStack(spacing: Measure.gap) {
                 Image(systemName: "arrow.triangle.branch").font(.footnote.weight(.semibold))
                     .foregroundStyle(Ink.secondary).accessibilityHidden(true)
-                Text(others == 1 ? "1 other works on this" : "\(others) others work on this")
+                Text(Self.says(others, works))
                     .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("chat-abreast")
                 Button("Compare") { fleet.open(.abreast, of: terminal.id, on: host) }
