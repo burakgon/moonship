@@ -270,6 +270,33 @@ pub fn folder() -> std::io::Result<PathBuf> {
     Ok(folder)
 }
 
+/// What the file of a picture is called by its kind, if it is one.
+fn extension(bytes: &[u8]) -> Option<&'static str> {
+    Some(match crate::chat::pictures::facts(bytes)?.kind {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        _ => "webp",
+    })
+}
+
+/// The name for a file of a picture that is called `name`: its own, with the
+/// ending of what it is where it has another or none.
+pub fn file_name(name: &str, bytes: &[u8]) -> String {
+    let name: String = name.trim().chars().map(|c| if c == '/' || c.is_control() { '-' } else { c }).take(120).collect();
+    let name = name.trim_start_matches('.');
+    let kind = extension(bytes).unwrap_or("png");
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
+    let ending = ending.to_ascii_lowercase();
+    match () {
+        () if name.is_empty() => format!("Picture.{kind}"),
+        () if ending == kind || ending == "jpeg" && kind == "jpg" => name.to_owned(),
+        // Another picture's ending, or words with a point in them.
+        () if matches!(ending.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") => format!("{stem}.{kind}"),
+        () => format!("{name}.{kind}"),
+    }
+}
+
 /// Keeps a picture as a file the system can open, named as it is called and
 /// as what it is; those of before yesterday go.
 pub fn kept(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
@@ -281,13 +308,7 @@ pub fn kept(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
             let _ = std::fs::remove_file(old.path());
         }
     }
-    let extension = match crate::chat::pictures::facts(bytes).map(|f| f.kind) {
-        Some("image/png") => "png",
-        Some("image/jpeg") => "jpg",
-        Some("image/gif") => "gif",
-        Some("image/webp") => "webp",
-        _ => return Err(std::io::Error::other("not a picture")),
-    };
+    let extension = extension(bytes).ok_or_else(|| std::io::Error::other("not a picture"))?;
     let stem: String = name.rsplit_once('.').map_or(name, |(stem, _)| stem).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' }).take(60).collect();
     let mark: String = crate::sys::sha256(bytes)[..3].iter().map(|b| format!("{b:02x}")).collect();
     let path = folder.join(format!("{}-{mark}.{extension}", if stem.trim_matches('-').is_empty() { "picture" } else { stem.trim_matches('-') }));
@@ -446,6 +467,25 @@ fn file_bytes(path: &Path) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture is kept under the name it is called by, as what it is.
+    #[test]
+    fn the_file_of_a_picture_has_its_name_and_the_ending_of_what_it_is() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0";
+        let gif = b"GIF89a\x01\0\x01\0\0\0\0";
+        for (name, bytes, file) in [
+            ("home page.png", &png[..], "home page.png"),
+            ("Ekran görüntüsü 12.45.PNG", png, "Ekran görüntüsü 12.45.PNG"),
+            ("moving.png", gif, "moving.gif"),
+            ("Pasted Picture", png, "Pasted Picture.png"),
+            ("before v1.2", png, "before v1.2.png"),
+            ("../a/b.png", png, "-a-b.png"),
+            (".hidden.png", png, "hidden.png"),
+            (" \n ", png, "Picture.png"),
+        ] {
+            assert_eq!(file_name(name, bytes), file, "{name:?}");
+        }
+    }
 
     #[test]
     fn a_pictures_file_is_read_only_when_it_is_a_regular_file_of_at_most_50_mb() {

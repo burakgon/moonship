@@ -575,9 +575,12 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         }
         Lay::Markdown(room) | Lay::Report(room) => {
             let mut blocks = super::visual::blocks(written(item), item.open());
+            let stands = super::shown::place(&mut blocks, item);
             super::paths::link(&mut blocks, item);
             super::pulls::numbers::link(&mut blocks, item);
-            Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, parts) }
+            let mut laid = drawing::laid(&blocks, room, Ink::Label, parts);
+            laid.drawings.taller += super::shown::higher(&laid);
+            Laid { told: super::paths::told(item), stands, ..laid }
         }
         // Agents write a thought as they write an answer: it reads as one,
         // in quieter letters.
@@ -896,7 +899,11 @@ impl Cache {
         }
         let shown = self.pace.shown(&item.id, item.str("text"));
         let laid = Rc::new(match how {
-            Lay::Markdown(room) if item.open() && !super::paths::named(item) && super::visual::among(shown) => drawing::laid(&super::visual::blocks(shown, true), room, Ink::Label, parts),
+            Lay::Markdown(room) if item.open() && !super::paths::named(item) && (super::visual::among(shown) || super::shown::among(item)) => {
+                let mut blocks = super::visual::blocks(shown, true);
+                super::shown::place(&mut blocks, item);
+                drawing::laid(&blocks, room, Ink::Label, parts)
+            }
             Lay::Markdown(room) if item.open() && !super::paths::named(item) => self.growing.laid(&key, shown, room, Ink::Label, parts),
             Lay::Thought(room) if item.open() => self.growing.laid(&key, shown, room, Ink::Secondary, parts),
             _ => {
@@ -931,7 +938,7 @@ impl Cache {
             return None;
         }
         let change = laid.change.as_ref().map(|change| Box::new(change.far()));
-        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), change, ..Laid::default() });
+        *laid = Rc::new(Laid { height: laid.height, widest: laid.widest, stub: true, drawings: laid.drawings.far(), change, stands: laid.stands.clone(), ..Laid::default() });
         Some(laid.clone())
     }
 
@@ -1460,6 +1467,7 @@ impl<'a> Builder<'a> {
                 let long = depth == 0 && !item.open() && laid.folds(LONG_TEXT, FOLDED_TEXT) && self.newest != Some(item.id.as_str()) && !self.opened.waits(&item.id) && !self.opened.kept.contains(&item.id);
                 let whole = self.opened.whole.contains(&item.id);
                 let height = if long && !whole { FOLDED_TEXT } else { laid.height };
+                let there = laid.stands.clone();
                 self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);
                 self.laid_by(Lay::Markdown(room));
                 if long {
@@ -1467,14 +1475,16 @@ impl<'a> Builder<'a> {
                     self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
                 // The pictures an answer names, as its chat tells them, from
-                // wherever it is (0.31): as a step's are.
-                let named = pictures(item);
+                // wherever it is (0.31): as a step's are. Not those that
+                // stand in it.
+                let mut named = pictures(item);
+                named.retain(|picture| !there.contains(&picture.n));
                 if !named.is_empty() && !item.open() {
                     let chips = tiles(&named, room, None);
                     let (wide, high) = reach(&chips);
                     self.y += 4.;
                     self.push(item, 9, Kind::Pictures, high, indent, wide, Body::Files { chips }, None);
-                } else if self.cache.thumbs && !item.open() {
+                } else if self.cache.thumbs && !item.open() && item.j.get("pictures").is_none() {
                     // The pictures an answer shows, of this computer: as tiles.
                     let folder = self.c.folder();
                     let shown = shown_pictures(item.str("text"), folder);

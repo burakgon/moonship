@@ -596,6 +596,8 @@ pub enum Want {
     /// system opens one; and one to be copied.
     Picture(String, std::sync::Arc<Vec<u8>>),
     CopyPicture(std::sync::Arc<Vec<u8>>),
+    /// One to be kept as a file, by its name, where the person says.
+    SavePicture(String, std::sync::Arc<Vec<u8>>),
     /// What reading a conversation asks: a menu, a new name.
     Reading(super::reading::Read),
     /// A command of Moonship's the window does, typed in the chat of a
@@ -2488,6 +2490,7 @@ impl Talk {
                 super::paths::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
                 super::parts::describe(laid, &row.id, (x + px(text_left(row)), y + px(text_top(row))), frame.feed.y, scale, out);
                 super::visual::describe(laid, &self.pages, &row.id, (x + px(text_left(row)), y + px(text_top(row))), scale, out);
+                super::shown::describe(laid, &row.id, (x + px(text_left(row)), y + px(text_top(row))), scale, out);
             }
         }
     }
@@ -2932,6 +2935,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         if let Some(formula) = laid.drawings.copy_at(tx, ty) {
             return Some(Hit::Copy(formula.clone()));
         }
+        if let Some(picture) = super::shown::at(laid, tx, ty) {
+            return Some(picture);
+        }
         if let Some(run) = laid.run_at(tx, ty, pans) {
             if let Some(link) = run.link.as_ref().filter(|l| l.len() > 1 && l.starts_with('#')) {
                 return Some(Hit::Part(row.id.clone(), super::parts::Press::new(super::parts::Does::Go, run.src, link)));
@@ -3099,6 +3105,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             // A long answer folded: its beginning, fading into the ground.
             let inner = intersect(clip, Rect { x: x - px(4.), y, width: w + px(8.), height: h });
             p.marks.push(Mark::Clip(Some(inner)));
+            super::shown::paint(laid, p, t, (x, y), inner, want);
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, inner, pans);
             text::paint(laid, p, t, x, y, inner, hover, pans);
@@ -3113,6 +3120,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
         }
         Body::Text { laid } | Body::Thought { laid } => {
+            super::shown::paint(laid, p, t, (x, y), clip, want);
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, clip, pans);
             text::paint(laid, p, t, x, y, clip, hover, pans);
@@ -3929,6 +3937,27 @@ mod tests {
         // Its words are the same whether it is drawn or not, so that a place
         // after it stays.
         let bare = text::markdown(source, false, 600., text::Ink::Label);
+        let to_the_last = |laid: &text::Laid| chars_before(laid, laid.lines.len() - 1, 1);
+        assert_eq!(to_the_last(&laid), to_the_last(&bare));
+    }
+
+    /// So is a picture that stands in its answer, and one that is none.
+    #[test]
+    fn a_picture_in_an_answer_is_chosen_whole_and_copied_as_it_was_written() {
+        use super::super::shown::tests::{answer, none, there};
+        let source = "Look:\n\n![Page one](a.png \"now\") ![Page two](b.png)\n\n![](one.png)\n\nson";
+        let item = answer(source, &[there("a.png", 100, 50), there("b.png", 100, 50), none("one.png", "gone")].join(","));
+        let laid = feed::lay(&item, feed::Lay::Markdown(700.), &Default::default());
+        let lines: Vec<String> = laid.lines.iter().map(feed::line_text).collect();
+        assert_eq!(lines, ["Look:", "Page one Page two", "one.png", "son"]);
+        let copied = |from: (usize, usize), to: (usize, usize)| &source[src_from(&laid, from, Some(to), source)..src_at(&laid, to.0, to.1, source)];
+        assert_eq!(copied((1, 0), (1, 3)), "![Page one](a.png \"now\")");
+        assert_eq!(copied((1, 11), (1, 12)), "![Page two](b.png)");
+        assert_eq!(copied((0, 4), (1, 17)), ":\n\n![Page one](a.png \"now\") ![Page two](b.png)");
+        assert_eq!(copied((0, 0), (3, 3)), source);
+        // Before the program told of them its words were the same: a place
+        // after them stays.
+        let bare = text::markdown(source, false, 700., text::Ink::Label);
         let to_the_last = |laid: &text::Laid| chars_before(laid, laid.lines.len() - 1, 1);
         assert_eq!(to_the_last(&laid), to_the_last(&bare));
     }

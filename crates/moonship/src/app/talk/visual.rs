@@ -86,7 +86,7 @@ fn further(blocks: &mut [Block], by: usize) {
             Block::List { items, .. } => items.iter_mut().for_each(|Item { blocks, .. }| further(blocks, by)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(|cell| spans(cell, by)),
             Block::Page(shown) => shown.at += by,
-            Block::Rule => {}
+            Block::Rule | Block::Pictures(_) => {}
         }
     }
 }
@@ -397,7 +397,7 @@ mod tests {
                 Block::Table { head, rows, .. } => head.iter().chain(rows.iter().flatten()).for_each(|cell| spans(cell, out)),
                 Block::Code { text, lines, .. } => out.extend(text.lines().map(str::to_owned).zip(lines.iter().copied())),
                 Block::Page(shown) => out.push((shown.title.clone(), shown.at)),
-                Block::Rule => {}
+                Block::Rule | Block::Pictures(_) => {}
             }
         }
     }

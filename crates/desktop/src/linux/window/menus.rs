@@ -28,6 +28,9 @@ library!(c"libgtk-4.so.1",
     gtk_file_dialog_select_folder_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
     gtk_file_dialog_open_multiple(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
     gtk_file_dialog_open_multiple_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
+    gtk_file_dialog_set_initial_name(dialog:Ptr,name:*const c_char);
+    gtk_file_dialog_save(dialog:Ptr,parent:Ptr,cancellable:Ptr,callback:*const (),data:Ptr);
+    gtk_file_dialog_save_finish(dialog:Ptr,result:Ptr,error:*mut Ptr) -> Ptr;
     g_list_model_get_n_items(list:Ptr) -> u32;
     g_list_model_get_item(list:Ptr,position:u32) -> Ptr;
     g_file_get_path(file:Ptr) -> *mut c_char;
@@ -1023,26 +1026,41 @@ impl View {
     }
 }
 
+/// The path of a file that a dialog gave, which is let go of.
+///
+/// # Safety
+/// `file` is null, or a file owned here.
+unsafe fn path_of(file: Ptr) -> Option<String> {
+    if file.is_null() {
+        return None;
+    }
+    // SAFETY: the file is owned here, and so is its path.
+    unsafe {
+        let path = g_file_get_path(file);
+        g_object_unref(file);
+        (!path.is_null()).then(|| {
+            let text = CStr::from_ptr(path).to_string_lossy().into_owned();
+            g_free(path.cast());
+            text
+        })
+    }
+}
+
 /// Where the folder chosen in the desktop's own dialog is told.
 extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, window: Ptr) {
     // SAFETY: GTK calls this once with the dialog and the result of the
-    // request it was passed to. The file and its path are owned here.
-    let path = unsafe {
-        let file = gtk_file_dialog_select_folder_finish(dialog, result, ptr::null_mut());
-        if file.is_null() {
-            None
-        } else {
-            let path = g_file_get_path(file);
-            g_object_unref(file);
-            (!path.is_null()).then(|| {
-                let text = CStr::from_ptr(path).to_string_lossy().into_owned();
-                g_free(path.cast());
-                text
-            })
-        }
-    };
+    // request it was passed to. The file is owned here.
+    let path = unsafe { path_of(gtk_file_dialog_select_folder_finish(dialog, result, ptr::null_mut())) };
     let Some(_here) = Here::of(window) else { return };
     emit(Event::Folder(path));
+}
+
+/// Where the place chosen in the desktop's own dialog is told.
+extern "C" fn place_chosen(dialog: Ptr, result: Ptr, window: Ptr) {
+    // SAFETY: as in `folder_chosen`.
+    let path = unsafe { path_of(gtk_file_dialog_save_finish(dialog, result, ptr::null_mut())) };
+    let Some(_here) = Here::of(window) else { return };
+    emit(Event::Place(path));
 }
 
 /// Where the files chosen in the desktop's own dialog are told.
@@ -1085,6 +1103,21 @@ impl View {
             gtk_file_dialog_set_title(dialog, name(says).as_ptr());
             gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
             gtk_file_dialog_open_multiple(dialog, s.native, ptr::null_mut(), files_chosen as *const (), Here::data());
+            g_object_unref(dialog);
+        }
+        Ok(())
+    }
+
+    /// Asks where to keep a file called `file` in the desktop's own dialog,
+    /// which asks by itself before another is written over. [`Event::Place`]
+    /// tells the answer.
+    pub fn choose_place(self, file: &str) -> Result<(), String> {
+        let Some((_here, s)) = self.enter() else { return closed() };
+        // SAFETY: the dialog lives as long as its request, which holds it.
+        unsafe {
+            let dialog = gtk_file_dialog_new();
+            gtk_file_dialog_set_initial_name(dialog, name(file).as_ptr());
+            gtk_file_dialog_save(dialog, s.native, ptr::null_mut(), place_chosen as *const (), Here::data());
             g_object_unref(dialog);
         }
         Ok(())

@@ -73,12 +73,15 @@ const LARGEST_SIDE: f64 = 8000.;
 const LARGEST: f64 = 10e6;
 const AROUND: f64 = 16.;
 
-/// What is drawn: a diagram, a formula on lines of its own, or in one.
+/// What is drawn: a diagram, a formula on lines of its own, or in one. Or a
+/// picture, which has its room among the words like them and is drawn there
+/// by `shown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum What {
     Diagram,
     Block,
     Line,
+    Picture,
 }
 
 /// The colors one is drawn in, and whether they are dark.
@@ -324,6 +327,14 @@ impl Drawn {
         let by = fit(list, points, room);
         let base = (one.what == What::Line).then(|| list.base.unwrap_or(list.height) * by);
         Drawn { one: one.clone(), width: list.width * by, height: list.height * by, base, end }
+    }
+
+    /// The room of a picture, on a line without words, whose words are
+    /// written up to `end`.
+    pub fn room(width: f64, height: f64, end: usize) -> Drawn {
+        let id = desk(|desk| desk.key());
+        let one = One { id, what: What::Picture, text: String::new(), quiet: false, state: RefCell::new(State::New), turn: Cell::new(0), colors: Cell::new(None), asked: Cell::new(None), tries: Cell::new(0), painted: RefCell::default() };
+        Drawn { one: Rc::new(one), width, height, base: None, end }
     }
 
     /// Whether it stands on lines of its own, and not among words.
@@ -1044,7 +1055,7 @@ pub fn describe(laid: &Laid, id: &str, x: i32, y: i32, scale: f64, out: &mut Str
         let _ = writeln!(out, "{}", line.trim_end());
     };
     for line in &laid.lines {
-        for (run, drawn) in line.runs.iter().filter_map(|run| Some((run, run.drawn.as_ref()?))) {
+        for (run, drawn) in line.runs.iter().filter_map(|run| Some((run, run.drawn.as_ref()?))).filter(|(_, drawn)| drawn.one.what != What::Picture) {
             let list = drawn.one.list().unwrap_or_default();
             let state = if drawn.one.shown() { "painted" } else { "being painted" };
             let words: String = list.words().chars().take(120).collect();
@@ -1220,6 +1231,7 @@ fn asking(id: u64, what: What, text: &str, colors: Colors, letters: &mut Letters
         What::Diagram => "diagram",
         What::Block => "block",
         What::Line => "line",
+        What::Picture => "picture",
     };
     // The clock on the wall: a plan with dates says which day is today.
     let now = crate::chat::js::now_ms();

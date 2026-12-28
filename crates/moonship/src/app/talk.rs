@@ -91,6 +91,7 @@ mod said;
 mod sending;
 mod sent;
 pub(super) mod several;
+mod shown;
 mod size;
 pub(crate) mod slash;
 mod standing;
@@ -598,7 +599,7 @@ impl Talks {
                 // where its person still has this chat there, and does not
                 // write: elsewhere it stands on its card.
                 let waits = visible && self.in_front && bar.focus() == Some(talk.terminal) && talk.typed.is_none_or(|at| at.elapsed() > asking::GUARD);
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::SavePicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
                 if let Some(says) = talk.tip_anew().filter(|_| visible) {
                     view.tip_says(&says);
                 }
@@ -981,6 +982,7 @@ impl Talks {
                             (_, Some(Hit::Page(_, page))) => talk.tip_of_page(&page.file),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
+                            (_, Some(Hit::Picture(id, n))) => talk.tip_of_picture(id, *n),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::TryFile(_)), _) => Some("Try Again".to_owned()),
@@ -1278,6 +1280,12 @@ impl Talks {
     /// press on it opens it.
     pub fn file_named(&self, route: &Connection, terminal: u32, path: &str) -> Option<(String, bool)> {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.file_named(path))
+    }
+
+    /// What a menu over a picture of the chat of `terminal` offers, each with
+    /// its key for `picked`.
+    pub fn picture_offers(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Vec<(&'static str, String)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.offers_of(id, n)).unwrap_or_default()
     }
 
     /// A choice of an option's menu, for the chat in Terminal `terminal`.

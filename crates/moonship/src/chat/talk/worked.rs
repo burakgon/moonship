@@ -12,20 +12,28 @@ impl Talk {
     /// that several answers have around them is taken in once, in `made`.
     pub(super) fn named_in(&self, id: &str, made: &mut HashMap<usize, Arc<Did>>) -> Option<Answer> {
         let item = self.item(id)?;
-        let (text, of) = match item.str("kind") {
-            Some("text") => (item.str("text")?, item.str("in")),
-            Some("step") if item.str("verb") == Some("agent") => (item.str("out")?, Some(id)),
+        let text = match item.str("kind") {
+            Some("text") => item.str("text")?,
+            Some("step") if item.str("verb") == Some("agent") => item.str("out")?,
             _ => return None,
         };
-        // What a sub-agent says is from the folder it was sent to.
-        let sent = of.and_then(|step| self.ran.here(step)).filter(|here| here.starts_with('/'));
-        let folder = sent.or_else(|| self.stood_as(id)).unwrap_or(self.folder()).to_owned();
-        Some(Answer { id: id.to_owned(), text: text.to_owned(), around: self.done_around(id, made), repositories: Box::new(several::reader(folder.as_ref())), pulls: self.pulls_of(item.str("turn")), folder })
+        let folder = self.spoke_in(&item).to_owned();
+        let &at = self.ids.get(id)?;
+        let around = self.done_around(at, self.entries[at].turn.as_deref(), made);
+        Some(Answer { id: id.to_owned(), text: text.to_owned(), around, repositories: Box::new(several::reader(folder.as_ref())), pulls: self.pulls_of(item.str("turn")), folder })
     }
 
-    fn done_around(&self, id: &str, made: &mut HashMap<usize, Arc<Did>>) -> Around {
-        let Some(&at) = self.ids.get(id) else { return Around::default() };
-        let turn = self.entries[at].turn.as_deref();
+    /// The folder that an answer was said in: what a sub-agent says is from
+    /// the one it was sent to, and so is what its step has it come back with.
+    pub(super) fn spoke_in(&self, item: &J) -> &str {
+        let of = if item.str("kind") == Some("step") { item.str("id") } else { item.str("in") };
+        let sent = of.and_then(|step| self.ran.here(step)).filter(|here| here.starts_with('/'));
+        sent.or_else(|| self.stood_as(item.str("id")?)).unwrap_or(self.folder())
+    }
+
+    /// What was done around place `at` of the conversation, of `turn` and
+    /// before it.
+    pub(super) fn done_around(&self, at: usize, turn: Option<&str>, made: &mut HashMap<usize, Arc<Did>>) -> Around {
         let mut step = |n: usize| {
             let entry = &self.entries[n];
             let here = self.ran.here(&entry.id);

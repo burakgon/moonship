@@ -497,8 +497,9 @@ impl Page<'_> {
                 }
                 self.out.push_str("</table></div>\n");
             }
-            // It is named in the words (`Told::answer`).
-            Block::Page(_) => {}
+            // It is named in the words (`Told::answer`), and pictures stand
+            // under them.
+            Block::Page(_) | Block::Pictures(_) => {}
         }
     }
 

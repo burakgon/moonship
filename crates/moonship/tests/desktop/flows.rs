@@ -149,6 +149,8 @@ mod read_aloud;
 mod readable;
 #[path = "chat_pulls.rs"]
 mod chat_pulls;
+#[path = "chat_pictures.rs"]
+mod chat_pictures;
 #[path = "pull_page.rs"]
 mod pull_page;
 #[path = "repositories.rs"]

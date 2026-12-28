@@ -46,6 +46,9 @@ pub enum Block {
     /// A page its agent drew, which an answer shows between its blocks
     /// (`visual`): no Markdown makes one.
     Page(super::visual::Shown),
+    /// Pictures alone in their paragraph, which an answer shows there
+    /// (`shown`): no Markdown makes them.
+    Pictures(Vec<super::shown::Shown>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +80,8 @@ pub struct Span {
     /// Where it leads; empty while a link that streams has no target yet.
     pub link: Option<String>,
     pub src: usize,
-    /// Where the source of its last character ends.
+    /// Where the source of its last character ends; of a picture, where all
+    /// that is written of it does.
     pub end: usize,
     /// The formula it is, where it is drawn: set as it is laid out.
     pub drawn: Option<Rc<Drawn>>,
@@ -109,6 +113,9 @@ pub const MARK: Flags = 512;
 pub const SMALL: Flags = 1024;
 /// The name of a note, which leads to it.
 pub const NOTE: Flags = 2048;
+/// The words of a picture, `![words](target)`: a link to it, where nothing
+/// shows it.
+pub const PICTURE: Flags = 4096;
 
 /// What a formula in a line says, without its signs.
 pub fn formula(written: &str) -> &str {
@@ -191,7 +198,7 @@ pub fn each_text(blocks: &mut [Block], with: &mut dyn FnMut(&mut Vec<Span>)) {
             Block::List { items, .. } => items.iter_mut().for_each(|item| each_text(&mut item.blocks, with)),
             Block::Notes(notes) => notes.iter_mut().for_each(|note| each_text(&mut note.blocks, with)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut *with),
-            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) | Block::Pictures(_) => {}
         }
     }
 }
@@ -1391,12 +1398,16 @@ impl Reader<'_> {
                     let at = i + usize::from(image);
                     if let Some((close, target, end)) = self.link_at(at, to) {
                         if image {
+                            let (words, till) = (self.out.len(), self.at[end - 1] + 1);
                             if close > at + 1 {
-                                self.push_all(at + 1, close, style, Some(&target));
+                                self.push_all(at + 1, close, style | PICTURE, Some(&target));
                             } else {
                                 // The target itself stands for a picture without words.
                                 let src = self.at[close + 2];
-                                self.out.push(Span { text: target.clone(), style, link: Some(target.clone()), src, end: self.at[end - 1], drawn: None });
+                                self.out.push(Span { text: target.clone(), style: style | PICTURE, link: Some(target.clone()), src, end: till, drawn: None });
+                            }
+                            if let Some(last) = self.out[words..].last_mut() {
+                                last.end = till;
                             }
                         } else {
                             self.spans(at + 1, close, style, Some(&target), false, depth + 1);
@@ -1445,7 +1456,12 @@ impl Reader<'_> {
                     Some(html::Tag::Picture(words, source, end)) => {
                         let target = html::value(c, &source);
                         let shown = if words.is_empty() { source } else { words };
-                        self.push_all(shown.start, shown.end, style, link.or(Some(&target)));
+                        let from = self.out.len();
+                        // In a link it is the words of that.
+                        self.push_all(shown.start, shown.end, if link.is_some() { style } else { style | PICTURE }, link.or(Some(&target)));
+                        if let Some(last) = self.out[from..].last_mut().filter(|_| link.is_none()) {
+                            last.end = self.at[end - 1] + 1;
+                        }
                         i = end;
                     }
                     None => {
@@ -1593,6 +1609,7 @@ mod tests {
             }
             Block::Rule => J::obj().with("kind", "rule"),
             Block::Page(shown) => J::obj().with("kind", "page").with("title", shown.title.as_str()),
+            Block::Pictures(all) => J::obj().with("kind", "pictures").with("n", all.len()),
             Block::Table { align, head, rows } => {
                 let align = align.iter().map(|a| {
                     J::from(match a {
@@ -1711,7 +1728,7 @@ mod tests {
                         assert!(source[*at..].trim_start().starts_with(line.trim_start()), "{line:?} at {at} in {source:?}");
                     }
                 }
-                Block::Rule | Block::Page(_) => {}
+                Block::Rule | Block::Page(_) | Block::Pictures(_) => {}
             }
         }
     }
@@ -1755,7 +1772,7 @@ mod tests {
                     }
                     Block::Rule => {}
                     Block::Table { head, rows, .. } => std::iter::once(head).chain(rows).flatten().for_each(|cell| spans(cell, out)),
-                    Block::Formula { .. } | Block::Callout { .. } | Block::Folded { .. } | Block::Notes(_) | Block::Page(_) => panic!("no person types {block:?}"),
+                    Block::Formula { .. } | Block::Callout { .. } | Block::Folded { .. } | Block::Notes(_) | Block::Page(_) | Block::Pictures(_) => panic!("no person types {block:?}"),
                 }
             }
         }

@@ -232,7 +232,7 @@ fn a_large_picture_comes_closer_moves_and_is_copied() {
     app.ask("copy");
     see(&mut app, "\ntalk-look-copied");
     app.ask(&format!("mouse down 1 {px} {py}"));
-    assert_eq!(app.menu(), ["Copy", "Open", "Mark Up"]);
+    assert_eq!(app.menu(), ["Copy", "Open", "Mark Up", "Save…", "Copy Path"]);
     app.choose("Copy");
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     until(|| !app.scene().contains("\ntalk-look "));
@@ -247,7 +247,7 @@ fn a_large_picture_comes_closer_moves_and_is_copied() {
 
 /// A picture large in a Pane of a split has a head of its own on the Pane's
 /// line, whose cross closes the picture and not the Pane; what has no room
-/// there is under its "…".
+/// there is under its "…", with what is never in it.
 #[test]
 fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
     let host = Client::new();
@@ -285,7 +285,7 @@ fn a_large_picture_in_a_split_has_its_own_head_and_its_cross_keeps_the_pane() {
     app.click("talk-picture one/0");
     see(&mut app, "\ntalk-look-button more ");
     assert!(!app.scene().contains("\ntalk-look-button mark-up "), "{}", app.scene());
-    assert_eq!(app.menu_from("talk-look-button more"), ["Copy", "Open", "Mark Up"]);
+    assert_eq!(app.menu_from("talk-look-button more"), ["Copy", "Open", "Mark Up", "Save…", "Copy Path"]);
     app.choose("Mark Up");
     // At once, or as soon as the picture has come.
     until(|| !app.scene().contains("\ntalk-look "));
@@ -4791,7 +4791,7 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     app.click("talk-picture one/0");
     see(&mut app, "\ntalk-look one/0 ");
     let scene = app.scene();
-    assert!(scene.contains(" first run.png 800 × 500 1 of 7") && !scene.contains("\ntalk-step ") && !scene.contains("\ntalk-look-button before "), "{scene}");
+    assert!(scene.contains(" first run.png 800 × 500 1 of 7") && !scene.contains("\ntalk-step "), "{scene}");
     let [_, _, w, h] = rect_of(&scene, "talk-look one/0 ");
     assert!(w > 2 * 400 && (w * 500 - h * 800).abs() < 2 * 800, "{scene}");
     press(&mut app, 0x7c, 0, [""; 3]);
@@ -4800,11 +4800,13 @@ fn what_an_agent_looked_at_is_under_its_step_and_large_on_a_press() {
     see(&mut app, "\ntalk-look many/1 ");
     app.click("talk-look-button before");
     see(&mut app, "\ntalk-look many/0 ");
-    for _ in 0..9 {
-        press(&mut app, 0x7c, 0, [""; 3]);
+    // Past the last the first comes again, and before that the last.
+    for (code, times, to) in [(0x7c, 6, "one/0"), (0x7b, 1, "many/5")] {
+        for _ in 0..times {
+            press(&mut app, code, 0, [""; 3]);
+        }
+        see(&mut app, &format!("\ntalk-look {to} "));
     }
-    see(&mut app, "\ntalk-look many/5 ");
-    assert!(!app.scene().contains("\ntalk-look-button after "), "{}", app.scene());
     // A small one is no larger than a point for each of its pixels.
     assert_eq!(rect_of(&app.scene(), "talk-look many/5 ")[2..], [40, 40]);
     // Opened by the system as a file of its own, the bytes that are shown.

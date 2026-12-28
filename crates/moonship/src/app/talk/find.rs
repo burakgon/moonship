@@ -361,7 +361,9 @@ fn words(item: &Item) -> String {
         }
         "text" | "thought" => {
             let mut out = String::new();
-            shown(&super::visual::blocks(item.str("text"), item.open()), &mut out);
+            let mut blocks = super::visual::blocks(item.str("text"), item.open());
+            super::shown::place(&mut blocks, item);
+            shown(&blocks, &mut out);
             out
         }
         "step" => format!("{} {} {}", item.str("about"), item.str("title"), item.str("what")),
@@ -407,6 +409,10 @@ pub(super) fn shown(blocks: &[Block], out: &mut String) {
             Block::Rule => {}
             Block::Page(page) => {
                 out.push_str(&page.title);
+                out.push('\n');
+            }
+            Block::Pictures(all) => {
+                out.push_str(&super::shown::words(all));
                 out.push('\n');
             }
             Block::Table { head, rows, .. } => {
@@ -611,6 +617,23 @@ mod tests {
         let bare = super::super::text::markdown(source, false, 600., super::super::text::Ink::Label);
         assert_eq!((find.hits.len(), on_lines(&drawn, "idle").len(), on_lines(&bare, "idle").len()), (5, 5, 5));
         assert!(on_lines(&drawn, "idle").iter().all(|on| !on.is_empty()));
+    }
+
+    /// So is what a picture says that stands in its answer, or that is not
+    /// there, and what is in two that stand beside each other.
+    #[test]
+    fn what_a_picture_says_is_counted_where_it_stands() {
+        use super::super::{feed, shown::tests as shown};
+        let source = "First one\n\n![Page one](a.png \"now\") ![Page two](b.png)\n\n![](one.png)\n\nlast one";
+        let item = shown::answer(source, &[shown::there("a.png", 100, 50), shown::there("b.png", 100, 50), shown::none("one.png", "gone")].join(","));
+        let laid = feed::lay(&item, feed::Lay::Markdown(700.), &Default::default());
+        let mut c = conversation(&[]);
+        c.apply(&J::obj().with("set", J::Arr(vec![item.j.clone()])));
+        for (query, times) in [("one", 4), ("one page", 1), ("page two", 1), ("now", 0), ("a.png", 0), ("picture", 0)] {
+            let mut find = Find::default();
+            find.look(&c, query);
+            assert_eq!((find.hits.len(), on_lines(&laid, query).len()), (times, times), "{query}");
+        }
     }
 
     /// Every match that is counted is on the lines, however narrow they are:

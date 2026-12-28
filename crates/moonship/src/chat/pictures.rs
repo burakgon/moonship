@@ -5,7 +5,8 @@
 //! the agent saw: a file on the disk may have changed since, or be gone. A
 //! chat keeps them on a shelf beside its journal; a conversation that goes
 //! on in a Terminal has them where its agent writes it down (`Place`), where
-//! the agent looked (`Seen`), or in files without a name (`Loose`).
+//! the agent looked (`Seen`), or in files without a name (`Loose`). Those that
+//! an answer shows are told each in its place (`written`).
 
 use super::js::{self, J};
 use std::collections::{HashMap, VecDeque};
@@ -14,6 +15,8 @@ use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+pub mod written;
 
 /// The largest picture, its most pixels and its longest side: one beyond
 /// them is not shown.
@@ -61,6 +64,11 @@ fn le32(bytes: &[u8], at: usize) -> Option<u32> {
 /// What a picture is by its own header, whatever it is said to be: a PNG, a
 /// JPEG, a GIF or a WebP, of which its first bytes may be enough.
 pub fn facts(bytes: &[u8]) -> Option<Facts> {
+    measured(bytes).filter(|Facts { width, height, .. }| *width > 0 && *height > 0 && *width <= SIDE_MAX && *height <= SIDE_MAX && u64::from(*width) * u64::from(*height) <= PIXELS_MAX)
+}
+
+/// The same, however large it is.
+fn measured(bytes: &[u8]) -> Option<Facts> {
     let (kind, width, height) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         if bytes.get(12..16)? != b"IHDR" {
             return None;
@@ -77,8 +85,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
     } else {
         return None;
     };
-    let fits = width > 0 && height > 0 && width <= SIDE_MAX && height <= SIDE_MAX && u64::from(width) * u64::from(height) <= PIXELS_MAX;
-    fits.then_some(Facts { kind, width, height })
+    Some(Facts { kind, width, height })
 }
 
 /// The kind of a picture no model is shown as it is, by its own header,
@@ -284,9 +291,19 @@ pub fn files(item: &mut J, paths: &[PathBuf]) {
 /// The same, of files that were written between two times (ms): one that is
 /// older, or was written over since, is another picture.
 pub fn files_of(item: &mut J, paths: &[PathBuf], during: Option<(f64, f64)>) {
+    let found = looked(paths, during);
+    if found.is_empty() {
+        return;
+    }
+    item.set(FROM, J::obj().with("files", J::Arr(found.iter().map(|(_, seen, _)| seen.j()).collect())));
+    item.set("pictures", J::Arr(found.iter().map(|(path, seen, facts)| said(*facts, seen.len as usize).with("file", path.display().to_string())).collect()));
+}
+
+/// Those of `paths` that are pictures, each file once.
+fn looked(paths: &[PathBuf], during: Option<(f64, f64)>) -> Vec<(PathBuf, Seen, Facts)> {
     let paths: Vec<PathBuf> = paths.iter().take(MOST * 2).cloned().collect();
     if paths.is_empty() {
-        return;
+        return Vec::new();
     }
     let (tell, heard) = std::sync::mpsc::channel();
     let looked = std::thread::Builder::new().name("chat-named-pictures".into()).spawn(move || {
@@ -307,15 +324,7 @@ pub fn files_of(item: &mut J, paths: &[PathBuf], during: Option<(f64, f64)>) {
         }
         let _ = tell.send(found);
     });
-    if looked.is_err() {
-        return;
-    }
-    let Ok(found) = heard.recv_timeout(LOOK_MOST) else { return };
-    if found.is_empty() {
-        return;
-    }
-    item.set(FROM, J::obj().with("files", J::Arr(found.iter().map(|(_, seen, _)| seen.j()).collect())));
-    item.set("pictures", J::Arr(found.iter().map(|(path, seen, facts)| said(*facts, seen.len as usize).with("file", path.display().to_string())).collect()));
+    looked.ok().and_then(|_| heard.recv_timeout(LOOK_MOST).ok()).unwrap_or_default()
 }
 
 /// How many bytes each of the files at `paths` has, as far as that can be
@@ -543,8 +552,16 @@ enum Whence {
     Place(Place),
     Seen(Seen),
     /// Files an answer or a step names, one picture each (0.31).
-    Files(Vec<Seen>),
+    Files(Vec<One>),
     Loose(Vec<(u64, u64, usize)>),
+}
+
+/// A file that is named, and a copy of it where its agent may have written the
+/// next over it since: neither of one that is no picture.
+#[derive(Debug, Clone, Default)]
+struct One {
+    seen: Option<Seen>,
+    copy: Option<(u64, u64, usize)>,
 }
 
 /// What a record an agent wrote down has of the call, or the message, that
@@ -637,13 +654,8 @@ impl Shelf {
         }
         // Files named: read when asked, as a Terminal's are, or put on
         // the shelf of a chat that keeps one.
-        if let Some(seen) = from.get("files").map(|_| from.arr("files").iter().filter_map(Seen::read).collect::<Vec<_>>()) {
-            if self.folder.is_none() {
-                self.places.insert(id.to_owned(), Whence::Files(seen));
-                return;
-            }
-            let all: Vec<Option<Vec<u8>>> = seen.iter().map(Seen::picture).collect();
-            return self.shelve(id, all);
+        if from.get("files").is_some() {
+            return self.take_files(id, from.arr("files"), from.flag("fresh"));
         }
         let all: Vec<Option<Vec<u8>>> = match (Seen::read(from), from) {
             (Some(seen), _) if self.folder.is_none() && !from.flag("fresh") => {
@@ -655,6 +667,26 @@ impl Shelf {
             _ => return,
         };
         self.shelve(id, all);
+    }
+
+    /// Takes in the files that item `id` names, each as `Seen` has it: of one
+    /// that is `true` the picture is here already, and null is none. One of
+    /// just now (`fresh`) is copied where a Terminal's are only read.
+    fn take_files(&mut self, id: &str, files: &[J], fresh: bool) {
+        let picture = |one: &J| Seen::read(one)?.picture();
+        if self.folder.is_some() {
+            return self.shelve(id, files.iter().map(picture).collect());
+        }
+        let before = match self.places.remove(id) {
+            Some(Whence::Files(all)) => all,
+            _ => Vec::new(),
+        };
+        let mut take = |(n, one): (usize, &J)| match one {
+            J::Bool(true) => before.get(n).cloned().unwrap_or_default(),
+            _ => One { seen: Seen::read(one), copy: self.loose.as_mut().filter(|_| fresh).and_then(|loose| loose.put(&picture(one)?).ok()) },
+        };
+        let all = files.iter().enumerate().map(&mut take).collect();
+        self.places.insert(id.to_owned(), Whence::Files(all));
     }
 
     /// Puts the pictures of item `id` where this program keeps them.
@@ -758,7 +790,10 @@ impl Shelf {
         self.folder.as_deref().and_then(|folder| file(&named(folder, id, n))).or_else(|| match self.places.get(id)? {
             Whence::Place(place) => place.picture(n),
             Whence::Seen(seen) => seen.picture().filter(|_| n == 0),
-            Whence::Files(seen) => seen.get(n)?.picture(),
+            Whence::Files(all) => {
+                let One { seen, copy } = all.get(n)?;
+                copy.and_then(|copy| self.loose.as_ref()?.picture(copy)).or_else(|| seen.as_ref()?.picture())
+            }
             Whence::Loose(there) => self.loose.as_ref()?.picture(*there.get(n)?),
         })
     }

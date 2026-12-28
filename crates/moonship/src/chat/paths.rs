@@ -16,12 +16,12 @@ mod seek;
 mod words;
 mod worked;
 use looks::Looks;
+pub use looks::far;
 pub use names::Kept;
 use seek::{From, Seek};
 pub use words::{begins_at, ends_at, named};
 use words::{Said, said_in};
-pub use worked::{Around, Did, STEPS, Step};
-use worked::{Steps, Worked};
+pub use worked::{Around, Did, STEPS, Step, Steps, Worked, into};
 
 /// How many answers one request may ask for, how much of each is read, how
 /// many of its words are looked for, and how many files are told of each.

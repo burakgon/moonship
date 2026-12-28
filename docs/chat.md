@@ -855,7 +855,7 @@ program's clock. One read back from a record that does not say has none.
             What a person gave along with a no, or wrote as what to change in a plan, is one too, after its card.
             Its words are kept as they were typed. A client shows the code, lists, quotes and links in them as
             the list `typed` of `crates/moonship/tests/markdown/cases.json` says (0.51), and copies them as they are.
-    text    {"text","open"?,"plan"?}                the agent's words, Markdown. `open` while it streams. A plan it asks
+    text    {"text","open"?,"plan"?,"pictures"?}    the agent's words, Markdown. `open` while it streams. A plan it asks
                                                     to start on is one, right before its card, with `"plan":true` (0.38).
                                                     A fence of `mermaid` or `math` and a formula in it are text like any
                                                     other here: the client draws them, or shows them as they are
@@ -863,6 +863,15 @@ program's clock. One read back from a record that does not say has none.
                                                     `crates/moonship/tests/markdown/cases.json`, whose `about`
                                                     says the rules: remarks, folded parts, notes and small HTML
                                                     are `more` there (0.51)
+            `pictures` are those it shows, `![words](target)` or `<img src="target">`, and those it names in other words
+            (0.31), at most 20: [{"type","bytes","w","h","file","as"?} | {"as","why"}], `file` being the whole path on the
+            chat's computer; {"do":"picture"} gives them by their place here. Those it shows come first (0.52), in its order
+            and each once: `as` is the target as it is written there, so that a client puts each where the answer has it. One
+            there is none of has no size and says `why`: "gone" (no such file), "kind" (no picture that can be shown),
+            "large" or "late" (not read in time). They are told as each is written to its end, while the answer is still
+            `open`, and a number never becomes another picture's as it goes on; one that was "gone" is looked for once more as
+            its turn ends. What is no picture by its name (.png, .jpg, .jpeg, .gif, .webp) and what is on the web is not told
+            of: it stays a link.
     thought {"text","ms"?,"open"?}
                                                     What some of Claude's models say to the person between their steps
                                                     comes as thinking, signed as such words: it is a `text` (0.51), a
@@ -1986,8 +1995,8 @@ are refused: a client that lets a person change what waits takes it back with `d
     {"key","do":"item","id":"i32"}                                   → {"re","item":ITEM} whole, up to 4 MB; past that its
                                                                      longest parts cut, and `cut` says so
     {"key","do":"picture","id":"i32","n":0,"from":0}                 → {"re","type","bytes","from","data":BASE64}: the
-                                                                     picture `n` of a step's `pictures` or a message's
-                                                                     `files`, from the byte `from` on, at most 192 KB at a
+                                                                     picture `n` of a step's or an answer's `pictures` or a
+                                                                     message's `files`, from the byte `from` on, at most 192 KB at a
                                                                      time; asked again with the next `from` until `bytes`
                                                                      are there, and an empty `data` is its end. `bytes`
                                                                      may differ from the item's. "The picture is no longer

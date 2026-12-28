@@ -26,13 +26,21 @@ const ESCAPE: u16 = 0x35;
 const SPACE: u16 = 0x31;
 const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
+const DOWN: u16 = 0x7d;
+const UP: u16 = 0x7e;
 /// Between its head and the picture.
 const UNDER_HEAD: f64 = 12.;
-/// What its head and a right click on it offer, the first of them the first
-/// under "…" where there is no room: the picture on the clipboard, the
-/// system's own viewer, and a copy marked up for the field.
-const OFFERS: [(&str, &str, &str); 3] = [("copy", "Copy", COPY), ("open", "Open", "look:open"), ("mark-up", "Mark Up", "look:mark")];
+/// What can be done with it, by a right click on it: the picture on the
+/// clipboard, the system's own viewer, a copy marked up for the field, a file
+/// where the person says, and where its own is. The first ones are in its
+/// head, and the others under its "…", with those it has no room for.
+const OFFERS: [(&str, &str, &str); 5] = [("copy", "Copy", COPY), ("open", "Open", "look:open"), ("mark-up", "Mark Up", "look:mark"), ("save", "Save…", SAVE), ("copy-path", "Copy Path", PATH)];
+const IN_HEAD: usize = 3;
 const COPY: &str = "look:copy";
+const SAVE: &str = "look:save";
+const PATH: &str = "look:path";
+/// How far an arrow moves one that is closer than its page shows, in points.
+const MOVES: f64 = 40.;
 const COPY_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+C" } else { "⌘C" };
 /// A pane narrower than this has the arrows below the picture, not beside it.
 const NARROW: f64 = 560.;
@@ -81,12 +89,20 @@ fn with_head<R>(one: &Picture, at: usize, count: usize, shows: Shows, then: impl
     let state = [Bit::new(&of), Bit::new(&sizes).tail()];
     let copy = if shows.copied { Button::icon(Icon::Check, "Copied") } else { Button { key: COPY_KEY, ..Button::icon(Icon::Copy, "Copy") } };
     let plain = OFFERS.map(|(_, words, key)| if key == COPY { copy } else { Button::words(words) });
-    then(&Head { name: &one.name, state: if count > 1 { &state } else { &state[1..] }, plain: &plain, close: true, ..Head::default() })
+    then(&Head { name: &one.name, state: if count > 1 { &state } else { &state[1..] }, plain: &plain[..IN_HEAD], more: true, close: true, ..Head::default() })
 }
 
-/// The key that copies picture `n` of item `id`, for a menu over its tile.
-pub fn copy_of(id: &str, n: usize) -> String {
-    format!("{COPY}:{n}:{id}")
+/// What a letter that is typed asks of the picture that is looked at.
+fn zoom_of(key: &Key) -> Option<Zoom> {
+    if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) != 0 {
+        return None;
+    }
+    match key.text.as_str() {
+        "+" | "=" => Some(Zoom::In),
+        "-" => Some(Zoom::Out),
+        "0" => Some(Zoom::Whole),
+        _ => None,
+    }
 }
 
 /// Whether a key pastes: Control and V, which no menu has on Linux.
@@ -122,7 +138,7 @@ fn places(frame: &Frame, one: &Picture, at: usize, count: usize, shows: Shows) -
         (area.x + px(8.), area.x + area.width - px(48.), canvas.y + (canvas.height - px(40.)) / 2)
     };
     let arrow = |x: i32| Rect { x, y, width: px(40.), height: px(40.) };
-    Places { head, before: (at > 0).then(|| arrow(before)), after: (at + 1 < count).then(|| arrow(after)), whole, sight }
+    Places { head, before: (count > 1).then(|| arrow(before)), after: (count > 1).then(|| arrow(after)), whole, sight }
 }
 
 /// The part of a rectangle that is in another.
@@ -153,8 +169,8 @@ impl Talk {
             self.looking = None;
         }
         if self.looking.is_none() {
-            // Closed, it is only copied still.
-            self.look_asked.take_if(|(_, key)| *key != COPY);
+            // Closed, it is only copied or kept still.
+            self.look_asked.take_if(|(_, key)| !matches!(*key, COPY | SAVE));
         }
         self.looking.is_some()
     }
@@ -187,12 +203,29 @@ impl Talk {
         Some((album[at].clone(), at, album.len()))
     }
 
-    /// On to the next, or back to the one before.
+    /// On to the next, or back to the one before: past the last the first
+    /// comes again.
     fn leaf(&mut self, on: bool) {
-        let Some((_, at, _)) = self.looked() else { return };
-        let to = if on { Some(at + 1) } else { at.checked_sub(1) };
-        if let Some(next) = to.and_then(|to| self.album().into_iter().nth(to)) {
+        let Some((_, at, count)) = self.looked().filter(|(.., count)| *count > 1) else { return };
+        let to = if on { at + 1 } else { at + count - 1 } % count;
+        if let Some(next) = self.album().into_iter().nth(to) {
             self.look(&next.id, next.n);
+        }
+    }
+
+    /// An arrow moves what is closer than its page shows, and leads to
+    /// another picture else.
+    fn look_arrow(&mut self, frame: &Frame, code: u16) {
+        let (dx, dy) = match code {
+            LEFT => (1., 0.),
+            RIGHT => (-1., 0.),
+            UP => (0., 1.),
+            _ => (0., -1.),
+        };
+        let by = MOVES * frame.scale;
+        let moved = self.look_through(frame, |lens, sight| (lens.sized() && lens.moves(sight)).then(|| lens.slide(sight, dx * by, dy * by)));
+        if moved.flatten().is_none() && dx != 0. {
+            self.leaf(dx < 0.);
         }
     }
 
@@ -294,8 +327,10 @@ impl Talk {
             }
             Event::Key(k) if k.kind == Some(KeyKind::Down) => match k.code {
                 ESCAPE | SPACE => self.looking = None,
-                LEFT => self.leaf(false),
-                RIGHT => self.leaf(true),
+                LEFT | RIGHT | UP | DOWN if k.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => self.look_arrow(frame, k.code),
+                _ if let Some(how) = zoom_of(k) => {
+                    self.look_through(frame, |lens, sight| lens.step(sight, how));
+                }
                 // It would choose in a question nobody sees under it.
                 _ if text_keys::types(k) && self.would_answer(k) => self.looking = None,
                 _ if text_keys::types(k) || pastes(k) => return self.write_on(view),
@@ -336,28 +371,53 @@ impl Talk {
         page::head_tip(&self.look_places(frame, &one, at, count).0.head, x as i32, y as i32)
     }
 
-    /// What has no room in the head, under its "…".
+    /// What the head has no room for, and what is never in it, under its "…".
     fn look_more(&mut self, frame: &Frame) {
         let Some((one, at, count)) = self.looked() else { return };
         let head = self.look_places(frame, &one, at, count).0.head;
-        self.look_menu(head.spots.rect(Part::More), |n| head.folded.contains(&Part::Plain(n)));
+        self.look_menu(head.spots.rect(Part::More), |n| n >= IN_HEAD || head.folded.contains(&Part::Plain(n)));
+    }
+
+    /// Where the file of a picture is, on the computer of its chat, as far as
+    /// that is told: of one its agent looked at, where it looked.
+    fn path_of(&self, which: &Which) -> Option<String> {
+        let Which::Picture(id, n) = which else { return None };
+        let item = self.conv.get(id)?;
+        let (all, path) = if item.kind == "user" { ("files", "path") } else { ("pictures", "file") };
+        let looked = || Some(item.str("what")).filter(|what| item.str("verb") == "read" && !what.is_empty() && !what.contains('\n'));
+        let path = item.j.arr(all).get(*n)?.str(path).or_else(looked)?;
+        Some(self.file_named(path).0)
+    }
+
+    /// What a menu over picture `n` of item `id`, where it stands small or in
+    /// its answer, offers, each with its key for `look_offer`.
+    pub fn offers_of(&self, id: &str, n: usize) -> Vec<(&'static str, String)> {
+        let path = self.path_of(&Which::Picture(id.to_owned(), n));
+        let all = [("Copy Picture", COPY), ("Save Picture…", SAVE), ("Copy Path", PATH)];
+        all.into_iter().filter(|(_, key)| *key != PATH || path.is_some()).map(|(words, key)| (words, format!("{key}:{n}:{id}"))).collect()
     }
 
     /// A menu of what can be done with it, under a place or at the pointer.
     fn look_menu(&mut self, under: Option<Rect>, has: impl Fn(usize) -> bool) {
-        let lines = OFFERS.iter().enumerate().filter(|(n, _)| has(*n));
+        let path = self.looking.as_ref().and_then(|which| self.path_of(which));
+        let lines = OFFERS.iter().enumerate().filter(|(n, (.., key))| has(*n) && (*key != PATH || path.is_some()));
         let lines = lines.map(|(_, (_, words, key))| ((*words).to_owned(), false, (*key).to_owned())).collect();
         self.wants.push(Want::Pick(self.terminal, lines, under));
     }
 
     /// Does what its head or a menu offers, by its key: puts the picture on
-    /// the clipboard, has the system open it, or marks a copy of it up for
-    /// the field. One still on its way does it as it comes. A tile's key
-    /// (`copy_of`) names the picture, which is not shown large for it.
+    /// the clipboard, has the system open it, marks a copy of it up for the
+    /// field, or keeps it as a file. One still on its way does it as it
+    /// comes. A key of a menu over a small one (`offers_of`) names the
+    /// picture, which is not shown large for it.
     pub(super) fn look_offer(&mut self, key: &str) {
-        let named = key.strip_prefix(COPY).and_then(|rest| rest.strip_prefix(':')?.split_once(':')).and_then(|(n, id)| Some(Which::Picture(id.to_owned(), n.parse().ok()?)));
-        let Some((.., key)) = OFFERS.iter().find(|(.., of)| *of == key || named.is_some() && *of == COPY) else { return };
+        let Some((key, rest)) = OFFERS.iter().find_map(|(.., of)| Some((*of, key.strip_prefix(of)?))) else { return };
+        let named = rest.strip_prefix(':').and_then(|rest| rest.split_once(':')).and_then(|(n, id)| Some(Which::Picture(id.to_owned(), n.parse().ok()?)));
         let Some(which) = named.or_else(|| self.looking.clone()) else { return };
+        if key == PATH {
+            self.wants.extend(self.path_of(&which).map(Want::Clipboard));
+            return;
+        }
         if let Which::Drawing(_, one) = &which {
             one.make_file();
         }
@@ -383,6 +443,14 @@ impl Talk {
         if key == COPY {
             self.wants.push(Want::CopyPicture(bytes));
             self.has_copied(COPY.to_owned());
+            return;
+        }
+        if key == SAVE {
+            let name = match &which {
+                Which::Picture(id, n) => self.conv.get(id).and_then(|item| feed::pictures(item).into_iter().find(|one| one.n == *n)).map(|one| one.name),
+                Which::Drawing(..) => self.looked().map(|(one, ..)| one.name),
+            };
+            self.wants.push(Want::SavePicture(name.unwrap_or_default(), bytes));
             return;
         }
         let Some((one, ..)) = self.looked() else { return };
@@ -484,7 +552,7 @@ impl Talk {
             out.push_str("talk-look-copied\n");
         }
         let head = |part: Part| places.head.spots.rect(part);
-        let offers = OFFERS.iter().enumerate().map(|(n, (name, ..))| (*name, head(Part::Plain(n))));
+        let offers = OFFERS.iter().take(IN_HEAD).enumerate().map(|(n, (name, ..))| (*name, head(Part::Plain(n))));
         let others = [("more", head(Part::More)), ("close", head(Part::Close)), ("before", places.before), ("after", places.after)];
         for (name, r) in offers.chain(others) {
             if let Some(r) = r {

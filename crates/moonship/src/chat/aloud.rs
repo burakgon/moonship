@@ -110,7 +110,7 @@ fn fold(blocks: &mut [Block], folds: &Folds) {
             Block::Quote(blocks) | Block::Callout { blocks, .. } => fold(blocks, folds),
             Block::List { items, .. } => items.iter_mut().for_each(|item| fold(&mut item.blocks, folds)),
             Block::Notes(notes) => notes.iter_mut().for_each(|note| fold(&mut note.blocks, folds)),
-            Block::Paragraph(_) | Block::Heading(..) | Block::Table { .. } | Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
+            Block::Paragraph(_) | Block::Heading(..) | Block::Table { .. } | Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) | Block::Pictures(_) => {}
         }
     }
 }
@@ -128,7 +128,7 @@ fn prose_of(blocks: &[Block], out: &mut String) {
             }
             Block::List { items, .. } => items.iter().for_each(|item| prose_of(&item.blocks, out)),
             Block::Notes(notes) => notes.iter().for_each(|note| prose_of(&note.blocks, out)),
-            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) | Block::Pictures(_) => {}
         }
     }
 }
@@ -167,7 +167,7 @@ impl Telling<'_> {
                     self.formula(text, from, to, &mut said);
                     self.tell(&said, from..to);
                 }
-                Block::Rule | Block::Page(_) => {}
+                Block::Rule | Block::Page(_) | Block::Pictures(_) => {}
             }
         }
     }

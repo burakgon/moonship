@@ -1,8 +1,11 @@
 //! A picture that goes to the clipboard, in the bytes of a PNG, which every
-//! program takes. One that is no PNG is made one on a thread of its own.
+//! program takes. One that is no PNG is made one on a thread of its own. And
+//! one that is kept as a file, where the system's own panel asks to.
 
 use super::Viewer;
 use desktop::window::View;
+use std::io::Write as _;
+use std::path::Path;
 use std::sync::{Arc, mpsc};
 
 /// The most pixels of a picture made a PNG.
@@ -12,11 +15,37 @@ const NOT_COPIED: &str = "This picture can’t be copied.";
 /// One that is being made.
 pub(super) type Copying = Option<mpsc::Receiver<Result<Vec<u8>, String>>>;
 
+/// One whose place is asked for in the system's panel, or that is written
+/// there: what became of that, by the file's name.
+pub(super) enum Saving {
+    Asks(Arc<Vec<u8>>),
+    Writes(String, mpsc::Receiver<std::io::Result<()>>),
+}
+
 /// A picture as it is seen, made a PNG.
 fn as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let (width, height, pixels) = desktop::png::render(bytes, MOST)?;
     let (width, height, pixels) = crate::app::talk::pictures::upright(width, height, pixels, crate::chat::pictures::way(bytes));
     desktop::png::encode(width, height, &pixels)
+}
+
+/// Writes a picture where the person said. Right there and not beside it
+/// first: on a Mac the panel gives leave for that file alone, and the system
+/// would ask for the folder. One that comes to no end is not left there.
+fn write_out(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes).inspect_err(|_| _ = std::fs::remove_file(path))
+}
+
+/// Why a file could not be written, in words.
+fn plain(reason: &std::io::Error) -> String {
+    match reason.kind() {
+        std::io::ErrorKind::PermissionDenied => "it may not be written there.".into(),
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => "the disk is full.".into(),
+        std::io::ErrorKind::ReadOnlyFilesystem => "the disk can only be read.".into(),
+        std::io::ErrorKind::NotFound => "its folder is no longer there.".into(),
+        _ => reason.to_string(),
+    }
 }
 
 impl Viewer {
@@ -50,6 +79,54 @@ impl Viewer {
         };
         self.copying = None;
         self.picture_made(view, made.and_then(|png| view.set_pasteboard_picture(&png)));
+    }
+
+    /// Asks where a picture is to be kept, called `name`, as its file has it.
+    pub(super) fn save_picture(&mut self, view: View, name: &str, bytes: Arc<Vec<u8>>) {
+        let name = crate::app::talk::pictures::file_name(name, &bytes);
+        self.saving = Some(Saving::Asks(bytes));
+        if self.control {
+            self.links_opened.push(format!("save {name}"));
+        } else if let Err(reason) = view.choose_place(&name) {
+            self.saving = None;
+            self.tell_failure(view, &format!("{name} could not be saved: {reason}"));
+        }
+    }
+
+    /// Writes it where the panel was told to, which asked by itself before
+    /// another is written over.
+    pub(super) fn place_chosen(&mut self, view: View, path: Option<String>) {
+        let Some(Saving::Asks(bytes)) = self.saving.take_if(|saving| matches!(saving, Saving::Asks(_))) else { return };
+        let Some(path) = path else { return };
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let (tx, rx) = mpsc::channel();
+        let waker = view.waker();
+        // A disk on a network may take a while.
+        let writing = std::thread::Builder::new().name("save-picture".into()).spawn(move || {
+            if tx.send(write_out(Path::new(&path), &bytes)).is_ok() {
+                waker.wake();
+            }
+        });
+        match writing {
+            Ok(_) => self.saving = Some(Saving::Writes(name, rx)),
+            Err(reason) => self.tell_failure(view, &format!("{name} could not be saved: {reason}")),
+        }
+    }
+
+    /// Says where one could not be written, once that is known.
+    pub(super) fn tend_saving(&mut self, view: View) {
+        let Some(Saving::Writes(name, writing)) = &self.saving else { return };
+        let written = match writing.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(std::io::ErrorKind::Interrupted.into()),
+            Ok(written) => written,
+        };
+        if let Err(reason) = written {
+            let says = format!("{name} could not be saved: {}", plain(&reason));
+            self.saving = None;
+            return self.tell_failure(view, &says);
+        }
+        self.saving = None;
     }
 
     fn picture_made(&mut self, view: View, made: Result<(), String>) {

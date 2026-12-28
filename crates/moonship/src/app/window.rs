@@ -688,6 +688,7 @@ fn open(
         behind: Default::default(),
         recents: Default::default(),
         row_drops: Default::default(),
+        saving: None,
         sign_due: Default::default(),
         dropping: Default::default(),
         snapping: Default::default(),
@@ -1459,6 +1460,8 @@ pub(super) struct Viewer {
     given: given::Given,
     /// A picture on its way to the clipboard.
     copying: copying::Copying,
+    /// A picture that is being kept as a file.
+    saving: Option<copying::Saving>,
     /// Conversations asked about, to be copied from or deleted.
     kept: kept::Kept,
     /// What was started behind the page of new work.
@@ -2255,6 +2258,7 @@ impl Viewer {
                 super::talk::Want::Clipboard(_) => {}
                 super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
                 super::talk::Want::CopyPicture(bytes) => self.copy_picture(view, bytes),
+                super::talk::Want::SavePicture(name, bytes) => self.save_picture(view, &name, bytes),
                 super::talk::Want::Reading(read) => self.reading_asks(view, read),
                 super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
                 super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
@@ -2356,6 +2360,9 @@ impl Viewer {
         self.clear_middle();
         if let Event::Pasteboard { asked, text } = event {
             return self.pasteboard_told(view, asked, &text.unwrap_or_default());
+        }
+        if let Event::Place(path) = event {
+            return self.place_chosen(view, path);
         }
         // What was closed last comes back whatever is in front by now, and
         // with its computer out of reach.
@@ -2470,6 +2477,7 @@ impl Viewer {
                 self.tend_given(view);
                 self.tend_copying(view);
                 self.tend_kept(view);
+                self.tend_saving(view);
                 self.tend_project_flags(view);
                 self.tend_repositories(view);
                 self.tend_drops(view);
@@ -2516,7 +2524,7 @@ impl Viewer {
             }
             Event::Open(path) => self.open_folder(view, &path),
             // Taken before anything that is in front here: see `event`.
-            Event::Folder(_) | Event::Pasteboard { .. } | Event::Reopen => {}
+            Event::Folder(_) | Event::Place(_) | Event::Pasteboard { .. } | Event::Reopen => {}
             Event::Files(paths) => {
                 if let Some(bar) = &self.bar {
                     self.talks.attach(&self.connection, bar, &paths);
@@ -5328,6 +5336,12 @@ impl Viewer {
             // As the system's panel answers a folder the Agents page asked for.
             ["agents-folder", path] => {
                 self.handle(view, Event::Folder(Some((*path).to_owned())));
+                reply(Ok(()));
+            }
+            // As the system's panel answers where a picture is to be kept, and
+            // as who closes it.
+            ["picture-place", path @ ..] => {
+                self.event(view, Event::Place(path.first().map(|path| (*path).to_owned())));
                 reply(Ok(()));
             }
             // As the system's panel answers a program the page asked for.

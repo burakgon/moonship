@@ -47,6 +47,7 @@ mod ran;
 mod replies;
 mod secret;
 pub use secret::{LONGEST, STANDS};
+mod shown;
 mod sight;
 mod stands;
 mod subagents;
@@ -413,7 +414,8 @@ pub struct Talk {
     /// Whether it is a Helper's: what waits its turn is in the Core's
     /// record and goes from there (`Driver::helper`).
     pub helper: bool,
-    /// The pictures each answer names, by its text, as last looked at.
+    /// The pictures each answer shows and names, by its text, as last looked
+    /// at.
     named: HashMap<String, Named>,
     /// The names given to an agent that has not answered yet, by the request.
     naming: Vec<(String, String)>,
@@ -1132,7 +1134,7 @@ impl Talk {
         // An answer, or what a tool of the agent's said it saved (a
         // screenshot): not a command's output, which may list many.
         let field = match (item.str("kind"), item.str("verb")) {
-            (Some("text"), _) if !item.flag("open") => "text",
+            (Some("text"), _) if item.get("pictures").is_none() || self.ends(&item) => return self.shows(item),
             (Some("step"), Some("tool")) if item.str("state") != Some("doing") => "out",
             (Some("step"), Some("run")) if item.str("state") == Some("done") => "what",
             _ => return item,
@@ -1445,6 +1447,7 @@ impl Talk {
                 self.put(item);
             }
         }
+        self.made_since(&turn);
         self.going_ended(&turn, end);
         // A turn its plan stopped is no failure: what waits says so as the
         // plan's words do, its fold and the line over the field (0.29).
@@ -2024,7 +2027,9 @@ impl Talk {
     /// Tells clients what grew since the last time.
     pub fn flush_growth(&mut self) {
         self.gathering = None;
-        for g in std::mem::take(&mut self.growth) {
+        let all = std::mem::take(&mut self.growth);
+        let grown: Vec<(String, usize)> = all.iter().filter(|g| g.field == "text").map(|g| (g.id.clone(), g.text.len())).collect();
+        for g in all {
             let Some(&index) = self.ids.get(&g.id) else { continue };
             let Entry { item: Some(item), prints, .. } = &mut self.entries[index] else { continue };
             let out = item.str("out").filter(|_| g.field == "out").unwrap_or_default();
@@ -2043,6 +2048,9 @@ impl Talk {
                 self.line(J::obj().with("grow", J::obj().with("id", g.id.as_str()).with("from", g.from).with(g.field, g.text)));
             }
             self.entries[index].n = self.n;
+        }
+        for (id, new) in grown {
+            self.grew(&id, new);
         }
     }
 

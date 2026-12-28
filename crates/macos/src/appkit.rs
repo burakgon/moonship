@@ -265,6 +265,8 @@ methods! {
     fn begin_sheet(window: Id, done: BlockPtr) = Instance c"NSSavePanel" c"beginSheetModalForWindow:completionHandler:";
     fn panel_url() -> Id = Instance c"NSSavePanel" c"URL";
     fn panel_urls() -> Id = Instance c"NSOpenPanel" c"URLs";
+    fn save_panel() -> Id = Class c"NSSavePanel" c"savePanel";
+    fn set_name_field(name: Id) = Instance c"NSSavePanel" c"setNameFieldStringValue:";
     fn set_allows_multiple_selection(allows: bool) = Instance c"NSOpenPanel" c"setAllowsMultipleSelection:";
     fn item_title() -> Id = Instance c"NSMenuItem" c"title";
     fn is_separator_item() -> bool = Instance c"NSMenuItem" c"isSeparatorItem";
@@ -1507,6 +1509,32 @@ impl View {
                     }
                 }
                 asking.tell(Event::Files(paths));
+            });
+            begin_sheet(panel, view_window(self.0), done.as_ptr());
+            Ok(())
+        })
+    }
+
+    /// Asks where to keep a file called `name` in the system's own panel,
+    /// which asks by itself before another is written over. [`Event::Place`]
+    /// tells the answer.
+    pub fn choose_place(self, name: &str) -> Result<(), String> {
+        let class = objc::class(c"NSSavePanel").ok_or("no NSSavePanel")?;
+        let asking = state_of(self.0).wake.clone();
+        // SAFETY: as for `choose_folder`: the panel on the live window, its
+        // block run once on the main thread with the panel it is given.
+        objc::autoreleasepool(|| unsafe {
+            let panel = save_panel(class);
+            if panel.is_null() {
+                return Err("no panel".into());
+            }
+            set_can_create_directories(panel, true);
+            set_name_field(panel, cf::string(name)?.as_id());
+            let open = panel as usize;
+            let done = HeapBlock::once1(move |answer: isize| {
+                let url = panel_url(open as Id);
+                let path = (answer == 1 && !url.is_null()).then(|| cf::text(url_path(url)));
+                asking.tell(Event::Place(path.filter(|path| !path.is_empty())));
             });
             begin_sheet(panel, view_window(self.0), done.as_ptr());
             Ok(())

@@ -196,6 +196,10 @@ pub struct Laid {
     pub change: Option<Box<super::change::Beside>>,
     /// It is what the person wrote, on the ground of its bubble.
     pub said: bool,
+    /// The pictures that stand in it, where each does; and the numbers of
+    /// all that do, also in a part that is folded.
+    pub shown: Vec<super::shown::Placed>,
+    pub stands: Vec<usize>,
 }
 
 impl Laid {
@@ -887,6 +891,7 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
             }
             Block::Table { align, head, rows } => table(align, head, rows, room, x, y, ink, laid),
             Block::Page(shown) => super::visual::card(shown, (room, x, ink), y, laid),
+            Block::Pictures(all) => super::shown::put(all, (room, x, ink), y, laid),
         }
     }
 }
