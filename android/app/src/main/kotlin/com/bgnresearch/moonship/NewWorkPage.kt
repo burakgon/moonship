@@ -550,17 +550,15 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     val pressed by rememberUpdatedState(press)
     val scope = rememberCoroutineScope()
     // What is being said is part of it: what the button does is done once the page has the last of the words.
-    val go: () -> Unit = {
-        page.remains = false
+    fun goes(remains: Boolean) {
+        page.remains = remains
         if (!talk.busy) press() else talk.finish { scope.launch {
             repeat(2) { withFrameNanos {} }
             pressed()
         } }
     }
-    val stay: () -> Unit = {
-        go()
-        page.remains = true
-    }
+    val go = { goes(false) }
+    val stay = { goes(true) }
     var looked by remember(draft) { mutableStateOf<ChatFile?>(null) }
     looked?.let { file -> AttachedLook(draft.files, file) { looked = null } }
     Column {

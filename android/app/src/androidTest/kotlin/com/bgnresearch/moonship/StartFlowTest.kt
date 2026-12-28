@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTouchInput
 import com.bgnresearch.moonship.kit.Look
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +57,27 @@ internal class StartFlowTest : StartStage(Look("light", "en", "1.0")) {
         wait("$title in front, not ${studio.host.selected}") { fleet.newWork == null && studio.host.selected?.let { studio.host.sessions[it]?.tabTitle } == title }
         // And drawn: that a person sees it is what counts.
         ui.waitForIdle()
+    }
+
+    /** A longer press on the arrow starts the agent and leaves the page where it is, empty, for the next of the same. */
+    @Test fun oneStartsAndStaysHere() {
+        plus()
+        wait("the project in front") { page.view.name == "orbit" }
+        type("new-workspace-task", "Measure the panes")
+        ui.onNodeWithTag("start-workspace").performTouchInput { longClick() }
+        ui.waitUntil(5_000) { shown("start-stay") }
+        Thread.sleep(700)
+        ui.picture().let { image ->
+            File(ui.activity.cacheDir, "test-seven-start-stay.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        press("start-stay")
+        assertTrue(heard("share"), heard("share").endsWith("Measure the panes"))
+        wait("the page is empty") { fleet.newWork != null && page.draft.words == "" && page.sent == null }
+        assertEquals("orbit", page.view.name)
+        type("new-workspace-task", "Count them, too")
+        press("start-workspace")
+        assertTrue(heard("share", 2), heard("share", 2).endsWith("Count them, too"))
+        front("Count them, too")
     }
 
     @Test fun workInAProjectThereIsOpensInItAndTheNextIsForItToo() {
