@@ -133,9 +133,10 @@ fn the_end_of_a_chat_says_what_the_agent_does_now_and_for_how_long() {
     let agent = r#"{"id":"a1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Look around","state":"doing","background":true}"#;
     let scene = timed(&format!("}},{},{agent}", step.replace("doing", "done")), "Thinking ");
     assert!(scene.contains("\ntalk-now now "), "{scene}");
-    // At rest the chip over the field says for whom it waits.
+    // At rest the chip over the field says for whom it waits, and the turn's
+    // line goes on: it is not over for its person.
     let scene = timed(&format!(",\"end\":\"done\",\"ms\":3000}},{agent}"), "Waiting for 1 agent ");
-    assert!(scene.contains("Worked for ") && scene.contains("\ntalk-line-work ") && !scene.contains("\ntalk-now "), "{scene}");
+    assert!(scene.contains("Working for ") && scene.contains("\ntalk-line-work ") && !scene.contains("\ntalk-now "), "{scene}");
 }
 
 /// However long before what the window holds a sub-agent began, the line over

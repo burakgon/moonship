@@ -190,11 +190,18 @@ impl Talk {
             stop.long(now, &whose, &clock)
         };
         let mut words = Vec::new();
+        let which = PlanStop { case: Case::UsedUp, until: None, ..stop.clone() }.long(now, &whose, &clock);
         match (&plan.fallback, plan.left) {
             // Which limit it waits for.
-            _ if case == Case::GoesOn => words.push(format!("{} {long}", PlanStop { case: Case::UsedUp, until: None, ..stop.clone() }.long(now, &whose, &clock))),
-            // What the other account has left, where one can go on with it.
-            (Some(to), Some(left)) if controls.iter().any(|(press, _)| *press == Press::Carry) => words.push(format!("{long} {to} has {left}% left.")),
+            _ if case == Case::GoesOn => words.push(format!("{which} {long}")),
+            // What the other account has left, where one can go on with it:
+            // rather than the time, where a button beside it tells that.
+            (Some(to), Some(left)) if controls.iter().any(|(press, _)| *press == Press::Carry) => {
+                words.push(format!("{long} {to} has {left}% left."));
+                if matches!(controls.first(), Some((Press::At, _))) {
+                    words.push(format!("{which} {to} has {left}% left."));
+                }
+            }
             _ => {}
         }
         // Its button tells the time: the shortest words need not.
@@ -375,7 +382,10 @@ impl Talk {
             Press::Now => "Asks it to go on where it left off.".to_owned(),
             Press::Model => "Only this model's limit is used up: with another one it goes on now.".to_owned(),
             Press::Carry => match &plan.fallback {
-                Some(to) => format!("Starts {to} beside it, with what was said here in its field, to go on now."),
+                Some(to) => {
+                    let left = plan.left.map(|left| format!(" It has {left}% left.")).unwrap_or_default();
+                    format!("Starts {to} beside it, with what was said here in its field, to go on now.{left}")
+                }
                 None => "Choose a profile to start beside it, with what was said here in its field, to go on now.".to_owned(),
             },
             Press::More => "More".to_owned(),
@@ -496,7 +506,8 @@ mod tests {
             talk.followed = followed;
             let (words, ready, _) = talk.going_forms();
             assert!(talk.going_shown() && !ready);
-            assert_eq!(words, [format!("Work's 5-hour limit is used up until {at}. Personal has 62% left."), format!("Work's 5-hour limit is used up until {at}."), "Plan used up.".to_owned()]);
+            assert_eq!(words, [format!("Work's 5-hour limit is used up until {at}. Personal has 62% left."), "Work's 5-hour limit is used up. Personal has 62% left.".to_owned(), format!("Work's 5-hour limit is used up until {at}."), "Plan used up.".to_owned()]);
+            assert!(talk.going_tip(Press::Carry).ends_with(" It has 62% left."), "{}", talk.going_tip(Press::Carry));
             assert_eq!(names(&talk), [format!("Go On at {at}"), "Continue with Personal".to_owned()]);
         }
         // What the computer of a chat reads, where nothing was stopped yet.
@@ -601,7 +612,7 @@ mod tests {
         }
         seen.dedup();
         let (all, _, _) = talk.going_forms();
-        assert_eq!(seen, [(all[2].clone(), 1), (all[2].clone(), 2), (all[1].clone(), 2), (all[0].clone(), 2)]);
+        assert_eq!(seen, [(all[3].clone(), 1), (all[3].clone(), 2), (all[2].clone(), 2), (all[1].clone(), 2), (all[0].clone(), 2)]);
     }
 
     #[test]

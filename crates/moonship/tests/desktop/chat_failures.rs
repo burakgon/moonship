@@ -80,7 +80,7 @@ fn sign_in_under_a_failed_turn_opens_the_agents_own_and_the_turn_goes_on_once() 
     assert_eq!((starts(&host).len(), went_on(&host, &id)), (0, 0));
     app.click("talk-note-button n1/sign-in");
     until(|| !starts(&host).is_empty());
-    assert_eq!(starts(&host), ["100 /login"]);
+    assert_eq!(starts(&host), ["100 -- /login"]);
     until(|| went_on(&host, &id) == 1);
     std::thread::sleep(std::time::Duration::from_secs(1));
     assert_eq!((starts(&host).len(), went_on(&host, &id)), (1, 1));
@@ -94,12 +94,13 @@ fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away
     let note = r#""tone":"warn","text":"Your 5-hour limit is used up.","more":"You've hit your session limit","failure":{"kind":"limit","until":7200000,"name":"5-hour limit"},"action":{"id":"go-on","name":"Go On at the Reset"},"actions":[{"id":"go-on","name":"Go On at the Reset"},{"id":"other-account","name":"Continue with Another Agent…"}]"#;
     let limit = r#"{"until":7200000,"name":"5-hour limit","span":18000000}"#;
     let (_, mut app) = with_plans(&host, &failed(note, Some(limit)));
-    until(|| app.scene().lines().any(|line| line.starts_with("profiles going ") && line.ends_with(" Personal has 90% left.")));
+    app.ask("resize 1600 900");
+    // The button beside it tells until when, and it what the other has left.
+    until(|| app.scene().contains(" | Work's 5-hour limit is used up. Personal has 90% left.\n"));
     let scene = app.scene();
-    let said = scene.lines().find_map(|line| line.strip_prefix("profiles going ")?.split_once(" | ")).unwrap().1;
-    let until_when = said.strip_prefix("Work's 5-hour limit is used up until ").and_then(|rest| rest.strip_suffix(". Personal has 90% left.")).unwrap_or_else(|| panic!("{said}")).to_owned();
     let names = |scene: &str| scene.lines().filter(|line| line.starts_with("button profiles-going-")).filter_map(|line| Some(line.split_once(" | ")?.1.to_owned())).collect::<Vec<_>>();
-    assert_eq!(names(&scene), [format!("Go On at {until_when}"), "Continue with Personal".to_owned(), "More".to_owned()]);
+    let until_when = names(&scene)[0].strip_prefix("Go On at ").unwrap_or_else(|| panic!("{scene}")).to_owned();
+    assert_eq!(names(&scene)[1..], ["Continue with Personal", "More"]);
     // It is said once: the note of it is there again when the line goes.
     assert!(!scene.contains("\ntalk-note n1 "), "{scene}");
     // In a narrow window it says less, and all of it can still be pressed.
@@ -110,6 +111,7 @@ fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away
     assert!(last[0] + last[2] <= field[0] + field[2] && names(&scene).len() >= 2, "{scene}");
     app.ask("resize 1280 800");
     app.still();
+    assert!(app.scene().contains(&format!(" | Work's 5-hour limit is used up until {until_when}.\n")), "{}", app.scene());
     let snooze = format!("Snooze Until {until_when}");
     assert_eq!(app.menu_from("button profiles-going-more"), ["Continue with Another Agent…", snooze.as_str(), "Copy What It Said"]);
     app.choose(&snooze);

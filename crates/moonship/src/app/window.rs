@@ -3859,13 +3859,13 @@ impl Viewer {
         self.open_profile_saying(view, workspace, profile, chat, set, None);
     }
 
-    /// The same, `said` to it as it starts.
+    /// The same, `said` to it as its first words.
     pub(super) fn open_profile_saying(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str), said: Option<&str>) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.tabs_go_to().cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
         let mut argv = super::new_tab::start_words(profile, chat, model, effort);
-        argv.extend(said.into_iter().flat_map(|said| ["--".to_owned(), said.to_owned()]));
+        argv.extend(said.into_iter().flat_map(|said| ["--first".to_owned(), said.to_owned()]));
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.page_gives_way(view);
         self.set_aside();
