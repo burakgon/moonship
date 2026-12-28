@@ -69,6 +69,39 @@ import UIKit
         #expect(ChatCode.parts(of: AttributedString("a\n\nb\n")).count == 1)
     }
 
+    /// What a block of code is measured is what it draws: nothing empty as high as a line stands in it or under it.
+    @Test(arguments: [2, 24]) func codeIsAsHighAsItsLines(lines: Int) throws {
+        let code = (1...lines).map { "    let part\($0) = words.split(separator: \",\").map { $0.trimmingCharacters(in: .whitespaces) }" }
+            .joined(separator: "\n")
+        func empty(at width: CGFloat) throws -> CGFloat {
+            let page = ImageRenderer(
+                content: ChatCode(lang: "swift", text: code).environment(\.isMeasured, true).environment(\.theme, .light)
+                    .frame(width: width).background(Color.white))
+            page.scale = 3
+            let picture = try #require(page.cgImage), (wide, high) = (picture.width, picture.height)
+            var dots = [UInt8](repeating: 0, count: wide * high)
+            let made: Void? = dots.withUnsafeMutableBytes { bytes in
+                CGContext(
+                    data: bytes.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide,
+                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+                ).map { $0.draw(picture, in: CGRect(x: 0, y: 0, width: wide, height: high)) }
+            }
+            try #require(made != nil)
+            var (most, now) = (0, 0)
+            for row in 0..<high {
+                // The words are much darker than the ground of the block.
+                now = dots[row * wide..<(row + 1) * wide].contains { $0 < 150 } ? 0 : now + 1
+                most = max(most, now)
+            }
+            return CGFloat(most) / 3
+        }
+        // 320 and 402 points of a screen, and all around the first: where a line just fits is where it went wrong.
+        for width in [370] + stride(from: 280, through: 300, by: 1.0 / 3) {
+            let gap = try empty(at: width)
+            #expect(gap < 26, "\(gap) points at \(width)")
+        }
+    }
+
     // MARK: Quotes
 
     @Test func aRemarkStandsUnderItsQuoteAndComesBackFromTheMessage() throws {

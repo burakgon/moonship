@@ -189,11 +189,11 @@ struct ChatCode: View {
     }
 }
 
-/// Draws what a line goes on with, where the column ends, further in than where the line began.
+/// Draws what a line goes on with, where the column ends, further in than where the line began. It asks for no
+/// `displayPadding`: a text is drawn as much wider as that is than it was measured, so more went into a line, and what
+/// was measured for the lines that were not needed stood empty under them. Nothing is cut off without it.
 struct GoesOnFurther: TextRenderer {
     let by: CGFloat
-
-    var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: by) }
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         for line in layout {
