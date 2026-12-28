@@ -711,7 +711,7 @@ impl Talk {
             return changed;
         }
         if self.plan_saved(request, answer) {
-            return false;
+            return true;
         }
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
