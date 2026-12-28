@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::checkpoint::Sums;
 use crate::chat::checkpoint::tests::{Lab, READING};
 use crate::chat::kept::{HOLD_REST, Record, hold, hold_within, path};
 use crate::patience::{PATIENCE, comes};
@@ -147,7 +148,7 @@ fn what_an_agent_changed_is_kept_with_the_files_before_and_after_it() {
     at.rests(3, to);
     let whole = at.last();
     assert!(whole.look.is_some_and(|look| look.whole && look.latest > from && look.latest < changed) && whole.last > changed);
-    assert_eq!((whole.to, whole.counts, whole.unsure.len(), whole.shared), (Some(to), Some((2, 2, 1)), 0, false));
+    assert_eq!((whole.to, whole.counts.sums(), whole.unsure.len(), whole.shared), (Some(to), Some((2, 2, 1)), 0, false));
     assert_eq!(at.of(whole.after.as_ref(), "src/a.rs"), "fn a() { by the agent }");
     assert!(whole.last > from && whole.last < to && whole.base.is_none());
     // Kept under the conversation's name, by which whoever reads it finds
@@ -158,7 +159,7 @@ fn what_an_agent_changed_is_kept_with_the_files_before_and_after_it() {
     let next = rested();
     at.begins(3, next);
     at.rests(3, moment());
-    assert_eq!((at.record().stretches.len(), at.last().before, at.last().counts), (2, whole.after, Some((0, 0, 0))));
+    assert_eq!((at.record().stretches.len(), at.last().before, at.last().counts.sums()), (2, whole.after, Some((0, 0, 0))));
 }
 
 #[test]
@@ -204,7 +205,7 @@ fn what_is_written_while_the_first_look_reads_it_is_named() {
     at.rests(3, moment());
     let whole = at.last();
     assert_eq!(at.of(whole.before.as_ref(), "README"), "by the agent");
-    assert_eq!((&whole.unsure[..], whole.counts), (&["README".to_owned()][..], Some((0, 0, 0))));
+    assert_eq!((&whole.unsure[..], whole.counts.sums()), (&["README".to_owned()][..], Some((0, 0, 0))));
 }
 
 #[test]
@@ -247,7 +248,7 @@ fn what_changed_after_the_end_is_not_taken_for_the_agents() {
         at.lab.write(&format!("made/{n}.txt"), "after\n");
     }
     at.rests(3, to);
-    assert_eq!((at.last().to, at.last().after, at.last().counts), (Some(to), None, None));
+    assert_eq!((at.last().to, at.last().after, at.last().counts.sums()), (Some(to), None, None));
 }
 
 #[test]
@@ -258,7 +259,7 @@ fn work_begun_and_over_before_a_look_is_settled_by_the_next_one() {
     let other = Told { session: format!("{}-b", at.session), ..at.told(4, first + 20.0) };
     at.settle(vec![begins(&began), rests, begins(&other), Ask::Shared { terminal: 4 }]);
     let one = at.last();
-    assert_eq!((one.before == one.after, one.counts, one.to), (true, Some((0, 0, 0)), Some(first + 10.0)));
+    assert_eq!((one.before == one.after, one.counts.sums(), one.to), (true, Some((0, 0, 0)), Some(first + 10.0)));
     let two = read("codex", &other.session).stretches.pop().unwrap();
     assert_eq!((two.shared, two.before, two.to), (true, one.before, None));
     std::fs::remove_file(path("codex", &other.session).unwrap()).unwrap();
@@ -284,13 +285,13 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     assert!(repo.record(&name("codex", &other).unwrap(), &before).is_some());
     // Told only as it rests, too.
     at.rests(3, moment());
-    assert_eq!(read("codex", &other).stretches.pop().unwrap().counts, Some((1, 1, 1)));
+    assert_eq!(read("codex", &other).stretches.pop().unwrap().counts.sums(), Some((1, 1, 1)));
     std::fs::remove_file(path("codex", &other).unwrap()).unwrap();
     let told = Told { session: String::new(), ..at.told(3, rested()) };
     at.settle(vec![begins(&told)]);
     at.lab.write("src/a.rs", "again\n");
     at.rests(3, moment());
-    assert_eq!((at.last().counts, at.last().before.is_some()), (Some((1, 1, 1)), true));
+    assert_eq!((at.last().counts.sums(), at.last().before.is_some()), (Some((1, 1, 1)), true));
     // And only a while after it rested, before it works again.
     let mut beside = Beside::new(None);
     let told = Told { session: String::new(), ..at.told(3, rested()) };
@@ -303,7 +304,7 @@ fn a_conversation_told_late_or_changed_has_the_work_that_goes_on() {
     beside.told(Told { works: false, at: moment(), session: at.session.clone(), ..told });
     beside.end();
     let whole = at.last();
-    assert_eq!((at.record().stretches.len(), whole.counts, at.of(whole.after.as_ref(), "src/a.rs")), (2, Some((1, 1, 1)), "once more".into()));
+    assert_eq!((at.record().stretches.len(), whole.counts.sums(), at.of(whole.after.as_ref(), "src/a.rs")), (2, Some((1, 1, 1)), "once more".into()));
 }
 
 #[test]
@@ -320,7 +321,7 @@ fn a_program_that_comes_in_the_middle_of_a_turn_goes_on_with_what_is_kept_of_it(
     beside.told(Told { works: false, fresh: true, at: moment(), ..told.clone() });
     beside.end();
     let whole = at.last();
-    assert_eq!((at.record().stretches.len(), whole.from, whole.counts), (1, from, Some((2, 2, 1))));
+    assert_eq!((at.record().stretches.len(), whole.from, whole.counts.sums()), (1, from, Some((2, 2, 1))));
     // And where it rests by then, how its files are now is how it left
     // them, but for what changed since.
     at.begins(3, rested());
@@ -334,7 +335,7 @@ fn a_program_that_comes_in_the_middle_of_a_turn_goes_on_with_what_is_kept_of_it(
     assert_eq!(beside.folders.len(), 1);
     beside.end();
     let end = at.last();
-    assert_eq!((at.record().stretches.len(), end.to, end.counts, &end.unsure[..]), (2, Some(to), Some((2, 2, 2)), &["README".to_owned()][..]));
+    assert_eq!((at.record().stretches.len(), end.to, end.counts.sums(), &end.unsure[..]), (2, Some(to), Some((2, 2, 2)), &["README".to_owned()][..]));
     // One nobody kept the beginning of, with files changed since.
     at.lab.write("src/a.rs", "by the agent, unseen\n");
     let mut beside = Beside::new(None);
@@ -422,8 +423,8 @@ fn the_work_of_an_agent_is_kept_in_every_repository_of_its_project() {
     beside.end();
     let record = at.record();
     let [(own, None), (there, None)] = [&record.stretches, &record.others].map(|all| (all[0].clone(), all.get(1))) else { panic!("{record:?}") };
-    assert_eq!((own.at(), &own.folder, own.counts, own.to), (there.at(), &at.folder.folder, Some((1, 1, 1)), Some(to)));
-    assert_eq!((Some(there.folder.clone()), there.counts, there.to), (real(&server.dir), Some((2, 2, 1)), Some(to)));
+    assert_eq!((own.at(), &own.folder, own.counts.sums(), own.to), (there.at(), &at.folder.folder, Some((1, 1, 1)), Some(to)));
+    assert_eq!((Some(there.folder.clone()), there.counts.sums(), there.to), (real(&server.dir), Some((2, 2, 1)), Some(to)));
     // Each under the conversation's name in its own repository.
     assert_eq!(server.git(&["show", &format!("{}:src/a.rs", there.before.as_ref().unwrap())]), "fn a() {}");
     assert!(Repo::of(&server.dir).unwrap().record(&name("codex", &at.session).unwrap(), &there.before.unwrap()).is_some());
@@ -478,8 +479,8 @@ fn work_in_several_repositories_is_gone_on_with_in_each_and_one_that_joined_has_
     beside.told(Told { at: moment(), ..told.clone() });
     beside.end();
     let record = at.record();
-    let of = |lab: &Lab| record.others.iter().filter(|one| Some(&one.folder) == real(&lab.dir).as_ref()).map(|one| (one.from == told.at, one.to.is_some(), one.counts)).collect::<Vec<_>>();
-    assert_eq!((record.stretches.len(), record.stretches[0].counts), (2, Some((0, 0, 0))));
+    let of = |lab: &Lab| record.others.iter().filter(|one| Some(&one.folder) == real(&lab.dir).as_ref()).map(|one| (one.from == told.at, one.to.is_some(), one.counts.sums())).collect::<Vec<_>>();
+    assert_eq!((record.stretches.len(), record.stretches[0].counts.sums()), (2, Some((0, 0, 0))));
     assert_eq!([of(&server), of(&docs)], [vec![(true, true, Some((1, 1, 1))), (false, false, None)], vec![(false, false, None)]]);
     // At rest by the time the next looks: over in each.
     let mut beside = Beside::new(None);
@@ -510,7 +511,7 @@ fn a_message_has_the_files_of_every_repository_kept_before_it() {
     let record = at.record();
     assert_eq!((record.stretches[0].before.as_ref(), record.held.len()), (Some(&held[0].tree), 0));
     let of = |folder: &Path| record.others.iter().find(|one| Some(&one.folder) == real(folder).as_ref()).unwrap().clone();
-    assert_eq!((of(&server.dir).before.as_ref(), of(&server.dir).counts), (Some(&held[1].tree), Some((1, 1, 1))));
+    assert_eq!((of(&server.dir).before.as_ref(), of(&server.dir).counts.sums()), (Some(&held[1].tree), Some((1, 1, 1))));
     assert_eq!((of(&gone.dir).why.as_deref(), of(&gone.dir).to.is_some()), (Some(NO_GIT), true));
 }
 
@@ -551,7 +552,7 @@ fn files_an_agent_waited_for_are_those_before_its_work_whenever_they_are_looked_
     let began = at.last();
     assert_eq!((began.before.as_ref(), &began.unsure[..], at.record().held), (Some(&held.tree), &["README".to_owned()][..], Vec::new()));
     at.rests(3, moment());
-    assert_eq!(at.last().counts, Some((2, 2, 2)));
+    assert_eq!(at.last().counts.sums(), Some((2, 2, 2)));
 }
 
 /// Only for the message they were kept for: files kept before one that never

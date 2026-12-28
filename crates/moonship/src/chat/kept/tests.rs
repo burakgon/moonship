@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::checkpoint::Sums;
 
 const HERE: &str = "/work/orbit";
 
@@ -10,7 +11,7 @@ fn tree(letter: char) -> String {
 /// A stretch from second `from` to second `to`, its files kept as tree `a`
 /// before and `b` after it.
 fn stretch(from: f64, to: f64, a: char, b: char) -> Stretch {
-    Stretch { terminal: 3, folder: HERE.into(), from: from * 1000.0, to: Some(to * 1000.0), before: Some(tree(a)), head: Some(tree('f')), after: Some(tree(b)), then: Some(tree('f')), last: to * 1000.0, counts: Some((2, 5, 1)), ..Stretch::default() }
+    Stretch { terminal: 3, folder: HERE.into(), from: from * 1000.0, to: Some(to * 1000.0), before: Some(tree(a)), head: Some(tree('f')), after: Some(tree(b)), then: Some(tree('f')), last: to * 1000.0, counts: Some((2, 5, 1).into()), ..Stretch::default() }
 }
 
 /// Turns by their beginning and end in seconds.
@@ -45,7 +46,7 @@ fn said(told: &Told, stretches: &[Stretch]) -> Vec<String> {
     let line = |files: &Option<Files>| {
         let Some(Files { checkpoint, counts, .. }) = files else { return "nothing".to_owned() };
         let before = checkpoint.str("why").map_or_else(|| letter(checkpoint, "before"), |why| format!("!{why}"));
-        format!("{before} {} {} {}", letter(checkpoint, "base"), letter(checkpoint, "after"), counts.map_or(0, |counts| counts.0))
+        format!("{before} {} {} {}", letter(checkpoint, "base"), letter(checkpoint, "after"), counts.as_ref().map_or(0, |counts| counts.files))
     };
     files.iter().map(line).collect()
 }
@@ -167,7 +168,7 @@ fn two() -> Vec<Part> {
 /// The same work in the second, its files kept as tree `a` before and `b`
 /// after it.
 fn beside(of: &Stretch, a: char, b: char) -> Stretch {
-    Stretch { folder: THERE.into(), before: Some(tree(a)), after: Some(tree(b)), counts: Some((1, 48, 8)), other: true, ..of.clone() }
+    Stretch { folder: THERE.into(), before: Some(tree(a)), after: Some(tree(b)), counts: Some((1, 48, 8).into()), other: true, ..of.clone() }
 }
 
 /// The second joined the project after the first turn, and another agent
@@ -186,7 +187,7 @@ fn a_turn_is_told_what_it_changed_in_every_repository_the_project_had() {
     let server = r#""id":"b2","name":"server","folder":"/work/server""#;
     assert_eq!(files[1].checkpoint.text(), format!(r#"{{"id":"a1","name":"orbit","folder":"/work/orbit",{},"others":[{{{server},{},"files":1,"add":48,"del":8}}]}}"#, trees('b', 'c'), trees('1', '2')));
     // The counts of the turn itself are the first's, as ever.
-    assert_eq!((files[1].counts, files[1].look), (Some((2, 5, 1)), look(39_000.0)));
+    assert_eq!((files[1].counts.sums(), files[1].look), (Some((2, 5, 1)), look(39_000.0)));
     let third = files[2].checkpoint.arr("others")[0].clone();
     assert_eq!((third.str("why"), third.str("before"), third.str("base"), third.num("files")), (Some("another agent worked in it at the same time."), None, Some(tree('2').as_str()), Some(1.0)));
     assert_eq!((files[2].checkpoint.str("why"), files[2].look), (None, Some(Look { latest: 59_000.0, whole: false })), "nobody looked at the second then");
@@ -194,7 +195,7 @@ fn a_turn_is_told_what_it_changed_in_every_repository_the_project_had() {
     assert_eq!(super::files_of(&all, &kept, &two()[..1])[1].as_ref().unwrap().checkpoint, files_of(&all, &own, HERE)[1].as_ref().unwrap().checkpoint);
     let turned: Vec<Part> = two().into_iter().rev().collect();
     let first = super::files_of(&all, &kept, &turned)[1].clone().unwrap();
-    assert_eq!((first.checkpoint.str("name"), first.counts, first.checkpoint.arr("others")[0].num("files")), (Some("server"), Some((1, 48, 8)), Some(2.0)));
+    assert_eq!((first.checkpoint.str("name"), first.counts.sums(), first.checkpoint.arr("others")[0].num("files")), (Some("server"), Some((1, 48, 8)), Some(2.0)));
 }
 
 /// What a turn that rested in its middle changed is counted in each.
@@ -206,10 +207,10 @@ fn a_turn_that_rested_is_counted_in_every_repository() {
     let mut files = super::files_of(&one, &kept, &two()).pop().unwrap().unwrap();
     let all = std::mem::take(&mut files.all);
     assert_eq!(all.iter().map(|(n, all)| (*n, all.folder.as_str(), &all.before[..1], &all.after[..1])).collect::<Vec<_>>(), [(0, HERE, "a", "d"), (1, THERE, "1", "4")]);
-    files.counted(0, &all[0].1, &tree('a'), (3, 9, 0));
-    files.counted(1, &all[1].1, &tree('9'), (2, 7, 1));
+    files.counted(0, &all[0].1, &tree('a'), (3, 9, 0).into());
+    files.counted(1, &all[1].1, &tree('9'), (2, 7, 1).into());
     let server = &files.checkpoint.arr("others")[0];
-    assert_eq!((files.counts, files.checkpoint.get("base"), server.str("base"), server.num("add")), (Some((3, 9, 0)), None, Some(tree('9').as_str()), Some(7.0)));
+    assert_eq!((files.counts.sums(), files.checkpoint.get("base"), server.str("base"), server.num("add")), (Some((3, 9, 0)), None, Some(tree('9').as_str()), Some(7.0)));
 }
 
 #[test]
@@ -418,7 +419,7 @@ fn a_copy_goes_on_with_what_the_turns_that_stay_changed() {
     hand_on("codex", &old, &new, &stay).unwrap();
     let copied = read("codex", &new).stretches;
     assert_eq!((copied.len(), &copied[0]), (2, &kept[0]));
-    assert_eq!((copied[1].to, copied[1].before.is_some(), copied[1].after.is_some(), copied[1].counts), (Some(20_000.0), true, false, None));
+    assert_eq!((copied[1].to, copied[1].before.is_some(), copied[1].after.is_some(), copied[1].counts.sums()), (Some(20_000.0), true, false, None));
     assert_eq!(said(&stay, &copied), ["a - b 2", "c - - 0"]);
     // And in the other repositories of the project, by the same turns.
     let (two, there) = (two(), format!("{new}-two"));

@@ -55,15 +55,17 @@ pub(super) fn example(name: &str) -> &'static str {
 }
 
 /// What the checkpoint of a turn has for its own repository and the first of
-/// the others, by name; but for the name of a file that changed there alone.
+/// the others, by name; but for the name of a file that changed there alone,
+/// and what is told of some files only: that they are new, or where they were.
 fn shape(turn: &str) -> Vec<String> {
     let mut others = 0;
     let mut second = |name: &str| {
         others += usize::from(name == "3 id");
         others == 1
     };
-    let mut all: Vec<String> = members(checkpoint(turn)).into_iter().filter(|name| (second(name) || name.starts_with("1 ")) && name != "1 file").collect();
+    let mut all: Vec<String> = members(checkpoint(turn)).into_iter().filter(|name| (second(name) || name.starts_with("1 ")) && !["1 file", "5 how", "5 was"].contains(&name.as_str())).collect();
     all.sort();
+    all.dedup();
     all
 }
 
@@ -130,6 +132,9 @@ fn a_turn_over_two_repositories_goes_back_in_both_or_in_neither() {
     let (own, others) = first.split_once(r#""others":["#).unwrap();
     assert!(own.contains(&format!(r#""name":"web","folder":"{web}","before":""#)) && first.contains(r#""files":1,"add":1,"del":1"#), "{first}");
     assert!(others.contains(&format!(r#""name":"server","folder":"{server}","before":""#)) && others.contains(r#""files":2,"add":2,"del":1"#), "{first}");
+    // Each names its own.
+    assert!(others.contains(r#""named":[{"path":"notes.txt","add":1,"del":1},{"path":"one.txt","add":1,"del":0,"how":"new"}]"#), "{first}");
+    assert!(first.contains(r#""files":1,"add":1,"del":1,"named":[{"path":"notes.txt","add":1,"del":1}]"#), "{first}");
     // As the examples have it, but for a third.
     assert_eq!(shape(&first), shape(example("turn")), "{first}");
     let turns = ms.ok(&["chat", "turns", &id]);

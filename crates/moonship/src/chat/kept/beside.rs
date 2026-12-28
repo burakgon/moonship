@@ -408,7 +408,7 @@ impl Open {
             && let Ok(changed) = repo.turn(&name, before, stretch.head.as_deref(), &taken.tree, taken.head.as_deref(), (stretch.from / 1000.0) as u64)
         {
             stretch.base = (changed.from != *before).then_some(changed.from);
-            stretch.counts = Some((changed.files, changed.add, changed.del));
+            stretch.counts = Some(changed.counts);
             stretch.file = changed.file;
         }
         (stretch.after, stretch.then) = (Some(taken.tree), taken.head);

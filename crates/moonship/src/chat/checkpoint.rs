@@ -28,7 +28,11 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod back;
+mod named;
 pub use back::{TakingBack, Work};
+pub use named::Counts;
+#[cfg(test)]
+pub use named::Sums;
 
 /// An untracked file larger than this is not kept.
 pub const FILE_MOST: u64 = 10 << 20;
@@ -131,9 +135,7 @@ pub struct Restored {
 pub struct Turn {
     pub from: String,
     pub to: String,
-    pub files: u64,
-    pub add: u64,
-    pub del: u64,
+    pub counts: Counts,
     /// The one it changed, by its way in the repository, where it is one.
     pub file: Option<String>,
     /// How many files a pull, a merge or a checkout brought in.
@@ -1097,19 +1099,9 @@ impl Repo {
                 self.keep(conversation, &laid, "what a pull or a merge brought in")?;
             }
         }
-        let numbers = self.git(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &from, after, "--", &self.spec()], &[], None)?;
-        let mut turn = Turn { from, to: after.to_owned(), brought: brought.len(), ..Turn::default() };
-        // Each record: "ADD\tDEL\tPATH\0"; a binary file counts "-".
-        for record in numbers.split(|&b| b == 0).filter(|r| !r.is_empty()) {
-            let text = String::from_utf8_lossy(record);
-            let mut parts = text.splitn(3, '\t');
-            let (Some(add), Some(del), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
-            turn.files += 1;
-            turn.file = (turn.files == 1).then(|| path.to_owned());
-            turn.add += add.parse::<u64>().unwrap_or(0);
-            turn.del += del.parse::<u64>().unwrap_or(0);
-        }
-        Ok(turn)
+        let told = self.git(&["diff-tree", "-r", "-z", "--raw", "--numstat", "-M", named::MOVED_AMONG, &from, after, "--", &self.spec()], &[], None)?;
+        let (counts, file) = named::counts(&told, &self.scope);
+        Ok(Turn { from, to: after.to_owned(), counts, file, brought: brought.len() })
     }
 
     /// The paths that commits in `old..new` older than `began` changed.

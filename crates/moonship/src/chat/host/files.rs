@@ -6,7 +6,7 @@
 //! on a thread, one thing at a time.
 
 use super::*;
-use crate::chat::checkpoint::{Repo, TakingBack};
+use crate::chat::checkpoint::{Counts, Repo, TakingBack};
 use crate::chat::kept::{self, All, Part, Record, Told};
 use crate::chat::several::{Backs, each};
 use crate::chat::turns::{self, AHEAD_MOST, Check, NO_GIT, Way, none, unread};
@@ -64,7 +64,7 @@ pub(super) enum Did {
 
 /// What a turn changed in all: from which checkpoint, which has what commits
 /// brought in meanwhile, and how much.
-type Changed = (String, (u64, u64, u64));
+type Changed = (String, Counts);
 
 /// What the reader has of them.
 #[derive(Debug)]
@@ -193,7 +193,7 @@ impl There {
     fn counted(&mut self, mut files: kept::Files) -> kept::Files {
         for (n, all) in std::mem::take(&mut files.all) {
             match self.counted.get(&all) {
-                Some(Some((from, counts))) => files.counted(n, &all, from, *counts),
+                Some(Some((from, counts))) => files.counted(n, &all, from, counts.clone()),
                 Some(None) => {}
                 None => {
                     self.counted.insert(all.clone(), None);
@@ -243,7 +243,7 @@ impl Files {
                 Job::Count { session, all } => {
                     let changed = self.name(&session).ok().and_then(|name| {
                         let turn = self.found(std::slice::from_ref(&all.folder)).pop()?.ok()?.turn(&name, &all.before, all.head.as_deref(), &all.after, all.then.as_deref(), all.began).ok()?;
-                        Some((turn.from, (turn.files, turn.add, turn.del)))
+                        Some((turn.from, turn.counts))
                     });
                     Did::Counted { all, changed }
                 }

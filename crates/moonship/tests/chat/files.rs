@@ -123,9 +123,12 @@ fn what_a_turn_in_a_terminal_changed_is_shown_whether_or_not_its_chat_was_open()
         let lines = told(&mut client, first.join("\n"), &words, |turn| card(turn, 1, 1, 1));
         let turn = turn_of(&lines, &words).unwrap();
         assert!(turn.contains(r#""before":""#) && turn.contains(r#""after":""#) && !turn.contains(r#""why""#), "{agent}: {turn}");
+        assert!(turn.contains(r#""named":[{"path":"notes.txt","add":1,"del":1}]"#), "{agent}: {turn}");
         // With its chat open.
         ms.ok(&["write", &id, &format!("writes {agent}.txt typed\r")]);
-        let lines = told(&mut client, String::new(), &format!("writes {agent}.txt typed"), |turn| card(turn, 1, 1, 0));
+        let words = format!("writes {agent}.txt typed");
+        let lines = told(&mut client, String::new(), &words, |turn| card(turn, 1, 1, 0));
+        assert!(turn_of(&lines, &words).unwrap().contains(&format!(r#""named":[{{"path":"{agent}.txt","add":1,"del":0,"how":"new"}}]"#)), "{agent}: {lines}");
         // And from it.
         let words = format!("writes {agent}.txt sent");
         send(&mut client, &words);

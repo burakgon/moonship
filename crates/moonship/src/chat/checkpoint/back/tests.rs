@@ -280,7 +280,7 @@ fn what_a_pull_brought_in_while_a_turn_ran_stays() {
     told.lab.git(&["merge", "-q", "--ff-only", "theirs"]);
     let after = told.repo.take(NAME, "after").unwrap();
     let turn = told.repo.turn(NAME, &before.tree, before.head.as_deref(), &after.tree, after.head.as_deref(), began).unwrap();
-    assert_eq!((turn.files, turn.from == before.tree), (1, false));
+    assert_eq!((turn.counts.files, turn.from == before.tree), (1, false));
     told.works.push(Work { before: Some(before.tree), base: Some(turn.from), after: Some(after.tree), ..Work::default() });
     let back = told.back(0);
     assert_eq!((told.read("src/a.rs"), told.read("src/b.rs"), told.read("docs/plan.md")), ("fn a() {}\n".into(), "theirs\n".into(), "theirs\n".into()));

@@ -6,7 +6,7 @@
 //! makes the going back final, and the files as they were are a checkpoint.
 
 use super::*;
-use crate::chat::checkpoint::{Restored, Taken, Work};
+use crate::chat::checkpoint::{Counts, Restored, Taken, Work};
 use crate::chat::drive::open::{self, Refusal};
 use crate::chat::several::{self, Backs, Place, named, of_it};
 use crate::chat::turns::{Way, sentence};
@@ -21,7 +21,7 @@ pub const CARRY: &str = "carry";
 /// The widest access a turn ran with, and what ran in it: told in its item.
 pub const ACCESS: &str = "access";
 pub const RAN: &str = "ran";
-const CARRIED: [&str; 7] = [CHECKPOINT, "files", "add", "del", ACCESS, RAN, super::moved::MADE];
+const CARRIED: [&str; 8] = [CHECKPOINT, "files", "add", "del", "named", ACCESS, RAN, super::moved::MADE];
 
 /// A turn that began or ended, for its checkpoint.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,7 +149,7 @@ impl Talk {
 
     /// A checkpoint of turn `turn` was taken: what it says goes into the
     /// turn's item, `checkpoint` merged with what it said before.
-    pub fn checkpointed(&mut self, turn: &str, checkpoint: J, counts: Option<(u64, u64, u64)>) {
+    pub fn checkpointed(&mut self, turn: &str, checkpoint: J, counts: Option<Counts>) {
         let Some(mut item) = self.item(turn).filter(|i| i.str("kind") == Some("turn")) else { return };
         self.outside_git = false;
         let mut merged = item.get(CHECKPOINT).cloned().filter(|c| matches!(c, J::Obj(_))).unwrap_or_else(J::obj);
@@ -162,10 +162,8 @@ impl Talk {
             merged.set(key, value.clone());
         }
         item.set(CHECKPOINT, merged);
-        if let Some((files, add, del)) = counts {
-            item.set("files", files);
-            item.set("add", add);
-            item.set("del", del);
+        if let Some(counts) = counts {
+            counts.tell(&mut item);
         }
         // What ran in it comes with them.
         if self.record_due(&item) {

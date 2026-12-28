@@ -19,7 +19,7 @@
 
 pub mod beside;
 
-use super::checkpoint::{Repo, TOO_MANY, Work};
+use super::checkpoint::{Counts, Repo, TOO_MANY, Work};
 use super::js::{J, now_ms};
 use super::ran::Look;
 use super::several::{self, Place};
@@ -78,7 +78,7 @@ pub struct Stretch {
     /// `before` with what commits brought in meanwhile, where any did.
     pub base: Option<String>,
     /// The files it changed, the lines added and those removed.
-    pub counts: Option<(u64, u64, u64)>,
+    pub counts: Option<Counts>,
     /// The one it changed, where it is one.
     pub file: Option<String>,
     /// Why there is no `before`.
@@ -123,20 +123,17 @@ impl Stretch {
         set("whole", self.look.map(|look| J::from(look.whole)));
         set("base", text(&self.base));
         set("file", text(&self.file));
-        if let Some((files, add, del)) = self.counts {
-            set("files", Some(files.into()));
-            set("add", Some(add.into()));
-            set("del", Some(del.into()));
-        }
         set("why", text(&self.why));
         set("unsure", (!self.unsure.is_empty()).then(|| J::Arr(self.unsure.iter().map(J::from).collect())));
         set("shared", self.shared.then(|| J::from(true)));
+        if let Some(counts) = &self.counts {
+            counts.tell(&mut told);
+        }
         told
     }
 
     fn of(told: &J) -> Option<Stretch> {
         let text = |key: &str| told.str(key).map(str::to_owned);
-        let count = |key: &str| told.num(key).map(|n| n as u64);
         let tree = |key: &str| text(key).filter(|id| super::checkpoint::object_id(id));
         Some(Stretch {
             terminal: told.num("terminal")? as u32,
@@ -151,7 +148,7 @@ impl Stretch {
             last: told.num("last").unwrap_or_default(),
             look: told.num("newest").map(|latest| Look { latest, whole: told.flag("whole") }),
             base: tree("base"),
-            counts: count("files").zip(count("add")).zip(count("del")).map(|((files, add), del)| (files, add, del)),
+            counts: Counts::of(told),
             file: text("file"),
             why: text("why"),
             unsure: told.arr("unsure").iter().filter_map(J::as_str).map(str::to_owned).collect(),
@@ -431,7 +428,7 @@ pub struct Told {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Files {
     pub checkpoint: J,
-    pub counts: Option<(u64, u64, u64)>,
+    pub counts: Option<Counts>,
     /// The look at them after the turn.
     pub look: Option<Look>,
     /// Of a turn that rested in its middle, what to count that by, no
@@ -477,17 +474,17 @@ impl Files {
     }
 
     /// Says `more` of the turn in repository `n`, and what it changed there.
-    fn told(&mut self, n: usize, more: &J, counts: Option<(u64, u64, u64)>) {
+    fn told(&mut self, n: usize, more: &J, counts: Option<Counts>) {
         let Some(n) = n.checked_sub(1) else {
             merge(&mut self.checkpoint, more);
-            self.counts = counts.or(self.counts);
+            self.counts = counts.or(self.counts.take());
             return;
         };
         let mut others = self.checkpoint.arr("others").to_vec();
         if let Some(told) = others.get_mut(n) {
             merge(told, more);
-            if let Some((files, add, del)) = counts {
-                merge(told, &J::obj().with("files", files).with("add", add).with("del", del));
+            if let Some(counts) = counts {
+                counts.tell(told);
             }
         }
         self.checkpoint.set("others", J::Arr(others));
@@ -495,7 +492,7 @@ impl Files {
 
     /// Says what the turn changed in all in repository `n`, counted from tree
     /// `from`: the one `all` has, with what commits brought in meanwhile.
-    pub fn counted(&mut self, n: usize, all: &All, from: &str, counts: (u64, u64, u64)) {
+    pub fn counted(&mut self, n: usize, all: &All, from: &str, counts: Counts) {
         let base = if from == all.before { J::obj() } else { J::obj().with("base", from) };
         self.told(n, &base, Some(counts));
     }
@@ -737,7 +734,7 @@ impl<'a> Matched<'a> {
             if of.iter().all(|&k| self.turns[k].len() == 1) {
                 if of.len() == 1 {
                     set("file", &began.file);
-                    counts = began.counts;
+                    counts = began.counts.clone();
                 } else if let (Some(before), Some(after)) = (&began.before, &ended.after) {
                     all.push((0, All { folder: self.folder.to_owned(), before: before.clone(), head: began.head.clone(), after: after.clone(), then: ended.then.clone(), began: (began.from / 1000.0) as u64 }));
                 }

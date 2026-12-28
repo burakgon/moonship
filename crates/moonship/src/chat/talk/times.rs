@@ -122,10 +122,8 @@ impl Talk {
             }
             let (checkpoint, counts) = files.map_or((J::obj(), None), |files| (files.checkpoint, files.counts));
             item.set(CHECKPOINT, checkpoint);
-            if let Some((files, add, del)) = counts.or(counted.then_some((0, 0, 0))) {
-                item.set("files", files);
-                item.set("add", add);
-                item.set("del", del);
+            if let Some(counts) = counts.or(counted.then(Default::default)) {
+                counts.tell(&mut item);
             }
             if !waits && self.record_due(&item) {
                 item = self.recorded(item, &together);

@@ -248,10 +248,38 @@ fn a_turns_own_changes_leave_out_what_a_pull_brought_in() {
     assert_eq!(turn.brought, 2);
     let files = lab.git(&["diff-tree", "-r", "--name-only", &turn.from, &turn.to]);
     assert_eq!(files.lines().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
-    assert_eq!((turn.files, turn.add, turn.del), (2, 2, 1));
+    assert_eq!((turn.counts.files, turn.counts.add, turn.counts.del), (2, 2, 1));
     // The base of the diff is kept with the conversation's checkpoints.
     assert!(repo.has(&turn.from));
     assert!(repo.record("c4", &turn.from).is_some());
+}
+
+#[test]
+fn what_a_turn_changed_is_told_by_name_with_what_became_of_each_file() {
+    let lab = Lab::new("named");
+    let lines = |n: usize| (0..n).map(|n| format!("let line_{n} = {n};\n")).collect::<String>();
+    for (path, text) in [("web/src/parser.rs", lines(20)), ("web/old.rs", lines(3)), ("web/notes.md", "one\n".into()), ("else.rs", "x\n".into())] {
+        lab.write(path, &text);
+    }
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "web"]);
+    let web = Repo::of(&lab.dir.join("web")).unwrap();
+    let start = web.take("c9", "turn i1 began").unwrap();
+    std::fs::create_dir_all(lab.dir.join("web/src/read")).unwrap();
+    std::fs::rename(lab.dir.join("web/src/parser.rs"), lab.dir.join("web/src/read/parser.rs")).unwrap();
+    lab.write("web/src/read/parser.rs", &format!("{}let more = 1;\n", lines(20)));
+    std::fs::remove_file(lab.dir.join("web/old.rs")).unwrap();
+    lab.write("web/hava durumu ğüş.md", "bir\niki\nüç\ndört\nbeş\n");
+    std::fs::write(lab.dir.join("web/logo.png"), b"\x89PNG\0\0\x01").unwrap();
+    lab.write("web/notes.md", "one\ntwo\n");
+    // Not of the folder whose files are kept.
+    lab.write("else.rs", "y\n");
+    let end = web.take("c9", "turn i1 ended").unwrap();
+    let turn = web.turn("c9", &start.tree, start.head.as_deref(), &end.tree, end.head.as_deref(), 0).unwrap();
+    let mut told = crate::chat::js::J::obj();
+    turn.counts.tell(&mut told);
+    assert_eq!(told.text(), r#"{"files":5,"add":7,"del":3,"named":[{"path":"hava durumu ğüş.md","add":5,"del":0,"how":"new"},{"path":"old.rs","add":0,"del":3,"how":"gone"},{"path":"notes.md","add":1,"del":0},{"path":"src/read/parser.rs","add":1,"del":0,"how":"moved","was":"src/parser.rs"},{"path":"logo.png","how":"new"}]}"#);
+    assert_eq!(turn.file, None);
 }
 
 #[test]
@@ -328,7 +356,7 @@ fn a_conversation_in_one_folder_keeps_counts_and_takes_back_only_that_folders_fi
     lab.git(&["add", "lib/util.rs"]);
     let after = repo.take("c1", "turn i1 ended").unwrap();
     let turn = repo.turn("c1", &before.tree, before.head.as_deref(), &after.tree, after.head.as_deref(), 0).unwrap();
-    assert_eq!(turn.files, 2);
+    assert_eq!(turn.counts.files, 2);
     // What the turn shows between its trees is the folder's alone.
     let shown = lab.git(&["diff-tree", "-r", "--name-only", &turn.from, &turn.to]);
     assert_eq!(shown.lines().collect::<Vec<_>>(), ["app/main.rs", "app/new.rs"], "{shown}");

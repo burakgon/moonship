@@ -1002,7 +1002,7 @@ program's clock. One read back from a record that does not say has none.
             An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
-    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"access"?,"ran"?,
+    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"named"?,"access"?,"ran"?,
              "steps"?,"failed"?,"keeps"?:["i31","i40"],"parts"?:[{"from"?,"ms"?,"steps","failed"?}]}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             Once it ended it says what a client needs to fold it, however much of it that client holds (0.51), and once
@@ -1051,7 +1051,11 @@ program's clock. One read back from a record that does not say has none.
             then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
             (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
             the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
-            their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
+            their counts, a file that was moved being one of them (0.51), with the lines that changed on its way.
+            `"named":[{"path","add"?,"del"?,"how"?:"new|gone|moved","was"?}]` (0.51) beside those: the files by their way
+            in the chat's folder, at most 12, those with the most lines first; `files` says how many there are in all.
+            Without `how` a file was there and still is; `was` says where one that was `moved` stood; what is no text has
+            no lines. Files of a turn that a version before kept have no names. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
             that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
             tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
             carriage return in it; `unnamed` past 20 000 names), nor the files of a repository of its own inside
@@ -1080,10 +1084,10 @@ program's clock. One read back from a record that does not say has none.
             kept then for the turns after it. Where the folder is in no Git repository, and its project has none
             either, the hello has `"git":false`.
             In a project with several repositories (docs/projects.md) the files are kept in each of them, four at a
-            time, and every telling has all: `files`, `add`, `del` and the members of `checkpoint` are the first
+            time, and every telling has all: `files`, `add`, `del`, `named` and the members of `checkpoint` are the first
             one's, that of the conversation's folder (above them all, the project's first), beside its `id`, `name`
             and `folder`; the rest are in
-            `"others":[{"id","name","folder","before"?,"head"?,"after"?,"then"?,"base"?,"unkept"?,"why"?,"files"?,"add"?,"del"?}]`,
+            `"others":[{"id","name","folder","before"?,"head"?,"after"?,"then"?,"base"?,"unkept"?,"why"?,"files"?,"add"?,"del"?,"named"?}]`,
             in the project's order. A client adds them up; one that does not know `others` shows the first. Where one
             file changed there, `file` in the same place names it by its way in the repository (0.49). A turn has
             the repositories the project had as it began. One whose files could not be kept has its reason in `why`,
@@ -1276,7 +1280,7 @@ there are as the record is made: one in the settings of Claude Code, in Codex's 
 plugin that is on in either, that may run tests while a turn goes on or as it ends, and any of the repository's that Git
 runs as it commits, merges or pushes, where the turn did that.
 
-It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended, for a turn of
+It comes with `files`, `add`, `del` and `named`, in one `set`, and again when what went on in the background ended, for a turn of
 more than 200 steps once a second at most. In a Terminal it waits for the files, at most ten seconds. A turn that ended in
 a chat before 0.39 has none, nor has one with nothing to tell, and then nothing is known of it: no client says "No tests
 ran" there. A client of before passes both members by.
@@ -1296,8 +1300,8 @@ waits for it, and nothing it does is in the Core's own loop.
 
 What it knows is a **stretch of work**, from an agent's first sign that it works to the one that it rests, with what it
 asks in between: `<state>/chats/files/AGENT-SESSION.json`, `{"stretches":[…]}`, the newest 200, each with the Terminal,
-the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `then`, `base`, `files`, `add`, `del` as a
-turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
+the folder, `from` and `to` in milliseconds, and `before`, `head`, `after`, `then`, `base`, `files`, `add`, `del`,
+`named` as a turn's `checkpoint` and counts have them. It goes 30 days after the last change, or with the workspace. Whoever reads the
 conversation finds the stretches of a turn by the times the agent's own record gives it.
 
 In a project with several repositories the files are looked at in each of them, all at once, as the work begins and as it

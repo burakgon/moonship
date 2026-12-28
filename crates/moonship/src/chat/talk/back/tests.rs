@@ -147,7 +147,7 @@ fn a_new_conversation_after_going_back_makes_it_final_too() {
 fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
     let (mut talk, dir) = lab("carry");
     talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":40}"#).unwrap());
-    talk.checkpointed("t3", J::parse(r#"{"after":"dd"}"#).unwrap(), Some((2, 5, 1)));
+    talk.checkpointed("t3", J::parse(r#"{"after":"dd"}"#).unwrap(), Some((2, 5, 1).into()));
     talk.put(J::parse(r#"{"id":"t3","kind":"turn","began":3,"end":"done","ms":41}"#).unwrap());
     let turn = talk.item("t3").unwrap();
     assert_eq!(turn.get(CHECKPOINT).and_then(|c| c.str("after")), Some("dd"));
@@ -189,8 +189,8 @@ fn several(name: &str) -> (Talk, std::path::PathBuf) {
     let (mut talk, dir) = lab(name);
     talk.head.set("folder", "/dev/web/src");
     let told = |before: &str, after: &str, server: &str, docs: &str| J::parse(&format!(r#"{{"id":"a1","name":"web","folder":"/dev/web","before":"{before}","after":"{after}","others":[{{"id":"b2","name":"server","folder":"/dev/server",{server}}},{{"id":"c3","name":"docs","folder":"/dev/docs",{docs}}}]}}"#)).unwrap();
-    talk.checkpointed("t2", told("bb", "cc", r#""before":"s2","after":"s3","files":2,"add":5,"del":0"#, r#""why":"Git could not keep the files.""#), Some((1, 1, 1)));
-    talk.checkpointed("t3", told("cc", "dd", r#""before":"s3","after":"s4","files":0,"add":0,"del":0"#, r#""before":"d3","after":"d3","files":0,"add":0,"del":0"#), Some((0, 0, 0)));
+    talk.checkpointed("t2", told("bb", "cc", r#""before":"s2","after":"s3","files":2,"add":5,"del":0"#, r#""why":"Git could not keep the files.""#), Some((1, 1, 1).into()));
+    talk.checkpointed("t3", told("cc", "dd", r#""before":"s3","after":"s4","files":0,"add":0,"del":0"#, r#""before":"d3","after":"d3","files":0,"add":0,"del":0"#), Some((0, 0, 0).into()));
     (talk, dir)
 }
 
@@ -233,9 +233,9 @@ fn of_the_other_repositories_each_turn_that_goes_tells_what_it_did() {
     assert_eq!(works(&talk), [its_own.clone(), vec!["2 s2 s3".into(), "3 s3 s4".into()]]);
     // Its beginning was told as it began, and is no more once it ended.
     let shared = J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","before":"cc","after":"dd","others":[{"id":"b2","name":"server","folder":"/dev/server","after":"s4","why":"another agent worked in it at the same time."}]}"#).unwrap();
-    talk.checkpointed("t3", shared, Some((0, 0, 0)));
+    talk.checkpointed("t3", shared, Some((0, 0, 0).into()));
     assert_eq!(works(&talk), [its_own.clone(), vec!["2 s2 s3".into(), "3 - s4".into()]]);
-    talk.checkpointed("t3", J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","before":"cc","after":"dd","others":[]}"#).unwrap(), Some((0, 0, 0)));
+    talk.checkpointed("t3", J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","before":"cc","after":"dd","others":[]}"#).unwrap(), Some((0, 0, 0).into()));
     assert_eq!(works(&talk), [its_own, vec!["2 s2 s3".into(), "3 - -".into()]]);
     // Above them all the first is one of the others, too.
     talk.head.set("folder", "/dev");

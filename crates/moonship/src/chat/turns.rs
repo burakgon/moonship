@@ -4,7 +4,7 @@
 //! repository of the project. Taking files back runs there too, one thing at
 //! a time, in order: in every repository it is asked for, or in none.
 
-use super::checkpoint::{Going, Repo, Restored, TOO_MANY, Taken, TakingBack, Work};
+use super::checkpoint::{Counts, Going, Repo, Restored, TOO_MANY, Taken, TakingBack, Work};
 use super::js::{J, now_ms};
 use super::ran::Look;
 use super::several::{self, Backs, Place, each};
@@ -139,7 +139,7 @@ pub enum Done {
     /// removed; `unkept`: the repositories in which its new files were too
     /// many or too large to keep, and the turn before's were not; `look`:
     /// what the files after it say of when they changed.
-    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: Vec<Option<Place>>, look: Option<Look> },
+    Turn { turn: String, checkpoint: J, counts: Option<Counts>, unkept: Vec<Option<Place>>, look: Option<Look> },
     /// The checkpoint of turn `turn`'s beginning, or of its `end`, could
     /// not be made in the repository `place`, or in any, for `why`.
     Unrecorded { turn: String, place: Option<Place>, why: String, end: bool },
@@ -340,7 +340,7 @@ struct One {
 struct End {
     /// As its item tells it.
     told: J,
-    counts: Option<(u64, u64, u64)>,
+    counts: Option<Counts>,
     unkept: bool,
     look: Look,
 }
@@ -456,7 +456,7 @@ impl One {
             if let Some(file) = &changed.file {
                 end.set("file", file.as_str());
             }
-            counts = Some((changed.files, changed.add, changed.del));
+            counts = Some(changed.counts);
         }
         Some(Ok(End { told: end, counts, unkept, look: repo.look(&after, None) }))
     }
@@ -618,8 +618,8 @@ impl Keeper {
                         end.counts = None;
                     }
                     merge(&mut of[n].told, &end.told);
-                    if let Some((files, add, del)) = end.counts.filter(|_| n > 0) {
-                        merge(&mut of[n].told, &J::obj().with("files", files).with("add", add).with("del", del));
+                    if let Some(counts) = end.counts.as_ref().filter(|_| n > 0) {
+                        counts.tell(&mut of[n].told);
                     }
                     if end.unkept {
                         unkept.push(of[n].place.clone());
@@ -895,6 +895,7 @@ fn told(taken: &Taken, tree: &str, head: &str) -> J {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::checkpoint::Sums;
     use crate::chat::checkpoint::tests::Lab;
     use crate::chat::several::tests::{place, tell};
 
@@ -1051,7 +1052,7 @@ mod tests {
         // Told how it ended before the thread told how it began: the same.
         turns.ended("t1", J::Null, 0.0);
         let [Done::Turn { turn, checkpoint: ended, counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
-        assert_eq!((turn.as_str(), *counts), ("t1", Some((2, 2, 1))));
+        assert_eq!((turn.as_str(), counts.sums()), ("t1", Some((2, 2, 1))));
         assert!(ended.str("after").is_some_and(|after| after != before) && ended.get("base").is_none());
         turns.restore("k1", &before, "back", None);
         let [Done::Restored { key, result: Ok(restored) }] = &wait(&mut turns, 1)[..] else { panic!("not restored") };
@@ -1108,7 +1109,7 @@ mod tests {
         server.write("src/new.rs", "fn new() {}\n");
         turns.ended("t1", J::Null, 0.0);
         let [Done::Turn { checkpoint, counts, look, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
-        assert_eq!((*counts, look.is_some_and(|look| look.whole)), (Some((1, 1, 1)), true));
+        assert_eq!((counts.sums(), look.is_some_and(|look| look.whole)), (Some((1, 1, 1)), true));
         let [other] = checkpoint.arr("others") else { panic!("{}", checkpoint.text()) };
         assert_eq!((other.num("files"), other.num("add"), other.num("del")), (Some(2.0), Some(2.0), Some(1.0)));
         // Whole each time, the beginning with the end.
@@ -1143,7 +1144,7 @@ mod tests {
             turns.ended(&turn, J::Null, 0.0);
             let [Done::Turn { checkpoint, counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
             let other = checkpoint.arr("others")[0].clone();
-            (checkpoint.clone(), counts.map(|(files, ..)| files), other)
+            (checkpoint.clone(), counts.as_ref().map(|counts| counts.files), other)
         };
         // In both, but nothing changed in the other: there is nothing to tell
         // apart, and in the conversation's own all of it is the turn's.
@@ -1209,7 +1210,7 @@ mod tests {
         assert!(other.get("before").is_none() && other.str("why").is_some_and(|told| told.starts_with(why.as_str()) && told.ends_with('.')), "{}", other.text());
         web.write("src/a.rs", TURNED);
         turns.ended("t1", checkpoint.clone(), 0.0);
-        let [Done::Turn { counts: Some((1, 1, 1)), look: Some(look), .. }, Done::Unrecorded { place: Some(_), end: true, .. }] = &wait(&mut turns, 2)[..] else { panic!("not told") };
+        let [Done::Turn { counts: Some(Counts { files: 1, add: 1, del: 1, .. }), look: Some(look), .. }, Done::Unrecorded { place: Some(_), end: true, .. }] = &wait(&mut turns, 2)[..] else { panic!("not told") };
         // What changed in the one nobody could look at is not known.
         assert!(!look.whole);
         // In none of them, for one reason: told once, of none by its name.
@@ -1261,7 +1262,7 @@ mod tests {
         engine.write("made.rs", "fn made() {}\n");
         turns.ended("t1", J::Null, 0.0);
         let [Done::Turn { counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
-        assert_eq!(*counts, Some((1, 1, 1)));
+        assert_eq!(counts.sums(), Some((1, 1, 1)));
         // The outer one alone: not a file of the inner one is touched.
         let outer = back(&mut turns, vec![way(&began, "before", None)]).unwrap();
         assert_eq!((web.read("src/a.rs").as_deref(), engine.read("src/a.rs").as_deref(), engine.read("made.rs").is_some()), (Some(AS_IT_WAS), Some(TURNED), true));

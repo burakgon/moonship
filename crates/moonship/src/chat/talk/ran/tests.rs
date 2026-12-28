@@ -103,7 +103,7 @@ fn what_ran_in_a_turn_comes_with_the_files_it_changed() {
     assert_eq!((t.told("t1"), t.lines_of("t1")), (String::new(), 0));
     let looked = js::now_ms() - 60_000.0;
     t.looked("t1", Some(Look { latest: looked, whole: true }));
-    t.checkpointed("t1", J::obj().with("after", "bb"), Some((2, 5, 1)));
+    t.checkpointed("t1", J::obj().with("after", "bb"), Some((2, 5, 1).into()));
     t.records(None);
     assert_eq!((t.told("t1"), t.lines_of("t1")), ("passed tests 42".into(), 1));
     let item = t.item("t1").unwrap();
@@ -126,7 +126,7 @@ fn what_ran_in_a_terminal_comes_once_with_the_files_of_after_the_turn() {
         let checkpoint = J::obj().with("before", "aa").with("head", "hh");
         let look = Look { latest: js::now_ms(), whole: true };
         let checkpoint = if after { checkpoint.with("after", "bb") } else { checkpoint };
-        Some(crate::chat::kept::Files { checkpoint, counts: after.then_some((1, 1, 0)), look: after.then_some(look), all: Vec::new() })
+        Some(crate::chat::kept::Files { checkpoint, counts: after.then(|| (1, 1, 0).into()), look: after.then_some(look), all: Vec::new() })
     };
     let mut t = lab("late-files", "claude");
     t.ran.there = true;

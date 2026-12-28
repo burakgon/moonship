@@ -564,7 +564,7 @@ fn worked(lab: &Lab, session: &str, (from, to): (f64, f64), files: &[(&str, &str
     let before = repo.take(&name, "before").unwrap();
     files.iter().for_each(|(path, text)| lab.write(path, text));
     let after = repo.take(&name, "after").unwrap();
-    let counts = Some((files.len() as u64, 1, 0));
+    let counts = Some((files.len() as u64, 1, 0).into());
     Stretch { terminal: 7, folder, from, to: Some(to), before: Some(before.tree), head: before.head, after: Some(after.tree), then: after.head, counts, ..Stretch::default() }
 }
 
