@@ -59,7 +59,7 @@ fn an_antigravity_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");
     assert!(more.contains(r#""text":"and more","files":[],"state":"sent","by":"Terminal""#) && more.contains(r#""grow":{"#), "{more}");
-    assert!(more.contains(r#""text":"You said: and more"}"#), "{more}");
+    assert!(more.contains(r#""text":"You said: and more","when":"#), "{more}");
     // What is said here is there, too, and is this chat's own.
     let sent = send(&mut client, "from the chat");
     let ours = turn(&mut client, "done");

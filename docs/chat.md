@@ -503,10 +503,11 @@ first line of the program says which part that is:
     {"hello":1, …, "part":{"from":3302,"more":true,"left":{"t-1f…":243}}}
 
 It is told without a gap from the place (`at`) `from` on, there is `more` before it, and of the turns in `left`, each with
-the number of its own steps, only these items are told: the turn, messages, the words that come next after a message and
-its last words, questions, notes, plans, and of the steps those that go on (a sub-agent's with all in it), that went wrong,
-that have pictures or whose output names a pull request. All of one comes when it is asked for, as it is opened
-(`{"do":"page","turn":ID}`). A turn that runs is told item by item, and so is one of which fewer than eight items could
+the number of its own steps, only these items are told: the turn, messages, the words that stay in sight of it (its
+`keeps`, 0.51), questions, notes, plans, and of the steps those that go on (a sub-agent's with all in it), that went wrong
+and were not put right, that have pictures or whose output names a pull request. All of one comes when it is asked for, as it is opened
+(`{"do":"page","turn":ID}`, and with `"group":true` all of those it belongs together with, 0.51: a part goes back to where
+the first of them begins). A turn that runs is told item by item, and so is one of which fewer than eight items could
 be left out. A program of before says nothing of a `part` and tells the last items as ever. A step at work that began
 before `from` is told as well, alone, without its turn: a client counts it with those that work, and draws its row once a
 page brings what is around it.
@@ -705,7 +706,9 @@ With a program of before, which tells no `todos`, it takes the `plan` of the tur
 All have `id`, `kind`, `at`. `turn` is the id of the turn they belong to. `in` names the step of a sub-agent they belong to.
 Ids are opaque and never reused in a chat. A queued message is a `user` item `waiting`; it keeps its id when it goes, and a
 `set` gives it its new `at`, after everything before it. The message that opens a turn comes before the `turn` item and
-has no `turn`; a message sent into a running turn has it.
+has no `turn`; a message sent into a running turn has it. `when` (0.51), since 1970, on every item but a turn: when it came
+about, a step or a text as it began, a message as it went, by the agent's own record where that says it, else by the
+program's clock. One read back from a record that does not say has none.
 
     user    {"text","files":[{"name","type","bytes","path","w"?,"h"?}],"state":"waiting|sending|sent|unsure|failed","why"?,"by"?,
             "unread"?}
@@ -805,6 +808,15 @@ has no `turn`; a message sent into a running turn has it.
             characters: "Run the tests of the parser", from what it says beside the command or in a comment over it. A
             client shows it as the step's line in the place of title and command, whatever language it is in, and the
             command itself once the step is opened or copied.
+            `"mended":STEP` (0.51) on one that went wrong, `failed` or with an `exit` other than 0: that later step of its
+            turn did the same again and went well: the same command or one for the same (`about`), the same file, the
+            same search; of tests and checks one at least as wide in the same folder, whatever words it was begun with.
+            It comes by `set` as the later one ends. Such a step is not counted as failed and is drawn as one that went
+            well; opened it says all it said.
+            `"again":{"of":STEP,"times":4,"add":9,"del":5}` (0.51) on an edit of a file that was edited before in the same
+            stretch: `of` is the first of them, `times` how many there are up to this one, `add` and `del` what they come
+            to. A stretch ends with words, a message, a question, a command or a sub-agent. A client draws one row for
+            all with the same `of`, by the last of them it holds: "Edited src/render.rs · 4 times +9 −5".
             `"background":true,"began"` for a step that goes on by itself (a sub-agent or a command started in the
             background, or moved there later): it stays `doing`, its turn ended or not, until the agent says how it
             ended; `ms` counts from `began`. A command's `out` and `exit` are then the end of what it printed. A
@@ -956,7 +968,10 @@ has no `turn`; a message sent into a running turn has it.
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
             `"of":"why"` (0.48), with no `turn`, before a turn the agent began by itself: what it went on for ("“Run the
-            tests” ended.", "“Look at the parser” sent a message.", "A hook asked it to go on."). `"of":"recap"` (0.48):
+            tests” ended.", "“Look at the parser” sent a message.", "A hook asked it to go on."); since 0.51 with the
+            `step` whose work came back, `"by":"hook"` where a hook of the person's held its answer back, and in chats
+            of an agent's own too. How that work ended, how long it took and what came of it stand on its step. A client
+            that knows `joins` draws no line for such a note where the turn after it has that. `"of":"recap"` (0.48):
             what the agent said the conversation stands at, as the person came back to it, in its own words behind
             "Recap: ". Claude Code's own words to the person, on a limit for one, are plain or warning notes in the turn
             they came in (0.48).
@@ -987,8 +1002,36 @@ has no `turn`; a message sent into a running turn has it.
             An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
-    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"access"?,"ran"?}
+    turn    {"began","ms"?,"end"?:"done|stopped|failed|unknown","files"?,"add"?,"del"?,"access"?,"ran"?,
+             "steps"?,"failed"?,"keeps"?:["i31","i40"],"parts"?:[{"from"?,"ms"?,"steps","failed"?}]}
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
+            Once it ended it says what a client needs to fold it, however much of it that client holds (0.51), and once
+            more where something of it is another later; while it runs it says none of this. `steps` are its own, without
+            those in a sub-agent, and `failed` how many of them are still wrong: none that was `mended`, none after which
+            another of the same kind went well, none that was stopped, refused or at work as the turn ended. `keeps` are
+            the `text` items that stay in sight once it is folded, in their order: its last words; the answer before
+            them, where the last are only a short note after it ("The watch is on."); the answer right before a message
+            that was sent into it, and the first words after one that say more than what comes next; and what an answered
+            question was asked after. A client that finds `keeps` follows it and works nothing out itself. `parts`, where
+            a message was sent into it, read, and something followed: the first is what was before, and each other has in
+            `from` the message it follows, with its own time (from that message on, to the next or to the end) and its own
+            counts. The line on top says the whole turn; under such a message a client folds by itself what follows it:
+            "Continued for 2 m · 14 steps". Two messages right behind each other part it once, under the last.
+            `"joins":TURN` (0.51) on a turn the agent began by itself, because work came back that one above had left going
+            in the background, or a hook of the person's held its answer back: the first of those it belongs together with.
+            To the person they are one: it was at it all the while. A message of theirs ends it, and so does a turn that
+            was stopped or failed; what comes back later stands by itself, and what comes back after that joins it. The
+            first of them says what all come to, `"whole":{"turns":3,"ms","steps","failed"?,"parts"?}`: from its
+            beginning to the true end of the last, waiting and all, with what one of them that runs has not added yet;
+            its own `ms`, `steps` and `parts` stay its own. `keeps` of each are then the words that stay of all: its last
+            ones no more, once the agent went on and said more, but for an answer, which stays. A client draws one fold
+            for them, by `whole`, with what set each going inside.
+            `"waits":{"agents":4,"commands"?:1,"since":MS}` (0.51) on the first of them, while the last is done, nobody wrote
+            since, and work goes on that will have the agent go on: its sub-agents, and tests or checks it runs in the
+            background, never a server. The turn is not over for the person then: its head goes on counting from its
+            `began`, and one line at its end says "Waiting for 4 sub-agents". It goes as the next turn begins, or five
+            seconds after the last of the work ended where the agent did not go on; `whole` says how long all took then.
+            What the state tells of the same ("Waiting for 4 agents", in `now`) is not said twice.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back; an agent over ACP once a sub-agent is): stopped, joined and waited for like any other.
             `"by":"plan"` (0.29) on one `failed`: its agent's plan ran out, which the chat shows as "Plan ran out" in the
@@ -1880,8 +1923,9 @@ before 0.29 refuses the request; one whose repository no longer has a tree says 
    the disk did not take never goes: it fails, "Could not keep it on disk." A message waits until the agent before is
    proven gone.
 2. An answer counts once, whoever gives it. Cards stay as a line: "Allowed cargo bench · you, on the iPhone".
-3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, and so does every
-   card of a turn that did not end done. A card still open when the turn is done belongs to work in the background: it
+3. However a turn ends (done, stopped, failed, lost), every open step and stream in it ends with it, a step as `stopped`
+   (0.51: also where the turn failed, of which the step at work knew nothing), and so does every card of a turn that did
+   not end done. A card still open when the turn is done belongs to work in the background: it
    stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends. Steps in
    the background and what is inside them go on past their turn, a card in one as well when the turn is stopped (0.38):
    they end when the agent says how, or with its process.

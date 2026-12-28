@@ -3,35 +3,16 @@
 //! of steps, and told one after the other they would stand between the
 //! person and what was said before them.
 
+use super::sight::{self, Marks};
 use super::{J, PAGE_BYTES, PAGE_MAX, Talk, wire};
 use std::collections::{HashMap, HashSet};
 
-/// In a sub-agent's step.
-const INSIDE: u8 = 1;
-/// In sight of its turn also while that is folded.
-const STAYS: u8 = 2;
-/// Goes on: a turn that runs, a step at work.
-const GOES: u8 = 4;
 /// A turn with fewer than these to leave out is told whole: there is
 /// nothing to win.
 const FEW: usize = 8;
 
-/// What `item` is to its turn, for that to be told folded without reading it
-/// again. What a client may show is told, whichever it is: of the steps those
-/// that go on, went wrong, have pictures or may tell of a pull request.
-pub(super) fn marks(item: &J) -> u8 {
-    let says = |key: &str| item.str(key).unwrap_or_default();
-    let inside = item.str("in").is_some();
-    let goes = if says("kind") == "turn" { item.get("end").is_none() } else { says("state") == "doing" || item.flag("open") };
-    let wrong = || matches!(says("state"), "failed" | "stopped" | "refused") || item.num("exit").is_some_and(|exit| exit != 0.0);
-    let stays = match says("kind") {
-        "text" => false,
-        "thought" => goes && !inside,
-        "step" => !item.arr("pictures").is_empty() || !inside && (goes || wrong() || says("out").contains("/pull/")),
-        _ => !inside,
-    };
-    (u8::from(inside) * INSIDE) | (u8::from(stays) * STAYS) | (u8::from(goes) * GOES)
-}
+/// Stands for the turn above one that belongs to it.
+const ABOVE: &str = "";
 
 /// How a turn is told.
 enum Fold {
@@ -55,13 +36,13 @@ pub(super) struct Part {
 }
 
 impl Talk {
-    fn marks_of(&self, index: usize) -> u8 {
+    pub(super) fn marks_of(&self, index: usize) -> Marks {
         let entry = &self.entries[index];
         if let Some(item) = &entry.item {
-            return marks(item);
+            return Marks::of(item);
         }
         entry.marks.get().unwrap_or_else(|| {
-            let read = entry.place.and_then(|place| self.journal.read(place)).map_or(0, |item| marks(&item));
+            let read = entry.place.and_then(|place| self.journal.read(place)).map_or_else(Marks::default, |item| Marks::of(&item));
             entry.marks.set(Some(read));
             read
         })
@@ -69,49 +50,44 @@ impl Talk {
 
     /// How the turn `id` is told, of which `inside` are the entries.
     fn fold(&self, id: &str, inside: &[usize]) -> Fold {
-        if self.ids.get(id).is_none_or(|&head| self.marks_of(head) & GOES != 0) {
+        if self.ids.get(id).is_none_or(|&head| self.marks_of(head).goes) {
             return Fold::Runs;
         }
-        let mut stays = HashSet::new();
-        // What was said into it is answered by the words that come next.
-        let (mut asked, mut last, mut steps) = (false, None, 0);
+        let (mut stays, mut own, mut steps) = (HashSet::new(), Vec::new(), 0);
         // Of a sub-agent that works on, all it did.
         let mut going = HashSet::new();
         for &index in inside {
             let (entry, marks) = (&self.entries[index], self.marks_of(index));
-            if marks & STAYS != 0 {
+            if marks.stays {
                 stays.insert(index);
             }
-            if marks & INSIDE != 0 {
+            if marks.inside {
                 if !going.is_empty() && self.item(&entry.id).is_some_and(|item| item.str("in").is_some_and(|step| going.contains(step))) {
                     stays.insert(index);
                     going.insert(entry.id.clone());
                 }
                 continue;
             }
-            match entry.kind.as_str() {
-                "step" => {
-                    steps += 1;
-                    if marks & GOES != 0 {
-                        going.insert(entry.id.clone());
-                    }
+            own.push((index, marks));
+            if entry.kind == "step" {
+                steps += 1;
+                if marks.goes {
+                    going.insert(entry.id.clone());
                 }
-                "user" => asked = true,
-                "text" => {
-                    if std::mem::take(&mut asked) {
-                        stays.insert(index);
-                    }
-                    last = Some(index);
-                }
-                _ => {}
             }
         }
-        stays.extend(last);
+        // Of one that belongs together with others only what stays of all.
+        let told = self.item(id).filter(|_| !self.sight.due.contains(id));
+        match told.as_ref().and_then(|turn| turn.get(sight::KEEPS)) {
+            Some(J::Arr(keeps)) => stays.extend(keeps.iter().filter_map(|id| self.ids.get(id.as_str()?).copied())),
+            _ => stays.extend(sight::keeps(&own)),
+        }
         if inside.len() - stays.len() < FEW { Fold::Whole } else { Fold::Folded(stays, steps) }
     }
 
     /// The entries before `end` for a client that folds finished turns:
-    /// about `count`, and back to where the turn begins that they end in.
+    /// about `count`, and back to where the turn begins that they end in, with
+    /// those above it belongs to.
     pub(super) fn shown_before(&self, end: usize, count: usize) -> Part {
         let mut turns: HashMap<&str, Vec<usize>> = HashMap::new();
         for (index, entry) in self.entries.iter().enumerate() {
@@ -148,8 +124,9 @@ impl Talk {
                 wanted.push(start);
             }
             if head {
-                within = within.filter(|within| *within != turn);
-            } else if !matches!(fold, Fold::Runs) && self.marks_of(start) & INSIDE == 0 {
+                let begins = |within: &str| within == turn || within == ABOVE;
+                within = if self.marks_of(start).joins { Some(ABOVE) } else { within.filter(|within| !begins(within)) };
+            } else if !matches!(fold, Fold::Runs) && !self.marks_of(start).inside {
                 within = Some(turn);
             }
         }
@@ -162,7 +139,7 @@ impl Talk {
     pub(super) fn fitting(&self, wanted: &[usize]) -> (Vec<J>, usize) {
         let (mut items, mut bytes, mut out) = (Vec::new(), 0, 0);
         for (n, &index) in wanted.iter().enumerate().rev() {
-            let Some(item) = self.item(&self.entries[index].id).map(|item| wire(&item)) else { continue };
+            let Some(item) = self.item(&self.entries[index].id).map(|item| wire(&self.as_counted(item))) else { continue };
             let size = item.text().len();
             if !items.is_empty() && bytes + size > PAGE_BYTES {
                 out = n + 1;
@@ -198,14 +175,17 @@ impl Talk {
         J::obj().with("from", from).with("more", start > 0).with("left", left)
     }
 
-    /// All of one turn, or what of it stands before `end`: the last of it
-    /// that one answer has room for, and whether more is before that.
-    pub(super) fn whole_turn(&self, turn: &str, end: usize, count: usize) -> Result<J, String> {
-        if !self.ids.get(turn).is_some_and(|&head| self.entries[head].kind == "turn") {
-            return Err("There is no such turn.".into());
-        }
-        let all = self.entries[..end].iter().enumerate();
-        let all: Vec<usize> = all.filter(|(_, entry)| entry.id == turn || entry.turn.as_deref() == Some(turn)).map(|(index, _)| index).collect();
+    /// All of one turn, or of all it belongs together with (`group`), or what
+    /// of that stands before `end`: the last of it that one answer has room
+    /// for, and whether more is before that.
+    pub(super) fn whole_turn(&self, turn: &str, group: bool, end: usize, count: usize) -> Result<J, String> {
+        let head = self.ids.get(turn).copied().filter(|&head| self.entries[head].kind == "turn").ok_or("There is no such turn.")?;
+        let heads = if group { self.group(turn) } else { vec![head] };
+        let turns: HashSet<&str> = heads.iter().map(|&head| self.entries[head].id.as_str()).collect();
+        // With what stands between them.
+        let between = heads[0]..heads[heads.len() - 1];
+        let is = |index: usize, entry: &super::Entry| turns.contains(entry.id.as_str()) || entry.turn.as_deref().map_or_else(|| between.contains(&index), |turn| turns.contains(turn));
+        let all: Vec<usize> = self.entries[..end].iter().enumerate().filter(|(index, entry)| is(*index, entry)).map(|(index, _)| index).collect();
         let from = all.len().saturating_sub(count.max(1));
         let (items, out) = self.fitting(&all[from..]);
         Ok(J::obj().with("items", J::Arr(items)).with("more", from + out > 0))
@@ -233,7 +213,7 @@ mod tests {
                     (_, 9) => r#""state":"done","pictures":[{"type":"image/png","w":4,"h":4}]"#,
                     _ => r#""state":"done","exit":0"#,
                 };
-                t.put(request(&format!(r#"{{"id":"s{turn}-{step}","kind":"step","verb":"run","title":"Ran","what":"make","turn":"t{turn}",{more}}}"#)));
+                t.put(request(&format!(r#"{{"id":"s{turn}-{step}","kind":"step","verb":"run","title":"Ran","what":"make {step}","turn":"t{turn}",{more}}}"#)));
             }
             t.put(request(&format!(r#"{{"id":"m{turn}","kind":"user","text":"And this?","state":"sent","turn":"t{turn}"}}"#)));
             t.put(request(&format!(r#"{{"id":"b{turn}","kind":"text","text":"That, too.","turn":"t{turn}"}}"#)));

@@ -325,7 +325,7 @@ fn a_message_that_a_typed_pi_had_taken_and_not_read_as_its_terminal_closed_is_sh
     let (_, first) = Client::reach(&ms, &pi_terminal(&ms, &["--session", TYPED]));
     let first = first.join("\n");
     let shown = item(&first, &taken).unwrap_or_else(|| panic!("{first}"));
-    assert!(shown.contains(r#""text":"read this next""#) && shown.contains(r#""state":"failed","why":"It was not sent.""#), "{shown}");
+    assert!(shown.contains(r#""text":"read this next""#) && shown.contains(r#""state":"failed""#) && shown.contains(r#""why":"It was not sent.""#), "{shown}");
 }
 
 /// A message not sent that a chat took in is kept again when that chat

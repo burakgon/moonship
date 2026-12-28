@@ -23,6 +23,7 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod going_on;
+mod joins;
 mod moved;
 pub use moved::{LEFT, ON_ITS_WAY, files_then};
 mod not_sent;
@@ -30,6 +31,8 @@ mod not_sent;
 pub use going_on::reset_came;
 pub mod now;
 mod ran;
+mod replies;
+mod sight;
 mod subagents;
 mod there;
 pub use there::STAYED;
@@ -215,8 +218,8 @@ struct Entry {
     place: Option<(u64, u32)>,
     /// The item in memory says more than its last line.
     dirty: bool,
-    /// What it is to its turn (`folded::marks`), once that was looked at.
-    marks: std::cell::Cell<Option<u8>>,
+    /// What it is to its turn, once that was looked at.
+    marks: std::cell::Cell<Option<sight::Marks>>,
 }
 
 #[derive(Debug)]
@@ -344,6 +347,10 @@ pub struct Talk {
     ran: ran::Notes,
     /// The files of the project by their names, for a minute.
     names: super::paths::Kept,
+    /// And for what stays in sight of each and is counted of it, and which of
+    /// them belong together.
+    sight: sight::Sight,
+    joins: joins::Joins,
     /// The agent's list of what it does that stands over the field.
     list: Option<todos::List>,
     /// What the agent does now, and what each of its sub-agents.
@@ -550,6 +557,8 @@ impl Talk {
             times: None,
             ran: ran::Notes::default(),
             names: super::paths::Kept::default(),
+            sight: sight::Sight::default(),
+            joins: joins::Joins::default(),
             list: None,
             now: now::Now::default(),
             subagents: subagents::Subagents::default(),
@@ -691,8 +700,12 @@ impl Talk {
         // Its agent is gone, with what went on in the background.
         let turns = self.entries.iter().rev().filter(|entry| entry.kind == "turn").take(BEHIND);
         changes.extend(turns.filter_map(|entry| super::ran::unheard(&self.item(&entry.id)?)));
+        let waited = self.waited();
         for item in changes {
             self.put(item);
+        }
+        if let Some(turn) = waited {
+            self.put_made(turn);
         }
         if !self.lined().is_empty() {
             self.hold(RESTARTED);
@@ -910,6 +923,8 @@ impl Talk {
     }
 
     pub fn take_out(&mut self) -> Vec<String> {
+        self.waits_still();
+        self.counts_again();
         std::mem::take(&mut self.out)
     }
 
@@ -932,11 +947,14 @@ impl Talk {
     /// (one still streaming is told only).
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
-        let item = self.accessed(self.carry(item));
+        let item = if std::mem::take(&mut self.sight.made) { item } else { self.carry(item) };
+        let item = self.accessed(item);
         let item = self.name_pictures(item);
         let Some(item) = self.normalize(item) else { return false };
+        let item = self.joined(item);
         let item = self.subagents.keeps(item);
         let item = self.came(item);
+        let item = self.in_sight(item);
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
         let kind = item.str("kind").unwrap_or_default().to_owned();
@@ -960,9 +978,9 @@ impl Talk {
         let wire = wire(&item);
         self.line(J::obj().with("set", J::Arr(vec![wire])));
         let n = self.n;
-        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, marks: Some(folded::marks(&item)).into() };
+        let entry = Entry { id: id.clone(), kind: kind.clone(), at, turn, n, item: Some(item.clone()), place, dirty: streams, marks: Some(sight::Marks::of(&item)).into() };
         let new = !self.ids.contains_key(&id);
-        let mut before = None;
+        let (mut before, mut was) = (None, None);
         match self.ids.get(&id).copied() {
             Some(index) => {
                 let moved = self.entries[index].at != at;
@@ -970,6 +988,7 @@ impl Talk {
                 if place.is_none() {
                     self.entries[index].place = old.place;
                 }
+                was = old.marks.get();
                 before = old.item.or_else(|| old.place.filter(|_| kind == "turn").and_then(|place| self.journal.read(place)));
                 if moved {
                     let entry = self.entries.remove(index);
@@ -992,6 +1011,8 @@ impl Talk {
         self.gone.retain(|(g, _)| *g != id);
         self.after_put(&item, new);
         self.ran_note(&item, before.as_ref(), new);
+        self.sight_note(&item, was, before.as_ref());
+        self.joins_note(&item, was, before.as_ref());
         let held = kind != "user" || self.message_is(&item);
         held && (streams || place.is_some())
     }
@@ -1112,7 +1133,7 @@ impl Talk {
         }
         let noted = [super::ran::PART, super::ran::TAME, super::ran::ENDED, super::ran::HERE].map(&mut take);
         self.ran.told(&id, noted);
-        self.now.wrote(take(now::WROTE));
+        let wrote = take(now::WROTE);
         if take(unread::WAITED).is_some() {
             self.waited = Some(id.clone());
         }
@@ -1122,6 +1143,13 @@ impl Talk {
             None if kind == "turn" || kind == "user" => None,
             None => known.and_then(|k| k.1).or(parent).or_else(|| self.running.clone()),
         };
+        if kind != "turn" && !members.iter().any(|(key, _)| key == "when") {
+            let state = members.iter().find(|(key, _)| key == "state").and_then(|(_, state)| state.as_str());
+            if let Some(when) = self.came_about(&id, &kind, state, wrote.as_ref().and_then(J::as_num)) {
+                members.push(("when".to_owned(), J::Num(when.round())));
+            }
+        }
+        self.now.wrote(wrote);
         self.note_id(&id, at);
         let mut first = vec![("id".to_owned(), J::Str(id)), ("kind".to_owned(), J::Str(kind)), ("at".to_owned(), J::Num(at))];
         if let Some(turn) = turn {
@@ -1146,6 +1174,22 @@ impl Talk {
             item.set("cut", cut);
         }
         Some(self.in_short(item))
+    }
+
+    /// When an item came about that is told without that: as it was told
+    /// first, else when its agent wrote it down, else now, where it is said or
+    /// done now. A message that waited, when it goes.
+    fn came_about(&self, id: &str, kind: &str, state: Option<&str>, wrote: Option<f64>) -> Option<f64> {
+        let wrote = wrote.filter(|when| *when > 0.0);
+        // What a client sends is said now, also where the rest is read back.
+        let now = || if kind == "user" && matches!(state, Some("waiting" | "sending")) { Some(js::now_ms()) } else { self.ran.now() };
+        let Some(entry) = self.ids.get(id).map(|&index| &self.entries[index]) else { return wrote.or_else(now) };
+        let goes = |old: &J| kind == "user" && old.str("state") == Some("waiting") && state != Some("waiting");
+        match &entry.item {
+            Some(old) if goes(old) => wrote.or_else(now),
+            Some(old) => old.num("when").or(wrote),
+            None => wrote.or_else(|| self.journal.read(entry.place?)?.num("when")),
+        }
     }
 
     /// An item with its command as a line has it.
@@ -1287,8 +1331,10 @@ impl Talk {
                     item.remove("open");
                     true
                 }
+                // Its turn ended with it at work, however that was: nothing
+                // says that this step failed.
                 Some("step") if item.str("state") == Some("doing") => {
-                    item.set("state", if end == "failed" || end == "unknown" { "failed" } else { "stopped" });
+                    item.set("state", "stopped");
                     true
                 }
                 // A request still open when the turn is done belongs to work
@@ -1848,6 +1894,7 @@ impl Talk {
         }
         self.line(J::obj().with("gone", J::Arr(gone.iter().map(|entry| J::Str(entry.id.clone())).collect())));
         let n = self.n;
+        self.sight_gone(&gone.iter().map(|entry| (entry.id.clone(), entry.turn.clone())).collect::<Vec<_>>());
         self.gone.extend(gone.into_iter().map(|entry| (entry.id, n)));
         self.hold_unsent();
         all
@@ -1898,7 +1945,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -1923,6 +1970,7 @@ impl Talk {
         };
         self.later.tick(now, agent);
         self.names.tick(now);
+        self.joins.tick(now);
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -2181,7 +2229,7 @@ impl Talk {
         let mut bytes = 0;
         for (k, (&index, &to)) in wanted.iter().zip(&to).enumerate() {
             if let Some(item) = self.item(&self.entries[index].id) {
-                let item = wire(&item);
+                let item = wire(&self.as_counted(item));
                 bytes += item.text().len();
                 batch.push(item);
             }
@@ -2198,9 +2246,10 @@ impl Talk {
         lines
     }
 
-    /// Where the turns are that the entries at `these` came in, and the steps
-    /// of the sub-agents they are inside of, each in its turn: without them a
-    /// client cannot tell what belongs together, and they may be far before.
+    /// Where the turns are that the entries at `these` came in, with the first
+    /// of those they belong to, and the steps of the sub-agents they are
+    /// inside of, each in its turn: without them a client cannot tell what
+    /// belongs together, and they may be far before.
     fn around(&self, these: &[usize]) -> Vec<usize> {
         let mut found = Vec::new();
         let mut look = these.to_vec();
@@ -2208,7 +2257,8 @@ impl Talk {
             let entry = &self.entries[index];
             let parent = self.item(&entry.id).and_then(|item| item.str("in").and_then(|step| self.ids.get(step).copied()));
             let turn = entry.turn.as_ref().and_then(|turn| self.ids.get(turn).copied());
-            for index in parent.into_iter().chain(turn) {
+            let first = (entry.kind == "turn" && self.marks_of(index).joins).then(|| self.ids.get(&self.first_of(&entry.id)).copied()).flatten();
+            for index in parent.into_iter().chain(turn).chain(first) {
                 if !found.contains(&index) {
                     found.push(index);
                     look.push(index);
@@ -3104,7 +3154,7 @@ impl Talk {
         };
         let count = request.num("count").map_or(40, |c| c.max(0.0) as usize).min(PAGE_MAX);
         if let Some(turn) = request.str("turn") {
-            return self.whole_turn(turn, end, count);
+            return self.whole_turn(turn, request.flag("group"), end, count);
         }
         if request.flag("folded") {
             return Ok(self.folded_page(end, count));

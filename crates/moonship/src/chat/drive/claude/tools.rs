@@ -74,9 +74,20 @@ pub(in crate::chat) fn written_over(command: &str) -> Option<String> {
 
 /// What a step is called where another one speaks of it: Claude's words on
 /// it, else what it is done to.
-pub(in crate::chat::drive) fn called(item: &J) -> String {
+pub(in crate::chat) fn called(item: &J) -> String {
     let said = item.str("about").or_else(|| item.str("what")).unwrap_or_default();
     line(said.lines().next().unwrap_or_default()).unwrap_or_default()
+}
+
+/// That the work called `name` ended, as `how`, for the line which says why its
+/// agent goes on.
+pub(in crate::chat) fn ended(name: &str, how: Option<&str>) -> String {
+    match how {
+        _ if name.is_empty() => "Work in the background ended.".into(),
+        Some("failed") => format!("“{name}” failed."),
+        Some("killed" | "stopped") => format!("“{name}” was stopped."),
+        _ => format!("“{name}” ended."),
+    }
 }
 
 /// The task a tool is about that stops one or looks at one.

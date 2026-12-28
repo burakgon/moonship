@@ -314,12 +314,12 @@ fn a_message_sent_into_a_turn_is_read_once_its_answer_is_whole_and_a_stop_ends_t
     // The message is read as a turn of its own, never unsure, and the answer
     // before it is there to its end.
     assert!(turn.contains(&format!(r#""id":"{steer}","kind":"user""#)) && turn.contains(r#""state":"sent""#) && !turn.contains("unsure"), "{turn}");
-    assert!(turn.contains(r#""text":"Working to its end"}"#) && turn.contains(r#""end":"done""#), "{turn}");
+    assert!(turn.contains(r#""text":"Working to its end","when":"#) && turn.contains(r#""end":"done""#), "{turn}");
     assert!(!turn.contains(r#""end":"stopped""#) && !turn.contains(r#""of":"cut""#), "{turn}");
     send(&mut client, "wait again");
     client.until(|l| l.contains(r#""text":"Working""#));
     let ended = client.ask_lines(r#"{"do":"stop"}"#).join("\n") + &quiet(&mut client);
-    assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""text":"Working"}"#), "{ended}");
+    assert!(ended.contains(r#""end":"stopped""#) && ended.contains(r#""text":"Working","when":"#), "{ended}");
     assert!(log(&ms).contains("request interrupt"));
 }
 
@@ -555,7 +555,7 @@ fn a_lost_agent_is_said_and_what_it_may_have_read_is_unsure_and_never_sent_again
     let (ms, _, mut client) = claude_chat();
     let id = send(&mut client, "unsure of this");
     let lost = quiet(&mut client);
-    assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure","why":"It may have arrived.""#), "{lost}");
+    assert!(lost.contains(&format!(r#""id":"{id}","kind":"user""#)) && lost.contains(r#""state":"unsure""#) && lost.contains(r#""why":"It may have arrived.""#), "{lost}");
     assert!(lost.contains("Claude Code ended unexpectedly (exit status 4)") && lost.contains(r#""end":"failed""#), "{lost}");
     // Held is told only while something waits to go.
     assert!(!lost.contains(r#""held""#), "{lost}");
@@ -648,7 +648,7 @@ fn a_failed_turn_says_why_in_plain_words_and_goes_on_with_a_press() {
     let went = client.ask_lines(&format!(r#"{{"do":"act","id":"note-{note}","action":"carry-on"}}"#)).join("\n");
     let went = went + &client.until(|l| l.contains("You said: Go on where you left off.")).join("\n");
     // What helped is over: nothing is left to press.
-    assert!(went.contains(r#""failure":{"kind":"busy","status":529}}"#), "{went}");
+    assert!(went.contains(r#""failure":{"kind":"busy","status":529},"when":"#), "{went}");
     quiet(&mut client);
     send(&mut client, "fails server");
     let server = quiet(&mut client);
@@ -746,7 +746,7 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
     Command::new("kill").args(["-9", &pid]).status().unwrap();
     let lost = quiet(&mut window);
     assert!(lost.contains("Claude Code ended unexpectedly (signal 9).") && lost.contains(r#""end":"failed""#), "{lost}");
-    assert!(lost.contains(r#""text":"Working"}"#), "what it said before it died stays: {lost}");
+    assert!(lost.contains(r#""text":"Working","when":"#), "what it said before it died stays: {lost}");
     let read = ms.ok(&["chat", "read", &id, "--json"]);
     assert_eq!(read.matches("wait for the window").count(), 1, "{read}");
     assert_eq!(log(&ms).matches("turn wait for the window").count(), 1);

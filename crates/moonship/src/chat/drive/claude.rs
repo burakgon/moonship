@@ -1532,7 +1532,8 @@ impl Claude {
         for id in open {
             let Some(tool) = self.tools.remove(&id) else { continue };
             let mut item = tool.item;
-            item.set("state", if how == "failed" { "failed" } else { "stopped" });
+            // However the turn ended, nothing says that this step failed.
+            item.set("state", "stopped");
             self.events.push(Event::Set(item));
         }
         self.blocks.clear();

@@ -319,7 +319,7 @@ fn codex_asks_about_a_repository_nobody_trusted_and_reads_its_own_record_as_stri
     assert!(shown.contains(&format!(r#""what":"{}""#, repo.display())) && shown.contains("Codex can read, change and run files here"), "{shown}");
     let ask = asked.split(r#""asks":[""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
     let refused = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny"}}"#)).join("\n");
-    assert!(refused.contains("Codex was not started. Its folder is not trusted.") && refused.contains(r#""state":"failed","why":"It was not sent.""#), "{refused}");
+    assert!(refused.contains("Codex was not started. Its folder is not trusted.") && refused.contains(r#""state":"failed""#) && refused.contains(r#""why":"It was not sent.""#), "{refused}");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!log(&ms).contains("thread/start"), "{}", log(&ms));
     // A yes lets them go once.

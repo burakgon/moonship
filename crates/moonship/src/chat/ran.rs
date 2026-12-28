@@ -170,10 +170,12 @@ struct Run {
     how: How,
     said: Said,
     /// The tests it named as failed that none has named as passed since,
-    /// whether it named each that failed, and the packages it was of.
+    /// whether it named each that failed, and the packages it was of; and the
+    /// step that named the last of them as passed.
     fails: BTreeSet<String>,
     named: bool,
     among: BTreeSet<String>,
+    healed: Option<String>,
     exit: Option<i64>,
     ms: Option<f64>,
     began: Option<f64>,
@@ -863,7 +865,24 @@ impl Seen {
         let lines = ends::plain(printed(item));
         for run in self.runs.iter_mut().filter(|run| !run.fails.is_empty()) {
             names::heal(&mut run.fails, &run.among, what, &lines);
+            if run.fails.is_empty() {
+                run.healed = item.str("id").map(str::to_owned);
+            }
         }
+    }
+
+    /// The steps in which a test or a check failed that all went through later,
+    /// each with the step in which the last of them did.
+    fn mended(&self) -> Vec<(String, String)> {
+        let mut steps: BTreeMap<&str, Option<(f64, &str)>> = BTreeMap::new();
+        for run in self.runs.iter().filter(|run| run.how == How::Failed) {
+            let again = |later: &&Run| later.at > run.at && later.step != run.step && later.how == How::Passed && later.scope.covers(&run.scope);
+            let healed = || run.healed.as_deref().and_then(|step| self.runs.iter().find(|later| later.step == step));
+            let by = self.runs.iter().find(again).or_else(healed).map(|later| (later.at.0, later.step.as_str()));
+            let step = steps.entry(run.step.as_str()).or_insert(by);
+            *step = step.zip(by).map(|(one, other)| if other.0 > one.0 { other } else { one });
+        }
+        steps.into_iter().filter_map(|(step, by)| Some((step.to_owned(), by?.1.to_owned()))).collect()
     }
 
     /// Takes in one run, but for one of which nobody says that a test ran: how
@@ -895,6 +914,7 @@ impl Seen {
             said,
             named: !fails.is_empty(),
             among: names::packages(item.str("what").unwrap_or_default()),
+            healed: None,
             fails,
             exit,
             ms: ms.filter(|_| took),
@@ -1311,6 +1331,21 @@ pub fn clips(item: &J, here: Option<&str>, folder: &str) -> Vec<J> {
     let sizes = super::pictures::sizes(&paths);
     let told = |(path, bytes): (std::path::PathBuf, Option<u64>)| Some(J::obj().with("step", item.str("id").unwrap_or_default()).with("path", path.display().to_string()).with("bytes", bytes?));
     paths.into_iter().zip(sizes).filter_map(told).collect()
+}
+
+/// Which of these steps failed in a test or a check that went through in a
+/// later one, each with that: in the same folder, of at least as much. `stands`
+/// is the folder their agent's shell stood in as they began.
+pub fn mended(agent: &str, folder: &str, own: &[(String, String, Kind)], steps: &[Step], stands: &str) -> Vec<(String, String)> {
+    let facts = Facts { agent, end: "done", files: None, look: None, ended: None, steps: Vec::new(), asks: Vec::new(), later: Vec::new(), folder, repositories: &|| &[], clips: Vec::new(), own, tests: &|| false, hooked: &|_| false };
+    look(&facts, steps, &mut stands.to_owned()).mended()
+}
+
+/// Whether a step runs a test or a check, whatever became of it.
+pub fn checks(item: &J, folder: &str) -> bool {
+    let run = item.str("verb") == Some("run") && item.str("by") != Some("you");
+    let parts = || line::apart(item.str("what").unwrap_or_default(), &End::Hidden(Why::Untold), &mut String::new(), folder, &[]);
+    run && parts().is_some_and(|parts| parts.iter().any(|part| part.check.is_some()))
 }
 
 /// Whether the steps of a turn hold a run of tests, whatever became of it:

@@ -769,9 +769,9 @@ impl Transcript {
         let origin = record.get("origin").cloned().unwrap_or_default();
         if origin.str("kind") == Some("task-notification") || words.starts_with("<task-notification>") {
             self.next(record);
-            let why = self.news(&words);
+            let (why, step) = (self.news(&words), self.told_of(&words));
             self.notice(&words, when);
-            self.goes_on(&uuid, &why, when);
+            self.goes_on(&uuid, &why, step, when);
             return;
         }
         if origin.str("kind") == Some("peer") {
@@ -782,19 +782,20 @@ impl Transcript {
                 None if origin.str("senderTaskId").is_some() => "A sub-agent sent a message.".into(),
                 None => "Another agent sent a message.".into(),
             };
-            self.goes_on(&uuid, &why, when);
+            let step = origin.str("senderTaskId").and_then(|task| self.of_task(task));
+            self.goes_on(&uuid, &why, step, when);
             self.wrote(&uuid, &origin, who, when);
             return;
         }
         if origin.str("kind") == Some("auto-continuation") {
             self.next(record);
-            self.goes_on(&uuid, "The usage limit was over, so it went on by itself.", when);
+            self.goes_on(&uuid, "The usage limit was over, so it went on by itself.", None, when);
             return;
         }
         // A hook of the person's held its answer back.
         if record.flag("isMeta") && words.starts_with("Stop hook feedback:") {
             self.next(record);
-            self.goes_on(&uuid, "A hook asked it to go on.", when);
+            self.goes_on(&uuid, HOOK, None, when);
             return;
         }
         if words.starts_with("<bash-") {
@@ -1042,12 +1043,27 @@ impl Transcript {
     }
 
     /// Claude goes on by itself where no turn runs, for `why`: that is said
-    /// where a message of the person would stand.
-    fn goes_on(&mut self, uuid: &str, why: &str, when: f64) {
+    /// where a message of the person would stand, with the `step` whose work
+    /// came back.
+    fn goes_on(&mut self, uuid: &str, why: &str, step: Option<String>, when: f64) {
         if self.turn.is_none() {
-            self.set(J::obj().with("id", format!("w-{uuid}")).with("kind", "note").with("tone", "plain").with("text", why).with("of", "why"));
+            let note = J::obj().with("id", format!("w-{uuid}")).with("kind", "note").with("tone", "plain").with("text", why).with("of", "why");
+            self.set(match step {
+                Some(step) => note.with("step", step),
+                None if why == HOOK => note.with("by", "hook"),
+                None => note,
+            });
             self.begin(format!("t-{uuid}"), when);
         }
+    }
+
+    /// The step whose work a notice of Claude's says to be over.
+    fn told_of(&self, words: &str) -> Option<String> {
+        tag(words, "status")?;
+        // It was heard to have ended as that was written down, and before
+        // Claude read it.
+        let rested = || self.rested.get(tag(words, "task-id")?).map(|(step, _)| step.clone());
+        self.step_of(words).map(str::to_owned).or_else(|| self.noticed(words)).or_else(rested)
     }
 
     /// What a notice of Claude's says of which work, before it is taken in.
@@ -1055,13 +1071,11 @@ impl Transcript {
         let step = self.noticed(words).and_then(|id| self.steps.get(&id));
         let name = step.map(|open| tools::called(&open.item)).filter(|name| !name.is_empty());
         let name = name.or_else(|| tag(words, "summary").and_then(quoted).and_then(tools::line));
-        let Some(name) = name else { return "Work in the background ended.".into() };
+        let name = name.unwrap_or_default();
         match (tag(words, "status"), tag(words, "event")) {
-            (Some("failed"), _) => format!("“{name}” failed."),
-            (Some("completed"), _) if tag(words, "summary").is_some_and(tools::waits) => format!("“{name}” waits for its own work in the background."),
-            (Some("killed" | "stopped"), _) => format!("“{name}” was stopped."),
-            (None, Some(event)) if !event.trim_start().starts_with("[Monitor expired") => format!("News of “{name}”."),
-            _ => format!("“{name}” ended."),
+            (Some("completed"), _) if !name.is_empty() && tag(words, "summary").is_some_and(tools::waits) => format!("“{name}” waits for its own work in the background."),
+            (None, Some(event)) if !name.is_empty() && !event.trim_start().starts_with("[Monitor expired") => format!("News of “{name}”."),
+            (how, _) => tools::ended(&name, how),
         }
     }
 
@@ -1435,6 +1449,10 @@ impl Transcript {
     }
 }
 
+const WHEN: &str = "when";
+/// Why Claude goes on where a hook of the person's held its answer back.
+const HOOK: &str = "A hook asked it to go on.";
+
 /// What a reader tells of many lines, brought together: each item once, as
 /// it ended up, in the order they began.
 #[derive(Debug, Default)]
@@ -1450,7 +1468,12 @@ impl Ended {
                 Event::Set(item) => {
                     let id = item.str("id").unwrap_or_default().to_owned();
                     match self.at.get(&id) {
-                        Some(&i) => self.items[i] = item,
+                        // It came about when it was told first; a message,
+                        // when it was read.
+                        Some(&i) => {
+                            let when = [WHEN, WROTE].iter().find_map(|key| self.items[i].num(key)).filter(|when| *when > 0.0 && item.get(WHEN).is_none() && item.str("kind") != Some("user"));
+                            self.items[i] = when.map(|when| item.clone().with(WHEN, when)).unwrap_or(item);
+                        }
                         None => {
                             self.at.insert(id, self.items.len());
                             self.items.push(item);
@@ -2477,6 +2500,11 @@ mod tests {
             ]
         );
         assert!(items.iter().any(|item| item.str("in") == Some("p-p1")) && items.iter().any(|item| item.str("tone") == Some("warn")));
+        // Whose work it goes on with, and that a hook held it back, is said by
+        // more than words.
+        let whose = |item: &J| Some(format!("{}: {} {}", item.str("id")?, item.str("step").unwrap_or("-"), item.str("by").unwrap_or("-")));
+        let whose: Vec<String> = items.iter().filter(|item| item.str("of") == Some("why")).filter_map(whose).collect();
+        assert_eq!(whose, ["w-p2: - -", "w-n1: t1 -", "w-n2: - -", "w-n3: - -", "w-n4: - hook", "w-p3: - -"]);
     }
 
     #[test]

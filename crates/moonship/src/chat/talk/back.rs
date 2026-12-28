@@ -137,7 +137,7 @@ impl Talk {
         let Some(old) = item.str("id").and_then(|id| self.ids.get(id)).and_then(|&k| self.entries.get(k)).and_then(|e| e.item.clone().or_else(|| self.journal.read(e.place?))) else {
             return item;
         };
-        for key in CARRIED {
+        for key in CARRIED.into_iter().chain(super::sight::COUNTED).chain(super::joins::TOLD) {
             if item.get(key).is_none()
                 && let Some(value) = old.get(key)
             {

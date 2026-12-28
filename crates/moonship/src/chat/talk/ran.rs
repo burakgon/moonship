@@ -298,6 +298,7 @@ impl Talk {
     /// Makes the records that are due, but of turn `last`, whose files may
     /// still come.
     pub fn records(&mut self, last: Option<&str>) {
+        self.checks_again(false);
         if !self.ran_owed() {
             return;
         }
@@ -347,7 +348,7 @@ impl Talk {
     }
 
     /// A step with what is noted of it.
-    fn noted(&self, item: J) -> Step {
+    pub(super) fn noted(&self, item: J) -> Step {
         let id = item.str("id").unwrap_or_default();
         let ended = self.ran.ended.get(id);
         Step { part: self.ran.part.contains(id), tame: self.ran.tame.contains(id), began: self.ran.began.get(id).copied(), ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(id).cloned(), until: ended.map(|ended| ended.until), item }
@@ -377,8 +378,7 @@ impl Talk {
         let others = since.iter().take_while(|entry| until > next && entry.at < until).filter(|entry| entry.kind == "step").filter(of_later);
         let later = others.filter_map(|entry| Some(self.noted(self.item(&entry.id)?))).collect();
         let clips = steps.iter().filter(|step| step.item.str("state") == Some("done")).flat_map(|step| ran::clips(&step.item, step.here.as_deref(), &folder)).collect();
-        let stood = self.ran.stands.as_ref().filter(|_| self.ran.fresh <= self.ran.stood);
-        let mut stands = self.ran.here.get(&id).or(stood).cloned().unwrap_or_else(|| if self.ran.there { "?".to_owned() } else { folder.clone() });
+        let mut stands = self.stands_at(&id);
         // As it began, for when it is made again.
         self.ran.here.entry(id.clone()).or_insert_with(|| stands.clone());
         let tests = || self.has_tests(together);
@@ -415,6 +415,13 @@ impl Talk {
             None => drop(item.remove(RAN)),
         }
         item
+    }
+
+    /// Where the agent's shell stood as turn `turn` began.
+    pub(super) fn stands_at(&self, turn: &str) -> String {
+        let stood = self.ran.stands.as_ref().filter(|_| self.ran.fresh <= self.ran.stood);
+        let unknown = || if self.ran.there { "?" } else { self.head.str("folder").unwrap_or_default() }.to_owned();
+        self.ran.here.get(turn).or(stood).cloned().unwrap_or_else(unknown)
     }
 
     /// Whether a hook may have run tests that no step tells of: one of the

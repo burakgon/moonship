@@ -407,7 +407,7 @@ fn a_chat_tells_a_client_what_it_holds_then_each_change_and_an_answer_counts_onc
     assert!(late.contains("Ada's iPhone answered it already"), "{late}");
     answered.extend(phone.until(|l| l.contains(r#""phase":"quiet""#)));
     let ended = answered.join("\n");
-    assert!(ended.contains(r#""state":"answered","answer":{"by":"Ada's iPhone","choice":"allow""#), "{ended}");
+    assert!(ended.contains(r#""state":"answered","when":"#) && ended.contains(r#""answer":{"by":"Ada's iPhone","choice":"allow""#), "{ended}");
     assert!(ended.contains(r#""end":"done""#) && ended.contains(r#""text":"Done.""#), "{ended}");
     // One that comes back in the same epoch hears what changed since, only.
     let epoch = field(hello, "epoch").unwrap();

@@ -125,6 +125,11 @@ impl Now {
         when
     }
 
+    /// The steps at work.
+    pub fn at_work(&self) -> impl Iterator<Item = &str> {
+        self.began.keys().map(String::as_str)
+    }
+
     /// As it is told.
     pub fn told(&self) -> Option<&J> {
         self.does.as_ref().map(|(.., told)| told)
