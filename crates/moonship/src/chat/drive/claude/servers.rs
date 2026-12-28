@@ -240,9 +240,15 @@ impl Claude {
 
     /// The turn ends before its message was read, and `messages` are still the
     /// person's to send.
-    fn not_sent(&mut self, messages: Vec<String>, how: &'static str) {
-        for line in messages {
-            if let Some((item, _)) = J::parse(&line).and_then(|line| self.sent.remove(line.str("uuid")?)) {
+    pub(super) fn not_sent(&mut self, messages: Vec<String>, how: &'static str) {
+        // The last first: each has what it took along back before those that
+        // came after it.
+        let uuids: Vec<String> = messages.iter().filter_map(|line| J::parse(line)?.str("uuid").map(str::to_owned)).collect();
+        for uuid in uuids.iter().rev() {
+            self.ran_comes_back(uuid);
+        }
+        for uuid in uuids {
+            if let Some((item, _)) = self.sent.remove(&uuid) {
                 self.events.push(Event::NotSent(item));
             }
         }

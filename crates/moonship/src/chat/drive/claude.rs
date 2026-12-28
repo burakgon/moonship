@@ -830,14 +830,13 @@ impl Claude {
             "started" if !*started => {
                 *started = true;
                 let item = item.clone();
-                self.events.push(Event::Sent(item));
-                self.own_turn(uuid);
-                self.taken();
+                self.is_read(uuid, item);
             }
             "cancelled" | "discarded" | "refused" if !*started => {
                 // Never read: it goes back to the head of the queue.
                 let item = item.clone();
                 self.sent.remove(uuid);
+                self.ran_comes_back(uuid);
                 self.events.push(Event::Unread(item));
             }
             "completed" | "cancelled" | "discarded" => {
@@ -845,6 +844,14 @@ impl Claude {
             }
             _ => {}
         }
+    }
+
+    /// Claude has read the message `uuid`, which stands as `item`.
+    fn is_read(&mut self, uuid: &str, item: String) {
+        self.ran_is_read(uuid);
+        self.events.push(Event::Sent(item));
+        self.own_turn(uuid);
+        self.taken();
     }
 
     fn user(&mut self, frame: &J) {
@@ -855,9 +862,7 @@ impl Claude {
             {
                 *started = true;
                 let item = item.clone();
-                self.events.push(Event::Sent(item));
-                self.own_turn(&uuid);
-                self.taken();
+                self.is_read(&uuid, item);
             }
             return;
         }
@@ -1680,7 +1685,12 @@ impl Claude {
         // Before it was ready nothing was written to it: what it was given
         // was not sent. After, it may have arrived.
         let started = was_ready;
-        for (_, item) in unconfirmed {
+        for (uuid, item) in unconfirmed {
+            if started {
+                self.ran_is_read(&uuid);
+            } else {
+                self.ran_comes_back(&uuid);
+            }
             self.events.push(if started { Event::Unsure(item) } else { Event::NotSent(item) });
         }
         self.held.clear();
@@ -1786,7 +1796,7 @@ impl Driver for Claude {
         }
         let text = format!("{}{words}", message.text);
         // What lines run with ! printed meanwhile, as Claude Code gives it.
-        let mut text = self.with_ran(text);
+        let mut text = self.with_ran(&uuid, text);
         if !message.steer
             && let Some(words) = self.of_repositories(message)
         {
@@ -2190,6 +2200,7 @@ impl Driver for Claude {
         self.booted = None;
         self.held.clear();
         self.sent.clear();
+        self.parity.went.clear();
         true
     }
 }

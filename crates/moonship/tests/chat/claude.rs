@@ -378,6 +378,28 @@ fn a_stop_takes_back_what_was_not_read_and_nothing_of_it_is_lost() {
     assert!(said.find("turn /etc/hosts is wrong") < said.find("turn and that"), "{said}");
 }
 
+/// What a line of one's own printed goes along with the message after it, and
+/// once more where a stop took that back unread.
+#[test]
+fn what_a_line_of_ones_own_printed_goes_again_with_a_message_a_stop_took_back() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "build and never move");
+    client.until(|l| l.contains(r#""what":"make""#));
+    let ran = |line: &String| line.contains(r#""by":"you""#) && line.contains(r#""state":"done""#);
+    if !client.ask_lines(r#"{"do":"shell","command":"echo two failed"}"#).iter().any(ran) {
+        client.until(|line| ran(&line.to_owned()));
+    }
+    send(&mut client, "mend that");
+    let given = "<bash-input>echo two failed</bash-input>\n<bash-stdout>two failed\n</bash-stdout><bash-stderr></bash-stderr>\n\nmend that";
+    logged(&ms, &format!("steer next {given}"));
+    let paused = |line: &String| line.contains(r#""phase":"quiet""#) && line.contains(r#""held":"Paused since you stopped it.""#);
+    if !client.ask_lines(r#"{"do":"stop"}"#).iter().any(paused) {
+        client.until(|line| paused(&line.to_owned()));
+    }
+    client.ask(r#"{"do":"go"}"#);
+    logged(&ms, &format!("turn {given}"));
+}
+
 /// A message sent into a turn that asks something is read once that is
 /// answered, and takes the question from nobody.
 #[test]

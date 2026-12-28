@@ -34,6 +34,9 @@ pub(super) struct Parity {
     /// What lines run since the last message printed, as Claude Code writes
     /// them down for its model: given with the next message.
     ran: Vec<String>,
+    /// Of it, what went with a message that Claude has not read yet, by the
+    /// message's uuid.
+    pub(super) went: HashMap<String, Vec<String>>,
     /// What Claude Code said of itself: its version, the account, the
     /// sub-agents it lists, its style of answering.
     pub(super) version: Option<String>,
@@ -72,16 +75,36 @@ fn bash_said(command: &str, out: &str, err: &str) -> String {
 }
 
 impl Claude {
-    /// The words of a message as Claude is given them: what lines run
-    /// since the last said first.
-    pub(super) fn with_ran(&mut self, text: String) -> String {
+    /// The words of the message `uuid` as Claude is given them: what lines
+    /// run since the last said first.
+    pub(super) fn with_ran(&mut self, uuid: &str, text: String) -> String {
         if self.parity.ran.is_empty() {
             return text;
         }
-        let mut said = std::mem::take(&mut self.parity.ran).join("\n");
-        said.push_str("\n\n");
-        said.push_str(&text);
+        let ran = std::mem::take(&mut self.parity.ran);
+        let said = format!("{}\n\n{text}", ran.join("\n"));
+        self.parity.went.insert(uuid.to_owned(), ran);
         said
+    }
+
+    /// Claude has the message `uuid`, or may have it: what went with it is
+    /// not given once more.
+    pub(super) fn ran_is_read(&mut self, uuid: &str) {
+        self.parity.went.remove(uuid);
+    }
+
+    /// The message `uuid` goes another time: so does what went with it,
+    /// before what was run since.
+    pub(super) fn ran_comes_back(&mut self, uuid: &str) {
+        if let Some(ran) = self.parity.went.remove(uuid) {
+            self.parity.ran.splice(..0, ran);
+        }
+    }
+
+    /// Another conversation begins: what was run in this one is not for it.
+    fn forgets_what_ran(&mut self) {
+        self.parity.ran.clear();
+        self.parity.went.clear();
     }
 
     /// What `initialize` told of Claude Code that the panels show.
@@ -256,7 +279,7 @@ impl Claude {
         self.tried_fresh = false;
         self.tried_resume = false;
         self.used = 0.0;
-        self.parity.ran.clear();
+        self.forgets_what_ran();
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", "no".into()));
         // The copy it was to go on in after a going back is not of this one.
@@ -289,7 +312,7 @@ impl Claude {
         self.tried_fresh = false;
         self.tried_resume = false;
         self.used = 0.0;
-        self.parity.ran.clear();
+        self.forgets_what_ran();
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", if self.begun { "yes" } else { "no" }.into()));
         self.events.push(Event::State(J::obj().with("context", J::Null)));
@@ -568,5 +591,29 @@ mod tests {
     #[test]
     fn a_line_run_with_a_bang_is_given_to_claude_as_claude_code_writes_it_down() {
         assert_eq!(bash_said("ls", "a\nb", ""), "<bash-input>ls</bash-input>\n<bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>");
+    }
+
+    /// It goes along with the next message, and with the next again where
+    /// that came back unread: before what was run since.
+    #[test]
+    fn what_own_lines_printed_goes_along_until_claude_has_read_it() {
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+        let goes = |claude: &mut Claude, uuid: &str, ran: &str| {
+            claude.parity.ran.extend((!ran.is_empty()).then(|| ran.to_owned()));
+            claude.sent.insert(uuid.into(), (uuid.into(), false));
+            claude.with_ran(uuid, "Mend it".into())
+        };
+        let is = |claude: &mut Claude, uuid: &str, state: &str| claude.frame(&format!(r#"{{"type":"command_lifecycle","command_uuid":"{uuid}","state":"{state}"}}"#));
+        assert_eq!(goes(&mut claude, "first", "one failed"), "one failed\n\nMend it");
+        claude.parity.ran.push("two failed".into());
+        is(&mut claude, "first", "cancelled");
+        assert_eq!(goes(&mut claude, "second", ""), "one failed\ntwo failed\n\nMend it");
+        // Stopped before Claude Code was ready for it.
+        claude.not_sent(vec![r#"{"type":"user","uuid":"second"}"#.into()], "stopped");
+        assert_eq!(goes(&mut claude, "third", ""), "one failed\ntwo failed\n\nMend it");
+        for state in ["started", "cancelled"] {
+            is(&mut claude, "third", state);
+        }
+        assert_eq!(goes(&mut claude, "fourth", ""), "Mend it");
     }
 }
