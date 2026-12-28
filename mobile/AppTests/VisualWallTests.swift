@@ -260,7 +260,8 @@ import WebKit
         window.isHidden = true
     }
 
-    /// A press on a link goes where one in an answer does, and only a person's: at most one in a second.
+    /// A press on a link goes where one in an answer does, and only a person's: a click that a script makes is
+    /// nobody's, also one of ours, and leads no farther than to a part of the page. A finger's cannot be made here.
     @Test func onlyAPersonsPressLeadsOut() async throws {
         var led = [URL]()
         let page = "<a id=a href='https://orbit.example/a'>a</a><a id=b href='moonship://pair'>b</a><a id=c href='#c'>c</a>"
@@ -269,16 +270,14 @@ import WebKit
         for _ in 0..<1_200 where !web.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
         for name in ["b", "c", "a", "a"] {
             _ = await Self.said(web, "(document.getElementById('\(name)').click(), '')")
-            // One that is pressed takes the place of one that is not answered yet.
+            // One that is clicked takes the place of one that is not answered yet.
             try await Task.sleep(for: .milliseconds(40))
         }
-        for _ in 0..<100 where led.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(led.map(\.absoluteString) == ["https://orbit.example/a"])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(led.isEmpty)
         #expect(await Self.said(web, "location.hash") == "#c")
         web.close()
-        // A script that presses one is nobody.
-        led = []
+        // Nor is a script of the page anybody.
         let runs = try await view(
             ChatVisualTests.document(page + "<script>onload = () => { for (const one of document.links) one.click(); document.body.dataset.done = 'yes' }</script>", runs: true),
             tells: tells)
