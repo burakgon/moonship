@@ -148,6 +148,9 @@ pub(super) enum Said {
     /// and how.
     Question(J),
     Over(J),
+    /// A dialog that asks the person for leave comes to stand there, and what
+    /// for.
+    Asks(J),
     /// What was asked with this number is done, or why not.
     Answer(u64, Result<J, String>),
     /// The line is gone, and what was asked over it is not answered.
@@ -278,6 +281,8 @@ impl Line {
                 all.push(Said::Question(said));
             } else if said.str("over").is_some() {
                 all.push(Said::Over(said));
+            } else if said.str("asks").is_some() {
+                all.push(Said::Asks(said));
             }
         }
         all
@@ -309,6 +314,9 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+    /// What it can do, as it says that.
+    const CAN: &str = r#"["show","compact","context","prompt","answer","asks"]"#;
 
     struct Code {
         child: Child,
@@ -346,7 +354,9 @@ mod tests {
             let mut code = Code::begin(Some("/opt/moonship"))?;
             code.does(r#"{"does":"start"}"#);
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
-            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt","answer"],"model":"claude-opus-5-6"}"#);
+            let mut here = code.said();
+            assert_eq!(here.remove("can").map(|can| can.text()).as_deref(), Some(CAN));
+            assert_eq!(here.text(), r#"{"model":"claude-opus-5-6"}"#);
             Some(code)
         }
 
@@ -605,7 +615,7 @@ mod tests {
         while !said.last().is_some_and(ended) {
             said.extend(code.next().get("said").cloned());
         }
-        assert_eq!((said[0].arr("can").len(), said[1].str("typed")), (5, Some("Begin with this")));
+        assert_eq!((said[0].get("can").map(J::text).as_deref(), said[1].str("typed")), (Some(CAN), Some("Begin with this")));
         assert_eq!((said[2].str("begins"), said[2].str("model"), said[2].str("effort")), (Some("t1.0"), Some("claude-opus-5-6"), Some("max")));
         // What comes while one goes goes with the next.
         let words: String = said[3..].iter().flat_map(|said| said.arr("pieces")).filter_map(|piece| piece.as_arr().get(1)?.as_str()).collect();
@@ -733,6 +743,43 @@ mod tests {
         assert_eq!(code.next().text(), r#"{"shows":"toolu_2"}"#);
         code.does(r#"{"does":"answers","id":"toolu_2","result":{"answers":{}}}"#);
         assert_eq!(code.next().text(), r#"{"called":"toolu_2","came":{"result":{"answers":{}}}}"#);
+    }
+
+    /// Told as it comes to stand there, by a mod that takes no part in it: what
+    /// it draws and what may be done are Claude Code's alone.
+    #[test]
+    fn what_leave_is_asked_for_is_told_whole_and_nothing_is_done_about_it() {
+        let Some(mut code) = Code::with_line() else { return };
+        code.asks(r#"{"do":"asks"}"#, 9000.);
+        assert_eq!(code.answer().unwrap(), J::Null, "nothing yet");
+        let mut leave = |id: &str, agent: &str, more: &str| {
+            code.does(&format!(r#"{{"does":"checks","tool":"Bash","tool_use_id":"{id}","input":{{"command":"ls"}}{agent}}}"#));
+            assert_eq!(code.next().text(), r#"{"checked":{"behavior":"ask"}}"#);
+            code.does(&format!(r#"{{"does":"renders","tool":"Bash","tool_use_id":"{id}","input":{{"command":"ls"}}{more}}}"#));
+            let (said, came) = heard(&mut code, 2);
+            assert_eq!(came[0].text(), r#"{"rendered":"Ask"}"#);
+            code.asks(r#"{"do":"asks"}"#, 9000.);
+            assert_eq!(code.answer().unwrap(), J::from(id));
+            said[0].text()
+        };
+        assert_eq!(leave("toolu_1", "", r#","reason":"ls needs approval.""#), r#"{"asks":"toolu_1","tool":"Bash","input":{"command":"ls"},"reason":"ls needs approval.","folder":"/w/orbit"}"#);
+        // A sub-agent's says whose it is, and is in a folder of its own.
+        assert_eq!(leave("toolu_2", r#","agentId":"a1""#, r#","plugin":"tidy""#), r#"{"asks":"toolu_2","tool":"Bash","input":{"command":"ls"},"plugin":"tidy","agent":"a1"}"#);
+        // What is too long for a line is known by its id alone.
+        code.does(&format!(r#"{{"does":"renders","tool":"Write","tool_use_id":"toolu_3","input":{{"content":"{}"}}}}"#, "x".repeat(2_000_001)));
+        assert_eq!(code.next().text(), r#"{"rendered":"Ask"}"#);
+        code.asks(r#"{"do":"asks"}"#, 9000.);
+        assert_eq!(code.answer().unwrap(), J::from("toolu_3"));
+        // Before the line is open it waits with the rest.
+        let mut code = Code::begin(Some("/opt/moonship")).unwrap();
+        code.is(r#""opens":300"#);
+        code.does(r#"{"does":"start"}"#);
+        code.does(r#"{"does":"renders","tool":"Bash","tool_use_id":"toolu_4","input":{"command":"ls"}}"#);
+        let mut said = J::Null;
+        while said.str("asks").is_none() {
+            said = code.next().get("said").cloned().unwrap_or_default();
+        }
+        assert_eq!(said.str("asks"), Some("toolu_4"));
     }
 
     #[test]

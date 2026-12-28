@@ -25,6 +25,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod allows;
 mod asked;
 mod chosen;
 pub mod goes;
@@ -133,11 +134,12 @@ pub struct Follow {
     /// Status there had been by then.
     runs: Option<(u64, f64)>,
     worked: Option<rests::Worked>,
-    /// The card of what the Terminal asks, while it asks; and those of
-    /// what the mod says is asked.
+    /// The card of what the Terminal asks, while it asks; those of what the
+    /// mod says is asked; and what it says leave is asked for.
     card: Option<J>,
     asked: u32,
     raced: raced::Raced,
+    allows: allows::Allows,
     state: J,
     out: VecDeque<Out>,
     /// The answers of what the Terminal asks, as its screen showed them
@@ -231,6 +233,7 @@ impl Follow {
             card: None,
             asked: 0,
             raced: raced::Raced::default(),
+            allows: allows::Allows::default(),
             state: J::obj(),
             out: VecDeque::new(),
             menu: None,
@@ -305,6 +308,7 @@ impl Follow {
         if told.session != self.told.session {
             if !self.told.session.is_empty() {
                 self.none_raced();
+                self.none_to_allow();
                 // What the old conversation said last is read before the new one.
                 self.grow();
                 self.reader.finish("done");
@@ -327,6 +331,10 @@ impl Follow {
         self.ends_at_rest(Instant::now());
         self.opening_is_no_work();
         if anew {
+            self.asking = Some(self.told.reports);
+        }
+        // The mod told of it before the Status did.
+        if asks && self.asking != Some(self.told.reports) && self.is_told_already() {
             self.asking = Some(self.told.reports);
         }
         if asks && self.asking != Some(self.told.reports) {
@@ -389,6 +397,7 @@ impl Follow {
         self.none_shown(ELSEWHERE);
         self.none_measured();
         self.none_raced();
+        self.none_to_allow();
         let mut chosen = std::mem::take(&mut self.chosen);
         chosen.elsewhere();
         self.runs_as(told.pid);
@@ -560,11 +569,11 @@ impl Follow {
             return;
         }
         let Some(menu) = screen.as_ref().and_then(prompt::menu) else { return };
-        if self.menu.as_ref().is_some_and(|before| !before.same(&menu)) {
+        if self.menu.as_ref().is_some_and(|before| !before.same(&menu)) || self.asks_another(&menu) {
             self.asked_there();
             return self.ask_card();
         }
-        let (Some(card), Some(until)) = (self.card.as_ref(), self.looking) else {
+        let Some(until) = self.looking.filter(|_| self.card.is_some()) else {
             self.menu = Some(menu);
             return;
         };
@@ -573,20 +582,17 @@ impl Follow {
             self.menu = Some(menu);
             return;
         }
-        // Not drawn whole yet, or not to be seen whole.
-        let Some(body) = menu.body.clone() else { return };
-        let mut choices = Vec::new();
-        for (number, words) in &menu.answers {
-            let id = number.to_string();
-            match words.as_deref() {
-                Some("Yes") => choices.push(J::obj().with("id", id).with("name", "Allow").with("main", true)),
-                Some("No") => choices.push(J::obj().with("id", id).with("name", "Don’t Allow").with("no", true)),
-                Some(words) if words.starts_with("Yes, ") => choices.push(J::obj().with("id", id).with("name", words).with("standing", true)),
-                _ => {}
-            }
+        // The mod has all of it, however little the screen shows.
+        if let Some(card) = self.allow_whole(&menu) {
+            self.looking = None;
+            self.events.push(Event::Set(card.clone()));
+            (self.card, self.menu) = (Some(card), Some(menu));
+            return;
         }
+        // Not drawn whole yet, or not to be seen whole.
+        let (Some(body), Some(mut card)) = (menu.body.clone(), self.card.clone()) else { return };
+        let choices = allows::choices(&menu);
         self.looking = None;
-        let mut card = card.clone();
         card.remove("what");
         match (menu.command.clone(), menu.change.clone()) {
             (Some((command, about)), _) => {
@@ -1305,14 +1311,15 @@ impl Driver for Follow {
         let menu = self.menu.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id") && !c.arr("choices").is_empty())).ok_or("Answer it in the Terminal.")?;
         let number: u32 = answer.str("choice").and_then(|c| c.parse().ok()).ok_or("That is not one of the choices.")?;
         if !prompt::menu(&self.screen()?).is_some_and(|now| now.same(&menu)) || !menu.answers.iter().any(|(n, _)| *n == number) {
-            return Err("The Terminal asks something else now.".into());
+            return Err(allows::ANOTHER.into());
         }
+        self.is_last(ask, &menu)?;
         self.write(number.to_string().as_bytes())?;
         // Claude Code drops a key that comes right as its question does, so
         // that nobody allows what they did not read yet: it asks on then,
         // and its card stays to be answered.
         let until = Instant::now() + SHOWS;
-        while self.screen().ok().as_ref().and_then(prompt::menu).is_some_and(|now| now.same(&menu)) {
+        while self.screen().ok().as_ref().and_then(prompt::menu).is_some_and(|now| now.same(&menu) && !now.moved(&menu)) && !self.is_past(ask) {
             if Instant::now() >= until {
                 return Err("The Terminal did not take the answer.".into());
             }

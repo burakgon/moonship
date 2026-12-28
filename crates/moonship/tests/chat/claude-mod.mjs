@@ -34,7 +34,7 @@ for (const module of modules) {
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
 // question is open. `heavy`: how long a compaction takes.
 // `opens`: how long the program takes to begin.
-const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0, mode: "default", prints: "" };
+const now = { session: "one", folder: "/w/orbit", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0, mode: "default", prints: "" };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const free = () => {
     if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
@@ -68,6 +68,7 @@ const $ = {
     state: { get: async ({ plugin, key }) => ({ value: plugin === "engine" && key === "mode" ? now.mode : undefined, version: 1 }) },
     session: {
         id: async () => now.session,
+        cwd: async () => now.folder,
         model: async () => "claude-opus-5-6",
         load: async (what) => {
             free();
@@ -144,6 +145,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             );
             break;
         }
+        // What each call may do is looked up before leave is asked for it.
+        case "checks": print({ checked: await around("tool.check", what, async () => ({ behavior: "ask" })) }); break;
+        case "renders": print({ rendered: await around("ui.render", { component: "Ask", props: what }, async (e) => e.component) }); break;
         case "answers": dialogs.get(what.id).answer({ result: what.result }); break;
         case "escapes": dialogs.get(what.id).stops.abort(); break;
         case "fails": dialogs.get(what.id).fail(new Error("the tool ended")); break;

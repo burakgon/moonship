@@ -917,3 +917,7 @@ It exports once it goes on with this one.
 The chat said something unreadable.
 The chat did not tell all of it.
 Export it again.
+Do you want to proceed?
+Claude requested permissions to
+The following parts require approval
+The path is inside the working directories for this session

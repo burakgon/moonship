@@ -2661,3 +2661,5 @@ A moment: what the message before it goes with is still being chosen.	Bir dakika
 “%s” could not be chosen.	“%s” seçilemedi.
 It goes with %s, which can only be chosen between two answers: it goes next.	%s ile gidecek ve bu ancak iki yanıt arasında seçilebilir: sırada o var.
 Claude Code did not take the answer.	Claude Code yanıtı almadı.
+Read this file?	Bu dosya okunsun mu?
+From the plugin %s	%s eklentisinden

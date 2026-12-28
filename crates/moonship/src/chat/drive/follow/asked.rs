@@ -1,6 +1,7 @@
 //! Claude Code's own questions on a card, and the answer to one: pressed and
 //! typed in the Terminal as a person would, each key once the screen shows
 //! what the one before it did.
+use super::allows::ANOTHER as ELSE;
 use super::{Follow, HELD, SHOWS, pasted, shows};
 use crate::chat::drive::alone::{AGAIN, TRIES};
 use crate::chat::drive::asks::{self, Asks, Question, Sight};
@@ -16,7 +17,6 @@ const LOOK: Duration = Duration::from_millis(15);
 /// Claude Code drops a Return that comes too soon after a paste into one of
 /// its dialogs: some at 30 ms, none from 60 ms on.
 const PASTED: Duration = Duration::from_millis(150);
-const ELSE: &str = "The Terminal asks something else now.";
 const UNSENT: &str = "There is an unsent answer in the Terminal.";
 const NOT_TAKEN: &str = "The Terminal did not take the answer.";
 

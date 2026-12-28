@@ -132,6 +132,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `annotations` it was answered with there, or with `"gone":true` after an Esc or a stop. A follower that comes later is
   told of each that is open. The screen is not read for a question the mod told of. Where the line ends before one is over,
   its card is `gone` and the dialog is read off the screen again, as in a Claude Code without the mod.
+  What it asks leave for is said as its dialog comes to stand there (0.52, where `can` has "asks"): `{"asks":ID,"tool",
+  "input","reason"?,"plugin"?,"agent"?,"folder"?}`, ID its call's, `input` whole, `folder` where a command of the
+  conversation's own goes. The mod takes no part in it: over the line no leave is given and none refused, and none of its
+  hooks stands on the question. `{"do":"asks"}` is answered with the ID of the dialog that came last: right before the
+  follower presses a key it knows by that that the card's own stands there still. One that comes later is told of the last.
   The order is the transcript's, always (0.51). Claude Code writes a part of an answer down only once that is whole, and
   a moment late, so what the mod told stands at the end of the chat until then, and what the transcript brings meanwhile
   gets an `at` before it, behind all that the transcript had: nothing that stands there moves, and nothing goes and comes
@@ -1032,16 +1037,24 @@ program's clock. One read back from a record that does not say has none.
             {"id":"terminal","name":"Show Terminal"} shows that Terminal; a card without choices is answered only
             there, its title what is asked and `why` the answers ("Tea · Coffee").
             Of Claude Code in a Terminal:
-            - An approval is its dialog as the screen shows it (`code`, for a command the command alone, with what else
-              the dialog says in `why`), with the answers it has there (their ids its numbers; "Allow", "Don’t Allow",
-              and those that allow more whole as `standing`). It is never what Claude Code wrote down: that may be
-              another command, one that still runs while a sub-agent asks for its own. Until the dialog is on the
-              screen, and where the screen or the dialog itself does not show all of what is asked, the card has the
-              words of the Status in `what`, and no answers. `"drawn":true`: the line breaks of `code` are the screen's,
-              and no sign says that they belong to it; a command that Claude Code wrote down with the same signs has its
-              own. A change to a file is a `diff` too, with the file in `what`, where the rows of its dialog tell the
-              number and the sign of each line; where they leave anything open, they stand in `code` as they are. Words
-              with an answer are a message of their own, sent once the prompt is back.
+            - An approval has all that leave is asked for, where Moonship's mod is in it (0.52), however little of it the
+              Terminal has room for: the whole command, the whole change as a `diff`, all that another tool is given,
+              its `step`, and of a sub-agent's `in`. `why` has what the dialog says beside that, or Claude Code's own
+              reason where it says nothing. The answers are the dialog's, given there by their keys as ever, each only
+              while that very dialog stands there: the next that looks the same is another ask. One that the screen has
+              no room for is given there. What the mod told is taken only where the screen shows the same, or the Status
+              names it.
+            - Without the mod, or with one of before 0.52, an approval is its dialog as the screen shows it (`code`, for
+              a command the command alone, with what else the dialog says in `why`), with the answers it has there
+              (their ids its numbers; "Allow", "Don’t Allow", and those that allow more whole as `standing`). It is
+              never what Claude Code wrote down: that may be another command, one that still runs while a sub-agent asks
+              for its own. Until the dialog is on the screen, and where the screen or the dialog itself does not show
+              all of what is asked, the card has the words of the Status in `what`, and no answers. `"drawn":true`: the
+              line breaks of `code` are the screen's, and no sign says that they belong to it; a command that Claude
+              Code wrote down with the same signs has its own. A change to a file is a `diff` too, with the file in
+              `what`, where the rows of its dialog tell the number and the sign of each line; where they leave anything
+              open, they stand in `code` as they are. Words with an answer are a message of their own, sent once the
+              prompt is back.
             - Claude Code's own questions stand on one `choose` card, all of them at once and whole, as in a chat of its
               own, where Moonship's mod is in it (0.52): `asked-` and the id of the call is the card's id, and what
               Claude Code wrote down of it later is the same card. They stand in the Terminal, too. The first answer

@@ -899,7 +899,7 @@ fn dialog(ms: &Moonship, id: &str, says: &str, rows: &str) {
 
 /// Under what a dialog asks about: its question, before the answers, and its
 /// keys.
-const PROCEED: &str = "╌\n\n Do you want to proceed?\n tab to amend · esc to cancel";
+pub(super) const PROCEED: &str = "╌\n\n Do you want to proceed?\n tab to amend · esc to cancel";
 
 /// A command that Claude was let run goes on, written down and in sight over
 /// the dialog, while a sub-agent asks for one of its own, which is written

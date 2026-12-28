@@ -55,6 +55,14 @@ pub struct Menu {
     pub command: Option<(String, String)>,
     /// The change of one that asks to edit or write a file.
     pub change: Option<Change>,
+    /// What it asks about, row by row as the screen shows it, and whether from
+    /// its first row on: one that is higher than the screen is cut at its top.
+    pub shows: Vec<String>,
+    pub first: bool,
+    /// What it says beside that: why it asks, in sentences.
+    pub beside: Vec<String>,
+    /// Whether all of its answers are on the screen, and its keys below them.
+    pub all: bool,
     /// The size of the screen it stands on.
     size: (u16, u16),
 }
@@ -89,6 +97,22 @@ impl Menu {
         told(self) == told(other)
     }
 
+    /// Whether the screen shows another part of a dialog than `other` has, and
+    /// be it one that looks the same but for that.
+    pub fn moved(&self, other: &Menu) -> bool {
+        self.size == other.size && self.shows != other.shows
+    }
+
+    /// Whether what the screen shows of the dialog is `words`: all of them, or
+    /// their end where it is cut at its top. How they were broken over rows, or
+    /// that a blank stood there, is not told by it.
+    pub fn is_of(&self, words: &str) -> bool {
+        let barred = self.shows.iter().all(|row| row.trim_start().starts_with('│'));
+        let shown: String = self.shows.iter().map(|row| if barred { row.replacen('│', "", 1) } else { row.clone() }).collect();
+        let (shown, words) = (bare(&shown), bare(words));
+        !shown.is_empty() && if self.first { shown == words } else { words.ends_with(&shown) }
+    }
+
     /// Whether the dialog asks for `command`, sign by sign: its rows end
     /// where the command's lines do, or where the next word had no room. The
     /// spaces at a row's end are not seen.
@@ -118,9 +142,26 @@ impl Menu {
     }
 }
 
+/// `words` without their blanks.
+pub(super) fn bare(words: &str) -> String {
+    words.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 /// A row that tells the dialog shows only part of what it holds.
 fn folded(text: &str) -> bool {
     text.contains("more lines") || text.contains("ctrl+o to expand") || (text.contains("… +") && text.contains(" lines")) || (text.trim_start().starts_with('↑') && text.contains("more line"))
+}
+
+/// The words by which a dialog says that it leaves out some of what it asks
+/// about: beside that, and in its place.
+const BESIDE: [&str; 8] = ["cannot be shown", "too large to", "show all of", "more than one place", "edit text only", "only the new contents", "not previewed", "approving will"];
+const SAID: [&str; 3] = ["deny unless expected", "approval withheld", "One-time Yes only"];
+
+/// Whether `rows` have one of these words, wherever the screen broke them.
+fn have(rows: &[String], said: &[&str]) -> bool {
+    let plain = |words: &str| words.chars().filter(|c| !c.is_whitespace() && *c != '│').collect::<String>();
+    let words = plain(&rows.concat());
+    said.iter().any(|said| words.contains(&plain(said)))
 }
 
 /// Whether a dialog that stands on the screen whole says itself that it
@@ -128,20 +169,12 @@ fn folded(text: &str) -> bool {
 /// or made in more places than the one it shows. Its `rows` are all but its
 /// answers, down to its keys.
 fn partial(rows: &[String], cols: usize) -> bool {
-    // Beside what it asks about, and in its place.
-    const BESIDE: [&str; 8] = ["cannot be shown", "too large to", "show all of", "more than one place", "edit text only", "only the new contents", "not previewed", "approving will"];
-    const SAID: [&str; 3] = ["deny unless expected", "approval withheld", "One-time Yes only"];
-    let has = |rows: &[String], said: &[&str]| {
-        let plain = |words: &str| words.chars().filter(|c| !c.is_whitespace() && *c != '│').collect::<String>();
-        let words = plain(&rows.concat());
-        said.iter().any(|said| words.contains(&plain(said)))
-    };
     let shown = between(rows, cols);
     let (above, below) = shown.map_or((rows, &rows[..0]), |(open, close)| (&rows[..open], &rows[close + 1..]));
     // A change to a file is shown in rows with their numbers.
     let file = rows.iter().find(|t| !t.trim().is_empty()).is_some_and(|t| ["Edit file", "Create file", "Overwrite file", "Edit notebook"].iter().any(|name| t.trim().starts_with(name)));
     let numbered = shown.is_some_and(|(open, close)| rows[open + 1..close].iter().any(|t| t.trim_start().starts_with(|c: char| c.is_ascii_digit())));
-    has(rows, &SAID) || has(above, &BESIDE) || has(below, &BESIDE) || (file && !numbered)
+    have(rows, &SAID) || have(above, &BESIDE) || have(below, &BESIDE) || (file && !numbered)
 }
 
 /// The dashed rows what a dialog asks about stands between.
@@ -472,9 +505,17 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
     // The dialog from its upper rule down to its keys: whole unless it is
     // folded, goes on above the screen or leaves something out.
     let text = |k: usize| row(screen, k, 0).0;
-    let keys = (at..rows).find(|&k| text(k).contains("esc to cancel")).map_or(rows, |k| k + 1);
-    let whole = (0..asks).rev().find(|&at| rule(screen, at)).map(|top| (top + 1..asks).map(text).collect::<Vec<_>>()).filter(|above| {
-        let all: Vec<String> = above.iter().cloned().chain((at..keys).map(text)).collect();
+    let ends = (at..rows).find(|&k| text(k).contains("esc to cancel"));
+    let keys = ends.map_or(rows, |k| k + 1);
+    let under: Vec<String> = (at..keys).map(text).collect();
+    let above = (0..asks).rev().find(|&at| rule(screen, at)).map(|top| (top + 1..asks).map(text).collect::<Vec<_>>());
+    // Higher than the screen, it counts what is out of sight over it, and has
+    // an arrow at an answer behind which there are more.
+    let (over, more) = (under.iter().any(|t| t.trim_start().starts_with('↑') && folded(t)), under.iter().any(|t| t.trim_start().starts_with('↓')));
+    let seen = if over { (0..asks).map(text).collect() } else { above.clone().unwrap_or_default() };
+    let (shows, first, beside) = told(&seen, over, cols);
+    let whole = above.filter(|above| {
+        let all: Vec<String> = above.iter().chain(&under).cloned().collect();
         !all.iter().any(|t| folded(t)) && !partial(&all, cols)
     });
     let command = whole.as_deref().and_then(|rows| command(rows, cols));
@@ -488,7 +529,33 @@ pub fn menu(screen: &Screen) -> Option<Menu> {
         });
         lines.collect::<Vec<_>>().join("\n").trim_matches('\n').to_owned()
     });
-    Some(Menu { question, answers, body, command, change, size: screen.size() })
+    let all = ends.is_some() && !more && answers.iter().all(|(_, words)| words.is_some());
+    Some(Menu { question, answers, body, command, change, shows, first, beside, all, size: screen.size() })
+}
+
+/// Of the `rows` of a dialog over its question: those of what it asks about,
+/// whether they are all there, and what it says beside them. Where it is cut at
+/// its top (`over`), the first of its two dashed rows is out of sight, and what
+/// is long stands behind a bar.
+fn told(rows: &[String], over: bool, cols: usize) -> (Vec<String>, bool, Vec<String>) {
+    // How it is changed that this is asked is said for its keys, and that some
+    // of it is left out for the screen alone.
+    let beside = |rows: &[String]| -> Vec<String> {
+        let hints = [" to update rules", " to update hooks"];
+        let said = sentences(&rows.iter().map(|t| if hints.iter().any(|hint| t.trim_end().ends_with(hint)) { String::new() } else { t.clone() }).collect::<Vec<_>>(), cols);
+        said.into_iter().filter(|one| ![&BESIDE[..], &SAID[..]].iter().any(|words| have(std::slice::from_ref(one), words))).collect()
+    };
+    if let Some((open, close)) = between(rows, cols) {
+        return (rows[open + 1..close].to_vec(), true, beside(&rows[close + 1..]));
+    }
+    let dashed = |t: &String| t.chars().count() + 1 >= cols && t.chars().all(|c| c == '╌');
+    if let Some(close) = rows.iter().rposition(dashed).filter(|_| over) {
+        let bars = rows[..close].iter().rev().take_while(|t| t.trim_start().starts_with('│')).count();
+        return (rows[close - bars..close].to_vec(), false, beside(&rows[close + 1..]));
+    }
+    // One without them says of a tool of a server what that does.
+    let about = rows.iter().position(|t| t.trim_start().starts_with("About the ") && t.trim_end().ends_with(':'));
+    (Vec::new(), !over, about.map(|at| beside(&rows[at + 1..])).unwrap_or_default())
 }
 
 /// The command in a dialog of exactly this form: its name, what Claude says
@@ -966,6 +1033,40 @@ mod tests {
         assert_eq!(asked(120, edit, "One-time Yes only: places not shown · tab to amend · esc to cancel").body, None);
         // Higher than the screen by one row.
         assert_eq!(asked(120, edit, "↑ 1 more line\n tab to amend · esc to cancel").body, None);
+    }
+
+    /// What it asks about is told by the mod where that is there: the screen
+    /// then says which ask it is, what stands beside it, and its answers.
+    #[test]
+    fn a_dialog_that_is_cut_tells_by_its_end_which_ask_it_is_and_what_it_says_beside_that() {
+        let whole = asked(60, " Bash command\n Make a file\n\n╌\n touch a.txt\n╌\n\n It writes outside the\n project\n\n A hook asks about it.\n settings.json to update hooks\n\n Do you want to proceed?", KEYS);
+        assert_eq!((whole.shows.as_slice(), whole.first, whole.all), (&[" touch a.txt".to_owned()][..], true, true));
+        assert_eq!(whole.beside, ["It writes outside the project", "A hook asks about it."]);
+        assert!(whole.is_of("touch a.txt") && whole.is_of("touch a.txt\n"));
+        assert!(!whole.is_of("touch a.txt b") && !whole.is_of("cd b; touch a.txt") && !whole.is_of(""));
+        // Higher than the screen: its first rows are out of sight, and counted.
+        let dashes = "╌".repeat(80);
+        let cut = |last: &str| {
+            let rows = [" │ echo 8".to_owned(), format!(" │ {last}"), dashes.clone(), String::new(), " It writes outside the project".into(), String::new(), " Do you want to proceed?".into(), " ❯ 1. Yes".into(), "   2. No".into(), String::new(), " ↑ 14 more lines".into(), " tab to amend · esc to cancel".into()];
+            menu(&screen(&rows.iter().map(String::as_str).collect::<Vec<_>>())).unwrap()
+        };
+        let one = cut("echo 9");
+        assert_eq!((one.body.as_deref(), one.first, one.all, one.beside.as_slice()), (None, false, true, &["It writes outside the project".to_owned()][..]));
+        assert!(one.is_of("echo 1\necho 8\necho 9") && !one.is_of("echo 8\necho 9\necho 10"));
+        // The next of the same look but for what it asks about.
+        let next = cut("echo 7");
+        assert!(one.same(&next) && next.moved(&one) && !one.moved(&cut("echo 9")));
+        // Answers that are out of sight, or their keys.
+        let few = |rows: &[&str]| menu(&screen(rows)).unwrap().all;
+        assert!(few(&[" Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel"]));
+        assert!(!few(&[" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again", " ↓ 3. No", " esc to cancel"]));
+        assert!(!few(&[" Do you want to proceed?", " ❯ 1. Yes", "   2. No"]));
+        // That it leaves something out is said of the screen alone.
+        let large = asked(120, " Edit file\n notes.txt\n\n╌\n 1  one\n 2 -two\n 2 +2\n╌\n\n The diff doesn't show all of what this edit changes: 4 places in the file.\n\n Do you want to make this edit to notes.txt?", KEYS);
+        assert_eq!((large.body, large.beside.len(), large.all), (None, 0, true));
+        // A tool of a server says what it does.
+        let server = asked(80, " Tool use\n\n orbit — Find All Tool: (MCP)\n\n About the orbit — Find All Tool:\n │ Finds what is\n │ lost.\n\n Do you want to proceed?", KEYS);
+        assert_eq!((server.beside.as_slice(), server.shows.len()), (&["Finds what is lost.".to_owned()][..], 0));
     }
 
     #[test]

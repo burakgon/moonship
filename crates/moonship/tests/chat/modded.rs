@@ -2,7 +2,7 @@
 //! Moonship's mod in it: what the chat asks for is done there without a key,
 //! and the chat knows what fills the context.
 use super::claude::log;
-use super::follow::{THREE, boxed, claude_terminal, logged_once, records, say, shows, tool, user};
+use super::follow::{PROCEED, THREE, boxed, claude_terminal, logged_once, records, say, shows, tool, user};
 use super::gone_back::{back, began_with, message, said, sessions, transcript};
 use super::*;
 
@@ -645,4 +645,89 @@ fn without_a_mod_that_hears_them_questions_are_read_off_the_screen() {
     let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{there}","answers":{{"q1":["choice-2"]}}}}"#)).join("\n");
     assert!(answered.contains(r#""ok":true"#), "{answered}");
     assert_eq!(chose(&ms), 1, "{}", log(&ms));
+}
+
+/// Claude Code asks leave for a command of `rows` lines, by the call `call`:
+/// its dialog, and what the mod tells of it.
+fn asks_leave(ms: &Moonship, id: &str, call: &str, rows: usize) {
+    let drawn: String = (1..=rows).map(|n| format!(" │ echo {n}\n")).collect();
+    records(ms, call, &["permission prompt".to_owned(), format!("─\n Bash command\n Count\n\n╌\n{drawn}{PROCEED}")]);
+    records(ms, &format!("{call}-asks"), &[format!(r#"{{"asks":"{call}","tool":"Bash","input":{{"command":"{}","description":"Count"}},"folder":"/w"}}"#, command(rows))]);
+    ms.ok(&["write", id, &format!("dialog {call}\r")]);
+}
+
+/// That command, as JSON has it.
+fn command(rows: usize) -> String {
+    (1..=rows).map(|n| format!("echo {n}")).collect::<Vec<_>>().join("\\n")
+}
+
+/// The card of the call `call` with all that leave is asked for, in what came
+/// `before` or comes.
+fn leave(client: &mut Client, before: &[String], call: &str) -> String {
+    let of = |l: &str| l.contains(&format!(r#""step":"{call}""#)) && l.contains(r#""kind":"ask""#);
+    before.iter().find(|l| of(l)).cloned().unwrap_or_else(|| client.until(of).pop().unwrap())
+}
+
+/// The screen has room for the end of it alone, and the next ask looks the
+/// same there: the mod tells the one from the other.
+#[test]
+fn what_leave_is_asked_for_is_whole_on_its_card_and_its_answer_is_the_key_of_that_dialog_and_never_of_the_next() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    asks_leave(&ms, &id, "toolu_1", 39);
+    let card = leave(&mut client, &[], "toolu_1");
+    assert!(card.contains(&format!(r#""code":"{}""#, command(39))) && card.contains(r#""title":"Run this command?""#), "{card}");
+    assert!(card.contains(r#""why":"Count""#) && card.contains(r#""where":"/w""#) && !card.contains(r#""drawn""#) && !card.contains(r#""what""#), "{card}");
+    assert_eq!((card.matches(r#""main":true"#).count(), card.matches(r#""no":true"#).count()), (1, 1), "{card}");
+    // Answered there, it asks for the next.
+    let first = card_id(&card);
+    ms.ok(&["write", &id, "3"]);
+    logged_once(&ms, "chose 3");
+    asks_leave(&ms, &id, "toolu_2", 39);
+    let card = leave(&mut client, &[], "toolu_2");
+    let second = card_id(&card);
+    assert_ne!(first, second);
+    let late = client.ask(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
+    assert!(late.contains("Terminal answered it already.") && !log(&ms).contains("chose 1"), "{late}\n{}", log(&ms));
+    // By the key of its answer, and by nothing else.
+    let answered = client.ask(&format!(r#"{{"do":"answer","ask":"{second}","choice":"1"}}"#));
+    assert!(answered.contains(r#""ok":true"#), "{answered}\n{}", log(&ms));
+    logged_once(&ms, "chose 1");
+    assert!(chose(&ms) == 2 && !log(&ms).contains("mod answers"), "{}", log(&ms));
+}
+
+/// Nobody has the chat open as leave is asked for: the list hears of it all
+/// the same, and whoever opens it then has all of it. With a mod of before the
+/// screen is what there is.
+#[test]
+fn who_comes_after_leave_was_asked_for_has_all_of_it_too() {
+    for older in [false, true] {
+        let ms = modded();
+        if older {
+            std::fs::write(ms.dir.join("home/older-mod"), "").unwrap();
+        }
+        let id = claude_terminal(&ms);
+        boxed(&ms, &id);
+        asks_leave(&ms, &id, "toolu_1", 39);
+        let until = Instant::now() + PATIENCE;
+        while !ms.ok(&["agents", "--json"]).contains(r#""kind":"permission""#) {
+            assert!(Instant::now() < until, "{}", ms.ok(&["agents", "--json"]));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        shows(&ms, &id, "   3. No");
+        let (mut client, first) = Client::reach(&ms, &id);
+        if !older {
+            let card = leave(&mut client, &first, "toolu_1");
+            assert!(card.contains(&format!(r#""code":"{}""#, command(39))), "{card}");
+            let answered = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"3"}}"#, card_id(&card)));
+            assert!(answered.contains(r#""ok":true"#), "{answered}");
+            logged_once(&ms, "chose 3");
+        } else {
+            std::thread::sleep(Duration::from_millis(600));
+            let read = ms.ok(&["chat", "read", &id, "--json"]);
+            let card = read.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
+            assert!(card.contains(r#""choices":[],"action":{"id":"terminal""#) && !card.contains(r#""code""#), "{card}");
+        }
+    }
 }

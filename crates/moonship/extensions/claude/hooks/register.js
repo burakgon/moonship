@@ -10,9 +10,10 @@
 // can be taken back; the chat shows it at once. What Claude writes is shown
 // there as it comes, which its own record has only once a part of it is whole.
 // What Claude asks stands in both places, whole, and the first answer counts,
-// wherever it is given. They speak through a program of Moonship's that this
-// holds open and that lets in Moonship's own reader of this Terminal alone.
-// Outside Moonship it does nothing.
+// wherever it is given. What it asks leave for the chat shows whole, too; that
+// is given at the dialog in the Terminal alone, never here. They speak through a
+// program of Moonship's that this holds open and that lets in Moonship's own
+// reader of this Terminal alone. Outside Moonship it does nothing.
 import { unchecked } from "./unchecked.js";
 import { visuals } from "./visuals.js";
 
@@ -22,6 +23,10 @@ let line;
 let before = [];
 // What waits for an answer, by the id of its call: what gives it the chat's.
 const asked = new Map();
+// The call whose dialog for leave was drawn last, and which sub-agent's each of
+// the last calls is, by the call's id.
+let drawn;
+const callers = new Map();
 
 export function register(on) {
     // Once for each Claude Code, however many conversations it shows. One
@@ -61,6 +66,19 @@ export function register(on) {
     // What the person is asked: the dialog stands in the Terminal as ever, and
     // the chat has the same questions.
     on("tool.call", { tool: "AskUserQuestion" }, ($, e, next) => both($, e, next, { questions: e.questions }));
+    // What leave is asked for, as its dialog comes to stand there. That does not
+    // say whose call it is, and is not changed by this.
+    on("ui.render", { component: "Ask" }, ($, e, next) => {
+        void leave($, e.props).catch(() => {});
+        return next(e);
+    });
+    on("tool.check", ($, e, next) => {
+        if (e.agentId !== undefined && e.tool_use_id) {
+            callers.set(e.tool_use_id, e.agentId);
+            if (callers.size > 64) callers.delete(callers.keys().next().value);
+        }
+        return next(e);
+    });
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
     on("turn.step", async function* ($, e, next) {
@@ -105,6 +123,19 @@ async function both($, e, next, what) {
     const { answers, annotations } = came?.result ?? {};
     over(answers ? { answers, annotations } : { gone: true });
     return came;
+}
+
+// Tells what leave is asked for: the tool and all it is given, why Claude Code
+// asks, and the folder a command of its own goes in. What is too long for a line
+// is not told, and the chat has what the dialog shows.
+async function leave($, { tool, input, tool_use_id: id, reason, plugin }) {
+    drawn = id;
+    if (!line && !before) return;
+    const agent = callers.get(id);
+    // Asked for each of them, so that they are told in their order.
+    const folder = await (async () => $.session.cwd())().catch(() => undefined);
+    if (JSON.stringify(input ?? null).length > 2_000_000) return;
+    say($, { asks: id, tool, input, reason, plugin, agent, folder: agent === undefined ? folder : undefined });
 }
 
 // What is told of answers and has not gone yet, a line each. One is under way
@@ -177,7 +208,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer"], model });
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer", "asks"], model });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -221,6 +252,8 @@ async function act($, ask) {
         case "context": return context(await $.session.usage(ask.whole ? { breakdown: "summary" } : undefined));
         case "prompt": return prompt($, ask.takes);
         case "answer": return answered($, ask);
+        // Which dialog for leave came last.
+        case "asks": return drawn;
         default: throw new Error("unknown");
     }
 }

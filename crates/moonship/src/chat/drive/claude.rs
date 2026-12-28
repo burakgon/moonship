@@ -2276,7 +2276,8 @@ pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&st
     let mut unseen: Option<&'static str> = None;
     let (title, code, what) = match tool {
         "ExitPlanMode" => ("Start on this plan?".to_owned(), None, None),
-        "Bash" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
+        "Bash" | "Monitor" => ("Run this command?".to_owned(), input.str("command").map(str::to_owned), None),
+        "Read" => ("Read this file?".to_owned(), None, input.str("file_path").map(|p| shown_path(p, folder))),
         "Edit" | "MultiEdit" => ("Make this edit?".to_owned(), change(input, folder, &mut unseen), input.str("file_path").map(|p| shown_path(p, folder))),
         "Write" => ("Write this file?".to_owned(), change(input, folder, &mut unseen), input.str("file_path").map(|p| shown_path(p, folder))),
         "NotebookEdit" => ("Edit this notebook?".to_owned(), input.str("new_source").map(str::to_owned), input.str("notebook_path").map(|p| shown_path(p, folder))),
@@ -2310,6 +2311,9 @@ pub(super) fn allow_card(mut item: J, tool: &str, input: &J, display: Option<&st
         if input.flag("run_in_background") {
             said.push("Goes on in the background.".into());
         }
+    }
+    if tool == "Monitor" {
+        said.push("Goes on in the background.".into());
     }
     if !said.is_empty() {
         item.set("why", said.join("\n"));

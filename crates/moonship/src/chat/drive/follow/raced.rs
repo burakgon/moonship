@@ -95,7 +95,7 @@ impl Follow {
         }
         if let Some((step, does)) = said.str("agent").and_then(|agent| self.step_of(agent)) {
             card.set("in", step);
-            card.set("why", if does.is_empty() { "For a sub-agent".to_owned() } else { format!("For a sub-agent: {does}") });
+            card.set("why", super::allows::for_a_sub_agent(&does));
         }
         let card = questions::card(card, said);
         self.stands(&card);
@@ -106,7 +106,7 @@ impl Follow {
 
     /// The step a sub-agent works on and what that is, by the note Claude Code
     /// keeps beside that one's own record.
-    fn step_of(&self, agent: &str) -> Option<(String, String)> {
+    pub(super) fn step_of(&self, agent: &str) -> Option<(String, String)> {
         let plain = agent.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
         let note = self.path.as_ref().filter(|_| plain)?.with_extension("").join("subagents").join(format!("agent-{agent}.meta.json"));
         let note = J::parse_agent(&std::fs::read_to_string(note).ok()?)?;

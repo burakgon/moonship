@@ -24,6 +24,9 @@ pub(super) struct Kept {
     long: bool,
     /// What the person is asked and has not answered, by the id of each.
     asked: Vec<(String, Vec<u8>)>,
+    /// What leave was asked for last: a reader sees on the screen whether that
+    /// stands there still.
+    asks: Vec<u8>,
 }
 
 impl Kept {
@@ -45,6 +48,8 @@ impl Kept {
             if is(&["question"]) {
                 self.asked.push((id.to_owned(), line.to_vec()));
             }
+        } else if is(&["asks"]) {
+            self.asks = line.to_vec();
         } else if let Some(at) = said.str("begins").or_else(|| said.str("flow")) {
             if self.at != at {
                 self.begins(at);
@@ -67,7 +72,7 @@ impl Kept {
     /// All of it, in the order it is to be heard in.
     pub(super) fn all(&self) -> Vec<u8> {
         let asked = self.asked.iter().map(|(_, line)| &line[..]);
-        [&self.can[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
+        [&self.can[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..], &self.asks[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
     }
 }
 
@@ -108,5 +113,8 @@ mod tests {
         assert_eq!(says(&ASKED), with(&[ANSWER[0], ASKED[0], ASKED[1]]));
         assert_eq!(says(&[r#"{"over":"toolu_1","answers":{}}"#, ANSWER[0], TYPED]), with(&[TYPED, ASKED[1]]));
         assert_eq!(says(&[r#"{"over":"toolu_2","gone":true}"#]), with(&[TYPED]));
+        // Of what leave is asked for the last.
+        const LEAVE: [&str; 2] = [r#"{"asks":"toolu_3","tool":"Bash","input":{"command":"ls"}}"#, r#"{"asks":"toolu_4","tool":"Bash","input":{"command":"pwd"}}"#];
+        assert_eq!(says(&LEAVE), with(&[TYPED, LEAVE[1]]));
     }
 }

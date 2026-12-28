@@ -498,7 +498,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # What Moonship's mod says, where it is there (below).
     my ($tells, $hears, $heard, $held) = (undef, undef, '', 0);
     my $mod_says = sub { syswrite $tells, $json->encode($_[0]) . "\n" if $tells };
-    my $races = !-e "$ENV{HOME}/older-mod";
+    # Whether it knows of what the person is asked, and which dialog for leave
+    # it told of last.
+    my ($races, $drawn) = !-e "$ENV{HOME}/older-mod";
     # A question answered, the next is shown, and at last it is told.
     my $over = sub {
         my ($told, $refused) = @_;
@@ -617,7 +619,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # loads mods from, unless told `no-mods`, as by --safe-mode: it holds
     # Moonship's program open, and what is asked over it is done between two
     # keys, in the words of Claude Code 2.1.357. `older-mod` in its home: it
-    # is one of before 0.52, which knows of no question.
+    # is one of before 0.52, which knows of no question and of no leave.
     # As many tokens as there are answers, and none before the first.
     my $context = sub {
         my $answers = 0;
@@ -632,7 +634,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? 'answer' : ()], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('answer', 'asks') : ()], model => $models[$model][2] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -651,6 +653,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if (defined $asked->{takes} && $asked->{takes} eq $there =~ s/\s+$//r) { logged('mod empties'); ($typed, $there) = ('', ''); $draw->() }
             return $answers->(ok => { text => $there });
         }
+        return $answers->(ok => $drawn) if $asked->{do} eq 'asks';
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
         # The chat's answer to what stands there: the dialog goes.
         if ($asked->{do} eq 'answer') {
@@ -997,15 +1000,20 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         # Asks with a dialog the test wrote row by row as Claude Code draws it,
         # a rule and a dashed row by one of their signs, its keys last. Its
-        # Status, the first row, comes before the dialog does.
+        # Status, the first row, comes before the dialog does. What the mod
+        # tells of it is in `NAME-asks`, as it comes to stand there.
         if ($line =~ /^dialog (\w+)$/) {
             require MIME::Base64;
-            open my $rows, '<', "$ENV{HOME}/records/$1.jsonl" or die "no dialog $1";
+            my $name = $1;
+            open my $rows, '<', "$ENV{HOME}/records/$name.jsonl" or die "no dialog $name";
             chomp(my $told = <$rows>);
             print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64($told, '') . "\e\\";
             select undef, undef, undef, 0.2;
             chomp(@dialog = <$rows>);
             utf8::decode($_) for @dialog;
+            if ($races && open my $asks, '<', "$ENV{HOME}/records/$name-asks.jsonl") {
+                while (<$asks>) { my $said = $json->decode($_); $drawn = $said->{asks}; $mod_says->($said) }
+            }
             $menu = 'dialog'; $draw->(); next;
         }
         # Asks what the test wrote, as the tool AskUserQuestion is given it.
