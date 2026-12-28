@@ -48,6 +48,7 @@ internal fun SessionTop(state: WorkspaceState) = OneRow {
     val files = host.projects.documents
     val document = current?.document
     val actions = remember(host) { ProjectActions(state.fleet, host) }
+    val clock = planClock(0)
     val ws = host.projects.active?.takeIf { it.id.isNotEmpty() && host.board.able }
     LaunchedEffect(actions, ws?.folder, host.connectionId, host.interactive) { if (ws != null) actions.read(ws) }
     val running = ws?.let(actions::running).orEmpty()
@@ -71,6 +72,7 @@ internal fun SessionTop(state: WorkspaceState) = OneRow {
             val session = session(id)
             if (session != null) {
                 val sleeping = host.sleeping
+                if (host.facts[session.id]?.conversation == true) putRows(host, session.id, clock)
                 turnRows(fleet, host, session.id)
                 tabRows(!session.raw, { state.rename = Target(session) }, { session.copyNumber(); host.notice = R.string.copied }, { sleepRow(it, sleeping.offer(listOf(session.id)), sleeping::say) { offer ->
                     sleeping.act(state.fleet, offer, ofList = false)

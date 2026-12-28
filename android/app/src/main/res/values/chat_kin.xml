@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Where a conversation came from and what began from it, and how it was put away. -->
+    <string name="kin_from">Came From</string>
+    <string name="kin_came">Began Here</string>
+    <string name="kin_side">Side question</string>
+    <string name="kin_fork">Fork</string>
+    <string name="kin_continue">Goes on elsewhere</string>
+    <string name="kin_open">Open</string>
+    <string name="kin_closed">Closed</string>
+    <string name="kin_is_gone">Gone</string>
+    <string name="kin_bring">Bring Back</string>
+    <string name="kin_close">Close %1$s</string>
+    <string name="kin_gone">That conversation is no longer there.</string>
+    <string name="kin_no_open">That conversation could not be opened.</string>
+    <string name="put_snoozed">Snoozed until %1$s</string>
+    <string name="put_done">Done</string>
+    <string name="put_archived">Archived</string>
+    <string name="put_back">Bring Back</string>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Where a conversation came from and what began from it, and how it was put away. -->
+    <string name="kin_from">Nereden Geldi</string>
+    <string name="kin_came">Buradan Başlayanlar</string>
+    <string name="kin_side">Yan soru</string>
+    <string name="kin_fork">Çatal</string>
+    <string name="kin_continue">Başka yerde sürüyor</string>
+    <string name="kin_open">Açık</string>
+    <string name="kin_closed">Kapalı</string>
+    <string name="kin_is_gone">Artık yok</string>
+    <string name="kin_bring">Geri Getir</string>
+    <string name="kin_close">%1$s: Kapat</string>
+    <string name="kin_gone">O konuşma artık yok.</string>
+    <string name="kin_no_open">O konuşma açılamadı.</string>
+    <string name="put_snoozed">%1$s tarihine kadar ertelendi</string>
+    <string name="put_done">Bitti</string>
+    <string name="put_archived">Arşivlendi</string>
+    <string name="put_back">Geri Getir</string>
+</resources>
