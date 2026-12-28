@@ -183,14 +183,14 @@ internal class FieldPieces(private val field: TextFieldState) {
 
 /** The colour of each sort on its own ground, readable there in the light and in the dark. */
 internal fun pieceInk(sort: PieceSort, dark: Boolean): Color = when (sort) {
-    PieceSort.File, PieceSort.Folder, PieceSort.Mark -> if (dark) Color(0xFF6FD6E8) else Color(0xFF005A6B)
+    PieceSort.File, PieceSort.Folder, PieceSort.Mark, PieceSort.Key -> if (dark) Color(0xFF6FD6E8) else Color(0xFF005A6B)
     PieceSort.Skill -> if (dark) Color(0xFFE3A9EC) else Color(0xFF7D3489)
     PieceSort.Talk, PieceSort.Agent -> if (dark) Color(0xFF5FD8D0) else Color(0xFF005F5B)
     PieceSort.Computer -> if (dark) Color(0xFF8FD79C) else Color(0xFF1F5F2C)
 }
 
 internal fun pieceGround(sort: PieceSort, dark: Boolean): Color = when (sort) {
-    PieceSort.File, PieceSort.Folder, PieceSort.Mark -> Color(0xFF0096AF)
+    PieceSort.File, PieceSort.Folder, PieceSort.Mark, PieceSort.Key -> Color(0xFF0096AF)
     PieceSort.Skill -> Color(0xFFB261BE)
     PieceSort.Talk, PieceSort.Agent -> Color(0xFF009C96)
     PieceSort.Computer -> Color(0xFF3F9A4F)
@@ -257,6 +257,7 @@ private fun PieceSign(piece: WordPiece, tint: Color) {
     when {
         agent != null -> AgentMark(agent.substringBefore('@'), size, tint)
         piece.sort == PieceSort.Folder -> Glyph(G.Folder, tint = tint, size = size)
+        piece.sort == PieceSort.Key -> Glyph(G.KeyRound, tint = tint, size = size)
         piece.sort == PieceSort.Computer -> Glyph(G.Monitor, tint = tint, size = size)
         else -> Glyph(G.FileText, tint = tint, size = size)
     }

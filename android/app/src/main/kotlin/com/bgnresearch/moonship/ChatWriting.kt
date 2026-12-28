@@ -434,7 +434,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         remember()
         // Only the pause before it is ever cancelled: once said, the computer has it, and what is heard of it is this phone's own.
         scope.launch {
-            try { line.draft(now.text, now.quotes, now.files, now.anew); telling.took(now) }
+            try { line.draft(now.text, now.quotes, now.files, now.anew, KeyPlace.names(now.text).mapNotNull { name -> keyTails[name]?.let { name to it } }.toMap()); telling.took(now) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: ChatRefusal) { telling.refused(now) }
             // The connection was lost: whether it was heard shows once the chat is there again.
@@ -450,9 +450,24 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         keep.told = telling.unanswered
     }
 
+    /** The last letters of the keys whose places stand in the field, by their names (0.53). */
+    val keyTails = mutableStateMapOf<String, String>()
+    /** Those that were given here, for as long as the app runs: they are in no draft, and nothing that is written down says them. */
+    private val keyValues = HashMap<String, String>()
+    /** The one that a person is asked for. */
+    var asksKey by mutableStateOf<String?>(null)
+    fun hasKey(name: String) = name in keyValues
+    fun givesKey(name: String, value: String) {
+        if (value.isEmpty()) return
+        keyValues[name] = value
+        // Of one so short its end would tell it.
+        keyTails[name] = if (value.length < 16) "" else value.takeLast(4)
+    }
+
     /** The computer said what stands in the field. */
     fun heard(draft: ChatDraft) {
         if (follows) return
+        keyTails.putAll(draft.keys)
         val now = ChatField(draft.text, draft.quotes, draft.files, draft.anew)
         val waited = telling.contested
         if (telling.hears(now, draft.by == by, told, writing)) take(now)
@@ -789,6 +804,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
             }
         }
         val request = JSONObject().put("key", outgoing.key).put("text", outgoing.text)
+        val keys = KeyPlace.names(outgoing.text).mapNotNull { name -> keyValues[name]?.let { JSONObject().put("name", name).put("value", it) } }
+        if (keys.isNotEmpty() && "secrets" in line.state?.can.orEmpty()) request.put("secrets", JSONArray(keys))
         // An older chat leaves a changed message its files.
         if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
         return if (changes != null) request.put("do", "edit").put("id", changes)

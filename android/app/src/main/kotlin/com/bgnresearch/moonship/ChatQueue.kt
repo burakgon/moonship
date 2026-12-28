@@ -273,7 +273,7 @@ private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry
     val over = writing.over(outgoing)
     // One that waits for the connection, or for its files, is still the person's own. By the press it may be on its way.
     val waits = (!there || over != null) && writing.waitsHere(outgoing)
-    WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, whole = whole, turn = { whole = it },
+    WaitBubble(KeyPlace.named(outgoing.text), names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, whole = whole, turn = { whole = it },
         menu = if (why == null && !waits) null else ({
         group {
             item(t(R.string.queue_edit), G.Pencil, "unsent-edit") { if (why != null || writing.waitsHere(outgoing)) writing.recall(outgoing) }

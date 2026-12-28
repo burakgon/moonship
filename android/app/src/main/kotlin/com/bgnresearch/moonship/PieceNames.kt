@@ -4,7 +4,9 @@ package com.bgnresearch.moonship
 // stands for. The words are what the agent reads. The window reads them by the same rules (`app/talk/pills.rs`).
 
 /** What a thing in a message's words is. Its sign and its colour go by that. A mark stands for something that goes beside the words. */
-internal enum class PieceSort { File, Folder, Skill, Talk, Agent, Computer, Mark }
+internal enum class PieceSort { File, Folder, Skill, Talk, Agent, Computer, Mark,
+    /** A key that goes with the message and stands nowhere in it. */
+    Key }
 
 /** A thing in the words [from] … [to] of a text, called [name] there. */
 internal data class WordPiece(
@@ -53,7 +55,9 @@ internal fun namedAt(path: String) = if (path.any(Char::isWhitespace)) "@\"$path
 
 /** What the words of a message may name, as far as that is known: the [files] and folders, by their ways from the [folder] the agent works in; its [commands] by their names with the "/", each with
  * whether it can be named within a message too; and the [marks] that stand for what goes beside the words. */
-internal class PieceNames(private val files: NamedFiles?, private val folder: String, private val commands: Map<String, Boolean>, private val marks: List<String>) {
+internal class PieceNames(private val files: NamedFiles?, private val folder: String, private val commands: Map<String, Boolean>, private val marks: List<String>,
+    /** The last letters of each key by its name, as far as somebody told them. */
+    private val keys: Map<String, String> = emptyMap()) {
     private var last: Pair<String, List<WordPiece>>? = null
 
     /** Those in [text] in their order: none across the end of a line, and none in code. */
@@ -69,7 +73,7 @@ internal class PieceNames(private val files: NamedFiles?, private val folder: St
             if (!code) for (words in outsideTicks(text, from, to)) {
                 var at = words.first
                 while (at <= words.last) {
-                    val begins = text[at] in SIGNS && (at == 0 || text[at - 1].let { it.isWhitespace() || it in OPENS })
+                    val begins = text[at] == KeyPlace.OPENS || text[at] in SIGNS && (at == 0 || text[at - 1].let { it.isWhitespace() || it in OPENS })
                     val one = if (begins) begins(text, at, words.last + 1) else null
                     if (one != null) found += one
                     at = one?.to ?: (at + 1)
@@ -83,6 +87,7 @@ internal class PieceNames(private val files: NamedFiles?, private val folder: St
     /** The one that begins [at] a place of a line that ends at [end]. */
     private fun begins(text: String, at: Int, end: Int): WordPiece? = when (text[at]) {
         '@' -> file(text, at, end)
+        KeyPlace.OPENS -> KeyPlace.at(text, at)?.takeIf { it.second <= end }?.let { (name, to) -> WordPiece(at, to, PieceSort.Key, keys[name].orEmpty().let { if (it.isEmpty()) name else "$name •••• $it" }, name, goesOn = false) }
         '/' -> command(text, at, end)
         '[' -> marks.firstOrNull { text.startsWith(it, at) && at + it.length <= end }?.let { WordPiece(at, at + it.length, PieceSort.Mark, it.removeSurrounding("[", "]"), goesOn = false) }
         else -> Reached.at(text, at)?.takeIf { it.second <= end }?.let { (one, to) -> WordPiece(at, to, one.sort, one.name, reached = one, goesOn = false) }
@@ -149,7 +154,7 @@ internal class PieceNames(private val files: NamedFiles?, private val folder: St
         /** A text longer than this is not looked through, and no more than so many files of one are told apart. */
         private const val LONGEST = 100_000
         private const val TOLD_APART = 64
-        private const val SIGNS = "@/“["
+        private const val SIGNS = "@/“[⟦"
         /** What may stand before the sign of a name, but for a blank, and behind a name without being of it. */
         const val OPENS = "([{\"'“‘«"
         private const val ENDS = ",.;:!?)]}\"'”’»…"

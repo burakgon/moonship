@@ -298,6 +298,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     }
     room.asks.looks?.let { PreviewSheet(room, it) }
     CarryQuestions(room)
+    KeyAgain(room)
+    room.picksFolder?.let { FolderInstead(room, it) }
     room.asks.form?.takeIf { it.ask.item.id == room.asks.fills }?.let { FormSheet(room, it) }
     WorkingNow(room, state.fleet.settings.chatSteps)
 }

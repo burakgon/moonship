@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A key among the words of a message, the end of a workflow, a folder in place of one that is gone, and the page a step worked with. -->
+    <string name="key_not_here">Bu anahtar bu telefonda yok. Anahtar olmadan ileti ancak sohbet onu hâlâ saklıyorsa gider.</string>
+    <string name="key_is_here">Bu anahtar iletiyle birlikte gider. Yazacağınız başka bir anahtar onun yerine geçer.</string>
+    <string name="key_use">Anahtarı Kullan</string>
+    <string name="flow_stop_title">Bu iş akışı durdurulsun mu?</string>
+    <string name="flow_stop_body">Başlattığı alt ajanlar da durur. Şimdiye kadar değiştirdikleri kalır.</string>
+    <string name="folder_instead">Başka Klasör Seç…</string>
+    <string name="step_page">Sayfasını Göster</string>
+</resources>

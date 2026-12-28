@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A key among the words of a message, the end of a workflow, a folder in place of one that is gone, and the page a step worked with. -->
+    <string name="key_not_here">This key is not on this phone. Without it the message goes only as long as the chat still has the key.</string>
+    <string name="key_is_here">This key goes with the message. Another one takes its place.</string>
+    <string name="key_use">Use Key</string>
+    <string name="flow_stop_title">Stop this workflow?</string>
+    <string name="flow_stop_body">The sub-agents it began stop with it. What they changed so far stays.</string>
+    <string name="folder_instead">Choose Another Folder…</string>
+    <string name="step_page">Show Its Page</string>
+</resources>

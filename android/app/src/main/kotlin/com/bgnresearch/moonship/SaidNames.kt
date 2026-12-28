@@ -15,7 +15,8 @@ import com.bgnresearch.moonship.kit.Brand
 // to reach it is for the agent, and goes along where the whole message is copied.
 
 /** [words] with a name alone where they say how what is called so is reached. */
-internal fun namesAlone(words: String): String {
+internal fun namesAlone(text: String): String {
+    val words = keysNamed(text)
     val all = Reached.all(words)
     if (all.isEmpty()) return words
     return buildString(words.length) {
@@ -28,9 +29,13 @@ internal fun namesAlone(words: String): String {
     }
 }
 
+/** The place of a key says its name: as code, but where a conversation is named, whose message is drawn as it is written. */
+private fun keysNamed(text: String) = KeyPlace.named(text, marked = "” (moonship " !in text)
+
 /** The same for the bubble of a message to [host]: a conversation that it names is a press away. */
 @Composable
-internal fun byNames(words: String, host: Computer): AnnotatedString {
+internal fun byNames(text: String, host: Computer): AnnotatedString {
+    val words = remember(text) { keysNamed(text) }
     // Hardly any names one, and those need nothing of this.
     if (remember(words) { Reached.all(words).isEmpty() }) return remember(words) { AnnotatedString(words) }
     val fleet = LocalFleet.current

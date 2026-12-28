@@ -24,8 +24,9 @@ internal fun KeepsNames(room: ChatRoom, session: Session) {
     val known by remember(room) { derivedStateOf { if (commands) Slash.known(room.commands.orEmpty(), room.hello?.agent.orEmpty(), room.state) else emptyMap() } }
     val marks = remember(writing.quotes, writing.kept) { (writing.quotes + writing.kept).map { it.optString("mark") }.filter { it.length > 2 && it.startsWith('[') } }
     val paths = if (files) room.paths else null
+    val keys = writing.keyTails.toMap()
     val folder = room.folder(session).trimEnd('/')
-    val names = remember(paths, folder, known, marks) { PieceNames(paths, folder, known, marks) }
+    val names = remember(paths, folder, known, marks, keys) { PieceNames(paths, folder, known, marks, keys) }
     SideEffect { if (writing.pieces.names !== names) writing.pieces.names = names }
 }
 
@@ -38,6 +39,7 @@ internal fun opensPieces(state: WorkspaceState, session: Session, room: ChatRoom
     return { piece ->
         val reached = piece.reached
         when {
+            piece.sort == PieceSort.Key -> ({ room.writing.asksKey = piece.leads })
             piece.sort == PieceSort.File -> ({ link(pathFrom(folder, piece.leads) + piece.line?.let { "#L$it" }.orEmpty()) })
             piece.sort == PieceSort.Skill -> room.commands?.firstOrNull { Slash.nameOf(it) == piece.leads }?.optString("path")?.takeIf { path -> path.startsWith('/') && here?.holds(ChatLink(path, null)) == true }
                 ?.let { path -> { link(path) } }
