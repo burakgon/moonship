@@ -99,7 +99,7 @@ mod tests {
             agent(&mut bar, id, "idle", "");
         }
         bar.sidebar.said = Some(vec!["kept 1".into(), "draft 1".into(), "draft 2".into(), "draft 30".into()]);
-        bar.lay_out(bar.size, bar.scale);
+        shown(&mut bar);
         let told = |bar: &Bar| -> Vec<String> {
             bar.describe().lines().filter_map(|line| line.strip_prefix("row-draft ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
         };

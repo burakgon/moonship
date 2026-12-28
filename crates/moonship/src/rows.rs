@@ -1049,9 +1049,9 @@ mod tests {
         // A chat takes the place of the Terminal it goes on from.
         later.goes_on(13, 20);
         assert_eq!((later.times(Place::Terminal, "13"), later.times(Place::Terminal, "20")), (None, Some((130, 130))));
-        // Cut anywhere it reads as what is whole of it, or as nothing; what
-        // comes after these is told of below.
-        for end in 0..bytes.len() - 4 {
+        // Cut anywhere it reads as what is whole of it, or as nothing; the two
+        // parts that come after these are told of below.
+        for end in 0..bytes.len() - 8 {
             let mut cut = bytes[..end].to_vec();
             if end > 4 {
                 let len = (end as u32 - 4).to_le_bytes();
@@ -1082,11 +1082,13 @@ mod tests {
         assert!(Rows::decode(&plain, owner).unwrap().kept.is_empty());
         let theirs = plain.len() - 8;
         assert_eq!(bytes[4..theirs], plain[4..theirs]);
-        for end in theirs..bytes.len() {
+        for end in theirs..=bytes.len() {
             let mut cut = bytes[..end].to_vec();
             cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
             let read = Rows::decode(&cut, owner).unwrap();
-            assert!(read.keeps_times() && read.kept.is_empty(), "{end}");
+            // Whole with the part behind it, or without.
+            let whole = end >= bytes.len() - 4;
+            assert!(read.keeps_times() && read.kept == if whole { rows.kept.clone() } else { BTreeSet::new() }, "{end}");
         }
         // After a reboot another Keeper's Terminal 3 is no longer this one.
         let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
