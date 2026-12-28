@@ -1639,7 +1639,12 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      or a link that leads elsewhere
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
-    {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]};
+    {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint",
+                                                                     "from"?,"path"?,"short"?}]}: `about` is all that it
+                                                                     says of itself, `from` whose it is, "project", "you",
+                                                                     "plugin NAME" or "agent" (its own), `path` the file
+                                                                     that says what it does, `short` what the agent's own
+                                                                     menu says of it (0.51), each where it is known;
                                                                      of a `.claude/commands` that is a link out of the
                                                                      project, what stands in it alone
     {"key","do":"file","name","type","bytes"}                        → {"re","file":ID} at once, at most 50 MB

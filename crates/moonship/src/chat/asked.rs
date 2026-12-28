@@ -325,21 +325,11 @@ pub fn commands(later: &mut Later, head: &J, follows: bool, key: &str, told: J) 
     }
     let folder = head.str("folder").unwrap_or_default().to_owned();
     later.job("commands", key, false, move || {
-        let mut all = if let J::Arr(list) = told { list } else { Vec::new() };
-        let mut add = |c: J| {
-            if !all.iter().any(|a| a.str("name") == c.str("name")) {
-                all.push(c);
-            }
-        };
-        for c in holds::commands("claude", &folder, &Homes::here()) {
-            add(c);
-        }
+        let mut all = holds::joined(told.as_arr().to_vec(), holds::commands("claude", &folder, &Homes::here()));
         if follows {
-            for (name, about, hint) in CLAUDE_CODE {
-                add(J::obj().with("name", name).with("about", about).with("hint", hint));
-            }
+            all = holds::joined(all, CLAUDE_CODE.map(|(name, about, hint)| J::obj().with("name", name).with("about", about).with("hint", hint).with("from", "agent")).to_vec());
         }
-        Ok(J::obj().with("commands", J::Arr(all)))
+        Ok(J::obj().with("commands", J::Arr(holds::whose(all))))
     });
     None
 }

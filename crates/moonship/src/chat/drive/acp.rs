@@ -1242,7 +1242,7 @@ impl Driver for Acp {
             self.commands
                 .iter()
                 .map(|c| {
-                    let about: String = c.str("description").unwrap_or_default().chars().take(200).collect();
+                    let about = crate::chat::holds::said(c.str("description").unwrap_or_default());
                     let hint = c.get("input").and_then(|i| i.str("hint")).unwrap_or_default();
                     J::obj().with("name", format!("/{}", c.str("name").unwrap_or_default())).with("about", about).with("hint", hint)
                 })

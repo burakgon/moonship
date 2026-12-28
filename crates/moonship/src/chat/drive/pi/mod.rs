@@ -1467,15 +1467,7 @@ impl Driver for Pi {
     }
 
     fn commands(&mut self) -> J {
-        J::Arr(
-            self.commands
-                .iter()
-                .map(|c| {
-                    let about: String = c.str("description").unwrap_or_default().chars().take(200).collect();
-                    J::obj().with("name", format!("/{}", c.str("name").unwrap_or_default())).with("about", about).with("hint", "")
-                })
-                .collect(),
-        )
+        J::Arr(self.commands.iter().map(crate::chat::holds::of_pi).collect())
     }
 
     fn control(&mut self, what: &str, request: &J) -> Result<(), String> {

@@ -1913,15 +1913,7 @@ impl Driver for Claude {
     }
 
     fn commands(&mut self) -> J {
-        J::Arr(
-            self.commands
-                .iter()
-                .map(|c| {
-                    let about: String = c.str("description").unwrap_or_default().chars().take(200).collect();
-                    J::obj().with("name", format!("/{}", c.str("name").unwrap_or_default())).with("about", about).with("hint", c.str("argumentHint").unwrap_or_default())
-                })
-                .collect(),
-        )
+        J::Arr(self.commands.iter().filter_map(crate::chat::holds::of_claude).collect())
     }
 
     fn control(&mut self, what: &str, request: &J) -> Result<(), String> {

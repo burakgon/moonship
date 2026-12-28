@@ -2402,8 +2402,8 @@ impl Driver for Joined {
 
     fn commands(&mut self) -> J {
         J::Arr(vec![
-            J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", ""),
-            J::obj().with("name", "/init").with("about", "Write an AGENTS.md with what Codex should know of this project").with("hint", ""),
+            J::obj().with("name", "/compact").with("about", "Sum up the conversation so far, to make room").with("hint", "").with("from", "agent"),
+            J::obj().with("name", "/init").with("about", "Write an AGENTS.md with what Codex should know of this project").with("hint", "").with("from", "agent"),
         ])
     }
 

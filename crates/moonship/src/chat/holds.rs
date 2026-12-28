@@ -8,8 +8,10 @@
 use super::js::J;
 use std::path::{Path, PathBuf};
 
+mod commands;
 pub mod servers;
 pub mod types;
+pub use commands::{commands, joined, of_claude, of_pi, said, whose};
 
 /// How much of a file is read at most: a memory file or a rule list is
 /// small, and a larger one is not read for a panel.
@@ -487,6 +489,17 @@ fn claude_settings(folder: &Path, homes: &Homes) -> Vec<(PathBuf, &'static str, 
     all
 }
 
+/// Claude Code's plugins that are on for `folder`, each by the name that its
+/// commands begin with, and where it is.
+fn plugins(folder: &Path, homes: &Homes) -> Vec<(String, PathBuf)> {
+    let parsed = |path: PathBuf| read(&path).and_then(|text| J::parse(&text));
+    let settings: Vec<J> = claude_settings(folder, homes).into_iter().filter_map(|(path, ..)| parsed(path)).collect();
+    let on = |name: &str| settings.iter().find_map(|settings| settings.get("enabledPlugins")?.get(name)).is_some_and(|on| *on != J::Bool(false));
+    let list = homes.claude.as_ref().and_then(|own| parsed(own.join("plugins/installed_plugins.json"))).unwrap_or_default();
+    let installed = list.get("plugins").map(J::members).unwrap_or_default().iter().filter(|(name, _)| on(name));
+    installed.flat_map(|(name, places)| places.as_arr().iter().filter_map(|place| Some((name.split('@').next()?.to_owned(), PathBuf::from(place.str("installPath")?))))).collect()
+}
+
 /// What the hooks of the person's or the project's run as the agent works in
 /// `folder` or stops, those of a plugin that is on among them: the command of
 /// each, none of one that is no command or cannot be read. Moonship's own are
@@ -500,11 +513,7 @@ pub fn hooks(agent: &str, folder: &Path, homes: &Homes) -> Vec<Option<String>> {
     match agent {
         "claude" => {
             files.extend(claude_settings(folder, homes).into_iter().filter_map(|(path, ..)| parsed(path)));
-            let on = |name: &str| files.iter().flatten().find_map(|settings| settings.get("enabledPlugins")?.get(name)).is_some_and(|on| *on != J::Bool(false));
-            let list = homes.claude.as_ref().and_then(|own| parsed(own.join("plugins/installed_plugins.json"))).flatten();
-            let installed = list.as_ref().and_then(|list| list.get("plugins")).map(J::members).unwrap_or_default();
-            let brought: Vec<Option<J>> = installed.iter().filter(|(name, _)| on(name)).flat_map(|(_, places)| places.as_arr()).filter_map(|place| place.str("installPath")).flat_map(|dir| plugin_hooks(Path::new(dir))).collect();
-            files.extend(brought);
+            files.extend(plugins(folder, homes).iter().flat_map(|(_, dir)| plugin_hooks(dir)));
         }
         // Its hooks.json holds them as Claude Code's settings do.
         "codex" => {
@@ -811,67 +820,6 @@ fn without_rule(text: &str, list: &str, rule: &str) -> Result<String, &'static s
     Ok(after)
 }
 
-/// The commands and skills Claude Code is given for `folder` by files:
-/// the project's and the person's `commands` (a folder within names it
-/// `folder:name`) and `skills`, each with the line it says of itself and
-/// the hint of what follows it, as `{"commands":[{name,about,hint}]}`. A
-/// skill whose folder has another name goes by that, `also`.
-pub fn commands(agent: &str, folder: &str, homes: &Homes) -> Vec<J> {
-    if agent != "claude" {
-        return Vec::new();
-    }
-    let folder = Path::new(folder);
-    let mut places = vec![folder.join(".claude")];
-    if let Some(top) = repository(folder).filter(|top| top != folder) {
-        places.push(top.join(".claude"));
-    }
-    // The home folder's own are the person's, also where it is a project.
-    places.retain(|place| homes.claude.as_ref() != Some(place));
-    let mut rows: Vec<J> = Vec::new();
-    let mut add = |name: String, also: Option<String>, text: &str| {
-        if rows.len() >= FILES || rows.iter().any(|r| r.str("name") == Some(&name)) {
-            return;
-        }
-        let (fields, body) = front(text);
-        let row = J::obj().with("name", name).with("about", about(&fields, body)).with("hint", field(&fields, "argument-hint").unwrap_or_default());
-        rows.push(match also {
-            Some(also) => row.with("also", also),
-            None => row,
-        });
-    };
-    let (mut of_project, mut of_own) = (LOOKED_AT, LOOKED_AT);
-    for (place, own) in places.iter().map(|place| (place, false)).chain(homes.claude.iter().map(|place| (place, true))) {
-        let most = if own { &mut of_own } else { &mut of_project };
-        let commands = place.join("commands");
-        // Elsewhere what stands in it is looked at, and no more.
-        let deep = if own || outside(&commands, folder).is_none() { 3 } else { 0 };
-        let mut found = Vec::new();
-        walk(&commands, deep, most, &mut found);
-        found.sort();
-        for path in found {
-            let Ok(rest) = path.strip_prefix(&commands) else { continue };
-            let name = rest.with_extension("").components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join(":");
-            if let Some(text) = read(&path) {
-                add(format!("/{name}"), None, &text);
-            }
-        }
-        let Ok(skills) = std::fs::read_dir(place.join("skills")) else { continue };
-        let mut skills: Vec<PathBuf> = skills.flatten().take(*most).map(|e| e.path().join("SKILL.md")).filter(|p| p.is_file()).collect();
-        skills.sort();
-        skills.truncate(FILES);
-        for path in skills {
-            let Some(text) = read(&path) else { continue };
-            let (fields, _) = front(&text);
-            let of_folder = path.parent().and_then(|dir| dir.file_name()?.to_str()).unwrap_or_default();
-            let name = field(&fields, "name").unwrap_or(of_folder);
-            if !name.is_empty() {
-                add(format!("/{name}"), (name != of_folder).then(|| format!("/{of_folder}")), &text);
-            }
-        }
-    }
-    rows
-}
-
 /// The branch `folder` is on; none outside a repository, or detached.
 pub fn branch(folder: &str) -> Option<String> {
     let out = crate::review::ship::programs::git(std::path::Path::new(folder)).ok()?.args(["symbolic-ref", "--quiet", "--short", "HEAD"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
@@ -993,68 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn what_goes_after_a_command_is_told_as_its_file_says_it() {
-        let base = lab("hints");
-        let commands_in = base.join(".claude/commands");
-        std::fs::create_dir_all(&commands_in).unwrap();
-        for (name, hint) in [("fix", "[issue-number]"), ("review", "[pr-number] [priority]"), ("say", "one of 'a' or 'b'"), ("tag", "add [name] | remove [name]"), ("test", "\"[pattern]\"")] {
-            std::fs::write(commands_in.join(name).with_extension("md"), format!("---\ndescription: One\nargument-hint: {hint}\n---\nDo it.\n")).unwrap();
-        }
-        let homes = Homes { claude: None, codex: None, managed: base.join("none") };
-        let told: Vec<(String, String)> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| (c.str("name").unwrap().to_owned(), c.str("hint").unwrap().to_owned())).collect();
-        let told: Vec<(&str, &str)> = told.iter().map(|(name, hint)| (name.as_str(), hint.as_str())).collect();
-        assert_eq!(told, [("/fix", "[issue-number]"), ("/review", "[pr-number] [priority]"), ("/say", "one of 'a' or 'b'"), ("/tag", "add [name] | remove [name]"), ("/test", "[pattern]")]);
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    /// Claude Code 2.1.357 runs a skill by either.
-    #[test]
-    fn a_skill_goes_by_its_own_name_and_by_its_folders() {
-        let base = lab("skill-names");
-        for (folder, says) in [("resume", "name: cv-writer\n"), ("same", "name: same\n"), ("unnamed", "")] {
-            std::fs::create_dir_all(base.join("own/skills").join(folder)).unwrap();
-            std::fs::write(base.join("own/skills").join(folder).join("SKILL.md"), format!("---\n{says}description: One\n---\nDo it.\n")).unwrap();
-        }
-        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
-        let names: Vec<String> = commands("claude", &base.display().to_string(), &homes).iter().map(|c| format!("{} {}", c.str("name").unwrap(), c.str("also").unwrap_or("-"))).collect();
-        assert_eq!(names, ["/cv-writer /resume", "/same -", "/unnamed -"]);
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    /// As the types of sub-agents: a repository brings what it wants, a link
-    /// to anywhere, too.
-    #[test]
-    fn a_projects_commands_are_looked_for_within_a_bound_and_no_further_through_a_link_out_of_it() {
-        let base = lab("commands-out");
-        let write = |path: &str| {
-            let path = base.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "---\ndescription: One\n---\nDo it.\n").unwrap();
-        };
-        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
-        let names = || commands("claude", &base.join("project").display().to_string(), &homes).iter().filter_map(|c| c.str("name").map(str::to_owned)).collect::<Vec<_>>();
-        write("shared/top.md");
-        write("shared/private/plans.md");
-        std::os::unix::fs::symlink("../../shared", base.join("project/.claude/commands")).unwrap();
-        assert_eq!(names(), ["/top"]);
-        // The person's own may be a link to wherever they keep them.
-        std::os::unix::fs::symlink("../shared", base.join("own/commands")).unwrap();
-        assert_eq!(names(), ["/top", "/private:plans"]);
-        std::fs::remove_file(base.join("own/commands")).unwrap();
-        // One bound for all of the project's.
-        std::fs::remove_file(base.join("project/.claude/commands")).unwrap();
-        for n in 0..30 {
-            write(&format!("project/.claude/commands/{n}/one.md"));
-            for other in 0..100 {
-                std::fs::write(base.join(format!("project/.claude/commands/{n}/{other}.txt")), "").unwrap();
-            }
-        }
-        let found = names().len();
-        assert!((1..30).contains(&found), "{found}");
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
     fn a_line_is_added_to_a_memory_file_the_agent_reads_and_nowhere_else() {
         let folder = std::env::temp_dir().join(format!("ms-memory-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -1074,7 +960,7 @@ mod tests {
     }
 
     /// A folder of its own for a test, made anew.
-    fn lab(name: &str) -> PathBuf {
+    pub(super) fn lab(name: &str) -> PathBuf {
         let base = std::env::temp_dir().join(format!("ms-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("project/.claude")).unwrap();
