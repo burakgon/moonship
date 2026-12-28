@@ -449,7 +449,7 @@ extension NewWorkRules {
             ("Fix @", ""), ("", nil),
         ] {
             draft.words = words
-            #expect(draft.mention == mention, "\(words)")
+            #expect(draft.mention?.typed == mention, "\(words)")
         }
     }
 

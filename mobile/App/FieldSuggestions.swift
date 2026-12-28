@@ -70,7 +70,8 @@ struct FieldSuggestions: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            // An agent may have hundreds of commands.
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(rows, id: \.self) { row in
                     Button {
                         choose(row)
@@ -107,11 +108,14 @@ struct FieldSuggestions: View {
     }
 }
 
-extension String {
-    /// The word being written at its end: what stands after the last space or
-    /// line break.
-    var lastWord: String { String(reversed().prefix { !$0.isWhitespace }.reversed()) }
+/// What was offered last, and for what: it is asked for several times as a field is drawn.
+@MainActor final class FieldOffers<Asked: Equatable> {
+    private var last: (asked: Asked, rows: [FieldSuggestions.Row])?
 
-    /// The same once `chosen` stands in that word's place, to be gone on with.
-    func completed(with chosen: String) -> String { String(dropLast(lastWord.count)) + chosen + " " }
+    func rows(for asked: Asked, _ find: () -> [FieldSuggestions.Row]) -> [FieldSuggestions.Row] {
+        if let last, last.asked == asked { return last.rows }
+        let rows = find()
+        last = (asked, rows)
+        return rows
+    }
 }

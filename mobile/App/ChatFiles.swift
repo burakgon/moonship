@@ -15,11 +15,14 @@ struct ChatFiles: Sendable {
     private struct Typed {
         let bytes: [UInt8]
         let letters: [[UInt8]]
+        /// It has a blank: letters in order would be found for every sentence.
+        let isLong: Bool
 
         init(_ words: String) {
             let folded = ChatFiles.folded(words)
             bytes = Array(folded.utf8)
             letters = folded.map { Array($0.utf8) }
+            isLong = words.contains(where: \.isWhitespace)
         }
     }
 
@@ -41,13 +44,15 @@ struct ChatFiles: Sendable {
             if folded == typed.bytes { return 0 }
             guard let place = first(typed.bytes, from: name) else {
                 if first(typed.bytes, from: 0) != nil { return 3 }
-                return typed.letters.count > 2 && inOrder(typed) ? 4 : nil
+                return typed.letters.count > 2 && !typed.isLong && inOrder(typed) ? 4 : nil
             }
             guard place == name else { return 2 }
             // What is typed may go without what ends a file's name.
             let rest = folded[(place + typed.bytes.count)...]
             return rest.isEmpty || rest.first == UInt8(ascii: ".") || rest.elementsEqual([ChatFiles.slash]) ? 0 : 1
         }
+
+        func has(_ typed: Typed) -> Bool { typed.bytes.isEmpty || first(typed.bytes, from: 0) != nil }
 
         /// The letters typed stand there one after another, whatever is between them:
         /// "wrtq" in "writing_queue".
@@ -84,11 +89,24 @@ struct ChatFiles: Sendable {
                 guard !folder.hasSuffix(".."), folders.insert(folder).inserted else { break }
             }
         }
-        let sorted = Set(paths).union(folders.map { $0 + "/" }).map {
-            ($0.hasPrefix("../") ? 1 : 0, $0.hasSuffix("/") ? 1 : 0, $0.utf8.count, $0)
-        }
-        .sorted(by: <)
+        let sorted = Set(paths).union(folders.map { $0 + "/" }).map(place).sorted(by: <)
         return ChatFiles(all: sorted.map { File($0.3) })
+    }
+
+    /// Where a path stands in that order.
+    private static func place(_ path: String) -> (Int, Int, Int, String) {
+        (path.hasPrefix("../") ? 1 : 0, path.hasSuffix("/") ? 1 : 0, path.utf8.count, path)
+    }
+
+    /// Whether there is a file of this path, or a folder where it ends with a "/".
+    func has(_ path: String) -> Bool {
+        let wanted = Self.place(path)
+        var (from, to) = (0, all.count)
+        while from < to {
+            let middle = (from + to) / 2
+            if Self.place(all[middle].path) < wanted { from = middle + 1 } else { to = middle }
+        }
+        return from < all.count && all[from].path == path
     }
 
     /// A name may be written in two ways on a disk, with its accents or its
@@ -116,6 +134,12 @@ struct ChatFiles: Sendable {
         }
         let best = zip(used, found).flatMap { used, found in used.sorted { $0.at < $1.at }.map(\.path) + found }
         return Array(best.prefix(most))
+    }
+
+    /// Whether the way to one has these words in it: what is typed may go on to that.
+    func any(with words: String) -> Bool {
+        let typed = Typed(words)
+        return all.contains { $0.has(typed) }
     }
 
     /// Those of these names that are a file or a folder here, as they are written.
@@ -163,33 +187,6 @@ extension Terminal {
     }
 }
 
-/// A "/" or "@" whose list was closed: where it is, and the words as they stood then.
-/// Nothing is offered for it again until it is written anew.
-struct ShutWord: Equatable {
-    let at: Int
-    let words: String
-
-    /// That of the word being written at the end of `words`.
-    init(_ words: String) { self.init(at: words.count - words.lastWord.count, words: words) }
-
-    private init(at: Int, words: String) { (self.at, self.words) = (at, words) }
-
-    /// The same one in the words as they stand `now`: what was written before it moves
-    /// it. None once it is gone itself.
-    func moved(to now: String) -> ShutWord? {
-        if now == words { return self }
-        let (before, after) = (Array(words), Array(now))
-        let head = zip(before, after).prefix { $0 == $1 }.count
-        var place = at
-        if at >= head {
-            let tail = zip(before[head...].reversed(), after[head...].reversed()).prefix { $0 == $1 }.count
-            guard at >= before.count - tail else { return nil }
-            place += after.count - before.count
-        }
-        return place < after.count && after[place] == before[at] ? ShutWord(at: place, words: now) : nil
-    }
-}
-
 extension ChatFeed {
     /// The files a conversation is about, the newest first: what a message names with
     /// "@", and what the agent read or edited.
@@ -198,11 +195,7 @@ extension ChatFeed {
         for item in items.suffix(400).reversed() {
             switch item.kind {
             case "user":
-                for word in item.text.split(whereSeparator: \.isWhitespace).reversed() where word.first == "@" {
-                    var path = word.dropFirst()
-                    while let last = path.last, ",;:)?!".contains(last) { path.removeLast() }
-                    if !path.isEmpty { used.append(String(path)) }
-                }
+                used += FieldNames.named(in: item.text).reversed()
             case "step":
                 if ["read", "edit"].contains(item["verb"]?.string), let what = item["what"]?.string { used.append(what) }
             default: break

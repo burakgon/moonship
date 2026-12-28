@@ -324,6 +324,13 @@ Sürdür** oradadır. Yapıştırdığınız uzun bir metin, sözlerinizin yanı
 dosya olur: dokununca okur ya da **Metne Çevir** ile söze döndürürsünüz. Ajan
 izin veriyorsa başına “!” yazdığınız satır komut olarak çalıştırılır.
 
+**@** ile projenin bir dosyasını, **/** ile bir komutu ya da beceriyi adıyla
+yazarsınız, sözlerinizin neresinde olursanız olun. Alanın üstündeki liste onu
+adının bir parçasından bulur, adındaki boşluktan sonra da; dokunduğunuz,
+yazdığınızın yerine geçer. Bir mesajın içindeki **/model** ve **/plan** hemen
+yapılır, mesaj olduğu gibi kalır. Bir listede Return sıradaki maddeyi ya da
+numarayı açar, boş bir maddede listeyi bitirir.
+
 Claude Code’un kendi Terminal’ine yazılıp gönderilmeyen, alanın üstünde bir
 satırda durur; **Buraya Al** onu alana taşır. Boş alanda Claude Code’un sırada
 önerdiği söz görünür; sonundaki ok onu alana koyar. İkisi de bir şey göndermez.

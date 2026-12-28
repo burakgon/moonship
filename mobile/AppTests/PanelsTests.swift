@@ -404,7 +404,7 @@ import Testing
         try await talk.until { talk.fleet.openPages.map(\.page) == [.agents] }
         #expect(talk.feed.draft.isEmpty && talk.asked("send").isEmpty)
         // An agent's own command of the same name says more than the total.
-        talk.feed.commands = [("/context", "What fills it", "")]
+        talk.feed.commands = [ChatCommand("/context", "What fills it")]
         #expect(ChatSlash.typed("/context", feed: talk.feed) == nil && ChatSlash.names("/context", feed: talk.feed))
         let none = try await chat((id: "cline", name: "Cline"), can: [])
         defer { none.end() }

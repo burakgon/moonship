@@ -98,6 +98,19 @@ import XCTest
         XCTAssertEqual(
             Array(there.computer.asked("files").prefix(2)),
             [["files", web, String(format: "%064x", 2)], ["files", server, String(format: "%064x", 3)]])
+        // Wherever in the words one writes, and a list goes on with a Return.
+        let field = try XCTUnwrap(stage.area(fleet.startDraft.words))
+        try await stage.write("Fix @page, then:\n- the ring", in: field)
+        field.selectedRange = NSRange(location: 9, length: 0)
+        try await stage.press("suggest-../server/src/page.rs")
+        let words = "Fix @../server/src/page.rs, then:\n- the ring"
+        try await stage.until("It does not stand in its place") { field.text == words }
+        XCTAssertEqual(field.selectedRange.location, 26)
+        field.selectedRange = NSRange(location: words.utf16.count, length: 0)
+        field.insertText("\n")
+        try await stage.until("The list does not go on") { field.text == words + "\n- " }
+        XCTAssertEqual(fleet.startDraft.words, words + "\n- ")
+        XCTAssertEqual(field.selectedRange.location, words.utf16.count + 3)
     }
 
     /// The column beside the work has no bar of its own: what a page there gave

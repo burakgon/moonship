@@ -91,8 +91,8 @@ final class StartDraft {
             guard words != oldValue else { return }
             let long = words.utf8.count > StartOrder.longest
             if long != self.long { self.long = long }
-            shut = shut?.moved(to: words)
-            named()
+            // Where the caret is known its page tells of both together.
+            if caret == nil { names(nil, comes: false) }
             wrote()
             changed()
         }
@@ -101,10 +101,9 @@ final class StartDraft {
     var caret: TextSelection?
     /// Talking instead of typing them.
     @ObservationIgnored private(set) lazy var talk = Talk(into: self)
-    /// What follows the "@" of the word being written: a file is being named.
-    private(set) var mention: String?
-    /// The one whose list was closed.
-    @ObservationIgnored private var shut: ShutWord?
+    /// A file is being named where one writes.
+    private(set) var mention: FieldAsk?
+    @ObservationIgnored private var asking = FieldAsking()
     /// Something is written, or is on its way.
     private(set) var begun = false
     /// They are more than an agent is started with.
@@ -296,6 +295,13 @@ final class StartDraft {
         defer { quiet = before }
         if words.isEmpty, !self.words.isEmpty { missing = [] }
         self.words = words
+    }
+
+    /// The same by hand: a Return in a list goes on with it.
+    func typed(_ words: String, for id: UUID) {
+        let goesOn = id == self.id ? FieldTyping.goesOn(from: self.words, to: words) : nil
+        write(goesOn?.words ?? words, for: id)
+        if let goesOn, self.words == goesOn.words { caret = goesOn.caret }
     }
 
     /// The field takes the keyboard, now or once its page is there; or the
@@ -921,16 +927,29 @@ final class StartDraft {
         if begun != self.begun { self.begun = begun }
     }
 
-    private func named() {
-        let word = words.lastWord
-        let mention = word.hasPrefix("@") && shut?.at != words.count - word.count ? String(word.dropFirst()) : nil
+    /// Another letter was written, or the caret went elsewhere. `files`: those of where it is to start; more of
+    /// them may be on their way.
+    func names(_ files: ChatFiles?, comes: Bool) {
+        let place = FieldPlace(words, caret).marked
+        asking.follow(words, at: place.isEmpty ? place.lowerBound : nil, names: FieldNames(files: files)) {
+            comes || files?.any(with: $0) == true
+        }
+        let mention = asking.now.flatMap { $0.sort == .name ? $0 : nil }
         if mention != self.mention { self.mention = mention }
     }
 
     /// The list for the file being named was closed: that word stays as it is.
     func shutMention() {
-        shut = ShutWord(words)
-        named()
+        asking.close(in: words)
+        mention = nil
+    }
+
+    /// The file chosen for it, and one writes on behind that.
+    func mention(_ file: String) {
+        guard let mention, sent == nil else { return }
+        let edit = mention.put(FieldNames.at(file), in: words)
+        write(edit.applied(to: words), for: id)
+        caret = TextSelection(caret: edit.caret, in: words)
     }
 
     private func changed() {

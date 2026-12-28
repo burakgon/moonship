@@ -109,6 +109,9 @@ struct StartPage: View {
         .modifier(StartReads(now: now, slow: $slow))
         .modifier(StartAsks(now: now))
         .modifier(StartQuestions(now: now))
+        .onChange(of: FieldPlace(draft.words, draft.caret), initial: true) {
+            draft.names(named?.files, comes: named?.reads != false)
+        }
         .modifier(
             StartNames(
                 now: now, asks: typing && draft.sent == nil && draft.mention != nil,
@@ -140,7 +143,7 @@ struct StartPage: View {
         guard typing, draft.sent == nil, let mention = draft.mention, let computer = now.computer, computer.online,
             let named, named.computer == computer.id, named.of == now.files
         else { return ([], nil) }
-        return ((named.files?.named(mention) ?? []).map { .init(name: $0, isFile: true) }, named.note)
+        return ((named.files?.named(mention.wanted) ?? []).map { .init(name: $0, isFile: true) }, named.note)
     }
 
     private func foot(_ now: StartNow) -> some View {
@@ -163,7 +166,7 @@ struct StartPage: View {
                 FieldSuggestions(
                     rows: files, note: note, most: max(room - Measure.gap, Measure.line), close: { draft.shutMention() }
                 ) {
-                    draft.write(draft.words.completed(with: "@" + $0.name), for: draft.id)
+                    draft.mention($0.name)
                 }
                 .padding(.bottom, Measure.gap)
             } else if let claim {
@@ -1454,7 +1457,7 @@ private struct StartField: View {
                     .accessibilityIdentifier("new-workspace-attach")
                 }
                 TextField(
-                    text: Binding(get: { words }, set: { draft.write($0, for: id) }), selection: $draft.caret,
+                    text: Binding(get: { words }, set: { draft.typed($0, for: id) }), selection: $draft.caret,
                     prompt: Text(verbatim: ""), axis: .vertical
                 ) {
                     question(now, asks: asks)

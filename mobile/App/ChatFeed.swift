@@ -186,7 +186,7 @@ final class ChatFeed {
     var fieldNote: String?
     /// The agent's own commands and the files of its folder, once they were
     /// asked for: those of the conversation that is here.
-    var commands = [(name: String, about: String, hint: String)]()
+    var commands = [ChatCommand]()
     /// They were told: an agent may have none.
     @ObservationIgnored var commandsRead = false
     var paths: ChatFiles?

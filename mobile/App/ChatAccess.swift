@@ -277,9 +277,48 @@ struct ChatChoiceRow: View {
     }
 }
 
+/// One of the agent's own commands, or a skill it was given, as the chat's program tells it.
+struct ChatCommand: Equatable, Sendable {
+    let name: String
+    /// What it does, in the phone's language where the engine's table says it; in few words where it has such.
+    let about: String
+    let hint: String
+    /// It was given to the agent by a file, its person's or a plugin's: it can be told of it anywhere in a
+    /// message by its name. A program before 0.51 does not say so.
+    let isGiven: Bool
+    fileprivate let near: ChatSlash.Near
+
+    init(_ name: String, _ about: String = "", short: String = "", hint: String = "", from: String = "") {
+        self.name = name.hasPrefix("/") ? name : "/" + name
+        self.about = short.isEmpty ? about : short
+        self.hint = hint
+        isGiven = from == "project" || from == "you" || from.hasPrefix("plugin")
+        near = ChatSlash.Near(self.name, short.isEmpty || short == about ? [about] : [short, about])
+    }
+
+    init?(_ told: ChatValue) {
+        guard let name = told["name"]?.string else { return nil }
+        func words(_ key: String) -> String { told[key]?.string ?? "" }
+        self.init(
+            name, ChatWords.local(words("about")), short: ChatWords.local(words("short")), hint: words("hint"),
+            from: words("from"))
+    }
+}
+
 /// A command of the `/` list: the chat's own, which the phone does, or the
 /// agent's, which goes into the field.
 struct ChatSlash: Identifiable, Equatable {
+    /// Its name and what it says of itself, as they are compared with what is typed.
+    struct Near: Equatable, Sendable {
+        let name: NearWords
+        let about: [NearWords]
+
+        init(_ name: String, _ about: [String]) {
+            self.name = NearWords(String(name.drop { $0 == "/" }))
+            self.about = about.filter { !$0.isEmpty }.map(NearWords.init)
+        }
+    }
+
     enum Run: Equatable {
         /// Words into the field; sent as the agent's own command.
         case words
@@ -296,7 +335,17 @@ struct ChatSlash: Identifiable, Equatable {
     let about: String
     let hint: String
     let run: Run
+    private let near: Near
     var id: String { name }
+
+    init(name: String, about: String, hint: String, run: Run) {
+        (self.name, self.about, self.hint, self.run) = (name, about, hint, run)
+        near = Near(name, [about])
+    }
+
+    init(_ command: ChatCommand) {
+        (name, about, hint, run, near) = (command.name, command.about, command.hint, .words, command.near)
+    }
 
     /// Commands that open a panel the phones have not got in this round:
     /// left out rather than opening nothing.
@@ -333,36 +382,51 @@ struct ChatSlash: Identifiable, Equatable {
         return list
     }
 
-    /// Every command, the chat's own first; the agent's of the same name is
-    /// listed once, as Moonship's.
-    @MainActor static func all(_ feed: ChatFeed, agents: [(name: String, about: String, hint: String)]) -> [ChatSlash] {
+    /// Every command: the chat's own, then the agent's, then what the agent was
+    /// given by files; the agent's of the same name is listed once, as Moonship's.
+    @MainActor static func all(_ feed: ChatFeed, agents: [ChatCommand]) -> [ChatSlash] {
         let own = own(feed)
         let names = Set(own.map(\.name))
-        let theirs = agents.filter { !names.contains($0.name) && !notHere.contains($0.name) }.map {
-            ChatSlash(name: $0.name, about: $0.about, hint: $0.hint, run: .words)
-        }
+        let theirs = agents.filter { !names.contains($0.name) && !notHere.contains($0.name) }
         // Those of the computer alone stay in the list, dimmed, and say so.
         let away = agents.filter { !names.contains($0.name) && notHere.contains($0.name) }.map {
             ChatSlash(name: $0.name, about: String(localized: "On your computer"), hint: "", run: .computerOnly)
         }
-        return own + theirs + away
+        return own + (theirs.filter { !$0.isGiven } + theirs.filter(\.isGiven)).map(ChatSlash.init) + away
     }
 
-    /// Those whose name or line holds what is typed after `/`, however it is
-    /// written.
-    static func filter(_ list: [ChatSlash], _ query: String) -> [ChatSlash] {
-        guard !query.isEmpty else { return list }
-        let query = CommandSearch.normalize(query)
-        var starts = [ChatSlash](), rest = [ChatSlash]()
-        for slash in list {
-            let name = CommandSearch.normalize(slash.name)
-            if name.dropFirst().hasPrefix(query) {
-                starts.append(slash)
-            } else if name.contains(query) || CommandSearch.normalize(slash.about).contains(query) {
-                rest.append(slash)
-            }
+    /// What a "/" within a message offers: what the agent was given by files,
+    /// written there by its name, and the two of the chat's own that are done
+    /// at once and leave the message as it is.
+    @MainActor static func within(_ feed: ChatFeed) -> [ChatSlash] {
+        feed.commands.filter { $0.isGiven && !notHere.contains($0.name) }.map(ChatSlash.init)
+            + own(feed).filter { $0.run == .model || $0.run == .plan }
+    }
+
+    /// What the words of a field may name in this chat.
+    @MainActor static func known(_ feed: ChatFeed) -> FieldNames {
+        let commands = feed.commands.map { ($0.name, $0.isGiven) } + own(feed).map { ($0.name, false) }
+        return FieldNames(
+            files: feed.paths, folder: feed.hello?.folder ?? "", commands: Dictionary(commands) { $0 || $1 })
+    }
+
+    /// Those of a list that have what was typed after the "/", the nearest first
+    /// and of those as near the ones that stand first; all of them where nothing
+    /// was. Where `about` it is looked for in what they do too, and as letters
+    /// that only stand in order: both from three letters on.
+    static func filter(_ list: [ChatSlash], _ typed: String, about: Bool = true) -> [ChatSlash] {
+        guard !typed.isEmpty else { return list }
+        let typed = NearWords(typed)
+        let isLong = about && typed.count > 2
+        var counts = Nearest.name
+        if !about { counts.inside = nil }
+        if !isLong { counts.inOrder = nil }
+        let found = list.enumerated().compactMap { place, slash -> (score: Int, place: Int, slash: ChatSlash)? in
+            let of = [Nearest.score(slash.near.name, typed, counts)]
+                + (isLong ? slash.near.about.map { Nearest.score($0, typed, Nearest.about) } : [])
+            return of.compactMap(\.self).min().map { ($0, place, slash) }
         }
-        return starts + rest
+        return found.sorted { ($0.score, $0.place) < ($1.score, $1.place) }.map(\.slash)
     }
 
     /// One of Moonship's own typed whole in the field and sent: what it does
@@ -404,11 +468,6 @@ extension ChatFeed {
         let answer = try? await session.request(["do": "commands"])
         guard self.hello?.chat == hello.chat else { return }
         commandsRead = answer != nil
-        commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap { command in
-            guard let name = command["name"]?.string else { return nil }
-            // What it does, in the phone's language where the engine's table says it.
-            let about = ChatWords.local(command["about"]?.string ?? "")
-            return (name.hasPrefix("/") ? name : "/" + name, about, command["hint"]?.string ?? "")
-        }
+        commands = (answer?["commands"]?.array ?? []).prefix(400).compactMap(ChatCommand.init)
     }
 }

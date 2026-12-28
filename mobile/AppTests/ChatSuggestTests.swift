@@ -1,4 +1,5 @@
 import Testing
+import UIKit
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -67,17 +68,14 @@ import Testing
     }
 
     @Test func aWordWhoseListWasClosedStaysAsItIsUntilItsSignIsWrittenAnew() {
-        let shut = ShutWord("Use @media")
-        #expect(shut.moved(to: "Use @media here")?.at == 4 && shut.moved(to: "Please use @media")?.at == 11)
-        for words in ["Use media", "", "Use "] { #expect(shut.moved(to: words) == nil) }
         let draft = StartDraft()
         draft.words = "Look at @ri"
-        #expect(draft.mention == "ri")
+        #expect(draft.mention?.typed == "ri")
         draft.shutMention()
         draft.words += "ng"
         #expect(draft.mention == nil)
         draft.words += " and @ri"
-        #expect(draft.mention == "ri")
+        #expect(draft.mention?.typed == "ri")
     }
 
     /// Of two as near to what was typed the agent's own is first, however
@@ -197,8 +195,116 @@ import Testing
         let list = [("/ring", "Isıt"), ("/plan", "Önce işi böl"), ("/işle", "")].map {
             ChatSlash(name: $0.0, about: $0.1, hint: "", run: .words)
         }
-        // Those that begin so come first.
-        #expect(ChatSlash.filter(list, "İŞ").map(\.name) == ["/işle", "/ring", "/plan"])
+        // What it does is looked through from three letters on: two stand in almost every line.
+        #expect(ChatSlash.filter(list, "İŞ").map(\.name) == ["/işle"])
+        #expect(ChatSlash.filter(list, "işi").map(\.name) == ["/plan"])
         #expect(ChatSlash.filter(list, "once").map(\.name) == ["/plan"] && ChatSlash.filter(list, "").count == 3)
+    }
+
+    /// The nearest name first, then what a command does; and of two as near the one that stands first.
+    @Test func theNearestCommandStandsFirst() {
+        func found(_ typed: String, about: Bool = true) -> [String] {
+            let list = [
+                ("/compact", "Makes room"), ("/preview", "Shows a page"), ("/orbit:review", "Looks at a branch"),
+                ("/review-pull", "Looks at a pull request"), ("/review", "Looks at the changes"),
+                ("/tidy", "Puts a review in order"),
+            ].map { ChatSlash(name: $0.0, about: $0.1, hint: "", run: .words) }
+            return ChatSlash.filter(list, typed, about: about).map(\.name)
+        }
+        #expect(found("review") == ["/review", "/review-pull", "/orbit:review", "/preview", "/tidy"])
+        #expect(found("rvw") == ["/review", "/preview", "/review-pull", "/orbit:review"])
+        #expect(found("rv").isEmpty && found("looks").count == 3 && found("review", about: false).count == 3)
+    }
+
+    // MARK: Where one writes
+
+    /// The chat's field with these words, and the caret where "|" stands in them.
+    private func writing(_ text: String, in talk: ScriptedChat) async throws -> UITextView {
+        let words = text.replacing("|", with: "")
+        talk.feed.write(words)
+        let field = try #require(talk.field)
+        if !field.isFirstResponder { #expect(field.becomeFirstResponder()) }
+        try await talk.until { talk.caret != nil && field.text == words }
+        let at = text.utf16.firstIndex(of: UInt16(of: "|")) ?? text.endIndex
+        field.selectedRange = NSRange(location: text.utf16.distance(from: text.startIndex, to: at), length: 0)
+        return field
+    }
+
+    /// The words of the field with a "|" where the caret is.
+    private func written(_ talk: ScriptedChat) -> String {
+        guard let field = talk.field, let words = field.text else { return "" }
+        return (words as NSString).replacingCharacters(in: NSRange(location: field.selectedRange.location, length: 0), with: "|")
+    }
+
+    @Test func aFileTakesThePlaceOfItsOwnWordWhereverThatStands() async throws {
+        let talk = try await chat(["docs/ring.md", "ring.ml", "my notes.md"])
+        defer { talk.end() }
+        _ = try await writing("Look at @ri| and say why", in: talk)
+        try await talk.press("suggest-ring.ml")
+        try await talk.until { written(talk) == "Look at @ring.ml |and say why" }
+        #expect(talk.feed.draft == "Look at @ring.ml and say why")
+        // One with a blank stands there in quotes, and goes on past it as it is typed.
+        let field = try await writing("See @my|, please", in: talk)
+        field.insertText(" ")
+        field.insertText("no")
+        try await talk.until { talk.feed.draft == "See @my no, please" }
+        try await talk.press("suggest-my notes.md")
+        try await talk.until { written(talk) == "See @\"my notes.md\"|, please" }
+        // What is whole, and what only follows it, is not asked for again.
+        #expect(!talk.shows("suggest-ring.ml") && !talk.shows("suggest-my notes.md"))
+    }
+
+    /// What it was given by files can be named to the agent anywhere; the chat's own two are done at once.
+    @Test func aSkillIsNamedWithinAMessageAndAModelChosenThere() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.options = [
+            [
+                "id": "model", "name": "Model", "value": "opus", "shown": "Opus",
+                "choices": [["id": "opus", "name": "Opus"], ["id": "haiku", "name": "Haiku"]],
+            ]
+        ]
+        talk.answers["commands"] = """
+            "commands":[{"name":"/tidy","about":"Puts it in order","from":"project"},\
+            {"name":"/bench","about":"Measures it","from":"agent"}]
+            """
+        try await talk.appear()
+        _ = try await writing("Mend it, then /| it", in: talk)
+        try await talk.until { talk.shows("suggest-/tidy") }
+        #expect(talk.shows("suggest-/model") && !talk.shows("suggest-/bench") && !talk.shows("suggest-/compact"))
+        try await talk.press("suggest-/tidy")
+        try await talk.until { written(talk) == "Mend it, then /tidy |it" }
+        _ = try await writing("Mend it /mod| today", in: talk)
+        try await talk.press("suggest-/model")
+        try await talk.until { talk.feed.sheet != nil }
+        #expect(talk.feed.draft == "Mend it today")
+    }
+
+    /// A command that is put before words that stand there is begun with them, and nothing is done yet.
+    @Test func aCommandBeforeWordsIsBegunAndNotDone() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.can += ["compact"]
+        try await talk.appear()
+        _ = try await writing("/com|keep the names", in: talk)
+        try await talk.press("suggest-/compact")
+        try await talk.until { written(talk) == "/compact |keep the names" }
+        #expect(talk.asked("compact").isEmpty)
+    }
+
+    @Test func aReturnInAListGoesOnWithIt() async throws {
+        let talk = try await chat([])
+        defer { talk.end() }
+        let field = try await writing("Two things:\n1. the ring|\nThanks", in: talk)
+        field.insertText("\n")
+        try await talk.until { written(talk) == "Two things:\n1. the ring\n2. |\nThanks" }
+        #expect(talk.feed.draft == "Two things:\n1. the ring\n2. \nThanks")
+        // On an item without words the list ends.
+        field.insertText("\n")
+        try await talk.until { written(talk) == "Two things:\n1. the ring\n|\nThanks" }
+        // A line as any other.
+        field.insertText("and")
+        field.insertText("\n")
+        try await talk.until { written(talk) == "Two things:\n1. the ring\nand\n|\nThanks" }
     }
 }

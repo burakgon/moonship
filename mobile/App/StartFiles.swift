@@ -58,13 +58,7 @@ extension String {
     /// behind one.
     var filesNamed: [String] {
         guard contains("@") else { return [] }
-        var all = [String]()
-        for word in split(whereSeparator: \.isWhitespace) where word.hasPrefix("@") {
-            var name = word.dropFirst()
-            while let last = name.last, ".,;:!?)".contains(last) { name.removeLast() }
-            if !name.isEmpty, !all.contains(String(name)) { all.append(String(name)) }
-        }
-        return all
+        return FieldNames.named(in: self).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 }
 

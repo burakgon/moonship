@@ -296,6 +296,13 @@ Here** and **Continue with Another Agent**. A long text you paste is a file
 beside your words: tap it to read it or to **Turn Into Words**. A “!” that you
 type first makes the line a command to run, where the agent takes one.
 
+**@** names a file of the project and **/** a command or a skill, wherever in
+your words you are: the list over the field finds it by a part of its name,
+also past a blank in that, and what you tap takes the place of what you typed.
+**/model** and **/plan** within a message are done at once and leave the
+message as it is. In a list a Return begins the next point or number, and on
+an empty one it ends the list.
+
 What was typed into Claude Code's own Terminal and not sent stands in a line
 over the field, and **Move Here** takes it into the field. The empty field says
 what Claude Code proposes to say next, and the arrow at its end takes that.
