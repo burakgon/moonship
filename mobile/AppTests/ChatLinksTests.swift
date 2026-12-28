@@ -109,7 +109,7 @@ func codeThatNamesNoFileOfTheProjectStaysWords(code: String) {
             case .quote(let blocks): blocks.flatMap(spans)
             case .list(_, _, let items): items.flatMap(\.blocks).flatMap(spans)
             case .table(_, let head, let rows): (head + rows.flatMap(\.self)).flatMap(\.self)
-            case .code, .formula, .rule, .page: []
+            case .code, .formula, .rule, .page, .pictures: []
             }
         }
         let before = ChatMarkdown.blocks(text), after = before.map { $0.linking(files) }

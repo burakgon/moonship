@@ -49,7 +49,7 @@ extension MarkdownBlock {
             return .list(ordered: ordered, start: start, items: items)
         case .table(let align, let head, let rows):
             return .table(align: align, head: head.map(all), rows: rows.map { $0.map(all) })
-        case .code, .formula, .rule, .page: return self
+        case .code, .formula, .rule, .page, .pictures: return self
         }
     }
 }

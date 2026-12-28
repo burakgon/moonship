@@ -40,7 +40,7 @@ struct ChatPiece: Equatable {
                     if number > 0 || !inset.isEmpty { pieces[0].gap = .line }
                     return pieces
                 }
-            case .rule, .page:
+            case .rule, .page, .pictures:
                 return []
             case .table(_, let head, let rows):
                 return ([head] + rows).enumerated().flatMap { row, cells in

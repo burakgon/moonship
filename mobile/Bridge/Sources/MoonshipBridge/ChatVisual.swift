@@ -321,8 +321,9 @@ extension ChatItem {
     /// It is an answer's words, which may show pages: no thought and no plan.
     public var isAnswer: Bool { kind == "text" && self["plan"]?.bool != true }
 
-    /// What it says as it is drawn, the pages of an answer among it.
+    /// What it says as it is drawn, the pages and the pictures of an answer among it.
     public var blocks: [MarkdownBlock] {
-        isAnswer ? ChatVisual.blocks(text, open: open) : ChatMarkdown.blocks(text, open: open)
+        isAnswer
+            ? ShownPicture.placed(ChatVisual.blocks(text, open: open), of: self) : ChatMarkdown.blocks(text, open: open)
     }
 }

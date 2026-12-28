@@ -384,6 +384,13 @@ resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Paylaş** ile gönderilir; **Metni Göster** metnini getirir. Çizilemeyen metin
 olarak kalır ve nedenini söyler.
 
+Yanıtın gösterdiği resim, yazıldığı yerde altındaki sözleriyle durur; yanıtın
+başka sözlerle andığı resimler yanıtın altında küçük durur. Dokununca büyür,
+kaydırınca konuşmanın öbür resimlerine geçer; basılı tutunca kopyalanır ya da
+paylaşılır. Gösterilecek bir resim yoksa nedeni yazar. İnternetteki bir resim
+nerede olduğunu söyler ve **Resmi Göster** ile gelir: bundan önce sunucusuna
+hiçbir şey sorulmaz, çünkü sunucu yanıtı birinin okuduğunu öğrenirdi.
+
 Yeni iş, ajanını sohbet olarak başlatır. Terminal’ini isterseniz ajanın
 yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
 Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**

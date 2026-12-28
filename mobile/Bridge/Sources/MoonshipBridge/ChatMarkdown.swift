@@ -12,6 +12,9 @@ public struct MarkdownSpan: Equatable, Sendable {
     /// The formula it is, without its signs: its text has them, for where
     /// nothing draws it.
     public var formula: String?
+    /// The words of a picture, `![words](target)`: a link to it, where nothing
+    /// shows it. One without words has its target for them.
+    public var picture = false
 
     public init(
         _ text: String, bold: Bool = false, italic: Bool = false, strike: Bool = false, code: Bool = false,
@@ -26,10 +29,10 @@ public struct MarkdownSpan: Equatable, Sendable {
         self.formula = formula
     }
 
-    /// Whether the two are read as one. A formula is always one of its own.
+    /// Whether the two are read as one. A formula is always one of its own, and so is a picture.
     func sameStyle(_ other: Self) -> Bool {
         bold == other.bold && italic == other.italic && strike == other.strike && code == other.code
-            && link == other.link && formula == nil && other.formula == nil
+            && link == other.link && formula == nil && other.formula == nil && !picture && !other.picture
     }
 }
 
@@ -57,6 +60,8 @@ public indirect enum MarkdownBlock: Equatable, Sendable {
     case table(align: [String], head: [[MarkdownSpan]], rows: [[[MarkdownSpan]]])
     /// A page that its agent drew, in an answer alone (`ChatVisual`).
     case page(DrawnPage)
+    /// Pictures alone in their paragraph, which an answer shows there (`ShownPicture`): no Markdown makes them.
+    case pictures([ShownPicture])
 }
 
 /// On which lines of the text a block was written, or an item of a list:
@@ -157,7 +162,7 @@ public enum ChatMarkdown {
             case .quote(let inside): words(inside)
             // Its items stand under each other: in a line they need a sign between them.
             case .list(_, _, let items): items.map { words($0.blocks) }.joined(separator: " · ")
-            case .rule, .page: ""
+            case .rule, .page, .pictures: ""
             case .table(_, let head, let rows): ([head] + rows).joined().map(said).joined(separator: " · ")
             }
         }.joined(separator: " ")
@@ -1217,6 +1222,7 @@ private struct Spans {
             let alt = String(c[(at + 1)..<close])
             span.text = alt.isEmpty ? target : alt
             span.link = target
+            span.picture = true
             return ([span], cursor + 1)
         }
         return (label(close, link: target), cursor + 1)

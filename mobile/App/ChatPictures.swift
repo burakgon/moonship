@@ -3,8 +3,8 @@ import MoonshipBridge
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A picture of a conversation: one its agent looked at or a tool gave it, or
-/// one sent with a message.
+/// A picture of a conversation: one its agent looked at or a tool gave it, one
+/// sent with a message, or one that an answer names.
 struct ChatPicture: Hashable, Identifiable, Sendable {
     let item: String
     /// Its number among the item's.
@@ -13,7 +13,14 @@ struct ChatPicture: Hashable, Identifiable, Sendable {
     let name: String
     let size: CGSize
     let bytes: Int
-    var id: String { "\(n) \(item)" }
+    /// An answer names it: it may stand in that where it is written, larger than those in a line.
+    var isAnswers = false
+    /// Where on the web it was fetched from.
+    var web: URL?
+    var id: String { web?.absoluteString ?? "\(n) \(item)" }
+
+    /// How large it is drawn in the chat at most.
+    var drawn: CGSize { isAnswers ? ChatShownPictures.size(size) : ChatTiles.size(size, folded: false) }
 
     /// The pictures of an item, as far as they say how large they are: the
     /// computer gives only those.
@@ -23,12 +30,25 @@ struct ChatPicture: Hashable, Identifiable, Sendable {
             guard let width = one["w"]?.number, let height = one["h"]?.number, width >= 1, height >= 1,
                 width.isFinite, height.isFinite
             else { return nil }
-            let path = one["name"]?.string ?? item["what"]?.string?.split(whereSeparator: \.isNewline).first.map(String.init)
+            let path =
+                one["name"]?.string ?? one["file"]?.string
+                ?? item["what"]?.string?.split(whereSeparator: \.isNewline).first.map(String.init)
             let last = path?.split(separator: "/").last.map(String.init) ?? ""
             return ChatPicture(
                 item: item.id, n: n, name: last.isEmpty ? ChatWords.local(item["title"]?.string ?? "") : last,
-                size: CGSize(width: width, height: height), bytes: one["bytes"]?.int ?? 0)
+                size: CGSize(width: width, height: height), bytes: one["bytes"]?.int ?? 0, isAnswers: item.kind == "text")
         }
+    }
+
+    /// One of the web, once it is here.
+    init(_ url: URL, _ here: WebPictures.Here) {
+        self.init(
+            item: "", n: 0, name: here.file.lastPathComponent, size: here.size, bytes: here.bytes, isAnswers: true, web: url)
+    }
+
+    init(item: String, n: Int, name: String, size: CGSize, bytes: Int, isAnswers: Bool = false, web: URL? = nil) {
+        (self.item, self.n, self.name, self.size, self.bytes) = (item, n, name, size, bytes)
+        (self.isAnswers, self.web) = (isAnswers, web)
     }
 
     /// What was sent with a message and can't be shown: its name.
@@ -105,7 +125,8 @@ final class ChatShelf {
     /// One over this comes only once it is pressed.
     static let heavy = 8 << 20
     private static let atOnce = 3
-    private static let kept = (tiles: 48, bytes: 256 << 20)
+    /// What is held of the tiles in memory, but for the last of them, and of what came in files.
+    private static let kept = (tiles: 96 << 20, least: 8, bytes: 256 << 20)
 
     /// The tiles that were read, by picture.
     private(set) var tiles: [String: UIImage] = [:]
@@ -153,6 +174,11 @@ final class ChatShelf {
     func want(_ picture: ChatPicture, large looked: Bool = false) {
         let id = picture.id
         if looked { large = id }
+        // One that is seen again goes after those that are not.
+        if tiles[id] != nil, tileOrder.last != id {
+            tileOrder.removeAll { $0 == id }
+            tileOrder.append(id)
+        }
         guard lost[id] == nil, tiles[id] == nil || looked && files[id] == nil else { return }
         guard looked || !waitsForPress(picture) else { return }
         wanted.removeAll { $0.id == id }
@@ -199,7 +225,10 @@ final class ChatShelf {
         var isKept = false
         do {
             if let url = files[id] {
-                found = (url, 0, await Darkroom.shared.tile(url, of: picture.size))
+                found = (url, 0, await Darkroom.shared.tile(url, of: picture))
+            } else if let web = picture.web {
+                guard let file = WebPictures.shared.here[web]?.file else { throw ChatFailure.refused("The picture is no longer there.") }
+                (found, isKept) = ((file, 0, await Darkroom.shared.tile(file, of: picture)), true)
             } else if let own = await keeps(picture) {
                 (found, isKept) = ((own.url, 0, own.tile), true)
             } else {
@@ -249,14 +278,22 @@ final class ChatShelf {
     /// One that this device keeps with the conversation, where it can still be read.
     private func keeps(_ picture: ChatPicture) async -> (url: URL, tile: UIImage)? {
         guard let kept, let url = KeptChats.shared.file(of: picture.id, in: kept.chat, on: kept.home),
-            let tile = await Darkroom.shared.tile(url, of: picture.size)
+            let tile = await Darkroom.shared.tile(url, of: picture)
         else { return nil }
         return (url, tile)
     }
 
+    /// What a tile takes of memory.
+    private func weight(_ id: String) -> Int { tiles[id]?.cgImage.map { $0.bytesPerRow * $0.height } ?? 0 }
+
     /// The oldest go once there are too many: they come again when seen.
     private func letGo() {
-        while tileOrder.count > Self.kept.tiles { tiles[tileOrder.removeFirst()] = nil }
+        var held = tileOrder.reduce(0) { $0 + weight($1) }
+        while held > Self.kept.tiles, tileOrder.count > Self.kept.least {
+            let old = tileOrder.removeFirst()
+            held -= weight(old)
+            tiles[old] = nil
+        }
         var bytes = fileOrder.reduce(0) { $0 + $1.bytes }
         while bytes > Self.kept.bytes, fileOrder.count > 1, fileOrder[0].id != large {
             let old = fileOrder.removeFirst()
@@ -277,13 +314,13 @@ private actor Darkroom {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(ChatPicture.file(picture.name, type: type))
         try data.write(to: url)
-        return (url, data.count, tile(url, of: picture.size))
+        return (url, data.count, tile(url, of: picture))
     }
 
-    func tile(_ url: URL, of size: CGSize) -> UIImage? {
+    func tile(_ url: URL, of picture: ChatPicture) -> UIImage? {
+        let (size, tile) = (picture.size, picture.drawn)
         guard size.width * size.height <= Self.pixels else { return nil }
         // As many pixels as its tile has on the sharpest screen.
-        let tile = ChatTiles.size(size, folded: false)
         let by = min(1, max(tile.width * 3 / size.width, tile.height * 3 / size.height))
         return read(url, longest: max(1, Int(max(size.width, size.height) * by)))
     }
@@ -357,14 +394,20 @@ struct ChatStrip: View {
     }
 }
 
-private struct ChatTileView: View {
+struct ChatTileView: View {
     let picture: ChatPicture
     let size: CGSize
     let feed: ChatFeed
+    /// What it is called where an answer shows it, in place of its file's name.
+    var words = ""
+    /// Who said it, for VoiceOver at the first of what was said.
+    var said: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
         let shelf = feed.shelf
+        let name = words.isEmpty ? picture.name : ChatVisible.text(words)
+        let lost = shelf.lost[picture.id].map(ChatWords.local)
         Button {
             feed.look(at: picture)
         } label: {
@@ -375,11 +418,14 @@ private struct ChatTileView: View {
                 } else {
                     VStack(spacing: 4) {
                         Image(systemName: "photo").chatFont(size: 17)
-                        if shelf.waitsForPress(picture), size.height > 60 {
+                        if let lost, size.height > 60, size.width > 140 {
+                            Text(verbatim: lost).chatFont(size: ChatType.small).multilineTextAlignment(.center)
+                                .padding(.horizontal, 8)
+                        } else if lost == nil, shelf.waitsForPress(picture), size.height > 60 {
                             Text(verbatim: Int64(picture.bytes).formatted(.byteCount(style: .file))).font(.caption2)
                         }
                     }
-                    .foregroundStyle(Ink.tertiary)
+                    .foregroundStyle(lost == nil ? Ink.tertiary : Ink.secondary)
                     // Its place is as large at every size of the text.
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
@@ -397,8 +443,9 @@ private struct ChatTileView: View {
                 ShareLink(item: file) { Label("Share…", systemImage: "square.and.arrow.up") }
             }
         }
-        .accessibilityLabel(Text("Picture, \(picture.name)"))
-        .accessibilityValue(shelf.tiles[picture.id] == nil ? Text("") : Text("Loaded"))
+        .accessibilityLabel(Text("Picture, \(name)"))
+        .modifier(SaidBy(name: said, words: String(localized: "Picture, \(name)")))
+        .accessibilityValue(lost.map { Text(verbatim: $0) } ?? (shelf.tiles[picture.id] == nil ? Text("") : Text("Loaded")))
         .accessibilityIdentifier("chat-picture")
         .onAppear { shelf.want(picture) }
         .onDisappear { shelf.leave(picture) }
@@ -574,7 +621,8 @@ struct ChatLook: View {
 
     init(feed: ChatFeed, picture: ChatPicture) {
         self.feed = feed
-        _pictures = State(initialValue: feed.items.flatMap(ChatPicture.of))
+        // One of the web is seen by itself.
+        _pictures = State(initialValue: picture.web == nil ? feed.items.flatMap(ChatPicture.of) : [picture])
         _at = State(initialValue: picture.id)
     }
 

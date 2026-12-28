@@ -667,6 +667,12 @@
 "1 more line" = "1 satır daha";
 "This file is not in the project." = "Bu dosya projede değil.";
 "This picture can’t be shown." = "Bu resim gösterilemiyor.";
+"There is no picture at this path." = "Bu yolda bir resim yok.";
+"This picture is too large to show." = "Bu resim gösterilemeyecek kadar büyük.";
+"This picture could not be read in time." = "Bu resim zamanında okunamadı.";
+"This picture cannot be shown here." = "Bu resim burada gösterilemiyor.";
+"This picture did not load." = "Bu resim yüklenmedi.";
+"Show Picture" = "Resmi Göster";
 "Search conversations" = "Konuşma ara";
 "Conversations" = "Konuşmalar";
 "conversation.open" = "Açık";

@@ -351,6 +351,13 @@ diagram, or **Open Large**, to see it over the whole screen, closer with two
 fingers and with **Share**; **Show Text** brings its text. What cannot be
 drawn stays text and says why.
 
+A picture that an answer shows stands there where it is written, with its
+words under it, and those it names in other words small below the answer. Tap
+one to see it large, and swipe to the others of the conversation; hold it to
+copy or share it. Where there is none to see it says why. A picture on the web
+says where it is and comes with **Show Picture**: before that nothing is asked
+of its server, which would learn that somebody reads the answer.
+
 A page an agent drew into its answer, as a chart, stands there by its name
 and under that as high as it is and in your colours, also while its computer is
 away. A finger that goes up or down over it moves the chat; one that goes across

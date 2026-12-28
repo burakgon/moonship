@@ -303,7 +303,8 @@ extension EnvironmentValues {
                 order.removeFirst(Self.most / 2)
             }
         }
-        return read[item.id, default: AnswerReading()].blocks(of: item.text, open: item.open, pages: item.isAnswer)
+        let blocks = read[item.id, default: AnswerReading()].blocks(of: item.text, open: item.open, pages: item.isAnswer)
+        return ShownPicture.placed(blocks, of: item)
     }
 }
 
@@ -323,8 +324,14 @@ private struct ChatAnswerWords: View {
         if quiet {
             ChatMarkdownView(blocks: blocks).foregroundStyle(Ink.secondary).environment(\.chatInk, Ink.secondary)
         } else {
-            ChatMarkdownView(blocks: blocks, said: feed.agentName)
-                .environment(\.chatComputer, host.map(fleet.computerName) ?? "")
+            let own = ChatOwnPictures(item, in: feed)
+            let others = own.others(than: blocks)
+            VStack(alignment: .leading, spacing: ChatType.between) {
+                ChatMarkdownView(blocks: blocks, said: feed.agentName).environment(\.chatPictures, own)
+                    .environment(\.chatComputer, host.map(fleet.computerName) ?? "")
+                // Those it names in other words.
+                if !others.isEmpty { ChatStrip(pictures: others, feed: feed) }
+            }
         }
     }
 }
@@ -571,7 +578,7 @@ struct ChatRowView: View {
     @ViewBuilder private func line(_ item: ChatItem) -> some View {
         switch item.kind {
         case "text":
-            ChatMarkdownView(blocks: item.blocks).padding(.vertical, 6)
+            ChatMarkdownView(blocks: item.blocks).environment(\.chatPictures, ChatOwnPictures(item, in: feed)).padding(.vertical, 6)
         case "thought":
             ChatThought(item: item, open: feed.opened.contains(item.id), feed: feed) { toggle(item.id) }
         default:

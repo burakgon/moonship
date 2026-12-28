@@ -89,6 +89,7 @@ private func json(_ block: MarkdownBlock) -> [String: Any] {
     case .table(let align, let head, let rows):
         ["kind": "table", "align": align, "head": head.map(json), "rows": rows.map { $0.map(json) }]
     case .page(let page): ["kind": "page", "file": page.file, "title": page.title]
+    case .pictures(let all): ["kind": "pictures", "of": all.map(\.target)]
     }
 }
 

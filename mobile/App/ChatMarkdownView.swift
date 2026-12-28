@@ -214,6 +214,8 @@ struct ChatBlockView: View, Equatable {
             ChatTable(align: align, head: head, rows: rows, said: said, path: path)
         case .page(let page):
             ChatVisualBlock(page: page, said: said)
+        case .pictures(let shown):
+            ChatShownPictures(shown: shown, said: said)
         }
     }
 
@@ -529,7 +531,7 @@ extension MarkdownBlock {
             }
         case .quote(let blocks): blocks.flatMap(\.drawings)
         case .list(_, _, let items): items.flatMap { $0.blocks.flatMap(\.drawings) }
-        case .code, .rule, .page: []
+        case .code, .rule, .page, .pictures: []
         }
     }
 }
