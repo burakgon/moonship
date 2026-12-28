@@ -452,6 +452,7 @@ struct PanelContent: View {
         case .send(let h, let id):
             if let c = host(h), let t = c.terminals[id] { SendToAgent(host: c, terminal: t) } else { unavailable }
         case .asked(let asked): AskedSheet(asked: asked)
+        case .talk: HeardBySheet()
         }
     }
 

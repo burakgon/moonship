@@ -211,6 +211,16 @@ yazdığınız telefonda bekler, orada değiştirilip geri alınabilir ve bir ke
 gönderilir. Bilgisayar, masaüstü penceresi ve telefon aynı konuşmayı gösterir;
 ilk verilen yanıt geçerlidir.
 
+Gönder’in yanındaki mikrofona dokunup konuşun: sözleriniz siz söyledikçe
+alanda, imlecin durduğu yerde belirir; o sırada elle yazmayı da
+sürdürebilirsiniz. Çubuklar sesinizin ne kadar yüksek duyulduğunu gösterir.
+Mikrofona bir daha dokunmak dinlemeyi bitirir, **✕** söylediklerinizi geri alır,
+**Gönder** de son sözcükleri bekleyip gönderir. Aygıt, Türkçe ve İngilizce başta
+olmak üzere birçok dili kendisi duyar, bu yüzden söyledikleriniz ondan çıkmaz;
+bir dilin ilk kullanımda indirilmesi gerekebilir. Başka bir dil için mikrofonu
+basılı tutun. Bir arama, kilit ya da başka bir uygulama dinlemeyi bitirir, o ana
+kadar söyledikleriniz alanda kalır. Yeni iş sayfasında da aynı mikrofon vardır.
+
 Gönderdiğiniz mesaj en üste çıkar, yanıtı altına yazılır: böylece onu başından
 okursunuz. Alttaki ok sona götürür ve oradan sonrasını izler. **Hakkında**’daki
 **Son Mesajınızda Aç** ile bir sohbet açılırken de böyle durur.
@@ -574,8 +584,8 @@ kaldırılır. **Tümüne Ekle** onu eksik olan her bilgisayara ekler. Sunucunun
 anahtarı yalnızca o anda izin verirseniz birlikte gider, telefonda saklanmaz.
 
 **Ayarlar**’da yazı tipi ve boyutu, renkler (Sistem, Açık, Koyu, OLED veya
-içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, bildirimler,
-kilit ve Yenilikler bulunur. **Tuş Çubuğu** tuşları Terminal’de durdukları
+içe aktarılan bir Ghostty ya da iTerm teması), tuş çubuğu, konuşarak yazma,
+bildirimler, kilit ve Yenilikler bulunur. **Tuş Çubuğu** tuşları Terminal’de durdukları
 gibi gösterir: bir tuşu çıkarın, başka birini ekleyin veya yerine sürükleyin;
 katlanır bir telefonda menteşenin öbür yanına da geçer.
 

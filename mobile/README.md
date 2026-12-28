@@ -199,6 +199,15 @@ you write without a connection waits on the phone, where you can change it or
 take it back, and is sent once. The computer, the desktop window and the phone
 show the same conversation, and the first answer counts.
 
+Tap the microphone beside Send and talk: your words stand in the field as you
+say them, where the caret is, and you can write on by hand meanwhile. Bars show
+how loud it hears you. A tap on the microphone ends it, **✕** takes back what
+you said, and **Send** waits for the last words and sends. The device hears by
+itself, Turkish and English among many languages, so nothing you say leaves it;
+a language may have to be downloaded the first time. Hold the microphone for
+another one. A call, the lock or another app ends it, and what you said until
+then stands in the field. The page of new work has the same microphone.
+
 What you send goes to the top, and its answer is written under it, so that you
 read it from its beginning; the arrow at the foot leads to the end and follows
 that. With **Open at Your Last Message**, in **About**, a chat stands so as you
@@ -557,8 +566,8 @@ every computer that lacks it. A key goes along only if you say so then, and the
 phone keeps none of it.
 
 **Settings** holds font and size, colors (System, Light, Dark, OLED or an
-imported Ghostty or iTerm theme), the key bar, notifications, lock, and
-What's New. **Key Bar** shows the row as the Terminal has it: take a key
+imported Ghostty or iTerm theme), the key bar, talking instead of typing,
+notifications, lock, and What's New. **Key Bar** shows the row as the Terminal has it: take a key
 out, put another in, or drag one to its place, on a foldable past the hinge
 too.
 

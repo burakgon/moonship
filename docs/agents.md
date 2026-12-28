@@ -317,6 +317,8 @@ While you talk, the field shows the level, the language and the time, and says s
 
 On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.
 
+On an iPhone or iPad the microphone stands beside Send in a chat and on the page of new work. The device hears by itself, with the recognizer of its system, and nothing you say leaves it; no service hears there, and your keys stay on your computers. Hold the microphone for the language and for who hears; **Settings › Talk Instead of Typing** has both, too.
+
 ## Set your agents up
 
 Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts.

@@ -424,6 +424,10 @@ final class ChatFeed {
     /// A page put words into the field that wait to be gone on with: the chat
     /// takes the keyboard.
     var goesOn = false
+    /// Where the field's words are written, and what is marked there; nil before it had the keyboard.
+    var caret: TextSelection?
+    /// Talking into the field.
+    @ObservationIgnored private(set) lazy var talk = Talk(into: self)
 
     /// The chat has what was sent by the field's Send: nobody needs the keyboard now, but where
     /// more was written meanwhile. One that was long on its way leaves it as it is.

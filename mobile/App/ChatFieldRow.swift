@@ -18,6 +18,8 @@ import SwiftUI
 struct ChatFieldRow: Layout {
     var sparing = false
     var named = false
+    /// The end takes all of the line beside the front, and the words stand over both.
+    var fills = false
     /// Between the parts side by side.
     var gap: CGFloat = 2
     /// The words' own margin over the controls, where they have the width.
@@ -34,6 +36,15 @@ struct ChatFieldRow: Layout {
         let front = parts[0].sizeThatFits(.unspecified)
         let end = parts[2].sizeThatFits(.unspecified)
         let controls = max(front.height, end.height)
+        if fills {
+            let across = max(40, width - 2 * inset)
+            let most = parts[4].sizeThatFits(.unspecified).height
+            let high = min(parts[3].sizeThatFits(ProposedViewSize(width: across, height: nil)).height, most)
+            return Plan(
+                under: true, front: front, words: CGSize(width: across, height: high),
+                end: CGSize(width: max(end.width, width - front.width - gap), height: end.height),
+                whole: CGSize(width: width, height: high - lift + controls))
+        }
         if named, !sparing {
             let across = max(40, width - front.width - gap - inset)
             let most = parts[4].sizeThatFits(.unspecified).height
@@ -86,7 +97,7 @@ struct ChatFieldRow: Layout {
             proposal: ProposedViewSize(plan.end))
         let words =
             plan.under
-            ? CGPoint(x: bounds.minX + (named && !sparing ? plan.front.width + gap : inset), y: bounds.minY)
+            ? CGPoint(x: bounds.minX + (named && !sparing && !fills ? plan.front.width + gap : inset), y: bounds.minY)
             : CGPoint(
                 x: bounds.minX + plan.front.width + gap,
                 // One line in the middle of its controls; more, down to their foot.

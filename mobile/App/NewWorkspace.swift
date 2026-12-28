@@ -97,6 +97,10 @@ final class StartDraft {
             changed()
         }
     }
+    /// Where the words are written, and what is marked there; nil before they had the keyboard.
+    var caret: TextSelection?
+    /// Talking instead of typing them.
+    @ObservationIgnored private(set) lazy var talk = Talk(into: self)
     /// What follows the "@" of the word being written: a file is being named.
     private(set) var mention: String?
     /// The one whose list was closed.

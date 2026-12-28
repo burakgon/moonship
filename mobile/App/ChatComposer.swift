@@ -101,8 +101,11 @@ struct ChatComposer<Over: View>: View {
     /// The field is in a narrow pane.
     @State private var narrow = false
     @Environment(\.dynamicTypeSize) private var size
-    /// Where the words are written: the arrow pad moves it.
-    @State private var selection: TextSelection?
+    /// Where the words are written: the arrow pad moves it, and what is said comes there.
+    private var selection: TextSelection? {
+        get { feed.caret }
+        nonmutating set { feed.caret = newValue }
+    }
     /// The field was made while the chat had the keyboard already: it goes on
     /// with what is written once it has it.
     @State private var goesOn = false
@@ -210,6 +213,8 @@ struct ChatComposer<Over: View>: View {
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onChange(of: text) { shut = shut?.moved(to: $1) }
         .onChange(of: stops) { turned = .now }
+        .onAppear { feed.talk.isSeen(true) }
+        .onDisappear { feed.talk.isSeen(false) }
         .onAppear {
             #if DEBUG
                 // Pictures: -MoonshipTestDraft WORDS writes in the composer, the keyboard up.
@@ -264,6 +269,7 @@ struct ChatComposer<Over: View>: View {
     /// Where words in the field came from that were not written for what is
     /// shown now, and what did not go.
     @ViewBuilder private var notes: some View {
+        if let note = feed.talk.note { TalkLine(talk: feed.talk, note: note) }
         if let there = feed.unsentThere {
             ChatFieldLine(
                 symbol: "apple.terminal", words: there.line, lines: 1, id: "chat-unsent-there",
@@ -312,15 +318,25 @@ struct ChatComposer<Over: View>: View {
                     feed.sheet = .pasted($0.id)
                 }
             }
-            ChatFieldRow(sparing: fleet.sideBar) {
-                plus
+            ChatFieldRow(sparing: fleet.sideBar, fills: feed.talk.isBusy) {
+                if feed.talk.isBusy { TalkCancel(talk: feed.talk) } else { plus }
                 field
-                HStack(spacing: 2) {
-                    // While the words are written on a narrow screen, the arrow
-                    // pad moves where they are written.
-                    if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
-                    who
-                    action
+                if feed.talk.isBusy {
+                    HStack(spacing: 2) {
+                        TalkStrip(talk: feed.talk)
+                        // While its agent works the ways to send stand over the field, and its stop
+                        // is there again once nobody listens.
+                        if !working { action }
+                    }
+                } else {
+                    HStack(spacing: 2) {
+                        // While the words are written on a narrow screen, the arrow
+                        // pad moves where they are written.
+                        if !fleet.sideBar && focused.wrappedValue && !arrows { direction }
+                        if talks, !talksInMenu { TalkButton(talk: feed.talk) { host.spokenNames } }
+                        who
+                        action
+                    }
                 }
                 // The words once more, all of them, and as many lines as the
                 // field shows at most: unseen, what the row is measured by.
@@ -340,16 +356,23 @@ struct ChatComposer<Over: View>: View {
         }
     }
 
+    /// One can talk into it: not where it is a line to run.
+    private var talks: Bool { !feed.isLine }
+    /// Where the row has no room for the microphone it stands in "+".
+    private var talksInMenu: Bool { narrow || size.isAccessibilitySize }
+
     private var field: some View {
         let name = String(localized: "chat.field", defaultValue: "Message")
-        let hints = feed.editing == nil ? feed.wanted : [name]
+        let hints =
+            feed.talk.phase == .listens
+            ? [String(localized: "You can talk now")] : feed.editing == nil ? feed.wanted : [name]
         let proposed = feed.proposed
         // Typed by hand: the conversation's draft follows a moment after.
         return TextField(
             text: Binding(
                 get: { feed.draft },
                 set: { if $0 != feed.draft { feed.change(to: $0) } }
-            ), selection: $selection, prompt: Text(verbatim: ""), axis: .vertical
+            ), selection: Binding(get: { feed.caret }, set: { feed.caret = $0 }), prompt: Text(verbatim: ""), axis: .vertical
         ) {
             Text(verbatim: feed.isForCard ? hints[0] : name)
         }
@@ -433,7 +456,9 @@ struct ChatComposer<Over: View>: View {
             guard feed.proposed != nil else { return .ignored }
             takeProposed()
         case .escape:
-            if asking != nil, shown == .suggestions {
+            if feed.talk.isBusy {
+                feed.talk.drop()
+            } else if asking != nil, shown == .suggestions {
                 shut = ShutWord(text)
             } else if feed.editing != nil {
                 feed.putBack()
@@ -518,6 +543,9 @@ struct ChatComposer<Over: View>: View {
                 Button("Command", systemImage: "command") { start("/") }
                 Button("Mention a File", systemImage: "at") { start("@") }
             }
+            if talks, talksInMenu {
+                Button("Talk Instead of Typing", systemImage: "mic") { fleet.talk(feed.talk, names: host.spokenNames) }
+            }
         }
         .accessibilityIdentifier("chat-attach")
     }
@@ -566,29 +594,32 @@ struct ChatComposer<Over: View>: View {
             .accessibilityIdentifier("chat-model")
     }
 
+    /// There is something to send, or it is being said.
+    private var sends: Bool { !empty || feed.talk.isBusy && !feed.talk.sends }
+
     /// Send, blue once there is something to send, or Run for a line; Stop
     /// while the agent works and nothing is typed, and while the two ways to
     /// send stand over the field.
     @ViewBuilder private var action: some View {
-        if stops {
+        if stops, !feed.talk.isBusy {
             ChatStop(feed: feed) { isMeant }
         } else if shown != .ways {
             Button {
                 if isMeant { send(after: false) }
             } label: {
                 ChatRound(
-                    symbol: feed.isLine ? "play.fill" : "arrow.up", ink: empty ? Color.secondary : Color.white,
-                    ground: empty ? AnyShapeStyle(Plane.field) : AnyShapeStyle(Brand.blue))
+                    symbol: feed.isLine ? "play.fill" : "arrow.up", ink: sends ? Color.white : Color.secondary,
+                    ground: sends ? AnyShapeStyle(Brand.blue) : AnyShapeStyle(Plane.field))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(feed.isLine ? Text("Run") : Text("Send"))
             .accessibilityIdentifier("chat-send")
             .background {
                 // A key is always meant. With nothing to send it is a card's, for its Allow.
-                Button("") { send(after: false) }.keyboardShortcut(empty ? nil : Self.key)
+                Button("") { send(after: false) }.keyboardShortcut(sends ? Self.key : nil)
                     .opacity(0).accessibilityHidden(true)
             }
-            .disabled(empty || waits)
+            .disabled(!sends || waits)
         }
     }
 
@@ -679,6 +710,8 @@ struct ChatComposer<Over: View>: View {
     private func complete(with chosen: String) { feed.write(text.completed(with: chosen)) }
 
     private func send(after asked: Bool) {
+        // What is being said comes first, to its last word.
+        guard !feed.talk.isBusy else { return feed.talk.finish { send(after: asked) } }
         guard !waits else { return }
         // Queued, more is written mostly, and the keyboard stays.
         feed.sentOff = asked ? nil : .now

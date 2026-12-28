@@ -38,6 +38,8 @@ enum Panel: Identifiable {
     case copyMode(UUID, TerminalID)
     /// An agent asks to change what a phone reaches.
     case asked(AskedChange)
+    /// Who hears a person who talks instead of typing, and in which language.
+    case talk
 
     /// A sheet, a cover, or one of the system's questions, which
     /// `NameQuestion` and `CloseQuestion` ask.
@@ -72,7 +74,7 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .computer, .asked: true
+        case .connections, .sessions, .computer, .asked, .talk: true
         default: false
         }
     }
@@ -88,7 +90,7 @@ enum Panel: Identifiable {
         case .name(let asked): asked.computer
         case .asked(let asked): asked.host
         case .add(_, let id): id
-        case .settings, .branches, .connections, .startFrom: nil
+        case .settings, .branches, .connections, .startFrom, .talk: nil
         }
     }
 
@@ -135,6 +137,8 @@ final class Fleet {
     var turningBack = Set<WorkRoute>()
     /// Files or photos being picked for the words of a field.
     let picker = FilePicker()
+    /// What is done once it was chosen who hears (`Panel.talk`).
+    @ObservationIgnored var talkBegins: (() -> Void)?
     /// The page of new work stands where the session does: a conversation
     /// that has not begun. Any session that comes in front takes its place.
     var newWork = false {

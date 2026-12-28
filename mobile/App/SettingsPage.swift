@@ -34,6 +34,12 @@ struct SettingsPage: View {
                 CardTitle("Terminal")
             }
             Section {
+                NavigationLink(value: MoreRoute.talk) {
+                    LabeledContent("Talk Instead of Typing") { Text(verbatim: Ears.name(Ears.language)) }
+                }
+                .accessibilityIdentifier("settings-talk")
+            }
+            Section {
                 Toggle(isOn: alerts) {
                     Text("Notifications")
                     if permission == .denied && preferences.alerts {

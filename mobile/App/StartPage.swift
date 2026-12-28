@@ -1432,26 +1432,51 @@ private struct StartField: View {
         let asks = draft.sent?.order.asks ?? (!now.known || now.asks)
         // Words in the largest type leave room for what stands over them.
         let lines = !type.isAccessibilitySize ? 5 : low ? 2 : 3
+        let talk = draft.talk
+        // A name is written.
+        let talks = asks && !waits
+        let names = { now.computer?.spokenNames ?? [] }
         VStack(alignment: .leading, spacing: 0) {
+            if let note = talk.note { TalkLine(talk: talk, note: note).padding(.horizontal, 8).padding(.top, 8) }
             if !waits, !draft.files.isEmpty || draft.reading > 0 {
                 FieldFiles(files: $draft.files, stop: draft.reading > 0 ? { draft.stopReading() } : nil)
             }
-            ChatFieldRow(sparing: fleet.sideBar || low, named: press.name != nil) {
-                AddFiles(target: draft.target) { EmptyView() }
+            ChatFieldRow(sparing: fleet.sideBar || low, named: press.name != nil, fills: talk.isBusy) {
+                if talk.isBusy {
+                    TalkCancel(talk: talk)
+                } else {
+                    AddFiles(target: draft.target) {
+                        if talks, type.isAccessibilitySize {
+                            Button("Talk Instead of Typing", systemImage: "mic") { fleet.talk(talk, names: names()) }
+                        }
+                    }
                     .disabled(waits || !asks)
                     .accessibilityIdentifier("new-workspace-attach")
+                }
                 TextField(
-                    text: Binding(get: { words }, set: { draft.write($0, for: id) }), prompt: Text(verbatim: ""),
-                    axis: .vertical
+                    text: Binding(get: { words }, set: { draft.write($0, for: id) }), selection: $draft.caret,
+                    prompt: Text(verbatim: ""), axis: .vertical
                 ) {
                     question(now, asks: asks)
                 }
                 .accessibilityIdentifier(waits ? "" : "new-workspace-task")
-                .asking(words.isEmpty ? [question(now, asks: asks)] : [])
+                .asking(
+                    !words.isEmpty ? [] : talk.phase == .listens ? [Text("You can talk now")] : [question(now, asks: asks)])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)
-                StartButton(press: press, now: now, rest: rest)
+                if talk.isBusy {
+                    HStack(spacing: 2) {
+                        TalkStrip(talk: talk)
+                        // One with a name has no room beside it.
+                        if press.name == nil { StartButton(press: press, now: now, rest: rest) }
+                    }
+                } else {
+                    HStack(spacing: 2) {
+                        if talks, !type.isAccessibilitySize { TalkButton(talk: talk, names: names) }
+                        StartButton(press: press, now: now, rest: rest)
+                    }
+                }
                 // The words once more and as many lines as the field shows at
                 // most: unseen, what the row is measured by.
                 ForEach([words + "\u{200B}", String(repeating: "\n", count: lines - 1)], id: \.self) { words in
@@ -1463,6 +1488,8 @@ private struct StartField: View {
         }
         .padding(.horizontal, 4)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .onAppear { talk.isSeen(true) }
+        .onDisappear { talk.isSeen(false) }
     }
 
     /// What is asked for. In the largest type a question would be cut.
@@ -1540,6 +1567,9 @@ private struct StartButton: View {
     /// Sent, the keyboard goes; where only what is missing is led to, or
     /// something is made, it stays for the words.
     private func act() {
+        // What is being said comes first, to its last word.
+        let talk = fleet.startDraft.talk
+        guard !talk.isBusy else { return talk.finish { act() } }
         if press.ready, press.name == nil || press.starts { rest() }
         fleet.pressNewWork()
     }

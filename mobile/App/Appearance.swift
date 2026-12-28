@@ -251,6 +251,7 @@ final class Preferences {
         var column = false
         var tool = InspectorTool.changes
         var passed = Set<Data>()
+        var talkLanguage = ""
 
         init() {}
 
@@ -271,6 +272,7 @@ final class Preferences {
             column = read(.column, column)
             tool = read(.tool, tool)
             passed = read(.passed, passed)
+            talkLanguage = read(.talkLanguage, talkLanguage)
         }
     }
     private var values: Values {
@@ -306,6 +308,11 @@ final class Preferences {
     var passed: Set<Data> {
         get { values.passed }
         set { if values.passed != newValue { values.passed = newValue } }
+    }
+    /// The language a person talks in, as a tag; empty for that of the app (`Ears.language`).
+    var talkLanguage: String {
+        get { values.talkLanguage }
+        set { values.talkLanguage = newValue }
     }
     var haptics: Bool {
         get { values.haptics }
