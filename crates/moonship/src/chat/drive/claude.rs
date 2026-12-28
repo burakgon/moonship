@@ -2904,7 +2904,16 @@ pub(in crate::chat) fn items_of(path: &Path, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(path, &meta));
-    let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
+    let mut file = std::io::BufReader::new(file);
+    let lines = std::iter::from_fn(|| {
+        let mut line = Vec::new();
+        file.read_until(b'\n', &mut line).ok().filter(|read| *read > 0)?;
+        // The last one may be on its way still: that is no torn one.
+        if line.pop_if(|byte| *byte == b'\n').is_none() && std::str::from_utf8(&line).ok().and_then(J::parse_agent).is_none() {
+            return None;
+        }
+        Some(line)
+    });
     Some(super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines))
 }
 

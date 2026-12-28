@@ -121,6 +121,8 @@ pub struct Transcript {
     /// This is the record of a sub-agent, which nobody typed anything into: all
     /// lines of it are its own.
     pub side: bool,
+    /// The last line could not be read.
+    torn: bool,
     /// The tasks Claude keeps a list of, and the calls about them that wait
     /// for their result.
     tasked: tools::Tasks,
@@ -201,6 +203,8 @@ struct Queued {
     when: f64,
 }
 
+/// What stands where a part of the record is no whole one.
+const TORN: &str = "A part of this conversation could not be read.";
 /// What begins the lines Claude Code writes down of what Moonship's mod did
 /// ("moonship: cleared the conversation"): its name.
 const OUR_MOD: &str = "moonship: ";
@@ -402,7 +406,8 @@ impl Transcript {
             self.called.line(line);
             return self.passed(line);
         }
-        let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return };
+        let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { return self.torn_here(line) };
+        self.torn = false;
         if self.copied && record.str("uuid").is_some_and(|uuid| self.after.contains_key(&mark(uuid.as_bytes()))) {
             return;
         }
@@ -448,6 +453,30 @@ impl Transcript {
             self.after.insert(mark(uuid.as_bytes()), after);
         }
         self.tell_flow();
+    }
+
+    /// A line of the conversation that is no whole record, as where the disk was
+    /// full or the computer lost its power: that something is missing is said in
+    /// its place (0.52), once for all that stand together. What Claude Code wrote
+    /// behind it, begun again, stands in the same line and is read.
+    fn torn_here(&mut self, line: &[u8]) {
+        if !std::mem::replace(&mut self.torn, true) {
+            let id = format!("torn-{:x}", mark(line));
+            self.made.insert(id.clone(), self.now);
+            let note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", TORN).with("of", "torn");
+            self.set(match self.turn_id() {
+                Some(turn) => note.with("turn", turn),
+                None => note,
+            });
+        }
+        let (begins, mut from) = (b"{\"parentUuid\":", 1);
+        while let Some(at) = line.get(from..).and_then(|rest| find(rest, begins)) {
+            from += at;
+            if std::str::from_utf8(&line[from..]).ok().and_then(J::parse_agent).is_some() {
+                return self.line(&line[from..]);
+            }
+            from += 1;
+        }
     }
 
     /// A record no item is made of: what comes after it comes after the same
@@ -1703,6 +1732,38 @@ mod tests {
     }
 
     const LOOKS: &str = r#"{"type":"text","text":"I look at it."}"#;
+
+    #[test]
+    fn a_part_that_cannot_be_read_says_so_once_where_it_is_missing() {
+        let mut reader = Transcript::new("/w");
+        let whole = claude("a1", LOOKS, "\"tool_use\"");
+        let torn = |to: usize| whole.as_bytes()[..to].to_vec();
+        reader.line(person("u1", "Go").as_bytes());
+        assert_eq!(came_of(&mut reader), ["user u-u1 Go", "turn begins"]);
+        // Two together, the second with the beginning of a letter alone; what
+        // stands there of nothing that is told is passed by as ever.
+        reader.line(&torn(90));
+        reader.line(&[&torn(80)[..], &[0xc5]].concat());
+        reader.line(br##"{"type":"api-request","torn"##);
+        let told = reader.take();
+        let [Event::Set(note)] = told.as_slice() else { panic!("{told:?}") };
+        assert_eq!((note.str("kind"), note.str("tone"), note.str("text"), note.str("turn")), (Some("note"), Some("plain"), Some(TORN), Some("t-u1")));
+        reader.line(whole.as_bytes());
+        reader.line(&torn(70));
+        let (all, first) = (reader.take(), note.str("id").unwrap().to_owned());
+        assert!(matches!(&all[..], [.., Event::Set(text), Event::Set(note)] if text.str("kind") == Some("text") && note.str("text") == Some(TORN) && note.str("id") != Some(&first)), "{all:?}");
+        // The next process of Claude Code wrote on right behind one.
+        let behind = claude("a2", r#"{"type":"text","text":"Going on."}"#, "null").replacen('{', r#"{"parentUuid":"a1","#, 1);
+        reader.line(&[torn(90), behind.into_bytes()].concat());
+        let on = reader.take();
+        assert!(on.iter().any(|event| matches!(event, Event::Set(text) if text.str("text") == Some("Going on."))), "{on:?}");
+        // Read again it is the same one.
+        let mut again = Transcript::new("/w");
+        for line in [person("u1", "Go").into_bytes(), torn(90)] {
+            again.line(&line);
+        }
+        assert!(again.take().iter().any(|event| matches!(event, Event::Set(note) if note.str("id") == Some(&first))));
+    }
 
     /// Heard a second before the transcript has any of it.
     fn flows(reader: &mut Transcript, at: &str, pieces: &str) {

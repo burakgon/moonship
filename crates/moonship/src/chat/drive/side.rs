@@ -487,6 +487,10 @@ mod tests {
         assert_eq!(side.known(), J::parse(r#"{"model":"Opus 5.6","effort":"medium","tokens":11904,"uses":1}"#).unwrap());
         // Pages go from the end, and none asks for more than there is.
         assert_eq!((side.page("step", side.len(), 2), side.page("step", 1, 2), side.page("other", 3, 2)), ((vec![1, 2], true), (vec![0], false), (vec![], false)));
+        // What of it cannot be read is said in its place.
+        records.write("a1", &format!("{}\n{}", &last[..100], says(8, "On it goes.")));
+        assert_eq!(side.grow(1 << 20).unwrap().items, [3, 4]);
+        assert_eq!(shown(&side, "step")[3..], ["note A part of this conversation could not be read.", "text On it goes."]);
     }
 
     #[test]

@@ -1175,6 +1175,8 @@ program's clock. One read back from a record that does not say has none.
             as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
             nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
+            `"of":"torn"` (0.52): a part of the agent's record that belongs here is no whole one, as where its disk was full:
+            something is missing in this place, however much.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
