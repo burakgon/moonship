@@ -341,6 +341,11 @@ impl Editor {
         let a = self.area(rect, scale);
         self.layout(a).0.rows.len() as f64 > a.page() + 0.1
     }
+    /// Whether the cursor stands behind all that is written, and nothing is
+    /// chosen.
+    pub fn at_end(&self) -> bool {
+        self.field.selection().is_none() && self.field.cursor == self.field.value.len()
+    }
     /// Whether the cursor is on the first of its lines.
     pub fn at_first_line(&self, rect: Rect, scale: f64) -> bool {
         let (l, pos) = self.layout(self.area(rect, scale));
@@ -375,7 +380,7 @@ impl Editor {
         self.undo.len()
     }
     /// Takes back the last change, or does again the last taken back.
-    fn undo(&mut self, redo: bool) {
+    pub fn undo(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some(prev) = from.pop() {
             to.push(std::mem::replace(&mut self.field, prev));
@@ -433,6 +438,12 @@ impl Editor {
         self.remember(before, edit.cut, &edit.text);
         self.run.end();
         true
+    }
+    /// Puts `text` in the place of a piece of what is written, the caret
+    /// behind it: a step of its own for Undo.
+    pub fn put(&mut self, piece: Range<usize>, text: &str) -> bool {
+        let caret = piece.start + text.len();
+        self.step(lists::Edit::new(piece, text.to_owned(), caret))
     }
     /// The new line of a Return. In words a list goes on in it, an empty
     /// item goes a level out and from the outermost leaves the list, and a

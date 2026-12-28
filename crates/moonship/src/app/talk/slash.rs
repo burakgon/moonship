@@ -2,9 +2,11 @@
 //! the agent's own, each only where the chat in front can do it. Another
 //! part adds a table of its own to `TABLES` (FOR-NEIGHBOURS.md).
 
+use super::menu::{Does, Row};
+use super::nearest::{self, ABOUT, NAME};
+use crate::agents::OFFERED;
 use crate::app::{menus::Command, shortcuts};
 use crate::chat::js::J;
-use crate::letters;
 
 /// What a chat tells of itself, for whether it has a command.
 pub struct Facts<'a> {
@@ -96,29 +98,112 @@ pub fn typed<'t>(text: &'t str, facts: &Facts<'_>) -> Option<(&'static Slash, &'
     Some((slash, rest.trim()))
 }
 
-/// What the list offers for what was written after "/", in lower case:
-/// Moonship's that the chat has, then the agent's own, those that begin so
-/// first, then those that have it inside; one name once, Moonship's going
-/// first but where it gives way to the agent's own. Each: its name, what it
-/// does, what may follow it.
-pub fn offered(agents: &[(String, String, String)], facts: &Facts<'_>, typed: &str) -> Vec<(String, String, String)> {
-    let mut ours: Vec<(String, String, String)> = vec![];
-    let theirs = |s: &Slash| super::panels::gives_way(s, facts) && agents.iter().any(|(name, _, _)| name == s.name);
-    for s in all().filter(|s| s.here(facts) && !theirs(s)) {
-        if !ours.iter().any(|(name, _, _)| name == s.name) {
-            // One is a command of the menus too, and says the keys it has.
-            let about = if s.name == "/resume" { shortcuts::hint(s.about, Command::ResumeConversation) } else { s.about.to_owned() };
-            ours.push((s.name.to_owned(), about, s.hint.to_owned()));
+/// One of the agent's own commands, or a skill it was given, as the chat's
+/// program tells it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    pub name: String,
+    pub about: String,
+    pub hint: String,
+    /// Where it is from: "agent", "project", "you" or "plugin" with its name;
+    /// nothing from a program before 0.51.
+    pub from: String,
+    /// The file that says what it does.
+    pub file: Option<String>,
+}
+
+impl Told {
+    pub fn of(c: &J) -> Option<Told> {
+        let words = |key: &str| c.str(key).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(Told { name: c.str("name")?.to_owned(), about: words("about"), hint: words("hint"), from: words("from"), file: c.str("path").filter(|path| path.starts_with('/')).map(str::to_owned) })
+    }
+
+    /// Whether it was given to the agent by a file: such a one it is told of
+    /// anywhere in a message by its name.
+    fn given(&self) -> bool {
+        matches!(self.from.as_str(), "project" | "you") || self.from.starts_with("plugin")
+    }
+
+    /// Whose it is, as its row says it.
+    fn whose(&self, facts: &Facts<'_>) -> String {
+        match self.from.as_str() {
+            "project" => "Project".to_owned(),
+            "you" => "Yours".to_owned(),
+            "agent" => OFFERED.into_iter().find(|known| known.chat_name() == facts.agent).map_or(String::new(), |known| known.title().to_owned()),
+            from => from.strip_prefix("plugin").map_or(String::new(), |name| name.trim().to_owned()),
         }
     }
-    let theirs: Vec<(String, String, String)> = agents.iter().filter(|(name, _, _)| !ours.iter().any(|(o, _, _)| o == name)).cloned().collect();
-    let all: Vec<(String, String, String)> = ours.into_iter().chain(theirs).collect();
-    let begins = |name: &str| letters::begins(name.trim_start_matches('/'), typed);
-    let mut found: Vec<&(String, String, String)> = all.iter().filter(|(name, _, _)| begins(name)).collect();
-    // What it does is looked in too, for a word of three letters or more.
-    let about = |about: &str| typed.chars().count() >= 3 && letters::has(about, typed);
-    found.extend(all.iter().filter(|(name, said, _)| !begins(name) && (letters::has(name.trim_start_matches('/'), typed) || about(said))));
-    found.into_iter().cloned().collect()
+
+    fn row(&self, facts: &Facts<'_>) -> Row {
+        // One that takes nothing after it goes as it is chosen.
+        let (puts, does) = if self.hint.is_empty() { (self.name.clone(), Does::Send) } else { (format!("{} ", self.name), Does::Write) };
+        Row { name: self.name.clone(), hint: self.hint.clone(), aside: self.about.clone(), from: self.whose(facts), file: self.file.clone(), puts, does, ..Row::default() }
+    }
+}
+
+/// The commands that are done within a message, their word taken out of it:
+/// none that ends or clears something.
+const WITHIN: [&str; 2] = ["/model", "/plan"];
+
+/// Those of a list that have what was `typed`, in what it does too where
+/// `about`, the nearest first and of those as near the ones that stand first;
+/// all of them where nothing was. What it does, and letters that only stand
+/// in order, are looked in from three letters on.
+fn nearest(rows: Vec<Row>, typed: &str, about: bool) -> Vec<Row> {
+    if typed.is_empty() {
+        return rows;
+    }
+    let long = typed.chars().count() >= 3;
+    let name = nearest::Counts { inside: NAME.inside.filter(|_| about), in_order: NAME.in_order.filter(|_| about && long), ..NAME };
+    let mut found: Vec<(u32, Row)> = rows
+        .into_iter()
+        .filter_map(|row| {
+            let of_name = nearest::score(row.name.trim_start_matches('/'), typed, &name);
+            let of_about = if about && long { nearest::score(&row.aside, typed, &ABOUT) } else { None };
+            Some((of_name.into_iter().chain(of_about).min()?, row))
+        })
+        .collect();
+    found.sort_by_key(|(score, _)| *score);
+    found.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Moonship's that the chat has, each name once, but for those that give way
+/// to the agent's own.
+fn ours(agents: &[Told], facts: &Facts<'_>) -> Vec<Row> {
+    let mut rows: Vec<Row> = vec![];
+    let theirs = |s: &Slash| super::panels::gives_way(s, facts) && agents.iter().any(|told| told.name == s.name);
+    // Whose each is, is said of all or of none.
+    let from = if agents.iter().any(|told| !told.from.is_empty()) { "Moonship" } else { "" };
+    for s in all().filter(|s| s.here(facts) && !theirs(s)) {
+        if !rows.iter().any(|row| row.name == s.name) {
+            // One is a command of the menus too, and says the keys it has.
+            let about = if s.name == "/resume" { shortcuts::hint(s.about, Command::ResumeConversation) } else { s.about.to_owned() };
+            rows.push(Row { from: from.to_owned(), ..Told { name: s.name.to_owned(), about, hint: s.hint.to_owned(), ..Told::default() }.row(facts) });
+        }
+    }
+    rows
+}
+
+/// What the list offers for what was written after the "/" that begins a
+/// message: Moonship's that the chat has, then the agent's own, then what it
+/// was given by files, the nearest to that first. One name stands once,
+/// Moonship's going first but where it gives way to the agent's own.
+pub fn offered(agents: &[Told], facts: &Facts<'_>, typed: &str) -> Vec<Row> {
+    let mut rows = ours(agents, facts);
+    let known: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
+    let theirs = agents.iter().filter(|told| !known.contains(&told.name));
+    let (given, own): (Vec<&Told>, Vec<&Told>) = theirs.partition(|told| told.given());
+    rows.extend(own.into_iter().chain(given).map(|told| told.row(facts)));
+    nearest(rows, typed, true)
+}
+
+/// What it offers for a "/" within a message: what the agent was given by
+/// files, written there by its name, and the two of Moonship's that are done
+/// at once and leave the message as it is.
+pub fn within(agents: &[Told], facts: &Facts<'_>, typed: &str) -> Vec<Row> {
+    let given = agents.iter().filter(|told| told.given()).map(|told| Row { puts: format!("{} ", told.name), does: Does::Write, ..told.row(facts) });
+    let done = ours(agents, facts).into_iter().filter_map(|row| Some(Row { hint: String::new(), puts: String::new(), does: Does::Run(WITHIN.into_iter().find(|name| *name == row.name)?), ..row }));
+    nearest(given.chain(done).collect(), typed, false)
 }
 
 /// The choice of the "mode" option that is planning first, where the
@@ -132,12 +217,49 @@ pub fn plan_choice(state: &J) -> Option<&J> {
 mod tests {
     use super::*;
 
+    fn told(line: &str) -> Told {
+        Told::of(&J::parse(line).unwrap()).unwrap()
+    }
+
+    /// The nearest is first: the same name, one that begins so, a part of
+    /// one that does, then what has it inside, then what says it of itself.
+    /// Among those as near Moonship's go before the agent's and those before
+    /// what it was given; with nothing typed all of them stand so.
+    #[test]
+    fn all_that_fits_is_listed_and_the_nearest_first() {
+        let state = J::parse(r#"{"can":["clear"]}"#).unwrap();
+        let facts = Facts { agent: "claude", state: &state };
+        let agents = [
+            told(r#"{"name":"/tidy","about":"Clear what is done with","from":"you","path":"/home/ada/.claude/commands/tidy.md"}"#),
+            told(r#"{"name":"/code-review","about":"Review the change","from":"plugin orbit"}"#),
+            told(r#"{"name":"/review","about":"Review a pull request","hint":"[number]","from":"agent"}"#),
+            told(r#"{"name":"/preview","about":"Show it","from":"project","path":"skills/preview/SKILL.md"}"#),
+            told(r#"{"name":"/init","about":"Write a CLAUDE.md","from":"agent"}"#),
+        ];
+        let rows = |typed: &str| offered(&agents, &facts, typed);
+        let names = |typed: &str| rows(typed).into_iter().map(|row| row.name).collect::<Vec<_>>();
+        assert_eq!(names(""), ["/clear", "/drafts", "/resume", "/todos", "/diff", "/review", "/init", "/tidy", "/code-review", "/preview"]);
+        assert_eq!(names("review"), ["/review", "/code-review", "/preview"]);
+        assert_eq!(names("rev"), ["/review", "/code-review", "/preview"]);
+        assert_eq!(names("clear"), ["/clear", "/tidy"]);
+        assert_eq!(names("cdrv"), ["/code-review"]);
+        assert_eq!(names("REVİEW"), ["/review", "/code-review", "/preview"]);
+        let whose: Vec<_> = rows("").into_iter().map(|row| (row.name, row.from)).filter(|(name, _)| ["/clear", "/review", "/tidy", "/code-review", "/preview"].contains(&name.as_str())).map(|(_, from)| from).collect();
+        assert_eq!(whose, ["Moonship", "Claude Code", "Yours", "orbit", "Project"]);
+        // Only a whole path is a file that can be opened.
+        assert_eq!((rows("tidy")[0].file.as_deref(), rows("preview")[0].file.as_deref()), (Some("/home/ada/.claude/commands/tidy.md"), None));
+        // A program that does not tell whose they are has none said.
+        let older = [told(r#"{"name":"/review","about":"Review"}"#)];
+        assert!(offered(&older, &facts, "").iter().all(|row| row.from.is_empty()));
+        assert!(within(&older, &facts, "").is_empty());
+    }
+
     #[test]
     fn only_what_the_chat_in_front_can_do_is_listed_and_run() {
         let state = J::parse(r#"{"can":["compact","clear","steer"],"options":[{"id":"model","value":"opus"},{"id":"mode","value":"default","choices":[{"id":"default"},{"id":"plan"}]}]}"#).unwrap();
         let facts = Facts { agent: "claude", state: &state };
-        let agents = vec![("/compact".to_owned(), "Claude's own".to_owned(), String::new()), ("/review".to_owned(), "Review a pull request".to_owned(), String::new())];
-        let names = |lower: &str| offered(&agents, &facts, lower).into_iter().map(|c| c.0).collect::<Vec<_>>();
+        let agents = [told(r#"{"name":"/compact","about":"Claude's own"}"#), told(r#"{"name":"/review","about":"Review a pull request"}"#)];
+        let names = |typed: &str| offered(&agents, &facts, typed).into_iter().map(|row| row.name).collect::<Vec<_>>();
         // No fork or side question here; the agent's /compact is Moonship's.
         // The agent's own panels that need no word of `can` (part `parity`).
         assert_eq!(names(""), ["/clear", "/compact", "/plan", "/model", "/drafts", "/resume", "/todos", "/diff", "/review"]);

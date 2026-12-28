@@ -947,7 +947,8 @@ impl Talk {
         }
         match (key.code, key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT)) {
             (ESCAPE, 0) => of.menu.is_some() || of.drag.is_some() || of.editing.is_some() || of.recall.is_some(),
-            (RETURN | ENTER, 0 | modifiers::OPTION) | (TAB | UP | DOWN, 0) => of.menu.as_ref().is_some_and(super::composer::Menu::takes_return),
+            (RETURN | ENTER, 0 | modifiers::OPTION) => of.menu.as_ref().is_some_and(super::composer::Menu::takes_return),
+            (TAB | UP | DOWN, 0) => of.menu.as_ref().is_some_and(super::composer::Menu::offers),
             _ => false,
         }
     }

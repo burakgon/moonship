@@ -286,7 +286,9 @@ pub static PLACES: [Place; 36] = [
         source: Source::Copied("app/talk/writing.rs (key), app/talk/panels/sheet.rs (key)"),
         rows: &[
             row(&ARROWS, "Go through the menu's choices").when("with a menu of / or @ open"),
-            row(&[k(TAB, 0), RET], "Take the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
+            row(&[RET], "Take the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
+            row(&[k(TAB, 0)], "Write the choice into the field, to write on").when("with a menu of / or @ open"),
+            row(&[k(RIGHT, 0)], "Open the file that says what a command does").when("with a menu of / open, the caret at the end"),
             row(&[ESC], "Close the menu").when("with a menu of / or @ open"),
             row(&ARROWS, "Go through a panel's rows").when("with a panel open"),
             row(&[RET], "Do what the panel says: open a row, show its tools, review it").when("with a panel open"),

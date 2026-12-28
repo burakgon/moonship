@@ -117,7 +117,7 @@ impl NewWorkspace {
         let margin = (MARGIN * scale).round() as i32;
         let (scale, _size) = talk::grown(scale);
         let px = |n: f64| (n * scale).round() as i32;
-        let (_, high) = composer::menu_size(menu, card.rect.width, scale);
+        let (_, high) = composer::Menu::size(menu, card.rect.width, scale);
         let under = (card.words.y + px(card.rows * super::card::ROW + MENU_GAP)).min(card.plus.y).min(card.start.y);
         let over = card.words.y - px(8.) - high;
         let y = if under + high <= area.y + area.height - margin || over < area.y + margin { under } else { over };
@@ -251,7 +251,7 @@ impl NewWorkspace {
         }
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
             let (scale, _size) = talk::grown(scale);
-            composer::paint_menu_in(&mut Paint { marks: p.marks, scale }, theme, menu, r, &self.menu_none());
+            menu.draw(&mut Paint { marks: p.marks, scale }, theme, r, r, &self.menu_none());
         }
         // What is behind the list steps back.
         let mut listed = None;
@@ -278,8 +278,8 @@ impl NewWorkspace {
         self.describe_lead(&mut out, world, &form.lead);
         self.describe_card(&mut out, &form.card, room.keys);
         if let (Some(menu), Some((r, rows))) = (&self.composer.menu, &form.menu) {
-            for (n, ((name, aside, _), row)) in menu.items.iter().zip(rows).enumerate() {
-                let _ = writeln!(out, "new-menu {n} {row} {name}{}", if aside.is_empty() { String::new() } else { format!(" | {aside}") });
+            for (n, (item, row)) in menu.items.iter().zip(rows).enumerate() {
+                let _ = writeln!(out, "new-menu {n} {row} {}", item.describe());
                 if n == menu.chosen {
                     let _ = writeln!(out, "new-menu-chosen {n} {row}");
                 }

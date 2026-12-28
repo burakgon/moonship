@@ -2,6 +2,7 @@
 //! that were opened or named lately first, and the word a person wants to
 //! stay as it is.
 
+use super::menu::{Row, Sign};
 use crate::letters;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -91,9 +92,8 @@ pub fn with_folders(mut files: Vec<String>) -> Vec<String> {
 /// The files and folders whose names have what was written after "@": what is
 /// typed exactly first, then those that begin so, that have it, that lie in
 /// such a folder, and that have its letters in order; among each, those of
-/// `lately` first, then the shortest. What each shows, beside it, and what
-/// goes in the field.
-pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<(String, String, String)> {
+/// `lately` first, then the shortest.
+pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<Row> {
     let lately: HashMap<&str, usize> = lately.iter().enumerate().rev().map(|(n, path)| (path.as_str(), n)).collect();
     let mut found: Vec<_> = paths
         .iter()
@@ -110,13 +110,11 @@ pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<(String, S
         found.truncate(ROWS);
     }
     found.sort_unstable();
-    found
-        .into_iter()
-        .map(|(.., path)| {
-            let (folder, name) = parts(path);
-            (name.to_owned(), folder.to_owned(), format!("@{path} "))
-        })
-        .collect()
+    let row = |path: &String| {
+        let (folder, name) = parts(path);
+        Row { sign: if name.ends_with('/') { Sign::Folder } else { Sign::File }, name: name.to_owned(), aside: folder.to_owned(), puts: format!("@{path} "), ..Row::default() }
+    };
+    found.into_iter().map(|(.., path)| row(path)).collect()
 }
 
 /// The folder a path is in, and its name there: a folder's with its "/".
@@ -191,7 +189,7 @@ mod tests {
     #[test]
     fn at_names_files_and_folders_the_exact_one_first_and_then_what_was_used_lately() {
         let paths = with_folders(["src/chat/talk.rs", "src/chat/talk/writing_queue.rs", "src/app/writing.rs", "docs/writing.md", "talker.txt"].map(str::to_owned).to_vec());
-        let named = |typed: &str, lately: &[&str]| found(&paths, typed, &lately.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()).into_iter().map(|(_, _, insert)| insert[1..].trim_end().to_owned()).collect::<Vec<_>>();
+        let named = |typed: &str, lately: &[&str]| found(&paths, typed, &lately.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()).into_iter().map(|row| row.puts[1..].trim_end().to_owned()).collect::<Vec<_>>();
         assert_eq!(named("talk", &[]), ["src/chat/talk.rs", "src/chat/talk/", "talker.txt", "src/chat/talk/writing_queue.rs"]);
         assert_eq!(named("wrtq", &[]), ["src/chat/talk/writing_queue.rs"]);
         assert_eq!(named("writ", &["src/app/writing.rs"])[0], "src/app/writing.rs");

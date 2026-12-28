@@ -7,7 +7,7 @@ use super::asking::CLICK;
 use super::chips::{self, Fill, Parked};
 use super::mentions::{self, Names};
 use super::panel::{self, Panel};
-use super::composer::{Composer, Dock, Drag, Editing, File, Kept, Press, Shown};
+use super::composer::{Composer, Does, Dock, Drag, Editing, File, Kept, Naming, Press, Shown};
 use super::sending;
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
@@ -266,7 +266,7 @@ impl Talk {
     fn follow_menu(&mut self) {
         let files = self.files.clone();
         let names = files.as_deref().map(|c| c.paths.as_slice()).ok_or(if self.files_failed > 0 { Names::Failed } else { Names::Coming });
-        let of_files = matches!(self.composer.token(), Some((true, ..)));
+        let of_files = matches!(self.composer.token(), Some((Naming::File, ..)));
         self.files_awaited = (of_files && names == Err(Names::Coming)).then(|| self.files_awaited.unwrap_or_else(Instant::now));
         let lately = if of_files { self.lately() } else { Vec::new() };
         let facts = Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state };
@@ -289,6 +289,31 @@ impl Talk {
             }
         }
         lately
+    }
+
+    /// Takes the menu's lit row: its name is written, `on` where it is to be
+    /// written on, a folder's by what is in it and a command's without being
+    /// sent, or what it does is done; not twice by a key held down.
+    fn take_row(&mut self, on: bool, again: bool) {
+        let does = self.composer.accept(on).map(|row| row.does);
+        match does {
+            Some(Does::Send) if !again && !on => {
+                self.send(!self.return_adds() && self.working());
+            }
+            Some(Does::Run(name)) if !again => {
+                self.after_edit();
+                self.does_within(name);
+            }
+            _ => self.follow_menu(),
+        }
+        self.composer.keep();
+    }
+
+    /// Opens the file that says what the lit row does; whether there is one.
+    fn opens_said(&mut self) -> bool {
+        let Some(file) = self.composer.said_in().map(str::to_owned) else { return false };
+        self.press_file(&file, 1);
+        true
     }
 
     /// What was asked for the menu has come: the one that stands has it from
@@ -530,6 +555,7 @@ impl Talk {
                 Press::Unquote(n) => format!("unquote-{n}"),
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
+                Press::Said => "menu-said".to_owned(),
                 Press::Undo => "undo".to_owned(),
                 Press::Go => "go".to_owned(),
                 Press::Offer => "offer".to_owned(),
@@ -546,7 +572,8 @@ impl Talk {
                 // A waiting row's first line, as it reads.
                 Press::Queued(id) => self.queued().into_iter().find(|(q, _)| q == id).and_then(|(_, words)| words.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)).unwrap_or_default(),
                 Press::Whole(id) if self.waiting_open(id) => "open".to_owned(),
-                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| if i.1.is_empty() { i.0.clone() } else { format!("{} | {}", i.0, i.1) }),
+                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), super::menu::Row::describe),
+                Press::Said => self.composer.menu.as_ref().and_then(super::menu::Menu::lit).map_or(String::new(), |row| format!("{} | {}", row.aside, row.file.as_deref().unwrap_or("-"))),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -722,7 +749,7 @@ impl Talk {
                 true
             }
             "commands" => {
-                let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
+                let list = answer.arr("commands").iter().filter_map(slash::Told::of).collect();
                 self.composer.commands = Some(list);
                 self.fill_menu();
                 true
@@ -1082,23 +1109,40 @@ impl Talk {
                     self.keep_sent(key, draft);
                 }
             }
+            Run::Plan if rest.is_empty() => self.does_within(slash.name),
             Run::Plan => {
-                let state = &self.conv.state;
-                // An older program has the choice, and no more of it.
-                let older = || Some((slash::plan_choice(state)?.str("id")?.to_owned(), false, String::new()));
-                let Some((plan, on, back)) = super::access::Access::of(state).and_then(|access| access.plan).or_else(older) else { return false };
                 // With words after it, it plans them.
-                if !rest.is_empty() {
-                    let after = after || self.keeps_its_mode();
-                    return self.plan(&plan, rest, draft, after);
-                }
-                self.choose("mode", if on { &back } else { &plan });
+                let Some((plan, ..)) = self.planning_first() else { return false };
+                let after = after || self.keeps_its_mode();
+                return self.plan(&plan, rest, draft, after);
             }
-            Run::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
+            Run::Model => self.does_within(slash.name),
             Run::Window => self.wants.push(Want::Slash(self.terminal, slash.name.to_owned(), rest.to_owned())),
             Run::Chat(run) => run(self, rest),
         }
         false
+    }
+
+    /// The choice that is planning first, whether it is chosen, and the one
+    /// it goes back to.
+    fn planning_first(&self) -> Option<(String, bool, String)> {
+        let state = &self.conv.state;
+        // An older program has the choice, and no more of it.
+        let older = || Some((slash::plan_choice(state)?.str("id")?.to_owned(), false, String::new()));
+        super::access::Access::of(state).and_then(|access| access.plan).or_else(older)
+    }
+
+    /// Plans first or not, or chooses the model, and leaves what is written
+    /// as it is.
+    fn does_within(&mut self, name: &str) {
+        match name {
+            "/plan" => {
+                if let Some((plan, on, back)) = self.planning_first() {
+                    self.choose("mode", if on { &back } else { &plan });
+                }
+            }
+            _ => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
+        }
     }
 
     /// Sends a message that did not go, or may not have, once more: its
@@ -1376,7 +1420,7 @@ impl Talk {
     /// after "/".
     fn agents_command(&self, text: &str) -> bool {
         let word = text.split_whitespace().next().unwrap_or_default();
-        word.starts_with('/') && self.composer.commands.as_ref().is_some_and(|list| list.iter().any(|(name, _, _)| name == word))
+        word.starts_with('/') && self.composer.commands.as_ref().is_some_and(|list| list.iter().any(|told| told.name == word))
     }
 
     /// The first waiting message goes now: ⌘Return in an empty field. Both
@@ -1458,16 +1502,8 @@ impl Talk {
                 // sends no half of one; where that takes long, it sends.
                 RETURN | ENTER if !shift && !primary && self.composer.menu.is_some() && self.files_awaited.is_some_and(|since| since.elapsed() < TAKEN_EARLY || self.open_ask().is_some()) => return true,
                 RETURN | ENTER if !shift && (sending::sends(key, by_command) || self.composer.row_lit()) => {
-                    let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
-                    if !primary && self.composer.accept(false) {
-                        // A command that takes nothing after it runs as it
-                        // is chosen.
-                        let runs = chosen.is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
-                        if runs && !key.repeat {
-                            self.send(!self.return_adds() && self.working());
-                        } else {
-                            self.follow_menu();
-                        }
+                    if !primary && self.composer.row_lit() {
+                        self.take_row(false, key.repeat);
                     } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
                         // ⌘Return with nothing written: the first waiting
                         // message goes now. Not past a question that is
@@ -1509,11 +1545,12 @@ impl Talk {
                 }
                 // Into a folder, to name what is in it.
                 TAB if self.composer.menu.is_some() => {
-                    self.composer.accept(true);
-                    self.follow_menu();
-                    self.composer.keep();
+                    self.take_row(true, key.repeat);
                     return true;
                 }
+                // The file that says what the lit row does, where the caret
+                // has nowhere to go.
+                RIGHT if held & (modifiers::SHIFT | modifiers::OPTION | modifiers::CONTROL | modifiers::COMMAND) == 0 && self.composer.editor.at_end() && self.opens_said() => return true,
                 // In a list or a block of code it is the text's.
                 TAB if !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.composer.editor.tab(shift) => {
                     self.composer.recall = None;
@@ -1654,7 +1691,7 @@ impl Talk {
             }
             return;
         }
-        let Some((true, at, _)) = self.composer.token() else {
+        let Some((Naming::File, at, _)) = self.composer.token() else {
             self.files_at = None;
             return;
         };
@@ -1688,7 +1725,7 @@ impl Talk {
     pub(super) fn after_edit(&mut self) {
         self.written_anew();
         super::panels::edited(self);
-        if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
+        if self.composer.token().is_some_and(|(naming, ..)| naming != Naming::File) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;
             self.ask(J::obj().with("do", "commands"));
         }
@@ -2305,17 +2342,13 @@ impl Talk {
                 self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
             }
             Press::Menu(n) => {
-                let runs = self.composer.menu.as_ref().and_then(|m| m.items.get(n)).is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
                 if let Some(menu) = &mut self.composer.menu {
                     menu.chosen = n;
                 }
-                self.composer.accept(false);
-                if runs {
-                    self.send(!self.return_adds() && self.working());
-                } else {
-                    self.follow_menu();
-                }
-                self.composer.keep();
+                self.take_row(false, false);
+            }
+            Press::Said => {
+                self.opens_said();
             }
             Press::Go => {
                 self.ask(J::obj().with("do", "go"));

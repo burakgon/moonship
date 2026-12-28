@@ -95,7 +95,7 @@ fn not_here(talk: &Talk, of: &str) -> String {
 /// text, and until the agent's own commands are known.
 pub fn no_context(talk: &Talk, text: &str) -> Option<String> {
     let typed = text.split_whitespace().next() == Some("/context");
-    let theirs = talk.composer.commands.as_ref()?.iter().any(|(name, _, _)| name == "/context");
+    let theirs = talk.composer.commands.as_ref()?.iter().any(|told| told.name == "/context");
     (typed && !theirs && talk.conv.ready && !offered(&talk.facts(), CONTEXT)).then(|| not_here(talk, CONTEXT))
 }
 
@@ -389,11 +389,11 @@ mod tests {
             assert_eq!(offered(&Facts { agent: "codex", state: &facts(can) }, CONTEXT), there, "{can}");
         }
         // The agent's own command says more than the total alone does.
-        let own = [("/context".to_owned(), "Qwen Code’s own".to_owned(), String::new())];
+        let own = [super::super::slash::Told { name: "/context".to_owned(), about: "Qwen Code’s own".to_owned(), ..Default::default() }];
         for (can, first) in [(r#""room""#, "Qwen Code’s own"), (r#""context""#, PARITY[1].about)] {
             let state = facts(can);
             let listed = super::super::slash::offered(&own, &Facts { agent: "qwen", state: &state }, "context");
-            assert_eq!(listed.iter().map(|(_, about, _)| about.as_str()).collect::<Vec<_>>(), [first], "{can}");
+            assert_eq!(listed.iter().map(|row| row.aside.as_str()).collect::<Vec<_>>(), [first], "{can}");
         }
     }
 }

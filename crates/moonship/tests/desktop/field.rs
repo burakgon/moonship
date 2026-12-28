@@ -3,7 +3,7 @@
 //! sends knows whether it stands in one of them.
 use super::send_key::set;
 use super::starting::{new_card, orbit, words};
-use super::talking::{COMMAND, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes};
+use super::talking::{COMMAND, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, written};
 use super::*;
 
 const RETURN: u16 = 0x24;
@@ -33,7 +33,7 @@ fn ticks(app: &mut App) {
     }
 }
 
-fn said(host: &Client, id: &str, words: &str) -> bool {
+fn said_so(host: &Client, id: &str, words: &str) -> bool {
     host.ok(&["chat", "read", id, "--json"]).contains(&format!(r#""text":"{words}""#))
 }
 
@@ -92,9 +92,9 @@ fn return_makes_a_block_of_code_and_a_line_in_it_and_command_return_sends() {
     enter(&mut app, 0);
     app.ask("commit cargo test");
     until(|| composer(&mut app) == "```⏎cargo bench⏎cargo test⏎```");
-    assert!(!said(&host, &id, "```"), "sent from within the block");
+    assert!(!said_so(&host, &id, "```"), "sent from within the block");
     enter(&mut app, HELD);
-    until(|| said(&host, &id, "```\\ncargo bench\\ncargo test\\n```"));
+    until(|| said_so(&host, &id, "```\\ncargo bench\\ncargo test\\n```"));
     until(|| composer(&mut app).is_empty());
     ticks(&mut app);
     enter(&mut app, 0);
@@ -106,7 +106,7 @@ fn return_makes_a_block_of_code_and_a_line_in_it_and_command_return_sends() {
     app.ask("commit is slow");
     until(|| composer(&mut app) == "```⏎cargo bench⏎```⏎is slow");
     enter(&mut app, 0);
-    until(|| said(&host, &id, "```\\ncargo bench\\n```\\nis slow"));
+    until(|| said_so(&host, &id, "```\\ncargo bench\\n```\\nis slow"));
 }
 
 /// A long text pasted into a block of code stays in it, where it is a file
@@ -179,4 +179,68 @@ fn new_work_is_written_with_lists_and_code_too() {
     enter(&mut app, 0);
     until(|| words(&mut app) == "- Look at the bench⏎  - Mend it⏎```⏎cargo bench⏎⏎```");
     assert!(app.scene().contains("new-words field "), "{}", app.scene());
+}
+
+/// Every command that fits is in the list of "/", the nearest first, with
+/// whose it is; the lit one says all it does under them, and → opens the
+/// file that says it. Within a message a "/" names a skill, and /plan is
+/// done there and leaves the message as it is.
+#[test]
+fn a_slash_lists_every_command_and_names_a_skill_within_a_message() {
+    let host = Client::new();
+    let skill = host.0.join("Orbit/.claude/skills/release-notes/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "# Release notes\n").unwrap();
+    let many = (0..30).map(|n| format!(r#"{{"name":"/part-{n}","about":"Look at part {n}","from":"agent"}}"#)).collect::<Vec<_>>().join(",");
+    let commands = format!(
+        r#"{{"after":0,"commands":[{many},{{"name":"/release-notes","about":"Reads what changed since the last release and writes the notes for it, in the words of its people and not of its code, as they stand in the changelog","hint":"[version]","from":"project","path":"{}"}}]}}"#,
+        skill.display()
+    );
+    let script = RESTS.replacen(r#""name":"Claude Code"}"#, &format!(r#""name":"Claude Code","folder":"{}"}}"#, host.0.join("Orbit").display()), 1);
+    let id = play(&host, &script.replacen('\n', &format!("\n{commands}\n"), 1).replace(r#""access":"edits"}"#, r#""access":"edits"},{"id":"plan","name":"Plan first","plan":true}"#));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let row = |app: &mut App, n: usize| app.scene().lines().find(|line| line.starts_with(&format!("talk-dock menu-{n} "))).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
+    app.ask("commit /part");
+    until(|| row(&mut app, 0) == "/part-0 | Look at part 0 | Claude Code");
+    // Ten in sight and half of the next; up from the first is the last.
+    assert!(!app.scene().contains("\ntalk-dock menu-11 "), "{}", app.scene());
+    press(&mut app, 0x7e, 0, [""; 3]);
+    until(|| row(&mut app, 29).starts_with("/part-29 "));
+    // Tab writes its name to write on, and sends nothing; one Undo has back
+    // what stood there.
+    tab(&mut app, false);
+    until(|| composer(&mut app) == "/part-29 ");
+    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    until(|| composer(&mut app) == "/part");
+    assert!(!said_so(&host, &id, "/part-29"));
+    for _ in 0..4 {
+        press(&mut app, 0x33, 0, ["\u{7f}"; 3]);
+    }
+    app.ask("commit notes");
+    until(|| row(&mut app, 0).starts_with("/release-notes | Reads what changed") && row(&mut app, 0).ends_with(" | Project"));
+    let said = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-dock menu-said ")).unwrap_or_default().to_owned();
+    until(|| said(&mut app).contains("as they stand in the changelog | /"));
+    press(&mut app, 0x7c, 0, [""; 3]);
+    see(&mut app, "\nfile-tab .claude/skills/release-notes/SKILL.md ");
+    app.click(&format!("tab {id}"));
+    until(|| written(&app.scene()).as_deref() == Some("/notes"));
+    app.ask("focus in");
+    // Within a message.
+    for _ in 0..6 {
+        press(&mut app, 0x33, 0, ["\u{7f}"; 3]);
+    }
+    until(|| composer(&mut app).is_empty());
+    app.ask("commit Then write them with /no");
+    until(|| row(&mut app, 0).starts_with("/release-notes "));
+    enter(&mut app, 0);
+    until(|| composer(&mut app) == "Then write them with /release-notes ");
+    app.ask("commit /pl");
+    until(|| row(&mut app, 0).starts_with("/plan "));
+    enter(&mut app, 0);
+    until(|| composer(&mut app) == "Then write them with /release-notes ");
+    until(|| access(&mut app).contains(" | plan on"));
+    enter(&mut app, 0);
+    until(|| said_so(&host, &id, "Then write them with /release-notes "));
 }

@@ -6,6 +6,10 @@
 
 use super::chips::{self, Quote};
 use super::mentions::{self, Names, Shut};
+pub use super::menu::{Does, Menu, Row, Shows};
+#[cfg(test)]
+pub use super::menu::Sign;
+use super::slash::Told;
 use super::{sending, text};
 use crate::app::{
     card::{Paint, tint},
@@ -35,65 +39,6 @@ const AROUND: f64 = 13. + 8. + 32. + 10.;
 pub fn rows_most(room: f64) -> f64 {
     ((room / 2. - AROUND) / ROW).floor().clamp(*ROWS_MOST.start(), *ROWS_MOST.end())
 }
-/// The menu's rows, and what is over the first of them and under the last.
-const MENU_ROW: f64 = 30.;
-const MENU_AIR: f64 = 6.;
-const MENU_WIDTH: f64 = 430.;
-/// The rows it shows at least, however low its Pane is.
-const MENU_LEAST: f64 = 2.5;
-
-/// A menu over the field: files to name, or commands.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Menu {
-    pub files: bool,
-    /// Where its "@" or "/" is in the field, and what was written after it.
-    pub at: usize,
-    pub query: String,
-    /// What it offers: what is shown, beside it, and what goes in the field.
-    pub items: Vec<(String, String, String)>,
-    pub chosen: usize,
-    /// Of a command, what may follow it, shown after its name (0.29).
-    pub hints: Vec<String>,
-    pub shows: Shows,
-    /// How far the names of files are read.
-    pub names: Names,
-}
-
-/// What a menu shows of its rows where its Pane has no room for all.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Shows {
-    /// How far they are scrolled, and how far they can be, in points.
-    pub scrolled: f64,
-    pub most: f64,
-    /// The row under the pointer.
-    pub pointed: Option<usize>,
-    /// Where it was drawn last, and which row was the chosen one then.
-    place: Rect,
-    chosen: Option<usize>,
-}
-
-impl Menu {
-    /// Whether Return is the menu's: it takes a row, or came before the
-    /// names did and is no Send.
-    pub fn takes_return(&self) -> bool {
-        !self.items.is_empty() || self.names == Names::Coming
-    }
-
-    /// It stands in `r` now, all its rows `whole` pixels high. A row chosen
-    /// since it was drawn last comes in sight, with half of the one after
-    /// it.
-    fn stands(&mut self, r: Rect, whole: i32, scale: f64) {
-        let shows = &mut self.shows;
-        if shows.chosen.replace(self.chosen) != Some(self.chosen) {
-            let (row, high) = (MENU_AIR + MENU_ROW * self.chosen as f64, f64::from(r.height) / scale);
-            shows.scrolled = shows.scrolled.max(row + 1.5 * MENU_ROW - high).min(row - 0.5 * MENU_ROW);
-        }
-        shows.most = f64::from((whole - r.height).max(0)) / scale;
-        shows.scrolled = shows.scrolled.clamp(0., shows.most);
-        shows.place = r;
-    }
-}
-
 /// A waiting message to change in the field: it stays where it waits, and
 /// the chat's program is told of it (0.50), or it is taken out of the queue.
 #[derive(Debug, Clone)]
@@ -146,8 +91,8 @@ pub struct Composer {
     pub menu: Option<Menu>,
     /// The sign whose menu Esc closed.
     shut: Option<Shut>,
-    /// The agent's commands, once asked: name, what it does, what follows.
-    pub commands: Option<Vec<(String, String, String)>>,
+    /// The agent's commands, once asked.
+    pub commands: Option<Vec<Told>>,
     pub asked_commands: bool,
     /// Where the draft is kept, and the draft as last kept.
     disk: Option<DraftFiles>,
@@ -684,16 +629,16 @@ impl Composer {
         fill.local.clone()
     }
 
-    /// The "@" or "/" being written at the cursor, if one is: a file's name
-    /// after an "@" that begins a word, a command after a "/" that begins
-    /// the field.
-    pub fn token(&self) -> Option<(bool, usize, String)> {
-        token_in(&self.editor.field)
+    /// What is being named at the cursor, if anything is: where its sign is,
+    /// and what was written after that. Nothing is in a block of code, nor
+    /// with a "/" in a line to run.
+    pub fn token(&self) -> Option<(Naming, usize, String)> {
+        token_in(&self.editor.field).filter(|(naming, ..)| !self.editor.in_code() && !(self.bang && *naming != Naming::File))
     }
 
     /// The same, but not the word a person wants as it is: one whose menu
     /// Esc closed, however much more of it is written.
-    pub fn being_named(&mut self) -> Option<(bool, usize, String)> {
+    pub fn being_named(&mut self) -> Option<(Naming, usize, String)> {
         self.shut = self.shut.take().and_then(|shut| shut.moved(&self.editor.field.value));
         self.token().filter(|(_, at, _)| self.shut.as_ref().is_none_or(|shut| !shut.is_at(*at)))
     }
@@ -708,72 +653,73 @@ impl Composer {
 
     /// The menu for what is written now, from the files of the workspace as
     /// far as they are read, those of `lately` first, Moonship's commands
-    /// the chat has and the agent's own.
+    /// the chat has and the agent's own. Within a message a "/" names what
+    /// the agent can be told of there, and nothing where it has none so.
     pub fn follow(&mut self, files: Result<&[String], Names>, lately: &[String], facts: &super::slash::Facts<'_>) {
-        let Some((is_files, at, query)) = self.being_named() else {
+        let Some((naming, at, query)) = self.being_named() else {
             self.menu = None;
             return;
         };
-        let mut hints = Vec::new();
-        let names = files.err().filter(|_| is_files).unwrap_or_default();
-        let items: Vec<(String, String, String)> = if is_files {
-            mentions::found(files.unwrap_or_default(), &query, lately)
-        } else {
-            let agents = self.commands.clone().unwrap_or_default();
-            super::slash::offered(&agents, facts, &query)
-                .into_iter()
-                .take(10)
-                // One that takes nothing after it goes as it is chosen.
-                .map(|(name, about, hint)| {
-                    let insert = if hint.is_empty() { name.clone() } else { format!("{name} ") };
-                    hints.push(hint);
-                    (name, about, insert)
-                })
-                .collect()
+        let names = files.err().filter(|_| naming == Naming::File).unwrap_or_default();
+        let agents = self.commands.as_deref().unwrap_or_default();
+        let items = match naming {
+            Naming::File => mentions::found(files.unwrap_or_default(), &query, lately),
+            Naming::Command => super::slash::offered(agents, facts, &query),
+            Naming::Within => super::slash::within(agents, facts, &query),
         };
+        if naming == Naming::Within && items.is_empty() {
+            self.menu = None;
+            return;
+        }
         // The same one stays chosen where the files were read anew, and the
         // rows where they were.
-        let same = self.menu.as_ref().filter(|m| m.query == query && m.files == is_files);
-        let shows = same.map_or_else(Shows::default, |m| m.shows);
+        let same = self.menu.as_ref().filter(|m| m.query == query && m.naming == naming && m.at == at);
+        let shows = same.map_or_else(Shows::default, |m| m.shows.anew());
         let chosen = same.map_or(0, |m| {
-            let was = m.items.get(m.chosen).and_then(|was| items.iter().position(|item| item.2 == was.2));
+            let was = m.lit().and_then(|was| items.iter().position(|item| item.puts == was.puts));
             was.unwrap_or(m.chosen).min(items.len().saturating_sub(1))
         });
-        self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints, shows, names });
+        self.menu = Some(Menu { naming, at, query, items, chosen, shows, names });
     }
 
     /// Moves the menu's rows by `dy` points, down where that is more than
-    /// nothing, where it shows only some of them and the point is on it:
-    /// whether they moved, or none where the wheel is not the menu's.
+    /// nothing: whether they moved, or none where the wheel is not the
+    /// menu's.
     pub fn scroll_menu(&mut self, x: f64, y: f64, dy: f64) -> Option<bool> {
-        let shows = &mut self.menu.as_mut()?.shows;
-        if shows.most <= 0. || !shows.place.contains(x, y) {
-            return None;
-        }
-        let was = shows.scrolled;
-        shows.scrolled = (was - dy).clamp(0., shows.most);
-        Some(shows.scrolled != was)
+        self.menu.as_mut()?.scroll(x, y, dy)
+    }
+
+    /// The file that says what the menu's lit row does.
+    pub fn said_in(&self) -> Option<&str> {
+        self.menu.as_ref()?.lit()?.file.as_deref()
     }
 
     /// Whether a menu is open with a row for Return to take.
     pub fn row_lit(&self) -> bool {
-        self.menu.as_ref().is_some_and(|menu| menu.items.get(menu.chosen).is_some())
+        self.menu.as_ref().is_some_and(Menu::takes_row)
     }
 
     /// Puts the chosen item of the menu in place of what was written for it;
-    /// `on` where a folder's name is to be written on.
-    pub fn accept(&mut self, on: bool) -> bool {
-        let Some(menu) = self.menu.take() else { return false };
-        let Some((_, _, mut insert)) = menu.items.get(menu.chosen).cloned() else { return false };
-        if on && insert.ends_with("/ ") {
-            insert.pop();
+    /// `on` where its name is to be written on: a folder's by what is in it, a
+    /// command's by what it is told. What it was, for what is still to be done
+    /// with it.
+    pub fn accept(&mut self, on: bool) -> Option<Row> {
+        let menu = self.menu.take()?;
+        let row = menu.lit()?.clone();
+        let mut puts = row.puts.clone();
+        if on && puts.ends_with("/ ") {
+            puts.pop();
+        } else if on && !puts.is_empty() && !puts.ends_with(' ') {
+            puts.push(' ');
         }
-        let f = &mut self.editor.field;
-        let cursor = f.cursor;
-        f.set_cursor(menu.at, false);
-        f.set_cursor(cursor, true);
-        self.editor.insert(&insert);
-        true
+        let end = self.editor.field.cursor;
+        let mut from = menu.at;
+        // What leaves no word behind takes one of the two blanks around it.
+        if puts.is_empty() && self.text()[..from].ends_with(' ') && self.text()[end..].starts_with(' ') {
+            from -= 1;
+        }
+        self.editor.put(from..end, &puts);
+        Some(row)
     }
 
     /// How many rows the field takes for `editor`'s words, `width` points
@@ -807,23 +753,37 @@ impl Composer {
     }
 }
 
-/// The "@" or "/" being written at the cursor of a field, if one is: a
-/// file's name after an "@" that begins a word, a command after a "/" that
-/// begins the field.
-pub fn token_in(f: &TextField) -> Option<(bool, usize, String)> {
+/// What a word that is being written names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Naming {
+    /// A file, after an "@" that begins a word.
+    File,
+    /// A command, after a "/" that begins the field.
+    Command,
+    /// What the agent can be told of within a message, after a "/" that
+    /// begins a word further on.
+    Within,
+}
+
+/// What is being named at the cursor of a field, if anything is: where its
+/// sign is, and what was written after that. A path is no name of a command,
+/// and neither is what goes on behind the cursor.
+pub fn token_in(f: &TextField) -> Option<(Naming, usize, String)> {
     if !f.composing.is_empty() || f.selection().is_some() {
         return None;
     }
-    let before = &f.value[..f.cursor.min(f.value.len())];
+    let (before, after) = f.value.split_at(f.cursor.min(f.value.len()));
     let start = before.rfind(|c: char| c.is_whitespace()).map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
     let word = &before[start..];
     if let Some(query) = word.strip_prefix('@') {
-        return Some((true, start, query.to_owned()));
+        return Some((Naming::File, start, query.to_owned()));
     }
-    if start == 0 && let Some(query) = word.strip_prefix('/') {
-        return Some((false, 0, query.to_owned()));
+    let query = word.strip_prefix('/')?;
+    if start == 0 {
+        return Some((Naming::Command, 0, query.to_owned()));
     }
-    None
+    let named = !query.contains(|c: char| !(c.is_alphanumeric() || "-_:.".contains(c))) && after.chars().next().is_none_or(char::is_whitespace);
+    named.then(|| (Naming::Within, start, query.to_owned()))
 }
 
 /// Where the parts of the dock are, in pixels.
@@ -877,8 +837,10 @@ pub enum Press {
     /// A quote over the field, taken off; pressed, for what it offers.
     Unquote(usize),
     Quoted(usize),
-    /// An item of the menu.
+    /// An item of the menu; and what the lit one says of itself under them,
+    /// where the file that says it opens.
     Menu(usize),
+    Said,
     /// What was just taken out of those that wait, or dismissed, brought
     /// back.
     Undo,
@@ -1281,14 +1243,12 @@ impl Composer {
     pub fn paint_menu(&mut self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, top: i32, roof: i32, hover: Option<&Press>) -> Option<(Rect, Vec<(Press, Rect)>)> {
         let asking = self.commands.is_none();
         let menu = self.menu.as_mut()?;
-        menu.shows.pointed = if let Some(Press::Menu(n)) = hover { Some(*n) } else { None };
-        let foot = top - p.px(8.);
-        let (w, whole) = menu_size(menu, column.width, p.scale);
-        let h = menu_height(whole, foot - roof, p.scale);
-        let r = Rect { x: column.x, y: foot - h, width: w, height: h };
-        menu.stands(r, whole, p.scale);
-        let none = if menu.files { mentions::none(menu.names) } else if asking { "Asking the agent for its commands…" } else { "Neither the agent nor Moonship has such a command here." };
-        Some((r, paint_menu_in(p, t, menu, r, none)))
+        let none = match menu.naming {
+            Naming::File => mentions::none(menu.names),
+            _ if asking => "Asking the agent for its commands…",
+            _ => "Neither the agent nor Moonship has such a command here.",
+        };
+        Some(menu.paint(p, t, Rect { y: roof, height: top - p.px(8.) - roof, ..column }, hover, none))
     }
 }
 
@@ -1374,79 +1334,6 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     }
 }
 
-/// How wide and high a menu over a field is, in pixels, in a column so wide.
-pub fn menu_size(menu: &Menu, column: i32, scale: f64) -> (i32, i32) {
-    let px = |v: f64| (v * scale).round() as i32;
-    (px(MENU_WIDTH).min(column), px(2. * MENU_AIR + MENU_ROW * menu.items.len().max(1) as f64))
-}
-
-/// How high a menu `whole` pixels high stands where there is `room`. Where
-/// that is less, half a row at its edge says that there are more.
-fn menu_height(whole: i32, room: i32, scale: f64) -> i32 {
-    if whole <= room {
-        return whole;
-    }
-    let rows = ((f64::from(room) / scale - MENU_AIR) / MENU_ROW - 0.5).floor() + 0.5;
-    whole.min(((MENU_AIR + MENU_ROW * rows.max(MENU_LEAST)) * scale).round() as i32)
-}
-
-/// Draws a menu of files or commands in `r`, as the composer and the New
-/// Workspace card show one; where its rows are. `none` is said where it
-/// has none.
-pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, none: &str) -> Vec<(Press, Rect)> {
-    {
-        let scale = p.scale;
-        let px = |v: f64| (v * scale).round() as i32;
-        let c = &t.chrome;
-        let mut hits: Vec<(Press, Rect)> = vec![];
-        // The window's one menu: its float, its rows' highlight.
-        crate::app::look::float(p, r, crate::app::look::Float::Menu, t);
-        // Rows that are scrolled stay inside it.
-        let (page, cut) = (p.clip(), menu.shows.most > 0.);
-        let inside = if cut { p.inset(r, 1., 1.) } else { r };
-        if cut {
-            p.marks.push(Mark::Clip(Some(page.map_or(inside, |page| inside.within(page)))));
-        }
-        let up = px(menu.shows.scrolled);
-        if menu.items.is_empty() {
-            p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
-        }
-        for (n, (name, aside, _)) in menu.items.iter().enumerate() {
-            let row = Rect { x: r.x + px(6.), y: r.y + px(MENU_AIR + MENU_ROW * n as f64) - up, width: r.width - px(12.), height: px(MENU_ROW) };
-            let seen = row.within(inside);
-            if seen.height == 0 {
-                continue;
-            }
-            let chosen = n == menu.chosen;
-            if chosen {
-                p.fill(row, crate::app::theme::scale::HIGHLIGHT, t.over());
-            } else if menu.shows.pointed == Some(n) {
-                p.fill(row, crate::app::theme::scale::HIGHLIGHT, c.hover);
-            }
-            let mut at = row.x + px(8.);
-            if menu.files {
-                p.sized(Rect { x: at, width: px(15.), ..row }, if name.ends_with('/') { Icon::Folder } else { Icon::File }, 15., c.secondary);
-                at += px(15. + 10.);
-            }
-            let nw = px(text::wide(Style::Title, name));
-            p.text(Rect { x: at, width: nw + 2, ..row }, name, Style::Title, Align::Start, c.label);
-            let mut at = at + nw + px(10.);
-            // What may follow a command, as its own field shows it.
-            if let Some(hint) = menu.hints.get(n).filter(|h| !h.is_empty()) {
-                let hw = px(text::wide(Style::Mono, hint)).min(row.x + row.width - at - px(60.)).max(0);
-                p.text(Rect { x: at, width: hw + 1, ..row }, hint, Style::Mono, Align::Start, c.tertiary);
-                at += hw + px(10.);
-            }
-            p.text(Rect { x: at, width: (row.x + row.width - at - px(8.)).max(0), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
-            hits.push((Press::Menu(n), seen));
-        }
-        if cut {
-            p.marks.push(Mark::Clip(page));
-        }
-        hits
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1460,11 +1347,14 @@ mod tests {
         let files = vec!["src/render.rs".to_owned(), "tests/render_test.rs".to_owned(), "README.md".to_owned()];
         c.follow(Ok(&files), &[], &facts);
         let menu = c.menu.clone().unwrap();
-        assert!(menu.files);
-        assert_eq!(menu.items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["render.rs", "render_test.rs"]);
-        assert!(c.accept(false));
+        assert_eq!(menu.naming, Naming::File);
+        assert_eq!(names(&c), ["render.rs", "render_test.rs"]);
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Write));
         assert_eq!(c.text(), "Look at @src/render.rs ");
-        // A slash names a command only at the start.
+        // One Undo gives back what was written for it.
+        c.editor.undo(false);
+        assert_eq!(c.text(), "Look at @ren");
+        // A command is one only at the start.
         c.set("not /com");
         c.follow(Err(Names::Coming), &[], &facts);
         assert!(c.menu.is_none());
@@ -1472,21 +1362,76 @@ mod tests {
         // that name is not listed again. One that takes words after it is
         // put with a space; one that takes none, as it is, to run.
         c.set("/re");
-        c.commands = Some(vec![("/compact".into(), "Keep a summary".into(), String::new()), ("/review".into(), "Review".into(), "pull request".into())]);
+        c.commands = Some(vec![told("/compact", "Keep a summary", "", ""), told("/review", "Review", "pull request", "")]);
         c.follow(Err(Names::Coming), &[], &facts);
-        assert_eq!(c.menu.as_ref().unwrap().items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["/resume", "/review"]);
-        assert_eq!(c.menu.as_ref().unwrap().hints, ["", "pull request"]);
+        assert_eq!(names(&c), ["/resume", "/review"]);
+        assert_eq!(c.menu.as_ref().unwrap().items.iter().map(|row| row.hint.as_str()).collect::<Vec<_>>(), ["", "pull request"]);
         c.set("/rev");
         c.follow(Err(Names::Coming), &[], &facts);
-        assert!(c.accept(false));
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Write));
         assert_eq!(c.text(), "/review ");
         c.set("/com");
         c.follow(Err(Names::Coming), &[], &facts);
-        let items = c.menu.as_ref().unwrap().items.clone();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].1, "Sum the conversation up to free its room");
-        assert!(c.accept(false));
+        assert_eq!(names(&c)[0], "/compact");
+        assert_eq!(c.menu.as_ref().unwrap().items[0].aside, "Sum the conversation up to free its room");
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Send));
         assert_eq!(c.text(), "/compact");
+    }
+
+    fn told(name: &str, about: &str, hint: &str, from: &str) -> Told {
+        Told { name: name.into(), about: about.into(), hint: hint.into(), from: from.into(), file: None }
+    }
+
+    /// What the menu offers, by the names of its rows.
+    fn names(c: &Composer) -> Vec<String> {
+        c.menu.as_ref().map_or(vec![], |menu| menu.items.iter().map(|row| row.name.clone()).collect())
+    }
+
+    /// Within a message a "/" names what the agent was given by files, and
+    /// what of Moonship's is done at once and takes its word away. A path is
+    /// no name, nor is anything in a line to run or in a block of code.
+    #[test]
+    fn a_slash_within_a_message_names_a_skill_or_does_what_leaves_the_message_as_it_is() {
+        let state = J::parse(r#"{"can":["compact","clear"],"options":[{"id":"model","value":"opus"},{"id":"mode","value":"default","choices":[{"id":"default"},{"id":"plan"}]}]}"#).unwrap();
+        let facts = super::super::slash::Facts { agent: "claude", state: &state };
+        let mut c = Composer::new(None);
+        c.commands = Some(vec![told("/clear-cache", "", "", "agent"), told("/release-notes", "", "version", "project"), told("/tidy", "", "", "you"), told("/lab:run", "", "", "plugin lab")]);
+        let mut offers = |text: &str| {
+            c.set(text);
+            c.follow(Err(Names::Coming), &[], &facts);
+            names(&c)
+        };
+        assert_eq!(offers("Then /"), ["/release-notes", "/tidy", "/lab:run", "/plan", "/model"]);
+        assert_eq!(offers("Then\n/no"), ["/release-notes"]);
+        assert_eq!(offers("Then /run"), ["/lab:run"]);
+        for none in ["Look into /usr/bin", "Look into /tmp", "1/2", "and/or", "Then /c", "```\n /", "Then /tidy up"] {
+            assert_eq!(offers(none), Vec::<String>::new(), "{none}");
+        }
+        // Return takes a name that is begun, and sends a whole one.
+        c.set("Then /ti");
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(c.row_lit());
+        c.set("Then /tidy");
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(!c.row_lit() && c.menu.as_ref().is_some_and(Menu::offers));
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Write));
+        assert_eq!(c.text(), "Then /tidy ");
+        // One that is done takes its word along, and one of its blanks.
+        c.set("Use /mod for this");
+        c.editor.field.set_cursor(8, false);
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert_eq!((names(&c), c.row_lit()), (vec!["/model".to_owned()], true));
+        assert_eq!(c.accept(false).map(|row| row.does), Some(Does::Run("/model")));
+        assert_eq!((c.text(), c.editor.field.cursor), ("Use for this", 3));
+        // Before what goes on behind it, it is no word that is being written.
+        c.set("Use /model");
+        c.editor.field.set_cursor(7, false);
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(c.menu.is_none());
+        c.bang = true;
+        c.editor.field.set_cursor(10, false);
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert!(c.menu.is_none());
     }
 
     /// Before the files are read Return is the list's, and sends no half of
@@ -1497,7 +1442,7 @@ mod tests {
         let state = J::obj();
         let facts = super::super::slash::Facts { agent: "claude", state: &state };
         let files = mentions::with_folders(vec!["src/app/media.rs".to_owned(), "src/main.rs".to_owned()]);
-        let offers = |c: &Composer| c.menu.as_ref().map(|menu| (menu.takes_return(), menu.items.iter().map(|item| item.0.clone()).collect::<Vec<_>>()));
+        let offers = |c: &Composer| c.menu.as_ref().map(|menu| (menu.takes_return(), menu.items.iter().map(|item| item.name.clone()).collect::<Vec<_>>()));
         let mut c = Composer::new(None);
         c.editor.insert("Use @med");
         c.follow(Err(Names::Coming), &[], &facts);
@@ -1513,11 +1458,11 @@ mod tests {
         c.editor.insert(" in @ap");
         c.follow(Ok(&files), &[], &facts);
         assert_eq!(offers(&c), Some((true, vec!["app/".to_owned(), "media.rs".to_owned()])));
-        assert!(c.accept(true));
+        assert!(c.accept(true).is_some());
         assert_eq!(c.text(), "Use @media in @src/app/");
         c.follow(Ok(&files), &[], &facts);
         assert_eq!(offers(&c), Some((true, vec!["app/".to_owned(), "media.rs".to_owned()])));
-        assert!(c.accept(false));
+        assert!(c.accept(false).is_some());
         assert_eq!(c.text(), "Use @media in @src/app/ ");
     }
 
@@ -1676,7 +1621,7 @@ mod tests {
         let state = J::obj();
         let facts = super::super::slash::Facts { agent: "none", state: &state };
         let mut c = Composer::new(None);
-        c.commands = Some((0..10).map(|n| (format!("/do-{n}"), "About it".into(), "words".into())).collect());
+        c.commands = Some((0..10).map(|n| told(&format!("/do-{n}"), "About it", "words", "")).collect());
         c.set("/do-");
         c.follow(Err(Names::Coming), &[], &facts);
         assert_eq!(c.menu.as_ref().unwrap().items.len(), 10);
@@ -1716,6 +1661,48 @@ mod tests {
             (marks.iter().filter(|mark| matches!(mark, Mark::Rect { height: 60, .. })).count(), c.menu.as_ref().unwrap().chosen)
         };
         assert_eq!([lit(None), lit(Some(Press::Menu(0))), lit(Some(Press::Menu(3))), lit(Some(Press::Field))], [(1, 0), (1, 0), (2, 0), (1, 0)]);
+    }
+
+    /// However many fit, all are there: ten in sight and half of the next,
+    /// and the others as one scrolls. Under them stands all that the lit one
+    /// says of itself, in as much room for each, and its file opens there.
+    #[test]
+    fn every_command_that_fits_is_listed_and_the_lit_one_says_all_it_does_under_them() {
+        let state = J::obj();
+        let facts = super::super::slash::Facts { agent: "none", state: &state };
+        let mut c = Composer::new(None);
+        let long = "Reads what changed since the last release, asks for what it cannot tell from that, and writes the notes for it as they stand in the changelog, in the words of its people and not of its code.";
+        let mut list: Vec<Told> = (0..40).map(|n| told(&format!("/do-{n}"), "About it", "", "you")).collect();
+        list[1] = Told { file: Some("/home/ada/.claude/skills/do-1/SKILL.md".into()), ..told("/do-1", long, "", "you") };
+        c.commands = Some(list);
+        c.set("/do-");
+        c.follow(Err(Names::Coming), &[], &facts);
+        assert_eq!(c.menu.as_ref().unwrap().items.len(), 40);
+        let column = Rect { x: 40, y: 0, width: 1400, height: 1600 };
+        let drawn = |c: &mut Composer, roof: i32| {
+            let mut marks = Vec::new();
+            let (r, hits) = c.paint_menu(&mut Paint { marks: &mut marks, scale: 2. }, &crate::app::theme::DARK, column, 1500, roof, None).unwrap();
+            assert!(r.y >= roof && r.y + r.height == 1484, "{r:?}");
+            let said = hits.iter().find(|(press, _)| *press == Press::Said).map(|(_, r)| *r);
+            // What is drawn after the rows, which stay within their part.
+            let after = marks.iter().rposition(|mark| matches!(mark, Mark::Clip(_))).unwrap();
+            let words: Vec<String> = marks[after..].iter().filter_map(|mark| if let Mark::Label { text, y, .. } = mark { said.is_some_and(|r| *y >= r.y).then(|| text.to_string()) } else { None }).collect();
+            let opens = marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::OpenOut, .. }));
+            (r, hits.iter().filter(|(press, _)| matches!(press, Press::Menu(_))).count(), words.join(" "), opens)
+        };
+        let (first, rows, words, opens) = drawn(&mut c, 20);
+        assert_eq!((rows, words.as_str(), opens), (11, "About it", false));
+        c.menu.as_mut().unwrap().chosen = 1;
+        let (second, _, words, opens) = drawn(&mut c, 20);
+        assert_eq!((second, words.as_str(), opens), (first, long, true));
+        // The last is come to by going up from the first.
+        c.menu.as_mut().unwrap().chosen = 39;
+        assert_eq!(drawn(&mut c, 20).0, first);
+        assert_eq!(c.scroll_menu(100., f64::from(first.y + 20), 24.), Some(true));
+        // In a low Pane the rows go first.
+        c.menu.as_mut().unwrap().chosen = 0;
+        let (low, rows, words, _) = drawn(&mut c, 1200);
+        assert_eq!((rows, words.as_str()), (5, ""), "{low:?}");
     }
 
     #[test]

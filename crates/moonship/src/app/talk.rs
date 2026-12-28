@@ -44,8 +44,10 @@ mod marking;
 mod messages;
 pub mod markdown;
 pub(crate) mod mentions;
+mod menu;
 pub(super) mod model;
 pub(crate) mod named;
+mod nearest;
 mod notices;
 mod now;
 mod drafts;
@@ -807,6 +809,7 @@ impl Talks {
                     desktop::window::set_pointer(match (&dock, &hit) {
                         _ if card.is_some() => Pointer::Link,
                         (Some(composer::Press::Field), _) => Pointer::Text,
+                        (Some(composer::Press::Said), _) if talk.composer.said_in().is_none() => Pointer::Arrow,
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
@@ -850,6 +853,7 @@ impl Talks {
                                 let held = held_in(talk.field());
                                 Some(format!("Send ({})", if cfg!(target_os = "linux") { key_named(held) } else { key_signed(held) }))
                             }
+                            (Some(composer::Press::Said), _) => talk.composer.said_in().map(|file| format!("Open {file} (→)")),
                             (Some(composer::Press::Stop), _) => Some(if talk.folded() { "Stop" } else { "Stop (Esc)" }.to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),

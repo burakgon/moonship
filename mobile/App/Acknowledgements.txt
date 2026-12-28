@@ -1464,6 +1464,8 @@ and Kotlin. That is in
   lists and blocks of code in a field one writes in
       crates/moonship/src/app/multiline/
       android/app/src/main/kotlin/com/bgnresearch/moonship/FieldLists.kt
+  how near the name of a command is to what was typed for it
+      crates/moonship/src/app/talk/nearest.rs
   words that are no words, in what was dictated
       crates/moonship/src/app/voice/words.rs
       mobile/Bridge/Sources/MoonshipBridge/SpokenWords.swift

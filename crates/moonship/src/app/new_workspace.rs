@@ -1684,7 +1684,7 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
-        let Some((true, at, query)) = self.composer.being_named() else {
+        let Some((composer::Naming::File, at, query)) = self.composer.being_named() else {
             self.composer.menu = None;
             return;
         };
@@ -1710,7 +1710,7 @@ impl NewWorkspace {
             self.ask_named(key);
         }
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
-        self.composer.menu = Some(Menu { files: true, at, query, items, chosen, hints: Vec::new(), shows: composer::Shows::default(), names });
+        self.composer.menu = Some(Menu { naming: composer::Naming::File, at, query, items, chosen, shows: composer::Shows::default(), names });
     }
 
     /// The names after "@" in the words are files of where the work goes:
@@ -1809,12 +1809,12 @@ impl NewWorkspace {
     /// it; whether there was one.
     fn accept(&mut self) -> bool {
         let Some(menu) = self.composer.menu.take() else { return false };
-        let Some((_, _, insert)) = menu.items.get(menu.chosen).cloned() else { return false };
+        let Some(puts) = menu.lit().map(|row| row.puts.clone()) else { return false };
         let f = &mut self.composer.editor.field;
         let cursor = f.cursor;
         f.set_cursor(menu.at, false);
         f.set_cursor(cursor, true);
-        self.write(&insert);
+        self.write(&puts);
         true
     }
 
@@ -3166,7 +3166,9 @@ mod tests {
     #[test]
     fn the_menu_of_files_leaves_the_words_in_sight_and_cuts_no_button_in_two() {
         let (bar, mut card) = (bar(), opened());
-        card.composer.menu = Some(Menu { files: true, at: 0, query: "re".into(), items: vec![("render.rs".into(), "src".into(), "src/render.rs".into()); 4], chosen: 0, hints: Vec::new(), shows: composer::Shows::default(), names: Names::Read });
+        use composer::{Row, Sign};
+        let row = Row { sign: Sign::File, name: "render.rs".into(), aside: "src".into(), puts: "@src/render.rs ".into(), ..Row::default() };
+        card.composer.menu = Some(Menu { naming: composer::Naming::File, at: 0, query: "re".into(), items: vec![row; 4], chosen: 0, shows: composer::Shows::default(), names: Names::Read });
         for points in [11, 14, 20] {
             let _text = crate::app::talk::TextOf::points(points);
             for lines in 1..=9 {

@@ -2479,9 +2479,21 @@ fn the_menu_of_commands_lies_over_a_card_and_is_what_a_press_there_means() {
     let rows: Vec<([i32; 4], String)> = (0..)
         .map_while(|n| scene.lines().find(|l| l.starts_with(&format!("talk-dock menu-{n} "))).map(|l| (rect_of(&scene, &format!("talk-dock menu-{n} ")), l.split(' ').nth(6).unwrap_or_default().to_owned())))
         .collect();
-    let (x, y) = (allow[0] + allow[2] / 2, allow[1] + allow[3] / 2);
-    let (_, name) = rows.iter().find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).expect("the menu lies over Allow");
+    let over = |r: [i32; 4], [x, y]: [i32; 2]| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3];
+    let middle = |r: [i32; 4]| [r[0] + r[2] / 2, r[1] + r[3] / 2];
+    // Over Allow lies what the lit row does: a press there is the menu's, and
+    // leaves all as it is.
+    let [x, y] = middle(allow);
+    assert!(over(rect_of(&scene, "talk-dock menu-said "), [x, y]), "the menu lies over Allow: {scene}");
     assert!(!scene.contains("\ntalk-card choice-allow "), "{scene}");
+    app.ask(&format!("click {x} {y}"));
+    app.still();
+    assert!(answer_of(&host, &id, "i3").is_none(), "allowed through the menu");
+    assert_eq!(composer(&mut app), "/");
+    // A row over the card is that row.
+    let card = rect_of(&scene, "talk-card card ");
+    let (at, name) = rows.iter().rev().find(|(r, _)| over(card, middle(*r))).expect("a row lies over the card");
+    let [x, y] = middle(*at);
     app.ask(&format!("click {x} {y}"));
     // A command of the agent's that takes nothing runs as it is pressed.
     if ["/review", "/compact", "/init", "/bench", "/plan"].contains(&name.as_str()) {
