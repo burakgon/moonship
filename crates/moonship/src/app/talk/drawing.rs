@@ -8,6 +8,7 @@ use super::drawn::{Letters, List};
 use super::feed::Row;
 use super::looking::Which;
 use super::markdown::{self, FORMULA, Span};
+use super::parts::Parts;
 use super::text::{self, Deco, Ink, Laid, Line, Look, Run, wide};
 use super::view::{Frame, Talk, laid_of, text_top};
 use crate::app::{
@@ -23,7 +24,7 @@ use crate::chat::js::J;
 use desktop::window::Waker;
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
@@ -593,6 +594,11 @@ pub fn turned() -> u64 {
     desk(|desk| desk.turned)
 }
 
+/// Texts are to be laid out anew: a part of one is seen otherwise now.
+pub fn turn() {
+    desk(|desk| desk.turned += 1);
+}
+
 /// What a chat has seen of the drawings; what stands in it alone goes with
 /// it.
 #[derive(Debug, Default)]
@@ -618,9 +624,9 @@ impl Drop for Seen {
 /// The diagrams and formulas of a text that is laid out.
 #[derive(Debug, Clone, Default)]
 pub struct Set {
-    /// Where they are drawn: those to be seen as text, by where that was
-    /// written.
-    texts: Option<HashSet<usize>>,
+    /// Where they are drawn, how the parts of the text are to be seen: those
+    /// that show as text, and what one chose of its code.
+    parts: Option<Rc<Parts>>,
     ones: Vec<Used>,
     /// How much higher the text is than with nothing drawn.
     pub taller: f64,
@@ -640,15 +646,20 @@ struct Used {
 }
 
 impl Set {
-    /// Whether the text would be laid out the same now, with those written
-    /// at `texts` to be seen as text.
-    pub fn stands(&self, texts: &HashSet<usize>) -> bool {
-        self.texts.as_ref().is_none_or(|before| before == texts) && self.ones.iter().all(|used| used.one.turn.get() == used.turn)
+    /// Whether the text would be laid out the same now, with its parts to be
+    /// seen as `parts` says.
+    pub fn stands(&self, parts: &Parts) -> bool {
+        self.parts.as_ref().is_none_or(|before| **before == *parts) && self.ones.iter().all(|used| used.one.turn.get() == used.turn)
     }
 
     /// What is left of it far from the view: enough to tell that.
     pub fn far(&self) -> Set {
         Set { copies: vec![], ..self.clone() }
+    }
+
+    /// How its parts are to be seen, where they can be pressed.
+    pub fn parts(&self) -> Option<&Rc<Parts>> {
+        self.parts.as_ref()
     }
 
     fn use_one(&mut self, what: What, ink: Ink, text: &str, points: f64, room: f64) -> Rc<One> {
@@ -659,7 +670,7 @@ impl Set {
 
     /// What a fence is drawn as: nothing before it is closed.
     pub fn fence(&self, lang: &str, open: bool) -> Option<What> {
-        self.texts.as_ref().filter(|_| !open)?;
+        self.parts.as_ref().filter(|_| !open)?;
         match lang {
             _ if lang.eq_ignore_ascii_case("mermaid") => Some(What::Diagram),
             _ if lang.eq_ignore_ascii_case("math") => Some(What::Block),
@@ -669,7 +680,7 @@ impl Set {
 
     /// Spans with the formulas among them drawn, where they are.
     pub fn spans<'s>(&mut self, spans: &'s [Span], look: Look, room: f64) -> Cow<'s, [Span]> {
-        if self.texts.is_none() || !spans.iter().any(|span| span.style & FORMULA != 0) {
+        if self.parts.is_none() || !spans.iter().any(|span| span.style & FORMULA != 0) {
             return Cow::Borrowed(spans);
         }
         let points = look.style.font().0;
@@ -684,7 +695,7 @@ impl Set {
     /// The same for a table's cells; none where they have no formula.
     #[allow(clippy::type_complexity)]
     pub fn cells(&mut self, head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], look: Look, room: f64) -> Option<(Vec<Vec<Span>>, Vec<Vec<Vec<Span>>>)> {
-        self.texts.as_ref()?;
+        self.parts.as_ref()?;
         if !head.iter().chain(rows.iter().flatten()).flatten().any(|span| span.style & FORMULA != 0) {
             return None;
         }
@@ -721,7 +732,7 @@ impl Set {
 }
 
 /// An icon and its word, or the icon alone where there is no room for both.
-fn button(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, word: &str, ink: Rgb) {
+pub(super) fn button(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, word: &str, ink: Rgb) {
     let (side, after) = (p.px(16.), p.px(20.));
     p.sized(Rect { width: side, ..r }, icon, 14., ink);
     p.text(Rect { x: r.x + after, width: r.width - after, ..r }, word, Style::Note, Align::Start, ink);
@@ -789,13 +800,13 @@ impl Press {
 /// An answer laid out `room` points wide, its diagrams and formulas drawn
 /// where they are, but those written at `texts`.
 #[cfg(test)]
-pub fn markdown(source: &str, open: bool, room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
-    laid(&markdown::parse(source, open), room, ink, texts)
+pub fn markdown(source: &str, open: bool, room: f64, ink: Ink, texts: &std::collections::HashSet<usize>) -> Laid {
+    laid(&markdown::parse(source, open), room, ink, &Parts { texts: texts.clone(), ..Parts::default() })
 }
 
-/// The same of an answer's blocks.
-pub fn laid(blocks: &[markdown::Block], room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
-    let mut laid = Laid { drawings: Set { texts: Some(texts.clone()), ..Set::default() }, ..Laid::default() };
+/// The same of an answer's blocks, with its parts seen as `parts` says.
+pub fn laid(blocks: &[markdown::Block], room: f64, ink: Ink, parts: &Parts) -> Laid {
+    let mut laid = Laid { drawings: Set { parts: Some(Rc::new(parts.clone())), ..Set::default() }, ..Laid::default() };
     more(&mut laid, false, blocks, room, ink);
     laid
 }
@@ -838,13 +849,17 @@ pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64
             refused(why, &one, at, (room - 28., x + 14.), y, laid);
         }
         State::Drawn(list) if what == What::Block => own_lines(&one, &list, (text, words(), at, end), (room, x, ink), y, laid),
-        State::Drawn(_) if laid.drawings.texts.as_ref().is_some_and(|texts| texts.contains(&at)) => {
+        State::Drawn(_) if laid.drawings.parts.as_ref().is_some_and(|parts| parts.texts.contains(&at)) => {
             let top = *y;
             let named = 22. + wide(Style::Note, Does::ShowDiagram.word());
             let press = Press::new(Does::ShowDiagram, &one, at, named + 180. <= room);
             let width = if press.named { named } else { ALONE };
             code(width + APART, y, laid);
             laid.decos.push(Deco::Does { x: x + room - 70. - APART - width, y: top, width, height: HEAD, press });
+            // It is of the block's head, which stays in sight.
+            if let Some(head) = laid.heads.last_mut() {
+                head.decos.end = laid.decos.len();
+            }
         }
         State::Drawn(list) => {
             let top = *y;
@@ -879,7 +894,7 @@ pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64
 pub fn formula(text: &str, written: &[Span], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
     let look = Look { ink, ..text::BODY };
     let (at, end) = (written.first().map_or(0, |span| span.src), written.last().map_or(0, |span| span.end));
-    let one = laid.drawings.texts.is_some().then(|| laid.drawings.use_one(What::Block, ink, text, look.style.font().0, room - 2. * BESIDE));
+    let one = laid.drawings.parts.is_some().then(|| laid.drawings.use_one(What::Block, ink, text, look.style.font().0, room - 2. * BESIDE));
     let state = one.as_ref().map_or(State::New, |one| one.state.borrow().clone());
     match (state, one) {
         (State::Drawn(list), Some(one)) => {
@@ -953,14 +968,15 @@ impl Talk {
     pub(super) fn drawing_pressed(&mut self, id: &str, press: &Press) {
         match press.does {
             Does::ShowText | Does::ShowDiagram => {
-                let texts = self.opened.texts.entry(id.to_owned()).or_default();
+                let Some(item) = self.conv.get(id) else { return };
+                let texts = &mut self.opened.parts_mut(item).texts;
                 if press.does == Does::ShowText { texts.insert(press.at) } else { texts.remove(&press.at) };
                 self.opened.rev += 1;
             }
             Does::OpenLarge => return self.show_large(Which::Drawing(id.to_owned(), press.one.clone())),
             Does::TryAgain => desk(Desk::try_again),
         }
-        desk(|desk| desk.turned += 1);
+        turn();
     }
 
     /// Where a drawing took the place of its text, or its text that of the
@@ -1218,6 +1234,7 @@ fn file(list: &List, ground: Rgb) -> Option<Vec<u8>> {
 pub(super) mod tests {
     use super::*;
     use crate::app::{theme::DARK, windows::{Own, enter}};
+    use std::collections::HashSet;
 
     /// What the helper said of a text, as if it had been asked: how large it
     /// drew it, or why not.
@@ -1266,9 +1283,9 @@ pub(super) mod tests {
         let whole = laid(source, false, 600., &[]);
         assert!(whole.drawings.ones.len() == 1 && drawn(&whole) == 0 && beside(&whole) == beside(&written));
         said(What::Diagram, text, Ok((300., 120.)));
-        assert!(!whole.drawings.stands(&HashSet::new()));
+        assert!(!whole.drawings.stands(&Parts::default()));
         let picture = laid(source, false, 600., &[]);
-        assert!(picture.drawings.stands(&HashSet::new()) && !picture.drawings.stands(&HashSet::from([at])));
+        assert!(picture.drawings.stands(&Parts::default()) && !picture.drawings.stands(&Parts { texts: HashSet::from([at]), ..Parts::default() }));
         assert_eq!(beside(&picture), [copy.as_str(), "Gantt chart", "Open Large", "Show Text"]);
         assert_eq!((drawn(&picture), picture.lines.len()), (1, 3));
         let shown = laid(source, false, 600., &[at]);
@@ -1313,7 +1330,7 @@ pub(super) mod tests {
         let again = laid(source, false, 600., &[]);
         let new = |used: &&Used| matches!(&*used.one.state.borrow(), State::New);
         assert_eq!(again.drawings.ones.iter().filter(new).map(|used| used.one.text.as_str()).collect::<Vec<_>>(), ["gantt", "y"]);
-        assert!(!beside(&again).contains(&"Try Again".to_owned()) && !left.drawings.stands(&HashSet::new()));
+        assert!(!beside(&again).contains(&"Try Again".to_owned()) && !left.drawings.stands(&Parts::default()));
     }
 
     /// A drawing is one for all windows: each that has one in its chats is

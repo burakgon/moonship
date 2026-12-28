@@ -15,6 +15,7 @@ mod change;
 pub(crate) mod chips;
 mod closing;
 mod command;
+pub(crate) mod code;
 pub(crate) mod composer;
 mod drawing;
 mod drawn;
@@ -39,6 +40,7 @@ mod notices;
 mod now;
 mod drafts;
 pub(crate) mod panel;
+mod parts;
 mod paths;
 mod pace;
 mod place;
@@ -789,7 +791,7 @@ impl Talks {
                         (Some(_), _) => Pointer::Link,
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
@@ -813,6 +815,7 @@ impl Talks {
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
                             (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
+                            (_, Some(Hit::Part(_, press))) => Some(press.does.word().to_owned()),
                             (_, Some(Hit::Copy(text))) => talk.tip_of_copy(text),
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),

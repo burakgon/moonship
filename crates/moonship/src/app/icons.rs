@@ -146,6 +146,8 @@ pub enum Icon {
     /// arrow down into a tray.
     Home,
     Bring,
+    /// Lines that wrap: a line that turns back at its end to go on.
+    Wrap,
     /// Where the strip is the window's top (Linux): the primary menu, three
     /// lines; and the window's own buttons, drawn in an 11-point box with
     /// one pen: minimize, maximize, restore while maximized, and close.
@@ -551,6 +553,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             parts
         }
         Icon::Palette => vec![ring((8.0, 8.0), 6.0), disc((5.7, 6.7), 0.75), disc((8.0, 5.0), 0.75), disc((10.3, 6.7), 0.75)],
+        Icon::Wrap => {
+            let mut turn = vec![(2.6, 8.0), (10.9, 8.0)];
+            turn.extend(arc((10.9, 10.2), 2.2, -0.25, 0.25));
+            turn.push((7.6, 12.4));
+            vec![line([(2.6, 3.6), (13.2, 3.6)]), stroke(turn), line([(9.3, 10.7), (7.5, 12.4), (9.3, 14.1)]), line([(2.6, 12.4), (4.8, 12.4)])]
+        }
         Icon::Info => vec![ring((8.0, 8.0), 5.7), line([(8.0, 7.4), (8.0, 11.0)]), disc((8.0, 5.1), 0.75)],
         Icon::User => {
             let mut shoulders = curve((2.7, 14.0), (3.7, 11.3), (5.7, 10.0), (8.0, 10.0));
@@ -708,7 +716,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 93] = [
+    const ALL: [Icon; 94] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -802,6 +810,7 @@ mod tests {
         Icon::Tablet,
         Icon::Home,
         Icon::Bring,
+        Icon::Wrap,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

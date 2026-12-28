@@ -21,6 +21,8 @@ mod beginning;
 mod bell;
 #[path = "closing.rs"]
 mod closing;
+#[path = "code_blocks.rs"]
+mod code_blocks;
 #[path = "computers.rs"]
 mod computers;
 #[path = "computers_card.rs"]

@@ -3,6 +3,7 @@
 //! the top of the view stays there, and where that folded away, what came
 //! after it does. An answer in view stays whole as a newer one comes.
 
+use super::code;
 use super::feed::{self, Act, Body, Built, Row};
 use super::text::Laid;
 use super::view::{Talk, chars_before, far, laid_of, place_after, text_top};
@@ -47,6 +48,9 @@ struct Held {
     y: f64,
     /// Where what a press on it opens begins.
     opens: Option<f64>,
+    /// A line of its text that stays rather than its beginning: where it was
+    /// written, and where it is.
+    line: Option<(usize, f64)>,
 }
 
 /// What was in a view: its rows from the top on, by their items and how far
@@ -158,7 +162,20 @@ impl Talk {
         let text = at.checked_sub(1).map(|over| &built.rows[over]).filter(|text| goes_on && text.id == built.rows[at].id);
         let row = text.unwrap_or(&built.rows[at]);
         let opens = if text.is_some() { row.y + row.height } else { built.rows[at].y + built.rows[at].height };
-        self.place.pressed = Some(Held { id: row.id.clone(), part: row.part, y: row.y + self.place.begins, opens: Some(opens + self.place.begins) });
+        self.place.pressed = Some(Held { id: row.id.clone(), part: row.part, y: row.y + self.place.begins, opens: Some(opens + self.place.begins), line: None });
+    }
+
+    /// A block in the text of item `id` is laid out anew: its head stays where
+    /// it is, and where that lies over lines further down, the first of those
+    /// under it does.
+    pub(super) fn hold_block(&mut self, id: &str) {
+        let begins = self.place.begins;
+        let row = self.built.as_ref().and_then(|(_, built)| built.rows.iter().find(|row| row.id == id && row.part == 0));
+        let Some((row, laid)) = row.and_then(|row| Some((row, laid_of(row)?))) else { return };
+        let top = row.y + text_top(row) + begins;
+        let line = code::over(laid, -top).and_then(|(_, at)| laid.lines.iter().find(|line| line.y >= at + code::HEAD));
+        let line = line.and_then(|line| Some((line.runs.first()?.src, top + line.y)));
+        self.place.pressed = Some(Held { id: row.id.clone(), part: row.part, y: row.y + begins, opens: None, line });
     }
 
     /// What stands under the box of step `id` stays where it is, as more of
@@ -167,7 +184,7 @@ impl Talk {
         let Some((_, built)) = &self.built else { return };
         let Some(at) = built.rows.iter().position(|row| row.id == id && row.part == 1) else { return };
         if let Some(next) = built.rows.get(at + 1) {
-            self.place.pressed = Some(Held { id: next.id.clone(), part: next.part, y: next.y + self.place.begins, opens: None });
+            self.place.pressed = Some(Held { id: next.id.clone(), part: next.part, y: next.y + self.place.begins, opens: None, line: None });
         }
     }
 
@@ -198,7 +215,9 @@ impl Talk {
         if let Some(held) = self.place.pressed.take()
             && let Some(now) = named(&built.rows, &held.id, held.part)
         {
-            (self.top, self.follow, self.place.opened) = (built.rows[now].y - held.y, false, true);
+            let row = &built.rows[now];
+            let line = held.line.and_then(|(src, y)| laid_of(row)?.lines.iter().rev().find(|line| line.runs.first().is_some_and(|run| run.src <= src)).map(|line| row.y + text_top(row) + line.y - y));
+            (self.top, self.follow, self.place.opened) = (line.unwrap_or(row.y - held.y), false, true);
             if let Some(opens) = held.opens {
                 self.top += into_sight(opens, built.height - before.height, self.place.room);
             }

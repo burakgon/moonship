@@ -193,6 +193,64 @@ fn word_at(text: &[char], at: usize) -> (usize, usize) {
     (from, to)
 }
 
+/// What a press at `point` takes at once of the text it is in.
+fn taken_in(laid: &text::Laid, point: &Point, grain: Grain) -> (Point, Point) {
+    let nothing = (point.clone(), point.clone());
+    if grain == Grain::Place {
+        return nothing;
+    }
+    let goes_on = |n: usize| laid.lines.get(n).is_some_and(|line| line.goes_on.is_some());
+    let (mut first, mut last) = (point.line, point.line);
+    while first > 0 && goes_on(first) {
+        first -= 1;
+    }
+    while goes_on(last + 1) {
+        last += 1;
+    }
+    // The line as it was before the column broke it, and of each of its
+    // characters where it stands, and whether it is of code: those of a blank
+    // left out at a break stand at the end of the line before.
+    let (mut text, mut places, mut coded, mut at) = (vec![], vec![], vec![], 0);
+    for (n, line) in laid.lines.iter().enumerate().take(last + 1).skip(first) {
+        for _ in 0..line.goes_on.filter(|_| n > first).unwrap_or(0) {
+            text.push(' ');
+            places.push(places.last().cloned().unwrap_or((n, 0)));
+            coded.push(false);
+        }
+        let before = text.len();
+        for run in &line.runs {
+            for c in run.text.chars() {
+                places.push((n, text.len() - before));
+                text.push(c);
+                coded.push(run.code);
+            }
+        }
+        if n == point.line {
+            at = before + point.char.min(text.len() - before);
+        }
+    }
+    if text.is_empty() {
+        return nothing;
+    }
+    let (from, to) = match grain {
+        Grain::Word => code_at(&text, &coded, at).unwrap_or_else(|| word_at(&text, at)),
+        _ => (0, text.len()),
+    };
+    let point = |(line, char): (usize, usize), end: bool| Point { row: point.row, line, char: text::whole(&laid.lines[line], char, end) };
+    let (start, (line, char)) = (places[from.min(places.len() - 1)], places[to.max(1) - 1]);
+    (point(start, false), point((line, char + 1), true))
+}
+
+/// All of the code in a line that the character `at` is of, or that ends
+/// right before it: `coded` tells which are.
+fn code_at(text: &[char], coded: &[bool], at: usize) -> Option<(usize, usize)> {
+    let code = |k: usize| coded.get(k) == Some(&true);
+    let at = if code(at) { at } else { at.checked_sub(1).filter(|&k| code(k) && !text.get(at).is_some_and(|c| c.is_alphanumeric()))? };
+    let from = (0..at).rev().find(|&k| !code(k)).map_or(0, |k| k + 1);
+    let to = (at..coded.len()).find(|&k| !code(k)).unwrap_or(coded.len());
+    Some((from, to))
+}
+
 /// What a press finds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
@@ -204,6 +262,8 @@ pub enum Hit {
     Picture(String, usize),
     /// A word over or under a drawing in an item.
     Drawing(String, super::drawing::Press),
+    /// A part of an item's text, as the head of a block of code has it.
+    Part(String, super::parts::Press),
     Jump,
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
@@ -503,6 +563,9 @@ pub enum Want {
     Undo(u32),
     /// That one is to go on in a folder its agent made, as a project.
     Turn(u32, String),
+    /// A command from the chat of a Terminal, at the prompt of a new one in
+    /// its folder.
+    Run(u32, String),
     /// A file that stayed behind in the project `root` on the computer
     /// `from`, for the chat of a Terminal (0.50).
     Bring { terminal: u32, from: String, root: String, path: String },
@@ -795,6 +858,7 @@ impl Talk {
         let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
+        self.code_comes();
         self.writes_on() | told
     }
 
@@ -1303,6 +1367,9 @@ impl Talk {
                 continue;
             }
             let (rx, ry) = (px - row.x, py - row.y);
+            // In a head that stays in sight, as where it was laid out.
+            let edge = f64::from(frame.feed.y) / frame.scale - origin - row.y;
+            let ry = laid_of(row).map_or(ry, |laid| super::code::under(laid, ry - text_top(row), edge - text_top(row)) + text_top(row));
             if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
                 return Some(found).filter(|found| !self.off(found));
             }
@@ -1325,7 +1392,7 @@ impl Talk {
         let Some(row) = built.rows.get(k).filter(|r| py >= r.y) else { return false };
         let Some(laid) = laid_of(row) else { return false };
         let (tx, ty) = (px - row.x - text_left(row), py - row.y - text_top(row));
-        let Some((n, pan)) = laid.pans.iter().enumerate().find(|(_, p)| tx >= p.x && tx <= p.x + p.room && ty >= p.y && ty <= p.y + p.height) else { return false };
+        let Some((n, pan)) = laid.pans.iter().enumerate().find(|(_, p)| tx >= p.x && tx <= p.x + p.room && ty >= p.y && ty <= p.y + p.height && p.most() > 0.) else { return false };
         let offsets = self.pans.entry((row.id.clone(), row.part)).or_default();
         offsets.resize(laid.pans.len(), 0.);
         offsets[n] = (offsets[n] - dx).clamp(0., pan.most());
@@ -1556,6 +1623,7 @@ impl Talk {
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
+            Hit::Part(id, press) => self.part_pressed(id, press),
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
@@ -1643,44 +1711,8 @@ impl Talk {
 
     /// What a press at `point` takes at once.
     fn taken(&self, point: &Point, grain: Grain) -> (Point, Point) {
-        let nothing = (point.clone(), point.clone());
-        if grain == Grain::Place {
-            return nothing;
-        }
-        let Some(laid) = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(laid_of) else { return nothing };
-        let goes_on = |n: usize| laid.lines.get(n).is_some_and(|line| line.goes_on.is_some());
-        let (mut first, mut last) = (point.line, point.line);
-        while first > 0 && goes_on(first) {
-            first -= 1;
-        }
-        while goes_on(last + 1) {
-            last += 1;
-        }
-        // The line as it was before the column broke it, and of each of its
-        // characters where it stands: those of a blank left out at a break
-        // stand at the end of the line before.
-        let (mut text, mut places, mut at) = (vec![], vec![], 0);
-        for (n, line) in laid.lines.iter().enumerate().take(last + 1).skip(first) {
-            let chars: Vec<char> = feed::line_text(line).chars().collect();
-            for _ in 0..line.goes_on.filter(|_| n > first).unwrap_or(0) {
-                text.push(' ');
-                places.push(places.last().cloned().unwrap_or((n, 0)));
-            }
-            if n == point.line {
-                at = text.len() + point.char.min(chars.len());
-            }
-            for (k, c) in chars.into_iter().enumerate() {
-                text.push(c);
-                places.push((n, k));
-            }
-        }
-        if text.is_empty() {
-            return nothing;
-        }
-        let (from, to) = if grain == Grain::Word { word_at(&text, at) } else { (0, text.len()) };
-        let point = |(line, char): (usize, usize), end: bool| Point { row: point.row, line, char: text::whole(&laid.lines[line], char, end) };
-        let (start, (line, char)) = (places[from.min(places.len() - 1)], places[to.max(1) - 1]);
-        (point(start, false), point((line, char + 1), true))
+        let laid = self.built.as_ref().and_then(|(_, built)| built.rows.get(point.row)).and_then(laid_of);
+        laid.map_or_else(|| (point.clone(), point.clone()), |laid| taken_in(laid, point, grain))
     }
 
     pub fn mouse_up(&mut self, hit: Option<Hit>) {
@@ -1891,6 +1923,7 @@ impl Talk {
                     Some(Hit::Copy(text)) => Some(text),
                     Some(Hit::Read(super::reading::Spot::Table(copies))) => Some(&copies[0]),
                     Some(Hit::Drawing(_, press)) => Some(&press.mark),
+                    Some(Hit::Part(id, press)) if *id == row.id => Some(&press.mark),
                     _ => None,
                 },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
@@ -2130,6 +2163,7 @@ impl Talk {
                 }
                 super::drawing::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
                 super::paths::describe(laid, &row.id, x + px(text_left(row)), y + px(text_top(row)), scale, out);
+                super::parts::describe(laid, &row.id, (x + px(text_left(row)), y + px(text_top(row))), frame.feed.y, scale, out);
             }
         }
     }
@@ -2537,6 +2571,14 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 && ty <= dy + height
             {
                 return Some(Hit::Drawing(row.id.clone(), press.clone()));
+            }
+            if let text::Deco::Part { x: dx, y: dy, width, height, press } = deco
+                && tx >= dx - 6.
+                && tx <= dx + width + 6.
+                && ty >= *dy
+                && ty <= dy + height
+            {
+                return Some(Hit::Part(row.id.clone(), press.clone()));
             }
             // The file a code block is of opens.
             if let text::Deco::Named { x: dx, y: dy, width, height, path } = deco
@@ -3203,6 +3245,29 @@ mod tests {
         assert_eq!(asked, ["a"]);
         talk.press(&Hit::Act(Act::CopyLog("a".into())));
         assert!(talk.wants.iter().any(|want| matches!(want, Want::Clipboard(path) if path == "/orbit/tasks/7.txt")));
+    }
+
+    #[test]
+    fn a_double_click_on_code_in_a_line_takes_all_of_it_also_where_it_goes_on_in_the_next() {
+        let text = "Run `git push origin main` or `make`, not **both** at once.";
+        for room in [600., 120.] {
+            let laid = super::super::drawing::markdown(text, false, room, Ink::Label, &Default::default());
+            assert_eq!(laid.lines.len() > 1, room < 200.);
+            let taken = |at: &str, grain: Grain| {
+                let (line, char) = laid.lines.iter().enumerate().find_map(|(n, line)| feed::line_text(line).find(at).map(|k| (n, k))).unwrap();
+                let (from, to) = taken_in(&laid, &Point { row: 0, line, char: char + 1 }, grain);
+                let lines = laid.lines.iter().enumerate().skip(from.line).take(to.line + 1 - from.line).map(|(n, line)| {
+                    let chars: Vec<char> = feed::line_text(line).chars().collect();
+                    chars[if n == from.line { from.char } else { 0 }..if n == to.line { to.char } else { chars.len() }].iter().collect::<String>()
+                });
+                lines.collect::<Vec<_>>().join("|").replace([' ', '|'], "")
+            };
+            assert_eq!([taken("push", Grain::Word), taken("main", Grain::Word), taken("make", Grain::Word), taken("both", Grain::Word)], ["gitpushoriginmain", "gitpushoriginmain", "make", "both"], "{room}");
+            assert_eq!(taken("push", Grain::Line), "Rungitpushoriginmainormake,notbothatonce.", "{room}");
+        }
+        // At its end, and before the first letter after it.
+        let coded = [false, true, true, false, false];
+        assert_eq!(["a--- b", "a--b b"].map(|text| code_at(&text.chars().collect::<Vec<_>>(), &coded, 3)), [Some((1, 3)), None]);
     }
 
     /// A page is asked for again on the next line where the one before was

@@ -533,6 +533,7 @@ fn open(
     let forwarded = Arc::new(AtomicBool::new(false));
     let with_bar = bar.is_some();
     let remembered = SettingsScreen::remembered(&settings, (LIGHT, DARK));
+    super::talk::code::recall(control);
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) =
@@ -2196,6 +2197,7 @@ impl Viewer {
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
                 super::talk::Want::Undo(id) => self.turn_back(view, id),
                 super::talk::Want::Turn(id, folder) => self.turn_into_project(view, id, Some(folder)),
+                super::talk::Want::Run(id, command) => self.put_in_terminal(view, id, command),
                 super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
             }
         }

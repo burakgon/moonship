@@ -23,6 +23,7 @@ use crate::chat::mended;
 use crate::settings::Steps;
 use super::markdown::{self, ASIDE, Span};
 use super::model::{Conversation, Item};
+use super::parts::Parts;
 use super::plan_lines::{self, Room, Strip};
 use super::printed;
 use super::ran::{self, Sign};
@@ -524,9 +525,9 @@ pub enum Lay {
     Change(f64, bool),
 }
 
-/// An item's words laid out as a row shows them, but the diagrams written
-/// at `texts`, which show as text.
-pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
+/// An item's words laid out as a row shows them, their parts seen as `parts`
+/// says.
+pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
     match how {
         Lay::Said(most) => {
             let mut lines = vec![];
@@ -541,11 +542,11 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
         Lay::Markdown(room) => {
             let mut blocks = markdown::parse(item.str("text"), item.open());
             super::paths::link(&mut blocks, item);
-            Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, texts) }
+            Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, parts) }
         }
         // Agents write a thought as they write an answer: it reads as one,
         // in quieter letters.
-        Lay::Thought(room) => drawing::laid(&markdown::parse(item.str("text"), item.open()), room, Ink::Secondary, texts),
+        Lay::Thought(room) => drawing::laid(&markdown::parse(item.str("text"), item.open()), room, Ink::Secondary, parts),
         Lay::Note(room) => {
             let mut lines = vec![];
             let look = text::Look { style: Style::Entry, line: 20., ink: Ink::Label };
@@ -651,9 +652,11 @@ pub struct Opened {
     pub out: HashMap<String, usize>,
     /// The turns under which What Ran is open.
     pub ran: HashSet<String>,
-    /// The diagrams of each item that show as text, by where each was
-    /// written in it.
-    pub texts: HashMap<String, HashSet<usize>>,
+    /// How the parts of each item's text are seen, where something of it was
+    /// chosen; and whether lines of code stay whole where nothing was: from
+    /// which item on, the last said last.
+    pub parts: HashMap<String, Parts>,
+    pub code_whole: Vec<(f64, bool)>,
     /// The plans whose lines take notes or have some, by their text's id.
     pub noted: HashMap<String, Noted>,
     /// The turn opened last whose steps are still on their way.
@@ -679,15 +682,26 @@ impl Opened {
         self.noted.get(id).is_some_and(|noted| noted.waits)
     }
 
-    /// Which diagrams of an item show as text.
-    fn texts_of(&self, id: &str) -> &HashSet<usize> {
-        static NONE: std::sync::LazyLock<HashSet<usize>> = std::sync::LazyLock::new(HashSet::new);
-        self.texts.get(id).unwrap_or(&NONE)
+    /// Whether lines of code of an item stay whole where nothing was chosen.
+    fn whole_code(&self, item: &Item) -> bool {
+        self.code_whole.iter().rev().find(|(from, _)| item.at > *from).is_some_and(|(_, whole)| *whole)
+    }
+
+    /// How the parts of an item are seen.
+    fn parts_of(&self, item: &Item) -> &Parts {
+        static NONE: std::sync::LazyLock<[Parts; 2]> = std::sync::LazyLock::new(|| [false, true].map(|whole| Parts { whole, ..Parts::default() }));
+        self.parts.get(&item.id).unwrap_or_else(|| &NONE[usize::from(self.whole_code(item))])
+    }
+
+    /// The same, to be chosen otherwise.
+    pub fn parts_mut(&mut self, item: &Item) -> &mut Parts {
+        let whole = self.whole_code(item);
+        self.parts.entry(item.id.clone()).or_insert_with(|| Parts { whole, ..Parts::default() })
     }
 
     /// Whether anything stands otherwise than it does by itself.
     pub fn any(&self) -> bool {
-        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || self.texts.values().any(|texts| !texts.is_empty())
+        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || self.parts.values().any(Parts::any)
     }
 
     pub fn toggle(&mut self, act: &Act) -> bool {
@@ -780,21 +794,21 @@ impl Cache {
 
     fn alone(&mut self, item: &Item, part: u8, how: Lay, opened: &Opened) -> Rc<Laid> {
         let key = (item.id.clone(), part);
-        let (w, texts) = (laid_for(how), opened.texts_of(&item.id));
+        let (w, parts) = (laid_for(how), opened.parts_of(item));
         if let Some((rev, at, laid)) = self.laid.get(&key)
             && *rev == item.rev
             && *at == w
-            && laid.drawings.stands(texts)
+            && laid.drawings.stands(parts)
         {
             return laid.clone();
         }
         let shown = self.pace.shown(&item.id, item.str("text"));
         let laid = Rc::new(match how {
-            Lay::Markdown(room) if item.open() && !super::paths::named(item) => self.growing.laid(&key, shown, room, Ink::Label, texts),
-            Lay::Thought(room) if item.open() => self.growing.laid(&key, shown, room, Ink::Secondary, texts),
+            Lay::Markdown(room) if item.open() && !super::paths::named(item) => self.growing.laid(&key, shown, room, Ink::Label, parts),
+            Lay::Thought(room) if item.open() => self.growing.laid(&key, shown, room, Ink::Secondary, parts),
             _ => {
                 self.growing.done(&key);
-                lay(item, how, texts)
+                lay(item, how, parts)
             }
         });
         self.laid.insert(key, (item.rev, w, laid.clone()));

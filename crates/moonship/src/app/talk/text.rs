@@ -3,8 +3,10 @@
 //! is laid out keeps, for each run of a line, where it was written, so that
 //! a selection is copied as it was written.
 
+use super::code;
 use super::drawing::{self, Drawn, Press};
 use super::markdown::{self, ASIDE, Align as Column, BOLD, Block, CODE, ITALIC, STRIKE, Span};
+use super::parts;
 use crate::app::{
     card::{Paint, tint},
     files::syntax,
@@ -102,10 +104,13 @@ pub enum Deco {
     /// The Copy under a table, which offers it as Markdown, as CSV and as
     /// tab-separated text for a spreadsheet, in that order.
     Table { x: f64, y: f64, width: f64, height: f64, copies: std::rc::Rc<[String; 3]> },
+    /// What a press on a part of the text does, as an icon.
+    Part { x: f64, y: f64, width: f64, height: f64, press: parts::Press },
 }
 
-/// A table wider than its room: where it is, and how wide it and its room
-/// are, in points.
+/// A table wider than its room, or code whose lines stay whole: where it is,
+/// how wide it and its room are, in points, and whether it lies on the box of
+/// a block of code.
 #[derive(Debug, Clone, Copy)]
 pub struct Pan {
     pub x: f64,
@@ -113,6 +118,7 @@ pub struct Pan {
     pub height: f64,
     pub width: f64,
     pub room: f64,
+    pub boxed: bool,
 }
 
 impl Pan {
@@ -155,8 +161,11 @@ pub struct Laid {
     /// The rows of its tables, from the top.
     pub rows: Vec<Beside>,
     pub decos: Vec<Deco>,
-    /// The tables wider than their room, which move sideways.
+    /// The tables wider than their room, which move sideways, and code whose
+    /// lines stay whole.
     pub pans: Vec<Pan>,
+    /// The heads of its blocks of code, from the top.
+    pub heads: Vec<code::Head>,
     pub height: f64,
     /// The widest line, for what is as wide as its text.
     pub widest: f64,
@@ -656,7 +665,7 @@ pub fn folder(path: &str, style: Style, room: f64) -> String {
 }
 
 /// How many bytes of `text` fit in `room` points, at least one character.
-fn cut(text: &str, style: Style, room: f64) -> usize {
+pub(super) fn cut(text: &str, style: Style, room: f64) -> usize {
     let ends: Vec<usize> = text.char_indices().skip(1).map(|(i, _)| i).chain([text.len()]).collect();
     let fits = ends.partition_point(|&end| wide(style, &text[..end]) <= room);
     ends[fits.saturating_sub(1).min(ends.len() - 1)].max(text.chars().next().map_or(0, char::len_utf8))
@@ -732,7 +741,7 @@ pub fn more(laid: &mut Laid, after: bool, blocks: &[Block], room: f64, ink: Ink)
     laid.widest = laid.lines[before..].iter().map(|l| l.x + l.runs.last().map_or(0., |r| r.x + r.width)).fold(laid.widest, f64::max);
 }
 
-fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {
+pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut Laid) {
     for (n, block) in blocks.iter().enumerate() {
         if n > 0 {
             *y += gap(block);
@@ -749,8 +758,9 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
                 let look = Look { style, line, ink };
                 *y += paragraph(&laid.drawings.spans(spans, look, room), look, room, x, *y, &mut laid.lines);
             }
-            Block::Code { lang, text, lines, name, open } => {
-                let code = |beside: f64, y: &mut f64, laid: &mut Laid| code(lang, name, text, lines, beside, room, x, y, laid);
+            Block::Code { lang, text, lines, name, open, closed } => {
+                let fence = code::Fence { lang, name, text, starts: lines, closed: *closed };
+                let code = |beside: f64, y: &mut f64, laid: &mut Laid| code::block(&fence, beside, (room, x, ink), y, laid);
                 match laid.drawings.fence(lang, *open) {
                     Some(what) => drawing::fence(what, text, lines, (room, x, ink), y, laid, &code),
                     None => code(0., y, laid),
@@ -798,91 +808,8 @@ fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, laid: &mut La
     }
 }
 
-/// A fenced block: its language and Copy over its lines, which break where
-/// the box ends. `beside` is what else its head has before its Copy.
-#[allow(clippy::too_many_arguments)]
-fn code(lang: &str, name: &str, text: &str, starts: &[usize], beside: f64, room: f64, x: f64, y: &mut f64, laid: &mut Laid) {
-    let top = *y;
-    let head = 30.;
-    let inner = room - 28.;
-    // A file named by the fence: its name opens it, and its kind is that
-    // of its name where the fence says no other.
-    let lang = if name.is_empty() || (!lang.is_empty() && !lang.contains([':', '/', '.', '='])) { lang } else { name.rsplit_once('.').map_or("", |(_, ext)| ext) };
-    let language = language_name(lang);
-    if name.is_empty() {
-        laid.decos.push(Deco::Word { x: x + 14., y: top, width: inner - 60. - beside, height: head, text: language, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
-    } else {
-        let wide = (wide(Style::Note, name) + 2.).min(inner - 90. - beside);
-        laid.decos.push(Deco::Named { x: x + 14., y: top, width: wide, height: head, path: name.to_owned() });
-        if !lang.is_empty() {
-            laid.decos.push(Deco::Word { x: x + 14. + wide + 8., y: top, width: (inner - 60. - wide - 8. - beside).max(0.), height: head, text: language, style: Style::Note, ink: Ink::Tertiary, align: Align::Start });
-        }
-    }
-    laid.decos.push(Deco::Copy { x: x + room - 70., y: top, width: 62., height: head, text: text.to_owned() });
-    *y += head;
-    let lexer = syntax::language(&format!("x.{}", extension(lang)));
-    let cell = wide(Style::Diff, "0000000000") / 10.;
-    // A line that wraps goes on two characters in, its words in the colour
-    // the whole line gives them.
-    let indent = 2. * cell;
-    for (k, source) in text.split('\n').enumerate() {
-        let shown = source.replace('\t', "    ");
-        // Where the blanks of each tab begin in what is shown, and where in
-        // the source what is shown from a byte on was written.
-        let tabs: Vec<usize> = source.match_indices('\t').enumerate().map(|(n, (at, _))| at + 3 * n).collect();
-        let written = |at: usize| {
-            let past = tabs.partition_point(|&tab| tab < at);
-            let at = if past > 0 { at.max(tabs[past - 1] + 4) - 3 * past } else { at };
-            starts.get(k).map_or(0, |start| start + at)
-        };
-        let ascii = shown.is_ascii();
-        let measure = |s: &str| if ascii { cell * s.len() as f64 } else { wide(Style::Diff, s) };
-        let mut line = Line { x: x + 14., y: *y, height: 19., ..Line::default() };
-        let mut at = 0.;
-        let mut lines = 1;
-        for (range, tone) in syntax::lex(lexer, &shown) {
-            let mut word = &shown[range.clone()];
-            let mut offset = range.start;
-            while !word.is_empty() {
-                let room = inner - at;
-                let width = measure(word);
-                if width <= room {
-                    line.runs.push(Run { x: at, width, text: word.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset), drawn: None });
-                    at += width;
-                    break;
-                }
-                let fresh = at <= indent;
-                if !fresh && width <= inner - indent {
-                    // The whole word goes on the next line.
-                    laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., goes_on: Some(0), ..Line::default() }));
-                    lines += 1;
-                    at = indent;
-                    continue;
-                }
-                let fits = if ascii { ((room / cell).floor() as usize).min(word.len()) } else { cut(word, Style::Diff, room).min(word.len()) };
-                let first = word.chars().next().map_or(0, char::len_utf8);
-                let fits = if fits == 0 && fresh { first } else { fits };
-                if fits > 0 {
-                    let piece = &word[..fits];
-                    let w = measure(piece);
-                    line.runs.push(Run { x: at, width: w, text: piece.to_owned(), style: Style::Diff, ink: Ink::Tone(tone), code: false, strike: false, link: None, src: written(offset), drawn: None });
-                    offset += fits;
-                    word = &word[fits..];
-                }
-                laid.lines.push(std::mem::replace(&mut line, Line { x: x + 14., y: *y + 19. * lines as f64, height: 19., goes_on: Some(0), ..Line::default() }));
-                lines += 1;
-                at = indent;
-            }
-        }
-        laid.lines.push(line);
-        *y += 19. * lines as f64;
-    }
-    *y += 12.;
-    laid.decos.push(Deco::Fill { x, y: top, width: room, height: *y - top, radius: 12., alpha: 0x0d, ink: Ink::Label, pan: 0 });
-}
-
 /// The name a fence's language is shown by.
-fn language_name(lang: &str) -> String {
+pub(super) fn language_name(lang: &str) -> String {
     match lang.to_ascii_lowercase().as_str() {
         "" => "Code".into(),
         "rs" | "rust" => "Rust".into(),
@@ -906,7 +833,7 @@ fn language_name(lang: &str) -> String {
     }
 }
 
-fn extension(lang: &str) -> &str {
+pub(super) fn extension(lang: &str) -> &str {
     match lang.to_ascii_lowercase().as_str() {
         "rust" => "rs",
         "python" => "py",
@@ -981,7 +908,7 @@ fn table(align: &[Column], head: &[Vec<Span>], rows: &[Vec<Vec<Span>>], room: f6
     };
     let total = widths.iter().sum::<f64>() + gaps;
     let pan = if total > room + 0.5 {
-        laid.pans.push(Pan { x, y: *y, height: 0., width: total, room });
+        laid.pans.push(Pan { x, y: *y, height: 0., width: total, room, boxed: false });
         laid.pans.len() as u8
     } else {
         0
@@ -1104,7 +1031,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
         } else {
             let k = laid.pans[usize::from(pan) - 1];
             let r = Rect { x: x + px(k.x), y: y + px(k.y), width: px(k.room), height: px(k.height) };
-            if !visible(r.y, r.height) {
+            if k.height == 0. || !visible(r.y, r.height) {
                 continue;
             }
             Some((r, k))
@@ -1178,6 +1105,12 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
                         press.paint(p, t, r, copying.0 == Some(press.mark.as_str()));
                     }
                 }
+                Deco::Part { x: dx, y: dy, width, height, press } if pan == 0 => {
+                    let r = Rect { x: x + px(*dx), y: y + px(*dy), width: px(*width), height: px(*height) };
+                    if visible(r.y, r.height) {
+                        press.paint(p, t, r, copying.0 == Some(press.mark.as_str()));
+                    }
+                }
                 _ => {}
             }
         }
@@ -1192,6 +1125,10 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
             for run in &line.runs {
                 let rx = x + px(line.x + run.x) - dx;
                 let w = px(run.width);
+                // Of a long line of code no more than its room shows.
+                if region.is_some_and(|(r, k)| k.boxed && (rx + w < r.x || rx > r.x + r.width)) {
+                    continue;
+                }
                 if let Some(drawn) = &run.drawn {
                     // Those of a wide table are painted as they come in sight.
                     if region.is_none_or(|(r, _)| rx + w >= r.x && rx <= r.x + r.width) {
@@ -1221,13 +1158,14 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
         }
         if let Some((r, k)) = region {
             let offset = pans.get(usize::from(pan) - 1).copied().unwrap_or(0.);
+            let ground = if k.boxed { code::ground(t) } else { t.background };
             let fade = |p: &mut Paint<'_, '_>, from_right: bool| {
                 let steps = 8;
                 for s in 0..steps {
                     let width = px(2.);
                     let at = if from_right { r.x + r.width - (s + 1) * width } else { r.x + s * width };
                     let alpha = (255 * (steps - s) / (steps + 1)) as u8;
-                    p.fill(Rect { x: at, width, ..r }, 0., tint(t.background, alpha));
+                    p.fill(Rect { x: at, width, ..r }, 0., tint(ground, alpha));
                 }
             };
             if offset < k.most() - 0.5 {
@@ -1239,6 +1177,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i32, clip
             p.marks.push(Mark::Clip(Some(clip)));
         }
     }
+    code::paint_over(laid, p, t, (x, y), clip, copying);
 }
 
 /// The part of a box that is in sight, and its corners where they are

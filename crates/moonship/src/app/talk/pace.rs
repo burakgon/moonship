@@ -5,9 +5,10 @@
 //! All of it is there as it is heard where nobody looks, and where the system
 //! asks for less motion.
 
+use super::code;
 use super::model::{Conversation, Item};
 use super::text::{self, Deco, Laid, wide};
-use super::view::{Talk, blend};
+use super::view::Talk;
 use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
@@ -232,6 +233,8 @@ impl Pace {
         let Some(first) = words.comes.iter().map(|comes| comes.from).min() else { return };
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
+        // Not over the head of a block of code that lies over its lines.
+        let from = code::over(laid, f64::from(clip.y - y) / scale).map_or(clip.y, |(_, at)| y + px(at + code::HEAD));
         for line in laid.lines.iter().rev() {
             match line.runs.last() {
                 Some(run) if run.src + run.text.len() <= first => break,
@@ -242,9 +245,10 @@ impl Pace {
             if top > clip.y + clip.height {
                 continue;
             }
-            if top + height < clip.y {
+            if top + height <= from {
                 break;
             }
+            let (top, height) = (top.max(from), top + height - top.max(from));
             // A stretch of the line under as much of the ground, from its
             // left end to its right.
             let mut lies: Option<(f64, f64, u8, [u8; 3])> = None;
@@ -256,7 +260,7 @@ impl Pace {
             };
             for (n, run) in line.runs.iter().enumerate() {
                 // Code on lines of its own lies on a box.
-                let ground = if run.style == Style::Diff && !run.code && run.drawn.is_none() { blend(t.background, t.chrome.label, 0x0d) } else { t.background };
+                let ground = if run.style == Style::Diff && !run.code && run.drawn.is_none() { code::ground(t) } else { t.background };
                 let mut at = line.x + run.x;
                 let mut from = 0;
                 while from < run.text.len() {
@@ -530,7 +534,7 @@ mod tests {
         for line in [&listed, &coded] {
             assert!(line.len() > 2 && line.windows(2).all(|two| two[0].2 == two[1].1 && two[0].3[3] < two[1].3[3]), "{line:?}");
         }
-        assert!(listed.iter().all(|(.., color)| color[..3] == t.background) && coded.iter().all(|(.., color)| color[..3] == blend(t.background, t.chrome.label, 0x0d)));
+        assert!(listed.iter().all(|(.., color)| color[..3] == t.background) && coded.iter().all(|(.., color)| color[..3] == code::ground(t)));
         assert_eq!((drawn(110., Rect { height: 15, ..all }), drawn(100. + SOFT, all)), (vec![], vec![]));
     }
 

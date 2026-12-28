@@ -18,9 +18,10 @@ pub enum Block {
     Heading(u8, Vec<Span>),
     /// Fenced code: the first word after the fence, its lines, and where
     /// each line starts in the source.
-    /// `name` is the file the agent said it is of, where it said one, and
-    /// `open` whether its fence is still to close, in a text that streams.
-    Code { lang: String, text: String, lines: Vec<usize>, name: String, open: bool },
+    /// `name` is the file the agent said it is of, where it said one,
+    /// `open` whether its fence is still to close, in a text that streams, and
+    /// `closed` whether it did: a text that was cut off in it never does.
+    Code { lang: String, text: String, lines: Vec<usize>, name: String, open: bool, closed: bool },
     /// A formula on lines of its own, between `$$` and `$$` or `\[` and
     /// `\]`: what stands between the signs, and all of it as written.
     Formula { text: String, written: Vec<Span> },
@@ -131,6 +132,13 @@ pub fn placed_from(text: &str, from: usize, open: bool) -> (Vec<Block>, Vec<Plac
     }
     let mut places = vec![];
     (blocks(&lines, open, 0, &mut places), places)
+}
+
+/// The blocks of Markdown that is given as code: its lines begin at `starts`
+/// in the text it is of.
+pub fn within(text: &str, starts: &[usize]) -> Vec<Block> {
+    let lines: Vec<Line> = text.split('\n').zip(starts).enumerate().map(|(n, (line, at))| Line { text: line.to_owned(), at: *at, n }).collect();
+    blocks(&lines, false, 0, &mut vec![])
 }
 
 /// One or two of a mark that will be a fence, a rule or a list's mark
@@ -501,9 +509,9 @@ fn blocks(lines: &[Line], open: bool, depth: usize, places: &mut Vec<Place>) -> 
                 text.push(kept.text);
                 i += 1;
             }
-            let unclosed = last(i);
+            let (unclosed, closed) = (last(i), i < n);
             i += 1;
-            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts, name: f.name, open: unclosed });
+            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts, name: f.name, open: unclosed, closed });
         } else if let Some((formula, next)) = formula_at(lines, i, &mut none) {
             i = next;
             out.push(formula);

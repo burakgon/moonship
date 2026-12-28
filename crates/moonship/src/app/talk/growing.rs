@@ -12,6 +12,7 @@
 
 use super::drawing;
 use super::markdown;
+use super::parts::Parts;
 use super::text::{Ink, Laid};
 use crate::app::glyphs::Size;
 use std::collections::{HashMap, HashSet};
@@ -36,12 +37,12 @@ pub struct Growing {
 
 impl Growing {
     /// `text`, which goes on being written, laid out as `drawing::laid` does.
-    pub fn laid(&mut self, key: &(String, u8), text: &str, room: f64, ink: Ink, texts: &HashSet<usize>) -> Laid {
+    pub fn laid(&mut self, key: &(String, u8), text: &str, room: f64, ink: Ink, parts: &Parts) -> Laid {
         let of = Some((room.to_bits(), Size::now(), ink));
         // It is another text where more came than what goes on from there, and
         // one laid out anew where a drawing in it came or went.
-        let stands = |before: &Finished| before.of == of && text.starts_with(&before.text) && before.laid.drawings.stands(texts);
-        let mut done = self.finished.remove(key).filter(stands).unwrap_or_else(|| Finished { laid: drawing::laid(&[], room, ink, texts), of, ..Finished::default() });
+        let stands = |before: &Finished| before.of == of && text.starts_with(&before.text) && before.laid.drawings.stands(parts);
+        let mut done = self.finished.remove(key).filter(stands).unwrap_or_else(|| Finished { laid: drawing::laid(&[], room, ink, parts), of, ..Finished::default() });
         let from = done.text.len();
         #[cfg(test)]
         {
@@ -119,7 +120,7 @@ mod tests {
     }
 
     fn lay(growing: &mut Growing, text: &str) -> Laid {
-        growing.laid(&key(), text, ROOM, Ink::Label, &HashSet::new())
+        growing.laid(&key(), text, ROOM, Ink::Label, &Parts::default())
     }
 
     /// An answer of so many bytes, with everything an answer has.
@@ -184,7 +185,7 @@ mod tests {
         let none = HashSet::new();
         lay(&mut growing, "First of all.\n\nAnd then");
         for (text, room) in [("First of all?\n\nAnd then", ROOM), ("First of all?\n\nAnd then", 80.), ("First", 80.)] {
-            let laid = growing.laid(&key(), text, room, Ink::Label, &none);
+            let laid = growing.laid(&key(), text, room, Ink::Label, &Parts::default());
             assert_eq!(format!("{laid:?}"), format!("{:?}", drawing::markdown(text, true, room, Ink::Label, &none)));
         }
         growing.done(&key());

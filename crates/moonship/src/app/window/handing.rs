@@ -303,6 +303,17 @@ impl Viewer {
         }
         self.handed(view, given);
     }
+
+    /// A command from the chat of Terminal `id` stands at the prompt of a new
+    /// Terminal in the same folder, as if pasted there: its person reads it
+    /// and presses Return. Several lines are asked about first where the shell
+    /// would run them as they come.
+    pub(super) fn put_in_terminal(&mut self, view: View, id: u32, command: String) {
+        let (argv, start, env) = self.connection.shell(&self.settings);
+        let cwd = self.bar.as_ref().and_then(|bar| bar.works_in(id)).map_or(start, str::to_owned);
+        self.start_terminal(view, Request::Open { argv, cwd, env }, None);
+        self.hold_pasted(view, command);
+    }
 }
 
 /// Whether a Terminal's facts are of an Agent that runs and can be given
