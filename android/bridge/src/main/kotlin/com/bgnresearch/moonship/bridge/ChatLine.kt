@@ -589,6 +589,8 @@ class ChatLine(
     suspend fun stays() = press(JSONObject().put("do", "carry").put("stay", true))
     /** What was said in it, in short; with what the agent said last and how the last tests ended (0.53). Only read. */
     suspend fun brief(): JSONObject = ask(JSONObject().put("do", "brief"), again = false)
+    /** The plan of an item as a file in the chat's folder (0.53): its name and where, or that one of that name is there, which only [over] writes over. */
+    suspend fun savePlan(id: String, over: Boolean) = ask(JSONObject().put("do", "save-plan").put("id", id).apply { if (over) put("over", true) }, again = false)
     suspend fun carryAgain() = press(JSONObject().put("do", "carry").put("again", true))
     /** What the agent waited for was done (0.52): a person's word alone. */
     suspend fun waited(id: String) = press(JSONObject().put("do", "waited").put("id", id))

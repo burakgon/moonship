@@ -26,6 +26,43 @@ class ChatSaidTest {
         for (words in listOf(withQuotes(all.take(1), ""), "> so\nyes", "Why?", ">", "")) assertNull(words, quotesOf(words))
     }
 
+    /** What a person has to say to a quote stands under that one, before the next. */
+    @Test fun aRemarkGoesUnderItsQuote() {
+        val all = listOf(quote("Claude Code", "One line of it.").put("remark", "Not this one. "), quote("src/a.rs:12", "let a = 1;", "rust"))
+        assertEquals("> **Claude Code**\n>\n> One line of it.\n\nNot this one.\n\n> **src/a.rs:12**\n> ```rust\n> let a = 1;\n> ```\n\nWhy?", withQuotes(all, "Why?"))
+        // Alone with its remark it is a message that quotes.
+        assertEquals("Not this one.", quotesOf(withQuotes(all.take(1), ""))!!.own)
+    }
+
+    @Test fun aQuoteLeadsToItsLinesOrToTheLastThatHasItsWords() {
+        fun of(from: String, text: String, code: String? = null) = SaidQuote(from, text, code)
+        assertEquals(listOf("src/render.rs" to 12, "notes.md" to 7), listOf(of("src/render.rs:12-30", "a", "rust"), of("notes.md:7", "a", "")).map(::whereWritten))
+        for (none in listOf(of("Terminal 3", "a", ""), of("src/a.rs:4", "a", "diff"), of("orbit.example:80", "a"))) assertNull(none.from, whereWritten(none))
+        val items = items("""{"id":"a","kind":"text","text":"The **parser** skips\na `tab` here.\n\n- And a space"}""", """{"id":"b","kind":"text","text":"Something else"}""",
+            """{"id":"c","kind":"thought","text":"The parser skips a tab here."}""")
+        fun found(text: String) = whereSaid(of("Claude Code", text), items)?.id
+        assertEquals(listOf("a", null, null), listOf(found("The parser skips a tab here.\nAnd a space"), found("Nothing of it"), found("a")))
+    }
+
+    /** Each part of a step that can be copied has its name, and what is not there has none. */
+    @Test fun aStepSaysWhatOfItCanBeCopied() {
+        fun of(rest: String) = items("""{"id":"s","kind":"step","state":"done",$rest}""").single().copies.map { it.second }
+        assertEquals(listOf("make test", "ok\n2 passed", "$ make test\nok\n2 passed"), of(""""verb":"run","what":"make test","out":"ok\n2 passed\n""""))
+        assertEquals(listOf("make test"), of(""""verb":"run","what":"make test""""))
+        assertEquals(listOf("--- a\n+++ b", "src/a.rs"), of(""""verb":"edit","what":"src/a.rs","diff":"--- a\n+++ b""""))
+        assertEquals(listOf("src/a.rs"), of(""""verb":"read","what":"src/a.rs","out":"let a = 1;""""))
+    }
+
+    @Test fun aTasksMessageIsKnownByItsTask() {
+        fun of(rest: String) = items("""{"id":"u","kind":"user","text":"Run them.","state":"sent"$rest}""").single().scheduled
+        assertEquals("t1" to "Nightly tests", of(""","task":{"id":"t1","name":"Nightly tests"}"""))
+        assertNull(of(""))
+    }
+
+    @Test fun aLongPlanFoldsAndAShortOneDoesNot() {
+        assertEquals(listOf(false, true, true), listOf("a\n".repeat(19), "a\n".repeat(20), "a".repeat(901)).map(::longPlan))
+    }
+
     @Test fun aReplyQuotesTheFirstFourLines() {
         assertEquals("a\nb\nc\nd\n…", replyTo("a\n\nb\nc\n\nd\ne"))
         assertEquals("a\nb", replyTo("a\n\nb\n"))

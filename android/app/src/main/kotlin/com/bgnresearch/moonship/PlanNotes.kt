@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -47,6 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.kit.Answer
+import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FootField
 import com.bgnresearch.moonship.kit.HeadControl
@@ -64,6 +69,8 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** What the blocks of a plan know of the notes on its lines. */
 internal class PlanLines(
@@ -136,7 +143,46 @@ internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: M
     val named = room.linked.of(item.id, files)
     val linked = remember(blocks, named) { LinkedFile.linking(blocks, named) }
     CompositionLocalProvider(LocalPlanLines provides plan, LocalCodeFiles provides files) {
-        ChatMarkdownView(linked, link, modifier.onPlaced { column.at = it }, places = places, spot = spot)
+        val key = "plan-${item.id}"
+        val whole = room.opened[key] == true
+        // One that waits for an answer stands whole: each of its lines can have a note.
+        if (takes || item.open || !longPlan(item.text)) ChatMarkdownView(linked, link, modifier.onPlaced { column.at = it }, places = places, spot = spot)
+        else FoldedRows(300.dp, 260.dp, whole, modifier, { ShowAll("plan-all-${item.id}", whole) { room.opens(key, !whole, "t" + item.id) } }) {
+            ChatMarkdownView(linked, link, Modifier.fillMaxWidth().onPlaced { column.at = it }, places = places, spot = spot)
+        }
+    }
+    if (!item.open) KeepsPlan(room, fleet, item)
+}
+
+/** Whether a plan folds to its beginning. */
+internal fun longPlan(text: String) = text.length > 900 || text.count { it == '\n' } >= 20
+
+/** Under a plan: it becomes a file of the project, and nothing there is written over unasked. */
+@Composable
+private fun KeepsPlan(room: ChatRoom, fleet: Fleet, item: ChatItem) {
+    if ("save-plan" !in room.state?.can.orEmpty()) return
+    val scope = rememberCoroutineScope()
+    val app = LocalContext.current.applicationContext
+    var busy by remember(item.id) { mutableStateOf(false) }
+    var there by remember(item.id) { mutableStateOf<Pair<String, String>?>(null) }
+    fun save(over: Boolean) {
+        if (busy) return
+        busy = true
+        there = null
+        scope.launch {
+            try {
+                val saved = room.line.savePlan(item.id, over)
+                val (name, folder) = visibleText(saved.optString("name")) to visibleText(saved.optString("in"))
+                if (saved.opt("there") == true) there = name to folder
+                else fleet.notices.say(Notice(app.getString(R.string.plan_saved, name, folder), tag = "plan-saved"))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (refused: ChatRefusal) { room.problem = refused.words }
+            catch (_: Exception) { room.problem = app.getString(R.string.chat_not_sent) } finally { busy = false }
+        }
+    }
+    WordButton(t(R.string.plan_to_project), "plan-save", enabled = !busy && room.there) { save(over = false) }
+    there?.let { (name, folder) ->
+        AskBeside(t(R.string.plan_over_title, name), listOf(Answer(t(R.string.plan_over), "plan-over", danger = true) { save(over = true) }), { there = null }, tag = "plan-there", lines = listOf(t(R.string.plan_over_line, name, folder)))
     }
 }
 

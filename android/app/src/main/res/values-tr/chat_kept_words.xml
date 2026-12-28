@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What of a chat is copied, shared, kept and led back to. -->
+    <string name="copy_output">Çıktıyı Kopyala</string>
+    <string name="copy_both">İkisini de Kopyala</string>
+    <string name="copy_change">Değişikliği Kopyala</string>
+    <string name="plan_to_project">Projeye Kaydet</string>
+    <string name="plan_saved">%2$s içine %1$s adıyla kaydedildi</string>
+    <string name="plan_over_title">%1$s değiştirilsin mi?</string>
+    <string name="plan_over_line">%2$s içinde bu adda bir dosya zaten var. Bu plan onun yerini alır.</string>
+    <string name="plan_over">Değiştir</string>
+    <string name="quote_remark">Not Ekle…</string>
+    <string name="quote_remark_change">Notu Değiştir…</string>
+    <string name="quote_remark_title">Not</string>
+    <string name="quote_remark_hint">Buna ne demek istersiniz?</string>
+    <string name="quote_shows">Söylendiği Yeri Göster</string>
+    <string name="quote_gone">Bu artık bu sohbette yok.</string>
+    <string name="task_open">Görevi Aç</string>
+</resources>

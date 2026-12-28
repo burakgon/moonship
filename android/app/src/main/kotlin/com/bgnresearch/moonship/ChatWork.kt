@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,8 @@ import com.bgnresearch.moonship.bridge.Printed
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.More
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.Status
 import com.bgnresearch.moonship.kit.StatusGlyph
@@ -102,10 +105,11 @@ internal fun Modifier.hangs(out: Dp): Modifier = layout { measurable, constraint
 
 /** One of these lines: its [sign], and then its words. [over]: what stands free over and under the first of them. */
 @Composable
-internal fun WorkRow(modifier: Modifier, sign: (@Composable () -> Unit)?, press: (() -> Unit)? = null, state: String? = null, over: Dp = Work.over,
+internal fun WorkRow(modifier: Modifier, sign: (@Composable () -> Unit)?, press: (() -> Unit)? = null, state: String? = null, over: Dp = Work.over, held: More? = null,
     words: @Composable RowScope.() -> Unit) =
     Row(modifier.hangs(SEEN).clip(RoundedCornerShape(10.dp))
-        .then(if (press == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = press))
+        .then(if (press == null && held == null) Modifier.semantics(mergeDescendants = true) {}
+            else Modifier.combinedClickable(role = if (press == null) null else Role.Button, onLongClickLabel = held?.name, onLongClick = held?.open, onClick = press ?: {}))
         .semantics { if (state != null) stateDescription = state }.padding(horizontal = SEEN, vertical = over), horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
         if (sign != null) AtFirstLine(Type.row, width = Work.sign, content = sign)
         words()
@@ -463,9 +467,12 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
         if (!open && cut && verb != "run") room.whole(item.id)
         room.opens(item.id, !open, row.key)
     }
+    var held by remember(item.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().within(depth)) {
+        StepCopies(item, held) { held = false }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens || leads != null }, if (opens && leads == null) folded(open) else null, over) {
+            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens || leads != null }, if (opens && leads == null) folded(open) else null, over,
+                held = if (item.copies.isEmpty()) null else More(t(R.string.copy)) { held = true }) {
                 Column(Modifier.weight(1f)) {
                     WorkWords(title, what, path = verb == "read" || verb == "edit", told = item.worded, runs = doing, tag = "step-what-${item.id}",
                         whole = open && about != null) { StepEnd(room, item) }
@@ -495,6 +502,29 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
             if (why.isNotEmpty()) WorkNote(saidSentences(why), ink.muted, Modifier.testTag("step-why-${item.id}"))
         }
     }
+}
+
+/** What can be copied of a step without opening it, each by its name. */
+internal val ChatItem.copies: List<Pair<Int, String>> get() {
+    val verb = json.optString("verb")
+    val diff = json.optString("diff")
+    val printed = if (out.isBlank()) "" else Printed.words(out).trimEnd()
+    return buildList {
+        if (verb == "run" && copied.isNotEmpty()) add(R.string.chat_copy_command to copied)
+        if (diff.isNotEmpty()) add(R.string.copy_change to diff)
+        if (verb == "read" || verb == "edit") json.optString("what").lineSequence().first().trim().takeIf { it.isNotEmpty() }?.let { add(R.string.held_path to it) }
+        if (verb != "read" && printed.isNotEmpty()) {
+            add(R.string.copy_output to printed)
+            if (verb == "run" && copied.isNotEmpty()) add(R.string.copy_both to "$ " + copied + "\n" + printed)
+        }
+    }
+}
+
+@Composable
+private fun StepCopies(item: ChatItem, open: Boolean, dismiss: () -> Unit) {
+    if (!open) return
+    val context = LocalContext.current
+    MenuPopup(true, dismiss) { group { for ((words, text) in item.copies) item(t(words), G.Copy, "step-copy-" + context.resources.getResourceEntryName(words)) { context.copy(text) } } }
 }
 
 /** What a sub-agent at work does, in a line under its name; of one that ended how its report begins, or why it failed. */

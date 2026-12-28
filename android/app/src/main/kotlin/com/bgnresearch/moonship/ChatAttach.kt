@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,7 +54,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.kit.FootField
 import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
@@ -248,7 +252,20 @@ internal fun ChatEnclosed(room: ChatRoom) {
     val app = LocalContext.current
     EnclosedRow("chat-files") {
         for (quote in writing.quotes) SaidQuote(quote.optString("from"), quote.optString("text"), quote.opt("code") as? String).let { said ->
-            Enclosed(quotedFrom(said.from).ifEmpty { t(R.string.foot_quote) }, said.first, { Glyph(G.Reply, tint = ink.muted, size = 18.dp) }) { writing.removeKept(quote) }
+            var menu by remember(quote) { mutableStateOf(false) }
+            var remarks by remember(quote) { mutableStateOf(false) }
+            val remark = quote.optString("remark")
+            Box {
+                Enclosed(quotedFrom(said.from).ifEmpty { t(R.string.foot_quote) }, remark.ifEmpty { said.first }, { Glyph(if (remark.isEmpty()) G.Reply else G.Pencil, tint = ink.muted, size = 18.dp) },
+                    Modifier.testTag("quote-${said.from}"), open = { menu = true }) { writing.removeKept(quote) }
+                MenuPopup(menu, { menu = false }) {
+                    group {
+                        item(t(if (remark.isEmpty()) R.string.quote_remark else R.string.quote_remark_change), G.Pencil, "quote-remark") { remarks = true }
+                        item(t(R.string.quote_shows), G.Reply, "quote-shows") { room.leadsBack(said, null) }
+                    }
+                }
+            }
+            if (remarks) RemarkSheet(said, remark, { writing.remark(quote, it) }) { remarks = false }
         }
         // One that a window calls a paste has its lines here, too; its words are on the computer.
         for (file in writing.kept) file.optInt("pasted").let { lines ->
@@ -256,6 +273,16 @@ internal fun ChatEnclosed(room: ChatRoom) {
                 { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
         }
         EnclosedFiles(writing.files, reading, writing::remove, writing::let) { read = it }
+    }
+}
+
+/** What a person has to say to a quote, under its first line. */
+@Composable
+private fun RemarkSheet(said: SaidQuote, before: String, keep: (String) -> Unit, dismiss: () -> Unit) {
+    val field = remember { TextFieldState(before) }
+    Sheet(t(R.string.quote_remark_title), dismiss) {
+        QuotedWords(listOf(said), Modifier.fillMaxWidth().padding(bottom = Measure.gap))
+        FootField(field, t(R.string.quote_remark_hint), G.Check, t(R.string.plan_save_note), { keep(field.text.toString()); dismiss() }, tag = "remark", keyboard = true, takesNothing = before.isNotEmpty())
     }
 }
 

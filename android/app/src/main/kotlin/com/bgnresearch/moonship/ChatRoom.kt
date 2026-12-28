@@ -830,6 +830,15 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         lights = if (row == null || words.isEmpty()) null else Lights(row.key, words)
         if (row != null) goTo = Jump(row.key, middle = true)
     }
+    /** A file, and a line of it, that a quote was pressed for: the chat opens it as a link in its words. */
+    var leadsTo by mutableStateOf<String?>(null)
+    /** Goes to where [quote] was said before the message [before], and that lights up there. */
+    fun leadsBack(quote: SaidQuote, before: String?) {
+        whereWritten(quote)?.let { (path, line) -> return run { leadsTo = "$path:$line" } }
+        val end = items.indexOfFirst { it.id == before }.let { if (it < 0) items.size else it }
+        val said = whereSaid(quote, items.subList(0, end)) ?: return run { host.notice = R.string.quote_gone }
+        go(ChatFinding.One(said.id, quote.first, said.turn, 1, null), quote.first.take(120), host.app.settings.chatSteps)
+    }
     /** The line that what was read folded into: it stands at the top. */
     var sought by mutableStateOf<String?>(null)
 

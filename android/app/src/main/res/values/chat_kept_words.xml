@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What of a chat is copied, shared, kept and led back to. -->
+    <string name="copy_output">Copy Output</string>
+    <string name="copy_both">Copy Both</string>
+    <string name="copy_change">Copy Change</string>
+    <string name="plan_to_project">Save to Project</string>
+    <string name="plan_saved">Saved in %2$s as %1$s</string>
+    <string name="plan_over_title">Replace %1$s?</string>
+    <string name="plan_over_line">%2$s has a file of that name already. This plan would take its place.</string>
+    <string name="plan_over">Replace</string>
+    <string name="quote_remark">Add a Remark…</string>
+    <string name="quote_remark_change">Change the Remark…</string>
+    <string name="quote_remark_title">Remark</string>
+    <string name="quote_remark_hint">What there is to say to it</string>
+    <string name="quote_shows">Show Where It Was Said</string>
+    <string name="quote_gone">That is no longer in this chat.</string>
+    <string name="task_open">Open Task</string>
+</resources>

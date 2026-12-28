@@ -596,6 +596,14 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         call()
     }
 
+    /** What a person has to say to one of the quotes: it goes under that one; nothing takes it away. */
+    fun remark(one: JSONObject, words: String) {
+        held = null
+        quotes = quotes.map { quote -> if (quote !== one) quote else JSONObject(quote.toString()).apply { if (words.isBlank()) remove("remark") else put("remark", words.trim()) } }
+        keep.beside = written()
+        tell()
+    }
+
     /** What was put beside the words, here or in a window, can be taken out again, a quote or a file. */
     fun removeKept(one: JSONObject) {
         held = null
@@ -1208,5 +1216,7 @@ private fun markdown(quote: JSONObject): String {
         if (from.isNotEmpty()) out += ">"
         lines.mapTo(out) { if (it.isBlank()) ">" else "> $it" }
     }
+    // What is said to this one stands under it, before the next.
+    quote.optString("remark").trim().takeIf { it.isNotEmpty() }?.let { out += ""; out += it }
     return out.joinToString("\n")
 }

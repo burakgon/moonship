@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -46,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
+import com.bgnresearch.moonship.kit.MenuPopup
+import com.bgnresearch.moonship.kit.More
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.fades
 import com.bgnresearch.moonship.kit.grown
@@ -187,17 +190,39 @@ internal fun quotedFrom(from: String): String = if (from == YOU) t(R.string.said
 
 /** The same over a message that was sent, at its right: a press opens all that it quotes, quiet, under that line. */
 @Composable
-internal fun QuotedLine(quotes: List<SaidQuote>, id: String, open: Boolean, most: Dp, link: (String) -> Unit, press: () -> Unit) {
+internal fun QuotedLine(quotes: List<SaidQuote>, id: String, open: Boolean, most: Dp, link: (String) -> Unit, back: (SaidQuote) -> Unit, press: () -> Unit) {
     val state = folded(open)
     QuotedWords(quotes, Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press)
         .semantics(mergeDescendants = true) { stateDescription = state }.testTag("quoted-$id").padding(horizontal = 10.dp)) {
         Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = ink.quiet, size = 14.dp.grown())
     }
     if (open) Column(Modifier.widthIn(max = most).padding(start = 10.dp, end = 10.dp, bottom = 10.dp).testTag("quotes-$id"), Arrangement.spacedBy(10.dp)) {
-        for (quote in quotes) ChatMarkdownView(remember(quote) {
-            if (quote.code != null) listOf(MdBlock.Code(quote.code, quote.text)) else readCached(quote.text, false)
-        }, link, color = ink.muted)
+        val shows = t(R.string.quote_shows)
+        quotes.forEachIndexed { at, quote ->
+            ChatMarkdownView(remember(quote) {
+                if (quote.code != null) listOf(MdBlock.Code(quote.code, quote.text)) else readCached(quote.text, false)
+            }, link, Modifier.clip(RoundedCornerShape(Measure.corner)).clickable(onClickLabel = shows, role = Role.Button) { back(quote) }.testTag("quote-$id-$at"), color = ink.muted)
+        }
     }
+}
+
+/** Letters and digits alone: what was marked has none of the marks its answer is written with, and breaks its lines elsewhere. */
+private fun bare(words: String) = words.filter { it.isLetterOrDigit() }
+
+/** Which of [items] has the words of [quote], the last of them; of code, and of a word or two that are in many, nobody can say. */
+internal fun whereSaid(quote: SaidQuote, items: List<ChatItem>): ChatItem? {
+    if (quote.code != null) return null
+    val lines = quote.text.lineSequence().map { bare(it) }.filter { it.isNotEmpty() }.take(8).toList()
+    if (lines.sumOf { it.length } < 4) return null
+    return items.lastOrNull { item -> (item.kind == "user" || item.kind == "text") && item.text.isNotEmpty() && bare(item.text).let { said -> lines.all { it in said } } }
+}
+
+/** The file that a quote of lines names, and the first of these: "src/render.rs:12-30". */
+internal fun whereWritten(quote: SaidQuote): Pair<String, Int>? {
+    if (quote.code == null || quote.code == "diff") return null
+    val at = quote.from.lastIndexOf(':')
+    val line = quote.from.substring(at + 1).substringBefore('-').toIntOrNull()
+    return if (at < 1 || line == null || quote.from.substring(0, at).isBlank()) null else quote.from.substring(0, at) to line
 }
 
 /** How the words of a message are set: as the answers are, for Material spaces letters wider by itself. */
@@ -257,9 +282,38 @@ internal fun Given(room: ChatRoom, item: ChatItem, part: String, spot: ChatSpot?
     }
 }
 
+/** The task whose words these are, where a scheduled one gave them: its id and its name. One that was not sent is the person's to do something about, as any other message. */
+internal val ChatItem.scheduled: Pair<String, String>? get() = json.optJSONObject("task")?.takeIf { kind == "user" && state !in setOf("failed", "unsure") }
+    ?.let { task -> (task.opt("name") as? String)?.let { task.optString("id") to it } }
+
+/** What a scheduled task gave the agent, in one line with whose it is: a press unfolds the words, and a finger that is held on it has the task. */
+@Composable
+internal fun ScheduledRow(room: ChatRoom, fleet: Fleet, item: ChatItem, link: (String) -> Unit) {
+    val (id, _) = item.scheduled ?: return
+    val open = room.opened["said-${item.id}"] == true
+    var menu by remember(item.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)) {
+        Box {
+            WorkRow(Modifier.testTag("scheduled-${item.id}"), { Glyph(G.Clock3, tint = ink.muted, size = Work.mark.grown()) }, { room.opens("said-${item.id}", !open, "u" + item.id) }, folded(open),
+                held = More(t(R.string.more)) { menu = true }) {
+                Text(saidSender(sender(item).orEmpty()), Modifier.weight(1f), color = ink.muted, style = Work.name)
+                Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = ink.quiet, size = 14.dp.grown())
+            }
+            MenuPopup(menu, { menu = false }) {
+                group {
+                    if (id.isNotEmpty()) item(t(R.string.task_open), G.Clock3, "scheduled-open") { fleet.open(TaskPage(room.host, id)) }
+                    item(t(R.string.copy), G.Copy, "scheduled-copy") { context.copy(item.text) }
+                }
+            }
+        }
+        if (open) ChatMarkdownView(readCached(item.text, open = false), link, Modifier.fillMaxWidth().padding(start = Work.words, top = 4.dp).testTag("scheduled-words-${item.id}"), color = ink.muted)
+    }
+}
+
 /** Something that is higher than [long] stands with its first rows, [first] high, and goes out at their foot, until it is [whole]; under it [more], which opens it. */
 @Composable
-private fun FoldedRows(long: Dp, first: Dp, whole: Boolean, modifier: Modifier, more: @Composable () -> Unit, content: @Composable () -> Unit) {
+internal fun FoldedRows(long: Dp, first: Dp, whole: Boolean, modifier: Modifier, more: @Composable () -> Unit, content: @Composable () -> Unit) {
     var folds by remember { mutableStateOf(false) }
     Layout(listOf({
         Layout(content, Modifier.clipToBounds().fades(24.dp, vertical = true, { 1f }, { if (folds) 0f else 1f })) { rows, constraints ->

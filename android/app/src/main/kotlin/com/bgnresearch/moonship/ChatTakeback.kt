@@ -243,7 +243,9 @@ internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem,
     val app = LocalContext.current.applicationContext
     val voiced = remember(app) { PhoneVoice.there(app) }
     val reads = voiced && !answer.open && answer.copied.isNotEmpty()
-    if (ways.isEmpty() && !replies && !reads) return
+    val shares = !answer.open && answer.copied.isNotEmpty()
+    if (ways.isEmpty() && !replies && !shares) return
+    val context = LocalContext.current
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
     val agent = room.agentName()
@@ -263,6 +265,7 @@ internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem,
                     if (reading.stands == AloudReading.Stands.Paused) item(t(R.string.aloud_resume), G.Play, "aloud-resume") { reading.goOn() }
                     item(t(R.string.aloud_stop), G.Square, "aloud-end") { reading.end() }
                 } else if (speech?.empty == false) item(t(R.string.aloud_read), G.Volume2, "aloud-read") { room.readAloud(answer, speech, rate) }
+                if (shares) item(t(R.string.held_share), G.Share2, "answer-share") { if (!context.share(answer.copied)) room.host.notice = R.string.failure_overflow }
             }
         }
         if (picking) ContinuePicker(room, answer.turn) { picking = false }
