@@ -51,9 +51,9 @@ class ListRowsTest {
         assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
     }
 
-    @Test fun aPinnedAgentBringsItsProjectFirstAndStaysUnderIt() {
-        val pinned = plain.copy(pins = setOf(6))
-        assertEquals(listOf("project atlas", "1 agent Limits", "project orbit"), rows(pinned).take(3))
+    @Test fun aPinnedAgentStandsFirstInItsProjectAndBringsThatNoHigher() {
+        assertEquals(listOf("project orbit", "1 agent Review", "1 agent Fix the list"), rows(plain.copy(pins = setOf(3))).take(3))
+        assertEquals(rows(plain), rows(plain.copy(pins = setOf(6))))
     }
 
     @Test fun aHelperTheComputerCountsInItsOpenersWorkspaceStandsOnlyUnderItsOpener() {

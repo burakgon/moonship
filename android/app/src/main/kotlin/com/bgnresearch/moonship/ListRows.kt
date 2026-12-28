@@ -296,6 +296,8 @@ internal sealed class Row(
     /** Where it was put away, as the list shows it now ([listRows] says it), and whether that was all of the work it is in. */
     var put: ListMark.Put? = null
     var whole = false
+    /** It stands first in its project because the person pinned it, as its [Piece] knows: the pin after its name says so. */
+    var pinned = false
 }
 
 /** A project's heading. */
@@ -354,8 +356,8 @@ internal class FolderRow(computer: String, val entry: Entry) : Row(computer, "f/
     val leads: Leads get() = entry.last?.let(Leads::Tab) ?: Leads.Page(entry.workspace, folder = true)
 }
 
-/** New work on its way, or that did not start. */
-internal class StartRow(computer: String, val start: Starting) : Row(computer, "s/" + start.id)
+/** New work on its way, or that did not start; [hue] is the colour of the account it was asked for, where that is not the usual one there. */
+internal class StartRow(computer: String, val start: Starting, val hue: Int? = null) : Row(computer, "s/" + start.id)
 
 /** The line of [count] rows of a project that were not written in for long. */
 internal class OlderRow(val block: Block, val count: Int) : Row(block.stock.id, "o/" + block.root)
@@ -384,6 +386,8 @@ internal val Row.mark: RowMark? get() = when (this) {
     is HelperRow -> helper.mark
     is FolderRow -> entry.last?.let { RowMark.Shell }
     is ShellRow -> RowMark.Shell
+    // It has the mark of the agent it was asked for before that one is there.
+    is StartRow -> start.order.let { it.profile?.agent ?: it.agent }.takeIf { it.isNotEmpty() }?.let { RowMark.Talk(AgentProgram.named(it)?.chatName ?: it, hue) } ?: RowMark.Shell
     else -> null
 }
 

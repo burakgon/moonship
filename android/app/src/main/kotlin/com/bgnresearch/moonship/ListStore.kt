@@ -90,8 +90,9 @@ internal class ListStore(private val fleet: Fleet) {
     fun stock(host: Computer, say: (String) -> String, lost: Boolean): Stock? {
         val here = fleet.here === host
         if (!host.profile.isBridge || host.told) return host.stock(fleet, say, here, lost).also { told[host.id] = it }
+        val starts = host.starts(fleet, host.projects.listing)
         return (told[host.id] ?: kept[host.id])?.now(host.profile.keeper, visibleText(host.profile.name), fleet.app.getString(R.string.list_no_project), here, lost,
-            host.starts(fleet, host.projects.listing), host.selected.takeIf { fleet.selected === host })
+            starts, begun(host.projects.listing, starts), host.selected.takeIf { fleet.selected === host })
     }
 
     /** Reads what [host] told last, and keeps what it tells. */
@@ -200,12 +201,14 @@ internal fun Computer.stock(fleet: Fleet, say: (String) -> String, here: Boolean
     val ways = listing.coming.mapNotNull { it.terminal }
     val temps = listing.temps.map { work -> if (work.terminals.none(ways::contains)) work else work.copy(terminals = work.terminals - ways.toSet()) }
     val tabs = tabs(say)
+    val sent = starts(fleet, listing)
     return Stock(listing.workspaces.filterNot { it.temp || it.id.isEmpty() && listing.tellsTemps }, sidebar, tabs, id, visibleText(profile.name), here, lost,
         temps = temps + listing.workspaces.filter { it.temp }, alone = app.getString(R.string.list_no_project), bare = !profile.isBridge,
         coming = listing.coming.map { it.copy(since = it.since?.let { at -> at - clockAhead }) },
         front = selected.takeIf { fleet.selected === this },
         last = buildMap { for (ws in listing.workspaces + listing.temps) projects.destination(ws)?.let { put(ws.id, it.id) } },
-        starts = starts(fleet, listing), titles = profileTitles(sidebar.profiles, listing.profiles), accounts = accounts(listing, sidebar, tabs), keeper = profile.keeper) { ws, words ->
+        starts = sent, titles = profileTitles(sidebar.profiles, listing.profiles), accounts = accounts(listing, sidebar, tabs), begun = begun(listing, sent),
+        keeper = profile.keeper) { ws, words ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(words, true) } == true }
     }
 }
@@ -223,9 +226,21 @@ internal fun accounts(listing: ProjectListing, sidebar: Sidebar, tabs: Map<Int, 
             val profile = profiles[sidebar.profiles[tab.id] ?: tab.maker?.command] ?: continue
             // A Helper is where its opener is.
             val root = generateSequence(tab.id) { sidebar.parents[it] }.firstNotNullOfOrNull(roots::get)
-            val usual = starts.getOrPut(root.orEmpty()) { LastStarted.of(listing, root).profile ?: profiles.values.firstOrNull { !it.hidden }?.id.orEmpty() }
+            val usual = starts.getOrPut(root.orEmpty()) { listing.usual(root) }
             val hue = AgentProfile.COLOURS.indexOf(profile.colour)
             if (hue >= 0 && profile.id != usual) put(tab.id, hue)
         }
     }
 }
+
+/** The same of the agent that each of these [starts] was asked for, by the id of the start. */
+internal fun begun(listing: ProjectListing, starts: List<Starting>): Map<String, Int> = buildMap {
+    for (start in starts) {
+        val profile = listing.profiles?.firstOrNull { it.id == start.order.profile?.id } ?: continue
+        val hue = AgentProfile.COLOURS.indexOf(profile.colour)
+        if (hue >= 0 && profile.id != listing.usual(start.order.source.takeUnless { it.temp }?.root)) put(start.id, hue)
+    }
+}
+
+/** The id of the profile new work in the project at [root] starts with. */
+private fun ProjectListing.usual(root: String?) = LastStarted.of(this, root).profile ?: profiles?.firstOrNull { !it.hidden }?.id.orEmpty()

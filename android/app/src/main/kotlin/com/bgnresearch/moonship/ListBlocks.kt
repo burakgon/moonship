@@ -40,6 +40,8 @@ internal class Stock(
     val titles: Map<Int, String> = emptyMap(),
     /** The colour of the account each Terminal's agent runs in, where new work in its project starts with another one ([accounts]). */
     val accounts: Map<Int, Int> = emptyMap(),
+    /** The same of what [starts], by its id here ([begun]). */
+    val begun: Map<String, Int> = emptyMap(),
     /** Which start of its Moonship the Terminals are of, where it was kept on this phone. */
     val keeper: String? = null,
     /** What it told last, where another start of its Moonship has other Terminals than those: its projects stand as they stood then. */
@@ -49,16 +51,18 @@ internal class Stock(
 ) {
     /** The same as it was told last, with what this phone knows of that computer now. How anything goes there is not known; and of another start of its Moonship than [keeper] the
      * Terminals are not those any more. */
-    fun now(keeper: String?, name: String, alone: String, here: Boolean, lost: Boolean, starts: List<Starting>, front: Int?): Stock {
+    fun now(keeper: String?, name: String, alone: String, here: Boolean, lost: Boolean, starts: List<Starting>, begun: Map<String, Int>, front: Int?): Stock {
         val same = keeper == this.keeper
         val tabs = if (same) tabs.mapValues { (_, tab) -> Tab(tab.facts, Signal.None, tab.name, "") } else emptyMap()
         return Stock(workspaces, if (same) sidebar else Sidebar(list = sidebar.list), tabs, id, name, here, lost, temps, alone, bare, emptyList(), front, last, starts, hues, titles, accounts,
-            this.keeper, before = if (same) null else this)
+            begun, this.keeper, before = if (same) null else this)
     }
 }
 
 /** What moves as one in a project, with all that stands under it: an agent in the project's own folder, a piece of work, a folder without a project, new work on its way. */
 internal class Piece(val rows: List<Row>, val time: Wrote, val pinned: Boolean = false, val front: Boolean = false) {
+    init { rows.first().pinned = pinned }
+
     val key get() = rows.first().key
     /** By what its computer keeps where the person put it away. */
     val mark get() = rows.first().listRow()
@@ -88,7 +92,8 @@ internal class Block(
     val own = entries.firstOrNull()?.takeIf { it.own && root.isNotEmpty() }
     /** The workspace its heading stands for: that, or the first of its work. */
     val workspace: WorkspaceInfo? get() = entries.firstOrNull()?.workspace
-    val pinned = entries.any { it.workspace.pinned || it.pinned }
+    /** The project itself is pinned. A row in it that is stands first in it and brings it no higher. */
+    val pinned = root.isNotEmpty() && entries.any { it.workspace.pinned }
     /** It was taken out of the list with all that is in it. */
     val archived = entries.any { it.workspace.archived }
 
@@ -144,7 +149,7 @@ internal fun Stock.blocks(): List<Block> {
     val making = Making(this, order)
     fun entry(ws: WorkspaceInfo, own: Boolean, way: Coming? = null) = making.entry(ws, own, open.getValue(ws).filterNot(::opened), way)
     fun block(root: String, name: String, entries: List<Entry>, starts: List<Starting>, way: Coming? = null): Block {
-        val pieces = entries.flatMap(making::pieces) + starts.map { Piece(listOf(StartRow(id, it)), Wrote(it.began / 1000, 0)) }
+        val pieces = entries.flatMap(making::pieces) + starts.map { Piece(listOf(StartRow(id, it, begun[it.id])), Wrote(it.began / 1000, 0)) }
         distinguish(pieces)
         val time = if (way != null) Wrote(way.since ?: 0, 0)
             else last(listOfNotNull(sidebar.list?.wrote?.projects?.get(root)) + entries.map { it.time } + starts.map { Wrote(it.began / 1000, 0) })

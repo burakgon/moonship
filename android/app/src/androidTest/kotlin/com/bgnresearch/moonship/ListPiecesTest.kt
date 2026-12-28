@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -13,10 +14,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -24,6 +27,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -135,6 +139,62 @@ internal class ListPiecesTest {
         for (name in listOf("Keep the list still", "Retry uploads", "tiles")) assertEquals("“$name” is a step in under its project", ListSize.step.value, left(name) - left("orbit"), 1f)
         assertEquals(ListSize.step.value, left("Name the layers") - left("tiles"), 1f)
         ui.runOnUiThread { list.over() }
+    }
+
+    /** That something is pinned is heard right after its name: of a project, of a conversation, of work on a branch and of a branch with several. */
+    @Test fun aPinIsHeardAfterTheNameOfWhatIsPinned() {
+        shows {
+            computer("Studio") {
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(1), pinned = true), ToldTab(2, "Say why a build failed", wrote = hours(2)), works = listOf(
+                    ToldWork("w1", ToldTab(3, "Retry uploads", wrote = hours(3), pinned = true), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(4, "Name the layers", wrote = hours(4), pinned = true), ToldTab(5, "Read the tiles once", wrote = hours(5)), branch = "tiles")))
+            }
+            computer("workbench") { project("atlas", ToldTab(1, "Draw the coast", wrote = days(3)), pinned = true) }
+        }
+        val pinned = words(R.string.list_pinned)
+        for ((row, name) in listOf("project-atlas" to "atlas", "agent-row-1" to "Keep the list still", "workspace-w-orbit-w1" to "Retry uploads", "workspace-w-orbit-w2" to words(R.string.list_branch, "tiles")))
+            assertEquals(listOf(name, pinned), said(row).split(", ").take(2))
+        for (row in listOf("project-orbit", "agent-row-2", "agent-row-4", "agent-row-5")) assertTrue("$row: ${said(row)}", pinned !in said(row).split(", "))
+        ui.runOnUiThread { list.over() }
+    }
+
+    /** Beside the work nothing in the list moves as one goes to something in sight, whichever computer that is on. */
+    @Test fun theListKeepsStillAsOneGoesFromOneComputerToAnother() {
+        val settings = Preferences(ui.activity)
+        ui.runOnUiThread { list = ToldList(ui.activity) }
+        val fleet = list.fleet
+        ui.setContent { MoonTheme(settings) { InWindow(1_000.dp, 640.dp) { CompositionLocalProvider(LocalFleet provides fleet) { ClientWindow(fleet) {} } } } }
+        ui.waitUntil("what this phone keeps", 10_000) { fleet.loaded }
+        ui.runOnUiThread {
+            // Every other project is of the other computer.
+            for ((n, name) in listOf("Studio", "workbench").withIndex()) list.computer(name) {
+                for (at in 0 until 8) project("$name-$at", ToldTab(10 * n + at + 1, "What goes on in $at", wrote = minutes(20 * (2 * at + n) + 5)), color = at % 7)
+                wire()
+            }
+        }
+        fun rows() = ui.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("workspace-list"))).fetchSemanticsNodes().associate { it.config[SemanticsProperties.TestTag] to it.positionInRoot }
+        wait("project-Studio-1")
+        ui.onNodeWithTag("workspace-list").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 170 * ui.density.density) }
+        ui.waitForIdle()
+        val stood = rows()
+        assertTrue("it was scrolled", "project-Studio-0" !in stood)
+        val (one, two) = fleet.saved
+        // Those in sight, but for what an edge of the list cuts: down, and up again.
+        val seen = stood.keys.mapNotNull { it.removePrefix("agent-row-").toIntOrNull() }.drop(1).dropLast(1)
+        assertTrue("of both computers: ${stood.keys}", seen.any { it > 10 } && seen.any { it < 10 })
+        for (terminal in seen + seen.reversed().drop(1)) {
+            val (host, row) = (if (terminal > 10) two else one) to "agent-row-$terminal"
+            ui.onNodeWithTag(row).performClick()
+            ui.waitUntil("$row is open beside the list", 5_000) { fleet.selected === host && host.selected == terminal }
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(1_000)
+            ui.waitForIdle()
+            assertEquals("after $row", stood, rows())
+        }
+        ui.runOnUiThread {
+            fleet.reset()
+            list.over()
+        }
     }
 
     /** What is in a project stands further in, and the room before it is its own: a finger that comes down there finds the row. */

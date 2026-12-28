@@ -48,10 +48,10 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with many projects on three of them, with a computer that does not answer, with
- * work in no project, with a project on its way, with long names, with one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a
- * wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names of the projects stand in one column, those of what is in them a step in and
- * those under a branch or an agent one more, what is at the end of a row stands in another, the arrow lies on no word, and no name that has room is cut. With `capture=yes` it leaves a
- * picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
+ * work in no project, with a project on its way, with what is pinned and new work that starts, with long names, with one computer alone, with none of them having anything; on a narrow
+ * phone, an ordinary one and beside the work of a wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names of the projects stand in
+ * one column, those of what is in them a step in and those under a branch or an agent one more, what is at the end of a row stands in another, the arrow lies on no word, no name that has
+ * room is cut, and no branch is there that one cannot read. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
 @RunWith(Parameterized::class)
 internal class ListGalleryTest(private val look: Look) {
     companion object {
@@ -165,6 +165,25 @@ internal class ListGalleryTest(private val look: Look) {
                 wire()
             }
         },
+        "pinned" to {
+            // Pinned are a project of each computer, though all of the others were written in later, and in one that is not a conversation, work on a branch and a branch with several.
+            val studio = computer("Studio") {
+                profiles = listOf(AgentProfile("claude", "claude"), AgentProfile("claude@work", "claude", "Claude Code · Work", colour = "teal"), AgentProfile("codex", "codex"))
+                project("orbit", ToldTab(1, "Keep the list still", wrote = hours(30), pinned = true), ToldTab(2, "Count the threads", wrote = hours(1), maker = AgentProgram.Codex), works = listOf(
+                    ToldWork("w1", ToldTab(3, "Retry the last upload", wrote = hours(40), pinned = true), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(4, "Read the tiles once", wrote = hours(28)), ToldTab(5, "Draw the coast again", wrote = hours(29), pinned = true), branch = "northern-coastline")),
+                    mark = "O", color = 2)
+                project("notes", ToldTab(6, "Sort the drafts", wrote = days(6)), color = 4, pinned = true)
+                project("lumen", ToldTab(7, "Name the layers", wrote = days(2)), color = 6)
+            }
+            starts(studio, "Make the frames steady", "claude@work")
+            starts(studio, "Say why a build failed", "codex", "This branch exists already.")
+            computer("workbench") {
+                project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", wrote = days(3)), ToldTab(2, "Eksik istasyonları bul", wrote = days(4)), color = 1, branch = "next", pinned = true)
+                project("museum-audio-guides", ToldTab(3, "Cut the pauses", wrote = days(5)), color = 5, branch = "sort-by-the-day-they-were-taken")
+            }
+            computer("render-node") { project("tide", ToldTab(1, "Which of the two is right", wrote = days(8)), color = 3, pinned = true) }.answers(false)
+        },
         "long" to {
             val long = "a-library-that-reads-every-station-of-the-northern-sea"
             computer("Ada’s MacBook Pro in the Office") {
@@ -177,6 +196,8 @@ internal class ListGalleryTest(private val look: Look) {
                 project(long, ToldTab(1, "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft", wrote = hours(4)), color = 1)
                 project("tide", ToldTab(2, "Which of the two is right", wrote = days(3)), ToldTab(3, "A second one", wrote = days(3)), color = 3)
                 project("海の天気", ToldTab(5, "潮の高さを一時間ごとに読む", wrote = days(4)), color = 6)
+                project("every-station-of-the-northern-sea-by-the-year", ToldTab(6, "Read the stations of the northern sea again, those that did not answer first", wrote = days(6), pinned = true), color = 5,
+                    pinned = true)
             }
         },
         "one" to {
@@ -296,6 +317,10 @@ internal class ListGalleryTest(private val look: Look) {
             for ((words, place) in texts) if (place.right > end + 1.5f) wrong += "$at: “$words” ends at ${(place.right - window.left) / dp}"
             for ((n, one) in texts.withIndex()) for (two in texts.drop(n + 1)) if (one.second.deflate(1f).overlaps(two.second.deflate(1f))) wrong += "$at: “${one.first}” lies on “${two.first}”"
         }
+        // A branch beside a project is there where one can read it: all of it, or enough of it.
+        for (branch in ui.runOnUiThread<Set<String>> { list.fleet.saved.flatMap { it.projects.listing.workspaces }.mapTo(HashSet()) { it.on } }) for (row in rows) if (row.tag.startsWith("project-"))
+            for ((_, place) in texts(row.tag).filter { it.first == branch }) if (branch in ui.cutIn(row.tag) && place.width < (ListSize.branch.value * look.text.toFloat() - 1) * dp)
+                wrong += "$at: of “$branch” there is ${place.width / dp}"
         // The arrow lies over the tile alone, and a sign that leads somewhere over no word.
         for (one in all.filter { it.tag.startsWith("fold-") || it.tag.startsWith("sign-") }) {
             val row = one.tag.substringAfter('-')

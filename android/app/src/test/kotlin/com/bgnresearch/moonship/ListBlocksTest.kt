@@ -71,7 +71,7 @@ class ListBlocksTest {
         }
     }
 
-    @Test fun aPinnedProjectStandsBeforeTheOthersAndSoDoesOneWithAPinnedTerminal() {
+    @Test fun aPinnedProjectStandsBeforeTheOthersAndAPinnedTerminalFirstInItsOwn() {
         assertEquals("orbit a1 w2 atlas a3 lumen a4 a5 kite a6", listOf(stock(four)).stand())
         val rows = four
         rows[3] = row("lumen", null, listOf(4, 5), "\"pinned\":true")
@@ -80,11 +80,29 @@ class ListBlocksTest {
         rows[2] = row("atlas", null, listOf(3), "\"pinned\":true")
         val last = (1..6).associateWith { 700L - it * 100 }
         assertEquals("atlas a3 lumen a5 a4 kite a6 orbit w2 a1", listOf(stock(rows, pins = setOf(6), wrote = last), now = now).stand())
-        // In a project the pinned agent is the first.
+        // In a project the pinned agent is the first, and the project stands where it would without.
         assertEquals("lumen a5 a4", listOf(stock(listOf(rows[3]), pins = setOf(5))).stand())
+        assertEquals("atlas a3 lumen a5 a4 kite a6 orbit a1 w2", listOf(stock(rows, pins = setOf(1), wrote = last), now = now).stand())
         // What a computer writes there that is no yes or no is none, and never the end of the list.
         val odd = four.also { it[3] = row("lumen", null, listOf(4, 5), "\"pinned\":\"yes\",\"archived\":1,\"added\":\"soon\"") }
         assertEquals("orbit a1 w2 atlas a3 lumen a4 a5 kite a6", listOf(stock(odd)).stand())
+    }
+
+    /** A pin stands after the name of what is pinned itself: of a project not for a row in it, of a row not for its project, and of a branch for any of those on it, which have none. */
+    @Test fun aPinIsSaidOfWhatIsPinnedItself() {
+        val own = mutableListOf(row("orbit", null, listOf(1, 2)), row("orbit", "Flaky test", listOf(3)), row("orbit", "Tiles", listOf(4, 5)), row("orbit", "Drafts", listOf(6)), row("atlas", null, listOf(7)))
+        fun List<Row>.pins() = filter { it.pinned || (it as? ProjectRow)?.block?.pinned == true }.stand()
+        assertEquals("", listOf(stock(own)).pins())
+        // "Tiles" is a branch with two, and one of them is pinned.
+        val pinned = stock(own, pins = setOf(2, 3, 5), id = "a")
+        assertEquals("a2 w3 w", listOf(pinned).pins())
+        own[4] = row("atlas", null, listOf(7), "\"pinned\":true")
+        val both = stock(own, pins = setOf(2), id = "a", name = "Studio", keeper = "k1")
+        assertEquals("atlas a2", listOf(both).pins())
+        // So it is while it is shut, on another computer, and on one that does not answer.
+        assertEquals("atlas", listOf(both, shut = setOf("/code/orbit", "/code/atlas")).pins())
+        val lost = StockKeeping.read(StockKeeping.write(both, now), "a")!!.now("k1", "Studio", "No Project", here = false, lost = true, emptyList(), emptyMap(), front = null)
+        assertEquals("atlas a2", listOf(stock(listOf(row("kite", null, listOf(1))), id = "b"), lost).pins())
     }
 
     @Test fun anArchivedProjectLeavesTheListForOneLineAtItsEnd() {
@@ -192,9 +210,31 @@ class ListBlocksTest {
         assertEquals(listOf(RowMark.Talk("claude"), RowMark.Talk("claude", teal), RowMark.Talk("codex")), (1..3).map(rows::get))
     }
 
-    private fun starting(source: WorkspaceInfo, words: String): Starting {
+    private fun starting(source: WorkspaceInfo, words: String, agent: String = "claude", profile: AgentProfile? = null): Starting {
         val draft = draftOf().apply { choose(source, "studio"); begin(words) }
-        return Starting(draft, StartOrder(source, draft.ask, "claude", true, StartPlace.Folder, true))
+        return Starting(draft, StartOrder(source, draft.ask, agent, true, StartPlace.Folder, true, profile))
+    }
+
+    /** While it starts, and where it did not. */
+    @Test fun newWorkHasTheMarkOfItsAgentFromTheFirstMoment() {
+        val profiles = listOf(AgentProfile("claude", "claude", colour = "orange"), AgentProfile("claude@work", "claude", colour = "teal"), AgentProfile("agy", "agy"))
+        val orbit = WorkspaceInfo("w1", "orbit", "/code/orbit", "orbit", "/code/orbit", "main", emptyList())
+        val teal = AgentProfile.COLOURS.indexOf("teal")
+        fun mark(agent: String, listing: ProjectListing = ProjectListing(listOf(orbit), profiles = profiles), failure: String? = null): RowMark? {
+            val start = starting(orbit, "Fix the list", agent, listing.profiles?.firstOrNull { it.id == agent }).also { it.failure = failure }
+            return listOf(Stock(listing.workspaces, Sidebar(), emptyMap(), starts = listOf(start), begun = begun(listing, listOf(start)))).filterIsInstance<StartRow>().single().mark
+        }
+        for (failure in listOf(null, "No room.")) {
+            assertEquals(RowMark.Talk("claude"), mark("claude", failure = failure))
+            assertEquals(RowMark.Talk("claude", teal), mark("claude@work", failure = failure))
+            assertEquals(RowMark.Talk("antigravity"), mark("agy", failure = failure))
+            // A Terminal only.
+            assertEquals(RowMark.Shell, mark("", failure = failure))
+        }
+        // Where that account is the one new work there starts with it has no colour of its own.
+        assertEquals(RowMark.Talk("claude"), mark("claude@work", ProjectListing(listOf(orbit.copy(lastStart = LastStart("claude@work"))), profiles = profiles)))
+        // A computer of before that has no profiles, and an agent that is a chat there alone.
+        assertEquals(listOf(RowMark.Talk("codex"), RowMark.Talk("gemini")), listOf("codex", "gemini").map { mark(it, ProjectListing(listOf(orbit))) })
     }
 
     @Test fun newWorkStandsInItsProjectAlsoBeforeThatIsInTheList() {
@@ -323,7 +363,7 @@ class ListBlocksTest {
         assertEquals(listOf("notes 600 true", "atlas 7200 true", "lumen 98000 false", "orbit 100000 false"), before)
         val kept = StockKeeping.read(StockKeeping.write(told, now), "a")!!
         for (stock in setOf(told, kept)) for (keeper in setOf("k1", "k2"))
-            assertEquals(before, places(stock.now(keeper, "Studio", "No Project", here = false, lost = true, emptyList(), front = null)))
+            assertEquals(before, places(stock.now(keeper, "Studio", "No Project", here = false, lost = true, emptyList(), emptyMap(), front = null)))
     }
 
     @Test fun whatAHandDidToTheDrawersIsKeptForEachComputer() {
@@ -353,7 +393,7 @@ class ListBlocksTest {
             marks = mapOf(ListRow(workspace = "id-Old") to ListMark(ListMark.Put.Done, 0, 0, ListMark.Why.Person)), accounts = mapOf(2 to 3), keeper = "k1")
         val kept = StockKeeping.read(StockKeeping.write(told, now), "a")!!
         fun shown(stock: Stock) = Order().take(now, told(stock.blocks(), now)).let { shown -> listRows(stock.blocks(), shown, now).filter { it !is AwayRow } }
-        fun asked(keeper: String?, lost: Boolean = true) = kept.now(keeper, "Studio", "No Project", here = false, lost, emptyList(), front = null)
+        fun asked(keeper: String?, lost: Boolean = true) = kept.now(keeper, "Studio", "No Project", here = false, lost, emptyList(), emptyMap(), front = null)
         // The same rows with the same names in the same places, and when the person last wrote there. How any of it goes is not known.
         val (before, after) = shown(told) to shown(asked("k1"))
         assertEquals("orbit a2 a1 w3 notes lumen", after.stand())
@@ -371,7 +411,7 @@ class ListBlocksTest {
         assertTrue(anew.filterIsInstance<ProjectRow>().none { it.leads is Leads.Tab })
         // In what a version before this one kept there is the agent that was the usual one, and no account.
         val older = JSONObject(StockKeeping.write(told, now)).put("usual", "claude").toString()
-        assertEquals(after.words(), shown(StockKeeping.read(older, "a")!!.now("k1", "Studio", "No Project", here = false, lost = true, emptyList(), front = null)).words())
+        assertEquals(after.words(), shown(StockKeeping.read(older, "a")!!.now("k1", "Studio", "No Project", here = false, lost = true, emptyList(), emptyMap(), front = null)).words())
         // What another version of the app kept is as if it had kept nothing.
         assertNull(StockKeeping.read("""{"version":2}""", "a"))
     }

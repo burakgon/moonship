@@ -40,8 +40,18 @@ internal class ToldList(private val activity: ComponentActivity) {
         }
     }
 
+    /** New work in the first project [on] a computer, asked of the agent of the profile [agent] in these [words]; [why] it was not made, where it was not. */
+    fun starts(on: ToldComputer, words: String, agent: String = "claude", why: String? = null) {
+        val listing = on.host.projects.listing
+        val source = listing.workspaces.first()
+        val draft = fleet.app.starts.begin().apply { choose(source, on.host.id); insert(words) }
+        fleet.starts += Starting(draft, StartOrder(source, draft.ask, agent, true, StartPlace.Main, true, listing.profiles?.firstOrNull { it.id == agent })).apply { failure = why }
+    }
+
     /** All of them go, with what stands open to them. */
     fun over() {
+        for (start in fleet.starts) fleet.app.starts.end(start.draft)
+        fleet.starts.clear()
         for (host in fleet.saved) host.bridge?.close()
         fleet.saved.clear()
         fleet.search = ""
@@ -52,7 +62,8 @@ internal class ToldList(private val activity: ComponentActivity) {
 /** A tab of a computer that is told, with how long ago a person last [wrote] there or [looked] at it and [since] when it goes as it does, all in seconds. An agent of [maker] holds the
  * conversation [title], in the account of [profile] where that is not the agent's own; without one it is a shell, or a program by that name. */
 internal class ToldTab(val id: Int, val title: String, val status: String = "idle", val says: String = "", val wrote: Long? = null, val looked: Long? = wrote, val since: Long? = null,
-    val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null, val profile: String? = null)
+    val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null, val profile: String? = null,
+    val pinned: Boolean = false)
 
 /** A piece of work in a folder of its own with its [tabs], or one that shares the project's. */
 internal class ToldWork(val name: String, vararg val tabs: ToldTab, val branch: String = "work", val apart: Boolean = true, val named: Boolean = false, val wrote: Long? = null,
@@ -134,7 +145,7 @@ internal class ToldComputer(val host: Computer) {
         }
         for (folder in projects) if (folder.pull != null) host.board.pulls[folder.info.id] = folder.pull
         val all = projects + temps
-        host.now("sidebar", Sidebar(tabs.filter { it.under == null }.map { Pane.Terminal(it.id) }, unseen = tabs.filter { it.unseen }.map { it.id }.toSet(),
+        host.now("sidebar", Sidebar(tabs.filter { it.under == null }.map { Pane.Terminal(it.id) }, pins = tabs.filter { it.pinned }.map { it.id }.toSet(), unseen = tabs.filter { it.unseen }.map { it.id }.toSet(),
             parents = tabs.mapNotNull { tab -> tab.under?.let { tab.id to it } }.toMap(), since = tabs.mapNotNull { tab -> tab.since?.let { tab.id to now - it } }.toMap(),
             profiles = tabs.mapNotNull { tab -> tab.profile?.let { tab.id to it } }.toMap(), list = ListMarks(all.flatMap { folder -> folder.tabs.map { it.id to folder.info.id } }.toMap(),
                 all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap(),
