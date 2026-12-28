@@ -191,7 +191,7 @@ pub fn each_text(blocks: &mut [Block], with: &mut dyn FnMut(&mut Vec<Span>)) {
             Block::List { items, .. } => items.iter_mut().for_each(|item| each_text(&mut item.blocks, with)),
             Block::Notes(notes) => notes.iter_mut().for_each(|note| each_text(&mut note.blocks, with)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(&mut *with),
-            Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
         }
     }
 }
@@ -1749,7 +1749,7 @@ mod tests {
                     }
                     Block::Rule => {}
                     Block::Table { head, rows, .. } => std::iter::once(head).chain(rows).flatten().for_each(|cell| spans(cell, out)),
-                    Block::Formula { .. } | Block::Callout { .. } | Block::Folded { .. } | Block::Notes(_) => panic!("no person types {block:?}"),
+                    Block::Formula { .. } | Block::Callout { .. } | Block::Folded { .. } | Block::Notes(_) | Block::Page(_) => panic!("no person types {block:?}"),
                 }
             }
         }

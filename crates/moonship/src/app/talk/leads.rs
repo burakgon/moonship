@@ -51,7 +51,7 @@ fn pieces<'a>(blocks: &'a [Block], folds: &[usize], out: &mut Vec<(Piece<'a>, Ve
                     pieces(&note.blocks, folds, out);
                 }
             }
-            Block::Code { .. } | Block::Formula { .. } | Block::Rule => {}
+            Block::Code { .. } | Block::Formula { .. } | Block::Rule | Block::Page(_) => {}
         }
     }
 }

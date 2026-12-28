@@ -860,6 +860,7 @@ impl Cache {
         }
         let shown = self.pace.shown(&item.id, item.str("text"));
         let laid = Rc::new(match how {
+            Lay::Markdown(room) if item.open() && !super::paths::named(item) && super::visual::among(shown) => drawing::laid(&super::visual::blocks(shown, true), room, Ink::Label, parts),
             Lay::Markdown(room) if item.open() && !super::paths::named(item) => self.growing.laid(&key, shown, room, Ink::Label, parts),
             Lay::Thought(room) if item.open() => self.growing.laid(&key, shown, room, Ink::Secondary, parts),
             _ => {
@@ -2847,6 +2848,22 @@ mod tests {
         let lines = boxes(&long, &opened, r#","ms":72000,"end":"done""#);
         assert!(lines.len() > 3 && lines.iter().all(|line| text::wide(Style::Mono, line.text.trim_end()) <= 600. - 25. - 26.), "{lines:?}");
         assert_eq!(lines.iter().map(|line| line.text.trim_start()).collect::<String>(), "word ".repeat(60));
+    }
+
+    /// The line of a page is a card as soon as it is whole, and none of it is
+    /// read as words before that, while the answer goes on being written.
+    #[test]
+    fn a_page_is_a_card_in_an_answer_that_is_still_written() {
+        let of = |text: &str| {
+            let item = Item::of(J::obj().with("id", "x").with("kind", "text").with("at", 1.).with("open", true).with("text", text), 1).unwrap();
+            let laid = Cache::default().get(&item, 0, Lay::Markdown(600.), &Opened::default());
+            let pages = laid.decos.iter().filter(|deco| matches!(deco, text::Deco::Page { .. })).count();
+            (pages, laid.lines.iter().map(line_text).collect::<Vec<_>>())
+        };
+        let line = r#"::moonship-visual{file="latency.html" title="Latency"}"#;
+        assert_eq!(of(&format!("Look here:\n\n{}", &line[..30])), (0, vec!["Look here:".into()]));
+        assert_eq!(of(&format!("Look here:\n\n{line}\n\nIt fell")), (1, vec!["Look here:".into(), "It fell".into()]));
+        assert_eq!(of("Look here:\n\n:: is no page"), (0, vec!["Look here:".into(), ":: is no page".into()]));
     }
 
     #[test]

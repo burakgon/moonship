@@ -45,6 +45,12 @@ pub fn blocks(text: &str, open: bool) -> Vec<Block> {
     all
 }
 
+/// Whether an answer that is being written shows a page, or its last line may
+/// yet become one that does.
+pub fn among(text: &str) -> bool {
+    line::coming(text).len() < text.len() || !line::placed(text).is_empty()
+}
+
 /// The blocks of the words that begin at `from` in the answer.
 fn words(text: &str, open: bool, from: usize, all: &mut Vec<Block>) {
     let mut blocks = markdown::parse(text, open);
@@ -65,7 +71,18 @@ fn further(blocks: &mut [Block], by: usize) {
         match block {
             Block::Paragraph(words) | Block::Heading(_, words) | Block::Formula { written: words, .. } => spans(words, by),
             Block::Code { lines, .. } => lines.iter_mut().for_each(|at| *at += by),
-            Block::Quote(blocks) => further(blocks, by),
+            Block::Quote(blocks) | Block::Callout { blocks, .. } => further(blocks, by),
+            Block::Folded { at, title, blocks, .. } => {
+                *at += by;
+                spans(title, by);
+                further(blocks, by);
+            }
+            Block::Notes(notes) => {
+                for note in notes {
+                    (note.at, note.end) = (note.at + by, note.end + by);
+                    further(&mut note.blocks, by);
+                }
+            }
             Block::List { items, .. } => items.iter_mut().for_each(|Item { blocks, .. }| further(blocks, by)),
             Block::Table { head, rows, .. } => head.iter_mut().chain(rows.iter_mut().flatten()).for_each(|cell| spans(cell, by)),
             Block::Page(shown) => shown.at += by,
@@ -367,7 +384,12 @@ mod tests {
         for block in blocks {
             match block {
                 Block::Paragraph(said) | Block::Heading(_, said) | Block::Formula { written: said, .. } => spans(said, out),
-                Block::Quote(blocks) => words(blocks, out),
+                Block::Quote(blocks) | Block::Callout { blocks, .. } => words(blocks, out),
+                Block::Folded { title, blocks, .. } => {
+                    spans(title, out);
+                    words(blocks, out);
+                }
+                Block::Notes(notes) => notes.iter().for_each(|note| words(&note.blocks, out)),
                 Block::List { items, .. } => items.iter().for_each(|item| words(&item.blocks, out)),
                 Block::Table { head, rows, .. } => head.iter().chain(rows.iter().flatten()).for_each(|cell| spans(cell, out)),
                 Block::Code { text, lines, .. } => out.extend(text.lines().map(str::to_owned).zip(lines.iter().copied())),
