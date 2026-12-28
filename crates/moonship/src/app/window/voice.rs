@@ -363,8 +363,8 @@ impl Viewer {
 
     /// Settings' test of the microphone, begun or ended.
     pub(super) fn voice_test(&mut self, view: View) {
-        let names = self.voice_names();
-        self.voice.test(&names, &view.waker(), Instant::now());
+        let near = self.voice_near(None);
+        self.voice.test(&near, &view.waker(), Instant::now());
         self.voice_after(view, Instant::now());
         view.request_frame();
     }
@@ -615,6 +615,32 @@ impl Viewer {
         Some(talking::Target::Chat(self.connection.clone(), shown.id))
     }
 
+    /// What may be said into `target`, or into what is talked into now: each
+    /// project's and workspace's name, and the own words of the project it is
+    /// in.
+    fn voice_near(&self, target: Option<&talking::Target>) -> talking::Near {
+        let words = target.or_else(|| self.voice.target()).and_then(|target| self.voice_project(target)).cloned();
+        talking::Near { names: self.voice_names(), words: words.unwrap_or_default() }
+    }
+
+    /// The own words of the project `target` is in, as its computer keeps
+    /// them.
+    fn voice_project(&self, target: &talking::Target) -> Option<&String> {
+        let (bar, root) = match target {
+            talking::Target::Chat(route, id) | talking::Target::Terminal(route, id) => {
+                let bar = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(route) }?;
+                (bar, bar.projects.workspace(*id)?.root.clone())
+            }
+            talking::Target::NewWork(_) => {
+                let (computer, root) = self.starting.card()?.aim.kept_by();
+                let bar = if self.connection.name() == computer { self.bar.as_ref() } else { self.fleet.routes().into_iter().find(|route| route.name() == computer).and_then(|route| self.fleet.bar(&route)) }?;
+                (bar, root)
+            }
+            talking::Target::Test => return None,
+        };
+        bar.projects.words.get(&root)
+    }
+
     /// The names talking should know as written: each project's and
     /// workspace's.
     fn voice_names(&self) -> Vec<String> {
@@ -640,22 +666,24 @@ impl Viewer {
         let now = Instant::now();
         let taken = match event {
             Event::Wake => {
-                let names = self.voice_names();
-                if self.voice.wake(&view.waker(), &names, now) {
+                let near = self.voice_near(None);
+                if self.voice.wake(&view.waker(), &near, now) {
                     view.request_frame();
                 }
                 false
             }
             Event::Key(key) => {
-                let (front, names) = (self.voice_front(), self.voice_names());
-                self.voice.key(key, front, &names, &view.waker(), now)
+                let front = self.voice_front();
+                let near = self.voice_near(front.as_ref());
+                self.voice.key(key, front, &near, &view.waker(), now)
             }
             Event::Command(n) if Command::numbered(*n) == Some(Command::Talk) => {
-                let (front, names) = (self.voice_front(), self.voice_names());
+                let front = self.voice_front();
+                let near = self.voice_near(front.as_ref());
                 if front.is_none() {
                     self.sleeps_through(view, self.focused);
                 }
-                self.voice.toggle(front, &names, &view.waker(), now);
+                self.voice.toggle(front, &near, &view.waker(), now);
                 true
             }
             Event::Focus(false) => {
@@ -710,8 +738,8 @@ impl Viewer {
                             self.look_at(view, *id);
                         }
                     }
-                    let names = self.voice_names();
-                    self.voice.hit(Hit::Mic, target, &names, &view.waker(), now);
+                    let near = self.voice_near(target.as_ref());
+                    self.voice.hit(Hit::Mic, target, &near, &view.waker(), now);
                 }
                 true
             }
@@ -721,8 +749,9 @@ impl Viewer {
                 match held {
                     Hit::Mic => self.voice.release(now, true),
                     hit if at.is_some_and(|(at, _)| at == hit) => {
-                        let names = self.voice_names();
-                        self.voice.hit(hit, None, &names, &view.waker(), now);
+                        let kept = self.voice.kept();
+                        let near = self.voice_near(kept.as_ref());
+                        self.voice.hit(hit, None, &near, &view.waker(), now);
                     }
                     _ => {}
                 }

@@ -27,6 +27,8 @@ and Kotlin. That is in
       crates/moonship/src/app/voice/words.rs
       mobile/Bridge/Sources/MoonshipBridge/SpokenWords.swift
       android/app/src/main/kotlin/com/bgnresearch/moonship/TalkWords.kt
+  words that are misheard, put as their person writes them
+      crates/moonship/src/app/voice/misheard.rs
 
 and in the tests that lie beside these.
 

@@ -482,7 +482,7 @@ impl Snapshot {
         // What each project is called and marked with, where it says.
         // And which are pinned or archived (0.31), which of them give their
         // workspaces no ports, and which moved here from another folder.
-        let super::settings::Told { shelf, marks, without_ports, formerly, addresses } = super::settings::told();
+        let super::settings::Told { shelf, marks, without_ports, words, formerly, addresses } = super::settings::told();
         let list = |of: &Self| {
             let rows: Vec<_> = of.saved().enumerate().map(|(n, (w, ids))| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -512,6 +512,10 @@ impl Snapshot {
                     // it by its folder finds it again.
                     if let Some(names) = formerly.get(&w.folder) {
                         flags += &format!(r#","formerly":[{}]"#, names.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(","));
+                    }
+                    // Since 0.51 the words of its own that talking hears.
+                    if let Some(words) = words.get(&w.folder) {
+                        flags += &format!(r#","words":[{}]"#, words.iter().map(|line| quoted(line)).collect::<Vec<_>>().join(","));
                     }
                 }
                 // Since 0.29: its folder is gone, moved or deleted. A piece of

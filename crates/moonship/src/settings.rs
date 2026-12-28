@@ -1,6 +1,7 @@
 //! Settings: what the user chooses, kept in a text file that people and
 //! Agents alike read and write, and applied as it is saved. A line is a
-//! name, `=` and a value; `#` begins a comment; a later line wins.
+//! name, `=` and a value; `#` begins a comment; a later line wins, but where
+//! each says one of several: keys, and the lines of a list ([`LISTED`]).
 
 use crate::app::updater::Mode;
 use desktop::window::OptionKey;
@@ -67,6 +68,10 @@ pub const NAMES: [&str; 65] = [
     // Whether Done and Snooze lead on to the next conversation (0.51).
     "next-after-done",
 ];
+
+/// Those that are a list, with a line of the file for each thing in it, as a
+/// person writes them in one field: their own words (0.51).
+pub const LISTED: [&str; 1] = ["voice-words"];
 
 /// How wide a chat's column may be, by the names the settings give it, in
 /// points: as wide as the chat is for `full`.
@@ -750,7 +755,16 @@ pub fn typed(name: &str, text: &str) -> Result<String, String> {
     if value.contains('#') {
         return Err("a # begins a comment in the settings file, so no setting has one".into());
     }
-    Settings::default().set(name, value, None)?;
+    let mut settings = Settings::default();
+    // A list is taken line by line, those left empty left out.
+    if LISTED.contains(&name) {
+        let lines: Vec<&str> = value.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        for line in &lines {
+            settings.set(name, line, None)?;
+        }
+        return Ok(lines.join("\n"));
+    }
+    settings.set(name, value, None)?;
     Ok(value.to_owned())
 }
 
@@ -966,17 +980,32 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unw
         Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
     };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let named = |line: &str| line.split_once('#').map_or(line, |(line, _)| line).split_once('=').is_some_and(|(n, _)| n.trim() == name);
-    let line = format!("{name} = {value}");
-    let line = line.trim_end();
-    match lines.iter().rposition(|l| named(l)) {
-        Some(i) => {
-            let old = &lines[i];
-            let indent = &old[..old.len() - old.trim_start().len()];
-            let comment = old.find('#').map_or("", |at| &old[old[..at].trim_end().len()..]);
-            lines[i] = format!("{indent}{line}{comment}");
+    // What a line says of this setting, if it is one of its own.
+    let said = |line: &str| line.split_once('#').map_or(line, |(line, _)| line).split_once('=').filter(|(n, _)| n.trim() == name).map(|(_, value)| value.trim().to_owned());
+    // The line with another value, its indent and its comment kept.
+    let with = |old: &str, value: &str| {
+        let indent = &old[..old.len() - old.trim_start().len()];
+        let comment = old.find('#').map_or("", |at| &old[old[..at].trim_end().len()..]);
+        format!("{indent}{}{comment}", format!("{name} = {value}").trim_end())
+    };
+    if LISTED.contains(&name) {
+        // A line for each, where the first of them stood: one that says the
+        // same stays as it was written.
+        let values: Vec<&str> = if value.is_empty() { vec![""] } else { value.lines().collect() };
+        let old: Vec<(String, String)> = lines.iter().filter_map(|line| Some((said(line)?, line.clone()))).collect();
+        let at = lines.iter().position(|line| said(line).is_some()).unwrap_or(lines.len());
+        lines.retain(|line| said(line).is_none());
+        let new = values.iter().enumerate().map(|(i, value)| match (old.iter().find(|(said, _)| said == value), old.get(i)) {
+            (Some((_, line)), _) => line.clone(),
+            (None, Some((said, line))) if !values.contains(&said.as_str()) => with(line, value),
+            _ => with("", value),
+        });
+        lines.splice(at..at, new.collect::<Vec<String>>());
+    } else {
+        match lines.iter().rposition(|line| said(line).is_some()) {
+            Some(i) => lines[i] = with(&lines[i], value),
+            None => lines.push(with("", value)),
         }
-        None => lines.push(line.to_owned()),
     }
     let mut text = lines.join("\n");
     text.push('\n');
@@ -1282,6 +1311,34 @@ mod tests {
         assert_eq!(write_setting(&path, "command", "tmux new").unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "sounds = off\ncommand = tmux new   # mine\nfolder =\n");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One's own words are a list: a line of the file for each, as many as
+    /// one wrote in the field, and several in one line as files had them.
+    #[test]
+    fn a_list_has_a_line_of_the_file_for_each_and_the_lines_that_stay_keep_their_comments() {
+        let (settings, problems) = Settings::parse("voice-words = Moonship, GitHub\nvoice-words = Işık = ışık\nvoice-words = = nothing\nvoice-words = hava-durumu = hava durumu\n", &Settings::default());
+        assert_eq!(problems.iter().map(|(line, _)| *line).collect::<Vec<_>>(), [3], "a line not understood leaves the others: {problems:?}");
+        assert_eq!(settings.voice.words, "Moonship, GitHub\nIşık = ışık\nhava-durumu = hava durumu");
+        assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()), (settings, Vec::new()), "and it is written as it is read");
+
+        let dir = std::env::temp_dir().join(format!("moonship-settings-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings");
+        std::fs::write(&path, "voice = on\nvoice-words = Moonship, GitHub  # ours\nsounds = off\n  voice-words = Işık = ışık   # a name\n").unwrap();
+        let value = typed("voice-words", "Moonship = mun şip, moon ship\n\n  Işık = ışık \nGitHub\n").unwrap();
+        assert_eq!(value, "Moonship = mun şip, moon ship\nIşık = ışık\nGitHub");
+        assert_eq!(write_setting(&path, "voice-words", &value).unwrap(), "voice = on\nvoice-words = Moonship = mun şip, moon ship  # ours\n  voice-words = Işık = ışık   # a name\nvoice-words = GitHub\nsounds = off\n");
+        assert_eq!(write_setting(&path, "voice-words", "GitHub\nIşık = ışık").unwrap(), "voice = on\nvoice-words = GitHub\n  voice-words = Işık = ışık   # a name\nsounds = off\n");
+        assert_eq!(write_setting(&path, "voice-words", "").unwrap(), "voice = on\nvoice-words =\nsounds = off\n");
+        assert_eq!(write_setting(&path, "voice-words", "Moonship").unwrap(), "voice = on\nvoice-words = Moonship\nsounds = off\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // What the file would not take is told of what was written.
+        for (text, problem) in [("C# = see sharp", "a # begins a comment"), ("Moonship\n= mun şip", "voice-words "), (&(0..101).map(|n| format!("word{n}")).collect::<Vec<_>>().join("\n"), "room for 100 words")] {
+            let told = typed("voice-words", text).unwrap_err();
+            assert!(told.contains(problem), "{told}");
+        }
     }
 
     #[test]

@@ -53,6 +53,12 @@ scripts open a pull request. No code of theirs is in the build but those rules
 and tables, and nothing is fetched. Both are under the MIT License:
 [LICENSE-T3CODE](../LICENSE-T3CODE) and [LICENSE-ORCA](../LICENSE-ORCA), which
 name the files, go with every package.
+is shown, what lists and blocks of code do as one writes them in a field, what
+is left out of dictated words and which are put right, how a page is drawn into
+an answer. No code of theirs is in the build but those rules and tables, and
+nothing is fetched. Both are under the MIT License:
+[LICENSE-T3CODE](../LICENSE-T3CODE) and [LICENSE-ORCA](../LICENSE-ORCA), which
+name the files, go with every package.
 
 ### The iPhone and iPad app
 

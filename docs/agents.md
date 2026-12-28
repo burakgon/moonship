@@ -334,7 +334,7 @@ While you talk, the field shows the level, the language and the time, and says s
 | Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
 | Stop after silence | How long without a word ends talking that you started with a press |
 | Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |
-| Your words | Names and words to hear as you write them |
+| Your words | Names and words to hear as you write them, one a line. After `=` is how one is misheard, `Moonship = mun şip, moon ship`: wherever that is heard, small, in capitals or with a space too many, your word stands. A project can have words of its own, which go first: Settings › Projects, under **Name and Mark** |
 | Send when I stop | What you said is sent once it stands in a chat, or starts the new work, never in a Terminal |
 
 On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec` or `arecord`, whichever the computer has.

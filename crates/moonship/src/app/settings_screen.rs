@@ -27,6 +27,7 @@ use super::{
     theme::{self, Theme, scale},
     updater::Mode,
     voice::heard_by,
+    word_lines::{self, Typed},
 };
 use crate::agents;
 use crate::letters::folded;
@@ -531,6 +532,7 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Projects, "Import .env…", "each project, under Variables", "dotenv env file import"),
     (Row::Projects, "Actions", "each project, under Actions", "dev test lint build run command key edit"),
     (Row::Projects, "Git hooks", "each project, under Git Hooks", "hooks husky pre-commit hookspath allowed programs"),
+    (Row::Projects, "Words", "each project, under Name and Mark", "vocabulary talk voice misheard dictionary names custom"),
     (Row::Projects, "Cleanup", "Defaults for all projects, and each project, under Cleanup; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
     (Row::Projects, "Remove from Moonship", "each project's “…”, asked first", "forget project delete remove"),
     (Row::Projects, "Projects go to", "Defaults for all projects, under New Projects", "clone folder developer location ghq owner host"),
@@ -733,7 +735,7 @@ impl Row {
             Row::TalkKey => "key hold press shortcut talk push voice",
             Row::Sends => "send return enter automatically submit voice",
             Row::Silence => "silence stop pause timeout voice",
-            Row::Words => "words vocabulary names dictionary custom voice",
+            Row::Words => "words vocabulary names dictionary custom voice misheard heard wrong replace correct",
             Row::Hears(_) => "voice speech transcribe transcription model provider whisper openai openrouter groq mistral elevenlabs grok server key api dictation who hears",
             Row::Microphone => "microphone mic input device test level headset",
             Row::Tidy => "tidy clean cleanup filler words punctuation rewrite format model",
@@ -1312,7 +1314,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
         Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_with == SendWith::Held)),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
         Row::Silence => "Talking you started with a press stops after this long without a word. A hold never does.".into(),
-        _ => "Names and words to hear as you write them, a comma between each. Project and workspace names are known already.".into(),
+        _ => format!("A name or word a line, as you write it, and after = how it is misheard: {}. Project and workspace names are known already, and a project can have words of its own in Projects, under Name and Mark.", word_lines::HINT),
     }
 }
 
@@ -1514,7 +1516,7 @@ pub struct SettingsScreen {
     /// made though the rows move as it leaves a field.
     held: Option<(Part, Rect)>,
     /// The field typed in, and what it says.
-    typing: Option<(Part, TextField)>,
+    typing: Option<(Part, Typed)>,
     /// What a field said when it was left to be written, until the window
     /// says whether it was.
     left: Option<(Part, String)>,
@@ -1893,7 +1895,7 @@ impl SettingsScreen {
     pub fn refuse(&mut self, name: &str, why: String) {
         if let Some((part, text)) = self.left.take() {
             self.told = Some(text.clone());
-            self.typing = Some((part, TextField::new(text, false)));
+            self.typing = Some((part, Self::typed(part, text, false)));
             self.focus = Some(part);
         }
         self.refused = Some((Row::named(name), capitalized(&why)));
@@ -2094,7 +2096,7 @@ impl SettingsScreen {
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
-            Part::Words => visible(&settings.voice.words),
+            Part::Words => visible(&word_lines::seam(&settings.voice.words)),
             Part::Model(i) => model_label(i, settings),
             Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => {
                 crate::app::voice::known().models.chosen(&settings.voice).and_then(heard_by::download).map_or("Download", |(_, does)| does).into()
@@ -2353,7 +2355,14 @@ impl SettingsScreen {
                         controls.push(play);
                     }
                     Row::Quiet => controls.push((Part::Quiet, at(right, px(150.).min(room), CONTROL))),
-                    Row::Words => controls.push((Part::Words, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL))),
+                    Row::Words => {
+                        let width = px(word_lines::WIDE).min(room).max(px(190.).min(room));
+                        let height = match &self.typing {
+                            Some((Part::Words, typed)) => word_lines::height(&typed.value, width, scale),
+                            _ => word_lines::height(&now.settings.voice.words, width, scale),
+                        };
+                        controls.push((Part::Words, Rect { x: right - width, y: -height / 2, width, height }));
+                    }
                     Row::Hears(i) => {
                         // Right to left: the round that chooses it, then
                         // what it needs, the last first.
@@ -2442,10 +2451,17 @@ impl SettingsScreen {
                 let words = said.map(|said| wrap(vec![said], room)).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
                 let under = under && !words.is_empty();
+                // How much higher than others a field of several lines is:
+                // its name stands at the first of them.
+                let grown = if row == Row::Words { controls.iter().map(|(_, r)| r.height - px(CONTROL)).sum::<i32>().max(0) } else { 0 };
+                let named = px(ROW + 8.);
                 let (tall, mid, dx) = if stack {
                     // The words, then the controls from the row's start.
                     let above = px(AIR + TITLE + 8.) + lines_high;
-                    (above + px(CONTROL + AIR), y + above + px(CONTROL) / 2, x - first)
+                    (above + px(CONTROL + AIR) + grown, y + above + (px(CONTROL) + grown) / 2, x - first)
+                } else if grown > 0 {
+                    let tall = (px(ROW) + grown).max(if words.is_empty() { 0 } else { named - px(AIR) + lines_high + px(AIR) });
+                    (tall, y + tall / 2, 0)
                 } else if under {
                     (px(ROW + AIR) + lines_high, y + px(ROW) / 2, 0)
                 } else {
@@ -2461,11 +2477,12 @@ impl SettingsScreen {
                 let state = state.map(shift);
                 let label_w = end - x - px(12.);
                 let label = match words.is_empty() && !stack {
+                    _ if grown > 0 && !stack => Rect { x, y, width: label_w, height: named },
                     true => Rect { x, y, width: label_w, height: tall },
                     false if under => Rect { x, y, width: label_w, height: px(ROW) },
                     false => Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) },
                 };
-                let top_of_words = y + if under { px(ROW - 2.) } else { px(AIR + TITLE) };
+                let top_of_words = y + if grown > 0 && !stack { named - px(AIR + 4.) } else if under { px(ROW - 2.) } else { px(AIR + TITLE) };
                 let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: top_of_words + px(QUIET) * i as i32, width: room, height: px(QUIET) })).collect();
                 let says: Vec<_> = wrap(self.says(Some(row)), inner).into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + tall - px(6.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
                 let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(4.) };
@@ -2643,9 +2660,25 @@ impl SettingsScreen {
         self.advanced |= Row::of(part).is_some_and(Row::folded);
         self.to_hear = false;
         let value = Self::held(part, now);
-        self.typing = Some((part, TextField::new(value, true)));
+        self.typing = Some((part, Self::typed(part, value, true)));
         self.focus = Some(part);
         self.told = None;
+    }
+
+    /// A field with `text` in it, all of it selected where it has one line:
+    /// into a list one more is written.
+    fn typed(part: Part, text: String, selected: bool) -> Typed {
+        if part == Part::Words { Typed::each(&text) } else { TextField::new(text, selected).into() }
+    }
+
+    /// Where Saved stands of the field kept a moment ago: in it, or for a
+    /// field of several lines at the end of its name's line.
+    fn saved_at(form: &Form, part: Part, scale: f64) -> Option<Rect> {
+        let w = card::saved_wide(scale);
+        match part {
+            Part::Words => form.rows.iter().find(|laid| laid.row == Row::Words).map(|laid| Rect { x: laid.label.x + laid.label.width - w, width: w, ..laid.label }),
+            _ => form.rect(part),
+        }
     }
 
     /// Keeps what the field typed in says: the setting to write, if it is
@@ -2916,7 +2949,7 @@ impl SettingsScreen {
         self.left = None;
         let form = self.form(now, size, scale);
         let answer = match event {
-            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(view, key, &form, now),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(view, key, &form, now, scale),
             Event::Text(text) | Event::Paste(text) => {
                 if let Some((_, field)) = &mut self.typing {
                     field.clear_composing();
@@ -2935,7 +2968,7 @@ impl SettingsScreen {
             }
             Event::Marked { text, selected } => {
                 let field = match &mut self.typing {
-                    Some((_, field)) => Some(field),
+                    Some((_, field)) => Some(&mut **field),
                     None if self.focus == Some(Part::Search) => Some(&mut self.query),
                     None => None,
                 };
@@ -2946,6 +2979,13 @@ impl SettingsScreen {
                 Answer::default()
             }
             Event::Scroll(scroll) if form.view.contains(scroll.x, scroll.y) => {
+                // A field with more lines than it shows moves its own.
+                if let Some((part, typed)) = &self.typing
+                    && let Some(r) = form.rect(*part).filter(|r| r.contains(scroll.x, scroll.y) && typed.scrolls(*r, scale))
+                {
+                    typed.scroll(scroll.dy, scroll.precise, r, scale);
+                    return Answer::default();
+                }
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
                 self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
                 self.hover = None;
@@ -2987,9 +3027,7 @@ impl SettingsScreen {
                 if let (Some(r), Some((part, text))) = (field, &mut self.typing)
                     && r.contains(mouse.x, mouse.y)
                 {
-                    let shift = mouse.modifiers & modifiers::SHIFT != 0;
-                    text.locate_in(face(*part), mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
-                    text.dragging = true;
+                    word_lines::pointer(text, mouse, face(*part), r, Self::text_rect(r, scale), scale);
                     return Answer::default();
                 }
                 // Elsewhere, a field typed in keeps what it says.
@@ -3001,7 +3039,13 @@ impl SettingsScreen {
                 match part {
                     // A menu opens on the press, as everywhere.
                     Some(menu) if menu.menu() => answer.then = self.press(menu, form, now).then,
-                    Some(field) if field.field() => self.open(field, now),
+                    Some(field) if field.field() => {
+                        self.open(field, now);
+                        // In a list the caret goes where one pressed.
+                        if let (Part::Words, Some(r), Some((_, text))) = (field, form.rect(field), &mut self.typing) {
+                            word_lines::pointer(text, mouse, face(field), r, r, scale);
+                        }
+                    }
                     Some(Part::Search) => {
                         self.focus = Some(Part::Search);
                         let shift = mouse.modifiers & modifiers::SHIFT != 0;
@@ -3017,7 +3061,7 @@ impl SettingsScreen {
                 if let (Some(r), Some((part, text))) = (field, &mut self.typing)
                     && text.dragging
                 {
-                    text.locate_in(face(*part), mouse.x, Self::text_rect(r, scale), scale, true, 1);
+                    word_lines::pointer(text, mouse, face(*part), r, Self::text_rect(r, scale), scale);
                 } else if self.query.dragging {
                     self.query.locate_in(Style::Quiet, mouse.x, Self::search_text(form.search, scale), scale, true, 1);
                 }
@@ -3067,13 +3111,14 @@ impl SettingsScreen {
         Self::pointer_for(Self::at(&self.form(now, size, scale), now, x, y))
     }
 
-    fn key(&mut self, view: View, key: &Key, form: &Form, now: &Now) -> Answer {
+    fn key(&mut self, view: View, key: &Key, form: &Form, now: &Now, scale: f64) -> Answer {
         self.held = None;
         let back = key.modifiers & modifiers::SHIFT != 0;
         if let Some((part, field)) = &mut self.typing {
             let part = *part;
+            let at = form.rect(part).unwrap_or_default();
             if key.composing {
-                field.edit_key(view, key);
+                field.key(view, key, at, scale);
                 return Answer::default();
             }
             let leave = match key.code {
@@ -3086,9 +3131,17 @@ impl SettingsScreen {
                     }
                     return Answer::default();
                 }
+                // In a list a Return begins the next line; with ⌘ or Ctrl
+                // held it keeps it, as anywhere.
+                0x24 | 0x4c if part == Part::Words && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) == 0 => {
+                    if field.key(view, key, at, scale) {
+                        (self.refused, self.told) = (None, None);
+                    }
+                    return Answer::default();
+                }
                 0x24 | 0x4c | 0x30 => Leave::Stay,
                 _ => {
-                    if field.edit_key(view, key) {
+                    if field.key(view, key, at, scale) {
                         (self.refused, self.told) = (None, None);
                     }
                     return Answer::default();
@@ -3302,6 +3355,12 @@ impl SettingsScreen {
             for (text, r) in &laid.says {
                 p.text(*r, text, Style::Message, Align::Start, red);
             }
+            if laid.row == Row::Words
+                && self.saved_now() == Some(Part::Words)
+                && let Some(r) = Self::saved_at(&form, Part::Words, scale)
+            {
+                p.saved(r, theme);
+            }
             if let Some(track) = laid.track {
                 let each: Vec<Rect> = laid.controls.iter().map(|(_, r)| *r).collect();
                 let hover = laid.controls.iter().position(|(part, _)| self.hover == Some(*part));
@@ -3360,6 +3419,10 @@ impl SettingsScreen {
         match part {
             // Drawn with their rows: the theme's segments and the steppers.
             Part::Look(_) | Part::Smaller | Part::Larger | Part::ChatSmaller | Part::ChatLarger | Part::Quieter | Part::Louder => {}
+            Part::Words => {
+                let typing = self.typing.as_ref().filter(|(open, _)| *open == part).map(|(_, typed)| typed);
+                return word_lines::draw(p, r, &now.settings.voice.words, typing, State { focus: typing.is_some() || state.focus, ..state }, theme);
+            }
             field if field.field() => {
                 let typing = self.typing.as_ref().filter(|(open, _)| *open == part);
                 let mut text = the::field(p, r, State { focus: typing.is_some() || state.focus, ..state }, theme);
@@ -3375,7 +3438,7 @@ impl SettingsScreen {
                     Part::ModelField(_) => "The model's name, as the service writes it",
                     Part::Server => "http://localhost:8000/v1",
                     Part::Command => "Login shell",
-                    Part::Words | Part::Git(_) => "None yet",
+                    Part::Git(_) => "None yet",
                     Part::SoundFile => "Moonship's tones",
                     // Its format, as its sentence gave it.
                     Part::Quiet => "22:00-08:00",
@@ -3625,7 +3688,7 @@ impl SettingsScreen {
             }
         }
         if let Some(part) = self.saved_now()
-            && let Some(r) = form.rect(part)
+            && let Some(r) = Self::saved_at(&form, part, scale)
         {
             let _ = writeln!(out, "setting-saved {} {r} {}", part.field_name(), card::SAVED);
         }
@@ -3641,7 +3704,7 @@ impl SettingsScreen {
                 said if said.is_empty() => "caret".to_owned(),
                 said => said.trim_start().to_owned(),
             };
-            let value = if let Part::KeyField(_) = part { "•".repeat(field.value.chars().count()) } else { field.value.clone() };
+            let value = if let Part::KeyField(_) = part { "•".repeat(field.value.chars().count()) } else { word_lines::seam(&field.value) };
             let state = if let Part::KeyField(_) = part { "typed".to_owned() } else { state };
             let _ = writeln!(out, "field {} {r} {state} {value}", part.field_name());
         }
@@ -3946,7 +4009,7 @@ mod tests {
         assert_eq!(card.keep(&now, Leave::Stay), Ok(None));
         assert!(!card.typing());
         card.open(Part::Command, &now);
-        card.typing.as_mut().unwrap().1 = TextField::new("  /bin/sh -l ".into(), false);
+        card.typing.as_mut().unwrap().1 = TextField::new("  /bin/sh -l ".into(), false).into();
         assert_eq!(card.keep(&now, Leave::Stay), Ok(Some(("command", "/bin/sh -l".into()))));
         // The file could not be written: the field again, as it was.
         card.refuse("command", "cannot write the settings: no room".into());
@@ -3954,7 +4017,7 @@ mod tests {
         assert_eq!(card.says(Some(Row::Command)), ["Cannot write the settings: no room"]);
         // What the settings do not take stays, said under its row, however
         // often Return is pressed.
-        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere/at/all".into(), false);
+        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere/at/all".into(), false).into();
         for _ in 0..2 {
             assert_eq!(card.keep(&now, Leave::Stay), Err(()));
         }
@@ -3965,7 +4028,7 @@ mod tests {
         assert!(!card.typing() && card.says(Some(Row::Command)).is_empty());
         // Said first, when Escape is the first to leave it.
         card.open(Part::Folder, &now);
-        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere".into(), false);
+        card.typing.as_mut().unwrap().1 = TextField::new("/nowhere".into(), false).into();
         assert_eq!(card.keep(&now, Leave::Go), Err(()));
         assert_eq!(card.says(Some(Row::Folder)), ["There is no folder at /nowhere"]);
         assert_eq!(card.keep(&now, Leave::Go), Ok(None));
@@ -4308,7 +4371,7 @@ mod tests {
         crate::app::voice::know(hearing(&["groq"]));
         let settings = heard_by_apple();
         let now = now(&settings);
-        let typed = |card: &mut SettingsScreen, text: &str| card.typing.as_mut().unwrap().1 = TextField::new(text.into(), false);
+        let typed = |card: &mut SettingsScreen, text: &str| card.typing.as_mut().unwrap().1 = TextField::new(text.into(), false).into();
         for size in [(1360, 850), (700, 420)] {
             let in_sight = |card: &SettingsScreen, part: Part| {
                 let form = card.form(&now, size, 1.);

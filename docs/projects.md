@@ -427,6 +427,8 @@ goes, how its branch is named and what it starts from, and where each of
 these comes from: “From all projects”, or “Set for orbit” with **Reset**.
 A project with several repositories has them under **Repositories**, after **New
 Work**, and what is one repository’s own stands under its name in the tabs.
+**Name and Mark** also has the words of its own that [talking](agents.md#talk-instead-of-typing)
+hears as they are written.
 Every terminal, agent and action of the project is given its variables;
 Codex’s commands have them in a chat, [but not in a
 terminal](#codex-its-ports-and-its-variables). A variable can be ticked

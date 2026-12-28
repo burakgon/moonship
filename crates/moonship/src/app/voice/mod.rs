@@ -20,6 +20,7 @@
 
 pub mod ear;
 pub mod heard_by;
+pub mod misheard;
 mod paint;
 pub mod stream;
 mod record;
@@ -30,6 +31,7 @@ pub use paint::{covers, dock, room, terminal};
 use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect, windows::Each};
 use desktop::window::{Key, KeyKind, Waker, modifiers};
 use ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
+use misheard::Words;
 use std::cell::RefCell;
 use std::fmt;
 use std::sync::{Arc, mpsc};
@@ -126,7 +128,8 @@ pub struct Choices {
     /// Seconds without speech after which listening that was pressed to
     /// start stops by itself; 0 never.
     pub silence: u32,
-    /// The person's own words, as written, a comma between each.
+    /// The person's own words, a line each, with how each is misheard:
+    /// `Moonship = mun şip, moon ship`.
     pub words: String,
     /// Who hears: `apple`, a service's id (`openai`), `computer NAME`, or
     /// nothing chosen.
@@ -148,7 +151,7 @@ pub const KEYBOARD: &str = "keyboard";
 pub const AUTO: &str = "auto";
 pub const APPLE: &str = "apple";
 pub const SILENCES: [u32; 4] = [0, 10, 30, 60];
-/// What the field of one's own words may hold.
+/// The longest line of one's own words.
 const WORDS_MOST: usize = 2000;
 
 impl Default for Choices {
@@ -208,11 +211,21 @@ impl Choices {
                     },
                 }
             }
+            // A line of the file for each.
             "voice-words" => {
                 if value.chars().count() > WORDS_MOST {
                     return Err(format!("voice-words holds at most {WORDS_MOST} characters"));
                 }
-                self.words = value.into();
+                if let Some(why) = misheard::why_not(value) {
+                    return Err(format!("voice-words {why}"));
+                }
+                if misheard::count(&self.words) + misheard::count(value) > misheard::WORDS {
+                    return Err(format!("voice-words has room for {} words", misheard::WORDS));
+                }
+                if !self.words.is_empty() && !value.is_empty() {
+                    self.words.push('\n');
+                }
+                self.words.push_str(value);
             }
             "voice-hears" => {
                 let fine = value.is_empty()
@@ -264,7 +277,8 @@ impl Choices {
             "voice-key" => self.key = now.key,
             "voice-sends" => self.sends = now.sends,
             "voice-silence" => self.silence = now.silence,
-            "voice-words" => self.words.clone_from(&now.words),
+            // Of its lines the others stand.
+            "voice-words" => {}
             "voice-hears" => self.hears.clone_from(&now.hears),
             "voice-models" => self.models.clone_from(&now.models),
             "voice-server" => self.server.clone_from(&now.server),
@@ -274,15 +288,10 @@ impl Choices {
         }
     }
 
-    /// The person's own words, one by one.
-    pub fn own(&self) -> Vec<String> {
-        let mut own: Vec<String> = Vec::new();
-        for word in self.words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
-            if !own.iter().any(|w| w.eq_ignore_ascii_case(word)) {
-                own.push(word.to_owned());
-            }
-        }
-        own
+    /// The person's own words and, before them, those of the project they
+    /// talk in.
+    pub fn words_in(&self, project: &str) -> Words {
+        Words::of(&[project, &self.words])
     }
 
     /// The model `of` (a service's id, or `@NAME` of a computer) hears
@@ -310,7 +319,12 @@ impl fmt::Display for Choices {
         } else {
             writeln!(f, "voice-silence = {}", self.silence)?;
         }
-        if self.words.is_empty() { writeln!(f, "voice-words =")? } else { writeln!(f, "voice-words = {}", self.words)? }
+        if self.words.is_empty() {
+            writeln!(f, "voice-words =")?;
+        }
+        for line in self.words.lines() {
+            writeln!(f, "voice-words = {line}")?;
+        }
         for (name, value) in [("voice-hears", &self.hears), ("voice-models", &self.models), ("voice-server", &self.server), ("voice-microphone", &self.microphone), ("voice-tidy", &self.tidy)] {
             if value.is_empty() { writeln!(f, "{name} =")? } else { writeln!(f, "{name} = {value}")? }
         }
@@ -389,6 +403,26 @@ pub enum Tidying {
     Fillers,
     /// Rewritten by a model of a service, by its name.
     Model(String, Tidy),
+}
+
+/// What may be said where one talks: the names whoever hears is told to
+/// expect, each project's and workspace's; and the own words of the project
+/// one is in, as its computer keeps them, a line each as the person's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Near {
+    pub names: Vec<String>,
+    pub words: String,
+}
+
+/// The words of one talking, for as long as it goes on.
+#[derive(Debug, Clone, Default)]
+struct Own {
+    words: Arc<Words>,
+    /// Told to whoever hears: the project's words and the person's, then the
+    /// names near.
+    told: Vec<String>,
+    /// Whose capitals are tried first where a word was misheard.
+    turkish: bool,
 }
 
 /// Where the words go.
@@ -523,6 +557,7 @@ struct Session {
     hearing: Box<dyn Hearing>,
     began: Instant,
     language: String,
+    own: Own,
     /// What the recognizer already said the last of, and what it hears now.
     done: String,
     now: String,
@@ -550,13 +585,13 @@ struct Session {
     stopped: Option<Instant>,
     /// Heard elsewhere once stopped: by whom, and its answer on its way.
     after: Option<Hearer>,
-    waiting: Option<mpsc::Receiver<Result<Words, String>>>,
+    waiting: Option<mpsc::Receiver<Result<Answered, String>>>,
     /// Its words once they came, cleaned and tidied: they land as they are.
     heard_after: Option<String>,
 }
 
 /// What a hearer elsewhere answered, tidied or not.
-struct Words {
+struct Answered {
     raw: String,
     tidied: Option<(String, String)>,
     /// Why tidying failed: the words are as heard.
@@ -1160,12 +1195,12 @@ impl Voice {
     }
 
     /// Settings' test of the microphone: listens until pressed again.
-    pub fn test(&mut self, names: &[String], waker: &Waker, now: Instant) {
+    pub fn test(&mut self, near: &Near, waker: &Waker, now: Instant) {
         match &self.phase {
             Phase::Listening(s) if s.target.same(&Target::Test) => self.finish(false, now),
             Phase::Idle => {
                 self.tested = None;
-                self.start(Target::Test, false, names, waker, now);
+                self.start(Target::Test, false, near, waker, now);
                 if !self.busy() {
                     self.tested = self.note.take().map(|n| n.text);
                 }
@@ -1257,13 +1292,17 @@ impl Voice {
     pub fn ghost(&self, now: Instant) -> Option<(Target, Shown)> {
         match &self.phase {
             Phase::Listening(s) | Phase::Finishing(s, _) if s.target.field() => {
-                let text = words::cleaned(&s.heard(), &s.language, &[]);
-                let settled = if matches!(self.phase, Phase::Finishing(..)) { text.len() } else { settled_of(s, &text, now) };
+                let (text, settled) = s.so_far(matches!(self.phase, Phase::Finishing(..)), now);
                 Some((s.target.clone(), Shown { text, settled }))
             }
             Phase::Asking(target) if target.field() => Some((target.clone(), Shown::default())),
             _ => self.note.as_ref().filter(|n| n.until > now).and_then(|n| n.target.clone()).filter(Target::field).map(|t| (t, Shown::default())),
         }
+    }
+
+    /// Where the recording goes that nobody could hear, kept to try again.
+    pub fn kept(&self) -> Option<Target> {
+        self.kept.as_ref().map(|kept| kept.target.clone())
     }
 
     /// The words to land, once each.
@@ -1296,7 +1335,7 @@ impl Voice {
 
     /// Begins to talk into `target`; `held` since a key or a button went
     /// down, which letting go of may stop.
-    pub fn start(&mut self, target: Target, held: bool, names: &[String], waker: &Waker, now: Instant) {
+    pub fn start(&mut self, target: Target, held: bool, near: &Near, waker: &Waker, now: Instant) {
         if !self.offered() || self.busy() {
             return;
         }
@@ -1319,7 +1358,7 @@ impl Voice {
                 let text = if recognition == Access::Restricted { "This Mac does not let apps recognize speech." } else { "Moonship may not recognize speech." };
                 self.say(text, true, (recognition == Access::Refused).then_some(("Open System Settings", PRIVACY_SPEECH)), Some(target), now);
             }
-            (Access::Allowed, Access::Allowed) => self.listen(target, held, names, waker, now),
+            (Access::Allowed, Access::Allowed) => self.listen(target, held, near, waker, now),
             _ => {
                 if let Some(ear) = &mut self.ear {
                     ear.ask(waker);
@@ -1329,7 +1368,27 @@ impl Voice {
         }
     }
 
-    fn listen(&mut self, target: Target, held: bool, names: &[String], waker: &Waker, now: Instant) {
+    /// The words of talking that begins now, in `language`: none where the
+    /// model guesses it, and then the computer's own.
+    fn own(&self, near: &Near, language: &str) -> Own {
+        let words = self.choices.words_in(&near.words);
+        let mut told = words.terms().to_vec();
+        for name in near.names.iter().map(|name| name.trim()).filter(|name| !name.is_empty()) {
+            if told.len() >= misheard::WORDS {
+                break;
+            }
+            if !told.iter().any(|word| word.eq_ignore_ascii_case(name)) {
+                told.push(name.to_owned());
+            }
+        }
+        let turkish = match (language, &self.ear) {
+            ("", Some(ear)) => ear.preferred().iter().chain(&ear.keyboard()).next().is_some_and(|own| misheard::turkish(own)),
+            _ => misheard::turkish(language),
+        };
+        Own { words: Arc::new(words), told, turkish }
+    }
+
+    fn listen(&mut self, target: Target, held: bool, near: &Near, waker: &Waker, now: Instant) {
         let after = self.hearer.clone().filter(|h| h.hear.is_some());
         let streams = self.hearer.as_ref().and_then(|h| h.stream.clone());
         let language = if after.is_some() || streams.is_some() { self.code().unwrap_or_default() } else {
@@ -1341,27 +1400,18 @@ impl Voice {
                 }
             }
         };
-        let mut own = self.choices.own();
-        for name in names {
-            if own.len() >= 100 {
-                break;
-            }
-            if !name.trim().is_empty() && !own.iter().any(|w| w.eq_ignore_ascii_case(name.trim())) {
-                own.push(name.trim().to_owned());
-            }
-        }
-        own.truncate(100);
+        let own = self.own(near, &language);
         let microphone = Some(self.choices.microphone.clone()).filter(|m| !m.is_empty());
         let Some(ear) = &mut self.ear else { return };
         let records = after.is_some() || streams.is_some();
-        let how = if records { How::Record } else { How::Recognize { language: &language, words: &own } };
+        let how = if records { How::Record } else { How::Recognize { language: &language, words: &own.told } };
         let mut listened = ear.listen(how, microphone.as_deref(), waker);
         // The microphone chosen is not there: the system's own hears, and
         // the person is told.
         let mut absent = false;
         if matches!(listened, Err(Failure::Absent)) {
             absent = true;
-            let how = if records { How::Record } else { How::Recognize { language: &language, words: &own } };
+            let how = if records { How::Record } else { How::Recognize { language: &language, words: &own.told } };
             listened = ear.listen(how, None, waker);
         }
         if absent && listened.is_ok() {
@@ -1380,6 +1430,7 @@ impl Voice {
                     hearing,
                     began: now,
                     language,
+                    own,
                     done: String::new(),
                     now: String::new(),
                     settling: Settling::default(),
@@ -1460,7 +1511,7 @@ impl Voice {
         s.hearing.cancel();
         let text = match s.heard_after.take() {
             Some(text) => text,
-            None => self.cleaned(&s.heard(), &s.language),
+            None => self.cleaned(&s.heard(), &s.language, &s.own),
         };
         if text.trim().is_empty() {
             let spoke = s.meter.spoke.is_some();
@@ -1483,14 +1534,15 @@ impl Voice {
         self.landing.push(Landing { target: s.target, text: text.trim().to_owned(), then_return });
     }
 
-    /// Words as heard, made the person's way: fillers left out unless
-    /// tidying is off, and their own words spelled as they write them.
-    fn cleaned(&self, said: &str, language: &str) -> String {
+    /// Words as heard, made the person's way: what was misheard put right,
+    /// fillers left out unless tidying is off, and their own words spelled as
+    /// they write them.
+    fn cleaned(&self, said: &str, language: &str, own: &Own) -> String {
+        let right = own.right(said);
         if matches!(self.tidying, Some(Tidying::Off)) {
-            let flat: String = said.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-            words::spelled(&flat, &self.choices.own())
+            words::spelled(&right, own.words.terms())
         } else {
-            words::cleaned(said, language, &self.choices.own())
+            words::cleaned(&right, language, own.words.terms())
         }
     }
 
@@ -1510,32 +1562,29 @@ impl Voice {
 
     /// Sends the recording to its hearer, beside the window; the answer
     /// comes to `waiting`. Tidied there too, as chosen.
-    fn send(&self, wav: Arc<Vec<u8>>, hear: Hear, language: String, names: &[String], waker: &Waker) -> Option<mpsc::Receiver<Result<Words, String>>> {
+    fn send(&self, wav: Arc<Vec<u8>>, hear: Hear, language: String, own: Own, waker: &Waker) -> Option<mpsc::Receiver<Result<Answered, String>>> {
         let (tx, rx) = mpsc::channel();
-        let own = self.choices.own();
-        let mut words: Vec<String> = own.clone();
-        words.extend(names.iter().filter(|n| !n.trim().is_empty()).cloned());
-        words.truncate(100);
         let tidying = self.tidying.clone();
         let keyboard = self.ear.as_ref().and_then(|ear| ear.keyboard().into_iter().next()).unwrap_or_else(|| "en".into());
         let waker = waker.clone();
         let spawned = std::thread::Builder::new().name("voice-hear".into()).spawn(move || {
             let language = Some(language).filter(|l| !l.is_empty());
-            let heard = hear(&wav, language.as_deref(), &words).map(|raw| {
-                let raw = raw.trim().to_owned();
+            let heard = hear(&wav, language.as_deref(), &own.told).map(|raw| {
+                let raw = own.right(raw.trim());
+                let own = own.words.terms();
                 // The language guessed: the fillers of the person's own
                 // languages, English's and the keyboard's, both left out.
                 let cleaned = |text: &str| match language.as_deref() {
-                    Some(code) => words::cleaned(text, code, &own),
-                    None => words::cleaned(&words::without_fillers(text, "en"), &keyboard, &own),
+                    Some(code) => words::cleaned(text, code, own),
+                    None => words::cleaned(&words::without_fillers(text, "en"), &keyboard, own),
                 };
                 match tidying {
-                    Some(Tidying::Off) => Words { raw: words::spelled(&raw, &own), tidied: None, untidy: None },
+                    Some(Tidying::Off) => Answered { raw: words::spelled(&raw, own), tidied: None, untidy: None },
                     Some(Tidying::Model(name, tidy)) if !raw.is_empty() => match tidy(&raw) {
-                        Ok(text) => Words { raw: raw.clone(), tidied: Some((name, words::spelled(&text, &own))), untidy: None },
-                        Err(why) => Words { raw: cleaned(&raw), tidied: None, untidy: Some(why) },
+                        Ok(text) => Answered { raw: raw.clone(), tidied: Some((name, words::spelled(&text, own))), untidy: None },
+                        Err(why) => Answered { raw: cleaned(&raw), tidied: None, untidy: Some(why) },
                     },
-                    _ => Words { raw: cleaned(&raw), tidied: None, untidy: None },
+                    _ => Answered { raw: cleaned(&raw), tidied: None, untidy: None },
                 }
             });
             if tx.send(heard).is_ok() {
@@ -1546,19 +1595,21 @@ impl Voice {
     }
 
     /// The last recording heard again, by whoever hears now.
-    fn retry(&mut self, names: &[String], waker: &Waker, now: Instant) {
+    fn retry(&mut self, near: &Near, waker: &Waker, now: Instant) {
         let Some(kept) = self.kept.take() else { return };
         let Some(hearer) = self.hearer.clone().filter(|h| h.hear.is_some()) else {
             self.say(heard_by::CHOOSE, true, Some(("Open Voice Settings", SETTINGS)), Some(kept.target), now);
             return;
         };
         let Some(hear) = hearer.hear.clone() else { return };
-        let waiting = self.send(kept.wav.clone(), hear, kept.language.clone(), names, waker);
+        let own = self.own(near, &kept.language);
+        let waiting = self.send(kept.wav.clone(), hear, kept.language.clone(), own.clone(), waker);
         let mut s = Session {
             target: kept.target.clone(),
             hearing: Box::new(Done),
             began: now,
             language: kept.language.clone(),
+            own,
             done: String::new(),
             now: String::new(),
             settling: Settling::default(),
@@ -1586,7 +1637,7 @@ impl Voice {
 
     /// Takes what was heard and how loud it is; ends what has come to its
     /// end. Whether anything changed to draw.
-    pub fn wake(&mut self, waker: &Waker, names: &[String], now: Instant) -> bool {
+    pub fn wake(&mut self, waker: &Waker, near: &Near, now: Instant) -> bool {
         let mut changed = false;
         if self.due.is_some_and(|due| due <= now) {
             self.due = None;
@@ -1612,7 +1663,7 @@ impl Voice {
                 match access {
                     Some((Access::Allowed, Access::Allowed)) => {
                         // Allowed: it listens at once, until pressed again.
-                        self.listen(target, false, names, waker, now);
+                        self.listen(target, false, near, waker, now);
                         changed = true;
                     }
                     Some((Access::Allowed, Access::NotAsked)) => {
@@ -1624,7 +1675,7 @@ impl Voice {
                     Some((Access::Asking | Access::NotAsked, _) | (_, Access::Asking)) => self.phase = Phase::Asking(target),
                     _ => {
                         // Refused now: what to do about it is said.
-                        self.start(target, false, names, waker, now);
+                        self.start(target, false, near, waker, now);
                         changed = true;
                     }
                 }
@@ -1671,7 +1722,7 @@ impl Voice {
                         Some(hear) if pcm.len() >= SHORTEST && s.meter.spoke.is_some() => {
                             let wav = Arc::new(crate::hearing::wav(&pcm));
                             self.kept = Some(Kept { target: s.target.clone(), wav: wav.clone(), language: s.language.clone(), then_return: s.then_return });
-                            s.waiting = self.send(wav, hear, s.language.clone(), names, waker);
+                            s.waiting = self.send(wav, hear, s.language.clone(), s.own.clone(), waker);
                         }
                         _ => {
                             let (lost, target) = (s.lost.take(), s.target.clone());
@@ -1839,7 +1890,7 @@ impl Voice {
 
     /// A key, before anything else has it; whether talking took it.
     /// `front` is where the keys go now, if words can go there.
-    pub fn key(&mut self, key: &Key, front: Option<Target>, names: &[String], waker: &Waker, now: Instant) -> bool {
+    pub fn key(&mut self, key: &Key, front: Option<Target>, near: &Near, waker: &Waker, now: Instant) -> bool {
         if !self.offered() {
             return false;
         }
@@ -1847,7 +1898,7 @@ impl Voice {
         match key.kind {
             Some(KeyKind::Down) if is_held(key) => {
                 if !key.repeat {
-                    self.press(front, names, waker, now);
+                    self.press(front, near, waker, now);
                 }
                 true
             }
@@ -1885,11 +1936,11 @@ impl Voice {
     }
 
     /// The menu's item: talks until chosen again, or stops.
-    pub fn toggle(&mut self, front: Option<Target>, names: &[String], waker: &Waker, now: Instant) {
+    pub fn toggle(&mut self, front: Option<Target>, near: &Near, waker: &Waker, now: Instant) {
         match &self.phase {
             Phase::Idle => {
                 if let Some(target) = front {
-                    self.start(target, false, names, waker, now);
+                    self.start(target, false, near, waker, now);
                 } else {
                     self.nowhere(now);
                 }
@@ -1911,11 +1962,11 @@ impl Voice {
     }
 
     /// The key or the microphone pressed: talks, or stops.
-    pub fn press(&mut self, front: Option<Target>, names: &[String], waker: &Waker, now: Instant) {
+    pub fn press(&mut self, front: Option<Target>, near: &Near, waker: &Waker, now: Instant) {
         match &self.phase {
             Phase::Idle => {
                 if let Some(target) = front {
-                    self.start(target, true, names, waker, now);
+                    self.start(target, true, near, waker, now);
                 } else {
                     self.nowhere(now);
                 }
@@ -1953,10 +2004,10 @@ impl Voice {
     }
 
     /// A press on one of talking's controls.
-    pub fn hit(&mut self, hit: Hit, front: Option<Target>, names: &[String], waker: &Waker, now: Instant) {
+    pub fn hit(&mut self, hit: Hit, front: Option<Target>, near: &Near, waker: &Waker, now: Instant) {
         match hit {
             Hit::Mic => {
-                self.press(front, names, waker, now);
+                self.press(front, near, waker, now);
                 // Refused: the microphone opens where it is allowed.
                 if let Some((_, page)) = self.note.as_ref().filter(|n| n.warn).and_then(|n| n.act).filter(|(_, page)| [PRIVACY_MICROPHONE, PRIVACY_SPEECH].contains(page)) {
                     self.opening.push(page);
@@ -1965,7 +2016,7 @@ impl Voice {
             Hit::Cancel => self.cancel(),
             Hit::Done => self.finish(false, now),
             Hit::Act => match self.note.take().and_then(|n| n.act) {
-                Some((_, RETRY)) => self.retry(names, waker, now),
+                Some((_, RETRY)) => self.retry(near, waker, now),
                 Some((_, page)) => self.opening.push(page),
                 None => {}
             },
@@ -2029,8 +2080,7 @@ impl Voice {
                     look.language = hearer.told();
                 }
                 if let Target::Terminal(_, id) = s.target {
-                    let text = words::cleaned(&s.heard(), &s.language, &[]);
-                    let settled = if look.finishing { text.len() } else { settled_of(s, &text, now) };
+                    let (text, settled) = s.so_far(look.finishing, now);
                     look.terminal = Some((id, text, settled));
                 }
             }
@@ -2100,8 +2150,7 @@ impl Voice {
         let target = self.target().map_or_else(|| "-".to_owned(), Target::word);
         let heard = match &self.phase {
             Phase::Listening(s) | Phase::Finishing(s, _) => {
-                let text = words::cleaned(&s.heard(), &s.language, &[]);
-                let settled = if matches!(self.phase, Phase::Finishing(..)) { text.len() } else { settled_of(s, &text, now).min(text.len()) };
+                let (text, settled) = s.so_far(matches!(self.phase, Phase::Finishing(..)), now);
                 format!("{} | {} | {}{}", s.language, s.held.map_or("pressed", |_| "held"), text.get(..settled).unwrap_or_default(), text.get(settled..).map(|rest| format!("[{rest}]")).unwrap_or_default())
             }
             _ => String::new(),
@@ -2155,6 +2204,22 @@ impl Hearing for Done {
 impl Session {
     fn failed_or_done(&self) -> bool {
         self.failure.is_some() || self.ended
+    }
+
+    /// What was heard until now, as it shows: with what was misheard put
+    /// right, and how many bytes of it stand, all where one stopped.
+    fn so_far(&self, finishing: bool, now: Instant) -> (String, usize) {
+        let text = words::cleaned(&self.heard(), &self.language, &[]);
+        let settled = if finishing { text.len() } else { settled_of(self, &text, now) };
+        self.own.words.right_to(&text, settled, self.own.turkish)
+    }
+}
+
+impl Own {
+    /// What was said, on one line, its misheard words put right.
+    fn right(&self, said: &str) -> String {
+        let flat: String = said.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        self.words.right(&flat, self.turkish)
     }
 }
 
@@ -2357,9 +2422,15 @@ mod tests {
         c.set("voice-silence", "off").unwrap();
         assert_eq!(c.silence, 0);
         assert!(c.set("voice-silence", "2").is_err() && c.set("voice-silence", "-1").is_err());
+        // Several in one line as ever, and one a line with what it is
+        // misheard as.
         c.set("voice-words", "Moonship, moonship ,GitHub,, Claude Code").unwrap();
-        assert_eq!(c.own(), ["Moonship", "GitHub", "Claude Code"]);
-        assert!(c.set("voice-words", &"x".repeat(2001)).is_err());
+        c.set("voice-words", "hava-durumu = hava durumu, hava durum").unwrap();
+        assert_eq!(c.words_in("").terms(), ["Moonship", "GitHub", "Claude Code", "hava-durumu"]);
+        assert_eq!(c.words_in("Orbit = or bit").terms()[0], "Orbit", "those of the project first");
+        assert!(c.to_string().contains("\nvoice-words = Moonship, moonship ,GitHub,, Claude Code\nvoice-words = hava-durumu = hava durumu, hava durum\n"), "{c}");
+        assert!(c.set("voice-words", &"x".repeat(2001)).is_err() && c.set("voice-words", "= mun şip").is_err());
+        assert_eq!(c.words_in("").terms().len(), 4, "and a line refused leaves the others");
         assert!(c.set("voice-key", "hold").is_ok() && c.key == KeyMode::Hold);
     }
 }

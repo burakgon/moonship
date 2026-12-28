@@ -4,6 +4,7 @@
 //! leaves alone follows the one for all projects, and that one Moonship's
 //! own; every answer says which a value comes from.
 use super::tools::{expand, tilde};
+use crate::app::voice::misheard;
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub const MOST_SHARED: usize = 32;
 /// told otherwise.
 pub const DAYS: u32 = 30;
 const FILE_MOST: usize = 4 << 20;
+/// The longest line of a project's own words.
+const WORDS_MOST: usize = 2000;
 
 /// How a folder comes into a new workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +98,9 @@ pub struct Project {
     /// Its workspaces get no ports of their own: each server asks for the
     /// one it always did, as a sign-in that returns to it may need.
     pub without_ports: bool,
+    /// Names and words of its own that talking hears as they are written, a
+    /// line each as the person's: `hava-durumu = hava durumu` (0.51).
+    pub words: Vec<String>,
 }
 
 impl Project {
@@ -273,6 +279,10 @@ impl Store {
                 pinned: p.get("pinned").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
                 archived: p.get("archived").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
                 without_ports: p.get("ports").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "false"),
+                words: match p.get("words").map(|v| &v.kind) {
+                    Some(Kind::Array(lines)) => lines.iter().filter_map(Value::as_str).filter(|line| words_ok(line).is_ok_and(|lines| lines.len() == 1)).map(str::to_owned).take(misheard::WORDS).collect(),
+                    _ => Vec::new(),
+                },
             });
         }
         store
@@ -295,8 +305,9 @@ impl Store {
                 let hidden = p.hidden.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 let shown = p.shown.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 format!(
-                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}],"hidden":[{hidden}],"shown":[{shown}],"pinned":{},"archived":{},"ports":{}}}"#,
-                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips), p.pinned, p.archived, !p.without_ports
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}],"hidden":[{hidden}],"shown":[{shown}],"pinned":{},"archived":{},"ports":{}{}}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips), p.pinned, p.archived, !p.without_ports,
+                    if p.words.is_empty() { String::new() } else { format!(r#","words":{}"#, words_json(&p.words)) }
                 )
             })
             .collect();
@@ -501,6 +512,26 @@ fn mark_ok(mark: &str) -> Result<(), String> {
     if vt::graphemes(mark).count() <= 2 && !mark.chars().any(char::is_control) && mark.len() <= 64 { Ok(()) } else { Err("A mark is up to two letters, or an emoji.".into()) }
 }
 
+/// The words of a project as they are written, a line each: those of a line
+/// left empty are none. Or why they cannot be kept.
+fn words_ok(text: &str) -> Result<Vec<String>, String> {
+    let lines: Vec<String> = text.lines().map(|line| line.trim().to_owned()).filter(|line| !line.is_empty()).collect();
+    if lines.iter().any(|line| line.len() > WORDS_MOST || line.chars().any(|c| c.is_control() && c != '\t')) {
+        return Err(format!("A line of a project’s words is up to {WORDS_MOST} bytes of text."));
+    }
+    if let Some(why) = lines.iter().find_map(|line| misheard::why_not(line)) {
+        return Err(format!("A line of a project’s words {why}."));
+    }
+    if misheard::count(&lines.join("\n")) > misheard::WORDS {
+        return Err(format!("A project has room for {} words of its own.", misheard::WORDS));
+    }
+    Ok(lines)
+}
+
+fn words_json(words: &[String]) -> String {
+    format!("[{}]", words.iter().map(|line| quoted(line)).collect::<Vec<_>>().join(","))
+}
+
 fn switch(word: &str) -> Result<Option<bool>, String> {
     match word {
         "on" => Ok(Some(true)),
@@ -666,6 +697,7 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
         "archived" => project.archived = switch(one()?)?.unwrap_or(false),
         // Each workspace has ports of its own unless a person says not.
         "ports" => project.without_ports = switch(one()?)? == Some(false),
+        "words" => project.words = words_ok(one()?)?,
         "rename-variable" => {
             let [old, new] = value else { return Err(USAGE.into()) };
             crate::profiles::variable_name(new)?;
@@ -685,7 +717,7 @@ pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Resul
     Ok(())
 }
 
-pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, ports on|off, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
+pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, hide NAME on|off|follow, pinned on|off, archived on|off, ports on|off, words LINES, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
 
 /// The answer for the project at `root`: what it says, what all projects
 /// say, and Moonship's own, so that a window can tell where each comes
@@ -701,8 +733,8 @@ pub fn json(store: &Store, root: &str) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true,"naming":true,"pinned":{},"archived":{},"ports":{}}}"#,
-        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store), p.pinned, p.archived, !p.without_ports
+        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"words":{},"hides":true,"naming":true,"pinned":{},"archived":{},"ports":{}}}"#,
+        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store), words_json(&p.words), p.pinned, p.archived, !p.without_ports
     )
 }
 
@@ -875,6 +907,8 @@ pub struct Told {
     pub marks: Marks,
     /// Those whose workspaces get no ports of their own.
     pub without_ports: BTreeSet<String>,
+    /// The own words of those that have some, for talking.
+    pub words: BTreeMap<String, Vec<String>>,
     /// The names of those whose folder moved, as [`formerly`] has them.
     pub formerly: BTreeMap<String, Vec<String>>,
     /// The address each repository was last known to have, by which a project
@@ -884,8 +918,12 @@ pub struct Told {
 
 /// The same from one reading of the file.
 pub fn told() -> Told {
-    let store = load();
+    told_of(load())
+}
+
+fn told_of(store: Store) -> Told {
     let without_ports = store.projects.iter().filter(|(_, p)| p.without_ports).map(|(root, _)| root.clone()).collect();
+    let words = store.projects.iter().filter(|(_, p)| !p.words.is_empty()).map(|(root, p)| (root.clone(), p.words.clone())).collect();
     let shelf = store.projects.iter().filter(|(_, p)| p.pinned || p.archived).map(|(root, p)| (root.clone(), (p.pinned, p.archived))).collect();
     let formerly = store.projects.iter().filter(|(_, p)| !p.formerly.is_empty()).map(|(root, p)| (root.clone(), p.formerly.clone())).collect();
     let addresses = store.projects.iter().filter(|(_, p)| !p.remote.is_empty()).map(|(root, p)| (root.clone(), p.remote.clone())).collect();
@@ -895,7 +933,7 @@ pub fn told() -> Told {
         .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
         .map(|(root, p)| (root, (p.name, p.color, p.mark)))
         .collect();
-    Told { shelf, marks, without_ports, formerly, addresses }
+    Told { shelf, marks, without_ports, words, formerly, addresses }
 }
 
 /// The folder a project's new workspaces go into, on this computer, where
@@ -943,6 +981,27 @@ mod tests {
         change(&mut store, "/work/orbit", "pinned", &["off"]).unwrap();
         assert!(!Store::parse(&store.text()).projects["/work/orbit"].pinned);
         assert!(change(&mut store, "/work/orbit", "pinned", &["maybe"]).is_err());
+    }
+
+    /// The words of its own that talking hears are lines of text: they come
+    /// back as they were written, and a change nobody can hear by is refused.
+    #[test]
+    fn a_project_keeps_words_of_its_own_a_line_each() {
+        let mut store = Store::default();
+        assert!(json(&store, "/work/orbit").contains(r#","words":[],"hides":true"#));
+        assert!(told_of(store.clone()).words.is_empty());
+        change(&mut store, "/work/orbit", "words", &["hava-durumu = hava durumu, hava durum\n\n  Işık = ışık \nGitHub, GitLab"]).unwrap();
+        assert_eq!(store.projects["/work/orbit"].words, ["hava-durumu = hava durumu, hava durum", "Işık = ışık", "GitHub, GitLab"]);
+        assert_eq!(Store::parse(&store.text()), store);
+        assert!(json(&store, "/work/orbit").contains(r#","words":["hava-durumu = hava durumu, hava durum","Işık = ışık","GitHub, GitLab"],"hides":true"#));
+        assert_eq!(told_of(store.clone()).words["/work/orbit"].len(), 3);
+        for (text, why) in [("= hava durumu", "A line of a project’s words begins with a word"), (&"x".repeat(2001), "up to 2000 bytes"), (&(0..101).map(|n| format!("word{n}")).collect::<Vec<_>>().join("\n"), "room for 100 words")] {
+            let refused = change(&mut store, "/work/orbit", "words", &[text]).unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        assert_eq!(store.projects["/work/orbit"].words.len(), 3, "and what stood stands");
+        change(&mut store, "/work/orbit", "words", &["  \n"]).unwrap();
+        assert!(Store::parse(&store.text()).projects.get("/work/orbit").is_none_or(|p| p.words.is_empty()));
     }
 
     /// Every project's workspaces have them until a person says not.

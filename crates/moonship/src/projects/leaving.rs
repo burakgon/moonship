@@ -90,7 +90,7 @@ fn set(project: &Project) -> Vec<&'static str> {
         ("copied", !project.shared.is_empty()),
         ("variables", !project.variables.is_empty() || project.without_ports),
         ("cleanup", project.cleanup != Rule::default()),
-        ("name-and-mark", [&project.name, &project.color, &project.mark].iter().any(|word| !word.is_empty())),
+        ("name-and-mark", [&project.name, &project.color, &project.mark].iter().any(|word| !word.is_empty()) || !project.words.is_empty()),
     ];
     of.into_iter().filter_map(|(tab, set)| set.then_some(tab)).collect()
 }

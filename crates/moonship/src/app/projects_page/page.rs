@@ -11,6 +11,7 @@ use super::super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
+    word_lines,
     text_keys,
     theme::{Rgb, Theme, scale},
 };
@@ -954,6 +955,24 @@ impl ProjectsPage {
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
+        self.words_parts(form, told);
+    }
+
+    /// The words of its own that talking hears, a line each.
+    fn words_parts(&self, form: &mut Form, told: &Told) {
+        if told.words.is_none() {
+            let place = self.section().map(|section| section.connection.name()).filter(|name| *name != "local").unwrap_or("this computer");
+            return form.words(&format!("Update Moonship on {place} to give the project words of its own for talking."), Ink::Secondary, Style::Note, 2);
+        }
+        let width = form.column().1.min(form.px(FIELD));
+        let words = self.field_ref(Control::Words).map_or("", |field| field.value.as_str());
+        let high = f64::from(word_lines::height(words, width, form.scale)) / form.scale;
+        let line = "What talking hears in this project as you write it, a line each, before your own words. After = is how it is misheard.";
+        let r = form.row("Words", FIELD, high, self.says(&super::key_of(Control::Words), line.into()));
+        form.push(Part::Field(Control::Words, String::new()), r);
+        if let Some(state) = self.state_of(&super::key_of(Control::Words)) {
+            form.push(state, form.state(Rect { height: form.px(CONTROL), ..r }));
+        }
     }
 
     /// A project whose folder is not there: where it was found, or a field
@@ -1385,8 +1404,8 @@ impl ProjectsPage {
                 }
             }
             _ => {
-                if let Some(filled) = self.filled.get(&control).cloned() {
-                    self.fields.insert(control, TextField::new(filled, false));
+                if let Some(filled) = self.filled.get(&control) {
+                    self.fields.insert(control, control.field(filled));
                 }
             }
         }
@@ -1399,15 +1418,20 @@ impl ProjectsPage {
         match control {
             Control::EnvName(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.name),
             Control::EnvValue(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.value),
-            _ => Some(self.fields.entry(control).or_default()),
+            _ => Some(self.fields.entry(control).or_insert_with(|| control.field(""))),
         }
+    }
+
+    /// The field of a project's words, where it has the keys.
+    fn lines_of_words(&mut self, field: Option<Control>) -> Option<&mut word_lines::Typed> {
+        self.fields.get_mut(&field.filter(|control| *control == Control::Words)?)
     }
 
     fn field_ref(&self, control: Control) -> Option<&TextField> {
         match control {
             Control::EnvName(at) => self.env.get(usize::from(at)).map(|row| &row.name),
             Control::EnvValue(at) => self.env.get(usize::from(at)).map(|row| &row.value),
-            _ => self.fields.get(&control),
+            _ => self.fields.get(&control).map(|field| &**field),
         }
     }
 
@@ -1547,7 +1571,7 @@ impl ProjectsPage {
             }
             Act::ResetBranch => {
                 if let Some(root) = root {
-                    self.fields.insert(Control::Branch, TextField::new(String::new(), false));
+                    self.fields.insert(Control::Branch, Control::Branch.field(""));
                     self.filled.insert(Control::Branch, String::new());
                     self.change(Some(root), "branch", vec!["--follow".into()], super::key_of(Control::Branch), waker);
                 }
@@ -1682,6 +1706,18 @@ impl ProjectsPage {
                             }
                         }
                     }
+                    // In a list a Return begins the next line; with ⌘ or
+                    // Ctrl held it keeps it.
+                    (0x24 | 0x4c, modifiers::COMMAND | modifiers::CONTROL) if field == Some(Control::Words) => {
+                        self.keep(Control::Words, &waker);
+                        self.focus = None;
+                    }
+                    _ if field == Some(Control::Words) => {
+                        let at = layout.rect(&Spot::Field(Control::Words)).unwrap_or_default();
+                        if self.lines_of_words(field).is_some_and(|text| text.key(view, key, at, scale)) {
+                            self.typed(Control::Words);
+                        }
+                    }
                     (0x24 | 0x4c, 0) => match field {
                         Some(Control::Moved) => return self.act(Act::Relocate, &waker),
                         Some(Control::EnvName(at)) => {
@@ -1749,6 +1785,11 @@ impl ProjectsPage {
                     Some(Ok(false)) | None => {}
                 }
             }
+            Event::Text(words) | Event::Paste(words) if field == Some(Control::Words) => {
+                if self.lines_of_words(field).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {
+                    self.typed(Control::Words);
+                }
+            }
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
                 if self.field_of(control).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {
@@ -1772,7 +1813,14 @@ impl ProjectsPage {
                 let (x, y) = (scroll.x, scroll.y);
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
                 let (list, detail) = layout.ends(scale);
-                if layout.rows_view.contains(x, y) {
+                let words = layout.rect(&Spot::Field(Control::Words)).filter(|r| r.contains(x, y));
+                // The words typed move by themselves where there are more
+                // than their field shows.
+                if let (Some(r), Some(text)) = (words, self.lines_of_words(field))
+                    && text.scrolls(r, scale)
+                {
+                    text.scroll(scroll.dy, scroll.precise, r, scale);
+                } else if layout.rows_view.contains(x, y) {
                     self.list_top = (self.list_top.min(list) - by).clamp(0., list);
                 } else if layout.detail_view.contains(x, y) {
                     self.detail_top = (self.detail_top.min(detail) - by).clamp(0., detail);
@@ -1819,7 +1867,9 @@ impl ProjectsPage {
                                 self.leave(Some(&Spot::Field(control)), &waker);
                             }
                             self.focus = Some(Spot::Field(control));
-                            if let (Some(text), Some(words)) = (self.field_of(control), words) {
+                            if let (Some(text), Some(r)) = (self.lines_of_words(Some(control)), layout.rect(&Spot::Field(control))) {
+                                word_lines::pointer(text, mouse, face(control), r, r, scale);
+                            } else if let (Some(text), Some(words)) = (self.field_of(control), words) {
                                 text.pointer_in(face(control), mouse, words, scale);
                             }
                         }
@@ -1838,7 +1888,9 @@ impl ProjectsPage {
                             && let Some(r) = layout.rect(&Spot::Field(control))
                         {
                             let words = self.words_in(control, r, &layout, scale);
-                            if let Some(text) = self.field_of(control) {
+                            if let Some(text) = self.lines_of_words(field) {
+                                word_lines::pointer(text, mouse, face(control), r, r, scale);
+                            } else if let Some(text) = self.field_of(control) {
                                 text.pointer_in(face(control), mouse, words, scale);
                             }
                         }
@@ -2130,6 +2182,15 @@ impl ProjectsPage {
             Part::Field(control, hint) => {
                 let spot = Spot::Field(*control);
                 let has = focused(&spot);
+                if *control == Control::Words {
+                    let typed = self.fields.get(control);
+                    let words = typed.map_or("", |field| field.value.as_str());
+                    let caret = word_lines::draw(p, r, words, typed.filter(|_| has), State::REST.focused(has), theme);
+                    if !has && self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(*control)) {
+                        the::edge_of(p, r, scale::CONTROL, 1.5, tint(theme.status_label("blocked"), 0xff));
+                    }
+                    return caret;
+                }
                 let refused = self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(*control) || matches!(control, Control::EnvName(at) | Control::EnvValue(at) if *key == format!("var:{at}")));
                 // The window's field; one its computer refused has the
                 // caution's edge.
@@ -2261,7 +2322,7 @@ impl ProjectsPage {
                     let spot = Spot::Field(*control);
                     let value = match control {
                         Control::EnvValue(at) if self.env.get(usize::from(*at)).is_some_and(|row| row.hidden && !row.shown && row.value.value.is_empty()) => "dotted".to_owned(),
-                        _ => self.field_ref(*control).map(|field| field.value.clone()).unwrap_or_default(),
+                        _ => self.field_ref(*control).map(|field| word_lines::seam(&field.value)).unwrap_or_default(),
                     };
                     let _ = writeln!(out, "projects-field {} {r}{}{hidden} | {value} | {hint}", control.word(), focused(&spot));
                 }

@@ -7,6 +7,7 @@ use super::settings_screen::{self, Work};
 use super::{
     connection::Connection,
     text_field::{TextField, visible},
+    word_lines::Typed,
 };
 use crate::json::{self, Kind, Value};
 use desktop::window::Waker;
@@ -33,6 +34,8 @@ pub enum Pick {
 pub enum Control {
     Name,
     Mark,
+    /// Words of its own for talking, a line each (0.51).
+    Words,
     Workspaces,
     Branch,
     Days,
@@ -61,6 +64,7 @@ impl Control {
         match self {
             Control::Name => "name".into(),
             Control::Mark => "mark".into(),
+            Control::Words => "words".into(),
             Control::Workspaces => "workspaces".into(),
             Control::Branch => "branch".into(),
             Control::Days => "days".into(),
@@ -75,12 +79,18 @@ impl Control {
         }
     }
 
+    /// The field of it with `value` in it.
+    fn field(self, value: &str) -> Typed {
+        if self == Control::Words { Typed::each(value) } else { TextField::new(value.to_owned(), false).into() }
+    }
+
     /// The setting a field keeps, where leaving it saves: of the project
     /// shown, or of all (`true`).
     fn setting(self) -> Option<(&'static str, bool)> {
         Some(match self {
             Control::Name => ("name", false),
             Control::Mark => ("mark", false),
+            Control::Words => ("words", false),
             Control::Workspaces => ("workspaces", false),
             Control::Branch => ("branch", false),
             Control::Days => ("cleanup-days", false),
@@ -244,6 +254,9 @@ pub struct Told {
     /// Each of its workspaces has ports of its own: none where its computer
     /// is an earlier one that gives none.
     pub ports: Option<bool>,
+    /// Its own words for talking, a line each: none where its computer is an
+    /// earlier one that keeps none.
+    pub words: Option<Vec<String>>,
 }
 
 /// What a project is on disk, as its computer reads it.
@@ -529,7 +542,7 @@ pub struct ProjectsPage {
     hover: Option<Spot>,
     list_top: f64,
     detail_top: f64,
-    fields: HashMap<Control, TextField>,
+    fields: HashMap<Control, Typed>,
     /// What each field was last filled with from its computer: a field is
     /// filled again only where nobody changed it since.
     filled: HashMap<Control, String>,
@@ -1263,7 +1276,7 @@ impl ProjectsPage {
                             && !refused
                         {
                             let command = setup.map(|(command, ..)| command).unwrap_or_default();
-                            self.fields.insert(control, TextField::new(command.clone(), false));
+                            self.fields.insert(control, control.field(&command));
                             self.filled.insert(control, command);
                         }
                     }
@@ -1356,7 +1369,7 @@ impl ProjectsPage {
                 continue;
             }
             if all || !changed || self.under_way(&key_of(control)) || self.saved.as_ref().is_some_and(|(key, _)| *key == key_of(control)) {
-                self.fields.insert(control, TextField::new(value.clone(), false));
+                self.fields.insert(control, control.field(&value));
                 self.filled.insert(control, value);
             }
         }
@@ -1406,6 +1419,7 @@ impl ProjectsPage {
         if let Some(told) = told {
             values.push((Control::Name, told.name.clone()));
             values.push((Control::Mark, told.mark.clone()));
+            values.push((Control::Words, told.words.as_ref().map(|lines| lines.join("\n")).unwrap_or_default()));
             values.push((Control::Workspaces, told.workspaces.clone()));
             values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
             values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
@@ -1881,6 +1895,7 @@ fn read_told(body: &str) -> Option<(Told, All)> {
         pinned: flag(body, &value, "pinned"),
         archived: flag(body, &value, "archived"),
         ports: flag(body, &value, "ports"),
+        words: super::projects::array(&value, "words").map(|lines| lines.iter().filter_map(Value::as_str).map(str::to_owned).collect()),
     };
     Some((told, all))
 }

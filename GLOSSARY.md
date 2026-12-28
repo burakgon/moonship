@@ -523,7 +523,7 @@ Who hears what the user says as they **Talk**: this computer, by the Mac's own r
 _Avoid_: speech provider, engine, recognizer (but for the Mac's own)
 
 **Your words**:
-The user's list of names and words that **Talk** is told to expect.
+The user's list of names and words that **Talk** is told to expect, each with the ways it is misheard, which are put right. A project can have a list of its own, told before it.
 _Avoid_: vocabulary, dictionary
 
 **Section** (of Settings):

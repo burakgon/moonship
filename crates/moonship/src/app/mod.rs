@@ -38,6 +38,7 @@ mod pull_marks;
 mod pull_page;
 mod projects_page;
 mod pull_request;
+mod word_lines;
 mod writer;
 mod files;
 mod first_message;

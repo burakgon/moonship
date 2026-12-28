@@ -164,6 +164,7 @@ struct Directory {
     formerly: HashMap<String, String>,
     pinned: HashSet<String>,
     archived: HashSet<String>,
+    words: HashMap<String, String>,
     several: bool,
     repositories_unread: bool,
     offers: Offers,
@@ -279,6 +280,7 @@ fn decode(body: &str) -> Option<Directory> {
     let mut missing = HashSet::new();
     let mut formerly = HashMap::new();
     let (mut pinned, mut archived) = (HashSet::new(), HashSet::new());
+    let mut words = HashMap::new();
     let mut row = |v: &Value, temp: bool| {
             // Since 0.29: a folder that is not there any more; since 0.50 by
             // the other word.
@@ -301,7 +303,12 @@ fn decode(body: &str) -> Option<Directory> {
                     pinned.insert(root.clone());
                 }
                 if flag("archived") {
-                    archived.insert(root);
+                    archived.insert(root.clone());
+                }
+                // Since 0.51: its own words for talking, a line each.
+                let own: Vec<_> = array(v, "words").unwrap_or_default().iter().filter_map(Value::as_str).collect();
+                if !own.is_empty() {
+                    words.insert(root, own.join("\n"));
                 }
             }
             if !temp
@@ -422,6 +429,7 @@ fn decode(body: &str) -> Option<Directory> {
         formerly,
         pinned,
         archived,
+        words,
         several: says("projectRepositories"),
         repositories_unread: says("repositoriesUnread"),
         offers: Offers::read(body, &root),
@@ -592,6 +600,9 @@ pub struct Projects {
     /// [`Projects::pinned`] and [`Projects::archived`].
     pub pinned_roots: HashSet<String>,
     pub archived_roots: HashSet<String>,
+    /// The own words of the projects that have some, for talking, a line
+    /// each: since 0.51.
+    pub words: HashMap<String, String>,
     /// The computer keeps several Git repositories in a project; and what it
     /// keeps of them could not be read, so that each project has one.
     pub several: bool,
@@ -988,6 +999,7 @@ impl Projects {
         self.missing = rows.missing;
         self.formerly = rows.formerly;
         (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
+        self.words = rows.words;
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.offers = rows.offers;
         self.ready = true;

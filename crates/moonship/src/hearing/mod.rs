@@ -346,8 +346,8 @@ pub fn serve(words: &[String], payload: &[u8]) -> Result<String, String> {
                 return Err("that is no recording".into());
             }
             let language = Some(word(3)).filter(|l| !l.is_empty() && l.len() <= 3 && l.chars().all(|c| c.is_ascii_lowercase()));
-            let own = choices.own();
-            let ask = Ask { provider: p, server: &choices.server, model: word(2), language, words: &own };
+            let own = choices.words_in("");
+            let ask = Ask { provider: p, server: &choices.server, model: word(2), language, words: own.terms() };
             transcribe(&ask, payload).map_err(|fault| fault.short())
         }
         "models" => {
