@@ -1433,6 +1433,9 @@ program's clock. One read back from a record that does not say has none.
 ### Going on in another folder
 
 A conversation that began without a project goes on in one once it has become that (0.50; docs/projects.md, ADR-0048).
+One that is in a project goes on in another one in the same way (0.53), where `projects list` has `"turns":2`: its look has
+`"in":"notes"` then, the name of the project it is in, whose own folders are not among `own`. "It works there already."
+where it is to go to the very row it has.
 A client asks the computer, not the chat, with two words of the Projects request:
 
     turn-look TERMINAL        what the page needs, and why not now: {"version":1,"can":true,"waits":"","kind":"talk|shell",

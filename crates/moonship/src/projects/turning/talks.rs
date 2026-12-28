@@ -186,7 +186,7 @@ impl Talks {
             waits if waits.is_empty() && own.is_empty() => self.can_go(stands).err().map(|why| why.trim_end_matches('.').to_owned()).unwrap_or_default(),
             waits => waits,
         };
-        Look { waits, shell: false, agent: self.name.clone(), now: self.now.clone(), own, project: None, loose: self.loose(&self.now, places), ends: self.ends(), goes: self.goes(), prompt: self.prompt(stands), unseen: self.unseen(stands) }
+        Look { waits, shell: false, agent: self.name.clone(), now: self.now.clone(), own, project: None, within: None, loose: self.loose(&self.now, places), ends: self.ends(), goes: self.goes(), prompt: self.prompt(stands), unseen: self.unseen(stands) }
     }
 
     /// What it is called: a new branch for it is named by that.

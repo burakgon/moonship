@@ -626,7 +626,7 @@ impl Snapshot {
                 whole += r#","making":1"#;
                 // And what began without a project goes on in one.
                 if self.turns.is_some() {
-                    whole += r#","turns":1"#;
+                    whole += r#","turns":2"#;
                 }
                 let coming = super::begin::coming::entries(&|id| self.saved().any(|(w, _)| w.id == id));
                 if !coming.is_empty() {
@@ -1982,7 +1982,7 @@ mod tests {
         let read = Snapshot::read(&mut Reader(&w.finish()[5..])).unwrap();
         assert!(read == list(Some(turns)));
         let told = crate::chat::js::J::parse(&read.json(false, true)).unwrap();
-        assert_eq!(told.num("turns"), Some(1.0));
+        assert_eq!(told.num("turns"), Some(2.0));
         assert_eq!(told.arr("temps")[0].arr("made")[0].text(), r#"{"terminal":7,"folder":"/nowhere/hava-durumu","name":"hava-durumu"}"#);
         let moved = &told.arr("workspaces")[0].arr("moved")[0];
         assert_eq!((moved.num("terminal"), moved.str("folder"), moved.str("left")), (Some(3.0), Some("/nowhere/orbit"), Some("rename_photos.py")));

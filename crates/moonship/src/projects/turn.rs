@@ -87,6 +87,9 @@ pub(crate) struct Look {
     /// Nobody can see whether any do, and that program ends where it goes on
     /// in another folder.
     pub unseen: bool,
+    /// The project it is in already, which it goes on from to another one
+    /// (0.53): by its name.
+    pub within: Option<String>,
 }
 
 impl Look {
@@ -108,7 +111,11 @@ impl Look {
         told.set("loose", words(&self.loose));
         told.set("ends", words(&self.ends));
         let told = told.with("goes", self.goes.word()).with("prompt", self.prompt.as_str());
-        if self.unseen { told.with("unseen", true) } else { told }
+        let told = if self.unseen { told.with("unseen", true) } else { told };
+        match &self.within {
+            Some(name) => told.with("in", name.as_str()),
+            None => told,
+        }
     }
 
     /// The answer of a computer that knows the question.
@@ -135,6 +142,7 @@ impl Look {
             goes,
             prompt: word("prompt"),
             unseen: told.flag("unseen"),
+            within: told.str("in").map(str::to_owned),
         })
     }
 }

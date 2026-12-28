@@ -1062,6 +1062,18 @@ fn a_folder_that_is_in_the_projects_by_now_is_moved_to_and_none_is_made_of_it_ag
 }
 
 #[test]
+fn a_conversation_of_a_project_goes_to_another_one_that_its_person_chooses() {
+    let within = || Look { agent: "Claude".into(), now: "/Users/ada/Developer/orbit".into(), within: Some("orbit".into()), ..Look::default() };
+    let mut page = Page::turning(four(), within(), None);
+    assert_eq!((page.aim.kind, page.step().as_deref(), page.to()), (Kind::Existing, Some("Choose a Project"), None));
+    page.aim.project(HERE, "/Users/ada/Developer/notes");
+    assert!(page.ready("Move to It"));
+    assert_eq!(page.tells(), "The conversation goes on there. What it changed stays in orbit.");
+    page.aim.project(HERE, "/Users/ada/Developer/orbit");
+    assert_eq!((page.tells().as_str(), page.step().as_deref()), ("The conversation works there now.", Some("Choose Another")));
+}
+
+#[test]
 fn where_nothing_says_which_folder_it_works_in_neither_is_chosen_for_it() {
     let mut page = Page::turning(four(), Look { now: String::new(), ..made(&["photo-names"]) }, None);
     assert!(page.aim.turn.as_ref().unwrap().neither());

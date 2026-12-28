@@ -103,7 +103,9 @@ impl Aim {
             Some(folder) => Some(turn.look.own.iter().position(|own| own.folder == folder)?),
             None => (!turn.look.own.is_empty()).then_some(0),
         };
-        let mut aim = Self { kind: Kind::New, ..Self::at(computer) };
+        // Out of a project it goes to another one, which its person chooses.
+        let kind = if turn.look.within.is_some() && at.is_none() { Kind::Existing } else { Kind::New };
+        let mut aim = Self { kind, ..Self::at(computer) };
         let neither = folder.is_none() && at.is_some() && turn.look.now.is_empty();
         // The project it told is that of the first.
         let of = turn.look.project.clone().filter(|_| at.is_none_or(|at| at == 0) && !neither);
@@ -202,7 +204,13 @@ impl Aim {
                 None => self.new_says(world, there, asked),
             },
             (_, On::Project(root)) if there.gone(root) => return self.existing_says(world, there, asked),
-            (_, On::Project(_)) => Says::plain("The conversation goes on there."),
+            (_, On::Project(_)) if turn.look.within.is_some() && self.goes_on(world, into) == Goes::Stays => {
+                return Says::plain("The conversation works there now.").next("Choose Another", Do::Open(Within::All));
+            }
+            (_, On::Project(_)) => match turn.look.within.as_deref().filter(|name| !name.is_empty()) {
+                Some(name) => Says::plain(&format!("The conversation goes on there. What it changed stays in {name}.")),
+                None => Says::plain("The conversation goes on there."),
+            },
             (_, On::Folder(_)) => Says::plain("Not in your projects yet. It becomes one as it is."),
             _ => return Says::plain("").next("Choose a Project", Do::Open(Within::All)),
         };
@@ -227,7 +235,7 @@ impl Aim {
 
     /// What the button of such a page says.
     pub(super) fn turn_verb(&self) -> &'static str {
-        if matches!((self.kind, &self.on), (Kind::Existing, On::Project(_))) { "Move to It" } else { "Turn into Project" }
+        if matches!((self.kind, &self.on), (Kind::Existing, On::Project(_))) || self.turn.as_ref().is_some_and(|turn| turn.look.within.is_some()) { "Move to It" } else { "Turn into Project" }
     }
 
     /// What it says while its computer sees to that.

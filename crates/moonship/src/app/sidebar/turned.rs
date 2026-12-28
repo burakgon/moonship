@@ -1,7 +1,9 @@
 //! What the strip says at its end of a conversation in its own Terminal,
 //! where Moonship writes nothing (0.50): the folder its agent made while it
 //! has no project, which a press turns into one; and where it goes on since it
-//! has one, with the way back while there is that. A chat says both itself.
+//! has one, with the way back while there is that. A chat of Moonship's own says
+//! both itself; one that shows a Terminal's conversation says only the first,
+//! and where it goes on stands here for it too.
 use super::*;
 use crate::app::{
     look::{fit_path, link_ink},
@@ -86,10 +88,10 @@ impl Bar {
     /// while its agent works, or asks, or something else keeps it there: the
     /// folder may not be done then.
     fn told_turned(&self) -> Option<(u32, Told<'_>)> {
-        let id = self.focus().filter(|&id| self.chat_of(id).is_none() && self.form != Some(true))?;
+        let id = self.focus().filter(|&id| self.chat_of(id).is_none())?;
         let offers = &self.projects.offers;
         let moved = offers.moved(id).map(Told::Moved);
-        let free = || self.facts.contains_key(&id) && self.turn_waits(id).is_none();
+        let free = || self.form != Some(true) && self.facts.contains_key(&id) && self.turn_waits(id).is_none();
         moved.or_else(|| offers.made(id).last().filter(|_| free()).map(Told::Made)).map(|told| (id, told))
     }
 
@@ -312,6 +314,10 @@ mod tests {
             assert_eq!((bar.button_at(x, y), bar.turns()), (Some(Button::TurnBack), Some((8, None))));
             assert!(bar.point_at(Some((x, y))));
             assert_eq!(bar.tip().as_deref(), Some("/home/ada/orbit · rename.py"));
+            // Beside its chat too, which says nothing of it.
+            bar.show_form(Some(true));
+            bar.measure(&mut glyphs(1.));
+            assert_eq!(said(&bar).as_deref(), Some("Goes on in ~/orbit"));
         }
     }
 

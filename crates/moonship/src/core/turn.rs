@@ -305,7 +305,7 @@ const DRAWN: Duration = Duration::from_millis(100);
 /// How many folders are kept of one Terminal.
 const FOLDERS: usize = 8;
 
-const IN_ONE: &str = "It is in a project already.";
+const THERE: &str = "It works there already.";
 const ON_ITS_WAY: &str = "It is on its way to a project already.";
 const NOT_YOURS: &str = "A program can do this for its own Terminal alone.";
 
@@ -405,6 +405,8 @@ impl Core {
         }
         let row = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
         let mut told = J::obj().with("version", 1u64).with("terminal", f64::from(id)).with("row", row.as_str()).with("none", self.without_project(id));
+        // One of a project goes on in another one as well (0.53).
+        told.set("moves", true);
         told.set("folder", self.works_at(id).unwrap_or_default());
         if self.turns.warned.get(&id) == Some(&self.typed_in(id)) {
             told.set("warned", true);
@@ -477,9 +479,6 @@ impl Core {
         if let Some(went) = self.turns.of(id).filter(|went| went.key == key) {
             return Ok(self.turned(went).text());
         }
-        if !self.without_project(id) {
-            return Err(IN_ONE.into());
-        }
         if self.turns.going.get(&id).is_some_and(|(by, _)| *by != client) || self.still_on_its_way(id) {
             return Err(ON_ITS_WAY.into());
         }
@@ -534,7 +533,6 @@ impl Core {
     fn may_go(&self, id: u32, told: &J) -> Result<Option<J>, String> {
         let plan = told.get("plan").filter(|plan| plan.get("folder").is_some()).cloned();
         match &plan {
-            Some(_) if !self.without_project(id) => Err(IN_ONE.into()),
             None if self.turns.of(id).is_none() => Err(NO_WAY_BACK.into()),
             _ => Ok(plan),
         }
@@ -681,9 +679,6 @@ impl Core {
         if let Some(went) = self.turns.of(id).filter(|went| went.key == key) {
             return Ok(self.turned(went).text());
         }
-        if !self.without_project(id) {
-            return Err(IN_ONE.into());
-        }
         let folder = told.str("folder").filter(|folder| folder.starts_with('/')).ok_or(crate::projects::UNKNOWN)?;
         // What stands without a project in just this folder may be the row
         // itself a moment later.
@@ -704,6 +699,11 @@ impl Core {
             }
             (None, None, _) => self.projects.becomes(folder, &its)?,
         };
+        if !new_row && row == its {
+            return Err(THERE.into());
+        }
+        // Only the last way it went is a way back.
+        self.turns.went.retain(|went| went.terminal != id);
         let comes = new_row || told.flag("stays");
         let all: Vec<u32> = self.terminals.keys().copied().filter(|one| !self.aside(*one) && self.layout.opener(*one).is_none()).collect();
         let mut was: Vec<(u32, String)> = Vec::new();
@@ -839,7 +839,16 @@ impl Core {
             self.is_named(id);
             let phase = self.layout.since_of(id);
             self.made_there(id, phase);
+            let leaves = self.turns.going.contains_key(&id) || self.turns.ways.get(&id).is_some_and(|way| way.failed.is_none());
             let Some(went) = self.turns.went.iter_mut().find(|went| went.terminal == id && !went.chat) else { continue };
+            // On its way back it works for a moment too: at going there, which
+            // is no going on, also where it did not get there.
+            if leaves {
+                if let Some((Phase::Works, since)) = phase {
+                    went.at = went.at.max(since + 1);
+                }
+                continue;
+            }
             match phase {
                 // The words it begins with there are no one's.
                 Some((Phase::Works, since)) if since >= went.at && !went.begins => self.went_on(id),
@@ -862,6 +871,11 @@ impl Core {
         if self.layout.workspaces.iter().any(|(one, row)| *row == went.row && went.new_row && !went.was.iter().any(|(was, _)| was == one)) {
             return Err(NO_WAY_BACK.into());
         }
+        // The project it was in was taken out of the list meanwhile.
+        let gone = |row: &str| !row.is_empty() && !went.without.iter().any(|without| without.id == row) && self.projects.row_now(row).is_none();
+        if went.was.iter().any(|(one, row)| *one == id && gone(row)) {
+            return Err(NO_WAY_BACK.into());
+        }
         // A new branch is a piece of work with files of its own: it goes with
         // them, where whoever asks finds nothing changed in it.
         if went.new_row && went.new != New::Branch {
@@ -881,6 +895,7 @@ impl Core {
             }
         }
         self.turns.went.remove(at);
+        self.turns.going.remove(&id);
         self.turns.unnamed.remove(&id);
         if let Some(talk) = &went.talk {
             moved::back(&talk.agent, &talk.before, &talk.now, &went.moved.from);

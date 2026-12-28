@@ -27,6 +27,7 @@ pub(super) const TAKES: Duration = Duration::from_secs(60);
 
 const USE: &str = "Use turn-look TERMINAL, turn TERMINAL KEY WHERE or turn-undo TERMINAL.";
 const IN_ONE: &str = "It is in a project already.";
+const THERE: &str = "It works there already.";
 const HELPER: &str = "A Helper goes with the conversation it helps.";
 /// Of a shell in a folder for files of all kinds.
 const NO_FOLDER: &str = "It stands in no folder of its own";
@@ -88,6 +89,17 @@ impl Stands {
     /// It has no project.
     fn without(&self) -> Result<(), String> {
         if self.told.flag("none") { Ok(()) } else { Err(IN_ONE.into()) }
+    }
+
+    /// The row of the project it is in already.
+    fn within(&self) -> Option<&str> {
+        self.told.str("row").filter(|row| !row.is_empty() && !self.told.flag("none"))
+    }
+
+    /// It can go to a project: it has none, or it is a conversation, which
+    /// goes on in another one as well (0.53).
+    fn goes(&self) -> Result<(), String> {
+        if self.told.flag("moves") && self.kind != Kind::Shell { Ok(()) } else { self.without() }
     }
 
     /// Whether it went nowhere as it became a project's: its agent works where
@@ -254,7 +266,7 @@ const GONE: &str = "That project is not in the list any more.";
 /// `turn-look TERMINAL`.
 fn look(core: &mut UnixStream, id: &str) -> Result<Look, String> {
     let stands = Stands::of(core, id)?;
-    stands.without()?;
+    stands.goes()?;
     let places = Places::read(core)?;
     let now = stands.folder();
     let mut look = Look { now: now.clone(), waits: stands.told.str("waits").unwrap_or_default().to_owned(), ..Look::default() };
@@ -276,6 +288,13 @@ fn look(core: &mut UnixStream, id: &str) -> Result<Look, String> {
                 look.ends = if talks.agent == "claude" { Vec::new() } else { crate::asleep::ends(core, stands.terminal()) };
             }
         }
+    }
+    if let Some(row) = stands.within() {
+        // What it has made in there is that project's: only a folder it made
+        // elsewhere can be one of its own.
+        look.own.retain(|own| own.how == How::Made && places.of(Path::new(&own.folder)).is_none());
+        look.loose.clear();
+        look.within = Some(places.listed.by_id(row).map(|row| row.project.clone()).unwrap_or_default());
     }
     look.project = look.own.first().and_then(|own| places.of(Path::new(&own.folder)));
     Ok(look)
@@ -302,7 +321,7 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
     if stands.way(key).is_some() {
         return agents::follow(core, id, key);
     }
-    stands.without()?;
+    stands.goes()?;
     let places = Places::read(core)?;
     let talks = if stands.kind == Kind::Shell { None } else { Some(Talks::of(&stands)?) };
     let now = talks.as_ref().map_or_else(|| stands.folder(), |talks| talks.now.clone());
@@ -323,17 +342,23 @@ fn turn(core: &mut UnixStream, id: &str, key: &str, told: &str) -> Result<Turned
     if !why.is_empty() {
         return Err(format!("{why}."));
     }
-    if !goal.there(&talks.root) {
+    // Out of one project into another it is there only where it works in that
+    // very folder: one that lies in the other's folder has files of its own.
+    let stays = match stands.within() {
+        Some(row) if matches!(&goal, Goal::Row { id, .. } if id == row) => return Err(THERE.into()),
+        Some(_) => goal.folder() == Some(talks.root.as_str()),
+        None => goal.there(&talks.root),
+    };
+    if !stays {
         talks.can_go(&stands)?;
         may_end(core, &stands, &talks)?;
     }
     // Nobody else has it go anywhere until this is over.
     exchange(core, false, &["turn-begins", id, key])?;
-    let stays = goal.there(&talks.root);
     let made = goal.folder().is_some_and(|folder| talks.made(&places).iter().any(|made| made == folder));
     let (plan, warning) = Plan::ready(core, goal, &talks.title(&stands))?;
     // What becomes a project with all that is in it leaves nothing behind.
-    let loose = if stays { Vec::new() } else { talks.loose(&talks.root, &places) };
+    let loose = if stays || stands.within().is_some() { Vec::new() } else { talks.loose(&talks.root, &places) };
     let plan = Plan { from: talks.root.clone(), loose, stays, ..plan };
     let turned = match stands.kind {
         Kind::Chat => chat(core, &stands, &mut talks, key, &plan, made),

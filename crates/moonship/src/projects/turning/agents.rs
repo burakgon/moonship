@@ -85,6 +85,8 @@ pub(super) fn undo(core: &mut UnixStream, stands: &Stands) -> Result<(), String>
         None if stands.went_nowhere() => return back(core),
         None => {
             awake(core, stands)?;
+            // Until it is there nothing it does is a going on.
+            exchange(core, false, &["turn-begins", &id, &key])?;
             match chat::goes(stands.terminal(), &from)? {
                 Came::There => return back(core),
                 Came::Asks => drop(exchange(core, false, &["turn-waits", &id, &key, "{}"])?),

@@ -78,7 +78,8 @@ impl Viewer {
         use super::menu::TalkDo;
         let route = &self.connection;
         // What has no project can go on in one.
-        if self.turn_item(menu, self.connection.name(), id) {
+        let loose = self.bar.as_ref().and_then(|bar| bar.workspace_of(id)).is_some_and(|ws| ws.temp);
+        if loose && self.turn_item(menu, self.connection.name(), id) {
             menu.rule();
         }
         // Find in the chat, with its key.
@@ -93,6 +94,9 @@ impl Viewer {
             self.account_items(menu, id);
             self.computer_items(view, menu, id);
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
+        }
+        if !loose {
+            self.turn_item(menu, self.connection.name(), id);
         }
         self.kin_items(menu, id);
         // The same conversation in the agent's own program, where it has one,

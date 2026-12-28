@@ -43,6 +43,9 @@ pub(super) struct Turning {
 
 pub(super) const NO_ROOM: &str = "This computer has no room for another task right now.";
 
+/// Of one that is in a project already.
+const MOVE: &str = "Move to Another Project…";
+
 /// What is said where a computer gave no reason of its own.
 fn unsaid(why: String) -> String {
     if why.is_empty() { crate::projects::CHECK.to_owned() } else { why }
@@ -78,7 +81,11 @@ impl Viewer {
     /// folder that can be a project, while it has none.
     fn turnable(&self, computer: &str, id: u32) -> Option<&Workspace> {
         let bar = self.list_named(computer).filter(|bar| bar.projects.ready)?;
-        let ws = bar.workspace_of(id).filter(|ws| ws.temp && bar.root(id) == id)?;
+        let ws = bar.workspace_of(id).filter(|_| bar.root(id) == id)?;
+        // Out of a project it goes on in another one (0.53).
+        if !ws.temp {
+            return (bar.projects.offers.moves && bar.agent_in(id).is_some()).then_some(ws);
+        }
         if bar.kind(id) != Icon::Prompt {
             return Some(ws);
         }
@@ -92,15 +99,16 @@ impl Viewer {
     /// that can turn that folder into one.
     pub(super) fn turnable_in(&self, computer: &str, workspace: &str) -> Option<u32> {
         let bar = self.list_named(computer)?;
+        bar.projects.find(workspace).filter(|ws| ws.temp)?;
         bar.ids().into_iter().find(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace) && self.turnable(computer, id).is_some())
     }
 
     /// "Turn into Project…" in the menus of such a one of any computer, grey
     /// with why where it is not for now. Whether it is there.
     pub(super) fn turn_item(&self, menu: &mut Menu, computer: &str, id: u32) -> bool {
-        let Some(bar) = self.list_named(computer).filter(|_| self.turnable(computer, id).is_some()) else { return false };
+        let Some((bar, ws)) = self.list_named(computer).zip(self.turnable(computer, id)) else { return false };
         let front = computer == self.connection.name();
-        menu.add("Turn into Project…", if front { Offer::Turn(id) } else { Offer::TurnThere(computer.to_owned(), id) });
+        menu.add(if ws.temp { "Turn into Project…" } else { MOVE }, if front { Offer::Turn(id) } else { Offer::TurnThere(computer.to_owned(), id) });
         if !front && !self.answers(computer) {
             // Nobody knows how it stands there.
             menu.key("Not connected");

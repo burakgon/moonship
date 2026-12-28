@@ -232,6 +232,13 @@ the way: send or clear them first. Where Moonship cannot see whether any do, as
 while a list lies over the prompt, the page says so beside what stops, and you
 decide. Undo says it too, and goes on when you press it once more.
 
+**From one project to another** (0.53). A conversation that is in a project can
+go on in another one, or on another branch of its own: **Move to Another
+Project…** in the menu of its chat and of its row. The page is the same, with
+your projects first. What the agent changed stays where it is, in the project it
+leaves, and the page names that one. Undo has the conversation back there for as
+long as nothing was written since.
+
 **A shell** that stands in a folder of its own has it too: that folder becomes a
 project at once, or, where it lies in one, the shell goes to that project. In a
 [general folder](#work-without-a-project) it does not.

@@ -71,6 +71,8 @@ pub struct Offers {
     pub begins: bool,
     /// It takes a conversation without a project into one.
     pub turns: bool,
+    /// And one of a project into another one (0.53).
+    pub moves: bool,
     origins: HashMap<String, Origin>,
     pub arriving: Vec<Arriving>,
     /// Of what has no project, by its id: those in a folder of the person's
@@ -115,7 +117,7 @@ impl Arriving {
 impl Offers {
     pub(super) fn read(body: &str, root: &Value) -> Self {
         let knows = |key: &str| root.get(key).and_then(|n| number(body, n)).is_some_and(|n| n > 0);
-        let mut told = Self { begins: knows("begin"), turns: knows("turns"), ..Self::default() };
+        let mut told = Self { begins: knows("begin"), turns: knows("turns"), moves: root.get("turns").and_then(|n| number(body, n)).is_some_and(|n| n > 1), ..Self::default() };
         for v in array(root, "workspaces").unwrap_or_default() {
             if let (Some(root), Some(origin)) = (text(v, "root"), text(v, "origin").filter(|origin| !origin.is_empty())) {
                 let remotes = array(v, "remotes").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect();
