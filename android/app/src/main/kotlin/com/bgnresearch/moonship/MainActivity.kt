@@ -44,6 +44,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         enableEdgeToEdge()
+        // One made anew by a turn of the device was led there already.
+        if (savedInstanceState == null) intent?.iconLead()?.let { fleet.fromIcon = it }
         resources.configuration.let { fleet.window(it.screenWidthDp to it.screenHeightDp) }
         setContent {
             val fold by posture.collectAsStateWithLifecycle(null)
@@ -61,9 +63,15 @@ class MainActivity : ComponentActivity() {
                 }
                 CompositionLocalProvider(LocalFold provides fold, LocalFleet provides fleet) {
                     ClientWindow(fleet, ::authenticate)
+                    LeadsFromIcon(fleet)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.iconLead()?.let { fleet.fromIcon = it }
     }
 
     override fun onStart() {
@@ -83,7 +91,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!isChangingConfigurations) fleet.foreground(false)
+        if (!isChangingConfigurations) {
+            fleet.tellsIcon(this)
+            fleet.foreground(false)
+        }
         auth?.cancel()
         auth = null
         super.onStop()

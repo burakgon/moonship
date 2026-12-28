@@ -513,6 +513,9 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         if (terminal != null) host.select(terminal)
     }
 
+    /** Where a press on the app's icon leads, until it was gone there. */
+    var fromIcon by mutableStateOf<IconLead?>(null)
+
     /** Whether [host]'s session is what the person looks at: its place is in front and nothing lies over it. */
     fun inFront(host: Computer) = selected === host && tab.holdsWork && panel == null && !locked
 
