@@ -52,7 +52,6 @@ impl Talk {
 mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::composer::Press;
-    use super::super::view::Want;
 
     #[test]
     fn a_goal_says_why_it_goes_on_and_is_ended_with_its_button() {
@@ -66,7 +65,7 @@ mod tests {
         assert_eq!(says(r#"{"text":"all tests pass","met":true}"#), (Some("Goal met: all tests pass".into()), 0));
         assert_eq!(says("null"), (None, 0));
         talk.dock_press(Press::EndGoal);
-        let asked = std::mem::take(&mut talk.wants).into_iter().any(|want| matches!(&want, Want::Send(_, line) if line.contains(r#""do":"goal""#)));
-        assert!(asked);
+        let asked = &talk.asked.last().unwrap().1;
+        assert_eq!((asked.str("do"), asked.str("text")), (Some("goal"), Some("")));
     }
 }
