@@ -671,6 +671,9 @@ pub struct Opened {
     pub noted: HashMap<String, Noted>,
     /// The turn opened last whose steps are still on their way.
     pub coming: Option<String>,
+    /// The card that stands over the field, where a person went to it: the
+    /// oldest that waits stands there else.
+    pub front: Option<String>,
     /// Answers in view as a newer one came: they stay whole.
     pub kept: HashSet<String>,
     pub shows: Steps,
@@ -933,8 +936,10 @@ struct Builder<'a> {
     last: Option<Kind>,
     /// Children of a sub-agent's step, by its id.
     children: HashMap<&'a str, Vec<&'a Item>>,
-    /// The step an open approval asks for.
+    /// The step the card over the field asks for, and those that wait for one
+    /// behind it.
     asked: Option<String>,
+    waits: HashSet<&'a str>,
     /// The sub-agents an open card asks for.
     asking: HashSet<&'a str>,
     /// Whether what is laid out next is one of several sub-agents that have a
@@ -980,10 +985,10 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let (mut turns, placed) = turn::turns(c);
     let known: HashSet<&str> = c.items.iter().filter(|item| item.kind == "turn").map(|turn| turn.id.as_str()).collect();
     let signature = super::line::signed();
-    let asked = asked_step(c);
+    let (asked, waits) = asked_steps(c, opened.front.as_deref());
     let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
     let newest = newest(c);
-    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, asking, grouped: false, wrong: HashSet::new(), newest };
+    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, waits, asking, grouped: false, wrong: HashSet::new(), newest };
     for item in c.items.iter().filter(|item| !c.alone(item)) {
         if item.inside.is_some() || placed.contains(item.id.as_str()) || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
@@ -1446,8 +1451,9 @@ impl<'a> Builder<'a> {
                     self.laid_by(Lay::Thought(room));
                 }
             }
-            // A step an approval still asks for is the card itself.
-            "step" if self.asked.as_deref() == Some(item.id.as_str()) => {}
+            // A step an approval still asks for is the card itself; a sub-agent
+            // that asks stays in sight, and says so.
+            "step" if self.asked.as_deref() == Some(item.id.as_str()) && !is_agent(item) => {}
             "step" => self.step(item, depth, indent),
             "ask" => {
                 if item.str("state") == "open" {
@@ -1592,6 +1598,9 @@ impl<'a> Builder<'a> {
         let ink = if mended::bad(j) && !self.put_right(item) { Ink::Red } else { Ink::Tertiary };
         let agent = is_agent(item).then(|| self.of_agent(item, alone));
         let (icon, ink) = agent.as_ref().map_or((icon, ink), |(icon, ink, ..)| (*icon, *ink));
+        // What waits for an answer goes on with nothing: a press shows its card.
+        let waits = self.waits.contains(item.id.as_str());
+        let (icon, ink, spins) = if waits { (Icon::Question, Ink::Amber, false) } else { (icon, ink, spins) };
         let mut right = vec![];
         if let (Some(add), del) = (j.num("add"), j.num("del")) {
             if add > 0. || del.is_none_or(|d| d == 0.) {
@@ -1603,6 +1612,7 @@ impl<'a> Builder<'a> {
         }
         let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
         match state {
+            "doing" if waits => right.push(("waits for you".to_owned(), Ink::Amber)),
             "doing" => right.extend(super::now::time(self.c.since(item, self.now), self.now).map(|time| (time, Ink::Tertiary))),
             // Its name may say so already.
             "failed" if j.num("exit").is_none() && !item.str("title").starts_with("Tried to ") => right.push(("failed".into(), ink)),
@@ -1669,7 +1679,7 @@ impl<'a> Builder<'a> {
             indent,
             width - indent,
             Body::Step { icon, ink, verb: verb_text, told: about.is_some() && verb != "agent", what, letters: letters(verb), right, depth, opens, open, spins, stop },
-            opens.then(|| Act::Step(item.id.clone())),
+            (opens || waits).then(|| Act::Step(item.id.clone())),
         );
         // A command that runs writes as it runs: its last lines are under
         // it, until it ends or is opened.
@@ -1715,15 +1725,28 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// The step an open approval asks for: the one it names, else the last
-/// step its turn is doing.
-fn asked_step(c: &Conversation) -> Option<String> {
-    let ask = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)).find(|a| a.str("state") == "open" && a.str("of") == "allow")?;
-    if let Some(step) = ask.j.str("step").filter(|s| !s.is_empty()) {
-        return Some(step.to_owned());
-    }
-    let turn = ask.turn.clone().or_else(|| c.running().map(|t| t.id.clone()))?;
-    c.items.iter().rev().find(|i| i.kind == "step" && i.turn.as_deref() == Some(turn.as_str()) && i.str("state") == "doing").map(|i| i.id.clone())
+/// The step the approval over the field asks for, `front` or the oldest that
+/// is open: the one it names, else the last step its turn is doing, of the
+/// sub-agent's own where that asks. And the steps that the others which wait
+/// behind it name.
+fn asked_steps<'a>(c: &'a Conversation, front: Option<&str>) -> (Option<String>, HashSet<&'a str>) {
+    let open: Vec<&Item> = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)).filter(|a| a.str("state") == "open").collect();
+    let Some(at) = open.iter().position(|a| Some(a.id.as_str()) == front).or(open.first().map(|_| 0)) else { return (None, HashSet::new()) };
+    let step = |ask: &&'a Item| ask.j.str("step").filter(|s| !s.is_empty());
+    let shown = open[at];
+    let asked = || {
+        if shown.str("of") != "allow" {
+            return None;
+        }
+        if let Some(step) = step(&shown) {
+            return Some(step.to_owned());
+        }
+        let turn = shown.turn.clone().or_else(|| c.running().map(|t| t.id.clone()))?;
+        let theirs = |step: &&Item| step.inside == shown.inside && !(is_agent(step) && shown.inside.is_none());
+        c.items.iter().rev().find(|i| i.kind == "step" && i.turn.as_deref() == Some(turn.as_str()) && i.str("state") == "doing" && theirs(i)).map(|i| i.id.clone())
+    };
+    let waits = open.iter().enumerate().filter(|(n, _)| *n != at).filter_map(|(_, ask)| step(ask)).collect();
+    (asked(), waits)
 }
 
 /// The name of the file the edits of a turn went into, where it is one.

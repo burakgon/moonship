@@ -228,6 +228,24 @@ mod tests {
         assert_eq!(rows(&over, end, &Opened::default()), ["Worked for 1 m · 3 steps"]);
     }
 
+    /// What a sub-agent asks for is its own step, and stands on the card: the
+    /// sub-agent itself is in sight, also where its step was not told.
+    #[test]
+    fn a_sub_agent_that_asks_for_a_step_stays_in_sight() {
+        let step = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t",{more}}}"#);
+        let told = |inner: &str| {
+            let ask = r#"{"id":"q","kind":"ask","turn":"t","in":"a","at":6,"of":"allow","state":"open","title":"Run this command?","code":"make"}"#;
+            let steps = [step("a", r#""at":3,"verb":"agent","what":"Check the build","state":"doing""#), step("b", &format!(r#""in":"a","at":4,"verb":"run","title":"Runs","what":"make","state":"{inner}""#)), ask.to_owned()].join(",");
+            format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{steps}],"state":{{"asks":["q"]}}}}"#)
+        };
+        let opened = Opened { steps: ["a".to_owned()].into(), ..Opened::default() };
+        for (inner, rows) in [("doing", 1), ("done", 2)] {
+            let built = build(&conversation(&[&told(inner)]), &mut Cache::default(), &opened, 600., 0.);
+            let said: Vec<String> = built.rows.iter().filter(|row| matches!(row.body, Body::Step { .. })).map(words).collect();
+            assert!(said.len() == rows && said[0].starts_with("Check the build ") && said[0].contains(" asks you"), "{inner}: {said:?}");
+        }
+    }
+
     #[test]
     fn a_sub_agent_that_asks_says_so_whatever_is_shut() {
         let ask = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0},{"id":"a","kind":"step","turn":"t","at":2,"verb":"agent","what":"One","state":"doing"},{"id":"b","kind":"step","turn":"t","at":3,"verb":"agent","what":"Two","state":"doing"},{"id":"c","kind":"step","turn":"t","at":4,"verb":"agent","what":"Three","state":"doing"},{"id":"q","kind":"ask","turn":"t","in":"b","at":5,"of":"choose","state":"open"}],"state":{"asks":["q"]}}"#;

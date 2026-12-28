@@ -16,7 +16,7 @@ use super::markdown::{self, Span};
 use super::model::Item;
 use super::preview::{Moved, Preview, Shows};
 use super::text::Ink;
-use super::{lead, preview, sending, text, whose};
+use super::{in_front, lead, preview, sending, text, whose};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -125,7 +125,7 @@ impl Asking {
 
     /// The field for one's own words is left: they stay the answer, beside
     /// what is chosen, or wait there for another time.
-    fn leave(&mut self, stay: bool) {
+    pub(super) fn leave(&mut self, stay: bool) {
         self.writing = false;
         if let Some(own) = self.own.get_mut(self.question) {
             own.on = stay && !own.blank();
@@ -283,15 +283,17 @@ pub const FOLDED: f64 = 50.;
 const ARROW: f64 = 13.;
 const ARROW_ROOM: f64 = 23.;
 
-/// The room the title leaves at its right: to the arrow, and to which of
-/// several questions it is.
-fn beside_title(aside: Option<&str>) -> f64 {
-    ARROW_ROOM + aside.map_or(0., |aside| text::wide(Style::Message, aside) + 10.)
+/// The room the title leaves at its right: to the arrow, to the way to the
+/// other cards that wait, `others` points wide, and to which of several
+/// questions it is.
+fn beside_title((aside, others): (Option<&str>, f64)) -> f64 {
+    ARROW_ROOM + others + aside.map_or(0., |aside| text::wide(Style::Message, aside) + 10.)
 }
 
 impl Laid {
-    /// `aside` says which of several it is, `whose` that it is a sub-agent's.
-    pub fn of(q: &J, aside: Option<&str>, whose: bool, width: f64) -> Laid {
+    /// `aside` says which of several it is, with how wide the way to the other
+    /// cards that wait is; `whose` that it is a sub-agent's.
+    pub fn of(q: &J, aside: (Option<&str>, f64), whose: bool, width: f64) -> Laid {
         let mut title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
         let whose = whose.then(|| {
             title.iter_mut().skip(1).for_each(|(y, _)| *y += whose::HIGH);
@@ -368,21 +370,16 @@ pub fn one_of(ask: &Item, question: usize) -> Option<String> {
     (count > 1).then(|| format!("{number} of {count}"))
 }
 
-/// How many cards wait for an answer, where more than this one do.
-pub fn cards(ask: &Item) -> Option<String> {
-    ask.j.num("cards").filter(|cards| *cards > 1.).map(|cards| format!("1 of {cards}"))
-}
-
 /// What stands beside a question's title in a card `width` wide: what it is
 /// about, in its agent's word or two, and which of several it is. Where they
 /// stand in a row at the card's foot that says both; not so of one `folded`.
 pub fn aside_of(ask: &Item, question: usize, width: f64, folded: bool) -> Option<String> {
     if !folded && in_turn::stand(ask) {
-        return cards(ask);
+        return None;
     }
     let of = ask.j.arr("questions").get(question);
     let about = of.and_then(|of| of.str("header")).map(text::as_is).filter(|header| width >= 460. && header.chars().count() <= 24);
-    let said: Vec<String> = about.into_iter().chain(one_of(ask, question).or_else(|| cards(ask))).collect();
+    let said: Vec<String> = about.into_iter().chain(one_of(ask, question)).collect();
     (!said.is_empty()).then(|| said.join(" · "))
 }
 
@@ -703,11 +700,14 @@ impl Talk {
         due.is_some()
     }
 
-    /// Goes to the question before the one shown, or to the one after it.
+    /// Goes to the question before the one shown, or to the one after it: past
+    /// those of its card to the card that waits there.
     pub(super) fn turn_question(&mut self, later: bool) {
         let Some(at) = self.asking.as_ref().map(|a| a.question) else { return };
-        if let Some(to) = if later { Some(at + 1) } else { at.checked_sub(1) } {
-            self.go_to_question(to);
+        let count = self.open_ask().map_or(0, |ask| ask.j.arr("questions").len());
+        match if later { Some(at + 1).filter(|to| *to < count) } else { at.checked_sub(1) } {
+            Some(to) => self.go_to_question(to),
+            None => self.go_to_card(later),
         }
     }
 
@@ -923,7 +923,8 @@ impl Talk {
         let aside = aside_of(ask, asking.question, f64::from(card.width) / scale, true);
         let asked = title_of(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default(), f64::MAX);
         let begins = asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default();
-        let [edge, begins_at, beside, room] = [16., 26., beside_title(aside.as_deref()), ARROW_ROOM].map(px);
+        let others = in_front::wide(ask);
+        let [edge, begins_at, beside, room] = [16., 26., beside_title((aside.as_deref(), others)), ARROW_ROOM + others].map(px);
         p.fill(card, 18., tint(c.label, if lit { 0x08 } else { 0 }));
         p.text(Rect { x: line.x + begins_at, width: line.width - begins_at - beside, ..line }, &begins, Style::Strong, Align::Start, c.label);
         if let Some(aside) = &aside {
@@ -931,6 +932,7 @@ impl Talk {
         }
         let arrow = px(ARROW);
         p.sized(Rect { x: card.x + card.width - edge - arrow, width: arrow, ..line }, Icon::Up, ARROW, if lit { c.label } else { c.tertiary });
+        in_front::paint(p, t, line, line.x + line.width - px(ARROW_ROOM), ask, self.card_hover.as_ref(), hits);
         hits.push((Pick::Fold, card));
     }
 
@@ -948,7 +950,8 @@ impl Talk {
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
         let aside = aside_of(ask, asking.question, width, false);
         let whose = whose::of(ask);
-        let laid = Laid::of(q, aside.as_deref(), whose.is_some(), width);
+        let others = in_front::wide(ask);
+        let laid = Laid::of(q, (aside.as_deref(), others), whose.is_some(), width);
         let choices = q.arr("choices");
         let shown = Shows::shown(choices, asking.looked);
         let mut moved = asking.moved.to((asking.question, shown));
@@ -959,8 +962,9 @@ impl Talk {
         hits.push((Pick::Fold, Rect { x: arrow.x - px(8.), y: arrow.y - px(8.), width: arrow.width + px(16.), height: arrow.height + px(14.) }));
         if let Some(aside) = &aside {
             let aw = px(text::wide(Style::Message, aside));
-            p.text(Rect { x: right - px(ARROW_ROOM) - aw, width: aw + 2, height: px(20.), ..inner }, aside, Style::Message, Align::Start, c.tertiary);
+            p.text(Rect { x: right - px(ARROW_ROOM + others) - aw, width: aw + 2, height: px(20.), ..inner }, aside, Style::Message, Align::Start, c.tertiary);
         }
+        in_front::paint(p, t, Rect { height: px(20.), ..inner }, right - px(ARROW_ROOM), ask, hover.as_ref(), hits);
         let buttons_y = card.y + card.height - px(14. + 32.);
         let in_turn = InTurn::of(ask, asking, width);
         let foot = buttons_y - px(in_turn.as_ref().map_or(0., InTurn::high));
@@ -1164,13 +1168,15 @@ mod tests {
     #[test]
     fn the_marks_in_a_question_are_read() {
         let words = |laid: &text::Laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
-        // What it is about, and which of several it is or how many wait.
+        // What it is about, and which of several it is: which of the cards
+        // that wait stands at the end of its title, with the way to them.
         let ask = |more: &str| Item::of(J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"choose","questions":[{{"title":"Which?","header":"Layout"}}]{more}}}"#)).unwrap(), 1).unwrap();
         assert_eq!(aside_of(&ask(""), 0, 700., false).as_deref(), Some("Layout"));
         assert_eq!(aside_of(&ask(r#","number":2,"count":3,"cards":2"#), 0, 700., false).as_deref(), Some("Layout · 2 of 3"));
-        assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400., false).as_deref(), Some("1 of 2"));
+        assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400., false), None);
+        assert_eq!(super::super::in_front::said(&ask(r#","cards":2"#)).as_deref(), Some("1 of 2"));
         let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
-        let laid = Laid::of(&q, None, false, 700.);
+        let laid = Laid::of(&q, (None, 0.), false, 700.);
         assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");
         assert!(laid.title[0].1.lines[0].runs.iter().any(|run| run.code && run.text == "draw.rs"));
         assert!(laid.title.len() == 2 && words(&laid.title[1].1).contains("in two") && laid.high() > 40.);
@@ -1244,7 +1250,9 @@ mod tests {
 
         /// The moment a choice is seen in is over.
         fn seen(talk: &mut Talk) -> bool {
-            talk.asking.as_mut().unwrap().due.as_mut().map(|due| *due = Instant::now());
+            if let Some(due) = &mut talk.asking.as_mut().unwrap().due {
+                *due = Instant::now();
+            }
             talk.steps_on()
         }
 

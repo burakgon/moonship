@@ -347,6 +347,7 @@ pub static PLACES: [Place; 36] = [
             row(&[k(RETURN, SHIFT)], "Begin a new line").when("in your own words").return_sends(),
             row(&[RET, k(RETURN, SHIFT)], "Begin a new line").when("in your own words").command_return_sends(),
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the question before, or on again").when("on one of several"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the card that waits before it, or after it").when("where several wait, with nothing written"),
             row(&[k(UP, SHIFT), k(DOWN, SHIFT), k(LEFT, SHIFT), k(RIGHT, SHIFT)], "Move the preview of a choice").when("on a question with previews"),
             row(&[ESC], "Leave your own words, or fold the question and open it again").when("on a question"),
         ],

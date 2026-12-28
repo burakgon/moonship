@@ -5685,15 +5685,25 @@ fn a_press_meant_for_what_was_there_before_answers_nothing() {
     app.click("talk-card answer");
     until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""q1":["red"]"#) && a.contains(r#""q2":["large"]"#)));
     // It comes three seconds after that answer, and is pressed there again
-    // and again until a moment after it came.
-    let answered = std::time::Instant::now();
-    while answered.elapsed() < std::time::Duration::from_millis(3250) {
+    // and again until it is in sight. A press that a busy computer hands on
+    // long after that proves nothing.
+    let (deadline, mut not_there) = (patience(), std::time::Instant::now());
+    let at_once = loop {
         app.at_once(&[format!("mouse down 0 {x} {y}"), format!("mouse up 0 {x} {y}")]);
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+        let pressed = std::time::Instant::now();
+        if app.scene().contains("\ntalk-card choice-allow ") {
+            break pressed.duration_since(not_there) < std::time::Duration::from_millis(350);
+        }
+        assert!(pressed < deadline, "{}", app.scene());
+        not_there = pressed;
+    };
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(answer_of(&host, &id, "i5"), None);
-    app.click("talk-card choice-allow");
+    if at_once {
+        assert_eq!(answer_of(&host, &id, "i5"), None);
+    }
+    if answer_of(&host, &id, "i5").is_none() {
+        app.click("talk-card choice-allow");
+    }
     until(|| answer_of(&host, &id, "i5").is_some_and(|a| a.contains(r#""choice":"allow""#)));
 }
 

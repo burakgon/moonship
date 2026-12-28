@@ -51,7 +51,7 @@ const KEPT_WAITS: Duration = Duration::from_secs(3);
 /// The words and choices of one question, as kept on the disk.
 fn kept_of(print: &str, a: &Asking) -> Option<J> {
     let written = a.own.iter().any(|own| !own.blank()) || a.chosen.iter().any(|c| !c.is_empty());
-    (!print.is_empty() && written).then(|| {
+    written.then(|| {
         J::obj()
             .with("print", print)
             .with("question", a.question)
@@ -372,12 +372,13 @@ impl Talk {
     pub(super) fn written_under_asks(&self) -> Vec<String> {
         let now = self.asking.iter().filter(|a| !a.told || self.is_answering(&a.ask));
         let left = self.left.iter().filter(|left| left.moved.is_none()).map(|left| &left.asking);
-        now.chain(&self.answering).chain(left).map(own_words).filter(|words| !words.is_empty() && !holds(self.own_text(), words)).collect()
+        now.chain(&self.aside).chain(&self.answering).chain(left).map(own_words).filter(|words| !words.is_empty() && !holds(self.own_text(), words)).collect()
     }
 
     /// Lets go of what was written under its questions: it is put aside.
     pub(super) fn forget_asks(&mut self) {
         (self.asking, self.lingering) = (None, None);
+        self.aside.clear();
         self.answering.clear();
         self.left.clear();
         self.card_hits.clear();
@@ -392,6 +393,9 @@ impl Talk {
         if let Some(over) = self.asking.take() {
             let _ = self.carry_or_leave(over, None);
         }
+        for over in std::mem::take(&mut self.aside) {
+            self.went(over);
+        }
         // Nobody will hear whether these were taken.
         for over in std::mem::take(&mut self.answering) {
             self.went(Asking { told: false, ..over });
@@ -405,7 +409,7 @@ impl Talk {
         let Some(path) = self.composer.asks_path() else { return };
         // One answered here too, until its answer was taken.
         let now = self.asking.as_ref().filter(|a| !a.told || self.is_answering(&a.ask));
-        let mut all: Vec<J> = now.into_iter().chain(&self.answering).filter_map(|a| kept_of(&a.print, a)).collect();
+        let mut all: Vec<J> = now.into_iter().chain(&self.aside).chain(&self.answering).filter_map(|a| kept_of(&a.print, a)).collect();
         // One whose words went into the field is kept there alone.
         all.extend(self.left.iter().filter(|left| left.moved.is_none()).filter_map(|left| kept_of(&left.print, &left.asking)));
         let text = if all.is_empty() { String::new() } else { J::obj().with("asks", J::Arr(all)).text() };

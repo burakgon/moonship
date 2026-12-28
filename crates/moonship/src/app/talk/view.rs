@@ -344,6 +344,9 @@ pub struct Talk {
     /// Questions answered here whose card went before their answer was
     /// taken or refused: whole, for one that was refused was never answered.
     pub(super) answering: Vec<super::asking::Asking>,
+    /// Where they were in the cards that wait while another one stands over
+    /// the field.
+    pub(super) aside: Vec<super::asking::Asking>,
     /// The question shown last, a question the agent no longer shows that
     /// stays in sight a moment, and questions that went with what was
     /// chosen and written for them, should they be asked again (0.30.2).
@@ -607,6 +610,7 @@ impl Talk {
             dock_pressed: None,
             typed: None,
             asking: None,
+            aside: vec![],
             answer_sent: None,
             not_taken: None,
             card_hits: vec![],
@@ -1575,6 +1579,13 @@ impl Talk {
 
     /// Does what a press on `hit` does.
     pub fn press(&mut self, hit: &Hit) {
+        // One that waits for an answer brings its card, where another stands
+        // over the field.
+        if let Hit::Act(Act::Step(id)) = hit
+            && let Some(ask) = self.card_of(id)
+        {
+            return self.bring_forward(ask);
+        }
         match hit {
             Hit::Act(Act::Whole(id)) if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) => self.whole_change(&id.clone()),
             Hit::Act(act) => {

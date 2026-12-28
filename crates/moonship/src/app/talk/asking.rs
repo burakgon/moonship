@@ -8,7 +8,7 @@ use super::answers::{AGAIN, LINGERS};
 use super::in_turn::InTurn;
 use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
-use super::{sending, standing, text};
+use super::{in_front, sending, standing, text};
 use super::model::{Conversation, Host, Item};
 use super::view::{COPY_AGAIN, TERMINAL, Talk, Want};
 use crate::app::{
@@ -32,6 +32,8 @@ const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 const ESCAPE: u16 = 0x35;
 const TAB: u16 = 0x30;
+const LEFT: u16 = 0x7b;
+const RIGHT: u16 = 0x7c;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
@@ -80,6 +82,8 @@ pub enum Pick {
     SignIn,
     /// To the step of the sub-agent that asks.
     Whose,
+    /// To the card that waits before this one, or after it.
+    Card(bool),
     /// A file that stayed behind on another computer, to be copied after a
     /// yes, by its place; and the list of them, opened or shut (0.50).
     Tick(usize),
@@ -232,6 +236,9 @@ pub struct Approval {
     beside: String,
     under: Vec<String>,
     folders: Vec<String>,
+    /// How much of the title's first line the way to the others that wait
+    /// takes.
+    others: f64,
     /// Whose it is, where a sub-agent asks, and whether that leads to its
     /// step; and its reason, where that is short.
     whose: Option<(String, bool)>,
@@ -308,19 +315,18 @@ impl Approval {
     pub fn of(ask: &super::model::Item, width: f64) -> Approval {
         let inner = width - 32.;
         let room = inner - 26.;
-        // How many wait stands at the end of the title's first line.
-        let count = super::question::cards(ask).unwrap_or_default();
-        let counted = if count.is_empty() { 0. } else { text::wide(Style::Message, &count) + 16. };
-        let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room - counted);
+        // The way to the others stands at the end of the title's first line.
+        let others = in_front::wide(ask);
+        let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room - others);
         let one = |place: &str| text::as_is(place).replace("␊\n", "␊");
         let folders = folders_of(ask).map(one).collect::<Vec<_>>();
         // The file of an edit; of a command the folder it runs in.
         let place = [ask.str("what"), ask.str("stands")].into_iter().find(|place| !place.is_empty()).unwrap_or_default();
         let place = if folders.is_empty() { one(place) } else { String::new() };
-        let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) + counted <= room;
+        let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) + others <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
         let on = ask.str("on").to_owned();
-        let beside = [on, beside, count].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("   ");
+        let beside = [on, beside].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("   ");
         let mut under = if folders.is_empty() { under } else { folders.iter().map(|folder| text::folder(folder, Style::Message, room)).collect() };
         // Whose a folder is that it asks about, under that folder.
         let of = match ask.str("address") {
@@ -393,7 +399,7 @@ impl Approval {
             (pick, format!("{before}{path}{between}{folder}{after}"), tick.flag("on"))
         });
         let ticks = ticks.collect();
-        Approval { title, beside, under, folders, whose: super::whose::of(ask), says, goes, code, tones, cut: ask.j.flag("cut"), partial, diff: changed, why, names, rows, tall, ticks }
+        Approval { title, beside, under, folders, others, whose: super::whose::of(ask), says, goes, code, tones, cut: ask.j.flag("cut"), partial, diff: changed, why, names, rows, tall, ticks }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -439,15 +445,16 @@ impl Approval {
 }
 
 impl Talk {
-    /// The card the chat asks with now: the oldest open ask.
+    /// The card the chat asks with now: the one in front of those that wait.
     /// A question the agent no longer tells stays a moment (0.30.2).
     pub fn open_ask(&self) -> Option<&super::model::Item> {
         self.live_ask().or_else(|| self.lingering_ask())
     }
 
-    /// The card the chat's program tells now.
+    /// The card the chat's program tells now: the one a person went to, else
+    /// the oldest.
     fn live_ask(&self) -> Option<&super::model::Item> {
-        self.conv.state.arr("asks").iter().filter_map(|id| id.as_str()).find_map(|id| self.conv.get(id)).filter(|i| i.str("state") == "open")
+        self.in_front()
     }
 
     /// Keeps where the person is in the card asked now; a new card starts
@@ -456,6 +463,7 @@ impl Talk {
     /// it was not told, goes on with what was chosen and written for it;
     /// one that went leaves its words in the field (0.30.2).
     pub fn follow_ask(&mut self) {
+        self.front_goes();
         match self.live_ask().cloned() {
             Some(live) => {
                 self.lingering = None;
@@ -487,10 +495,15 @@ impl Talk {
         // drawn: a press there is for nothing.
         self.card_hits.clear();
         if let Some(over) = self.asking.take() {
-            let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
-            if carried.is_some() {
-                self.asking = carried;
-                return;
+            // It waits on, behind the one that stands there now.
+            if !over.told && self.is_live(&over.ask) && now.as_ref().is_some_and(|(id, ..)| *id != over.ask) {
+                self.put_card_aside(over);
+            } else {
+                let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
+                if carried.is_some() {
+                    self.asking = carried;
+                    return;
+                }
             }
         }
         let Some((id, questions, print)) = now else {
@@ -498,6 +511,10 @@ impl Talk {
             self.composer.warning.take_if(|said| said == WAITS);
             return;
         };
+        if let Some(asking) = self.back_at_card(&id, print.as_deref().unwrap_or_default()) {
+            self.asking = Some(asking);
+            return;
+        }
         if let Some(asking) = print.as_deref().and_then(|print| self.taken_up(&id, print)) {
             self.asking = Some(asking);
             return;
@@ -603,10 +620,10 @@ impl Talk {
         if let Some(folder) = ask.j.str("where").filter(|folder| !folder.is_empty() && ask.str("what").is_empty()) {
             shown.to_mut().j.set("stands", self.conv.host.short(folder));
         }
-        // The others that wait behind it.
-        let cards = self.conv.state.arr("asks").len();
-        if cards > 1 {
-            shown.to_mut().j.set("cards", cards);
+        if let Some((card, cards)) = self.nth(&ask.id) {
+            let shown = &mut shown.to_mut().j;
+            shown.set("card", card);
+            shown.set("cards", cards);
         }
         Some(shown)
     }
@@ -853,7 +870,7 @@ impl Talk {
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
         let elsewhere = matches!(pick, Pick::SignIn | Pick::Link(_) | Pick::Copy(_) | Pick::Whose) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
         // Back twice goes back by two, and a step is where it was.
-        elsewhere || !self.on_its_way() && !self.under_the_press() && (matches!(pick, Pick::Back | Pick::Step(_)) || !self.just_came())
+        elsewhere || !self.on_its_way() && !self.under_the_press() && (matches!(pick, Pick::Back | Pick::Step(_) | Pick::Card(_)) || !self.just_came())
     }
 
     /// Whether what the card shows has only just come to its place.
@@ -890,6 +907,7 @@ impl Talk {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
             Pick::Whose => self.go_to_whose(),
+            Pick::Card(later) => self.go_to_card(*later),
             Pick::Ticks => {
                 if let Some(a) = &mut self.asking {
                     a.listed = !a.listed;
@@ -997,6 +1015,14 @@ impl Talk {
                 }
                 return true;
             }
+            // Through the cards that wait, where no words have the arrows.
+            let bare = held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && !key.composing;
+            if bare && matches!(key.code, LEFT | RIGHT) && self.composer.empty() && self.nth(&ask.id).is_some() {
+                if !self.held_back() && !key.repeat {
+                    self.go_to_card(key.code == RIGHT);
+                }
+                return true;
+            }
             return false;
         }
         self.question_key(key, scale)
@@ -1072,9 +1098,10 @@ impl Talk {
                 for (k, words) in a.title.iter().enumerate() {
                     p.text(line(k, 20.), words, Style::Strong, Align::Start, c.label);
                 }
+                in_front::paint(p, t, line(0, 20.), inner.x + inner.width, &ask, hover.as_ref(), &mut hits);
                 if !a.beside.is_empty() {
                     let aw = px(text::wide(Style::Message, &a.beside));
-                    p.text(Rect { x: inner.x + inner.width - aw, width: aw + 2, ..line(0, 20.) }, &a.beside, Style::Message, Align::Start, c.tertiary);
+                    p.text(Rect { x: inner.x + inner.width - px(a.others) - aw, width: aw + 2, ..line(0, 20.) }, &a.beside, Style::Message, Align::Start, c.tertiary);
                 }
                 let mut at = inner.y + px(20. * a.title.len() as f64);
                 if !a.under.is_empty() {
@@ -1251,6 +1278,9 @@ impl Talk {
             if self.folded() {
                 let _ = writeln!(out, "talk-folded {} 0 0 0 0", ask.id);
             }
+            if let Some((card, cards)) = self.nth(&ask.id) {
+                let _ = writeln!(out, "talk-waiting {} 0 0 0 0 {card} of {cards}", ask.id);
+            }
             if let Some((whose, leads)) = self.ask_shown().as_deref().and_then(super::whose::of) {
                 let _ = writeln!(out, "talk-whose {} 0 0 0 0 {whose}{}", ask.id, if leads { " (leads there)" } else { "" });
             }
@@ -1326,6 +1356,7 @@ impl Talk {
                 Pick::Copy(_) => "copy".into(),
                 Pick::SignIn => "sign-in".into(),
                 Pick::Whose => "whose".into(),
+                Pick::Card(later) => if *later { "later" } else { "earlier" }.into(),
                 Pick::Tick(n) => format!("tick-{}", n + 1),
                 Pick::Ticks => "ticks".into(),
             };
@@ -1394,7 +1425,8 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     let at = asking.map_or(0, |a| a.question);
     let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
     let foot = asking.and_then(|a| InTurn::of(ask, a, width)).map_or(0., |in_turn| in_turn.high());
-    Laid::of(&question, aside_of(ask, at, width, false).as_deref(), super::whose::of(ask).is_some(), width).height(said_lines(asking, width).len(), foot)
+    let others = in_front::wide(ask);
+    Laid::of(&question, (aside_of(ask, at, width, false).as_deref(), others), super::whose::of(ask).is_some(), width).height(said_lines(asking, width).len(), foot)
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main
