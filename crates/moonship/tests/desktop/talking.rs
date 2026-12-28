@@ -1190,6 +1190,8 @@ fn what_was_taken_out_of_what_waits_is_put_back_by_undo() {
     undo(&mut app);
     until(|| order(&mut app) == all);
     assert!(!app.scene().contains(" undo | "), "{}", app.scene());
+    // Nor is one for a Stop that has just taken the place of Send.
+    std::thread::sleep(std::time::Duration::from_millis(800));
     app.click("talk-dock stop");
     see(&mut app, "\ntalk-dock clear-all ");
     app.click("talk-dock clear-all");
