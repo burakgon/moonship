@@ -320,6 +320,33 @@ import WebKit
         try await until { chat.shows("chat-page-act") && web(chat) == nil }
     }
 
+    /// In what a sub-agent said it goes by the conversation that this one works for, and opens over its page.
+    @Test func inASubAgentsWordsItGoesByItsConversation() async throws {
+        let chat = try await ScriptedChat(follows: true), place = ChatWithin("s")
+        defer { chat.end() }
+        chat.options = [Self.mode("default")]
+        chat.hello = ["follows": true, "visuals": true]
+        let said = Self.answer("w", Self.line, at: 3).merging(["in": "s"]) { $1 }
+        chat.answers["page s"] = try #""items":"# + String(decoding: JSONSerialization.data(withJSONObject: [said]), as: UTF8.self)
+        chat.answers["visual"] = try Self.told("<p>x<script></script>", runs: true)
+        let agent: [String: Any] = ["type": "Explore", "task": "Draw it.", "opens": true]
+        chat.begin(with: [
+            Self.turn, ["id": "s", "kind": "step", "verb": "agent", "what": "Draw it", "turn": "t", "state": "done", "agent": agent],
+        ])
+        try await chat.reach()
+        try await chat.appear()
+        try await chat.show(ChatHelperPage(host: chat.host, terminal: chat.terminal, chat: chat.feed, place: place))
+        try await until { chat.shows("chat-page-act") }
+        chat.options = [Self.mode("bypass")]
+        chat.queues([])
+        let page = chat.feed.inner(place).visuals.page(Self.page.file)
+        try await until { VisualPool.shared.web(of: page)?.isLoaded == true }
+        chat.fleet.pages = [WorkRoute(.helper(place), chat.terminal, on: chat.host)]
+        try await chat.press("chat-page")
+        #expect(chat.fleet.openPages.map(\.page) == [.helper(place), .visual(Self.page)])
+        try await chat.leavePage()
+    }
+
     /// One in which no script runs is drawn by itself, and none does, whatever it holds.
     @Test func inAPageWithoutAScriptNoneRuns() async throws {
         let chat = try await chat(

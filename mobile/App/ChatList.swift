@@ -748,6 +748,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         #endif
         feed.visuals.opens = { [weak self] page in
             guard let self else { return }
+            // In what a sub-agent said it opens over the page of that.
+            if let leads = self.feed.leads { return leads(.visual(page)) }
             self.fleet.open(.visual(page), of: self.terminal.id, on: self.host)
         }
         observe()

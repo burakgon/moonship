@@ -344,7 +344,7 @@ final class ChatFeed {
             session.disconnect()
             ready = false
             keeping.told(self)
-            visuals.goes(by: visualTerms)
+            pagesGo()
             return
         }
         begins()
@@ -715,7 +715,14 @@ final class ChatFeed {
         stands()
         complete()
         keeping.told(self)
-        visuals.goes(by: visualTerms)
+        pagesGo()
+    }
+
+    /// What its pages go by, and those of what was opened of it.
+    private func pagesGo() {
+        let terms = visualTerms
+        visuals.goes(by: terms)
+        for one in inner { one.feed.visuals.goes(by: terms) }
     }
 
     private var visualTerms: VisualPages.Terms {
@@ -761,7 +768,7 @@ final class ChatFeed {
     /// The files its answers name in plain words.
     @ObservationIgnored private(set) lazy var linked = ChatLinked(session)
     /// The pages its answers show.
-    @ObservationIgnored private(set) lazy var visuals = VisualPages(session)
+    @ObservationIgnored private(set) lazy var visuals = VisualPages(session, of: outer?.visuals)
     @ObservationIgnored let read = ChatRead()
     /// The words after which the line "New" stands.
     private(set) var newAfter: ChatLeftOff.Place?

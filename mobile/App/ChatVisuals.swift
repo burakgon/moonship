@@ -170,11 +170,15 @@ final class VisualPages {
     private var kept: (chat: String, home: UUID)? { if let chat, let home { (chat, home) } else { nil } }
     @ObservationIgnored private var writes: Task<Void, Never>?
     @ObservationIgnored private let session: ChatSession
+    /// Those of the conversation that these stand in a step of, as what a sub-agent said: what holds there
+    /// holds here.
+    @ObservationIgnored private weak var outer: VisualPages?
     /// Nothing is asked while neither the chat is in front nor one of them, large.
     @ObservationIgnored var inFront = false { didSet { if inFront, !oldValue { ask() } } }
 
-    init(_ session: ChatSession) {
-        self.session = session
+    init(_ session: ChatSession, of outer: VisualPages? = nil) {
+        (self.session, self.outer) = (session, outer)
+        if let outer { terms = outer.terms }
         VisualDoor.shared.knows(self)
     }
 
@@ -191,7 +195,7 @@ final class VisualPages {
     func stand(_ page: VisualPage) -> Stand {
         if let why = page.why { return .why(why) }
         if let drawn = page.drawn {
-            guard drawn.runs, !lets, !terms.full else { return .drawn(drawn) }
+            guard drawn.runs, !lets, outer?.lets != true, !terms.full else { return .drawn(drawn) }
             switch VisualDoor.shared.way {
             case .stands: return .drawn(drawn)
             case .coming: return .coming
@@ -263,6 +267,7 @@ final class VisualPages {
         lets = true
         if let chat { VisualScripts.lets.insert(chat) }
         turns()
+        outer?.letThem()
     }
 
     // MARK: Asking for them
