@@ -175,6 +175,9 @@ pub struct Whole {
     pub html: String,
     /// Whether a script runs in it, as its computer says.
     pub runs: bool,
+    /// Its file was not there yet at the press: its person may be elsewhere
+    /// by now.
+    pub late: bool,
 }
 
 /// What comes next of a page that was asked for.
@@ -250,7 +253,7 @@ impl Pages {
                 if let Some(next) = told.num("next") {
                     return Next::Ask(wanted(file).with("stamp", stamp).with("from", next));
                 }
-                let page = Whole { shown: coming.shown.clone(), stamp: stamp.to_owned(), html: std::mem::take(&mut coming.html), runs: told.flag("runs") };
+                let page = Whole { shown: coming.shown.clone(), stamp: stamp.to_owned(), html: std::mem::take(&mut coming.html), runs: told.flag("runs"), late: coming.tries > 0 };
                 self.of.remove(file);
                 return Next::Open(Box::new(page));
             }
@@ -437,7 +440,7 @@ mod tests {
     }
 
     fn whole(html: &str, stamp: &str) -> Next {
-        Next::Open(Box::new(Whole { shown: shown(), stamp: stamp.into(), html: html.into(), runs: false }))
+        Next::Open(Box::new(Whole { shown: shown(), stamp: stamp.into(), html: html.into(), runs: false, late: false }))
     }
 
     fn shown() -> Shown {
@@ -474,6 +477,11 @@ mod tests {
         pages.begin("x1", &shown());
         assert_eq!(pages.told("a.html", &gone, false, now), Next::Nothing);
         assert!(pages.opens("a.html"));
+        // One that came by asking again says so, and is on its card then too.
+        pages.begin("x1", &shown());
+        assert_eq!(pages.told("a.html", &gone, true, now), Next::Later(LATER[0]));
+        let Next::Open(page) = pages.told("a.html", &answer(J::obj().with("stamp", "s").with("html", "<p>1")), true, now) else { panic!("no page") };
+        assert!(page.late && pages.opens("a.html"));
     }
 
     #[test]

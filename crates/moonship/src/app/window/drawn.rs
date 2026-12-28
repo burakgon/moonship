@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn a_page_that_opens_large_is_a_file_for_its_owner_alone_and_goes_after_a_week() {
         let folder = std::env::temp_dir().join(format!("ms-pages {}", std::process::id()));
-        let page = |file: &str, html: &str| Whole { shown: Shown { file: file.into(), title: "Latency".into(), at: 0 }, stamp: "a".into(), html: html.into(), runs: false };
+        let page = |file: &str, html: &str| Whole { shown: Shown { file: file.into(), title: "Latency".into(), at: 0 }, stamp: "a".into(), html: html.into(), runs: false, late: false };
         let one = kept(&folder, &page("latency-7c1e.html", "<head><p>1"), ":root{}").unwrap();
         let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!((mode(&folder), mode(&one)), (0o700, 0o600));
