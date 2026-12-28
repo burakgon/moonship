@@ -338,6 +338,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
             is ChatAsk.Question -> QuestionCard(room, ask, true, CardKeys(), Modifier) {}
             is ChatAsk.Form -> FormCard(room, ask, true, CardKeys(), Modifier) {}
             is ChatAsk.Link -> LinkCard(room, ask, true, CardKeys(), Modifier) {}
+            is ChatAsk.Secret -> SecretCard(room, ask, true, CardKeys(), Modifier) {}
             null -> GoingOn(room, true, Modifier) {}
         }
     }

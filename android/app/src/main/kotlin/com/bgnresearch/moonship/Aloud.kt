@@ -136,7 +136,7 @@ internal class AloudSpeech private constructor(
 
         fun told(language: String?) = AloudSpeech(text.toString(), runs, blocks, language)
 
-        fun blocks(all: List<MdBlock>, path: List<Int>) = all.forEachIndexed { at, block ->
+        fun blocks(all: List<MdBlock>, path: List<Int>): Unit = all.forEachIndexed { at, block ->
             val here = path + at
             when (block) {
                 is MdBlock.Paragraph -> paragraph(block.spans, here)

@@ -14,17 +14,17 @@ import com.bgnresearch.moonship.kit.Type
 import org.json.JSONObject
 
 /** What a search came upon, as its computer counted it (0.52): places in files, or files alone; [more] where it stopped before the end. */
-internal data class Found(val count: Int, val files: Boolean, val more: Boolean) {
+internal data class SearchFound(val count: Int, val files: Boolean, val more: Boolean) {
     @Composable
     fun said(): String = if (more) t(if (files) R.string.found_files_more else R.string.found_results_more, count)
         else pluralStringResource(if (files) R.plurals.chat_files else R.plurals.chat_results, count, count)
 
     companion object {
-        fun of(step: JSONObject): Found? {
+        fun of(step: JSONObject): SearchFound? {
             val found = step.optJSONObject("found") ?: return null
             fun count(name: String) = (found.opt(name) as? Number)?.toLong()?.takeIf { it >= 0 }?.coerceAtMost(999_999)?.toInt()
             val hits = count("hits")
-            return Found(hits ?: count("files") ?: return null, hits == null, found.opt("more") == true)
+            return SearchFound(hits ?: count("files") ?: return null, hits == null, found.opt("more") == true)
         }
     }
 }
@@ -42,12 +42,12 @@ internal data class ListStep(val done: Int, val of: Int, val changed: List<Pair<
 
         /** What became of one: the word before it; none for a word of a later computer. */
         fun word(how: String): Int? = when (how) {
-            "done" -> R.string.list_done
-            "doing" -> R.string.list_doing
-            "added" -> R.string.list_added
-            "next" -> R.string.list_next
-            "renamed" -> R.string.list_renamed
-            "removed" -> R.string.list_removed
+            "done" -> R.string.todo_done
+            "doing" -> R.string.todo_doing
+            "added" -> R.string.todo_added
+            "next" -> R.string.todo_next
+            "renamed" -> R.string.todo_renamed
+            "removed" -> R.string.todo_removed
             else -> null
         }
     }
@@ -64,7 +64,7 @@ internal fun ListChanges(item: ChatItem) {
             val words = visible(text, breaks = false)
             NameText(if (word == null) words else t(word, words), Modifier.padding(vertical = 3.dp), color = ink.muted, style = Type.second)
         }
-        if (list.more > 0) NameText(t(R.string.list_more, list.more), Modifier.padding(vertical = 3.dp), color = ink.muted, style = Type.second)
+        if (list.more > 0) NameText(t(R.string.todo_more, list.more), Modifier.padding(vertical = 3.dp), color = ink.muted, style = Type.second)
     }
 }
 

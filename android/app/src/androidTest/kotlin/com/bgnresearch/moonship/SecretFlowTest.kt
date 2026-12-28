@@ -26,7 +26,7 @@ internal class SecretFlowTest {
         stage.main { stage.chat.asks(card("s1")) }
         stage.seen("secret-s1")
         assertTrue(stage.reads("To publish orbit 2.1.") && stage.reads("Open npmjs.com"))
-        stage.shows("card", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.SIDEWAYS)
+        stage.shows("card", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK, ChatStage.SIDEWAYS)
         stage.settles()
         ui.onNodeWithTag("secret-save").assertIsNotEnabled()
         ui.onNodeWithTag("secret-field-NPM_TOKEN").performTextInput("hunter2")

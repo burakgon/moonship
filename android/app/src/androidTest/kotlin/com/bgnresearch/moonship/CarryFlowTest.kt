@@ -20,7 +20,7 @@ internal class CarryFlowTest {
         stage.main { stage.room.carrying.ask(CarryTo.Account(AgentProfile("claude@work", "claude", name = "Work")), stopped = true) }
         stage.seen("carry-ask")
         assertTrue(stage.reads("Continue as Work?"))
-        stage.shows("question", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.SIDEWAYS)
+        stage.shows("question", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK, ChatStage.SIDEWAYS)
         stage.settles()
         stage.tap("carry-continue")
         ui.waitUntil("it is asked for", 5_000) { stage.chat.heard("carry").isNotEmpty() }
@@ -29,7 +29,7 @@ internal class CarryFlowTest {
         assertTrue(asked.getBoolean("go"))
         tells("""{"carry":{"to":"studio","of":"computer","at":"sends","part":0.4}}""")
         stage.seen("carry-stay")
-        stage.shows("way")
+        stage.shows("way", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK)
         tells("""{"carried":{"to":"Work","of":"account","profile":"claude@work","session":"s2","at":5}}""")
         stage.seen("carry-open")
         assertTrue(stage.reads("Goes on as Work."))
@@ -42,7 +42,7 @@ internal class CarryFlowTest {
         var sent = 0
         stage.main { assertTrue(stage.room.carrying.asksWhere { sent++ }) }
         stage.seen("carry-where")
-        stage.shows("where")
+        stage.shows("where", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK)
         assertEquals(0, sent)
         stage.settles()
         stage.tap("carry-send-here")

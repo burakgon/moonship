@@ -85,6 +85,8 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
         /** The phone in light and dark, a narrow one in Turkish, and large words. */
         val LOOKS = arrayOf(Look(), Look("dark"), Look("light", "tr", 360, 780), Look("dark", "en", 411, 860, 1.5f))
         val WIDE = Look("light", "en", 840, 700)
+        /** The same in the dark. */
+        val WIDE_DARK = Look("dark", "en", 840, 700)
         fun item(json: String) = JSONObject(json)
         /** What the chat does since some moments. */
         fun phase(name: String): JSONObject = JSONObject().put("phase", name).put("turn", JSONObject().put("began", System.currentTimeMillis() - 40_000))

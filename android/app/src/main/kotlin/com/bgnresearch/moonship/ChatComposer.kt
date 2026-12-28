@@ -153,7 +153,8 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
         }
         when {
             unknown() -> Unit
-            command == null && room.carrying.asksWhere { send(now, after) } -> Unit
+            // Words for a card answer what is asked here, and are no message.
+            command == null && (!now || room.instead == null) && room.carrying.asksWhere { send(now, after) } -> Unit
             command == null -> room.send(now)
             else -> run(command.first, command.second, command.first.name)
         }

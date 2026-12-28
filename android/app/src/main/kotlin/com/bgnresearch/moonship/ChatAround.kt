@@ -35,6 +35,7 @@ import com.bgnresearch.moonship.bridge.ChatWait
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.AskPlane
 import com.bgnresearch.moonship.kit.AtFirstLine
+import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Net

@@ -387,7 +387,7 @@ internal fun stepEnd(room: ChatRoom, item: ChatItem): Pair<String, Color>? {
     if (item.state == "failed") return t(R.string.chat_failed) to ink.danger
     if (item.state == "stopped") return t(R.string.chat_stopped) to ink.muted
     if (item.state == "refused") return t(R.string.chat_refused) to ink.muted
-    val told = remember(item) { Found.of(json) }
+    val told = remember(item) { SearchFound.of(json) }
     if (told != null) return told.said() to ink.muted
     val list = remember(item) { ListStep.of(json) }
     if (list != null && list.of > 0) return "${list.done}/${list.of}" to ink.muted

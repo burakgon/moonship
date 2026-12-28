@@ -89,8 +89,9 @@ private fun Reader.facts(): Facts {
     val revision = long()
     verify(questions in 1..128 && revision != 0L)
     // What is asked, in words, where the computer tells them (0.52).
-    val elsewhere = remaining >= 8 && int() == 1
-    return base.copy(openAsyncQuestions = questions, questionRevision = revision, elsewhere = elsewhere, asksFor = if (remaining > 0) string() else "")
+    val told = remaining >= 8
+    val elsewhere = told && int() == 1
+    return base.copy(openAsyncQuestions = questions, questionRevision = revision, elsewhere = elsewhere, asksFor = if (told) string() else "")
 }
 
 private fun Reader.pane(depth: Int): Pane {

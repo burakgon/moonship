@@ -26,13 +26,13 @@ internal class AroundFlowTest {
         assertTrue(stage.there("wait-w3") && !stage.there("wait-w4") && stage.reads("(and 2 more)"))
         assertTrue(stage.reads("Codex asks: Which colour?"))
         assertFalse("no card comes by itself", stage.there("helper-r1"))
-        stage.shows("lines", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.SIDEWAYS)
+        stage.shows("lines", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK, ChatStage.SIDEWAYS)
         stage.tap("wait-done-w1")
         ui.waitUntil("it is done", 5_000) { stage.chat.heard("waited").isNotEmpty() }
         assertEquals("w1", stage.chat.heard("waited").single().getString("id"))
         stage.tap("helpers-show")
         stage.seen("helper-r1")
-        stage.shows("card")
+        stage.shows("card", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK)
         ui.onNodeWithTag("helper-field").performTextInput("Blue")
         stage.tap("helper-send")
         ui.waitUntil("it is answered", 5_000) { stage.chat.heard("answer").isNotEmpty() }

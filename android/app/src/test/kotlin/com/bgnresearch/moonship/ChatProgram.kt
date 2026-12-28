@@ -261,7 +261,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
                 say(numbered().put("gone", JSONArray(listOf(id))))
                 tellState()
             }
-            "answer" -> {
+            // What an agent asks that the chat's own began is none of the chat's items.
+            "answer" -> if ((tells?.optJSONArray("helpers")?.toString().orEmpty()).contains("\"" + request.getString("ask") + "\"")) Unit else {
                 val ask = items.getValue(request.getString("ask"))
                 when (ask.getString("state")) {
                     "open" -> Unit

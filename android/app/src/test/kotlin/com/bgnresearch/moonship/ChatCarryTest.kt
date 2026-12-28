@@ -35,12 +35,19 @@ class ChatCarryTest {
         assertNull(carrySays(null, null))
         assertEquals(R.string.carried_as to listOf(CarryAct.Open), carrySays(null, carried)!!.let { it.words to it.acts })
         assertEquals(R.string.carry_waits, carrySays(there("waits"), carried)!!.words)
-        assertNull("one that names no conversation cannot be opened", ChatCarried.of(JSONObject("""{"to":"Work","of":"account"}""")))
+    }
+
+    @Test fun oneThatNamesNoConversationCannotBeOpened() = played(folder.root) {
+        val phone = phone()
+        program.tells = JSONObject("""{"carried":{"to":"Work","of":"account"},"carry":{"to":"studio","of":"computer","at":"sends","part":0.4}}""")
+        program.tellState()
+        assertNull(phone.line.state!!.carried)
+        assertEquals(there("sends").copy(part = .4), phone.line.state!!.carry)
     }
 
     @Test fun whatMayHoldAKeyGoesOnlyWhereItIsNamed() {
         val plain = JSONObject(carryOrder("", 7, "studio", null))
-        assertEquals("""{"on":"","terminal":7}""", plain.getJSONObject("from").toString())
+        assertEquals("" to 7, plain.getJSONObject("from").let { it.getString("on") to it.getInt("terminal") })
         assertFalse(plain.has("private") || plain.has("go") || plain.getJSONObject("to").has("profile"))
         val order = JSONObject(carryOrder("", 7, "studio", "claude@work", listOf(".env"), go = true))
         assertEquals("""[".env"]""", order.getJSONArray("private").toString())
