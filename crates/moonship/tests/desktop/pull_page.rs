@@ -1987,7 +1987,7 @@ fn a_right_press_on_a_pull_requests_row_offers_what_can_be_done_with_it() {
     app.still();
     let (x, y) = app.center_of("pulls row #119");
     let menu = app.menu_of("pulls row #119");
-    assert_eq!(menu, ["Open", "Start a Workspace on This Branch", "Review", "Copy Link", "Open on GitHub"]);
+    assert_eq!(menu, ["Open", "Start a Workspace on This Branch", "Review", "Add to Chat", "Copy Link", "Open on GitHub"]);
     let scene = app.scene();
     assert!(scene.contains(&format!("\nmenu shown {x} {y} ")), "{x} {y}: {scene}");
     assert!(scene.lines().any(|line| line.starts_with("pulls row #119 ") && line.contains(" chosen ")), "{scene}");

@@ -246,7 +246,7 @@ fn a_clone_that_does_not_end_gives_back_all_that_was_written_and_its_terminal_cl
         assert!(coming(&host).is_empty());
         // Nothing of it stays among the conversations.
         let chats = host.0.join(".local/state/moonship/chats");
-        assert_eq!(fs::read_dir(&chats).map_or(0, |all| all.flatten().filter(|one| one.path().extension().is_some_and(|e| e == "jsonl")).count()), 0);
+        until(|| fs::read_dir(&chats).map_or(0, |all| all.flatten().filter(|one| one.path().extension().is_some_and(|e| e == "jsonl")).count()) == 0);
     }
 }
 

@@ -624,7 +624,18 @@ fn a_chat_that_went_goes_on_there_after_a_restart_and_from_the_list() {
         ms.ok(&["close", &id]);
         let [now, _] = told(&ms, agent).pop().unwrap();
         for of in [&before, &now] {
-            let opened = ms.ok(&["projects", "resume", agent, of, "chat"]);
+            // Its program ends in a moment, and runs on elsewhere until then.
+            let resume = ["projects", "resume", agent, of, "chat"];
+            let ends = Instant::now() + Duration::from_secs(10);
+            let opened = loop {
+                let out = ms.run(&resume);
+                if out.status.success() {
+                    break String::from_utf8(out.stdout).unwrap();
+                }
+                let said = String::from_utf8_lossy(&out.stderr).into_owned();
+                assert!(said.contains("running outside Moonship") && Instant::now() < ends, "{agent}: {said}");
+                std::thread::sleep(Duration::from_millis(50));
+            };
             let id = number(&opened, "terminal").unwrap().to_string();
             let (_, first) = comes_to(&ms, &id, |first| first.contains(r#""text":"hello""#));
             assert!(in_project(&ms, &id, &folder) && first.contains(&format!(r#""folder":"{place}""#)), "{agent}: {first} {:?}", listed(&ms));

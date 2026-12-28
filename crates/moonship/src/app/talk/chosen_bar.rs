@@ -43,12 +43,11 @@ impl Does {
     }
 
     pub fn tip(self) -> &'static str {
-        let linux = cfg!(target_os = "linux");
         match self {
-            Does::Quote if linux => "Quote these words in the message (Ctrl+Shift+L)",
+            Does::Quote if cfg!(target_os = "linux") => "Quote these words in the message (Ctrl+Shift+L)",
             Does::Quote => "Quote these words in the message (⇧⌘L)",
             Does::Aside => "Ask about these words beside the chat; its agent does not hear of it",
-            Does::Copy if linux => "Copy (Ctrl+C)",
+            Does::Copy if cfg!(target_os = "linux") => "Copy (Ctrl+C)",
             Does::Copy => "Copy (⌘C)",
         }
     }
