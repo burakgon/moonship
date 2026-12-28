@@ -1071,7 +1071,7 @@ impl Follow {
             let item = said_with(ask, words, "sending");
             let id = item.str("id").unwrap_or_default().to_owned();
             self.events.push(Event::Set(item));
-            let message = Message { id: &id, key: "", text: words, files: &[], steer: false };
+            let message = Message { id: &id, key: "", text: words, files: &[], steer: false, person: true };
             self.send(&message)?;
         }
         Ok(true)

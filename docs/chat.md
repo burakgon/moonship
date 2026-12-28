@@ -650,8 +650,10 @@ STATE:
                                           over its field. With `take` it goes on in the chat: the client puts `text`
                                           under what stands in its field and asks for `take` with it. Without, only the
                                           screen tells of it, broken over its rows, and a client leads to the Terminal
-     "proposes":"run the tests"?,         what Claude Code proposes in its empty prompt to say next (0.49): a client
-                                          shows it in its own empty field, where one key or touch takes it
+     "proposes":"run the tests"?,         what Claude Code proposes in its empty prompt to say next (0.49), and in a chat
+                                          of its own what it guesses once a turn a person began is over (0.51), until
+                                          the next message or turn: a client shows it in its own empty field, where one
+                                          key or touch takes it
      "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
                                           failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
                                           `turn` items neither `began` nor `ms`. Its options are "model", always
@@ -1912,6 +1914,15 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      once Claude Code could put it there
     {"key","do":"option","id":"thinking","value":"on|off"}           Claude Code thinks before it answers, or not; kept in
                                                                      the head as `thinking`
+    {"key","do":"option","id":"fast","value":"on|off"}               the same model answers sooner and costs more (0.51),
+                                                                     where the model has it: "Fast Mode" of Claude Code
+                                                                     and of Codex. A note says why where it was asked
+                                                                     for and not given
+    {"key","do":"option","id":"ultracode","value":"on|off"}          Claude works with many agents by itself (0.51), where
+                                                                     Claude Code has it for the model. Both are switches
+                                                                     beside the model, `shown` ("Fast", "Ultracode")
+                                                                     while on, kept in the head by their names, and hold
+                                                                     for this conversation and its copies alone
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
                                                                      (0.29), and of Pi (0.38): a new conversation
                                                                      begins, said by a note;

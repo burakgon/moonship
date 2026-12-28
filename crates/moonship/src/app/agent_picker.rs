@@ -157,9 +157,33 @@ pub struct Held {
     pub options: [Option<Offered>; 2],
     /// Where its agent told no models: what stands in for them.
     pub instead: Option<Instead>,
-    /// Since 0.30: whether it thinks, where its agent switches that on and
-    /// off; a switch under Effort, with its key.
-    pub thinking: Option<bool>,
+    /// What its agent switches on and off for it, under Effort: whether it
+    /// thinks, with its key (0.30), and with Claude Code whether it answers
+    /// faster and works with many agents (0.51).
+    pub switches: Vec<Switch>,
+}
+
+/// A switch of a chat: its option there, its name, whether it is on, and what
+/// that means where the chat says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Switch {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    pub about: Option<String>,
+}
+
+/// Those of the options of a chat, in this order.
+const SWITCHES: [&str; 3] = ["thinking", "fast", "ultracode"];
+
+impl Switch {
+    /// The option `id` of `options` where it is one that may be turned.
+    fn of(options: &[crate::chat::js::J], id: &str) -> Option<Switch> {
+        let option = options.iter().find(|option| option.str("id") == Some(id) && !option.flag("locked"))?;
+        let choice = |value: &str| option.arr("choices").iter().find(|choice| choice.str("id") == Some(value));
+        let (on, _) = (choice("on")?, choice("off")?);
+        Some(Switch { id: id.to_owned(), name: option.str("name")?.to_owned(), on: option.str("value") != Some("off"), about: on.str("about").map(str::to_owned) })
+    }
 }
 
 /// What stands in where the chat's agent told no models (0.29): what a
@@ -233,12 +257,8 @@ impl Held {
             }
         }
         let open = options.iter().flatten().any(|option| !option.locked && !option.choices.is_empty());
-        let thinking = state.arr("options").iter().find(|option| option.str("id") == Some("thinking") && !option.flag("locked")).filter(|option| {
-            let has = |v: &str| option.arr("choices").iter().any(|choice| choice.str("id") == Some(v));
-            has("on") && has("off")
-        });
-        let thinking = thinking.map(|option| option.str("value") != Some("off"));
-        (open || instead.is_some() || thinking.is_some()).then_some(Self { terminal, agent, account, profile, options, instead, thinking })
+        let switches: Vec<Switch> = SWITCHES.iter().filter_map(|id| Switch::of(state.arr("options"), id)).collect();
+        (open || instead.is_some() || !switches.is_empty()).then_some(Self { terminal, agent, account, profile, options, instead, switches })
     }
 
     /// The line that says what stands in for the models its agent did not
@@ -545,8 +565,8 @@ enum Part {
     Found(usize),
     Model(String),
     Effort(String),
-    /// The Thinking switch of a chat that runs (0.30).
-    Thinking,
+    /// A switch of a chat that runs (0.30).
+    Switch(usize),
     /// The tick that makes what is chosen the profile's own.
     Default,
     /// What the profile starts with besides, whose tip says all of it; and
@@ -594,8 +614,8 @@ struct Layout {
     add: Option<Rect>,
     models: Vec<(Choice, Rect)>,
     efforts: Vec<(Choice, Rect)>,
-    /// The Thinking switch's row, under the efforts.
-    thinking: Option<Rect>,
+    /// The rows of the switches, under the efforts.
+    switches: Vec<Rect>,
     /// The effort column holds the one "Default" that is sent, where the
     /// model chosen offers no efforts: nothing to press.
     efforts_fixed: bool,
@@ -704,9 +724,9 @@ pub struct AgentPicker {
     /// the value it told before.
     held: RefCell<Option<Held>>,
     sent: RefCell<[Option<(String, String)>; 2]>,
-    /// Thinking as it was pressed, and as the chat told it before: it holds
-    /// the same way (0.30).
-    thinking_sent: RefCell<Option<(bool, bool)>>,
+    /// Each switch as it was pressed, and as the chat told it before: it
+    /// holds the same way (0.30).
+    switched: RefCell<Vec<(String, bool, bool)>>,
     /// The main area it keeps to, as the window last told it, and how far
     /// its middle is scrolled where it is too high for its place.
     within: Cell<Rect>,
@@ -856,7 +876,7 @@ impl AgentPicker {
             moved: None,
             held: RefCell::new(None),
             sent: RefCell::new([None, None]),
-            thinking_sent: RefCell::new(None),
+            switched: RefCell::default(),
             within: Cell::new(Rect::default()),
             scroll: Cell::new(0),
             gone: Cell::new(false),
@@ -913,13 +933,13 @@ impl AgentPicker {
                 _ => *sent = None,
             }
         }
-        let mut thinking = self.thinking_sent.borrow_mut();
-        if let Some((pressed, was)) = *thinking {
-            match &mut fresh.thinking {
-                Some(on) if *on == was => *on = pressed,
-                _ => *thinking = None,
+        self.switched.borrow_mut().retain(|(id, pressed, was)| match fresh.switches.iter_mut().find(|switch| switch.id == *id) {
+            Some(switch) if switch.on == *was => {
+                switch.on = *pressed;
+                true
             }
-        }
+            _ => false,
+        });
         *self.held.borrow_mut() = Some(fresh);
     }
 
@@ -1805,9 +1825,9 @@ impl AgentPicker {
         let effort = Rect { x: effort_x, y: 0, width: px(EFFORT), height: 0 };
         let need = |rows: Vec<(Choice, Rect)>| rows.last().map_or(0, |(_, r)| r.y + r.height) + px(PAD);
         let least = px(PAD + HEADING) + px(OPTION + GAP) * OPTIONS as i32 + px(PAD);
-        let thinks = self.held.borrow().as_ref().and_then(|held| held.thinking).is_some();
+        let switches = self.held.borrow().as_ref().map_or(0, |held| held.switches.len());
         let under = if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { need(option_rows(model, models.clone(), scale)) };
-        let switch_room = if thinks { px(OPTION + 2. * GAP + 9.) } else { 0 };
+        let switch_room = if switches > 0 { px((OPTION + GAP) * switches as f64 + GAP + 9.) } else { 0 };
         let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(under + switch_room).max(least).max(px(HELD_HIGH));
         let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
         let note = if self.held_instead_words().is_some() { px(ARGUMENTS) } else { 0 };
@@ -1824,11 +1844,12 @@ impl AgentPicker {
         let effort = effort_column.then_some(Rect { y: top - scrolled, height: middle, ..effort });
         // Under the last effort, or the last model where it has none.
         let column = effort.unwrap_or(model);
-        let thinking = thinks.then(|| Rect { x: column.x + px(PAD), y: column.y + under - px(PAD) + px(9.), width: column.width - px(2. * PAD), height: px(OPTION) });
+        let first = column.y + under - px(PAD) + px(9.);
+        let switches = (0..switches).map(|at| Rect { x: column.x + px(PAD), y: first + px((OPTION + GAP) * at as f64), width: column.width - px(2. * PAD), height: px(OPTION) }).collect();
         Layout {
             card,
             head,
-            thinking,
+            switches,
             agent: Rect { width: 0, ..model },
             models: option_rows(model, models, scale),
             efforts: effort.map(|effort| option_rows(effort, efforts, scale)).unwrap_or_default(),
@@ -1912,8 +1933,8 @@ impl AgentPicker {
             if let Some((choice, _)) = layout.models.iter().find(|(_, r)| r.contains(x, y)) {
                 return Some(Part::Model(choice.value.clone()));
             }
-            if layout.thinking.is_some_and(|r| r.contains(x, y)) {
-                return Some(Part::Thinking);
+            if let Some(at) = layout.switches.iter().position(|r| r.contains(x, y)) {
+                return Some(Part::Switch(at));
             }
             return layout.efforts.iter().find(|(_, r)| r.contains(x, y)).map(|(choice, _)| Part::Effort(choice.value.clone()));
         }
@@ -1972,11 +1993,14 @@ impl AgentPicker {
     /// with besides, where the line says it short; where "Edit Profile…"
     /// leads.
     pub fn tip(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> Option<String> {
-        if self.use_ == Use::Fixed || self.finding() {
+        if self.finding() {
             return None;
         }
         let layout = self.lay_out(size, scale);
         match self.part_at(&layout, x, y, scale)? {
+            // What a switch is for, and what it costs.
+            Part::Switch(at) => self.held.borrow().as_ref()?.switches.get(at)?.about.clone(),
+            _ if self.use_ == Use::Fixed => None,
             Part::Edit => Some("Opens this profile in Agents".to_owned()),
             Part::Starts => {
                 let profile = self.account(self.at)?;
@@ -2350,12 +2374,14 @@ impl AgentPicker {
                     self.talk(1, value, true)
                 }
                 // On or off at once; the menu stays.
-                Some(Part::Thinking) => match self.held.get_mut().as_mut().and_then(|held| held.thinking.as_mut()) {
-                    Some(on) => {
-                        let was = self.thinking_sent.get_mut().map_or(*on, |(_, was)| was);
-                        *on = !*on;
-                        *self.thinking_sent.get_mut() = Some((*on, was));
-                        Outcome::Talk("thinking".to_owned(), if *on { "on" } else { "off" }.to_owned(), false)
+                Some(Part::Switch(at)) => match self.held.get_mut().as_mut().and_then(|held| held.switches.get_mut(at)) {
+                    Some(switch) => {
+                        let sent = self.switched.get_mut();
+                        let was = sent.iter().find(|(id, ..)| *id == switch.id).map_or(switch.on, |(.., was)| *was);
+                        switch.on = !switch.on;
+                        sent.retain(|(id, ..)| *id != switch.id);
+                        sent.push((switch.id.clone(), switch.on, was));
+                        Outcome::Talk(switch.id.clone(), if switch.on { "on" } else { "off" }.to_owned(), false)
                     }
                     None => Outcome::Stay,
                 },
@@ -2392,7 +2418,7 @@ impl AgentPicker {
                         Outcome::Stay
                     }
                     Some(Part::Open) => self.open_at(),
-                    Some(Part::Thinking) | None => Outcome::Stay,
+                    Some(Part::Switch(_)) | None => Outcome::Stay,
                 }
             }
             MouseKind::Dragged | MouseKind::Up => {
@@ -2650,19 +2676,26 @@ impl AgentPicker {
                 draw_option(p, theme, *r, choice, on == Some(at), self.hover.as_ref() == Some(&part));
             }
         }
-        // Thinking, a switch with its key beside it, under a rule.
-        if let (Some(r), Some(on)) = (layout.thinking, self.held.borrow().as_ref().and_then(|held| held.thinking)) {
-            p.fill(Rect { y: r.y - p.px(5.), height: rule, ..r }, 0., c.rule);
-            if self.hover == Some(Part::Thinking) {
+        // The switches, under a rule; Thinking with its key beside it.
+        for (at, r) in layout.switches.iter().copied().enumerate() {
+            let Some(is) = self.held.borrow().as_ref().and_then(|held| held.switches.get(at).cloned()) else { continue };
+            if at == 0 {
+                p.fill(Rect { y: r.y - p.px(5.), height: rule, ..r }, 0., c.rule);
+            }
+            let over = self.hover == Some(Part::Switch(at));
+            if over {
                 p.fill(r, 8., c.hover);
             }
             let x = r.x + p.px(10.);
-            p.text(Rect { x, width: r.width / 2, ..r }, "Thinking", Style::Cell, Align::Start, c.label);
             let switch = crate::app::look::switch_at(r.x + r.width - p.px(10.), r.y + r.height / 2, p.scale);
-            crate::app::look::switch(p, switch, on, crate::app::look::State::hover(self.hover == Some(Part::Thinking)), theme);
-            let key = THINKING_KEY;
-            let key_w = p.px(Style::Message.wide(key)) + 1;
-            p.text(Rect { x: switch.x - p.px(8.) - key_w, width: key_w, ..r }, key, Style::Message, Align::Start, c.tertiary);
+            crate::app::look::switch(p, switch, is.on, crate::app::look::State::hover(over), theme);
+            let mut end = switch.x - p.px(8.);
+            if is.id == "thinking" {
+                let key_w = p.px(Style::Message.wide(THINKING_KEY)) + 1;
+                end -= key_w;
+                p.text(Rect { x: end, width: key_w, ..r }, THINKING_KEY, Style::Message, Align::Start, c.tertiary);
+            }
+            p.text(Rect { x, width: end - x, ..r }, &is.name, Style::Cell, Align::Start, c.label);
         }
         if layout.band.is_some() {
             p.marks.push(Mark::Clip(None));
@@ -3031,8 +3064,9 @@ impl AgentPicker {
             out += &format!("picker-more {edge} {r}\n");
         }
         out += &describe_options(layout);
-        if let (Some(r), Some(on)) = (layout.thinking, held.as_ref().and_then(|held| held.thinking)) {
-            out += &format!("picker-thinking {r}{} | Thinking {THINKING_KEY}\n", if on { " on" } else { "" });
+        for (r, is) in layout.switches.iter().zip(held.iter().flat_map(|held| &held.switches)) {
+            let key = if is.id == "thinking" { format!(" {THINKING_KEY}") } else { String::new() };
+            out += &format!("picker-{} {r}{} | {}{key}\n", is.id, if is.on { " on" } else { "" }, is.name);
         }
         if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
             out += &format!("picker-instead {note} | {words}\n");
@@ -3600,6 +3634,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Each in its row under the efforts, with what it costs in its tip: a
+    /// press turns it, and it stays so until the chat tells of it, whatever
+    /// else the chat tells first.
+    #[test]
+    fn what_a_chat_switches_on_and_off_is_turned_in_its_row_and_stays_so_until_the_chat_tells_it() {
+        let told = |[thinks, fast, many]: [&str; 3]| {
+            let switch = |id: &str, name: &str, value: &str, about: &str| format!(r#"{{"id":"{id}","name":"{name}","value":"{value}","choices":[{{"id":"on","name":"On","about":"{about}"}},{{"id":"off","name":"Off"}}]}}"#);
+            let state = format!(r#"{{"options":[{{"id":"model","value":"opus","choices":[{{"id":"opus","name":"Opus"}}]}},{},{},{}]}}"#, switch("ultracode", "Ultracode", many, "Uses more"), switch("thinking", "Thinking", thinks, ""), switch("fast", "Fast Mode", fast, "Costs more"));
+            Held::of(3, &crate::chat::js::J::parse(&state).unwrap(), Some(Agent::Claude), String::new(), None, None).unwrap()
+        };
+        let size = (1280, 1600);
+        let mut picker = AgentPicker::new(Connection::default(), Offers::default(), Use::Fixed, Rect { x: 300, y: 500, width: 200, height: 40 });
+        *picker.held.get_mut() = Some(told(["on", "off", "off"]));
+        let shown = |picker: &AgentPicker| picker.describe(size, 1.).lines().filter(|line| ["picker-thinking ", "picker-fast ", "picker-ultracode "].iter().any(|row| line.starts_with(row))).map(|line| format!("{}{}", line.split_once(" | ").unwrap().1, if line.contains(" on |") { ": on" } else { "" })).collect::<Vec<_>>();
+        let thinks = format!("Thinking {THINKING_KEY}: on");
+        assert_eq!(shown(&picker), [thinks.as_str(), "Fast Mode", "Ultracode"]);
+        let press = |picker: &mut AgentPicker, at: usize| {
+            let layout = picker.lay_out(size, 1.);
+            let r = layout.switches[at];
+            let mouse = window::Mouse { kind: MouseKind::Down, button: 0, x: f64::from(r.x + 20), y: f64::from(r.y + r.height / 2), modifiers: 0, clicks: 1 };
+            let tip = picker.tip(mouse.x, mouse.y, size, 1.);
+            let Outcome::Talk(option, value, false) = picker.mouse(&mouse, &layout, 1.) else { panic!("it says nothing to the chat") };
+            (option, value, tip)
+        };
+        assert_eq!(press(&mut picker, 1), ("fast".into(), "on".into(), Some("Costs more".into())));
+        assert_eq!(press(&mut picker, 2), ("ultracode".into(), "on".into(), Some("Uses more".into())));
+        // The chat tells something else first: what was pressed holds.
+        picker.held_now(told(["off", "off", "off"]));
+        assert_eq!(shown(&picker), [&format!("Thinking {THINKING_KEY}"), "Fast Mode: on", "Ultracode: on"]);
+        // It has the one, and the other not yet; then it was not given.
+        picker.held_now(told(["off", "on", "off"]));
+        assert_eq!(shown(&picker)[1..], ["Fast Mode: on", "Ultracode: on"]);
+        picker.held_now(told(["off", "off", "on"]));
+        assert_eq!(shown(&picker)[1..], ["Fast Mode", "Ultracode: on"]);
+        picker.held_now(told(["off", "off", "off"]));
+        assert_eq!(shown(&picker)[1..], ["Fast Mode", "Ultracode"]);
     }
 
     // Codex offline or newly installed tells its chat no models: the chip

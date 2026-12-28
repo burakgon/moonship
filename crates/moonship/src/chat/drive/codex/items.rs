@@ -620,6 +620,17 @@ pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
     all
 }
 
+/// What Codex calls answering at the usual speed.
+pub const USUAL: &str = "default";
+
+/// The tier in which `model` answers faster, where it has one: Codex called
+/// it by its speed alone before it listed tiers.
+pub fn fast_tier<'m>(models: &'m [J], model: &str) -> Option<&'m str> {
+    let found = models.iter().find(|m| m.str("id") == Some(model) || m.str("model") == Some(model))?;
+    let tiers: Vec<&str> = found.arr("serviceTiers").iter().filter_map(|tier| tier.str("id")).chain(found.arr("additionalSpeedTiers").iter().filter_map(J::as_str)).collect();
+    ["fast", "priority"].into_iter().find_map(|fast| tiers.iter().copied().find(|tier| *tier == fast))
+}
+
 /// How full the conversation is, from what Codex tells of its tokens: the
 /// last request's, not the total, fill the window.
 pub fn context(params: &J) -> Option<J> {

@@ -248,6 +248,7 @@ impl Claude {
             return Err(format!("Claude Code still runs {what} in the background. Ask it to stop that, or close the chat."));
         }
         self.rest();
+        self.guesses_no_more();
         self.leaves_copy();
         self.session = super::uuid_of(&crate::chat::journal_id());
         self.begun = false;

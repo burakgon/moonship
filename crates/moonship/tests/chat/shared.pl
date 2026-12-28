@@ -389,11 +389,12 @@ sub acts {
     says($t, "You said: $text");
     ended($t, 'completed');
 }
-sub settings { my ($t) = @_; return { $t->{approval} ? (approvalPolicy => $t->{approval}, approvalsReviewer => $t->{reviewer}, sandboxPolicy => $t->{sandbox}) : (), model => $t->{model}, effort => $t->{effort}, collaborationMode => { mode => $t->{mode}, settings => { model => $t->{model}, reasoning_effort => $t->{effort} } } } }
+sub settings { my ($t) = @_; return { $t->{approval} ? (approvalPolicy => $t->{approval}, approvalsReviewer => $t->{reviewer}, sandboxPolicy => $t->{sandbox}) : (), model => $t->{model}, effort => $t->{effort}, exists $t->{tier} ? (serviceTier => $t->{tier}) : (), collaborationMode => { mode => $t->{mode}, settings => { model => $t->{model}, reasoning_effort => $t->{effort} } } } }
 sub chosen {
     my ($t, $params) = @_;
     $t->{model} = $params->{model} if defined $params->{model};
     $t->{effort} = $params->{effort} if defined $params->{effort};
+    $t->{tier} = $params->{serviceTier} if defined $params->{serviceTier};
     if ($draws) { $t->{ $_->[0] } = $params->{ $_->[1] } for grep { defined $params->{ $_->[1] } } ['approval', 'approvalPolicy'], ['reviewer', 'approvalsReviewer'], ['sandbox', 'sandboxPolicy'] }
     if (my $mode = $params->{collaborationMode}) { $t->{mode} = $mode->{mode}; $t->{effort} = $mode->{settings}{reasoning_effort} }
     note($t, 'thread/settings/updated', threadSettings => settings($t));
@@ -431,11 +432,13 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config runtimeWorkspaceRoots items)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort serviceTier turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config runtimeWorkspaceRoots items)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
-        return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low' }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
+        # `switches` in its home: its first model answers faster for more.
+        my @tiers = -e "$ENV{HOME}/switches" ? (serviceTiers => [{ id => 'priority', name => 'Fast', description => '1.5x speed, increased usage' }]) : ();
+        return $ok->({ data => [{ id => 'gpt-6.3-astra', model => 'gpt-6.3-astra', displayName => 'GPT-6.3-Astra', description => 'Our most capable', hidden => $no, supportedReasoningEfforts => \@efforts, defaultReasoningEffort => 'low', @tiers }, { id => 'gpt-6-mini', model => 'gpt-6-mini', displayName => 'GPT-6-Mini', hidden => $no, supportedReasoningEfforts => [$efforts[0]], defaultReasoningEffort => 'low' }] });
     }
     if ($params->{runtimeWorkspaceRoots} && -e "$ENV{HOME}/codex-no-folders") { return $not->(-32600, "$method.runtimeWorkspaceRoots requires experimentalApi capability") }
     if (grep { !m{^/} } @{ $params->{runtimeWorkspaceRoots} // [] }) { return $not->(-32600, 'invalid runtimeWorkspaceRoots: path is not absolute') }

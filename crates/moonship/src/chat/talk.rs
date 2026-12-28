@@ -1705,7 +1705,7 @@ impl Talk {
             self.put(item);
             return;
         }
-        let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
+        let message = Message { id: &id, key: &key, text: &text, files: &files, steer, person: sender(&item).is_none() };
         let sent = driver.send(&message);
         // A picture larger than an agent is given whole goes by its path:
         // the person reads so where the agent does (`drive::given`).
@@ -2122,7 +2122,9 @@ impl Talk {
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
         for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then"] {
-            if let Some(value) = self.told.get(key) {
+            // What comes next is asked once nothing runs: a turn that begins
+            // shows no guess of the one before.
+            if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
                 state.set(key, value.clone());
             }
         }
@@ -2745,7 +2747,7 @@ impl Talk {
         let id = request.str("id").unwrap_or_default();
         let value = request.get("value").cloned().unwrap_or_default();
         driver.option(id, &value)?;
-        if let Some(id) = ["model", "effort", "mode", "thinking"].into_iter().find(|known| *known == id) {
+        if let Some(id) = ["model", "effort", "mode", "thinking", "fast", "ultracode"].into_iter().find(|known| *known == id) {
             self.chosen(id, &value);
         }
         Ok(J::obj())
@@ -3381,6 +3383,8 @@ mod tests {
     #[derive(Default)]
     pub(in crate::chat::talk) struct Taker {
         pub(in crate::chat::talk) sent: Vec<String>,
+        /// Whether a person wrote each.
+        persons: Vec<bool>,
         answered: Vec<J>,
         pub(in crate::chat::talk) turns: bool,
         /// Words go along with an answer.
@@ -3432,6 +3436,7 @@ mod tests {
         }
         fn send(&mut self, message: &Message) -> Result<bool, String> {
             self.sent.push(message.text.to_owned());
+            self.persons.push(message.person);
             Ok(self.turns && !message.steer)
         }
         fn answer(&mut self, _ask: &J, answer: &J) -> Result<bool, String> {
@@ -3522,6 +3527,19 @@ mod tests {
         let (mut one, mut next) = (begin(), begin());
         let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
+    }
+
+    /// The next turn begins before its agent takes the guess back.
+    #[test]
+    fn what_an_agent_guesses_comes_next_is_told_while_nothing_runs() {
+        let (mut t, mut d) = (talk("proposes"), Taker::default());
+        d.turns = true;
+        t.apply(Event::State(J::obj().with("proposes", "run the tests")), &mut d);
+        assert_eq!(last_state(&t).str("proposes"), Some("run the tests"));
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut d);
+        assert_eq!((last_state(&t).str("phase"), last_state(&t).get("proposes")), (Some("working"), None));
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(last_state(&t).str("proposes"), Some("run the tests"));
     }
 
     /// Words given with an answer, as the notes on a plan with a yes, are a
@@ -3688,6 +3706,17 @@ mod tests {
         let item = t.item(&id).unwrap();
         assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
         assert!(d.sent.is_empty(), "{:?}", d.sent);
+    }
+
+    #[test]
+    fn an_agent_is_told_whether_a_person_wrote_what_it_is_given() {
+        let (mut t, mut d) = (talk("persons"), Taker::default());
+        let sends = |n: u32, more: &str| request(&format!(r#"{{"key":"k{n}","do":"send","text":"{n}"{more}}}"#));
+        t.request(&person(), &sends(1, ""), &mut d);
+        t.request(&Who { inside: true, by: "Pull requests".into() }, &sends(2, ""), &mut d);
+        t.request(&person(), &sends(3, r#","task":{"id":"0123456789abcdef0123456789abcdef","name":"Morning check"}"#), &mut d);
+        t.request(&Who::reset(), &sends(4, ""), &mut d);
+        assert_eq!((d.sent.join(" "), d.persons), ("1 2 3 4".to_owned(), vec![true, false, false, false]));
     }
 
     /// What goes through the agent's own program in its Terminal is answered

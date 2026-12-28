@@ -641,10 +641,7 @@ fn program(start: Start) -> Result<(), String> {
                     // the mode of the person's own settings (rule 7).
                     let mut claude = drive::claude::Claude::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"), mode);
                     claude.begun(talk.head.str("begun") == Some("yes"));
-                    // Thinking as it was chosen for this conversation (0.29).
-                    if let Some(thinking) = chosen("thinking") {
-                        let _ = drive::Driver::option(&mut claude, "thinking", &js::J::from(thinking));
-                    }
+                    claude.as_chosen(&talk.head);
                     claude.forked(drive::back::Fork::of(talk.head.get("fork")));
                     claude.knows(&talk.head);
                     if begins {
@@ -655,7 +652,7 @@ fn program(start: Start) -> Result<(), String> {
                 Some("codex") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    let chosen = drive::codex::own::Chosen { model: chosen("model"), effort: chosen("effort"), mode };
+                    let chosen = drive::codex::own::Chosen { model: chosen("model"), effort: chosen("effort"), mode, ..Default::default() };
                     let mut joined = drive::codex::joined::Joined::own(&talk.chat, &place, &session, chosen, &known);
                     joined.kept(talk.head.str("access").map(str::to_owned));
                     joined.forked(drive::back::Fork::of(talk.head.get("fork")), talk.head.get("from").and_then(|f| f.str("as")) == Some("side"));
@@ -723,7 +720,7 @@ fn program(start: Start) -> Result<(), String> {
                 head.set("placed", "yes");
             }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
-            let chosen = drive::codex::own::Chosen { model: new.model.clone(), effort: new.effort.clone(), mode: new.mode.clone() };
+            let chosen = drive::codex::own::Chosen { model: new.model.clone(), effort: new.effort.clone(), mode: new.mode.clone(), ..Default::default() };
             let mut joined = drive::codex::joined::Joined::own(&chat, &folder, &session, chosen, &[]);
             joined.placed(placed);
             if let Some(copy) = copy {
@@ -882,6 +879,7 @@ fn program(start: Start) -> Result<(), String> {
             }
             let mut talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut claude = drive::claude::Claude::new(&chat, &folder, &session, new.model.clone(), new.effort.clone(), new.mode.clone());
+            claude.as_chosen(&talk.head);
             claude.after(new.after);
             if let Some(copy) = copy {
                 claude.forked(copy.fork.clone());

@@ -1184,14 +1184,17 @@ sub finish {
     result($uuid, %more);
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
     state('idle');
+    # Asked to, it guesses what comes next: the words in `guess`.
+    if ($main::guesses && open my $guess, '<', "$ENV{HOME}/guess") { chomp(my $words = <$guess>); out({ type => 'prompt_suggestion', suggestion => $words, common() }) }
 }
-# What it says of its rules, hooks and settings, at any time: a rule denies while `denies` is in its home.
+# What it says of its rules, hooks and settings, at any time: a rule denies while `denies` is in its home, and it has
+# Ultracode, and Fast Mode of its default model, while `switches` is.
 sub of_itself {
     my ($in) = @_;
     my %says = (
         list_permission_rules => { state => { rules => [-e "$ENV{HOME}/denies" ? { behavior => 'deny', source => 'userSettings', rule => 'Bash(curl *)' } : ()] } },
         get_hooks_listing => { events => [], hooks => [], policy => { policyHookCount => 0 } },
-        get_settings => { effective => {}, applied => {} },
+        get_settings => { effective => {}, applied => -e "$ENV{HOME}/switches" ? { ultracode => JSON::PP::false, ultracodeAvailable => JSON::PP::true } : {} },
     );
     my $says = $says{ ($in->{type} // '') eq 'control_request' ? $in->{request}{subtype} // '' : '' } or return 0;
     out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $says } });
@@ -1727,11 +1730,13 @@ while (defined(my $in = take())) {
         my $sub = $in->{request}{subtype} // '';
         logged('control', $sub, $json->encode($in->{request}));
         if ($sub eq 'initialize') {
+            $main::guesses = $in->{request}{promptSuggestions};
             # `slow-models`: how long it takes to list them; `none` lists none.
             if (open my $slow, '<', "$ENV{HOME}/slow-models") { my $long = <$slow> =~ s/\s+$//r; exit 1 if $long eq 'none'; select undef, undef, undef, $long }
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
-                models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
+                models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true,
+                             -e "$ENV{HOME}/switches" ? (supportsFastMode => JSON::PP::true) : () },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => $mode, pid => $$ } } });
         } elsif ($sub eq 'mcp_set_servers' && open my $how, '<', "$ENV{HOME}/servers") {

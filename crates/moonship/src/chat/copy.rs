@@ -7,6 +7,7 @@
 
 use super::checkpoint::Repo;
 use super::drive::back::Fork;
+use super::drive::claude::switches::ALL as SWITCHES;
 use super::js::J;
 use super::talk::{self, Copied, Talk};
 
@@ -51,9 +52,11 @@ impl Copy {
         if let Some(fork) = &self.fork {
             head.set("fork", fork.json());
         }
-        // Thinking as it was chosen there goes along, as the model does.
-        if let Some(thinking) = self.copied.head.get("thinking").filter(|_| self.from.str("as") != Some("continue")) {
-            head.set("thinking", thinking.clone());
+        // What was chosen there beside the model goes along, as that does.
+        for id in SWITCHES {
+            if let Some(chosen) = self.copied.head.get(id).filter(|_| self.from.str("as") != Some("continue")) {
+                head.set(id, chosen.clone());
+            }
         }
         if let Some(carry) = &self.carry {
             head.set(talk::CARRY, carry.as_str());

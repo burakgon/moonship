@@ -245,15 +245,14 @@ fn thinking_key(key: &Key) -> bool {
 }
 
 /// The effort's words on the model's chip, with "Thinking Off" while the
-/// agent answers without thinking first.
-pub fn with_thinking(effort: Option<String>, thinking: Option<&J>) -> Option<String> {
-    if thinking.and_then(|t| t.str("value")) != Some("off") {
-        return effort;
-    }
-    Some(match effort {
-        Some(effort) => format!("{effort} · Thinking Off"),
-        None => "Thinking Off".to_owned(),
-    })
+/// agent answers without thinking first, and what else is switched on that
+/// costs more than usual (0.51).
+pub fn with_switches(effort: Option<String>, state: &J) -> Option<String> {
+    let option = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id));
+    let off = option("thinking").is_some_and(|thinking| thinking.str("value") == Some("off")).then(|| "Thinking Off".to_owned());
+    let on = |id: &str| option(id).filter(|switch| switch.str("value") == Some("on")).and_then(|switch| switch.str("shown")).map(str::to_owned);
+    let words: Vec<String> = [effort, off, on("fast"), on("ultracode")].into_iter().flatten().filter(|words| !words.is_empty()).collect();
+    (!words.is_empty()).then(|| words.join(" · "))
 }
 
 fn option<'t>(talk: &'t Talk, id: &str) -> Option<&'t J> {
@@ -370,6 +369,16 @@ pub fn read(talk: &mut Talk) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_models_chip_says_what_is_switched_on_that_costs_more_and_that_it_does_not_think() {
+        let state = |options: &str| J::parse(&format!(r#"{{"options":[{options}]}}"#)).unwrap();
+        let all = state(r#"{"id":"thinking","value":"off","shown":"No thinking"},{"id":"ultracode","value":"on","shown":"Ultracode"},{"id":"fast","value":"on","shown":"Fast"}"#);
+        assert_eq!(with_switches(Some("High".into()), &all).as_deref(), Some("High · Thinking Off · Fast · Ultracode"));
+        assert_eq!(with_switches(None, &all).as_deref(), Some("Thinking Off · Fast · Ultracode"));
+        let usual = state(r#"{"id":"thinking","value":"on","shown":""},{"id":"fast","value":"off","shown":""}"#);
+        assert_eq!((with_switches(Some("High".into()), &usual).as_deref(), with_switches(None, &usual)), (Some("High"), None));
+    }
 
     #[test]
     fn context_is_offered_for_its_kinds_or_the_total_alone_and_only_where_the_chat_says_so() {

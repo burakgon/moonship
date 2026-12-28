@@ -30,6 +30,8 @@ pub struct Chosen {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    /// How fast it answers, by Codex's name for it.
+    pub tier: Option<String>,
 }
 
 #[derive(Debug)]

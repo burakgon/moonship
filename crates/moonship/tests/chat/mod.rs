@@ -38,6 +38,7 @@ mod servers;
 mod setup;
 mod several;
 mod survives;
+mod switches;
 mod tasks;
 mod telling;
 mod trust;

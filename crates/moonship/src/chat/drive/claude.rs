@@ -6,10 +6,12 @@
 
 mod asking;
 pub mod cut;
+mod guess;
 pub mod narration;
 mod parity;
 mod servers;
 mod steered;
+pub mod switches;
 pub(in crate::chat) mod tools;
 
 pub(super) use parity::context;
@@ -211,6 +213,10 @@ pub struct Claude {
     asking: asking::Asking,
     /// What makes way for a message sent into its turn.
     steered: steered::Steered,
+    /// What it guesses the person says next.
+    guess: guess::Guess,
+    /// Fast Mode and Ultracode.
+    switches: switches::Switches,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
     /// What it was told of the person's MCP servers.
@@ -291,6 +297,8 @@ impl Claude {
             called: String::new(),
             asking: Default::default(),
             steered: Default::default(),
+            guess: Default::default(),
+            switches: Default::default(),
             parity: Default::default(),
             told: Default::default(),
             fork: None,
@@ -523,6 +531,9 @@ impl Claude {
         if !says_more {
             request.set("appendSystemPrompt", steered::TOLD);
         }
+        if self.guess.wanted() {
+            request.set("promptSuggestions", true);
+        }
         let initialize = J::obj().with("type", "control_request").with("request_id", "initialize").with("request", request);
         if let Some(process) = self.process.as_mut() {
             process.say(&initialize.text());
@@ -592,6 +603,7 @@ impl Claude {
             "stream_event" if frame.get("parent_tool_use_id").is_none_or(|p| matches!(p, J::Null)) => self.stream(&frame),
             "result" => self.result(&frame),
             "rate_limit_event" => self.limit(&frame),
+            "prompt_suggestion" => self.guesses(&frame),
             // Frames of later versions, and the rest: unread.
             _ => {}
         }
@@ -599,7 +611,7 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) {
+        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) || self.heard_of_switches(&response) {
             return;
         }
         if response.str("request_id") != Some("initialize") {
@@ -612,6 +624,7 @@ impl Claude {
         self.name_model();
         self.commands = answer.arr("commands").to_vec();
         self.told_of_itself(&answer);
+        self.begins_with_switches(&answer);
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = told_mode(mode);
         }
@@ -679,6 +692,7 @@ impl Claude {
         let thinking = if self.parity.thinking == Some(false) { "off" } else { "on" };
         let choices = J::Arr(vec![J::obj().with("id", "on").with("name", "Think Before Answering"), J::obj().with("id", "off").with("name", "Answer Without Thinking")]);
         options.push(J::obj().with("id", "thinking").with("name", "Thinking").with("value", thinking).with("shown", if thinking == "off" { "No thinking" } else { "" }).with("choices", choices));
+        options.extend(self.switches_of(found));
         J::Arr(options)
     }
 
@@ -725,6 +739,7 @@ impl Claude {
                     }
                 }
             }
+            "notification" => self.told_of_speed(frame),
             "api_retry" => {
                 self.retries = true;
                 let until = frame.num("retry_delay_ms").map_or(J::Null, |delay| J::from(js::now_ms() + delay));
@@ -1172,6 +1187,7 @@ impl Claude {
         }
         if inside.is_none() {
             self.tries_no_more();
+            self.answered_fast(&message);
         }
         let id = message.str("id").unwrap_or_default().to_owned();
         for block in message.arr("content") {
@@ -1379,6 +1395,9 @@ impl Claude {
         }
         self.result = true;
         if ok {
+            if !self.own {
+                self.was_it_fast(frame);
+            }
             return self.end("done");
         }
         if self.stopping || frame.str("terminal_reason") == Some("aborted_streaming") {
@@ -1513,6 +1532,7 @@ impl Claude {
     /// The turn `id` begins.
     fn turns(&mut self, id: String) {
         self.tasked.turns();
+        self.guesses_no_more();
         self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", "turn").with("began", js::now_ms())));
         self.turn = id;
     }
@@ -1699,6 +1719,8 @@ impl Driver for Claude {
     }
 
     fn send(&mut self, message: &Message) -> Result<bool, String> {
+        self.guess.says(message);
+        self.guesses_no_more();
         self.start()?;
         if !message.steer {
             self.told_before_a_message();
@@ -1856,6 +1878,7 @@ impl Driver for Claude {
             "model" => {
                 if live {
                     self.control("set_model", J::obj().with("model", value.as_str()));
+                    self.asks_for_switches();
                 }
                 self.model = Some(value);
                 self.answering = None;
@@ -1884,6 +1907,7 @@ impl Driver for Claude {
                 self.current_mode = value.clone();
                 self.mode = Some(value);
             }
+            _ if self.switches(id, &value, live) => {}
             _ => return Err("Claude Code has no such option.".into()),
         }
         self.events.push(Event::State(J::obj().with("options", self.options())));
@@ -1924,6 +1948,7 @@ impl Driver for Claude {
                 }
                 self.may_start()?;
                 self.start()?;
+                self.guesses_no_more();
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
                 self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
@@ -1981,6 +2006,7 @@ impl Driver for Claude {
         }
         // Only once this agent is proven gone does the other start.
         self.rest();
+        self.guesses_no_more();
         let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
         let words = profile_words();
@@ -2087,6 +2113,7 @@ impl Driver for Claude {
         // The next message starts Claude anew, as a copy up to there under
         // an id of its own: the conversation it had stays whole.
         self.rest();
+        self.guesses_no_more();
         self.leaves_copy();
         let fork = super::back::Fork { from: source, at, whole: false };
         self.session = uuid_of(&crate::chat::journal_id());
@@ -2108,6 +2135,7 @@ impl Driver for Claude {
         }
         let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
         self.rest();
+        self.guesses_no_more();
         self.leaves_copy();
         self.session = session.to_owned();
         self.begun = was.str("begun") == Some("yes");

@@ -75,9 +75,9 @@ enum For {
     Message(String),
     /// Something they chose: told if it was not taken.
     Choice,
-    /// A model, or how much it thinks: told the same, and those they had
-    /// before hold again.
-    Model(String, String),
+    /// A model, how much it thinks or how fast it answers: told the same, and
+    /// those they had before hold again.
+    Model([String; 3]),
     /// A mode they chose, planning first or not: told if it was not taken,
     /// and then no longer what decides what a turn may do.
     Mode,
@@ -250,6 +250,8 @@ pub struct Joined {
     models: Vec<J>,
     model: String,
     effort: String,
+    /// How fast it answers, as Codex calls it: "" where it does not say.
+    tier: String,
     mode: String,
     /// What it may do unasked, in Moonship's words ("ask", "edits", "auto",
     /// "full"; "" for a mix of Codex's own), and what was chosen for the
@@ -395,6 +397,7 @@ impl Joined {
             models: Vec::new(),
             model: String::new(),
             effort: String::new(),
+            tier: String::new(),
             mode: String::new(),
             access: String::new(),
             access_next: None,
@@ -772,6 +775,7 @@ impl Joined {
         self.chosen(&started, started.str("reasoningEffort"));
         let Some(own) = self.own_mut() else { return true };
         let (effort, plan) = (own.chosen.effort.take(), own.chosen.mode.take().is_some_and(|mode| mode == "plan"));
+        let tier = own.chosen.tier.take();
         own.chosen = Chosen::default();
         own.unnamed = true;
         let mut settings = self.thread();
@@ -779,6 +783,10 @@ impl Joined {
             settings.set("effort", effort.as_str());
             self.base = J::from(effort.as_str());
             self.effort = effort;
+        }
+        if let Some(tier) = tier {
+            settings.set("serviceTier", tier.as_str());
+            self.tier = tier;
         }
         if plan {
             settings.set("collaborationMode", self.mode_of("plan"));
@@ -1439,6 +1447,9 @@ impl Joined {
         self.workspace_told(settings);
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
+        if let Some(tier) = settings.get("serviceTier") {
+            self.tier = tier.as_str().unwrap_or_default().to_owned();
+        }
         // A mode is Codex's where it tells one: a start's answer tells none,
         // and the mode chosen for it stays.
         if let Some(mode) = settings.get("collaborationMode").and_then(|m| m.str("mode")) {
@@ -1463,6 +1474,12 @@ impl Joined {
             self.base = effort.map_or(J::Null, J::from);
             self.put_away_plan();
         }
+    }
+
+    /// How fast it answers with Fast Mode "on" or "off", as Codex calls it.
+    fn tier_for(&self, switched: &str) -> String {
+        let fast = items::fast_tier(&self.models, &self.model).filter(|_| switched == "on");
+        fast.unwrap_or(items::USUAL).to_owned()
     }
 
     /// A mode as Codex takes it, with its own words for what that means: it
@@ -1610,9 +1627,9 @@ impl Joined {
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
             }
             (Some(For::Joined), None) => self.workspace_told(message.get("result").unwrap_or(&J::Null)),
-            (Some(what @ (For::Choice | For::Model(..) | For::Joined)), Some(why)) => {
-                if let For::Model(model, effort) = what {
-                    (self.model, self.effort) = (model, effort);
+            (Some(what @ (For::Choice | For::Model(_) | For::Joined)), Some(why)) => {
+                if let For::Model(had) = what {
+                    [self.model, self.effort, self.tier] = had;
                     self.tell_state();
                 }
                 self.notes += 1;
@@ -1855,6 +1872,8 @@ impl Joined {
             false => "quiet",
         };
         let mut options = items::options(&self.models, &self.model, &self.effort);
+        // Beside them, a switch, where the model has it (0.51).
+        let fast = items::fast_tier(&self.models, &self.model).map(|fast| crate::chat::drive::fast_mode(self.tier == fast));
         // What Codex may do unasked, in the words every agent's are said in,
         // and planning first, a switch beside them (0.29). As T3 Code's
         // `CodexAdapter.ts` and Orca's `codex-permission-policy.ts` map them.
@@ -1872,6 +1891,7 @@ impl Joined {
             mode.set("before", held.as_str());
         }
         options.push(mode);
+        options.extend(fast);
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
         state.set("background", Some(self.helpers_at_work()).filter(|count| *count > 0).map_or(J::Null, J::from));
@@ -2311,6 +2331,7 @@ impl Driver for Joined {
             match id {
                 "model" => own.chosen.model = kept,
                 "effort" => own.chosen.effort = kept,
+                "fast" => {}
                 // Choosing what it may do leaves planning, as with Claude.
                 "mode" if access => own.chosen.mode = None,
                 "mode" => own.chosen.mode = kept,
@@ -2319,6 +2340,13 @@ impl Driver for Joined {
             match id {
                 "model" => self.model = value.to_owned(),
                 "effort" => self.effort = value.to_owned(),
+                "fast" => {
+                    self.tier = self.tier_for(value);
+                    let tier = Some(self.tier.clone());
+                    if let Some(own) = self.own_mut() {
+                        own.chosen.tier = tier;
+                    }
+                }
                 _ if access => {
                     self.mode = "default".to_owned();
                     self.wanted = Some("default".to_owned());
@@ -2346,8 +2374,13 @@ impl Driver for Joined {
                 if let Some(effort) = model.filter(|model| !takes(model)).and_then(|model| model.str("defaultReasoningEffort")) {
                     params.set("effort", effort);
                 }
+                // Nor may it have another speed.
+                if !matches!(self.tier.as_str(), "" | items::USUAL) && items::fast_tier(&self.models, value) != Some(&self.tier) {
+                    params.set("serviceTier", items::USUAL);
+                }
             }
             "effort" => params.set("effort", value),
+            "fast" => params.set("serviceTier", self.tier_for(value)),
             // What it may do unasked goes with the next turn, which Codex
             // keeps for those after; planning, if on, ends.
             "mode" if policy_of(value).is_some() => {
@@ -2372,8 +2405,8 @@ impl Driver for Joined {
         // What was chosen holds from now: a mode names the model with how much
         // it thinks, and one chosen before Codex told of these would take them
         // back. Of a conversation that nothing was said in it tells nothing.
-        let had = For::Model(self.model.clone(), self.effort.clone());
-        for (what, kept) in [("model", &mut self.model), ("effort", &mut self.effort)] {
+        let had = For::Model([self.model.clone(), self.effort.clone(), self.tier.clone()]);
+        for (what, kept) in [("model", &mut self.model), ("effort", &mut self.effort), ("serviceTier", &mut self.tier)] {
             if let Some(chosen) = params.str(what) {
                 *kept = chosen.to_owned();
             }

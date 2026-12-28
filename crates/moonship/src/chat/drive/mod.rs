@@ -593,6 +593,9 @@ pub struct Message<'a> {
     pub files: &'a [J],
     /// Read at the agent's next step, inside the running turn.
     pub steer: bool,
+    /// The person wrote it, not a program, a scheduled task or a part of
+    /// Moonship.
+    pub person: bool,
 }
 
 /// Why what a person said or chose isn't taken where a conversation goes on
@@ -1001,6 +1004,22 @@ pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
         _ => kind,
     };
     J::obj().with("id", id).with("name", name).with("about", about).with("access", kind)
+}
+
+/// An option that is on or off (0.29), with what each of the two is called and
+/// what it means, and what is `shown` of it while it is on.
+pub fn switch(id: &str, name: &str, on: bool, shown: &str, choices: [(&str, &str); 2]) -> J {
+    let choice = |(id, (name, about)): (&str, (&str, &str))| {
+        let choice = J::obj().with("id", id).with("name", name);
+        if about.is_empty() { choice } else { choice.with("about", about) }
+    };
+    let choices = ["on", "off"].into_iter().zip(choices).map(choice).collect();
+    J::obj().with("id", id).with("name", name).with("value", if on { "on" } else { "off" }).with("shown", if on { shown } else { "" }).with("choices", J::Arr(choices))
+}
+
+/// The switch of Fast Mode (0.51), in the same words for every agent.
+pub fn fast_mode(on: bool) -> J {
+    switch("fast", "Fast Mode", on, "Fast", [("Answer Faster", "The same model answers sooner, and costs more"), ("Answer at Its Usual Speed", "")])
 }
 
 /// The agent's mode that plans first and changes nothing, beside them: the

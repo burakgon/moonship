@@ -515,7 +515,7 @@ impl Viewer {
         let Some(state) = self.talks.options(&self.connection, id) else { return };
         let mut menu = Menu::new();
         let of = |name: &str| state.arr("options").iter().find(|o| o.str("id") == Some(name)).cloned();
-        let names: &[&str] = if option == "model" { &["model", "effort", "thinking"] } else { &[option] };
+        let names: &[&str] = if option == "model" { &["model", "effort", "thinking", "fast", "ultracode"] } else { &[option] };
         for name in names {
             let Some(o) = of(name) else { continue };
             menu.rule();
@@ -524,12 +524,14 @@ impl Viewer {
             }
             let value = o.str("value").unwrap_or_default().to_owned();
             // Thinking is a switch with its key (0.30), where the agent
-            // turns it on and off.
+            // turns it on and off; so are Fast Mode and Ultracode.
             let switch = |v: &str| o.arr("choices").iter().any(|c| c.str("id") == Some(v));
-            if *name == "thinking" && switch("on") && switch("off") {
+            if switch("on") && switch("off") {
                 let on = value != "off";
-                menu.choose("Thinking", on, Offer::Talk(id, (*name).to_owned(), if on { "off" } else { "on" }.to_owned()));
-                menu.key(crate::app::talk::panels::THINKING_KEY);
+                menu.choose(o.str("name").unwrap_or(name), on, Offer::Talk(id, (*name).to_owned(), if on { "off" } else { "on" }.to_owned()));
+                if *name == "thinking" {
+                    menu.key(crate::app::talk::panels::THINKING_KEY);
+                }
                 continue;
             }
             for choice in o.arr("choices") {
