@@ -3597,7 +3597,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ms-talk-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test")).unwrap();
-        let mut talk = Talk::with("0123456789abcdef0123456789abcdef", J::obj().with("agent", "test"), journal, Vec::new());
+        // An id of its own: a chat reads the draft that is kept by it, and
+        // where these tests have a folder to keep one in, all of them have
+        // the same.
+        let chat: String = crate::sys::sha256(name.as_bytes())[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+        let mut talk = Talk::with(&chat, J::obj().with("agent", "test"), journal, Vec::new());
         talk.told.set("can", J::Arr(vec![J::from("steer")]));
         Tried(talk, dir)
     }

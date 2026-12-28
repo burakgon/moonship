@@ -616,15 +616,15 @@ fn what_forbids_a_new_conversation_is_said_before_its_message_leaves_the_field()
 /// conversation chosen there is not called a new one.
 #[test]
 fn what_the_terminal_began_is_told_from_what_it_went_to_and_begun_no_second_time() {
-    let mut read = read(&name("typed-old"), "", &SAID);
+    let mut read = read(&name("one-typed-there"), "", &SAID);
     read.ask(J::obj().with("do", "draft").with("text", "Draw").with("anew", true));
-    read.by_hand(&name("typed-new"), &[]);
+    read.by_hand(&name("new-typed-there"), &[]);
     let draft = read.host.talk.take_out().iter().rev().find_map(|line| J::parse(line)?.get("draft").cloned());
     assert_eq!((since(&read), draft.map(|draft| draft.flag("anew"))), (vec!["— new —".to_owned()], None));
     let key = read.ask(anew("Draw the logo"));
     assert_eq!((read.answer(&key).unwrap().flag("ok"), read.there.0.borrow().asked.len()), (true, 0));
     assert_eq!(since(&read), ["— new —", "Draw the logo (sending)"]);
-    read.by_hand(&name("typed-other"), &[r#"{"id":"u-9","kind":"user","text":"Water the plants","state":"sent","by":"Terminal"}"#, r#"{"id":"t-9","kind":"turn","began":9,"end":"done"}"#]);
+    read.by_hand(&name("other-typed-there"), &[r#"{"id":"u-9","kind":"user","text":"Water the plants","state":"sent","by":"Terminal"}"#, r#"{"id":"t-9","kind":"turn","began":9,"end":"done"}"#]);
     assert_eq!(since(&read)[2..], ["— other —", "Water the plants (sent)", " (done)"]);
     assert_eq!(read.host.talk.title(), Some("Water the plants"));
 }
