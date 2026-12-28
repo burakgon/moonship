@@ -78,7 +78,7 @@ impl Todos {
         let plan = match conv.state.get("todos") {
             Some(told) => told.str("item").and_then(|id| conv.get(id)),
             // A program of before tells none: that of the turn that runs.
-            None => conv.running().and_then(|turn| conv.items.iter().rev().find(|item| item.kind == "plan" && item.turn.as_deref() == Some(turn.id.as_str()))),
+            None => conv.running().and_then(|turn| conv.from(turn).iter().rev().find(|item| item.kind == "plan" && item.turn.as_deref() == Some(turn.id.as_str()))),
         };
         let Some(plan) = plan else {
             (self.steps, self.at) = (Vec::new(), None);

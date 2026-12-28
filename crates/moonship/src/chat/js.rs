@@ -3,6 +3,13 @@
 
 use crate::json;
 
+#[cfg(test)]
+thread_local! {
+    /// How often a member was looked for on this thread: what a thing costs,
+    /// for the tests that hold it to be as little however much there is.
+    pub static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum J {
     #[default]
@@ -83,6 +90,8 @@ impl J {
     }
 
     pub fn get(&self, key: &str) -> Option<&J> {
+        #[cfg(test)]
+        LOOKED.set(LOOKED.get() + 1);
         match self {
             J::Obj(members) => members.iter().find(|(name, _)| name == key).map(|(_, v)| v),
             _ => None,
@@ -99,6 +108,27 @@ impl J {
                 None => members.push((key.to_owned(), value)),
             }
         }
+    }
+
+    /// Adds `more` to the words of member `key`, which begin with it where
+    /// there are none.
+    pub fn grow(&mut self, key: &str, more: &str) {
+        let J::Obj(members) = self else { return };
+        match members.iter_mut().find(|(name, _)| name == key) {
+            Some((_, J::Str(words))) => words.push_str(more),
+            _ => self.set(key, more),
+        }
+    }
+
+    /// About how many bytes it takes in memory.
+    pub fn weight(&self) -> usize {
+        let inside = match self {
+            J::Str(words) => words.len(),
+            J::Arr(values) => values.iter().map(J::weight).sum(),
+            J::Obj(members) => members.iter().map(|(name, value)| size_of::<String>() + name.len() + value.weight()).sum(),
+            _ => 0,
+        };
+        size_of::<J>() + inside
     }
 
     pub fn remove(&mut self, key: &str) -> Option<J> {

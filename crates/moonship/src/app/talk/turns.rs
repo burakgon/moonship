@@ -138,6 +138,10 @@ impl Talk {
     /// Takes in the answer to such a request; whether it is one.
     pub(super) fn turn_told(&mut self, key: &str, answer: &J) -> bool {
         let Some((_, turn, since)) = self.missing.asked.take_if(|(asked, ..)| asked == key) else { return false };
+        // It was let go of since.
+        if self.conv.get(&turn).is_none() {
+            return true;
+        }
         if answer.get("error").is_some() {
             self.missing.refused.insert(turn.clone());
         } else if !self.conv.whole_turn(&turn, answer) {

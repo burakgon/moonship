@@ -34,6 +34,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod pieces;
+#[cfg(test)]
+pub(super) use pieces::ROWS;
+pub use pieces::{Anew, build};
+
 /// What a row is, and what it needs to be drawn.
 #[derive(Debug, Clone)]
 pub enum Body {
@@ -953,6 +958,14 @@ pub struct Built {
     /// the room left under what followed it (`anew`), a part of the height.
     pub begun: Option<String>,
     pub foot: f64,
+    pieces: pieces::Pieces,
+    /// Where the line over what is new stands, and how far it moved what is
+    /// under it (`left_off`).
+    pub line: Option<(usize, f64)>,
+    /// The rows whose words may be laid out, as those near the view are, and
+    /// those built since it was looked at: the words of the rest are let go.
+    pub near: std::ops::Range<usize>,
+    pub fresh: std::ops::Range<usize>,
 }
 
 struct Builder<'a> {
@@ -984,8 +997,9 @@ struct Builder<'a> {
     wrong: HashSet<&'a str>,
     /// The agent's newest words: never folded for being long.
     newest: Option<&'a str>,
-    /// The lines under which another conversation began.
-    lines: Vec<&'a str>,
+    /// The lines under which another conversation began, once one is drawn.
+    lines: std::cell::OnceCell<Vec<&'a str>>,
+    going: Vec<pieces::Going>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1009,57 +1023,6 @@ pub(super) enum Kind {
 /// The agent's newest words, by their item: never folded for being long.
 pub fn newest(c: &Conversation) -> Option<&str> {
     c.items.iter().rev().find(|i| i.kind == "text" && i.inside.is_none()).map(|i| i.id.as_str())
-}
-
-pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, now: f64) -> Built {
-    let mut children: HashMap<&str, Vec<&Item>> = HashMap::new();
-    for item in &c.items {
-        if let Some(parent) = &item.inside {
-            children.entry(parent.as_str()).or_default().push(item);
-        }
-    }
-    let (mut turns, placed) = turn::turns(c);
-    let known: HashSet<&str> = c.items.iter().filter(|item| item.kind == "turn").map(|turn| turn.id.as_str()).collect();
-    let signature = super::line::signed();
-    let (asked, waits) = asked_steps(c, opened.front.as_deref());
-    let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
-    let newest = newest(c);
-    let lines = super::anew::lines(c);
-    let begun = lines.last().map(|line| (*line).to_owned());
-    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, waits, asking, grouped: false, wrong: HashSet::new(), newest, lines };
-    for item in c.items.iter().filter(|item| !c.alone(item)) {
-        if item.inside.is_some() || placed.contains(item.id.as_str()) || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
-            continue;
-        }
-        if item.kind == "turn" {
-            // One that goes on with another is shown with that.
-            if let Some(parts) = turns.remove(item.id.as_str()) {
-                b.turn(&parts);
-            }
-            continue;
-        }
-        // Items of a turn whose own item is not held: as they come.
-        b.wrong = mended::wrong(&[&item.j]);
-        b.between(item);
-    }
-    // While the agent compacts the conversation, it says so at the end.
-    if c.phase() == "compacting" {
-        b.y += b.space(Kind::Divider);
-        let time = super::now::time(c.state.num("compacting"), now).unwrap_or_default();
-        let row = Row { id: "compacting".into(), part: 0, y: b.y, height: DIVIDER, x: 0., width, body: Body::Divider { label: "Compacting the conversation".into(), sizes: time, running: true }, act: None, lay: None };
-        b.rows.push(row);
-        b.y += DIVIDER;
-        b.last = Some(Kind::Divider);
-    }
-    let used = std::mem::take(&mut b.used);
-    let (rows, height) = (b.rows, b.y);
-    cache.keep(&used);
-    if c.running().is_none() {
-        cache.calm.clear();
-        cache.latest.clear();
-    }
-    let ticks = rows.iter().any(|row| matches!(row.body, Body::Step { spins: true, .. }));
-    Built { rows, height, newest: newest.map(str::to_owned), ticks, gap: 0., begun, foot: 0. }
 }
 
 impl<'a> Builder<'a> {
@@ -1313,7 +1276,7 @@ impl<'a> Builder<'a> {
         own
     }
 
-    fn item(&mut self, item: &'a Item, depth: usize) {
+    fn item_rows(&mut self, item: &'a Item, depth: usize) {
         let width = self.width;
         let indent = 25. * depth as f64 + if depth > 0 { 12.5 } else { 0. };
         match item.kind.as_str() {
@@ -1570,7 +1533,7 @@ impl<'a> Builder<'a> {
             // Another conversation begins (0.51), or, with nothing said over
             // it, just the one there is.
             "note" if depth == 0 && crate::chat::begins(&item.j) => {
-                if self.lines.contains(&item.id.as_str()) {
+                if self.lines.get_or_init(|| super::anew::lines(self.c)).contains(&item.id.as_str()) {
                     let (kind, line) = super::anew::line(item);
                     self.push(item, 0, kind, DIVIDER, 0., width, line, None);
                 }

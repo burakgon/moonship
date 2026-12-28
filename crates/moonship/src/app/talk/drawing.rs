@@ -966,7 +966,7 @@ impl Talk {
     pub(super) fn draw_near(&self, frame: &Frame, t: &Theme) {
         let Some((_, built)) = &self.built else { return };
         let (top, room) = (self.top, frame.height());
-        let within = |from: f64, to: f64| built.rows.iter().filter(move |row| row.y + row.height >= from && row.y <= to).filter_map(laid_of);
+        let within = |from: f64, to: f64| built.rows[built.between(from, to)].iter().filter_map(laid_of);
         for laid in within(top, top + room).chain(within(top - 2. * room, top + 3. * room)) {
             laid.drawings.ask(&self.waker, t, frame.scale);
         }

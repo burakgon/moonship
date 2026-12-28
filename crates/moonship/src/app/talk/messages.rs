@@ -4,7 +4,7 @@
 //! tells the ones from before the part that is held here, and going to one of
 //! those has the pages up to it come first.
 
-use super::feed::{Body, Built};
+use super::feed::{Body, Built, Row};
 use super::model::Conversation;
 use super::reading::Spot;
 use super::view::{Frame, Talk};
@@ -73,7 +73,7 @@ pub struct Messages {
 }
 
 impl Messages {
-    fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.older + self.held.len()
     }
 
@@ -89,6 +89,30 @@ impl Messages {
         self.older = self.told.partition_point(|told| told.at < first);
     }
 
+    /// What lies before item `at` is let go: of the messages in it as much is
+    /// known from now on as of those the program told.
+    pub fn let_go(&mut self, conv: &Conversation, at: usize) {
+        let first = conv.items.get(at).map_or(f64::INFINITY, |item| item.at);
+        let mut known: HashSet<String> = self.told.iter().map(|told| told.id.clone()).collect();
+        let goes = self.held.iter().filter_map(|said| conv.get(&said.id)).filter(|item| item.at < first && known.insert(item.id.clone()));
+        let told: Vec<Told> = goes.map(|item| Told { id: item.id.clone(), at: item.at, line: first_line(item.str("text")).to_owned(), said: conv.said(&item.id) }).collect();
+        self.told.extend(told);
+        self.told.sort_by(|a, b| a.at.total_cmp(&b.at));
+        // All of them are known then, where none was missing.
+        if !conv.more {
+            self.asks = ASKS;
+        }
+    }
+
+    /// The rows from `from` on stand elsewhere now: the same messages are
+    /// held.
+    pub fn moves(&mut self, rows: &[Row], from: usize) {
+        let bubbles = rows[from.min(rows.len())..].iter().rev().filter(|row| matches!(row.body, Body::Bubble { .. }));
+        for (said, row) in self.held.iter_mut().rev().zip(bubbles) {
+            said.y = row.y;
+        }
+    }
+
     /// The pointer went to another part of the chat, or to none.
     pub fn hovers(&mut self, spot: Option<&Spot>) {
         match spot {
@@ -98,6 +122,11 @@ impl Messages {
         }
         self.turned = 0.;
     }
+}
+
+/// What is shown of a message in one line.
+fn first_line(text: &str) -> &str {
+    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A picture")
 }
 
 /// The person's messages in the feed, where their rows are.
@@ -329,8 +358,7 @@ impl Talk {
             return (&told.line, told.said);
         };
         let id = &self.messages.held[held].id;
-        let words = self.conv.get(id).map_or("", |item| item.str("text"));
-        (words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("A picture"), self.conv.said(id))
+        (first_line(self.conv.get(id).map_or("", |item| item.str("text"))), self.conv.said(id))
     }
 
     /// The first line of the answer to message `id`: what came after it

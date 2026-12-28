@@ -119,19 +119,22 @@ fn of_agent(item: &Item) -> bool {
 /// What goes on by itself now: sub-agents at work and steps in the
 /// background, in the order they began.
 pub fn works(conv: &Conversation) -> Vec<Work> {
-    let open: HashSet<&str> = conv.items.iter().filter(|i| i.kind == "ask" && i.str("state") == "open").filter_map(|i| i.j.str("in")).collect();
-    let on = conv.items.iter().filter(|item| item.kind == "step" && item.inside.is_none() && item.str("state") == "doing");
+    let open: HashSet<&str> = conv.going().filter(|item| item.kind == "ask").filter_map(|item| item.j.str("in")).collect();
+    let on = conv.going().filter(|item| item.kind == "step" && item.inside.is_none());
     on.filter(|item| item.j.flag("background") || of_agent(item)).map(|item| Work { asks: open.contains(item.id.as_str()), ..Work::on(item, conv) }).collect()
 }
 
 /// The sub-agents that ended beside those at work, in a turn of theirs or
 /// after the first of them began: the worst first, then the newest.
 pub fn over(conv: &Conversation) -> Vec<Work> {
-    let at_work = |item: &&Item| of_agent(item) && item.str("state") == "doing";
-    let Some(first) = conv.items.iter().position(|item| at_work(&item)) else { return Vec::new() };
-    let turns: HashSet<&str> = conv.items[first..].iter().filter(at_work).filter_map(|item| item.turn.as_deref()).collect();
-    let beside = |(at, item): &(usize, &Item)| of_agent(item) && (*at > first || item.turn.as_deref().is_some_and(|turn| turns.contains(turn)));
-    let mut over: Vec<Work> = conv.items.iter().enumerate().rev().filter(beside).filter_map(|(_, item)| Work::over(item, conv)).collect();
+    let at_work = || conv.going().filter(|item| of_agent(item));
+    let Some(first) = at_work().next() else { return Vec::new() };
+    let turns: HashSet<&str> = at_work().filter_map(|item| item.turn.as_deref()).collect();
+    // None of theirs is before the first turn they are in.
+    let heads: Option<Vec<&Item>> = turns.iter().map(|turn| conv.get(turn)).collect();
+    let since = heads.map_or(&conv.items[..], |heads| conv.from(heads.into_iter().fold(first, |first, head| if head.at < first.at { head } else { first })));
+    let beside = |item: &&Item| of_agent(item) && (item.at > first.at || item.turn.as_deref().is_some_and(|turn| turns.contains(turn)));
+    let mut over: Vec<Work> = since.iter().rev().filter(beside).filter_map(|item| Work::over(item, conv)).collect();
     over.sort_by_key(|work| work.ended.map(|(end, _)| end));
     over
 }

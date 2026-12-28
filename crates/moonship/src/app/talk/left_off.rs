@@ -26,6 +26,8 @@ struct Place {
     /// The person's messages that waited then: they go by themselves, and
     /// are no words that come later.
     waited: Vec<String>,
+    /// The first item of those it is not among: only older ones have it.
+    missed: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -87,7 +89,7 @@ impl Place {
     fn at(items: &[Item], at: usize) -> Place {
         let mut said: Vec<u64> = spoken(&items[..=at]).rev().take(KNOWN_BY).map(|(_, print)| print).collect();
         said.reverse();
-        Place { id: items[at].id.clone(), long: items[at].str("text").len(), said, waited: waiting(items).collect() }
+        Place { id: items[at].id.clone(), long: items[at].str("text").len(), said, waited: waiting(items).collect(), missed: None }
     }
 
     /// Where the last words of a chat are.
@@ -105,6 +107,24 @@ impl Place {
             let alike = said[..n].iter().rev().zip(self.said.iter().rev()).take_while(|((_, now), then)| now == *then).count();
             (alike > 0 && alike == self.said.len() || alike > 1 && alike == n).then(|| said[n - 1].0)
         })
+    }
+
+    /// The same, without going through all of them each time: once it is
+    /// found by what was said there it is known by its item again.
+    fn found(&mut self, conv: &Conversation) -> Option<usize> {
+        let first = conv.items.first().map(|item| &item.id);
+        if let Some(at) = conv.index_of(&self.id) {
+            return Some(at);
+        }
+        if self.missed.as_ref() == first {
+            return None;
+        }
+        let at = self.find(&conv.items);
+        match at {
+            Some(at) => self.id.clone_from(&conv.items[at].id),
+            None => self.missed = first.filter(|_| conv.ready).cloned(),
+        }
+        at
     }
 
     /// Whether the person wrote `item` since.
@@ -133,12 +153,16 @@ impl Place {
     /// The row the line stands over: the first after these words and what is
     /// under them, over the turn's own line where they folded into it. No
     /// message of the person's own is new to them.
-    fn over(&self, conv: &Conversation, rows: &[Row]) -> Option<usize> {
-        let item = &conv.items[self.find(&conv.items)?];
+    fn over(&self, conv: &Conversation, built: &Built) -> Option<usize> {
+        let known = conv.index_of(&self.id).or_else(|| self.missed.is_none().then(|| self.find(&conv.items))?);
+        let item = &conv.items[known?];
+        // None of its rows is over what it is in.
+        let begins = built.row_of(conv, item);
+        let rows = &built.rows[begins..];
         let of = |row: &Row| conv.get(&row.id);
         let first = rows.iter().position(|row| row.id == item.id);
         if first.is_some() && self.grew(item) {
-            return first;
+            return first.map(|first| begins + first);
         }
         let under = |row: &Row| matches!(row.body, Body::Foot { .. } | Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. } | Body::WhatRan { .. } | Body::Pulls { .. });
         let from = match rows.iter().rposition(|row| row.id == item.id) {
@@ -148,12 +172,12 @@ impl Place {
                 rows.iter().position(folds).or_else(|| rows.iter().position(|row| of(row).is_some_and(|of| of.at > item.at)))?
             }
         };
-        (from..rows.len()).find(|&at| !under(&rows[at]) && !of(&rows[at]).is_some_and(own))
+        (from..rows.len()).find(|&at| !under(&rows[at]) && !of(&rows[at]).is_some_and(own)).map(|at| begins + at)
     }
 
     /// Puts the line among the rows of a column `width` wide.
     fn mark(&self, conv: &Conversation, built: &mut Built, width: f64) {
-        let Some(at) = self.over(conv, &built.rows) else { return };
+        let Some(at) = self.over(conv, built) else { return };
         let y = match built.rows[..at].last() {
             Some(over) => over.y + over.height + APART,
             None => built.rows[at].y,
@@ -163,6 +187,7 @@ impl Place {
             row.y += down;
         }
         built.height += down;
+        built.line = Some((at, down));
         built.rows.insert(at, Row { id: "new".into(), part: 0, y, height: HIGH, x: 0., width, body: Body::New, act: None, lay: None });
     }
 }
@@ -189,8 +214,9 @@ impl Talk {
     /// nothing was, a line from before stays.
     pub(super) fn came_back(&mut self) -> bool {
         // Written or answered elsewhere, in its Terminal or on a phone.
-        let answered = |after: &Place| after.find(&self.conv.items).is_some_and(|at| self.conv.items[at + 1..].iter().any(|item| after.wrote(item)));
-        let mut changed = self.left_off.looks && self.left_off.after.as_ref().is_some_and(answered);
+        let conv = &self.conv;
+        let answered = |after: &mut Place| after.found(conv).is_some_and(|at| conv.items[at + 1..].iter().any(|item| after.wrote(item)));
+        let mut changed = self.left_off.looks && self.left_off.after.as_mut().is_some_and(answered);
         if changed {
             self.left_off.after = None;
         }

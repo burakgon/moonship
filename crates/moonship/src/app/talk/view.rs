@@ -280,6 +280,11 @@ pub enum Hit {
 /// runs, and how often drawings changed what a text is laid out as.
 type BuiltFor = (u64, u64, i64, Size, u64, u64);
 
+/// Up to how many items it is looked at whether what is built anew is as if
+/// all of it were.
+#[cfg(debug_assertions)]
+const WHOLE_MOST: usize = 3000;
+
 pub struct Talk {
     pub terminal: u32,
     /// Whether the conversation goes on in the Terminal's own program.
@@ -298,11 +303,16 @@ pub struct Talk {
     pub(super) opened: feed::Opened,
     pub(super) cache: feed::Cache,
     pub(super) built: Option<(BuiltFor, Built)>,
+    /// The time those rows tell, by the clock of its program: all of them the
+    /// same, whichever were built anew since.
+    told: f64,
     /// How far the feed is scrolled, in points from its top; whether it
     /// follows the end; and what is kept in its place when it does not.
     pub(super) top: f64,
     pub(super) follow: bool,
     pub(super) place: super::place::Place,
+    /// How many items it held as it was looked last at which can go.
+    pub(super) kept: usize,
     pub(super) paths: super::paths::Paths,
     pub(super) numbers: super::pulls::numbers::Numbers,
     pub(super) pages: super::visual::Pages,
@@ -396,7 +406,7 @@ pub struct Talk {
     /// The step whose output is copied once all of it is here, and since when.
     copies: Option<(String, Instant)>,
     pub(super) whole_got: Option<String>,
-    page: Option<String>,
+    pub(super) page: Option<String>,
     /// What is on its way of turns that were told folded.
     pub(super) missing: super::turns::Missing,
     pub lost: Option<String>,
@@ -685,6 +695,8 @@ impl Talk {
             find_card: None,
             follow: true,
             place: Default::default(),
+            kept: 0,
+            told: 0.,
             paths: Default::default(),
             numbers: Default::default(),
             pages: Default::default(),
@@ -1057,7 +1069,8 @@ impl Talk {
     }
 
     /// The rows, built anew when the items, what is opened, the column, the
-    /// text's size or a running time changed.
+    /// text's size or a running time changed: only those of what changed,
+    /// where that can be told.
     pub(super) fn rows(&mut self, width: f64) -> &Built {
         let _size = super::size::held();
         self.lay_notes(width);
@@ -1073,36 +1086,115 @@ impl Talk {
             self.keep_whole();
             // Pictures of this computer's chats can be read to be shown.
             self.cache.thumbs = !self.route.remote();
-            let mut built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
-            let chip = !self.line_dropped.get() && super::reading::works(&self.conv).iter().any(|work| work.agent);
-            super::arriving::say(&self.conv, &mut built, width);
-            super::now::say(&self.conv, &mut built, width, now, chip);
-            self.mark_new(&mut built, width);
-            let held = super::messages::held(&self.conv, &built);
-            self.messages.renew(&self.conv, held);
-            if let Some((was, mut before)) = self.built.replace((key, built)) {
-                self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
-                // One drawn may lie over what is read, in the same row.
-                if !self.follow && was.5 != key.5 {
-                    self.keep_in_sight(top, &before.rows);
+            let news = self.conv.news();
+            let mut before = self.built.take();
+            let same = |was: &BuiltFor| (was.1, was.2, was.3, was.5) == (key.1, key.2, key.3, key.5);
+            let anew = before.as_mut().filter(|(was, _)| same(was) && !self.place.holds()).and_then(|(was, built)| built.anew(&self.conv, &news, was.4 != key.4));
+            match (before, anew) {
+                (Some((was, built)), Some(anew)) => {
+                    if was.4 != key.4 {
+                        self.told = now;
+                    }
+                    self.rows_anew(key, built, anew, width, self.told);
                 }
-                self.carry_chosen(before.rows);
+                (before, _) => {
+                    self.told = now;
+                    let mut built = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+                    self.say_around(&mut built, width, now);
+                    built.fresh = 0..built.rows.len();
+                    let held = super::messages::held(&self.conv, &built);
+                    self.messages.renew(&self.conv, held);
+                    self.built = Some((key, built));
+                    if let Some((was, mut before)) = before {
+                        let chosen = self.chosen_rows(&before.rows, 0);
+                        self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
+                        // One drawn may lie over what is read, in the same row.
+                        if !self.follow && was.5 != key.5 {
+                            self.keep_in_sight(top, &before.rows);
+                        }
+                        self.carry_chosen(0, chosen);
+                    }
+                }
             }
         }
         &self.built.as_ref().unwrap().1
     }
 
+    /// Builds only what `anew` says, and moves what stands under it: what is
+    /// read and what is chosen stay where they are.
+    fn rows_anew(&mut self, key: BuiltFor, mut built: Built, anew: feed::Anew, width: f64, now: f64) {
+        let changed = anew.rows.clone();
+        let (chosen, read) = (self.chosen_rows(&built.rows, changed.start), self.read_rows(&built, &changed));
+        built.build_anew(anew, &self.conv, &mut self.cache, &self.opened, width, now);
+        self.say_around(&mut built, width, now);
+        // What came before and was not looked at yet is among them.
+        let from = if built.fresh.is_empty() { changed.start } else { built.fresh.start.min(changed.start) };
+        built.fresh = from..built.rows.len();
+        self.messages.moves(&built.rows, changed.start);
+        self.built = Some((key, built));
+        if let Some(read) = read {
+            self.keep_read(read);
+        }
+        self.carry_chosen(changed.start, chosen);
+        #[cfg(debug_assertions)]
+        self.as_a_whole(width, now);
+    }
+
+    /// Puts around the rows of what was said what the state says of it, and
+    /// over what is new its line.
+    fn say_around(&self, built: &mut Built, width: f64, now: f64) {
+        let chip = !self.line_dropped.get() && super::reading::works(&self.conv).iter().any(|work| work.agent);
+        super::arriving::say(&self.conv, built, width);
+        super::now::say(&self.conv, built, width, now, chip);
+        self.mark_new(built, width);
+    }
+
+    /// While it is made and tested: the rows are the same as if all of them
+    /// had been built anew.
+    #[cfg(debug_assertions)]
+    fn as_a_whole(&mut self, width: f64, now: f64) {
+        if self.conv.items.len() > WHOLE_MOST {
+            return;
+        }
+        #[cfg(test)]
+        let counted = (feed::ROWS.get(), crate::chat::js::LOOKED.get());
+        let mut whole = feed::build(&self.conv, &mut self.cache, &self.opened, width, now);
+        self.say_around(&mut whole, width, now);
+        let held = super::messages::held(&self.conv, &whole);
+        let (_, built) = self.built.as_ref().unwrap();
+        if let Some(other) = built.other_than(&whole) {
+            panic!("the rows built anew are others than all of them would be: {other}");
+        }
+        assert!(self.messages.held.iter().zip(&held).all(|(a, b)| (&a.id, a.asked) == (&b.id, b.asked) && (a.y - b.y).abs() < 0.01) && self.messages.held.len() == held.len(), "the messages stand elsewhere");
+        #[cfg(test)]
+        {
+            feed::ROWS.set(counted.0);
+            crate::chat::js::LOOKED.set(counted.1);
+        }
+    }
+
+    /// The rows from `from` on that what is chosen begins and ends in, each
+    /// with its place.
+    fn chosen_rows(&self, rows: &[Row], from: usize) -> Vec<(usize, Row)> {
+        let ends = self.selection.iter().chain(self.selecting.iter().map(|(_, taken)| taken)).flat_map(|(from, to)| [from.row, to.row]);
+        ends.filter(|&row| row >= from).filter_map(|row| Some((row, rows.get(row)?.clone()))).collect()
+    }
+
     /// What is chosen in the text stays on its words as rows come and go
-    /// around them and the column gets another width. It goes with a row
-    /// that is not shown now.
-    fn carry_chosen(&mut self, mut before: Vec<Row>) {
+    /// around them, from `from` on, and the column gets another width: it
+    /// began and ended in the rows `before`. It goes with a row that is not
+    /// shown now.
+    fn carry_chosen(&mut self, from: usize, mut before: Vec<(usize, Row)>) {
         if self.selection.is_none() && self.selecting.is_none() {
             return;
         }
         let Some((_, built)) = &mut self.built else { return };
         let mut carried = |point: Point| {
-            let was = before.get_mut(point.row)?;
-            let (row, now) = built.rows.iter_mut().enumerate().find(|(_, now)| now.id == was.id && now.part == was.part)?;
+            if point.row < from {
+                return Some(point);
+            }
+            let (_, was) = before.iter_mut().find(|(row, _)| *row == point.row)?;
+            let (row, now) = built.rows.iter_mut().enumerate().skip(from).find(|(_, now)| now.id == was.id && now.part == was.part)?;
             let same = match (feed::laid_slot(&mut was.body), feed::laid_slot(&mut now.body)) {
                 (Some(was), Some(now)) => std::rc::Rc::ptr_eq(was, now),
                 _ => true,
@@ -1186,11 +1278,12 @@ impl Talk {
     /// Lays out again the words of rows near the view, two screens either
     /// way, and lets go of those of the rest, keeping how high they are.
     fn near(&mut self, room: f64) {
-        let (from, to) = (self.top - 2. * room, self.top + 3. * room);
         let Some((_, built)) = &mut self.built else { return };
-        for row in &mut built.rows {
-            let close = row.y + row.height >= from && row.y <= to;
-            Self::ready_row(row, close, &self.conv, &mut self.cache, &self.opened);
+        let near = built.between(self.top - 2. * room, self.top + 3. * room);
+        let (were, fresh) = (std::mem::replace(&mut built.near, near.clone()), std::mem::take(&mut built.fresh));
+        let end = built.rows.len();
+        for k in were.chain(fresh).filter(|k| *k < end && !near.contains(k)).chain(near.clone()) {
+            Self::ready_row(&mut built.rows[k], near.contains(&k), &self.conv, &mut self.cache, &self.opened);
         }
     }
 
@@ -1262,6 +1355,7 @@ impl Talk {
     /// Asks for older items when the view nears the top of those held, or
     /// what its find bar says is not in them.
     pub fn older(&mut self, frame: &Frame) {
+        self.lets_go(frame);
         self.complete();
         self.ask_messages();
         if self.page.is_some() || !self.has_older() {
@@ -2075,7 +2169,7 @@ impl Talk {
                 self.cache.pace.veil(&row.id, laid, p, t, (x, y), frame.feed);
             }
         }
-        for row in built.rows.iter().skip(first).filter(|row| self.landed.as_ref().is_some_and(|(id, _)| *id == row.id)).take(1) {
+        for row in built.rows[built.between(top, top + frame.height())].iter().filter(|row| self.landed.as_ref().is_some_and(|(id, _)| *id == row.id)).take(1) {
             self.ring(row, (column_x + px(row.x), px(origin + row.y)), p, t);
             // It fades with each frame.
             turns = true;

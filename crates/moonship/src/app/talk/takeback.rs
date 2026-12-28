@@ -52,7 +52,7 @@ pub fn editable(conv: &Conversation, item: &Item) -> bool {
         && conv.running().is_none()
         && conv.state.arr("asks").is_empty()
         && conv.state.str("going").is_none()
-        && !conv.items.iter().any(|note| note.at > item.at && crate::chat::begins(&note.j))
+        && !conv.begun_after(item)
 }
 
 /// The turn a person's message began: the first after it.
@@ -92,10 +92,7 @@ pub fn side_of(conv: &Conversation) -> Option<&str> {
 /// is not gone back to nor forked from here.
 fn copied(conv: &Conversation, item: &Item) -> bool {
     let Some(from) = conv.hello.get("from") else { return false };
-    if !matches!(from.str("as"), Some("side" | "continue")) {
-        return false;
-    }
-    conv.items.iter().any(|note| note.kind == "note" && note.id.starts_with("from-") && note.at > item.at)
+    matches!(from.str("as"), Some("side" | "continue")) && conv.over_copy(item)
 }
 
 /// The actions takeback adds to `item`'s row, after Copy.

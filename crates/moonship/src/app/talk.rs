@@ -38,8 +38,11 @@ mod landed;
 mod leads;
 mod lead;
 mod left_off;
+mod let_go;
 pub(crate) mod pictures;
 mod line;
+#[cfg(test)]
+mod long;
 pub(crate) mod looking;
 mod marking;
 mod messages;
@@ -648,6 +651,7 @@ impl Talks {
             }
             if !visible && signing.is_none() && talk.seen.elapsed() > REST && !talk.resting() && talk.composer.once.is_none() {
                 talk.rest();
+                talk.slims();
             }
         }
         // It can be drawn now, or it takes too long to wait for.

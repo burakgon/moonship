@@ -7,6 +7,8 @@ use super::code;
 use super::feed::{self, Act, Body, Built, Row};
 use super::text::Laid;
 use super::view::{Talk, chars_before, far, laid_of, place_after, text_top};
+use std::ops::Range;
+use std::time::{Duration, Instant};
 
 /// How many pages of older items come by themselves, one after the other,
 /// while the end is followed: a turn folded to one line fills no view,
@@ -34,9 +36,11 @@ pub(super) struct Place {
     opened: bool,
     /// The pages that came by themselves since the person moved the view.
     pages: u8,
-    /// Where somebody read as the chat's program began anew, until that is
-    /// found in what the new one tells.
+    /// Where somebody read as the chat's program began anew, or as the chat
+    /// went out of sight, until that is found in what is held then.
     back: Option<Back>,
+    /// Since when the end is read.
+    ended: Option<Instant>,
 }
 
 /// A row that stays where it is as the rows are laid out next.
@@ -65,6 +69,23 @@ impl Place {
     /// The person moved the view.
     pub fn moved(&mut self) {
         (self.pages, self.back) = (0, None);
+    }
+
+    /// Whether what was pressed is to stay where it is.
+    pub fn holds(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    /// For tests: the end is read for a minute.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn read_on(&mut self) {
+        self.ended = self.ended.map(|since| since - Duration::from_secs(60));
+    }
+
+    /// Whether the end is read since `long`, and nothing is on its way back
+    /// to a place.
+    pub fn ended(&self, long: Duration) -> bool {
+        self.back.is_none() && self.pressed.is_none() && self.ended.is_some_and(|since| since.elapsed() >= long)
     }
 }
 
@@ -119,6 +140,12 @@ impl Talk {
             return;
         }
         (self.opened.coming, self.opened.rev) = (None, self.opened.rev + 1);
+        self.leave_place();
+    }
+
+    /// Keeps what somebody who reads further up has in view, to stand there
+    /// again once the rows are others.
+    pub(super) fn leave_place(&mut self) {
         let Some((_, built)) = self.built.as_ref().filter(|_| !self.follow) else { return };
         let at = built.rows.partition_point(|row| row.y + row.height <= self.top);
         // The turn it is in, by the line that opened it: under its message.
@@ -254,6 +281,27 @@ impl Talk {
         }
     }
 
+    /// What is read as it stands now, where none of the rows before `changed`
+    /// becomes another: the place of the last of those, and the rows from it
+    /// on until all that is read and all that can change is in them. None
+    /// where nothing over the view, or in it, does.
+    pub(super) fn read_rows(&self, built: &Built, changed: &Range<usize>) -> Option<(usize, Vec<Row>)> {
+        let at = built.rows.partition_point(|row| row.y + row.height <= self.top);
+        if self.follow || at < changed.start {
+            return None;
+        }
+        let over = changed.start.saturating_sub(1);
+        let end = built.rows.partition_point(|row| row.y < self.top + self.place.room).max(changed.end) + 1;
+        let bare = |row: &Row| Row { id: row.id.clone(), body: Body::New, act: None, ..*row };
+        Some((over, built.rows[over..end.min(built.rows.len())].iter().map(bare).collect()))
+    }
+
+    /// Moves the view to where `read` is in the rows there are now.
+    pub(super) fn keep_read(&mut self, (over, before): (usize, Vec<Row>)) {
+        let Some((_, built)) = &self.built else { return };
+        self.top = kept(&before, &built.rows[over.min(built.rows.len())..], self.top, self.place.room).unwrap_or(self.top);
+    }
+
     /// The feed is laid out in a room `room` high.
     pub(super) fn place_in(&mut self, room: f64) {
         self.place.room = room;
@@ -270,6 +318,7 @@ impl Talk {
                 self.reading.at_end(&self.conv);
             }
         }
+        self.place.ended = self.follow.then(|| self.place.ended.unwrap_or_else(Instant::now));
     }
 
     /// Whether another page of older items is asked for by itself, the view

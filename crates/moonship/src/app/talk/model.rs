@@ -4,7 +4,9 @@
 
 use crate::chat::js::{self, J};
 use crate::projects::turn::Made;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+mod part;
 
 /// How many of its last items the window asks a chat for when it joins.
 pub(super) const LAST: usize = 60;
@@ -25,6 +27,9 @@ pub struct Item {
     /// Whether it came as it was asked for, whole: there is no more of it
     /// than is here.
     pub whole: bool,
+    /// How long what grows of it is, once it grew: which of it, and how many
+    /// UTF-16 units.
+    long: Option<(&'static str, usize)>,
 }
 
 impl Item {
@@ -34,7 +39,7 @@ impl Item {
         let at = j.num("at").unwrap_or(0.0);
         let turn = j.str("turn").map(str::to_owned);
         let inside = j.str("in").map(str::to_owned);
-        Some(Item { j, id, kind, at, turn, inside, rev, whole: false })
+        Some(Item { j, id, kind, at, turn, inside, rev, whole: false, long: None })
     }
 
     pub fn str(&self, key: &str) -> &str {
@@ -43,6 +48,12 @@ impl Item {
 
     pub fn open(&self) -> bool {
         self.j.flag("open")
+    }
+
+    /// Whether nothing but its own rows, and those of the turn or the step it
+    /// is in, says anything of it: not of a turn, a message, a note, a card.
+    fn alone_in_sight(&self) -> bool {
+        matches!(self.kind.as_str(), "step" | "text" | "thought" | "plan")
     }
 
     /// Of a finished turn: the folder its agent made in it, while its
@@ -96,6 +107,56 @@ impl Host {
     }
 }
 
+/// What is asked of all the items at once, kept as they come: to go through
+/// all of them for it would cost the more the longer a conversation is.
+#[derive(Debug, Default)]
+struct Known {
+    /// The last turn, by its place.
+    turn: Option<usize>,
+    /// The steps at work and the questions that are open, by their places.
+    going: BTreeSet<usize>,
+    /// Where the last note stands with which the agent began anew, and the
+    /// last that says where a copy of another chat came from.
+    begins: Option<f64>,
+    from: Option<f64>,
+}
+
+impl Known {
+    fn sees(&mut self, place: usize, item: &Item) {
+        let last = |held: &mut Option<f64>| *held = Some(held.map_or(item.at, |held| held.max(item.at)));
+        match item.kind.as_str() {
+            "turn" => self.turn = self.turn.max(Some(place)),
+            "step" if item.str("state") == "doing" => drop(self.going.insert(place)),
+            "ask" if item.str("state") == "open" => drop(self.going.insert(place)),
+            "note" => {
+                if crate::chat::begins(&item.j) {
+                    last(&mut self.begins);
+                }
+                if item.id.starts_with("from-") {
+                    last(&mut self.from);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What changed since the rows were built last: they are built anew for that
+/// alone, however long the conversation is.
+#[derive(Debug, Default)]
+pub struct News {
+    /// More than is told apart here: all of them are.
+    pub much: bool,
+    /// The items that came at the end or were told anew, and those that grew,
+    /// by their places; and whether the agent does something else now.
+    pub told: BTreeSet<usize>,
+    pub grew: BTreeSet<usize>,
+    pub now: bool,
+}
+
+/// What the state says that no row of what was said shows.
+const APART: [&str; 17] = ["turn", "now", "compacting", "todos", "options", "queue", "held", "context", "limit", "usage", "usedUp", "background", "unsent", "proposes", "signin", "wants", "then"];
+
 #[derive(Debug, Default)]
 pub struct Conversation {
     /// The program's hello: who it is, the agent and its folder.
@@ -110,6 +171,7 @@ pub struct Conversation {
     begun: bool,
     pub items: Vec<Item>,
     index: HashMap<String, usize>,
+    known: Known,
     pub state: J,
     /// Whether there are older items than the first held; unknown until a
     /// page says, and assumed while the first held is not the first.
@@ -129,11 +191,14 @@ pub struct Conversation {
     rev: u64,
     /// Counts every change, for what is drawn of it to know it is old.
     version: u64,
+    news: News,
     /// Items whose growth did not fit: asked for whole.
     pub stale: Vec<String>,
     /// How far the clock of the program's computer is ahead of this one's,
     /// in milliseconds.
     pub(super) ahead: f64,
+    #[cfg(all(test, target_os = "linux"))]
+    fixed: Option<f64>,
     /// When this window first saw each step that runs, by that clock: a step
     /// says no time of its own until it ends.
     pub doing_since: HashMap<String, f64>,
@@ -158,11 +223,37 @@ impl Conversation {
         self.index.get(id).copied()
     }
 
+    /// Looks through all of them anew, where others stand at their places now.
     fn reindex(&mut self) {
         self.index.clear();
+        self.known = Known::default();
+        self.news.much = true;
         for (at, item) in self.items.iter().enumerate() {
             self.index.insert(item.id.clone(), at);
+            self.known.sees(at, item);
         }
+    }
+
+    /// The steps at work and the questions that are open, in their order.
+    pub fn going(&self) -> impl Iterator<Item = &Item> {
+        self.known.going.iter().map(|&at| &self.items[at])
+    }
+
+    /// The items from `item` on.
+    pub fn from(&self, item: &Item) -> &[Item] {
+        self.index.get(&item.id).map_or(&[], |&at| &self.items[at..])
+    }
+
+    /// Whether the agent began anew after `item`, and has nothing of what was
+    /// said before in mind.
+    pub fn begun_after(&self, item: &Item) -> bool {
+        self.known.begins.is_some_and(|at| at > item.at)
+    }
+
+    /// Whether `item` is over the note that says which chat this one is a copy
+    /// of.
+    pub fn over_copy(&self, item: &Item) -> bool {
+        self.known.from.is_some_and(|at| at > item.at)
     }
 
     /// Puts an item where its `at` says, replacing the one with its id.
@@ -181,10 +272,28 @@ impl Conversation {
         }
         if let Some(&at) = self.index.get(&item.id) {
             if self.items[at].at == item.at {
-                self.items[at] = item;
+                let was = std::mem::replace(&mut self.items[at], item);
+                self.known.going.remove(&at);
+                let now = &self.items[at];
+                if was.kind == now.kind && now.kind != "note" {
+                    self.known.sees(at, now);
+                    self.news.much |= !now.alone_in_sight() || (&was.turn, &was.inside) != (&now.turn, &now.inside);
+                    self.news.told.insert(at);
+                } else {
+                    self.reindex();
+                }
                 return true;
             }
             self.items.remove(at);
+        } else if self.items.last().is_none_or(|last| last.at <= item.at) {
+            // The next of a conversation that goes on.
+            let place = self.items.len();
+            self.index.insert(item.id.clone(), place);
+            self.known.sees(place, &item);
+            self.news.much |= !item.alone_in_sight();
+            self.news.told.insert(place);
+            self.items.push(item);
+            return true;
         }
         let place = self.items.partition_point(|i| i.at <= item.at);
         self.items.insert(place, item);
@@ -210,7 +319,7 @@ impl Conversation {
     /// tells it: what began a turn as that did, what it came to as it ended.
     /// Of what was said in its middle no time is known. (`at` is an order.)
     pub fn said(&self, id: &str) -> Option<f64> {
-        let at = self.items.iter().rposition(|item| item.id == id)?;
+        let at = *self.index.get(id)?;
         let item = &self.items[at];
         let turn = match (&item.turn, item.kind.as_str()) {
             (None, "user") => self.items[at + 1..].iter().find(|next| next.kind != "user").filter(|next| next.kind == "turn")?,
@@ -224,7 +333,28 @@ impl Conversation {
     }
 
     pub fn now(&self) -> f64 {
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(now) = self.fixed {
+            return now;
+        }
         js::now_ms() + self.ahead
+    }
+
+    /// For tests: the clock of the program's computer stands at `now`, or is
+    /// so much later; and all is to be built anew, whatever changed.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn stands_at(&mut self, now: f64) {
+        self.fixed = Some(now);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn later(&mut self, ms: f64) {
+        self.fixed = Some(self.now() + ms);
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn all_anew(&mut self) {
+        self.news.much = true;
     }
 
     pub fn version(&self) -> u64 {
@@ -250,6 +380,7 @@ impl Conversation {
         if self.host != host {
             self.host = host;
             self.version += 1;
+            self.news.much = true;
         }
     }
 
@@ -264,13 +395,15 @@ impl Conversation {
 
     fn told(&mut self, line: &J) -> Changed {
         let mut changed = Changed::default();
+        // With these it is another part that is held without a gap.
+        self.news.much |= line.get("hello").is_some() || line.flag("ready");
         if line.get("hello").is_some() {
             let epoch = line.str("epoch").unwrap_or_default().to_owned();
             if epoch != self.epoch {
                 changed.epoch = !self.epoch.is_empty() || !self.items.is_empty();
                 changed.other = changed.epoch && self.hello.str("chat") != line.str("chat");
                 self.items.clear();
-                self.index.clear();
+                self.reindex();
                 self.stale.clear();
                 self.n = 0;
                 self.more = false;
@@ -341,6 +474,9 @@ impl Conversation {
         if let Some(state) = line.get("state")
             && *state != self.state
         {
+            let other = |a: &J, b: &J| a.members().iter().any(|(key, value)| !APART.contains(&key.as_str()) && b.get(key) != Some(value));
+            self.news.much |= other(state, &self.state) || other(&self.state, state);
+            self.news.now |= state.get("now") != self.state.get("now");
             self.state = state.clone();
             changed.state = true;
         }
@@ -359,27 +495,37 @@ impl Conversation {
         let from = grow.num("from").unwrap_or(0.0) as usize;
         let Some(&at) = self.index.get(id) else { return false };
         let item = &mut self.items[at];
-        let held = item.j.str(field).unwrap_or_default();
-        if js::utf16(held) != from {
+        let held = item.long.filter(|(of, _)| *of == field).map_or_else(|| js::utf16(item.str(field)), |(_, long)| long);
+        if held != from {
             if !self.stale.iter().any(|s| s == id) {
                 self.stale.push(id.to_owned());
             }
             return false;
         }
-        let whole = format!("{held}{add}");
-        item.j.set(field, whole);
+        // The first of its words may give it a row.
+        let blank = item.str(field).trim_start().is_empty();
+        item.j.grow(field, add);
+        item.long = Some((field, held + js::utf16(add)));
         self.rev += 1;
         item.rev = self.rev;
+        if blank { &mut self.news.told } else { &mut self.news.grew }.insert(at);
         true
+    }
+
+    /// What changed since this was asked last.
+    pub fn news(&mut self) -> News {
+        std::mem::take(&mut self.news)
     }
 
     /// Keeps `value` with item `id` under a name of this window's own: how
     /// that counts as a change of it, or none where nothing changed.
     pub fn keep(&mut self, id: &str, name: &str, value: J) -> Option<u64> {
-        let item = &mut self.items[*self.index.get(id)?];
+        let at = *self.index.get(id)?;
+        let item = &mut self.items[at];
         if item.j.arr(name) == value.as_arr() {
             return None;
         }
+        self.news.told.insert(at);
         item.j.set(name, value);
         self.rev += 1;
         self.version += 1;
@@ -393,6 +539,7 @@ impl Conversation {
             self.rev += 1;
             self.version += 1;
             self.items[at].rev = self.rev;
+            self.news.grew.insert(at);
         }
     }
 
@@ -438,6 +585,7 @@ impl Conversation {
         }
         self.more = answer.flag("more");
         self.version += 1;
+        self.news.much = true;
         Changed { older: true, items: self.put_missing(answer.arr("items")), ..Changed::default() }
     }
 
@@ -492,6 +640,7 @@ impl Conversation {
     pub fn whole_turn(&mut self, turn: &str, answer: &J) -> bool {
         self.put_missing(answer.arr("items"));
         self.version += 1;
+        self.news.much = true;
         let all = !answer.flag("more") || answer.arr("items").is_empty();
         if all {
             self.left.remove(turn);
@@ -511,7 +660,8 @@ impl Conversation {
             if let Some(id) = item.str("id") {
                 self.stale.retain(|s| s != id);
             }
-            changed.items = self.put(item.clone());
+            // It was let go of since it was asked for.
+            changed.items = !self.passes(item) && self.put(item.clone());
             if let Some(&at) = item.str("id").and_then(|id| self.index.get(id)) {
                 self.items[at].whole = true;
             }
@@ -530,13 +680,13 @@ impl Conversation {
 
     /// The running turn, if one runs.
     pub fn running(&self) -> Option<&Item> {
-        self.items.iter().rev().find(|i| i.kind == "turn").filter(|t| t.j.get("end").is_none())
+        self.known.turn.map(|at| &self.items[at]).filter(|t| t.j.get("end").is_none())
     }
 
     /// Whether what the last turn left going is waited for: the turn is over
     /// for its agent alone, or for the first of those it goes on with.
     pub fn turn_waits(&self) -> bool {
-        let last = self.items.iter().rev().find(|item| item.kind == "turn");
+        let last = self.known.turn.map(|at| &self.items[at]);
         let first = last.and_then(|turn| self.get(turn.j.str("joins")?)).or(last);
         first.is_some_and(|turn| turn.j.get("waits").is_some())
     }
@@ -563,6 +713,69 @@ mod tests {
 
     fn line(text: &str) -> J {
         J::parse(text).unwrap()
+    }
+
+    /// What is heard, and what is asked of all the items at each word that
+    /// comes: none of it goes through the conversation.
+    #[test]
+    fn what_is_heard_costs_the_same_however_long_the_conversation_is() {
+        use super::super::{long, reading, takeback, work};
+        let costs = |said: usize| {
+            let mut c = long::held(said, 20);
+            let first = c.get("u1").unwrap().clone();
+            let mut hear = |text: String| {
+                let heard = line(&text);
+                long::looks(|| assert!(c.apply(&heard).items))
+            };
+            let word = hear(r#"{"n":2,"grow":{"id":"x","from":5,"text":" kareler artık"}}"#.into());
+            let more = hear(r#"{"n":3,"grow":{"id":"x","from":19,"text":" hiçbir"}}"#.into());
+            let step = |state: &str| long::step("s", "t", 900_000, 1, state);
+            let began = hear(format!(r#"{{"n":4,"set":[{}]}}"#, step("doing")));
+            let ended = hear(format!(r#"{{"n":5,"set":[{}]}}"#, step("done")));
+            let agent = hear(format!(r#"{{"n":6,"set":[{}]}}"#, r#"{"id":"b","kind":"step","turn":"t","at":900001,"verb":"agent","title":"Agent","what":"Look","state":"doing"}"#));
+            let asked = long::looks(|| {
+                assert_eq!((work::works(&c).len(), work::over(&c).len()), (1, 0));
+                assert_eq!(c.running().map(|turn| turn.id.as_str()), Some("t"));
+                assert!(!takeback::editable(&c, &first) && c.said("u1").is_some());
+                let mut read = reading::Reading::default();
+                read.heard(&c, true, false);
+            });
+            assert!(c.get("x").unwrap().str("text") == "It is kareler artık hiçbir" && c.stale.is_empty());
+            [word, more, began, ended, agent, asked]
+        };
+        assert_eq!(costs(500), costs(10_000));
+    }
+
+    /// What is known of all the items is as true as if they were gone through,
+    /// whatever comes, goes and changes its place.
+    #[test]
+    fn what_is_known_of_the_items_follows_them() {
+        let mut c = Conversation::default();
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c","from":{"as":"side","chat":"b"}}"#));
+        let note = |id: &str, at: f64, text: &str| format!(r#"{{"id":"{id}","kind":"note","at":{at},"text":"{text}"}}"#);
+        let tell = |c: &mut Conversation, what: &str| {
+            c.apply(&line(&format!(r#"{{"n":1,{what}}}"#)));
+            let going: Vec<&str> = c.items.iter().filter(|i| matches!((i.kind.as_str(), i.str("state")), ("step", "doing") | ("ask", "open"))).map(|i| i.id.as_str()).collect();
+            assert_eq!(c.going().map(|item| item.id.as_str()).collect::<Vec<_>>(), going);
+            let last = c.items.iter().rfind(|i| i.kind == "turn").filter(|t| t.j.get("end").is_none());
+            assert_eq!(c.running().map(|turn| &turn.id), last.map(|turn| &turn.id));
+            for item in &c.items {
+                assert_eq!(c.begun_after(item), c.items.iter().any(|note| note.at > item.at && crate::chat::begins(&note.j)), "{}", item.id);
+                assert_eq!(c.over_copy(item), c.items.iter().any(|note| note.at > item.at && note.id.starts_with("from-")), "{}", item.id);
+                assert_eq!(c.from(item)[0].id, item.id);
+            }
+        };
+        let step = |id: &str, at: u32, state: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t2","at":{at},"verb":"run","state":"{state}"}}"#);
+        tell(&mut c, &format!(r#""set":[{{"id":"u","kind":"user","at":1,"text":"x","state":"sent"}},{{"id":"t1","kind":"turn","at":2,"end":"done"}},{},{{"id":"t2","kind":"turn","at":5}},{},{}]"#, note("from-1", 3., "A side question"), step("a", 6, "doing"), step("b", 7, "done")));
+        tell(&mut c, &format!(r#""set":[{},{{"id":"q","kind":"ask","at":8,"state":"open"}}]"#, step("b", 7, "doing")));
+        // One is put in before them, one ends, one moves behind all others.
+        tell(&mut c, &format!(r#""set":[{},{}]"#, note("n", 4., "A new conversation began in the Terminal."), step("a", 6, "done")));
+        tell(&mut c, &format!(r#""set":[{}],"gone":["q","from-1"]"#, step("b", 9, "doing")));
+        // The note says something else now; the turn is over, and is gone.
+        tell(&mut c, &format!(r#""set":[{},{{"id":"t2","kind":"turn","at":5,"end":"done"}}]"#, note("n", 4., "x")));
+        tell(&mut c, r#""gone":["t2","b"]"#);
+        c.apply(&line(r#"{"hello":1,"epoch":"e2","chat":"c"}"#));
+        assert!(c.running().is_none() && c.going().next().is_none());
     }
 
     #[test]

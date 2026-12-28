@@ -18,9 +18,9 @@ const ANSWER: usize = 120;
 /// One turn of those that are shown as one, its items, and what stands
 /// between it and the one before.
 pub(super) struct Part<'a> {
-    turn: &'a Item,
-    before: Vec<&'a Item>,
-    inside: Vec<&'a Item>,
+    pub turn: &'a Item,
+    pub before: Vec<&'a Item>,
+    pub inside: Vec<&'a Item>,
 }
 
 /// What was done of turns that are over before a message sent into them, or

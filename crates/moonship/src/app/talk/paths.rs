@@ -44,9 +44,8 @@ impl Talk {
         if !self.conv.ready || !self.conv.hello.flag("paths") || self.asked.iter().any(|(_, request)| request.str("do") == Some("paths")) {
             return;
         }
-        let (from, to) = (self.top - room, self.top + 2. * room);
         let Some((_, built)) = &self.built else { return };
-        let near = built.rows.iter().filter(|row| matches!(row.body, Body::Text { .. }) && row.y + row.height >= from && row.y <= to);
+        let near = built.rows[built.between(self.top - room, self.top + 2. * room)].iter().filter(|row| matches!(row.body, Body::Text { .. }));
         let mut of = Vec::new();
         // What a sub-agent came back with names files as an answer does.
         for item in near.filter_map(|row| self.conv.get(&row.id).filter(|item| (item.kind == "text" || row.reports()) && !item.open())) {

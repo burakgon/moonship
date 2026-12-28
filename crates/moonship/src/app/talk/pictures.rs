@@ -208,6 +208,14 @@ impl Pictures {
         (None, true)
     }
 
+    /// The chat is out of sight: only what was in it last stays.
+    pub fn rests(&mut self) {
+        let last = self.frame;
+        let gone: Vec<u64> = self.asked.extract_if(|_, (_, drawn)| *drawn < last).map(|(key, _)| key).collect();
+        renderer::forget_pictures(&gone);
+        self.came = VecDeque::new();
+    }
+
     /// Another program holds the chat: what it was asked is asked again,
     /// and what the last one did not have, too.
     pub fn renew(&mut self) {

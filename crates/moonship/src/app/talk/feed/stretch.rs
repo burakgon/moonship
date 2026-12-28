@@ -23,15 +23,15 @@ enum Deed {
 }
 
 /// What a line says of the steps of one kind.
-struct Deeds {
+struct Deeds<'b> {
     kind: Deed,
     /// How many were done, and the files they were done to.
     done: usize,
-    files: Vec<String>,
+    files: HashSet<&'b str>,
     /// The same of those that came to nothing: they failed, or were not
     /// allowed.
     tried: usize,
-    missed: Vec<String>,
+    missed: HashSet<&'b str>,
 }
 
 impl Deed {
@@ -65,7 +65,7 @@ impl Deed {
     }
 }
 
-impl Deeds {
+impl Deeds<'_> {
     /// "edited cache.ts", "tried to read 2 files".
     fn words(&self) -> String {
         let tried = self.done == 0;
@@ -74,10 +74,10 @@ impl Deeds {
         let (did, does, what) = match &self.kind {
             Deed::Edit | Deed::Read => {
                 let (did, does) = if matches!(self.kind, Deed::Edit) { ("edited", "edit") } else { ("read", "read") };
-                let what = match files.as_slice() {
-                    [] => format!("{n} file{s}"),
-                    [file] => name_of(file),
-                    files => of_files(files.len() as u64),
+                let what = match (files.len(), files.iter().next()) {
+                    (1, Some(file)) => name_of(file),
+                    (0, _) => format!("{n} file{s}"),
+                    (files, _) => of_files(files as u64),
                 };
                 (did, does, what)
             }
@@ -118,17 +118,13 @@ pub(super) fn told(steps: &[&Item]) -> String {
     for step in steps.iter().filter(|step| step.kind == "step") {
         let kind = Deed::of(step);
         let at = kinds.iter().position(|told| told.kind.same(&kind)).unwrap_or_else(|| {
-            kinds.push(Deeds { kind, done: 0, files: vec![], tried: 0, missed: vec![] });
+            kinds.push(Deeds { kind, done: 0, files: HashSet::new(), tried: 0, missed: HashSet::new() });
             kinds.len() - 1
         });
         let told = &mut kinds[at];
         let (n, files) = if came_to_something(step) { (&mut told.done, &mut told.files) } else { (&mut told.tried, &mut told.missed) };
         *n += 1;
-        for name in names(step).filter(|_| matches!(step.str("verb"), "read" | "edit")) {
-            if !files.iter().any(|file| file == name) {
-                files.push(name.to_owned());
-            }
-        }
+        files.extend(names(step).filter(|_| matches!(step.str("verb"), "read" | "edit")));
     }
     let did: Vec<&Item> = steps.iter().copied().filter(|step| step.kind == "step").collect();
     if let [row] = rows(&did, &HashSet::new()).as_slice() {
@@ -173,22 +169,20 @@ fn only_looked(item: &Item) -> bool {
 /// command and no other work between them. What is done `now` has rows of its
 /// own.
 fn rows<'b>(steps: &[&'b Item], now: &HashSet<&str>) -> Vec<Vec<&'b Item>> {
-    let is_now = |step: &Item| now.contains(step.id.as_str());
     let mut rows: Vec<Vec<&Item>> = Vec::with_capacity(steps.len());
-    // The first row after the last that did other work.
-    let mut near = 0;
+    // Which row has the edits of a file, since other work was done.
+    let mut edits: HashMap<(&str, bool), usize> = HashMap::new();
     for &step in steps {
-        let same = |row: &Vec<&Item>, file| edited(row[0]) == Some(file) && is_now(row[0]) == is_now(step);
-        let before = edited(step).and_then(|file| rows[near..].iter().position(|row| same(row, file)));
-        match before {
-            Some(at) => rows[near + at].push(step),
-            None => {
-                rows.push(vec![step]);
-                if !only_looked(step) {
-                    near = rows.len();
-                }
-            }
+        let file = edited(step).map(|file| (file, now.contains(step.id.as_str())));
+        if let Some(&at) = file.as_ref().and_then(|file| edits.get(file)) {
+            rows[at].push(step);
+            continue;
         }
+        if !only_looked(step) {
+            edits.clear();
+        }
+        edits.extend(file.map(|file| (file, rows.len())));
+        rows.push(vec![step]);
     }
     rows
 }
