@@ -7,14 +7,20 @@ pub(super) const STAND_IN: &str = include_str!("claude.pl");
 /// A Moonship whose `claude` is the stand-in, and a chat with it.
 pub(super) fn claude_chat() -> (Moonship, String, Client) {
     let ms = agents();
+    let (id, client) = chat_in(&ms);
+    (ms, id, client)
+}
+
+/// The same in one that is there.
+fn chat_in(ms: &Moonship) -> (String, Client) {
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
-    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","by":"Ada's iPhone","last":40}"#);
+    let (mut client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","by":"Ada's iPhone","last":40}"#);
     if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
         client.until(|l| l.contains(r#""id":"model""#));
     }
-    (ms, id, client)
+    (id, client)
 }
 
 pub(super) fn log(ms: &Moonship) -> String {
@@ -376,6 +382,36 @@ fn a_stop_takes_back_what_was_not_read_and_nothing_of_it_is_lost() {
     assert!(went.contains("You said: /etc/hosts is wrong"), "{went}");
     let said = log(&ms);
     assert!(said.find("turn /etc/hosts is wrong") < said.find("turn and that"), "{said}");
+}
+
+/// One whose files are still being kept never went: a stop takes it back as
+/// well, behind what Claude had and did not read, and it does not go by itself
+/// once they are.
+#[test]
+fn a_stop_takes_back_a_message_whose_files_are_still_being_kept() {
+    let ms = agents();
+    let folder = repository(&ms.dir.join("folder"));
+    let (_, mut client) = chat_in(&ms);
+    send(&mut client, "build and never move");
+    client.until(|l| l.contains(r#""what":"make""#));
+    let first = send(&mut client, "also this");
+    logged(&ms, "steer next also this");
+    let held = Held::of(&folder);
+    let second = send(&mut client, "and that");
+    let mut all = client.ask_lines(r#"{"do":"stop"}"#).join("\n");
+    all += &client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""held":"Paused since you stopped it.""#)).join("\n");
+    for id in [&first, &second] {
+        let message = all.lines().rev().find_map(|l| item(l, id)).unwrap_or_else(|| panic!("{all}"));
+        assert!(message.contains(r#""state":"waiting""#) && !message.contains(r#""turn""#), "{message}");
+    }
+    // Those of the turn that was stopped are kept after those of the message.
+    let turn = turn_of(&all);
+    let _on = held.goes_on();
+    client.until(|l| item(l, &turn).is_some_and(|turn| turn.contains(r#""after":""#)));
+    assert!(!log(&ms).contains("turn and that"), "{}", log(&ms));
+    client.ask(r#"{"do":"go"}"#);
+    let said = logged(&ms, "turn and that");
+    assert!(said.contains("turn also this") && said.find("turn also this") < said.find("turn and that"), "{said}");
 }
 
 /// What is said while a stop is on its way goes after what that takes back,

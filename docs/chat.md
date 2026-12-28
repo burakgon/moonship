@@ -775,9 +775,10 @@ program's clock. One read back from a record that does not say has none.
             that its turn waits for goes on in the background meanwhile (`background` on its step), a command from three
             seconds after it began on, and not one whose end another of the same moment waits for. Nothing does for a
             command of the agent's own (`/review`), which is read once the turn is over and no sooner. A stop takes back
-            what an agent has not read, as Claude Code and Pi let it: it is `waiting` again, at the head of the queue,
-            which is `held`, "Paused since you stopped it." What is said while the stop is on its way goes after that,
-            once the turn is over, and lifts the pause as any new message does.
+            what an agent has not read, as Claude Code and Pi let it, and behind it what waits here until the files are
+            kept: it is `waiting` again, at the head of the queue, which is `held`, "Paused since you stopped it." What
+            is said while the stop is on its way goes after that, once the turn is over, and lifts the pause as any new
+            message does.
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an
             agent orders, were left out of it; once it goes, a note says so under it.
             `"changing":{"by":"iPhone"}` (0.50) on one that waits: somebody edits it there, and nothing of the queue goes

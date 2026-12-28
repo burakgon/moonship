@@ -2744,6 +2744,12 @@ impl Talk {
             self.stopping = Some(Instant::now());
             self.stuck &= !again;
         }
+        // One sent into this turn whose files are still being kept never went:
+        // it waits as those do that the stop takes back from the agent, which
+        // come before it.
+        if let Some(item) = self.gated.take_if(|item| item.get("turn").is_some()) {
+            self.apply(Event::Unread(item.str("id").unwrap_or_default().to_owned()), driver);
+        }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
         if self.stop_holds && !self.lined().is_empty() {
@@ -4493,6 +4499,45 @@ mod tests {
         t.tick(Instant::now() + STOP_GRACE);
         ask(&mut t, &mut d, r#"{"key":"d","do":"send","text":"third"}"#);
         assert_eq!(d.sent, ["first", "second", "third"]);
+    }
+
+    /// The files are kept before a message goes into a turn: a stop meanwhile
+    /// takes it back as well, behind what the agent had and did not read, and
+    /// nothing of it goes by itself once they are.
+    #[test]
+    fn a_stop_takes_back_a_message_that_still_waits_for_its_files_behind_what_was_not_read() {
+        let ask = |t: &mut Talk, d: &mut Taker, text: &str| J::parse(&t.request(&person(), &request(text), d)).unwrap();
+        for (unread, stop) in [(false, r#"{"key":"s","do":"stop"}"#), (true, r#"{"key":"s","do":"stop"}"#), (true, r#"{"key":"s","do":"stop","goOn":true}"#)] {
+            let (mut t, mut d) = (talk("gate-stop"), Taker { turns: true, ..Taker::default() });
+            t.told.set("can", J::Arr(vec!["steer".into()]));
+            let id = |answer: J| answer.str("id").unwrap().to_owned();
+            ask(&mut t, &mut d, r#"{"key":"a","do":"send","text":"first"}"#);
+            let had = unread.then(|| id(ask(&mut t, &mut d, r#"{"key":"b","do":"send","text":"second"}"#)));
+            t.gate = true;
+            let kept = id(ask(&mut t, &mut d, r#"{"key":"c","do":"send","text":"third"}"#));
+            let went = d.sent.clone();
+            assert!(!went.contains(&"third".to_owned()) && t.item(&kept).unwrap().get("turn").is_some());
+            ask(&mut t, &mut d, stop);
+            // What the agent gives back is told after that.
+            if let Some(had) = &had {
+                t.apply(Event::Unread(had.clone()), &mut d);
+            }
+            let waits: Vec<String> = had.into_iter().chain([kept.clone()]).collect();
+            assert_eq!(t.state().arr("queue").iter().filter_map(J::as_str).collect::<Vec<_>>(), waits);
+            assert_eq!((t.item(&kept).unwrap().str("state"), t.item(&kept).unwrap().get("turn")), (Some("waiting"), None));
+            t.open_gate(&mut d);
+            assert_eq!(d.sent, went);
+            t.apply(Event::Ended("stopped"), &mut d);
+            // A scheduled run that stops its own turn leaves what waits to go on.
+            let goes_on = stop.contains("goOn");
+            assert_eq!((t.state().str("held"), d.sent.len() > went.len()), ((!goes_on).then_some(PAUSED), goes_on));
+            if !goes_on {
+                ask(&mut t, &mut d, r#"{"key":"g","do":"go"}"#);
+            }
+            t.apply(Event::Ended("done"), &mut d);
+            let again: &[&str] = if unread { &["second", "third"] } else { &["third"] };
+            assert_eq!(d.sent[went.len()..], *again);
+        }
     }
 
     /// Esc in the Terminal is a stop as any other: what waits in the chat
