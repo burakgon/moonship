@@ -138,3 +138,20 @@ fn the_blocks_of_a_text_are_found_with_what_is_in_them() {
     assert_eq!(found, [("```rs", "\nlet a;", true), ("~~~", "\n```", true), ("```", "\n  d", false), ("```", "\nf", false)]);
     assert!(inside(text, text.find("let").unwrap()) && !inside(text, text.find("b\n").unwrap()));
 }
+
+/// What is chosen may end in any letter, one of several bytes as well.
+#[test]
+fn tab_sets_in_what_is_chosen_whatever_letter_it_ends_with() {
+    for end in ["sayacı", "boş", "dağ", "café", "“so”", "a → b", "…", "🙂", "e\u{301}", "b"] {
+        let line = format!("let x = 1; // {end}");
+        let text = format!("```\n{line}\n{line}\n```\nçok");
+        for (from, to) in [(4, 4 + line.len()), (5, 4 + line.len()), (4, 5 + 2 * line.len()), (4 + line.len() - end.len(), 5 + 2 * line.len())] {
+            let two = to > 4 + line.len();
+            let edit = moves(&text, from, to, false).unwrap();
+            let set_in = apply(&text, &edit);
+            assert_eq!(set_in, format!("```\n  {line}\n{}{line}\n```\nçok", if two { "  " } else { "" }), "{end}");
+            let back = moves(&set_in, edit.from, edit.to, true).unwrap();
+            assert_eq!((apply(&set_in, &back), back.from, back.to), (text.clone(), from, to), "{end}");
+        }
+    }
+}

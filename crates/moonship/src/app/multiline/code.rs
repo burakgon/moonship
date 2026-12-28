@@ -213,7 +213,8 @@ pub fn moves(text: &str, from: usize, to: usize, out: bool) -> Option<Edit> {
     if from == to && !out {
         return Some(Edit::new(from..from, STEP.into(), from + STEP.len()));
     }
-    let cut = line_at(text, from).start..line_at(text, if to > from { to - 1 } else { to }).end;
+    let last = text[from..to].char_indices().next_back().map_or(to, |(at, _)| from + at);
+    let cut = line_at(text, from).start..line_at(text, last).end;
     let mut edit = Edit { cut: cut.clone(), text: String::new(), from, to };
     let mut start = cut.start;
     for (at, line) in text[cut].split('\n').enumerate() {
