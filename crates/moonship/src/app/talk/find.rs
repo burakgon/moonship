@@ -95,7 +95,10 @@ impl Find {
         let kept = if new { None } else { self.at.and_then(|k| self.hits.get(k).cloned()) };
         (self.typed, self.query, self.version) = (typed.to_owned(), query, conv.version());
         if new || far != self.far.is_some() {
-            self.far = far.then(|| Far { due: Some((Instant::now() + RESTS, None)), ..Far::default() });
+            // An empty field asks nothing, and so waits for nothing: the window
+            // would be woken for it again and again.
+            let due = (!self.query.is_empty()).then(|| (Instant::now() + RESTS, None));
+            self.far = far.then(|| Far { due, ..Far::default() });
         }
         self.hits.clear();
         if self.query.is_empty() {
@@ -419,6 +422,23 @@ mod tests {
         assert_eq!(find.count(), (None, true));
         assert!(find.look(&c, "  "));
         assert_eq!(find.count(), (None, false));
+    }
+
+    /// The window is woken for what a find waits for, each time a moment
+    /// later where that is due: an empty field, as it opens or once it was
+    /// emptied, waits for nothing, or the window would go round for it.
+    #[test]
+    fn an_empty_field_waits_for_nothing_of_its_program() {
+        let mut c = conversation(&[r#"{"set":[{"id":"i1","kind":"user","text":"Skip idle frames"}]}"#]);
+        c.apply(&J::parse(r#"{"hello":1,"epoch":"e","name":"Claude Code","find":true}"#).unwrap());
+        let waits = |find: &Find| find.far.as_ref().is_some_and(|far| far.due.is_some());
+        let mut find = Find::default();
+        find.look(&c, "");
+        assert!(find.far.is_some() && !waits(&find));
+        assert!(find.look(&c, "idle") && waits(&find));
+        assert!(find.look(&c, " ") && !waits(&find));
+        assert!(find.asks().is_none());
+        assert!(find.look(&c, "frames") && waits(&find));
     }
 
     #[test]
