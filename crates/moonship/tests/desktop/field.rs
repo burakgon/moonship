@@ -1,6 +1,7 @@
 //! The field of a chat as one writes in it: lists and blocks of code go on
 //! as Markdown has them, in the field of new work too, and the key that
 //! sends knows whether it stands in one of them.
+use super::pull_page::a_reply_begun;
 use super::send_key::set;
 use super::starting::{new_card, orbit, words};
 use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
@@ -205,6 +206,31 @@ fn whoever_was_led_out_of_code_sends_no_half_with_the_next_return() {
     app.ask("commit They stay two.");
     enter(&mut app, 0);
     until(|| composer(&mut app).is_empty() && said_so(&host, &id, r"```\npass\n```\ndef second():\nThey stay two."));
+}
+
+/// The message of a commit and what is written on a pull request go by the
+/// same rules: a list goes on, a Tab sets its item in, and three ticks are a
+/// block with the row that closes it.
+#[test]
+fn a_commit_message_and_a_reply_are_written_with_lists_and_code_too() {
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1500 800");
+    let said = |app: &mut App, field: &str| app.scene().lines().find(|line| line.starts_with(field)).and_then(|line| line.split_once(" text ")).map(|(_, text)| text.split(" | ").next().unwrap_or_default().to_owned()).unwrap_or_default();
+    enter(&mut app, 0);
+    app.ask("commit - Look at the bench");
+    enter(&mut app, 0);
+    app.ask("commit Mend it");
+    tab(&mut app, false);
+    until(|| said(&mut app, "pr reply-0 ") == "Half a thought⏎- Look at the bench⏎  - Mend it");
+    app.click("button changes");
+    see(&mut app, "\nship message ");
+    app.click("ship message");
+    ticks(&mut app);
+    enter(&mut app, 0);
+    app.ask("commit cargo bench");
+    until(|| said(&mut app, "ship message ") == "```⏎cargo bench⏎```");
+    // What was written on the page is as it was.
+    assert_eq!(said(&mut app, "pr reply-0 "), "Half a thought⏎- Look at the bench⏎  - Mend it");
 }
 
 /// The words of new work are written by the same rules, and Return in a block

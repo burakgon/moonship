@@ -983,6 +983,25 @@ impl PullRequest {
         self.says = (!fits).then(|| most.to_owned());
     }
 
+    /// A Return in the description, in which lists and blocks of code go on.
+    fn new_line(&mut self) {
+        let fits = self.body.new_line();
+        self.written.1 = true;
+        self.says = (!fits).then(|| "A description holds up to 24 KB.".to_owned());
+    }
+
+    /// A Tab in the description, or with `out` Shift+Tab, where it is a
+    /// list's or that of code; whether it was.
+    fn tab(&mut self, out: bool) -> bool {
+        if self.focus != Part::Body {
+            return false;
+        }
+        let before = self.body.field.value.clone();
+        let its = self.body.tab(out);
+        self.written.1 |= self.body.field.value != before;
+        its
+    }
+
     fn key(&mut self, view: View, key: &Key, form: &Form, scale: f64, frozen: bool) -> Outcome {
         let held = key.modifiers;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
@@ -1004,6 +1023,7 @@ impl PullRequest {
                     }
                     return Outcome::Stay;
                 }
+                0x30 if !frozen && self.tab(held & modifiers::SHIFT != 0) => return Outcome::Stay,
                 0x30 => {
                     let mut order = vec![Part::Title, Part::Body, Part::Into, Part::Draft];
                     if form.reviewers.width > 0 {
@@ -1026,7 +1046,7 @@ impl PullRequest {
                     return Outcome::Stay;
                 }
                 _ if enter && self.focus == Part::Body && !frozen => {
-                    self.write("\n");
+                    self.new_line();
                     return Outcome::Stay;
                 }
                 0x31 | 0x24 | 0x4c if chip => {
@@ -1362,6 +1382,29 @@ mod tests {
         ui.pick("label:bug");
         ui.pick("reviewer:sam");
         assert_eq!(ui.options(), ["--label", "bug"]);
+    }
+
+    /// The description is written in Markdown: a list goes on by itself, Tab
+    /// sets an item in, and elsewhere it goes on to the next field.
+    #[test]
+    fn a_description_is_written_with_lists_and_code() {
+        let mut ui = card(None);
+        ui.focus = Part::Body;
+        ui.write("- One");
+        ui.new_line();
+        ui.write("Two");
+        assert!(ui.tab(false) && ui.written.1);
+        assert_eq!(ui.body.field.value, "- One\n  - Two");
+        ui.body = Editor::body("```".into());
+        ui.body.field.set_cursor(3, false);
+        ui.new_line();
+        assert_eq!(ui.body.field.value, "```\n\n```");
+        ui.body = Editor::body("One.".into());
+        ui.written.1 = false;
+        assert!(!ui.tab(false) && !ui.written.1);
+        ui.focus = Part::Title;
+        ui.title = Editor::title("- One".into());
+        assert!(!ui.tab(false));
     }
 
     #[test]

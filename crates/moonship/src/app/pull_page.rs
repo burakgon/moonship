@@ -1108,6 +1108,12 @@ impl PullPage {
         self.keys.get() && self.focus == Some(field)
     }
 
+    /// A Tab in what is written here, or with `out` Shift+Tab, where it is a
+    /// list's or that of a block of code; whether it was. A title has none.
+    fn tab(&mut self, out: bool) -> bool {
+        self.focus.filter(|spot| *spot != Spot::TitleField).and_then(|spot| self.editor(spot)).is_some_and(|editor| editor.tab(out))
+    }
+
     /// Whether keys go to a field.
     fn typing(&self) -> bool {
         self.focus.is_some_and(Spot::field)
@@ -1199,6 +1205,7 @@ impl PullPage {
                             self.refresh(view);
                             return Outcome::Stay;
                         }
+                        0x30 if self.tab(key.modifiers & modifiers::SHIFT != 0) => return Outcome::Stay,
                         0x30 => {
                             // From field to field, as they stand.
                             let fields: Vec<Spot> = scene.hits.iter().map(|(spot, _)| *spot).filter(|spot| spot.field()).collect();
@@ -1232,8 +1239,8 @@ impl PullPage {
                 let Some(spot) = self.focus.filter(|spot| spot.field()) else { return Outcome::Stay };
                 let Some(rect) = scene.place(spot) else { return Outcome::Stay };
                 if enter && !key.composing {
-                    if let Some(editor) = self.editor(spot) {
-                        editor.insert("\n");
+                    if self.editor(spot).is_some_and(|editor| !editor.new_line()) {
+                        self.says = Some(("A comment holds up to 24 KB.".into(), true));
                     }
                     return Outcome::Stay;
                 }

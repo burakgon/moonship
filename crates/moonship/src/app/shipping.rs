@@ -2939,8 +2939,12 @@ impl Shipping {
                 Some(_) if amend => return self.commit(view, false, false),
                 Some(_) if ready => return self.take(view, Step::Commit),
                 Some(_) => return Outcome::Stay,
-                None if !key.composing && matches!(key.code, 0x24 | 0x4c) => form.text.insert("\n"),
-                None if !key.composing && key.code == 0x30 => true,
+                None if !key.composing && matches!(key.code, 0x24 | 0x4c) => form.text.new_line(),
+                // Out of a list and of code a Tab does nothing here.
+                None if !key.composing && key.code == 0x30 => {
+                    form.text.tab(key.modifiers & modifiers::SHIFT != 0);
+                    true
+                }
                 None => form.text.key(view, key, field, scale),
             },
             Event::Text(words) | Event::Paste(words) => form.text.insert(words),
