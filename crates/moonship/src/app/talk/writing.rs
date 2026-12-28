@@ -1691,8 +1691,9 @@ impl Talk {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
                         self.composer.set(&draft);
-                    } else if self.side_shuts() {
-                        // What is open beside the chat goes first.
+                    } else if self.side_shuts() || self.answers_no_more() {
+                        // What is open beside the chat goes first, and the
+                        // words one answers to before the agent stops.
                         self.closed = Some(Instant::now());
                     } else {
                         self.closed = None;
@@ -2560,7 +2561,7 @@ impl Talk {
             }
             Press::Quoted(n) => {
                 let under = self.hit_place(&Press::Quoted(n));
-                self.wants.push(Want::Pick(self.terminal, chips::quote_menu(n), Some(under)));
+                self.wants.push(Want::Pick(self.terminal, self.quote_menu(n), Some(under)));
             }
             Press::Menu(n) => {
                 if let Some(menu) = &mut self.composer.menu {
@@ -2672,6 +2673,8 @@ impl Talk {
             ("going", _) => self.going_picked(key),
             ("aloud", _) => self.read_speed(key),
             ("named", _) => self.which(key),
+            ("over", _) => self.glance_picked(key),
+            ("quote-from" | "quoted-in", _) => self.leads_back(key),
             ("spell", _) => self.spelled(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),

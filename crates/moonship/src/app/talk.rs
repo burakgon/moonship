@@ -51,6 +51,7 @@ mod landed;
 mod leads;
 mod lead;
 mod left_off;
+mod led_back;
 mod let_go;
 mod looks;
 pub(crate) mod pictures;
@@ -1472,6 +1473,11 @@ impl Talks {
 
     /// Files chosen for the chat in front.
     pub fn attach(&mut self, route: &Connection, bar: &Bar, paths: &[String]) {
+    /// What the menu of a message there offers of what it quotes.
+    pub fn quote_of(&self, route: &Connection, terminal: u32, id: &str) -> Option<(&'static str, String)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.quote_of(id)
+    }
+
         let Some(id) = bar.selection() else { return };
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.attach(paths);

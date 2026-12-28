@@ -101,6 +101,9 @@ impl Viewer {
         }
         self.offer_at(view, menu, None);
     }
+            if let Some((words, key)) = self.talks.quote_of(&self.connection, terminal, &message.item) {
+                menu.add(words, Offer::Pick(terminal, key));
+            }
 
     /// Whether the pull request at `url` is one of the chat's, to be changed.
     fn keeps_item(&self, menu: &mut Menu, terminal: u32, url: &str) {

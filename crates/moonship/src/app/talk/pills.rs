@@ -576,7 +576,7 @@ impl Talk {
             Some(Opens::Said(file)) => self.press_file(&file, 1),
             Some(Opens::Talk(talked)) => self.wants.push(Want::Talked(talked, place)),
             Some(Opens::Placed(words)) => match self.composer.at_place(&words) {
-                Some(Which::Quote(n)) => self.wants.push(Want::Pick(self.terminal, chips::quote_menu(n), Some(place))),
+                Some(Which::Quote(n)) => self.wants.push(Want::Pick(self.terminal, self.quote_menu(n), Some(place))),
                 Some(Which::File(n)) => match self.press_of(n) {
                     // Its menu stands under the place, not under the tile.
                     Some(Press::Filed(n)) => {
