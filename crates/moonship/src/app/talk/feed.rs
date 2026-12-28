@@ -117,6 +117,9 @@ pub enum Body {
     /// one: its words between two short rules, and the sizes it went
     /// between; turning while it is under way.
     Divider { label: String, sizes: String, running: bool },
+    /// Where what a copy took over ends (0.52): the conversation it is of,
+    /// which a press leads to; one that is gone has no `name`.
+    From { before: String, name: String },
     /// The steps of the turn it is of could not be loaded.
     Unloaded,
     /// Over what was said while nobody looked (`left_off`).
@@ -754,6 +757,8 @@ pub enum Act {
     /// What could not be loaded asked for again: the steps of a turn, or the
     /// messages before those held.
     Again(Option<String>),
+    /// The conversation this one is a copy of comes in front.
+    First,
 }
 
 #[derive(Debug, Clone)]
@@ -825,6 +830,8 @@ pub struct Opened {
     /// What can be done here about a turn that failed.
     pub helps: super::failure::Helps,
     pub shows: Steps,
+    /// The conversation this one is a copy of, as it is called now.
+    pub origin: Option<super::kin::Origin>,
     pub rev: u64,
 }
 
@@ -1657,6 +1664,13 @@ impl<'a> Builder<'a> {
                     self.push(item, 0, kind, DIVIDER, 0., width, line, None);
                 }
             }
+            // What stands over it was said in another conversation (0.52).
+            "note" if depth == 0 && super::kin::begins(self.c, item) => {
+                let body = super::kin::line(self.c, item, self.opened.origin.as_ref());
+                let (x, wide, high) = super::kin::place(width, &body);
+                let act = matches!(&body, Body::From { name, .. } if !name.is_empty()).then_some(Act::First);
+                self.push(item, 0, Kind::Divider, high, x, wide, body, act);
+            }
             // A compaction (0.29): a break, with the sizes it went between.
             "note" if item.str("of") == "compact" && depth == 0 => {
                 let n = |k: &str| item.j.num(k).filter(|n| n.is_finite() && *n > 0.);
@@ -2114,6 +2128,7 @@ pub fn words(row: &Row) -> String {
         Body::Divider { label, .. } => label.clone(),
         Body::Unloaded => "Could not load the steps.".to_owned(),
         Body::New => NEW.to_owned(),
+        Body::From { before, name } => format!("{before} {name}").trim_end().to_owned(),
         Body::Told(told) => told.words(),
         Body::Now { text, time, .. } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),

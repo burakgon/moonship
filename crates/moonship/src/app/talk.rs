@@ -103,6 +103,7 @@ pub(crate) mod slash;
 mod standing;
 mod stepping;
 pub(crate) mod takeback;
+pub(crate) mod kin;
 mod taken;
 pub(crate) mod cut;
 pub(crate) mod once;

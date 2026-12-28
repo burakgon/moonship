@@ -229,6 +229,11 @@ pub(super) enum Offer {
     /// All of it is to go on on another computer, by its name, through that
     /// profile there (0.51).
     CarryTo(u32, String, String),
+    /// Another conversation, which a chat came from or that came of it.
+    Kin(Box<crate::app::talk::kin::Other>),
+    /// What was said in one that came of the chat into its field, or, for
+    /// none, what was said in the chat into that of the one it came from.
+    Bring(u32, Option<Box<crate::app::talk::kin::Other>>),
 }
 
 /// What a chat's menu does.
@@ -243,6 +248,8 @@ pub(super) enum TalkDo {
     /// The words of the chats larger or smaller by so many points, or as
     /// large as the settings say for none.
     Size(i8),
+    /// All of it as one file: a page, or Markdown (0.52).
+    Export { page: bool },
 }
 
 #[derive(Default)]
@@ -1333,6 +1340,8 @@ impl Viewer {
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),
+            Offer::Kin(other) => self.go_to_kin(view, *other),
+            Offer::Bring(id, other) => self.bring_from(view, id, other.as_deref()),
             Offer::CarryAs(id, to) => self.ask_carry(view, id, &to, false, None),
             Offer::CarryTo(id, to, profile) => self.ask_crossing(view, id, &to, &profile, false),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
@@ -1499,6 +1508,7 @@ impl Viewer {
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
             TalkDo::Panel(of) => self.open_panel(view, id, of),
             TalkDo::Size(by) => drop(crate::app::talk::zoom(by)),
+            TalkDo::Export { page } => self.export_chat(view, id, page),
         }
         view.request_frame();
     }

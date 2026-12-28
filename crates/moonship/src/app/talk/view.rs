@@ -535,6 +535,8 @@ pub struct Talk {
     pub marking: Option<Box<super::marking::Marking>>,
     /// What taking back keeps of this chat (0.29).
     pub(super) takeback: super::takeback::Kept,
+    /// Where the conversation came from and what came of it (0.52).
+    pub(super) kin: super::kin::Kin,
     /// Of the other conversations its agent's program was had to show in
     /// the Terminal.
     pub(super) there: super::there::There,
@@ -617,6 +619,8 @@ pub enum Want {
     Read(String),
     /// What taking back asks of the window (0.29).
     Takeback(super::takeback::Ask),
+    /// All of the conversation as a file, by its name, or why there is none.
+    Exported(u32, Result<(String, std::sync::Arc<Vec<u8>>), String>),
     /// The agent of the chat of a Terminal needs something of Moonship's
     /// first: the question that names it.
     SetUp(u32),
@@ -807,6 +811,7 @@ impl Talk {
             read: Default::default(),
             messages: Default::default(),
             takeback: Default::default(),
+            kin: Default::default(),
             there: Default::default(),
             planning: None,
             waker,
@@ -1085,6 +1090,7 @@ impl Talk {
             self.ready = Some(self.opened_at.elapsed());
         }
         self.began_anew();
+        super::kin::tend(self);
         if self.conv.ready {
             super::panels::read(self);
         }
@@ -1714,6 +1720,10 @@ impl Talk {
             }
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
+            Act::First => {
+                let branch = self.conv.hello.get("from")?.str("branch").filter(|branch| !branch.is_empty());
+                Some(format!("What is said here does not go there{}. Press to show it", branch.map_or(String::new(), |branch| format!(", and its files are on {branch}"))))
+            }
             Act::Pull(url, does) => self.tip_of_pull(url, *does),
             Act::File(turn, n) | Act::FileThere(turn, n) => Some(super::of_turn::files_of(&self.conv, turn)?.named.get(*n)?.told()),
             Act::Under(item, id) => {
@@ -1867,6 +1877,7 @@ impl Talk {
                     Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
                     Act::Again(turn) => self.load_again(turn.clone().as_deref()),
                     Act::Stop => self.stop(),
+                    Act::First => self.go_to_first(),
                     Act::Undo => self.wants.push(Want::Undo(self.terminal)),
                     Act::Becomes(turn) => self.wants.extend(self.made_in(turn).map(|folder| Want::Turn(self.terminal, folder))),
                     Act::Play(path) => {
@@ -2386,6 +2397,7 @@ impl Talk {
                 Body::Divider { .. } => "divider",
                 Body::Unloaded => "unloaded",
                 Body::New => "new",
+                Body::From { .. } => "from",
                 Body::Told(_) => "told",
                 Body::Now { .. } => "now",
                 Body::Files { .. } => "files",
@@ -2950,7 +2962,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         return feed::in_box(row, y).map(Hit::Act);
     }
     // Others stand on the same line.
-    if matches!(row.body, Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
+    if matches!(row.body, Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. } | Body::From { .. }) && !(0.0..=row.width).contains(&x) {
         return None;
     }
     row.act.clone().map(Hit::Act)
@@ -3382,6 +3394,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let words = if sizes.is_empty() { label.clone() } else { format!("{label} · {sizes}") };
             super::earlier::paint_divider(p, t, Rect { x, y, width: w, height: h }, &words, running.then_some(spin));
         }
+        Body::From { before, name } => super::kin::paint(p, t, Rect { x, y, width: w, height: h }, before, name, near.lit),
         Body::Unloaded => {
             light(p);
             let state = crate::app::look::State::hover(near.lit).off(near.lost);

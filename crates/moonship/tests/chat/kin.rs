@@ -118,3 +118,68 @@ fn a_conversation_goes_into_a_file_and_into_a_brief() {
     let since = ms.ok(&["chat", "brief", &chat_of(&ms, &told), "--since"]);
     assert!(since.starts_with("The person went on in a copy of this conversation, after the answer that says “Terminal answer to: begun in the terminal”, “Fork of begun in the terminal”.") && since.contains("The person:\n\nand on\n") && !since.contains("\nbegun in the terminal\n"), "{since}");
 }
+
+/// In the window the first one has its side question over the field, whose
+/// line leads back; what was said there comes into the first one's field, and
+/// nothing is sent; and all of it is kept as a file where its person says.
+#[test]
+fn a_side_question_and_its_chat_lead_to_each_other_and_its_words_come_into_the_field() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let first = ms.open(&["chat:claude"]);
+    let (mut client, begun) = Client::hello(&ms, &first, r#"{"hello":1,"app":"test","last":40}"#);
+    let chat = field(&begun.join("\n"), "chat").unwrap();
+    super::claude::send(&mut client, "hello there");
+    let said = super::joined::turn(&mut client, "done");
+    let (mut side, mut told) = goes_on(&ms, "chat:claude", &chat, &answer(&said, "You said: hello there"), &["--as", "side", "--first", "is it safe"]);
+    if !told.contains("You said: is it safe") {
+        told += &side.until(|l| l.contains("You said: is it safe")).join("\n");
+    }
+    kin(&mut client, "Side: is it safe");
+    let side_terminal = chat_of(&ms, &told);
+    let mut app = AppWindow::open_app(&ms);
+    app.ask("resize 1280 800");
+    let shows = |app: &mut AppWindow, wanted: &dyn Fn(&str) -> bool| {
+        let deadline = patience();
+        loop {
+            let scene = app.ask("describe").replace("\\n", "\n");
+            if wanted(&scene) {
+                return scene;
+            }
+            assert!(Instant::now() < deadline, "{scene}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let row = |kind: &str, words: &str| {
+        let (kind, words) = (format!("{kind} "), words.to_owned());
+        move |scene: &str| scene.lines().any(|line| line.starts_with(&kind) && line.contains(&words))
+    };
+    app.describe_until(|shown| shown.find("tab", &side_terminal).is_some());
+    assert_eq!(app.ask(&format!("click-on tab {side_terminal}")), "ok");
+    let scene = shows(&mut app, &row("talk-from", "Asked beside hello there"));
+    let line = scene.lines().find(|line| line.starts_with("talk-from ")).unwrap().split(' ').take(2).collect::<Vec<_>>().join(" ");
+    assert_eq!(app.ask(&format!("click-on {line}")), "ok");
+    shows(&mut app, &row("talk-line-aside", "1 side question"));
+    assert_eq!(app.ask(&format!("click-on talk-line-aside {first}")), "ok");
+    assert_eq!(app.ask("context-choose is it safe"), "ok");
+    shows(&mut app, &row("talk-from", "Asked beside hello there"));
+    // Its words go where it came from, and wait there.
+    assert_eq!(app.ask(&format!("click-on talk-more {side_terminal}")), "ok");
+    assert_eq!(app.ask("context-choose Bring Back to the First Chat"), "ok");
+    shows(&mut app, &|scene| scene.contains("Side question “is it safe”") && scene.contains(&format!("\ntalk-more {first} ")));
+    assert_eq!(super::claude::log(&ms).lines().filter(|line| line.starts_with("turn ")).count(), 2, "{}", super::claude::log(&ms));
+    // And all of it into a file.
+    assert_eq!(app.ask(&format!("click-on talk-more {first}")), "ok");
+    assert_eq!(app.ask("context-choose Save as Markdown…"), "ok");
+    let deadline = patience();
+    while !app.ask("links").contains("save hello there.md") {
+        assert!(Instant::now() < deadline, "{}", app.ask("describe"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let place = ms.dir.join("kept.md");
+    app.ask(&format!("picture-place {}", place.display()));
+    while !std::fs::read_to_string(&place).is_ok_and(|kept| kept.starts_with("# hello there\n") && kept.contains("You said: hello there")) {
+        assert!(Instant::now() < deadline, "{:?}", std::fs::read_to_string(&place));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

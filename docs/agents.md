@@ -74,6 +74,10 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | See its MCP servers, turn one off or sign in to one | `/mcp`, or **MCP Servers** among its panels, in the chat of every agent. **Edit…** and **Add a Server…** there lead to [your list](#mcp-servers-for-every-agent) |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
+| Go to the conversation a fork or a side question came from | The line where its own words begin, “Forked from **Mend the parser**”. A closed one opens again. The card behind the chat's name lists all that began in it |
+| See the side questions of a chat | The line over its field, while any is open |
+| Bring back what was said in a fork or a side question | **Bring Back**, in the **…** of either chat and under a fork's last answer: it comes as a quote into the first chat's field, for you to send or not |
+| Keep a whole conversation as a file | **Save as a Page…** or **Save as Markdown…** in the **…** of its head: with its pictures, without the agent's thoughts |
 | Go on with all of it under another account | **Continue as Work…** in the **…** of the chat's head, or in the line that says the plan is used up. [What goes along](#a-conversation-under-another-account) |
 | Go on with it and its code on another computer | **Continue on studio…** in the same menu. [What goes along](#a-conversation-on-another-computer) |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux. It looks through the whole conversation, however long, and through what commands printed and edits changed. The words themselves are lit. It begins with the first match from where you read, counts them from the first that was said, “3 of 17”, and opens the turn, step or thought that has the one you are at. Where you see that already, nothing moves. Return goes to the one before, Shift+Return to the one after |

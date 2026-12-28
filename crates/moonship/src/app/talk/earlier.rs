@@ -212,16 +212,23 @@ pub(super) fn paint_divider(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, words: &s
     let wide = (px(Style::Note.wide(words) + 8.) + lead).min(r.width - px(80.)).max(0);
     let left = r.x + (r.width - wide) / 2;
     let mid = r.y + r.height / 2;
-    let (ring, rule, gap, thin) = (px(16.), px(28.), px(10.), px(1.).max(1));
+    let ring = px(16.);
     if let Some(spin) = spin {
         p.sized(Rect { x: left, y: mid - ring / 2, width: ring, height: ring }, Icon::Spinner(spin), 13., t.accent());
     }
     p.text(Rect { x: left + lead, width: wide - lead, ..r }, words, Style::Note, Align::Center, if spin.is_some() { c.secondary } else { c.tertiary });
-    for (k, from) in [(0, left - gap - rule), (1, left + wide + gap)] {
+    paint_rules(p, t, left, left + wide, mid);
+}
+
+/// A short rule on each side of what stands from `left` to `right`, which
+/// fades toward its ends.
+pub(super) fn paint_rules(p: &mut Paint<'_, '_>, t: &Theme, left: i32, right: i32, mid: i32) {
+    let (rule, gap, thin) = (p.px(28.), p.px(10.), p.px(1.).max(1));
+    for (k, from) in [(0, left - gap - rule), (1, right + gap)] {
         for s in 0..7 {
             let part = rule / 7;
             let alpha = (0x40 * (if k == 0 { s + 1 } else { 7 - s }) / 7) as u8;
-            p.fill(Rect { x: from + s * part, y: mid, width: part + 1, height: thin }, 0., tint(c.label, alpha));
+            p.fill(Rect { x: from + s * part, y: mid, width: part + 1, height: thin }, 0., tint(t.chrome.label, alpha));
         }
     }
 }

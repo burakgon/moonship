@@ -76,7 +76,7 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, 
             None => 0.,
             // As far from a message as the first step under it.
             Some(Body::Bubble { .. } | Body::Files { .. }) => 14.,
-            Some(Body::Divider { .. } | Body::Unloaded) => 10.,
+            Some(Body::Divider { .. } | Body::From { .. } | Body::Unloaded) => 10.,
             Some(_) => APART,
         };
     // Until it tries again, how long that is; else for how long it does it.

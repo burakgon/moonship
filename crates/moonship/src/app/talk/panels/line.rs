@@ -60,6 +60,8 @@ pub enum Part {
     Todos,
     /// Sub-agents at work, or commands in the background: their list opens.
     Work,
+    /// The side questions that are open: their menu opens (0.52).
+    Aside,
 }
 
 /// Each panel's one name: in its head and in the menus.
@@ -101,6 +103,7 @@ enum Sign {
     Rests,
     Done,
     Command,
+    Aside,
 }
 
 /// A chip: its words, since when, and how much of the list is done.
@@ -156,7 +159,7 @@ impl Talk {
     /// Whether the chat has the line: while its conversation is still
     /// read or something goes on, whatever is asked over it meanwhile.
     pub(in crate::app::talk) fn line_shown(&self) -> bool {
-        !self.line_dropped.get() && (!self.conv.ready || !self.reading.works.is_empty() || !self.reading.todos.steps.is_empty())
+        !self.line_dropped.get() && (!self.conv.ready || self.kin.sides().next().is_some() || !self.reading.works.is_empty() || !self.reading.todos.steps.is_empty())
     }
 
     /// How high the line is, in points, with the gap under it.
@@ -175,6 +178,7 @@ impl Talk {
         match part {
             Part::Todos => self.reading.todos.high() > 0.,
             Part::Work => self.reading.listed,
+            Part::Aside => false,
         }
     }
 
@@ -186,6 +190,7 @@ impl Talk {
                 format!("To-dos: {} of {} done. Press {}", todos.done(), todos.steps.len(), if self.reading.todos.high() > 0. { "to fold the list" } else { "for the list" })
             }
             Part::Work => "What goes on by itself now. Press for the list, with Stop".to_owned(),
+            Part::Aside => "Asked beside this chat. Press to go to one, or to bring back what was said in it".to_owned(),
         }
     }
 
@@ -216,7 +221,13 @@ impl Talk {
             };
             Chip { part: Part::Work, sign: if agents { Sign::Works } else { Sign::Command }, words, time, count: None }
         };
-        work_words(works, narrow).into_iter().map(chip).collect()
+        let mut chips: Vec<Chip> = work_words(works, narrow).into_iter().map(chip).collect();
+        let sides = self.kin.sides().count();
+        if sides > 0 {
+            let words = if sides == 1 { "1 side question".to_owned() } else { format!("{sides} side questions") };
+            chips.push(Chip { part: Part::Aside, sign: Sign::Aside, words, time: None, count: None });
+        }
+        chips
     }
 
     /// Whether rows of the conversation in sight say all that goes on by
@@ -255,8 +266,8 @@ impl Talk {
         for (k, chip) in todos.into_iter().chain(works).enumerate() {
             let (at, width) = match chip.part {
                 Part::Todos => (row.x, x - px(CHIP_GAP) - row.x),
-                Part::Work if k == 0 => (row.x, px(chip.wide()).min(row.width)),
-                Part::Work => (x, px(chip.wide()).min(end - x)),
+                Part::Work | Part::Aside if k == 0 => (row.x, px(chip.wide()).min(row.width)),
+                Part::Work | Part::Aside => (x, px(chip.wide()).min(end - x)),
             };
             // Without room for a word it is left out: the list has it, too.
             if width < px(2. * CHIP_WORDS) {
@@ -301,7 +312,11 @@ impl Talk {
     fn paint_above(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8, hover: Option<&Part>) {
         let c = &t.chrome;
         let laid = self.lay_line(frame);
+        self.reading.aside_at.set(None);
         for (chip, r) in &laid.parts {
+            if chip.part == Part::Aside {
+                self.reading.aside_at.set(Some(*r));
+            }
             let lit = hover == Some(&chip.part);
             let shown = self.line_open(&chip.part);
             // An outline on the conversation's ground; filled while its
@@ -316,6 +331,7 @@ impl Talk {
                 Sign::Rests => p.sized(icon, Icon::Dot, 14., c.tertiary),
                 Sign::Done => p.sized(icon, Icon::Complete, 14., c.tertiary),
                 Sign::Command => p.sized(icon, Icon::Prompt, 14., c.secondary),
+                Sign::Aside => p.sized(icon, Icon::Chat, 14., c.secondary),
             }
             let mut right = r.x + r.width - p.px(CHIP_SIDE);
             let opens = Rect { x: right - p.px(11.), width: p.px(12.), ..*r };
@@ -341,7 +357,11 @@ impl Talk {
         let laid = self.lay_line(frame);
         for (chip, r) in &laid.parts {
             let ends: String = chip.time.iter().chain(&chip.count).map(|words| format!(" {words}")).collect();
-            let name = if chip.part == Part::Todos { "talk-line-todos" } else { "talk-line-work" };
+            let name = match chip.part {
+                Part::Todos => "talk-line-todos",
+                Part::Work => "talk-line-work",
+                Part::Aside => "talk-line-aside",
+            };
             let state = if self.line_open(&chip.part) { " open" } else { "" };
             let _ = writeln!(out, "{name} {id} {} {} {} {} {}{ends}{state}", r.x, r.y, r.width, r.height, chip.words);
         }

@@ -5,7 +5,9 @@
 //! `messages.rs`.
 
 use super::panels::line::Part;
+use super::kin::Other;
 use super::model::{Conversation, Item};
+use super::takeback::Ask;
 use super::view::{Frame, Talk, Want};
 use super::work::over;
 pub use super::work::{Work, works};
@@ -34,6 +36,13 @@ const ABOUT_WIDE: f64 = 360.;
 const PAD: f64 = 14.;
 /// What the card says of the files at most before "Review All Changes".
 const FILES_MOST: usize = 6;
+/// And of the conversations that began in this one.
+const KIN_MOST: usize = 8;
+
+/// Whether its program can tell what it has to do with others.
+fn can_kin(conv: &Conversation) -> bool {
+    super::takeback::can(conv, "kin")
+}
 
 /// What the window does for reading.
 #[derive(Debug, Clone)]
@@ -49,6 +58,8 @@ pub enum Read {
     /// chat of Terminal `id`, each by its name, the open one ticked, under
     /// a place.
     Panels(u32, Rect, Vec<(&'static str, String, bool)>),
+    /// The side questions of a chat that are open, under a place (0.52).
+    Asides(u32, Rect, Vec<Other>),
 }
 
 /// A part of the head, the rail, the strip or the card.
@@ -81,13 +92,15 @@ pub enum Spot {
     Pull(String),
     File(String),
     Changes,
+    /// In the card: a conversation this one came from, or that came of it.
+    Kin(Other),
     Card,
 }
 
 impl Spot {
     /// Whether it belongs to a card that is open.
     fn in_card(&self) -> bool {
-        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Card)
+        matches!(self, Spot::Work(_) | Spot::Halt(_) | Spot::HaltAll | Spot::Rename | Spot::Open(_) | Spot::Pull(_) | Spot::File(_) | Spot::Changes | Spot::Kin(_) | Spot::Card)
     }
 }
 
@@ -110,6 +123,8 @@ pub struct Reading {
     pub list_high: Cell<f64>,
     /// Where the line over the field was put last (parity, 0.30).
     pub line_row: Option<Rect>,
+    /// Where its chip of side questions was drawn.
+    pub aside_at: Cell<Option<Rect>>,
     pub hover: Option<Spot>,
     /// New words came while the view was away from the end; and where the
     /// newest were as it left there, and how long.
@@ -215,6 +230,7 @@ enum Line {
     Pull(String, String),
     File(String, f64, f64),
     More(String),
+    Kin(Other),
     Rule,
 }
 
@@ -227,7 +243,7 @@ impl Line {
             Line::Fill(_) => 12.,
             Line::Section(_) => 28.,
             Line::Running { .. } => 32.,
-            Line::Pull(..) | Line::File(..) => 26.,
+            Line::Pull(..) | Line::File(..) | Line::Kin(_) => 26.,
             Line::More(_) => 30.,
             Line::Rule => 13.,
         }
@@ -421,6 +437,19 @@ impl Talk {
             }
             lines.push(Line::More(if more { "Review All Changes".into() } else { "Review Changes".into() }));
         }
+        if can_kin(&self.conv) {
+            if let Some(first) = self.first() {
+                lines.push(Line::Rule);
+                lines.push(Line::Section("Came from".into()));
+                lines.push(Line::Kin(first));
+            }
+            let came = &self.kin.came;
+            if !came.is_empty() {
+                lines.push(Line::Rule);
+                lines.push(Line::Section(if came.len() > KIN_MOST { format!("Began here · the last {KIN_MOST} of {}", came.len()) } else { format!("Began here · {}", came.len()) }));
+                lines.extend(came.iter().take(KIN_MOST).cloned().map(Line::Kin));
+            }
+        }
         lines
     }
 
@@ -529,6 +558,7 @@ impl Talk {
                         Line::Pull(_, url) => Spot::Pull(url.clone()),
                         Line::File(path, ..) => Spot::File(path.clone()),
                         Line::More(_) => Spot::Changes,
+                        Line::Kin(other) if !other.gone => Spot::Kin(other.clone()),
                         _ => Spot::Card,
                     });
                 }
@@ -597,6 +627,17 @@ impl Talk {
                 self.reading.about = None;
                 self.reading.listed = !self.reading.listed;
                 self.reading.scrolled = 0.;
+            }
+            Spot::Line(Part::Aside) => {
+                self.reading.put_away();
+                if let Some(r) = self.reading.aside_at.get() {
+                    let asides = self.kin.sides().cloned().collect();
+                    self.wants.push(Want::Reading(Read::Asides(self.terminal, r, asides)));
+                }
+            }
+            Spot::Kin(other) => {
+                self.reading.about = None;
+                self.wants.push(Want::Takeback(Ask::Go { other: other.clone() }));
             }
             // The two lists have one place: a press on the chip of one that
             // the other keeps from it brings it back.
@@ -904,6 +945,14 @@ impl Talk {
                 p.fill(b, 8., tint(c.label, if lit { 0x26 } else { 0x12 }));
                 p.text(b, words, Style::Tab, Align::Center, c.label);
             }
+            Line::Kin(other) => {
+                if hover == Some(&Spot::Kin(other.clone())) {
+                    p.fill(Rect { x: r.x - p.px(6.), width: r.width + p.px(12.), ..r }, 6., c.hover);
+                }
+                let mark = Rect { x: r.x, y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+                p.sized(mark, other.icon(), 14., c.secondary);
+                p.text(Rect { x: mark.x + p.px(24.), width: r.width - p.px(24.), ..r }, other.called(), Style::Entry, Align::Start, if other.gone { c.tertiary } else { c.label });
+            }
             Line::Rule => {
                 p.fill(Rect { y: r.y + r.height / 2, height: p.px(0.5).max(1), ..r }, 0., c.rule);
             }
@@ -936,6 +985,7 @@ impl Talk {
                     Line::Pull(number, url) => format!("pull #{number} {url}"),
                     Line::File(path, add, del) => format!("file {path} +{add} -{del}"),
                     Line::More(words) => format!("more {words}"),
+                    Line::Kin(other) => format!("kin {}", other.called()),
                     Line::Rule => continue,
                 };
                 let _ = writeln!(out, "talk-about-line {id} {} {} {} {} {said}", r.x, r.y, r.width, r.height);

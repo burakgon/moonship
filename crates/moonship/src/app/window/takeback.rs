@@ -98,6 +98,8 @@ impl Viewer {
                 }
                 None => self.talks.takeback_refused(&self.connection, terminal, "The chat this was asked beside is not open in this window."),
             },
+            Ask::Go { other } => self.go_to_kin(view, other),
+            Ask::Brought { terminal, chat, from, text } => self.brought(view, terminal, &chat, Quote { from, text, ..Quote::default() }),
         }
         view.request_frame();
     }

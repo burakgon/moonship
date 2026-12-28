@@ -102,10 +102,15 @@ impl Viewer {
     /// Asks where a picture is to be kept, called `name`, as its file has it.
     pub(super) fn save_picture(&mut self, view: View, name: &str, bytes: Arc<Vec<u8>>) {
         let name = crate::app::talk::pictures::file_name(name, &bytes);
+        self.save_file(view, &name, bytes);
+    }
+
+    /// Asks where a file called `name` is to be kept.
+    pub(super) fn save_file(&mut self, view: View, name: &str, bytes: Arc<Vec<u8>>) {
         self.saving = Some(Saving::Asks(bytes));
         if self.control {
             self.links_opened.push(format!("save {name}"));
-        } else if let Err(reason) = view.choose_place(&name) {
+        } else if let Err(reason) = view.choose_place(name) {
             self.saving = None;
             self.tell_failure(view, &format!("{name} could not be saved: {reason}"));
         }

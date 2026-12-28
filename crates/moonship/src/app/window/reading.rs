@@ -49,6 +49,15 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            Read::Asides(id, under, asides) => {
+                let mut menu = Menu::new();
+                for other in &asides {
+                    menu.add(other.called(), Offer::Kin(Box::new(other.clone())));
+                }
+                menu.rule();
+                menu.sub("Bring Back", super::kin::back(id, &asides));
+                self.offer_at(view, menu, Some(under));
+            }
             // The name is its Terminal's: the tab, the list and the phones
             // show it too.
             Read::Rename(id, name) => {
@@ -85,6 +94,7 @@ impl Viewer {
             self.computer_items(view, menu, id);
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
         }
+        self.kin_items(menu, id);
         // The same conversation in the agent's own program, where it has one,
         // as the tab's menu says it.
         if let Some(bar) = &self.bar
@@ -98,6 +108,10 @@ impl Viewer {
             && self.talks.has_answer(route, id)
         {
             menu.add("Copy Link", Offer::CopyOf(route.clone(), Box::new(super::kept::Which::Open(id)), super::kept::Part::Link));
+        }
+        if self.talks.can(route, id, "export") && self.talks.has_answer(route, id) {
+            menu.add("Save as a Page…", Offer::TalkDo(id, TalkDo::Export { page: true }));
+            menu.add("Save as Markdown…", Offer::TalkDo(id, TalkDo::Export { page: false }));
         }
         // What the agent's program does to the conversation itself.
         let (compact, clear) = (self.talks.can(route, id, "compact"), self.talks.can(route, id, "clear"));

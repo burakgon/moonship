@@ -688,7 +688,7 @@ impl Talk {
     }
 
     fn heard_answer(&mut self, request: &J, answer: &J) -> bool {
-        if let Some(changed) = super::takeback::answered(self, request, answer) {
+        if let Some(changed) = super::takeback::answered(self, request, answer).or_else(|| super::kin::answered(self, request, answer)) {
             return changed;
         }
         let error = answer.str("error").map(str::to_owned);

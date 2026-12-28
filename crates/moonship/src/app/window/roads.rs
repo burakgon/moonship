@@ -191,7 +191,7 @@ impl Viewer {
         let computer = self.connection.name().to_owned();
         let there = match &offer {
             Offer::Shell(workspace) | Offer::CloseRow(workspace) => self.window_of(&computer, workspace),
-            Offer::Close(id) | Offer::Detach(id) | Offer::MoveTab(id, _) | Offer::Show(id, _) | Offer::TalkDo(id, _) | Offer::CarryAs(id, _) | Offer::CarryTo(id, ..) => self.window_with(&computer, *id),
+            Offer::Close(id) | Offer::Detach(id) | Offer::MoveTab(id, _) | Offer::Show(id, _) | Offer::TalkDo(id, _) | Offer::CarryAs(id, _) | Offer::CarryTo(id, ..) | Offer::Bring(id, _) => self.window_with(&computer, *id),
             _ => None,
         };
         let Some(there) = there else { return Some(offer) };

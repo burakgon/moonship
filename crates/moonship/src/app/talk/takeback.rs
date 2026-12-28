@@ -36,6 +36,11 @@ pub enum Ask {
     /// An answer of a side question, into the field of the chat it was
     /// asked beside: chat `chat`.
     Add { terminal: u32, chat: String, text: String },
+    /// Another conversation this one has to do with comes in front (0.52).
+    Go { other: super::kin::Other },
+    /// What was said in the copy in `terminal`, which was asked for, into the
+    /// field of chat `chat`, headed `from`.
+    Brought { terminal: u32, chat: String, from: String, text: String },
 }
 
 /// Whether the chat's program says it can do `what` now.
@@ -120,6 +125,9 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
             if can(conv, "fork") && side_of(conv).is_none() {
                 all.push(Action { id: FORK.into(), icon: Icon::Fork, words: Some("Fork".into()), tip: "Go on from this answer in a new chat".into() });
             }
+            if super::kin::under(conv, item) {
+                all.push(Action { id: super::kin::BRING.into(), icon: Icon::Reply, words: Some("Bring Back".into()), tip: "Quote what was said in this fork in the field of the chat it came from".into() });
+            }
         }
     }
     all
@@ -138,6 +146,7 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
             Ask::Edit { terminal, item: item.to_owned() }
         }
         FORK => Ask::Fork { terminal, item: item.to_owned() },
+        super::kin::BRING => return talk.bring_words(None),
         ADD => {
             let Some(chat) = side_of(&talk.conv) else { return };
             Ask::Add { terminal, chat: chat.to_owned(), text: super::visual::said(it).into_owned() }

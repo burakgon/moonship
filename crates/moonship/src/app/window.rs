@@ -116,6 +116,7 @@ mod row_drops;
 mod teams;
 mod cut;
 mod called;
+mod kin;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -699,6 +700,7 @@ fn open(
         teams: Default::default(),
         cut_offs: Default::default(),
         called: Default::default(),
+        exporting: Default::default(),
         voice: Default::default(),
         reader: Default::default(),
         voice_remote: None,
@@ -1486,6 +1488,8 @@ pub(super) struct Viewer {
     cut_offs: cut::CutOffs,
     /// Names on their way to conversations, and those being written.
     called: called::Called,
+    /// Conversations on their way into a file.
+    exporting: Vec<kin::Exporting>,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
     /// What is read aloud (0.51).
@@ -1762,6 +1766,7 @@ impl Handler for Viewer {
         self.tend_teams(view);
         self.tend_cut_offs(view);
         self.tend_called(view);
+        self.tend_exports(view);
         self.tell_unstarted(view);
         // A picture that was to be opened before it was here.
         self.chat_wants(view);
@@ -2272,6 +2277,7 @@ impl Viewer {
                 super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
                 super::talk::Want::Read(path) => self.read_kept(&path),
                 super::talk::Want::Takeback(ask) => self.takeback(view, ask),
+                super::talk::Want::Exported(id, result) => self.exported(view, id, result),
                 super::talk::Want::SetUp(id) => self.set_up_there(view, id),
                 super::talk::Want::Reach => self.reach_again(view),
                 super::talk::Want::Approve(id) => self.approve_there(view, id),
