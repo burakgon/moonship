@@ -2,6 +2,7 @@
 //! once the person opens it, goes to a step of it or looks for something in
 //! the conversation. Until all of it is here the turn stands as it did.
 
+use super::feed::{Act, together};
 use super::view::{Frame, Talk};
 use crate::chat::js::J;
 use std::collections::HashSet;
@@ -24,6 +25,27 @@ pub(super) struct Missing {
 }
 
 impl Talk {
+    /// Opens a turn, with those it is shown as one with.
+    pub(super) fn open_turn(&mut self, turn: &str) {
+        for turn in together(&self.conv, turn) {
+            self.opened.rev += u64::from(self.opened.turns.insert(turn));
+        }
+    }
+
+    /// Opens or shuts what a press asks for; whether it opens or shuts
+    /// anything. Turns that are shown as one do together.
+    pub(super) fn toggle(&mut self, act: &Act) -> bool {
+        let Act::Turn(turn) = act else { return self.opened.toggle(act) };
+        let all = together(&self.conv, turn);
+        if all.iter().any(|turn| self.opened.turns.contains(turn)) {
+            self.opened.turns.retain(|turn| !all.contains(turn));
+            self.opened.rev += 1;
+        } else {
+            self.open_turn(turn);
+        }
+        true
+    }
+
     /// Has the turn that is awaited say that it is coming, once that takes
     /// long; whether it says so from now on.
     pub(super) fn turn_is_slow(&mut self) -> bool {
@@ -91,7 +113,7 @@ impl Talk {
         }
         self.missing.wanted.remove(&turn);
         if self.opened.turns.contains(&turn) {
-            self.hold_opening(&super::feed::Act::Turn(turn.clone()));
+            self.hold_opening(&Act::Turn(together(&self.conv, &turn).swap_remove(0)));
         }
         if self.opened.coming.take().is_some() {
             self.opened.rev += 1;
@@ -116,8 +138,8 @@ impl Talk {
     pub(super) fn awaits(&mut self, frame: &Frame, id: &str) -> bool {
         let Some(item) = self.conv.get(id) else { return false };
         let outer = item.inside.as_deref().and_then(|step| self.conv.get(step)).unwrap_or(item);
-        let comes = |turn: &str| self.opened.turns.contains(turn) && !self.missing.refused.contains(turn) && self.conv.get(turn).is_some_and(|turn| self.conv.lacks(turn));
-        outer.turn.as_deref().is_some_and(comes) && !self.rows(frame.width()).rows.iter().any(|row| row.id == id)
+        let comes = |turn: &String| self.opened.turns.contains(turn) && !self.missing.refused.contains(turn) && self.conv.get(turn).is_some_and(|turn| self.conv.lacks(turn));
+        outer.turn.as_deref().is_some_and(|turn| together(&self.conv, turn).iter().any(comes)) && !self.rows(frame.width()).rows.iter().any(|row| row.id == id)
     }
 
     /// Has what is missing of `turn` come; whether there is any, and somebody

@@ -5,8 +5,10 @@
 
 mod agents;
 mod stretch;
+mod turn;
 
 pub use stretch::{lines_near, row_of};
+pub use turn::together;
 use agents::is_agent;
 
 use super::asking::{folders_of, of_trust};
@@ -906,40 +908,27 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
             children.entry(parent.as_str()).or_default().push(item);
         }
     }
-    // Each turn's items, wherever they lie: a message that waits may come
-    // between them. A step at work from before all this is only counted.
-    let items = || c.items.iter().filter(|item| !c.alone(item));
-    let mut turns: HashMap<&str, Vec<&Item>> = HashMap::new();
-    for item in items() {
-        if item.kind == "turn" {
-            turns.entry(item.id.as_str()).or_default();
-        }
-    }
-    for item in items() {
-        if let Some(turn) = item.turn.as_deref()
-            && let Some(list) = turns.get_mut(turn)
-        {
-            list.push(item);
-        }
-    }
-    let known: HashSet<&str> = turns.keys().copied().collect();
+    let (mut turns, placed) = turn::turns(c);
+    let known: HashSet<&str> = c.items.iter().filter(|item| item.kind == "turn").map(|turn| turn.id.as_str()).collect();
     let signature = super::line::signed();
     let asked = asked_step(c);
     let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
     let newest = newest(c);
     let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, asking, grouped: false, wrong: HashSet::new(), newest };
-    for item in items() {
-        if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
+    for item in c.items.iter().filter(|item| !c.alone(item)) {
+        if item.inside.is_some() || placed.contains(item.id.as_str()) || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
         }
         if item.kind == "turn" {
-            let inside = turns.remove(item.id.as_str()).unwrap_or_default();
-            b.turn(item, &inside);
+            // One that goes on with another is shown with that.
+            if let Some(parts) = turns.remove(item.id.as_str()) {
+                b.turn(&parts);
+            }
             continue;
         }
         // Items of a turn whose own item is not held: as they come.
         b.wrong = mended::wrong(&[&item.j]);
-        b.item(item, 0);
+        b.between(item);
     }
     // While the agent compacts the conversation, it says so at the end.
     if c.phase() == "compacting" {
@@ -1027,200 +1016,6 @@ impl<'a> Builder<'a> {
     fn laid_by(&mut self, how: Lay) {
         if let Some(row) = self.rows.last_mut() {
             row.lay = Some(how);
-        }
-    }
-
-    fn turn(&mut self, turn: &'a Item, inside: &[&'a Item]) {
-        let end = turn.j.str("end");
-        let opened = self.opened.turns.contains(&turn.id);
-        self.wrong = self.wrong_in(inside.iter().filter(|item| item.inside.is_none()));
-        if let Some(end) = end {
-            let ms = turn.j.num("ms");
-            // One its plan stopped did not fail: it waits for its plan.
-            let warn = end == "failed" && turn.j.str("by") == Some("plan");
-            // One a message sent into it cut short (0.29).
-            let cut = end == "stopped" && turn.j.str("by") == Some("message");
-            let label = match (end, ms) {
-                _ if warn => crate::plan_stop::fold(ms.filter(|ms| *ms >= 1000.).map(took)),
-                (_, Some(ms)) if cut && ms >= 1000. => format!("Cut short after {}", took(ms)),
-                _ if cut => "Cut short".into(),
-                ("done", Some(ms)) if ms >= 1000. => format!("Worked for {}", took(ms)),
-                ("stopped", Some(ms)) if ms >= 1000. => format!("Stopped after {}", took(ms)),
-                ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
-                ("stopped", _) => "Stopped".into(),
-                ("failed", _) => "Failed".into(),
-                // Lost unseen: no time can be told.
-                ("unknown", _) => "Cut off".into(),
-                _ => "Worked".into(),
-            };
-            // What it folds: how many steps, as the program told it or once
-            // all of them are held.
-            let lacks = self.c.lacks(turn);
-            let counted = || inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
-            let steps = self.c.steps_of(&turn.id).unwrap_or_else(|| if self.c.follows(turn) { counted() } else { 0 });
-            let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
-            // As its program tells it, whatever of it is held.
-            let failed = turn.j.num("failed").filter(|n| *n >= 0.).map_or(self.wrong.len(), |n| n as usize);
-            let label = label + &of_wrong(failed);
-            let messages = self.opened.shows == Steps::Messages;
-            // Folded: what the person said into it and the answer to that,
-            // its last words, and what asks for a hand; where what worked is
-            // hidden, what went wrong stays in sight too.
-            let wrong = self.opened.shows == Steps::HideWorked;
-            let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
-            let answers = answers(inside);
-            let known = self.opened;
-            let right: HashSet<&str> = inside.iter().filter(|item| self.put_right(item)).map(|item| item.id.as_str()).collect();
-            let went_wrong = |item: &Item| went_wrong(item) && !right.contains(item.id.as_str());
-            // It did nothing but answer, or compact.
-            let idle = !lacks && inside.iter().all(|i| answers_alone(i));
-            let shown = |k: usize, item: &Item| match item.kind.as_str() {
-                "user" => true,
-                "ask" => decided(item),
-                "text" => Some(k) == last || answers.contains(&k) || known.waits(&item.id),
-                "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "cut" | "again") || idle && item.str("of") == "compact",
-                "step" => wrong && went_wrong(item) && Some(k) < last,
-                _ => false,
-            };
-            // A turn that did nothing but answer folds to nothing, nor one
-            // that only compacted, whose note stays in sight; one that was
-            // stopped, failed or was lost says so, steps or not. Where only
-            // messages show, a turn that went well has no line.
-            let hidden = end == "done" && (messages || idle);
-            // What the turn left running in the background is in sight until
-            // it ends, and what went wrong after its last words.
-            let own: Vec<&Item> = inside.iter().copied().filter(|i| i.inside.is_none()).collect();
-            let beside = if messages { HashSet::new() } else { agents::stay(&own) };
-            let stays = |k: usize, i: &Item| i.kind == "step" && (beside.contains(i.id.as_str()) || doing(i) && (!messages || known.steps.contains(&i.id)) || wrong && went_wrong(i) && !doing(i) && Some(k) > last);
-            if !hidden || opened {
-                // Where all it has is in sight, there is nothing to open.
-                let opens = opened || lacks || inside.iter().enumerate().any(|(k, i)| lies(i, known) && !shown(k, i) && !stays(k, i));
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, opens.then(|| Act::Turn(turn.id.clone())));
-            }
-            if opened && lacks && known.coming.as_ref() == Some(&turn.id) {
-                let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
-                self.push(turn, 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);
-            }
-            // While something of it is missing it stands as it did.
-            if opened && !lacks {
-                self.run_of(inside, false);
-            } else {
-                let steps: Vec<&Item> = inside.iter().copied().filter(|i| i.kind == "step").collect();
-                if !messages {
-                    self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
-                }
-                let mut left_out = false;
-                for (k, item) in inside.iter().enumerate() {
-                    if shown(k, item) && item.inside.is_none() {
-                        // What it said before the work left out here is not
-                        // one text with what it said after.
-                        if std::mem::take(&mut left_out) && item.kind == "text" && self.last == Some(Kind::Text) {
-                            self.y += APART;
-                        }
-                        self.item(item, 0);
-                    } else {
-                        left_out = true;
-                    }
-                }
-                let left: Vec<&'a Item> = inside.iter().enumerate().filter(|(k, i)| i.inside.is_none() && stays(*k, i)).map(|(_, i)| *i).collect();
-                self.each(&left);
-            }
-            // A turn that failed or was lost is told once: by the program's
-            // note, else by its fold.
-            self.came_to(turn, inside, cut);
-        } else {
-            // For how long it has worked, where that will stand once it is
-            // over: over what will fold then.
-            // While it asks, it is the person it waits for.
-            let began = turn.j.num("began").filter(|began| *began > 0. && *began <= self.now);
-            let asks = self.c.phase() == "asking";
-            let works = || began.filter(|_| !inside.iter().all(|i| answers_alone(i) || i.open())).map(|began| format!("Working for {}", took((self.now - began).max(1000.))));
-            let label = if asks { Some("Waiting for you".to_owned()) } else { works() };
-            if let Some(label) = label.filter(|_| self.opened.shows != Steps::Messages) {
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: asks }, None);
-            }
-            self.run_of(inside, true);
-        }
-    }
-
-    /// What stands under a finished turn: what it changed and what ran in
-    /// it, a button each, and what can be done with its last words; on one
-    /// line while there is room, else the last as signs alone, else each
-    /// under the other. Under them what ran, opened.
-    fn came_to(&mut self, turn: &Item, inside: &[&'a Item], cut: bool) {
-        // How far the line under the turn goes, and where it is.
-        let mut line: Option<(f64, f64)> = None;
-        if let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) {
-            let least = 11. + 14. + 8. + 11.;
-            let lines = |add, del| counted(add, del).iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>();
-            // In a narrow pane at the largest letters the files stand alone.
-            let room = self.width - least - text::wide(Style::Entry, &of_files(sum.files));
-            let (add, del) = if lines(sum.add, sum.del) <= room { (sum.add, sum.del) } else { (0, 0) };
-            let rest = least + lines(add, del);
-            // Of a long name the end: what ran has its room beside it.
-            let named = |name: String| text::folder(&name, Style::Entry, (self.width - rest).min(NAMED));
-            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1)).map(named);
-            let wide = |place: &str| rest + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place));
-            let place = sum.place(|place| wide(place) <= self.width);
-            let width = wide(&place);
-            self.under_turn(turn, &mut line, 2, (width, LINE), Body::Summary { files: sum.files, file, place, add, del }, Act::Changes(turn.id.clone()));
-        }
-        // Not while its agent works: then the folder may not be done.
-        if let Some(made) = turn.made().filter(|_| !self.c.at_work()) {
-            let least = 11. + 14. + 8. + 4. + text::wide(Style::Entry, BECOMES) + 11.;
-            let name = page::cut(Style::Tab, &visible(&made.name), (self.width - least).min(NAMED) as i32, 1.);
-            let width = least + text::wide(Style::Tab, &name);
-            self.under_turn(turn, &mut line, 3, (width, LINE), Body::Becomes { name }, Act::Becomes(turn.id.clone()));
-        }
-        let ran = turn.j.get("ran").and_then(|ran| Some((ran, ran::said(ran)?)));
-        let open = ran.is_some() && self.opened.ran.contains(&turn.id);
-        if let Some((_, (sign, words))) = &ran {
-            let (words, width, height) = ran::button(words, self.width);
-            self.under_turn(turn, &mut line, 10, (width, height), Body::Ran { sign: *sign, words, open }, Act::Ran(turn.id.clone()));
-        }
-        // What it came to can be copied: beside those, where there is room,
-        // else right under them or its words.
-        let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
-        if let (Some(last), Some(row)) = (last, self.rows.last()) {
-            let actions = under::actions(self.c, last, Under::Answer);
-            let beside = line.and_then(|(y, end)| Some((y, end + BESIDE, under::fitting(&actions, self.width - end - BESIDE)?)));
-            if let Some((y, x, actions)) = beside {
-                self.rows.push(Row { id: last.id.clone(), part: 6, y, height: LINE, x, width: under::width(&actions), body: Body::Foot { actions }, act: None, lay: None });
-            } else if line.is_some() || row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
-                let actions = under::fitting(&actions, self.width + 6.).unwrap_or(actions);
-                self.push(last, 6, Kind::Foot, 24., -6., under::width(&actions), Body::Foot { actions }, None);
-            }
-        }
-        if open && let Some((ran, _)) = &ran {
-            let steps = inside.iter().filter(|i| i.kind == "step");
-            let pictures = if ran.num("pictures").is_some_and(|n| n > 0.) { steps.flat_map(|step| pictures(step)).collect() } else { Vec::new() };
-            let of = ran::Of { turn: &turn.id, access: turn.j.str("access"), pictures, here: self.cache.thumbs, answer: &|told| self.answer_of(told), named: &|name| several::called(&turn.j, name) };
-            let (lines, height) = ran::lines(ran, &of, self.width, self.now);
-            if !lines.is_empty() {
-                self.y += 9.;
-                self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
-            }
-        }
-    }
-
-    /// A button under a finished turn: beside those before it, which end where
-    /// `line` says, while there is room for it.
-    fn under_turn(&mut self, turn: &Item, line: &mut Option<(f64, f64)>, part: u8, (width, height): (f64, f64), body: Body, act: Act) {
-        match *line {
-            Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
-                let x = end + BESIDE;
-                self.rows.push(Row { id: turn.id.clone(), part, y, height, x, width, body, act: Some(act), lay: None });
-                *line = Some((y, x + width));
-            }
-            _ => {
-                // Under those, close as they are one.
-                if line.is_some() {
-                    self.y += BESIDE - self.space(Kind::Summary);
-                }
-                self.push(turn, part, Kind::Summary, height, 0., width, body, Some(act));
-                // Beside one of two lines stands nothing.
-                *line = Some((self.y - height, if height == LINE { width } else { f64::INFINITY }));
-            }
         }
     }
 

@@ -139,7 +139,8 @@ impl Talk {
         }
         let Some(back) = self.place.back.take() else { return };
         // The steps of a turn that stood open are asked for first.
-        if back.turn.as_ref().is_some_and(|turn| self.opened.turns.contains(turn) && self.misses(turn)) {
+        let opened = back.turn.as_ref().filter(|turn| self.opened.turns.contains(*turn)).map_or_else(Vec::new, |turn| feed::together(&self.conv, turn));
+        if opened.iter().filter(|turn| self.misses(turn)).count() > 0 {
             self.place.back = Some(back);
             return;
         }

@@ -1235,9 +1235,7 @@ impl Talk {
         };
         let mut y = row(self);
         if y.is_none() && let Some(turn) = turn {
-            if self.opened.turns.insert(turn) {
-                self.opened.rev += 1;
-            }
+            self.open_turn(&turn);
             y = row(self);
             // The line that stands for it opens, and no other.
             let lines = if y.is_none() { feed::lines_near(&self.rows(width).rows.clone(), &self.conv, &outer) } else { Vec::new() };
@@ -1258,7 +1256,7 @@ impl Talk {
     /// Opens a turn, at one of its steps with what that printed, else at its
     /// beginning, and has it brought into view.
     pub(super) fn open_at(&mut self, turn: &str, step: Option<&str>) {
-        self.opened.turns.insert(turn.to_owned());
+        self.open_turn(turn);
         if step.is_some_and(|step| self.goes_after(turn, step)) {
             self.opened.rev += 1;
             return;
@@ -1467,7 +1465,7 @@ impl Talk {
         match hit {
             Hit::Act(Act::Whole(id)) if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) => self.whole_change(&id.clone()),
             Hit::Act(act) => {
-                if self.opened.toggle(act) {
+                if self.toggle(act) {
                     if let Act::Step(id) = act {
                         self.wants_inside(id);
                         // What was read or found shows from its beginning,

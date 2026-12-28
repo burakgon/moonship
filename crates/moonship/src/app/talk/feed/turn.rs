@@ -1,0 +1,543 @@
+//! A turn in the feed. While it runs all that is said and done in it stands
+//! there; once it is over one line stands for the work, which opens to it,
+//! and the words that stay of it. Turns its agent began by itself, as work it
+//! had left going came back, are one with the turn that began that work: one
+//! line over them, and the words that count of all.
+
+use super::*;
+use crate::chat::js::J;
+
+/// From how many letters on words that were said before an agent went on by
+/// itself are an answer, and stay in sight. Shorter ones said how things
+/// stood.
+const ANSWER: usize = 120;
+
+/// One turn of those that are shown as one, its items, and what stands
+/// between it and the one before.
+pub(super) struct Part<'a> {
+    turn: &'a Item,
+    before: Vec<&'a Item>,
+    inside: Vec<&'a Item>,
+}
+
+/// What a turn is told as that goes on with others: the first of them, else
+/// itself.
+fn first_of(turn: &Item) -> &str {
+    turn.j.str("joins").unwrap_or(&turn.id)
+}
+
+/// Whether a note says what a turn began for that no message began.
+pub(super) fn is_why(item: &Item) -> bool {
+    item.kind == "note" && item.str("of") == "why"
+}
+
+/// The turns of a conversation, by the first held of those that are shown as
+/// one, and the items besides that have their place in them.
+pub(super) fn turns(c: &Conversation) -> (HashMap<&str, Vec<Part<'_>>>, HashSet<&str>) {
+    // Each turn's items, wherever they lie: a message that waits may come
+    // between them. A step at work from before all this is only counted.
+    let items = || c.items.iter().filter(|item| !c.alone(item));
+    let mut inside: HashMap<&str, Vec<&Item>> = items().filter(|item| item.kind == "turn").map(|turn| (turn.id.as_str(), Vec::new())).collect();
+    let known: HashSet<&str> = inside.keys().copied().collect();
+    for item in items() {
+        if let Some(list) = item.turn.as_deref().and_then(|turn| inside.get_mut(turn)) {
+            list.push(item);
+        }
+    }
+    let (mut turns, mut firsts): (HashMap<&str, Vec<Part>>, HashMap<&str, &str>) = (HashMap::new(), HashMap::new());
+    let (mut before, mut placed): (Vec<&Item>, HashSet<&str>) = (Vec::new(), HashSet::new());
+    for item in items().filter(|item| item.inside.is_none()) {
+        if item.kind != "turn" {
+            let waits = item.kind == "user" && item.str("state") == "waiting";
+            if !waits && !item.turn.as_deref().is_some_and(|turn| known.contains(turn)) {
+                before.push(item);
+            }
+            continue;
+        }
+        let first = *firsts.entry(first_of(item)).or_insert(&item.id);
+        let mut between = std::mem::take(&mut before);
+        if first == item.id {
+            // What came before the first held stands over it, but for why it
+            // went on, which is of those it goes on with.
+            between.retain(|item| is_why(item));
+            if item.j.get("joins").is_none() {
+                between.clear();
+            }
+        }
+        placed.extend(between.iter().map(|item| item.id.as_str()));
+        turns.entry(first).or_default().push(Part { turn: item, before: between, inside: inside.remove(item.id.as_str()).unwrap_or_default() });
+    }
+    (turns, placed)
+}
+
+/// The turns shown as one with `turn`, the first of them first.
+pub fn together(c: &Conversation, turn: &str) -> Vec<String> {
+    let Some(first) = c.get(turn).map(first_of) else { return vec![turn.to_owned()] };
+    c.items.iter().filter(|item| item.kind == "turn" && first_of(item) == first).map(|item| item.id.clone()).collect()
+}
+
+/// Words the agent said itself.
+fn says(item: &Item) -> bool {
+    item.kind == "text" && item.inside.is_none() && !silent(item)
+}
+
+impl<'a> Part<'a> {
+    fn num(&self, key: &str) -> Option<f64> {
+        self.turn.j.num(key).filter(|n| *n >= 0.)
+    }
+
+    /// Which of its words stay in sight as it folds: as its program tells it,
+    /// else its last, and what was answered to each thing said into it.
+    /// `followed`: more was said in one after it.
+    fn keeps(&self, followed: bool) -> HashSet<&'a str> {
+        if let Some(J::Arr(told)) = self.turn.j.get("keeps") {
+            return told.iter().filter_map(J::as_str).collect();
+        }
+        let last = self.inside.iter().rfind(|item| says(item)).filter(|item| !followed || item.str("text").trim().chars().count() >= ANSWER);
+        answers(&self.inside).into_iter().map(|at| self.inside[at].id.as_str()).chain(last.map(|item| item.id.as_str())).collect()
+    }
+}
+
+/// From where the first of `parts` began to where the last ended.
+fn all_took(parts: &[Part]) -> Option<f64> {
+    let [first, .., last] = parts else { return parts.first()?.num("ms") };
+    let through = || Some(last.num("began").filter(|began| *began > 0.)? + last.num("ms")? - first.num("began").filter(|began| *began > 0.)?);
+    through().filter(|ms| *ms >= 0.).or_else(|| Some(parts.iter().filter_map(|part| part.num("ms")).sum::<f64>()).filter(|ms| *ms > 0.))
+}
+
+/// Which of `parts` tells what ran in all of them, and what: the last that
+/// tells how tests, a build or checks went, which was before the last change
+/// where files changed after it.
+fn all_ran<'a>(parts: &[Part<'a>]) -> Option<(&'a Item, J)> {
+    let checked = |ran: &J| matches!(ran.str("line"), Some("failed" | "stale" | "running" | "then" | "none" | "unfinished" | "unknown" | "passed"));
+    let told = || parts.iter().enumerate().filter_map(|(k, part)| Some((k, part.turn.j.get("ran")?)));
+    let (at, ran) = told().rfind(|(_, ran)| checked(ran)).or_else(|| told().next_back())?;
+    let changed = parts[at + 1..].iter().any(|part| part.num("files").is_some_and(|files| files > 0.));
+    let mut ran = ran.clone();
+    if let Some(was) = ran.str("line").filter(|line| changed && matches!(*line, "passed" | "failed")).map(str::to_owned) {
+        ran.set("line", "stale");
+        ran.set("was", was);
+    }
+    Some((parts[at].turn, ran))
+}
+
+impl<'a> Builder<'a> {
+    /// A turn, or several that are shown as one.
+    pub(super) fn turn(&mut self, parts: &[Part<'a>]) {
+        let Some((last, before)) = parts.split_last() else { return };
+        self.wrong = self.wrong_in(parts.iter().flat_map(|part| &part.inside).filter(|item| item.inside.is_none()));
+        if last.turn.j.get("end").is_some() {
+            self.over(parts, false);
+            return;
+        }
+        if before.is_empty() {
+            // For how long it has worked, where that will stand once it is
+            // over: over what will fold then.
+            let works = !last.inside.iter().all(|item| answers_alone(item) || item.open());
+            let label = if self.asks() { Some("Waiting for you".to_owned()) } else { works.then(|| self.so_far(last.turn)).flatten() };
+            if let Some(label) = label.filter(|_| self.opened.shows != Steps::Messages) {
+                self.push(last.turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: false, warn: self.asks() }, None);
+            }
+        } else {
+            self.over(before, true);
+        }
+        for item in &last.before {
+            self.between(item);
+        }
+        self.run_of(&last.inside, true);
+    }
+
+    /// Whether the agent waits for its person.
+    fn asks(&self) -> bool {
+        self.c.phase() == "asking"
+    }
+
+    /// For how long it has been at it since `turn` began.
+    fn so_far(&self, turn: &Item) -> Option<String> {
+        let began = turn.j.num("began").filter(|began| *began > 0. && *began <= self.now)?;
+        Some(format!("Working for {}", took((self.now - began).max(1000.))))
+    }
+
+    /// Turns that are over, as one: a line for their work, which opens to it,
+    /// and the words that stay. `runs`: another goes on with them now.
+    fn over(&mut self, parts: &[Part<'a>], runs: bool) {
+        let [first, ..] = parts else { return };
+        let known = self.opened;
+        let (turn, last) = (first.turn, &parts[parts.len() - 1]);
+        let own: Vec<&'a Item> = parts.iter().flat_map(|part| part.before.iter().chain(&part.inside)).copied().filter(|item| item.inside.is_none()).collect();
+        let opened = parts.iter().any(|part| known.turns.contains(&part.turn.id));
+        let lacks = parts.iter().any(|part| self.c.lacks(part.turn));
+        // What all come to, where the program says it.
+        let whole = turn.j.get("whole").filter(|whole| whole.num("turns") == Some(parts.len() as f64));
+        let told = |key: &str| whole.and_then(|whole| whole.num(key)).filter(|n| *n >= 0.);
+        let end = last.turn.j.str("end").unwrap_or("done");
+        let ms = told("ms").or_else(|| all_took(parts)).filter(|ms| *ms >= 1000.);
+        let by = last.turn.j.str("by");
+        // One its plan stopped did not fail: it waits for its plan.
+        let plan = end == "failed" && by == Some("plan");
+        // One a message sent into it cut short (0.29).
+        let cut = end == "stopped" && by == Some("message");
+        // Its person waits for what it left going, or it goes on already: then
+        // it is not over for them.
+        let on = runs || turn.j.get("waits").is_some();
+        let asks = on && self.asks();
+        let label = match (end, ms) {
+            _ if asks => "Waiting for you".into(),
+            _ if on => self.so_far(turn).unwrap_or("Working".into()),
+            _ if plan => crate::plan_stop::fold(ms.map(took)),
+            (_, Some(ms)) if cut => format!("Cut short after {}", took(ms)),
+            _ if cut => "Cut short".into(),
+            ("done", Some(ms)) => format!("Worked for {}", took(ms)),
+            ("stopped", Some(ms)) => format!("Stopped after {}", took(ms)),
+            ("failed", Some(ms)) => format!("Failed after {}", took(ms)),
+            ("stopped", _) => "Stopped".into(),
+            ("failed", _) => "Failed".into(),
+            // Lost unseen: no time can be told.
+            ("unknown", _) => "Cut off".into(),
+            _ => "Worked".into(),
+        };
+        // What it folds: how many steps, as the program told it or once all
+        // of them are held; and how many of them are wrong still.
+        let counted = |part: &Part| part.inside.iter().filter(|item| item.kind == "step" && item.inside.is_none()).count();
+        let steps_of = |part: &Part| part.num("steps").map(|n| n as usize).or_else(|| self.c.steps_of(&part.turn.id)).unwrap_or_else(|| if self.c.follows(part.turn) { counted(part) } else { 0 });
+        let steps = told("steps").map_or_else(|| parts.iter().map(steps_of).sum(), |n| n as usize);
+        let failed = told("failed").or_else(|| parts.iter().map(|part| part.num("failed")).sum()).map_or(self.wrong.len(), |n| n as usize);
+        let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label } + &of_wrong(failed);
+        let messages = known.shows == Steps::Messages;
+        // Folded: what the person said into it and the answer to that, its
+        // last words, and what asks for a hand; where what worked is hidden,
+        // what went wrong stays in sight too.
+        let hides = known.shows == Steps::HideWorked;
+        // It did nothing but answer, or compact.
+        let idle = !lacks && own.iter().all(|item| answers_alone(item) || is_why(item));
+        let keeps: HashSet<&str> = parts.iter().enumerate().flat_map(|(k, part)| part.keeps(parts[k + 1..].iter().any(|part| part.inside.iter().any(|item| says(item))))).collect();
+        let words = own.iter().rposition(|item| says(item) && (idle || keeps.contains(item.id.as_str())));
+        let right: HashSet<&str> = own.iter().filter(|item| self.put_right(item)).map(|item| item.id.as_str()).collect();
+        let went_wrong = |item: &Item| went_wrong(item) && !right.contains(item.id.as_str());
+        let shown = |k: usize, item: &Item| match item.kind.as_str() {
+            "user" => true,
+            "ask" => decided(item),
+            "text" => idle || keeps.contains(item.id.as_str()) || known.waits(&item.id),
+            "note" if is_why(item) => false,
+            "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > words || matches!(item.str("of"), "cut" | "again") || idle && item.str("of") == "compact" || item.turn.is_none(),
+            "step" => hides && went_wrong(item) && Some(k) < words,
+            _ => false,
+        };
+        // A turn that did nothing but answer folds to nothing, nor one that
+        // only compacted, whose note stays in sight; one that was stopped,
+        // failed or was lost says so, steps or not. Where only messages show,
+        // a turn that went well has no line.
+        let hidden = end == "done" && (messages || idle && !on);
+        // What the turn left running in the background is in sight until it
+        // ends, and what went wrong after its last words.
+        let beside = if messages { HashSet::new() } else { agents::stay(&own) };
+        let stays = |k: usize, i: &Item| i.kind == "step" && (beside.contains(i.id.as_str()) || doing(i) && (!messages || known.steps.contains(&i.id)) || hides && went_wrong(i) && !doing(i) && Some(k) > words);
+        let act = Act::Turn(turn.id.clone());
+        if !hidden || opened {
+            // Where all it has is in sight, there is nothing to open.
+            let opens = opened || lacks || own.iter().enumerate().any(|(k, item)| lies(item, known) && !is_why(item) && !shown(k, item) && !stays(k, item));
+            self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn: plan || asks }, opens.then(|| act.clone()));
+        }
+        if opened && lacks && known.coming.as_ref().is_some_and(|coming| parts.iter().any(|part| part.turn.id == *coming)) {
+            let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
+            self.push(turn, 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);
+        }
+        // While something of it is missing it stands as it did.
+        if opened && !lacks {
+            self.run_of(&own, false);
+        } else {
+            let steps: Vec<&Item> = own.iter().copied().filter(|item| item.kind == "step").collect();
+            if !messages {
+                self.folded(turn, &steps, &act);
+            }
+            self.words_of(&own, shown);
+            let left: Vec<&'a Item> = own.iter().enumerate().filter(|(k, item)| stays(*k, item)).map(|(_, item)| *item).collect();
+            self.each(&left);
+        }
+        // A turn that failed or was lost is told once: by the program's note,
+        // else by its fold.
+        self.came_to(parts, own.iter().copied().rfind(|item| says(item)), cut);
+    }
+
+    /// What stays in sight of turns that are folded: those of their items
+    /// that are `shown`.
+    fn words_of(&mut self, own: &[&'a Item], shown: impl Fn(usize, &Item) -> bool) {
+        let mut left_out = false;
+        // The words in sight last, and what the agent went on for since.
+        let (mut said, mut why): (Option<&'a Item>, Option<&'a Item>) = (None, None);
+        for (k, &item) in own.iter().enumerate() {
+            if !shown(k, item) {
+                if is_why(item) {
+                    why = said.map(|_| item);
+                }
+                left_out = true;
+                continue;
+            }
+            if says(item) {
+                let on = said.replace(item).filter(|said| said.turn != item.turn && self.rows.last().is_some_and(|row| row.id == said.id));
+                if let Some(answer) = on {
+                    // It answered, and went on by itself.
+                    let actions = under::actions(self.c, answer, Under::Answer);
+                    self.foot(answer, &actions);
+                } else if left_out && self.last == Some(Kind::Text) {
+                    // What it said before the work left out here is not one
+                    // text with what it said after.
+                    self.y += APART;
+                }
+                if let Some(why) = why.take() {
+                    self.between(why);
+                }
+                left_out = false;
+            }
+            self.item(item, 0);
+        }
+    }
+
+    /// The buttons under an answer, on a line of their own.
+    fn foot(&mut self, answer: &Item, actions: &[Action]) {
+        let actions = under::fitting(actions, self.width + 6.).unwrap_or(actions.to_vec());
+        self.push(answer, 6, Kind::Foot, 24., -6., under::width(&actions), Body::Foot { actions }, None);
+    }
+
+    /// What stands between two turns: what the agent went on for by itself is
+    /// close under what it said before. What can be done with that shows only
+    /// under the pointer, and is on the same line then, so that no gap is left
+    /// between them.
+    pub(super) fn between(&mut self, item: &'a Item) {
+        let foot = self.rows.pop_if(|row| is_why(item) && matches!(row.body, Body::Foot { .. }) && row.x < 0.);
+        let Some(mut foot) = foot else { return self.item(item, 0) };
+        let how = Lay::Note(self.width - 24.);
+        let laid = self.laid(item, 0, how);
+        let words = laid.lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
+        let (left, high) = (words + 14., laid.height.max(20.) + 8.);
+        let beside = if let Body::Foot { actions } = &foot.body { under::fitting(actions, self.width - left) } else { None };
+        let y = if beside.is_some() { foot.y } else { foot.y + foot.height };
+        if let Some(actions) = beside {
+            (foot.x, foot.width, foot.height) = (left, under::width(&actions), 28.);
+            foot.body = Body::Foot { actions };
+        }
+        self.rows.push(foot);
+        self.rows.push(Row { id: item.id.clone(), part: 0, y, height: high, x: 0., width: self.width, body: Body::Note { laid, tone: "plain".into(), actions: Vec::new() }, act: None, lay: Some(how) });
+        (self.y, self.last) = (y + high, Some(Kind::Note));
+    }
+
+    /// What stands under a finished turn: what it changed and what ran in it,
+    /// a button each, and what can be done with its `last` words; on one line
+    /// while there is room, else the last as signs alone, else each under the
+    /// other. Under them what ran, opened.
+    fn came_to(&mut self, parts: &[Part<'a>], last: Option<&'a Item>, cut: bool) {
+        // How far the line under the turn goes, and where it is.
+        let mut line: Option<(f64, f64)> = None;
+        for Part { turn, inside, .. } in parts {
+            let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) else { continue };
+            let least = 11. + 14. + 8. + 11.;
+            let lines = |add, del| counted(add, del).iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>();
+            // In a narrow pane at the largest letters the files stand alone.
+            let room = self.width - least - text::wide(Style::Entry, &of_files(sum.files));
+            let (add, del) = if lines(sum.add, sum.del) <= room { (sum.add, sum.del) } else { (0, 0) };
+            let rest = least + lines(add, del);
+            // Of a long name the end: what ran has its room beside it.
+            let named = |name: String| text::folder(&name, Style::Entry, (self.width - rest).min(NAMED));
+            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1)).map(named);
+            let wide = |place: &str| rest + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place));
+            let place = sum.place(|place| wide(place) <= self.width);
+            let width = wide(&place);
+            self.under_turn(turn, &mut line, 2, (width, LINE), Body::Summary { files: sum.files, file, place, add, del }, Act::Changes(turn.id.clone()));
+        }
+        // Not while its agent works: then the folder may not be done.
+        let made = parts.iter().rev().find_map(|part| Some((part.turn, part.turn.made()?)));
+        if let Some((turn, made)) = made.filter(|_| !self.c.at_work()) {
+            let least = 11. + 14. + 8. + 4. + text::wide(Style::Entry, BECOMES) + 11.;
+            let name = page::cut(Style::Tab, &visible(&made.name), (self.width - least).min(NAMED) as i32, 1.);
+            let width = least + text::wide(Style::Tab, &name);
+            self.under_turn(turn, &mut line, 3, (width, LINE), Body::Becomes { name }, Act::Becomes(turn.id.clone()));
+        }
+        let ran = all_ran(parts).and_then(|(turn, ran)| Some((turn, ran::said(&ran)?)));
+        let open = ran.as_ref().is_some_and(|(turn, _)| self.opened.ran.contains(&turn.id));
+        if let Some((turn, (sign, words))) = &ran {
+            let (words, width, height) = ran::button(words, self.width);
+            self.under_turn(turn, &mut line, 10, (width, height), Body::Ran { sign: *sign, words, open }, Act::Ran(turn.id.clone()));
+        }
+        // What it came to can be copied: beside those, where there is room,
+        // else right under them or its words.
+        if let (Some(last), Some(row)) = (last, self.rows.last()) {
+            let actions = under::actions(self.c, last, Under::Answer);
+            let beside = line.and_then(|(y, end)| Some((y, end + BESIDE, under::fitting(&actions, self.width - end - BESIDE)?)));
+            if let Some((y, x, actions)) = beside {
+                self.rows.push(Row { id: last.id.clone(), part: 6, y, height: LINE, x, width: under::width(&actions), body: Body::Foot { actions }, act: None, lay: None });
+            } else if line.is_some() || row.id == last.id || cut && row.id.strip_prefix("cut-") == Some(&parts[parts.len() - 1].turn.id) {
+                self.foot(last, &actions);
+            }
+        }
+        for Part { turn, inside, .. } in parts.iter().filter(|_| open) {
+            let Some(ran) = turn.j.get("ran") else { continue };
+            let steps = inside.iter().filter(|i| i.kind == "step");
+            let pictures = if ran.num("pictures").is_some_and(|n| n > 0.) { steps.flat_map(|step| pictures(step)).collect() } else { Vec::new() };
+            let of = ran::Of { turn: &turn.id, access: turn.j.str("access"), pictures, here: self.cache.thumbs, answer: &|told| self.answer_of(told), named: &|name| several::called(&turn.j, name) };
+            let (lines, height) = ran::lines(ran, &of, self.width, self.now);
+            if !lines.is_empty() {
+                self.y += 9.;
+                self.push(turn, 11, Kind::Box, height, 0., self.width, Body::WhatRan { lines }, None);
+            }
+        }
+    }
+
+    /// A button under a finished turn: beside those before it, which end where
+    /// `line` says, while there is room for it.
+    fn under_turn(&mut self, turn: &Item, line: &mut Option<(f64, f64)>, part: u8, (width, height): (f64, f64), body: Body, act: Act) {
+        match *line {
+            Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
+                let x = end + BESIDE;
+                self.rows.push(Row { id: turn.id.clone(), part, y, height, x, width, body, act: Some(act), lay: None });
+                *line = Some((y, x + width));
+            }
+            _ => {
+                // Under those, close as they are one.
+                if line.is_some() {
+                    self.y += BESIDE - self.space(Kind::Summary);
+                }
+                self.push(turn, part, Kind::Summary, height, 0., width, body, Some(act));
+                // Beside one of two lines stands nothing.
+                *line = Some((self.y - height, if height == LINE { width } else { f64::INFINITY }));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{conversation, kinds};
+    use super::*;
+
+    const LONG: &str = "The search is quick now and opens the right city. There were two faults, and both are mended in the web and on the phone.";
+
+    /// A message, and a turn for it that left work going, which is told as
+    /// `first` says and said `words` at its end.
+    fn asked(first: &str, words: &str) -> String {
+        format!(
+            r#"{{"id":"u","kind":"user","at":1,"text":"Mend the search","state":"sent"}},{{"id":"t1","kind":"turn","at":2,"began":1000,"ms":16000,"end":"done"{first}}},{{"id":"a1","kind":"step","turn":"t1","at":3,"verb":"agent","what":"Look at the cache","state":"done","background":true}},{{"id":"s1","kind":"step","turn":"t1","at":4,"verb":"run","title":"Ran","what":"make","state":"done"}},{{"id":"x1","kind":"text","turn":"t1","at":5,"text":"{words}"}}"#
+        )
+    }
+
+    /// The turn its agent began by itself as `n` came back, with a step.
+    fn woke(n: usize, told: &str, words: &str) -> String {
+        let at = 10 * n;
+        format!(
+            r#",{{"id":"w{n}","kind":"note","at":{at},"of":"why","tone":"plain","text":"“Part {n}” ended."}},{{"id":"t{n}","kind":"turn","at":{},"began":{}000{told}}},{{"id":"s{n}","kind":"step","turn":"t{n}","at":{},"verb":"read","title":"Read","what":"{n}.rs","state":"done"}},{{"id":"x{n}","kind":"text","turn":"t{n}","at":{},"text":"{words}"}}"#,
+            at + 1, at + 1, at + 2, at + 3
+        )
+    }
+
+    const JOINS: &str = r#","ms":4000,"end":"done","joins":"t1""#;
+
+    fn told(items: &[String], state: &str) -> Conversation {
+        conversation(&[&format!(r#"{{"n":1,"set":[{}],"state":{state}}}"#, items.concat())])
+    }
+
+    /// The words of its rows, each on one line, but for the buttons under
+    /// answers.
+    fn shown(built: &Built) -> Vec<String> {
+        built.rows.iter().filter(|row| !matches!(row.body, Body::Foot { .. })).map(|row| words(row).replace('\n', " ")).collect()
+    }
+
+    fn said(items: &[String], opened: &Opened) -> Vec<String> {
+        shown(&build(&told(items, "{}"), &mut Cache::default(), opened, 700., 61_000.))
+    }
+
+    #[test]
+    fn turns_begun_as_work_came_back_are_one_with_the_turn_that_left_it_going() {
+        let opened = Opened::default();
+        let short = "The web is mended. I wait for the reports.";
+        // How things stood on the way is in the fold, with what set each
+        // going; from where the first began to where the last ended.
+        let all = [asked("", short), woke(2, JOINS, "The same as mine."), woke(3, JOINS, LONG)];
+        assert_eq!(said(&all, &opened), ["Mend the search", "Worked for 34 s · 4 steps", LONG]);
+        // Opened it has all of it, in its order.
+        let open = Opened { turns: ["t1", "t2", "t3"].map(str::to_owned).into(), ..Opened::default() };
+        assert_eq!(said(&all, &open)[1..], ["Worked for 34 s · 4 steps", "Look at the cache Sub-agent", "Ran make", short, "“Part 2” ended.", "Read 2.rs", "The same as mine.", "“Part 3” ended.", "Read 3.rs", LONG]);
+        // One that did not go on with it stands by itself, as from a program
+        // that does not tell it.
+        let apart = [asked("", short), woke(2, r#","ms":4000,"end":"done""#, "The same as mine.")];
+        assert_eq!(said(&apart, &opened)[1..], ["Worked for 16 s · 2 steps", short, "“Part 2” ended.", "Worked for 4 s · 1 step", "The same as mine."]);
+        // The first of them may not be held yet.
+        assert_eq!(said(&[woke(2, JOINS, "The same.")[1..].to_owned(), woke(3, JOINS, LONG)], &opened), ["Worked for 14 s · 2 steps", LONG]);
+    }
+
+    #[test]
+    fn an_answer_stays_whatever_was_said_after_it_and_no_gap_is_left_between() {
+        let all = [asked("", LONG), woke(2, JOINS, "The phone is mended too."), woke(3, JOINS, "All reports are in.")];
+        let built = build(&told(&all, "{}"), &mut Cache::default(), &Opened::default(), 700., 61_000.);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 34 s · 4 steps", "text", "foot", "Note", "text", "foot"]);
+        assert_eq!(shown(&built)[2..], [LONG, "“Part 3” ended.", "All reports are in."]);
+        // What can be done with the answer is beside what came between.
+        let [.., answer, foot, why, last, _] = built.rows.as_slice() else { panic!() };
+        assert!(foot.y == why.y && foot.height == why.height && foot.x > 60. && foot.x + foot.width <= 700., "{foot:?} {why:?}");
+        assert!(why.y - (answer.y + answer.height) < 5. && last.y - (why.y + why.height) < 9.);
+        // Its program may know better what stays.
+        let keeps = |ids: &str| r#","keeps":["#.to_owned() + ids + "]";
+        let all = [asked(&keeps(""), LONG), woke(2, &(JOINS.to_owned() + &keeps(r#""x2""#)), "The phone is mended too."), woke(3, &(JOINS.to_owned() + &keeps(r#""x3""#)), "All reports are in.")];
+        assert_eq!(said(&all, &Opened::default())[2..], ["The phone is mended too.", "“Part 3” ended.", "All reports are in."]);
+        // In a pane with no room for both they are one under the other.
+        let built = build(&told(&[asked("", LONG), woke(2, JOINS, "So.")], "{}"), &mut Cache::default(), &Opened::default(), 150., 61_000.);
+        assert!(built.rows.windows(2).all(|two| two[0].y + two[0].height <= two[1].y), "{:?}", built.rows);
+    }
+
+    #[test]
+    fn while_one_of_them_runs_the_line_goes_on_counting_and_what_it_does_stands_open() {
+        let (opened, state) = (Opened::default(), r#"{"phase":"working"}"#);
+        let runs = [asked("", "I wait for the reports."), woke(2, JOINS, "The same as mine."), woke(3, r#","joins":"t1""#, "Now the phone.")];
+        let shown = |items: &[String], state: &str| shown(&build(&told(items, state), &mut Cache::default(), &opened, 700., 61_000.));
+        assert_eq!(shown(&runs, state)[1..], ["Working for 1 m · 3 steps", "The same as mine.", "“Part 3” ended.", "Read 3.rs", "Now the phone."]);
+        assert_eq!(shown(&runs, r#"{"phase":"asking"}"#)[1], "Waiting for you · 3 steps");
+        // It is not over for its person while it waits for what it left going.
+        let waits = [asked(r#","waits":{"agents":1,"since":17000}"#, "I wait for the reports.")];
+        assert_eq!(shown(&waits, state)[1..], ["Working for 1 m · 2 steps", "I wait for the reports."]);
+        // What all come to, as the program counts it.
+        let whole = [asked(r#","whole":{"turns":2,"ms":90000,"steps":31,"failed":1}"#, "I wait."), woke(2, JOINS, LONG)];
+        assert_eq!(shown(&whole, "{}")[1..], ["Worked for 1 m 30 s · 31 steps · 1 failed", LONG]);
+        // Where only messages show there is no line.
+        let messages = Opened { shows: Steps::Messages, ..Opened::default() };
+        assert_eq!(said(&runs[..2], &messages), ["Mend the search", "The same as mine."]);
+    }
+
+    #[test]
+    fn what_ran_in_all_of_them_is_told_once_and_by_the_last_word_on_it() {
+        let ran = |first: &str, second: &str| {
+            let all = [asked(first, "I wait."), woke(2, &(JOINS.to_owned() + second), LONG)];
+            kinds(&build(&told(&all, "{}"), &mut Cache::default(), &Opened::default(), 700., 61_000.))[3..].to_vec()
+        };
+        let passed = r#","ran":{"line":"passed","about":"tests","n":41}"#;
+        assert_eq!(ran(passed, ""), ["ran 41 tests passed", "foot"]);
+        assert_eq!(ran(passed, r#","files":1,"add":2,"del":1,"ran":{"line":"untested"}"#), ["summary 1", "ran Tests passed before the last change", "foot"]);
+        assert_eq!(ran(r#","ran":{"line":"failed","about":"tests","n":2,"of":41}"#, passed), ["ran 41 tests passed", "foot"]);
+        assert_eq!(ran("", r#","files":1,"add":2,"del":1,"ran":{"line":"untested"}"#), ["summary 1", "ran No tests ran", "foot"]);
+    }
+
+    #[test]
+    fn what_a_hook_had_it_add_to_its_answer_stays_with_that() {
+        let items = [
+            r#"{"id":"u","kind":"user","at":1,"text":"Hi","state":"sent"},{"id":"t1","kind":"turn","at":2,"began":1000,"ms":2000,"end":"done"},{"id":"x1","kind":"text","turn":"t1","at":3,"text":"Hello."}"#.to_owned(),
+            r#",{"id":"w2","kind":"note","at":4,"of":"why","by":"hook","tone":"plain","text":"A hook asked it to go on."},{"id":"t2","kind":"turn","at":5,"began":4000,"ms":2000,"end":"done","joins":"t1"},{"id":"x2","kind":"text","turn":"t2","at":6,"text":"All is well."}"#.to_owned(),
+        ];
+        // Nothing was done: nothing folds, and there is no line to open.
+        assert_eq!(said(&items, &Opened::default()), ["Hi", "Hello.", "A hook asked it to go on.", "All is well."]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_press_opens_and_shuts_all_of_them() {
+        use super::super::super::asking::tests::heard::{chat, hears};
+        use super::super::super::view::Hit;
+        let mut talk = chat();
+        hears(&mut talk, &[format!(r#"{{"n":2,"set":[{}]}}"#, [asked("", "I wait."), woke(2, JOINS, "So."), woke(3, JOINS, LONG)].concat())]);
+        let press = Hit::Act(Act::Turn("t1".into()));
+        talk.press(&press);
+        assert_eq!(talk.opened.turns.len(), 3);
+        // One more came back since: a press shuts it with the others.
+        hears(&mut talk, &[format!(r#"{{"n":3,"set":[{}]}}"#, &woke(4, JOINS, LONG)[1..])]);
+        talk.press(&press);
+        assert!(talk.opened.turns.is_empty());
+        talk.open_turn("t3");
+        assert_eq!(talk.opened.turns.len(), 4);
+    }
+}
