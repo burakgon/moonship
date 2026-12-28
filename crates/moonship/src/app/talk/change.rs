@@ -22,7 +22,7 @@ use std::ops::Range;
 /// How many rows stand there at first, and how many at most once all of them
 /// were asked for: what is longer is read in Changes.
 const FIRST: usize = 400;
-const MOST: usize = 5000;
+pub(super) const MOST: usize = 5000;
 const STYLE: Style = Style::Printed;
 /// The room between two places of a file, and that of a name over what is
 /// its.
@@ -272,9 +272,13 @@ fn place(said: &str) -> Result<(), &str> {
 /// box `room` points wide: its first rows, or, `whole`, all there are place
 /// for.
 pub fn laid(diff: &str, path: &str, room: f64, whole: bool) -> Laid {
+    first(diff, path, room, if whole { MOST } else { FIRST })
+}
+
+/// The same, at most so many rows of it.
+pub(super) fn first(diff: &str, path: &str, room: f64, most: usize) -> Laid {
     // "\ No newline at end of file" is no line of it.
     let parts: Vec<diff::Line<'_>> = diff::read(diff).filter(|part| !matches!(part, diff::Line::Place(said) if said.starts_with('\\'))).collect();
-    let most = if whole { MOST } else { FIRST };
     let count = |sign: char| parts.iter().filter(|part| matches!(part, diff::Line::Of(one, ..) if *one == sign)).count();
     let counts = (count('+'), count('-'));
     let of = counts.0 + counts.1 + count(' ');
@@ -395,6 +399,9 @@ pub fn cut(item: &Item) -> bool {
 /// reads in a conversation is left to Changes.
 pub fn rest(item: &Item, laid: &Laid, whole: bool) -> Option<(String, Act)> {
     let beside = laid.change.as_ref()?;
+    if super::given::read(item) {
+        return super::given::rest(item, laid, beside.of).filter(|_| !whole);
+    }
     let cut = is_cut(item, beside.counts);
     if beside.all && !cut {
         return None;
@@ -429,9 +436,20 @@ pub fn said(diff: &str) -> String {
 }
 
 /// The change as it is copied where all of it was chosen: its lines with
-/// their signs.
+/// their signs; what was read has none.
 pub fn signed(diff: &str) -> String {
+    if diff::counts(diff) == (0, 0) {
+        return diff::read(diff).filter_map(|part| if let diff::Line::Of(_, _, line) = part { Some(line) } else { None }).collect::<Vec<_>>().join("\n");
+    }
     diff::read(diff).filter_map(|part| if let diff::Line::Of(sign, _, line) = part { Some(format!("{sign}{line}")) } else { None }).collect::<Vec<_>>().join("\n")
+}
+
+/// The number of the line whose own number is at a point of the box.
+pub(super) fn number_at(laid: &Laid, x: f64, y: f64) -> Option<usize> {
+    let beside = laid.change.as_ref().filter(|beside| (0.0..beside.numbers + SIGN).contains(&x))?;
+    let row = laid.lines.iter().position(|line| (line.y..line.y + line.height).contains(&y))?;
+    let line = beside.lines.iter().rev().find(|(first, ..)| *first <= row)?;
+    line.1.map(|number| number as usize)
 }
 
 /// What is chosen in a change, from one place to another, each a row and a

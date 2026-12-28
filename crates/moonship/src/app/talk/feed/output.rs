@@ -81,6 +81,10 @@ fn ran_rows(command: &str, width: f64) -> Vec<BoxLine> {
 /// Whether the chat's program left out some of what a step printed, and has
 /// it still.
 pub fn lacks(item: &Item) -> bool {
+    lacks_printed(item) || super::super::given::lacks(item)
+}
+
+fn lacks_printed(item: &Item) -> bool {
     item.j.num("cut").is_some_and(|cut| cut > 0.) && item.str("out").len() <= SENT && !item.whole
 }
 

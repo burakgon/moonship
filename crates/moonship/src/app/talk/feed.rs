@@ -666,6 +666,9 @@ pub enum Lay {
     Change(f64, bool),
     /// What a sub-agent came back with.
     Report(f64),
+    /// What a tool was given; and the pages a search found.
+    Given(f64),
+    Links(f64),
 }
 
 /// The words of a note with `more` under them, quieter.
@@ -714,7 +717,8 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
         Lay::Words(room) => super::failure::lay_words(item, room),
         Lay::Why(room) => {
             let mut lines = vec![];
-            let height = text::paragraph(&text::plain(item.str("why")), text::THOUGHT, room, 0., 0., &mut lines);
+            let why = if item.str("why").is_empty() { item.str("error") } else { item.str("why") };
+            let height = text::paragraph(&text::plain(why), text::THOUGHT, room, 0., 0., &mut lines);
             Laid { lines, height, widest: room, ..Laid::default() }
         }
         Lay::Quotes(room) => {
@@ -728,6 +732,9 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             let widest = lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
             Laid { lines, height, widest, ..Laid::default() }
         }
+        Lay::Given(room) => drawing::laid(&markdown::parse(&super::given::input(item), false), room, Ink::Label, parts),
+        Lay::Links(room) => drawing::laid(&markdown::parse(&super::given::links(item), false), room, Ink::Label, parts),
+        Lay::Change(room, whole) if super::given::read(item) => change::first(item.str("diff"), item.str("what").lines().next().unwrap_or_default(), room, if whole { change::MOST } else { super::given::FIRST }),
         Lay::Change(room, whole) => change::laid(item.str("diff"), item.str("what").lines().next().unwrap_or_default(), room, whole),
         Lay::By(most) => against_right(item.str("text"), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, most),
     }
@@ -1095,7 +1102,7 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size, bool) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::Sentence(w, _) | Lay::Words(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::Sentence(w, _) | Lay::Words(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w) | Lay::Given(w) | Lay::Links(w)) = how;
     ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true)))
 }
 
@@ -1819,6 +1826,19 @@ impl<'a> Builder<'a> {
         self.y += 7.;
     }
 
+    /// What a tool was given, and the pages a search found, over what came of
+    /// it.
+    fn given(&mut self, item: &Item, indent: f64) {
+        let room = self.width - indent - 25.;
+        let input = item.j.get("input").is_some_and(|input| !matches!(input, crate::chat::js::J::Bool(_)));
+        for (part, how) in [input.then_some((10, Lay::Given(room))), (!item.j.arr("links").is_empty()).then_some((11, Lay::Links(room)))].into_iter().flatten() {
+            let laid = self.laid(item, part, how);
+            self.y += 2.;
+            self.push(item, part, Kind::Box, laid.height + 8., indent + 25., room, Body::Thought { laid }, None);
+            self.laid_by(how);
+        }
+    }
+
     fn step(&mut self, item: &'a Item, depth: usize, indent: f64) {
         let width = self.width;
         let j = &item.j;
@@ -1913,7 +1933,7 @@ impl<'a> Builder<'a> {
         let cut = verb == "run" && (about.is_some() || what != whole || across() > to - from);
         // What it does now, where a few words of it can be read.
         let what = agent.map_or(what, |(.., says)| if to - from < 48. { String::new() } else { says });
-        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty() || output::silent(item) || agents::phases(item).is_some();
+        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty() || output::silent(item) || agents::phases(item).is_some() || super::given::has(item);
         // A sub-agent's report stands among what it did, where that is told.
         let prints = !output::said(item).trim().is_empty() && !kids.iter().any(|kid| kid.kind == "text");
         // A new workspace's setup shows what it says while it runs and
@@ -1951,6 +1971,7 @@ impl<'a> Builder<'a> {
         }
         if open {
             let room = width - indent - 25.;
+            self.given(item, indent);
             if has("diff") {
                 self.change(item, indent);
             } else if agents::is_data(item) {
@@ -1961,7 +1982,7 @@ impl<'a> Builder<'a> {
                 self.output(item, indent, cut.then_some(whole), prints);
             }
             // What let it run without asking, in the quiet ink of a thought.
-            if has("why") {
+            if has("why") || has("error") {
                 let laid = self.laid(item, 9, Lay::Why(room));
                 self.y += 2.;
                 self.push(item, 9, Kind::Box, laid.height + 8., indent + 25., room, Body::Thought { laid }, None);

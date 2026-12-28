@@ -1686,6 +1686,13 @@ impl Talk {
             if let Some(found) = inside(row, k, rx, ry, self.pans_of(row)) {
                 return Some(found).filter(|found| !self.off(found));
             }
+            // The number of a line that was read opens its file there.
+            if let Body::Change { laid, .. } = &row.body
+                && let Some(line) = super::change::number_at(laid, rx, ry)
+                && let Some(item) = self.conv.get(&row.id).filter(|item| super::given::read(item))
+            {
+                return Some(Hit::File(item.str("what").lines().next().unwrap_or_default().to_owned(), line));
+            }
         }
         None
     }
