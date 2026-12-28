@@ -34,6 +34,7 @@ mod pictures;
 mod ran;
 mod review;
 mod second;
+mod server_forms;
 mod servers;
 mod setup;
 mod several;

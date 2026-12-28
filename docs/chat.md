@@ -891,7 +891,7 @@ program's clock. One read back from a record that does not say has none.
             under it, "setup-note", "setup-note-2" and so on ("Setup of server ended with 1."), with two actions: `again`
             ("Run Again") runs that one alone, and `start` leaves it as it is, "Start Anyway" for the last and "Go On"
             while others wait, which then run.
-    ask     {"of":"allow|choose","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
+    ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "number"?,"count"?,"skip"?:"stop","action"?:{"id","name"},
@@ -953,6 +953,19 @@ program's clock. One read back from a record that does not say has none.
             `"private":[{"path":".env","size":812}]`, the files with a key in them that stayed there, with `from`, that
             computer's name, and `root`, the project's folder there. A client that reaches that computer offers a tick
             for each, all off, with that folder beside it, and says the ticked ones in the answer's `copy`.
+            What an MCP server that the agent works with asks (0.51): `"of":"form"` or `"of":"link"`, with `server`, its
+            name, and `title`, its words. A form has `"fields":[{"id","name","about"?,"type","needed"?:true,"value"?,"min"?,
+            "max"?,"least"?,"most"?,"choices"?:[{"id","name"}]}]` in its order; none at all is a yes or a no. `type` is
+            `text`, `email`, `address` (any address with its scheme), `number`, `whole`, `yes`, `one` or `many` of its
+            `choices`, `date` ("2027-01-04") or `time`, a day with a time and its zone ("2027-01-04T09:30:00+03:00"); one
+            that a client does not know is `text`. `min` and `max` bound a number, `least` and `most` count the letters of a
+            text or the choices of `many`, `value` is what the server put in. It is answered by `form` (below), and stays
+            with its `answer`'s `form`. A link has `url`, of the web, to be read whole and opened by the person in their own
+            browser, never by itself, and is answered `"choice":"done"` then: done is that it was opened. A note follows
+            once the server says that all is done there. `"choice":"decline"` is the no of both. `choices` and `what` are
+            for clients that know neither: a yes, a no, and what to do. What a chat could not show whole (a form in a
+            form, a field that has to be given and is not there, an address of another kind) the program declines, with a
+            note. In a conversation that goes on in its Terminal the card has the `action` `terminal` too.
     plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
             of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
             for a step while it is under way ("Running the tests"), where the agent has some
@@ -1494,6 +1507,12 @@ are refused: a client that lets a person change what waits takes it back with `d
          that account can answer where the chat's does. After `copy-again` it brings what that note names, and shows
          where from.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
+    {"key","do":"answer","ask":"i42","form":{"name":"Ada","count":2,"tags":["a"],"fast":false}}
+                                                                     (0.51) what a server asked for, each field by its id:
+                                                                     words, a number, true or false, the ids of choices;
+                                                                     one left empty is not there. One that does not fit is
+                                                                     the request's error, which names it ("How many: At
+                                                                     most 9."), and the card stays open
     {"key","do":"bring","path":".env","data":BASE64} {"key","do":"bring","path":".env","failed":"studio is not connected."}
                                                                      (0.50) one of `wants`, as `projects left-file` of the
                                                                      other computer gave it, or why it does not come. The

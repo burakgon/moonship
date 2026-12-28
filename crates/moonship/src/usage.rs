@@ -680,7 +680,7 @@ fn seconds(at: Option<&J>) -> Option<u64> {
 
 /// A time as RFC 3339 writes it, `2026-12-20T03:37:45Z` or
 /// `2026-12-18T21:00:00.25+03:00`, in seconds since 1970.
-fn rfc3339(text: &str) -> Option<u64> {
+pub fn rfc3339(text: &str) -> Option<u64> {
     let digits = |text: &str, range: std::ops::Range<usize>| -> Option<i64> {
         let part = text.get(range)?;
         if part.bytes().all(|b| b.is_ascii_digit()) { part.parse().ok() } else { None }

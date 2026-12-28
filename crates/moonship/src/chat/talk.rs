@@ -2697,6 +2697,13 @@ impl Talk {
                 }
             }
             answer.set("answers", given.clone());
+        } else if ask.str("of") == Some(super::form::FORM) && request.get("form").is_some() {
+            // Looked over here: what its agent is told of it is final.
+            let filled = super::form::content(&ask, request.get("form").unwrap_or(&J::Null))?;
+            if filled.text().len() > TEXT_MAX {
+                return Err(TOO_MUCH.into());
+            }
+            answer.set("form", filled);
         } else {
             let choice = request.str("choice").unwrap_or_default();
             if !ask.arr("choices").iter().any(|c| c.str("id") == Some(choice)) {

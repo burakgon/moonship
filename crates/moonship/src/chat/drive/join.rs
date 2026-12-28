@@ -246,7 +246,12 @@ pub fn ask_there(id: &str, title: &str) -> J {
 
 /// A card that is answered in the Terminal only.
 pub fn only_there(card: J) -> J {
-    card.with("choices", J::Arr(Vec::new())).with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"))
+    card.with("choices", J::Arr(Vec::new())).with("action", there())
+}
+
+/// The way to where the agent's own program asks the same.
+pub fn there() -> J {
+    J::obj().with("id", "terminal").with("name", "Show Terminal")
 }
 
 #[cfg(test)]

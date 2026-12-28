@@ -6,6 +6,7 @@
 
 mod asking;
 pub mod cut;
+mod forms;
 mod guess;
 pub mod narration;
 mod parity;
@@ -217,6 +218,8 @@ pub struct Claude {
     guess: guess::Guess,
     /// Fast Mode and Ultracode.
     switches: switches::Switches,
+    /// The pages that MCP servers asked to be opened.
+    pages: Vec<forms::Page>,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
     /// What it was told of the person's MCP servers.
@@ -299,6 +302,7 @@ impl Claude {
             steered: Default::default(),
             guess: Default::default(),
             switches: Default::default(),
+            pages: Vec::new(),
             parity: Default::default(),
             told: Default::default(),
             fork: None,
@@ -599,6 +603,7 @@ impl Claude {
                 self.asks_no_more(&request);
                 if let Some(id) = self.asks.iter().find(|(_, a)| a.request == request).map(|(id, _)| id.clone()) {
                     let ask = self.asks.remove(&id).unwrap();
+                    self.asks_no_page(&id);
                     self.events.push(Event::Set(ask.item.with("state", "gone")));
                 }
             }
@@ -746,6 +751,7 @@ impl Claude {
                 }
             }
             "notification" => self.told_of_speed(frame),
+            "elicitation_complete" => self.page_over(frame),
             "api_retry" => {
                 self.retries = true;
                 let until = frame.num("retry_delay_ms").map_or(J::Null, |delay| J::from(js::now_ms() + delay));
@@ -1288,6 +1294,9 @@ impl Claude {
     fn asked(&mut self, frame: &J) {
         let request = frame.get("request").cloned().unwrap_or_default();
         let request_id = frame.str("request_id").unwrap_or_default().to_owned();
+        if request.str("subtype") == Some(forms::ASKS) {
+            return self.server_asks(request_id, &request);
+        }
         if request.str("subtype") != Some("can_use_tool") {
             // A request this version does not answer is told so, never
             // left waiting (t3.md, trap 9).
@@ -1314,7 +1323,7 @@ impl Claude {
         let input = request.get("input").cloned().unwrap_or_default();
         let suggestions = request.arr("permission_suggestions").to_vec();
         let mut chosen = Vec::new();
-        let id: String = format!("ask-{request_id}").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+        let id = ask_id(&request_id);
         let mut item = J::obj().with("id", id.as_str()).with("kind", "ask").with("state", "open");
         if tool == "AskUserQuestion" {
             item = choose_card(item, &input);
@@ -1804,6 +1813,10 @@ impl Driver for Claude {
             return Ok(false);
         }
         let info = self.asks.get(id).ok_or("Claude Code no longer waits for this.")?;
+        if info.tool == forms::ASKS {
+            self.server_answered(id, answer);
+            return Ok(false);
+        }
         let words = answer.str("words").filter(|w| !w.trim().is_empty());
         let choice = answer.str("choice").unwrap_or_default();
         let mut response = J::obj();
@@ -2492,6 +2505,11 @@ fn and(words: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// The card's id for a request of Claude Code's.
+fn ask_id(request: &str) -> String {
+    format!("ask-{request}").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect()
 }
 
 /// A tool's name as a person reads it: an MCP tool as "server › tool".

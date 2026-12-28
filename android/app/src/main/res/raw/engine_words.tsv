@@ -2485,3 +2485,28 @@ Claude Code could not find out whether you have Fast Mode: it answers at its usu
 The service this Claude Code uses has no Fast Mode: it answers at its usual speed.	Bu Claude Code’un kullandığı hizmette Hızlı Mod yok: her zamanki hızında yanıt veriyor.
 CLAUDE_CODE_DISABLE_FAST_MODE is set: Claude answers at its usual speed.	CLAUDE_CODE_DISABLE_FAST_MODE ayarlı: Claude her zamanki hızında yanıt veriyor.
 This model has no Fast Mode for you: it answers at its usual speed.	Bu modelde size açık bir Hızlı Mod yok: her zamanki hızında yanıt veriyor.
+Finished on the page of %1$s: %2$s	%1$s sayfasındaki işlem tamamlandı: %2$s
+A server	Bir sunucu
+%s asks something.	%s bir şey soruyor.
+Update Moonship on this device to fill it in here.	Burada doldurmak için bu cihazdaki Moonship’i güncelleyin.
+%s asked to open a page that a chat does not open.	%s, sohbetin açmadığı bir sayfanın açılmasını istedi.
+%s asked for a form that a chat cannot show.	%s, sohbetin gösteremediği bir form istedi.
+It was declined.	Reddedildi.
+Fill in the form, or decline.	Formu doldurun ya da reddedin.
+The form has no field “%s”.	Formda “%s” alanı yok.
+%s: This is needed.	%s: Bu gerekli.
+%s: This is no number.	%s: Bu bir sayı değil.
+%s: Only a whole number fits here.	%s: Buraya yalnızca tam sayı yazılabilir.
+%1$s: At least %2$s.	%1$s: En az %2$s.
+%1$s: At most %2$s.	%1$s: En çok %2$s.
+%s: Say yes or no.	%s: Evet ya da hayır deyin.
+%s: This is not one of its choices.	%s: Bu, seçeneklerinden biri değil.
+%1$s: Choose at least %2$s.	%1$s: En az %2$s seçin.
+%1$s: Choose at most %2$s.	%1$s: En çok %2$s seçin.
+%s: This is no text.	%s: Bu bir metin değil.
+%s: This is no email address.	%s: Bu bir e-posta adresi değil.
+%s: This is no address.	%s: Bu bir adres değil.
+%s: This is no date.	%s: Bu bir tarih değil.
+%s: This is no date with a time and its zone.	%s: Bu, saati ve saat dilimi olan bir tarih değil.
+%1$s: At least %2$s letters.	%1$s: En az %2$s harf.
+%1$s: At most %2$s letters.	%1$s: En çok %2$s harf.

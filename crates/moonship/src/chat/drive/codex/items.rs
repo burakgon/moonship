@@ -4,9 +4,14 @@
 
 use crate::chat::drive::claude::shown_path;
 use crate::chat::drive::{PARTIAL, line, step};
+use crate::chat::form;
 use crate::chat::js::J;
 use crate::chat::pictures;
 use std::path::Path;
+
+/// What an MCP server asks of the person (`chat::form`), and in the same form
+/// Codex itself, whether a tool of one may run.
+pub const SERVER_ASKS: &str = "mcpServer/elicitation/request";
 
 /// A command as a person writes it. Codex gives the line its shell runs:
 /// `/bin/zsh -lc 'cargo test'`.
@@ -364,6 +369,13 @@ pub fn user(item: &J) -> J {
     user
 }
 
+/// Whether what an MCP server seems to ask is Codex's own question, whether a
+/// tool of it may run: it comes as a form without a field.
+fn allows_a_tool(params: &J) -> bool {
+    let asks = params.get("requestedSchema").and_then(|s| s.get("properties")).is_some_and(|p| !p.members().is_empty());
+    params.str("mode") == Some("form") && !asks && params.get("_meta").and_then(|meta| meta.str("codex_approval_kind")) == Some("mcp_tool_call")
+}
+
 /// The answers Codex takes to a request, each as the chat's choice and as
 /// what it is told: those it names, else those it always takes.
 fn answers(method: &str, params: &J) -> Vec<(J, J)> {
@@ -377,7 +389,7 @@ fn answers(method: &str, params: &J) -> Vec<(J, J)> {
             (choice("deny", "Don’t Allow").with("no", true), J::obj().with("permissions", J::obj()).with("scope", "turn")),
         ];
     }
-    if method == "mcpServer/elicitation/request" {
+    if method == SERVER_ASKS {
         let meta = params.get("_meta").cloned().unwrap_or_default();
         let lasts = |how: &str| meta.get("persist").is_some_and(|p| p.as_str() == Some(how) || p.as_arr().iter().any(|p| p.as_str() == Some(how)));
         let accept = || J::obj().with("action", "accept").with("content", J::obj());
@@ -512,12 +524,11 @@ pub fn card(key: &str, method: &str, params: &J, change: Option<&J>) -> Option<J
             }
             why.extend(more);
         }
-        // A tool of an MCP server; a form or a page of one is its own.
-        "mcpServer/elicitation/request" => {
-            let asks = params.get("requestedSchema").and_then(|s| s.get("properties")).is_some_and(|p| !p.members().is_empty());
+        // A tool of an MCP server; else a form or a page of one.
+        SERVER_ASKS => {
             let meta = params.get("_meta").cloned().unwrap_or_default();
-            if params.str("mode") != Some("form") || asks || meta.str("codex_approval_kind") != Some("mcp_tool_call") {
-                return None;
+            if !allows_a_tool(params) {
+                return form::card(J::obj().with("id", key), params);
             }
             card.set("title", params.str("message").unwrap_or("Use this tool?"));
             if let Some(given) = meta.get("tool_params").filter(|p| !p.members().is_empty()) {
@@ -564,6 +575,9 @@ pub fn reply(method: &str, params: &J, answer: &J) -> J {
             all.set(question, J::obj().with("answers", J::Arr(told.collect())));
         }
         return J::obj().with("answers", all);
+    }
+    if method == SERVER_ASKS && !allows_a_tool(params) {
+        return form::reply(answer);
     }
     let all = answers(method, params);
     let chosen = all.iter().find(|(choice, _)| choice.str("id") == answer.str("choice"));
@@ -771,16 +785,25 @@ mod tests {
         // One that asks for what this does not know is no card to allow.
         assert!(asked(more, r#"{"itemId":"c","permissions":{"camera":true}}"#).0.str("partial").is_some());
 
-        let tool = "mcpServer/elicitation/request";
+        let tool = SERVER_ASKS;
         let (shown, params) = asked(tool, r#"{"mode":"form","message":"Allow lab to run paint?","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"colour":"blue"},"tool_description":"Paints\nthe wall","persist":["session"]}}"#);
         assert_eq!((shown.str("title"), shown.str("why"), names(&shown)), (Some("Allow lab to run paint?"), Some("Paints"), vec!["Allow".to_owned(), "Allow in this chat".into(), "Don’t Allow".into()]));
         assert_eq!(answered(tool, &params, "always"), r#"{"action":"accept","content":{},"_meta":{"persist":"session"}}"#);
         assert_eq!(answered(tool, &params, "deny"), r#"{"action":"decline"}"#);
-        // A form of a server's own, a page to sign in on, a secret and what
-        // nobody knows yet are its program's.
+        // What a server asks itself: a form, a yes or a no, a page.
+        let (shown, params) = asked(tool, r#"{"serverName":"lab","mode":"openai/form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}"#);
+        assert_eq!((shown.str("id"), shown.str("of"), shown.str("server"), shown.arr("fields").len()), (Some("k"), Some("form"), Some("lab"), 1));
+        assert_eq!(reply(tool, &params, &J::parse(r#"{"form":{"name":"Ada"}}"#).unwrap()).text(), r#"{"action":"accept","content":{"name":"Ada"}}"#);
+        assert_eq!(answered(tool, &params, "decline"), r#"{"action":"decline"}"#);
+        let (shown, params) = asked(tool, r#"{"serverName":"lab","mode":"form","message":"Go on?","requestedSchema":{"type":"object","properties":{}}}"#);
+        assert_eq!((names(&shown), answered(tool, &params, "accept")), (vec!["Accept".to_owned(), "Decline".into()], r#"{"action":"accept","content":{}}"#.to_owned()));
+        let (shown, params) = asked(tool, r#"{"serverName":"lab","mode":"url","message":"Sign in","url":"https://e.com","elicitationId":"u1"}"#);
+        assert_eq!((shown.str("url"), answered(tool, &params, "done")), (Some("https://e.com"), r#"{"action":"accept"}"#.to_owned()));
+        // One that a chat cannot show, a secret and what nobody knows yet are
+        // its program's.
         for (method, params) in [
-            (tool, r#"{"mode":"form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"string"}}}}"#),
-            (tool, r#"{"mode":"url","message":"Sign in","url":"https://e.com"}"#),
+            (tool, r#"{"mode":"form","message":"Your name?","requestedSchema":{"type":"object","properties":{"name":{"type":"object"}}}}"#),
+            (tool, r#"{"mode":"url","message":"Sign in","url":"file:///etc/passwd"}"#),
             ("item/tool/requestUserInput", r#"{"questions":[{"id":"q","question":"Token?","isSecret":true,"options":[]}]}"#),
             ("item/something/new", "{}"),
         ] {

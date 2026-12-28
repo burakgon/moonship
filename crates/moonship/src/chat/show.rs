@@ -126,7 +126,7 @@ impl Show {
         let phase = state.str("phase").unwrap_or("quiet");
         let (status, kind, msg) = match phase {
             "asking" => {
-                let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
+                let kind = if ask.is_some_and(|a| a.str("of") == Some("choose") || super::form::is(a)) { "question" } else { "permission" };
                 ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
             }
             "working" | "starting" | "compacting" | "stopping" => {
@@ -495,6 +495,10 @@ pub fn asked(ask: &J) -> String {
     let title = ask.str("title").unwrap_or("Needs your answer");
     if ask.str("of") == Some("choose") {
         return first(&unmarked(title));
+    }
+    // A server's own words, with whose they are.
+    if super::form::is(ask) {
+        return ask.str("server").map_or_else(|| first(title), |server| first(&format!("{server}: {title}")));
     }
     let code = ask.str("short").or_else(|| ask.str("code")).map(first).filter(|c| !c.is_empty());
     let what = ask.str("what").map(first).filter(|w| !w.is_empty());

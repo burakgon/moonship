@@ -386,7 +386,7 @@ pub struct Missed {
     pub last: Option<i64>,
 }
 
-fn parse_date(text: &str) -> Option<Date> {
+pub fn parse_date(text: &str) -> Option<Date> {
     let mut parts = text.split('-');
     let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() || year.len() != 4 || month.is_empty() || month.len() > 2 || day.is_empty() || day.len() > 2 {

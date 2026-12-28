@@ -1687,10 +1687,30 @@ sub turn {
         out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_stop', index => 0 }, common() });
         return finish($uuid);
     }
+    if ($word eq 'server') {
+        # An MCP server asks the person while its tool runs, as 2.1.358 hands it on.
+        my $string = { type => 'string' };
+        my %asks = (
+            form => { mode => 'form', message => 'Who is it for?', property_order => ['name', 'count', 'color'], requested_schema => { type => 'object', required => ['name'], properties => {
+                name => { %$string, title => 'Name', minLength => 2 }, count => { type => 'integer', title => 'How many', minimum => 1, maximum => 9, default => 3 }, color => { %$string, enum => ['red', 'blue'], enumNames => ['Red', 'Blue'] } } } },
+            yes => { mode => 'form', message => 'Shall it go on?', property_order => [], requested_schema => { type => 'object', properties => {} } },
+            page => { mode => 'url', message => 'Sign in at the lab', url => 'https://lab.example.com/in?a=b', elicitation_id => 'u1' },
+            odd => { mode => 'form', message => 'Where?', requested_schema => { type => 'object', properties => {}, required => ['where'] } },
+        );
+        my ($what) = $text =~ /^server (\S+)/;
+        begin_message($msg);
+        tool_use($msg, 'toolu_ask', 'mcp__asker__ask', { what => $what });
+        my $back = ask(subtype => 'elicitation', mcp_server_name => 'asker', %{ $asks{$what} });
+        system_('elicitation_complete', mcp_server_name => 'asker', elicitation_id => 'u1') if $what eq 'page' && $back->{action} eq 'accept';
+        tool_result('toolu_ask', $json->encode($back));
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', "The server heard: $back->{action}.");
+        return finish($uuid);
+    }
     if ($word eq 'strange') {
         out({ type => 'wormhole', depth => 7, common() });
         system_('something_new', what => 'later');
-        out({ type => 'control_request', request_id => 'odd-1', request => { subtype => 'elicitation', message => 'Fill this in' } });
+        out({ type => 'control_request', request_id => 'odd-1', request => { subtype => 'something_newer', message => 'Fill this in' } });
         my $back = take();
         logged('odd', $json->encode($back));
         begin_message($msg);

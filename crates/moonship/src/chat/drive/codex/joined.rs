@@ -19,11 +19,12 @@ use super::items;
 use super::own::{self, Chosen, Own};
 use crate::chat::drive::claude::uuid_of;
 use crate::chat::drive::follow::said_with;
-use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, JOIN, NEWEST, Outbox, Reads, ask_there, only_there};
+use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, JOIN, NEWEST, Outbox, Reads, ask_there, only_there, there};
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::failed::{self, Limit};
+use crate::chat::form;
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use crate::codex::apart::Apart;
@@ -1549,10 +1550,21 @@ impl Joined {
             other => format!("ask-{}-{}", self.tag, items::id(other.as_str().unwrap_or_default())),
         };
         let change = params.str("itemId").and_then(|id| self.open.get(id).map(|open| &open.item).or_else(|| self.edits.get(id))).and_then(|item| items::item(item, false, &self.folder));
-        let mut item = items::card(&key, method, &params, change.as_ref()).unwrap_or_else(|| {
+        let card = items::card(&key, method, &params, change.as_ref());
+        // What a chat cannot show of a server's nobody else would answer.
+        if card.is_none() && method == items::SERVER_ASKS && !self.answered_there() {
+            self.say(&J::obj().with("id", request.clone()).with("result", J::obj().with("action", "decline")));
+            self.notes += 1;
+            let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+            return self.note(&id, "warn", &form::declined(&params));
+        }
+        let mut item = card.unwrap_or_else(|| {
             let what = params.arr("questions").first().and_then(|q| q.str("question")).or_else(|| params.str("message"));
             ask_there(&key, what.unwrap_or(ASKS))
         });
+        if form::is(&item) && self.answered_there() {
+            item.set("action", there());
+        }
         if let Some(name) = kin {
             // Its steps are not here. And Codex's own program keeps asking
             // what was answered elsewhere for a sub-agent: where it shows
@@ -1561,7 +1573,12 @@ impl Joined {
             let why = item.str("why").map_or_else(String::new, |why| format!("\n{why}"));
             item.set("why", format!("For a sub-agent: {name}{why}"));
             if self.answered_there() {
-                item.remove("questions");
+                if form::is(&item) {
+                    item.remove("what");
+                }
+                for part in ["questions", "fields", "url"] {
+                    item.remove(part);
+                }
                 item = only_there(item.with("of", "allow"));
             }
             if let Some(step) = params.str("threadId").and_then(|thread| self.helper_step(thread)) {

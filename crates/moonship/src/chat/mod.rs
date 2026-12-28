@@ -37,6 +37,7 @@ mod holds;
 mod host;
 pub use host::session_of;
 pub mod failed;
+mod form;
 mod lost;
 pub(crate) mod journal;
 pub mod js;
@@ -1901,12 +1902,16 @@ fn simple(id: &str, request: J) -> Result<u8, String> {
 
 /// Answers an ask: for a card that allows, CHOICE is one of its choices;
 /// for questions, a JSON object of answers, or the choice for its one
-/// question.
+/// question; for a server's form, a JSON object of its fields, or decline.
 fn answer(id: &str, ask: &str, choice: &str) -> Result<u8, String> {
     let mut line = connect(id, 0)?;
     let item = line.ask(J::obj().with("do", "item").with("id", ask))?.get("item").cloned().unwrap_or_default();
     let request = J::obj().with("do", "answer").with("ask", ask);
-    let request = if item.str("of") == Some("choose") {
+    let request = if item.str("of") == Some(form::FORM)
+        && let Some(filled @ J::Obj(_)) = J::parse(choice)
+    {
+        request.with("form", filled)
+    } else if item.str("of") == Some("choose") {
         let answers = match J::parse(choice) {
             Some(answers @ J::Obj(_)) => answers,
             _ => {

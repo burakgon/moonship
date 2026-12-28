@@ -364,6 +364,14 @@ sub acts {
         my $asked = [{ id => 'q1', header => 'Colour', question => 'Which colour?', isOther => $yes, isSecret => $rest eq 'secret' ? $yes : $no, options => [{ label => 'Red', description => 'Warm' }, { label => 'Blue', description => 'Cold' }] }];
         return asks($t, 'item/tool/requestUserInput', 'Which colour?', { itemId => uuid(), questions => $asked }, sub { says($t, 'Answers: ' . $json->encode($_[0]{answers})); ended($t, 'completed') });
     }
+    if ($word eq 'server') {
+        # An MCP server asks the person: a form, and one that no chat shows.
+        my %asks = (
+            form => { message => 'Who is it for?', requestedSchema => { type => 'object', properties => { name => { type => 'string', title => 'Name' } }, required => ['name'] } },
+            nested => { message => 'Where?', requestedSchema => { type => 'object', properties => { where => { type => 'object' } } } },
+        );
+        return asks($t, 'mcpServer/elicitation/request', $asks{$rest}{message}, { serverName => 'asker', mode => 'form', %{ $asks{$rest} } }, sub { says($t, 'The server heard: ' . $_[0]{action}); ended($t, 'completed') });
+    }
     if ($word eq 'spawn') {
         my $child = begun(undef, parent => $t->{id}, nick => 'Turing', root => $t->{turn}{id});
         done($t, { type => 'collabAgentToolCall', id => uuid(), tool => 'spawnAgent', status => 'completed', prompt => $rest, receiverThreadIds => [$child->{id}], agentsStates => {} });
