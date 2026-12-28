@@ -28,6 +28,8 @@ and Kotlin. That is in
       crates/moonship/src/app/talk/nearest.rs
   how far a name goes on that is typed after an "@"
       crates/moonship/src/app/talk/named_on.rs
+  what is a message with a picture and what a picture of its words
+      crates/moonship/src/app/talk/pasted_pictures.rs
   which pasted words are a key
       crates/moonship/src/chat/secrets/forms.rs
       mobile/Bridge/Sources/MoonshipBridge/KnownKeys.swift
