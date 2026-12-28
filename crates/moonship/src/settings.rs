@@ -67,6 +67,8 @@ pub const NAMES: [&str; 66] = [
     "commit-style", "commit-instructions", "branch-prefix", "on-default-branch", "diff-layout", "diff-wrap", "diff-whitespace", "diff-files", "diff-colours", "pull-request-drafts",
     // Whether Done and Snooze lead on to the next conversation (0.51).
     "next-after-done",
+    // Whether agents draw pages into their answers (0.51).
+    "chat-pages",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -248,6 +250,10 @@ pub struct Settings {
     /// Whether the next conversation opens once the one in front was marked
     /// Done or snoozed (0.51).
     pub next_after_done: bool,
+    /// Whether the agents of this computer are told that they can draw a
+    /// page into an answer (0.51). One that an answer shows is drawn either
+    /// way.
+    pub chat_pages: bool,
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
     pub usage_used: bool,
@@ -288,6 +294,7 @@ impl Default for Settings {
             voice: Default::default(),
             sidebar_rows: [true; 2],
             next_after_done: true,
+            chat_pages: true,
             usage_used: false,
             git: Default::default(),
         }
@@ -506,6 +513,13 @@ impl Settings {
                     _ => return Err(format!("next-after-done is on or off, not {value:?}")),
                 };
             }
+            "chat-pages" => {
+                self.chat_pages = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("chat-pages is on or off, not {value:?}")),
+                };
+            }
             "usage-shows" => {
                 self.usage_used = match value {
                     "left" => false,
@@ -551,6 +565,7 @@ impl Settings {
             "go-on-at-reset" => self.go_on = now.go_on,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
             "next-after-done" => self.next_after_done = now.next_after_done,
+            "chat-pages" => self.chat_pages = now.chat_pages,
             "usage-shows" => self.usage_used = now.usage_used,
             _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.keep(name, &now.git),
             "voice" | "voice-language" | "voice-english" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
@@ -605,6 +620,9 @@ impl fmt::Display for Settings {
         // As the rows: a file of before reads the same.
         if !self.next_after_done {
             writeln!(f, "next-after-done = off")?;
+        }
+        if !self.chat_pages {
+            writeln!(f, "chat-pages = off")?;
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
@@ -1166,6 +1184,16 @@ mod tests {
         assert!(Settings::parse("next-after-done = on\n", &settings).0.next_after_done);
         let (kept, told) = Settings::parse("next-after-done = maybe\n", &settings);
         assert!(!kept.next_after_done && told[0].1 == "next-after-done is on or off, not \"maybe\"", "{told:?}");
+    }
+
+    #[test]
+    fn agents_draw_pages_unless_the_file_says_no_and_only_that_is_written() {
+        assert!(Settings::default().chat_pages && !Settings::default().to_string().contains("chat-pages"));
+        let (settings, told) = Settings::parse("chat-pages = off\n", &Settings::default());
+        assert!(!settings.chat_pages && told.is_empty() && settings.to_string().contains("\nchat-pages = off\n"));
+        assert!(Settings::parse("chat-pages = on\n", &settings).0.chat_pages);
+        let (kept, told) = Settings::parse("chat-pages = never\n", &settings);
+        assert!(!kept.chat_pages && told[0].1 == "chat-pages is on or off, not \"never\"", "{told:?}");
     }
 
     #[test]

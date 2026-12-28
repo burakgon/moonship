@@ -77,12 +77,11 @@ impl Pictures {
         self.all.iter().map(one).collect()
     }
 
-    /// What stands in the page in the place of each path.
-    pub fn filled(&self) -> Vec<(Range<usize>, String)> {
+    /// What each is by its bytes and all of them, or why it is not shown.
+    fn read(&self) -> impl Iterator<Item = (&str, Result<(&'static str, Vec<u8>), &'static str>)> {
         let mut left = ALL;
-        let mut written: Vec<(&str, String)> = Vec::new();
-        for (said, times, look) in &self.all {
-            let bytes = match look {
+        self.all.iter().map(move |(said, times, look)| {
+            let read = match look {
                 Look::There { path, size, .. } => match size.checked_mul(*times as u64).and_then(|all| left.checked_sub(all)) {
                     Some(rest) => {
                         left = rest;
@@ -92,10 +91,48 @@ impl Pictures {
                 },
                 Look::Not(why) => Err(*why),
             };
-            written.push((said, bytes.unwrap_or_else(|why| stand_in(said, why))));
-        }
+            (said.as_str(), read)
+        })
+    }
+
+    /// What stands in the page in the place of each path.
+    pub fn filled(&self) -> Vec<(Range<usize>, String)> {
+        let written = |(said, read): (_, Result<(&str, Vec<u8>), &str>)| (said, read.map_or_else(|why| stand_in(said, why), |(kind, bytes)| format!("data:{kind};base64,{}", crate::resume::encoded(&bytes))));
+        let written: Vec<(&str, String)> = self.read().map(written).collect();
         let written_for = |place: &Place| written.iter().find(|(said, _)| *said == place.said).map_or_else(|| stand_in(&place.said, UNSHOWN), |(_, bytes)| bytes.clone());
         self.places.iter().map(|place| (place.at.clone(), written_for(place))).collect()
+    }
+
+    /// `page` as it goes into another folder, with those of them that lie
+    /// beside it under the names `take` gives them there, by their files,
+    /// what they are and their bytes; and which of all it names are not
+    /// shown, each with why.
+    pub fn along(&self, page: &str, mut take: impl FnMut(&Path, &str, &[u8]) -> Option<String>) -> (String, Vec<(String, &'static str)>) {
+        let (mut names, mut not) = (Vec::new(), Vec::new());
+        for ((said, read), (.., look)) in self.read().zip(&self.all) {
+            let taken = read.and_then(|(kind, bytes)| match look {
+                Look::There { path, .. } if is_beside(said) => take(path, kind, &bytes).map(Some).ok_or(UNSHOWN),
+                _ => Ok(None),
+            });
+            match taken {
+                Ok(name) => names.extend(name.map(|name| (said, name))),
+                Err(why) => not.push((said.to_owned(), why)),
+            }
+        }
+        for place in &self.places {
+            let known = self.all.iter().map(|(said, ..)| said).chain(not.iter().map(|(said, _)| said)).any(|said| *said == place.said);
+            if !known {
+                not.push((place.said.clone(), UNSHOWN));
+            }
+        }
+        let (mut all, mut from) = (String::with_capacity(page.len()), 0);
+        for place in self.places.iter().filter(|place| names.iter().any(|(said, _)| *said == place.said)) {
+            all.push_str(&page[from..place.at.start]);
+            names.iter().filter(|(said, _)| *said == place.said).for_each(|(_, name)| all.push_str(name));
+            from = place.at.end;
+        }
+        all.push_str(&page[from..]);
+        (all, not)
     }
 }
 
@@ -192,7 +229,7 @@ fn in_set(page: &str, at: Range<usize>, all: &mut Vec<Place>) {
 /// Whether `path` is that of a picture's file on this computer: from the
 /// root, from the home folder or a disk's letter, or beside the page and
 /// below it; never upwards, and none that is hidden.
-fn is_local(path: &str) -> bool {
+pub fn is_local(path: &str) -> bool {
     let kind = path.rsplit_once('.').is_some_and(|(_, kind)| KINDS.iter().any(|known| known.eq_ignore_ascii_case(kind)));
     if !kind || path.contains(['?', '\0']) || path.split(['/', '\\']).any(|part| part == "..") {
         return false;
@@ -205,6 +242,12 @@ fn is_local(path: &str) -> bool {
 /// What an address of a file says behind `file://`.
 fn of_a_file(path: &str) -> Option<&str> {
     path.get(..7).filter(|scheme| scheme.eq_ignore_ascii_case("file://")).map(|_| &path[7..])
+}
+
+/// Whether `path`, that of a picture, says where it is from the page's own
+/// folder on.
+fn is_beside(path: &str) -> bool {
+    !path.starts_with('/') && !path.starts_with("~/") && of_a_file(path).is_none() && !on_a_letter(path)
 }
 
 /// Whether `path` begins with a disk's letter, as on Windows.
@@ -277,9 +320,9 @@ fn hidden(path: &Path, folder: &Path) -> bool {
     path.strip_prefix(folder).unwrap_or(path).components().any(|part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")))
 }
 
-/// The picture at `path`, which leads through no link, as an address that
-/// holds all of it. What it is its bytes say, never its name.
-fn bytes(path: &Path) -> Result<String, &'static str> {
+/// The picture at `path`, which leads through no link: all of it, and what it
+/// is, which its bytes say, never its name.
+fn bytes(path: &Path) -> Result<(&'static str, Vec<u8>), &'static str> {
     let file = crate::sys::open_regular(path).map_err(|_| UNSHOWN)?;
     // Opened, it is still what was looked at: no link was put in its way.
     let same = |opened: std::fs::Metadata, there: std::fs::Metadata| (opened.dev(), opened.ino()) == (there.dev(), there.ino());
@@ -292,7 +335,7 @@ fn bytes(path: &Path) -> Result<String, &'static str> {
         return Err(LARGE);
     }
     let kind = kind(&bytes).ok_or(OTHER)?;
-    Ok(format!("data:{kind};base64,{}", crate::resume::encoded(&bytes)))
+    Ok((kind, bytes))
 }
 
 /// What a picture is by its own beginning, of those a page can show.

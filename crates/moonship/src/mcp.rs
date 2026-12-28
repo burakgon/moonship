@@ -4,6 +4,7 @@
 mod network;
 mod pages;
 mod project;
+mod shown;
 mod schema;
 mod tasks;
 #[cfg(test)]

@@ -125,6 +125,15 @@ pub fn anywhere(page: &str, names: &[&str]) -> (Vec<Tag>, Option<usize>) {
     (tags, all.next())
 }
 
+/// What the page calls itself.
+pub fn title(page: &str) -> Option<String> {
+    let tag = parts(page).find_map(|part| match part {
+        Part::Tag(tag) if tag.name == "title" => Some(tag),
+        _ => None,
+    })?;
+    Some(said(page[tag.at.end..closed(page, tag.at.end, "title")].trim())).filter(|title| !title.is_empty())
+}
+
 /// Where the tag that ends `name` begins, from `at` on: the page's end where
 /// there is none.
 fn closed(page: &str, at: usize, name: &str) -> usize {

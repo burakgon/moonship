@@ -3197,9 +3197,11 @@ impl Viewer {
         // The Core of here does of itself what these say.
         let itself = crate::updates::itself::Itself::of(&settings) != crate::updates::itself::Itself::of(&self.settings);
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
+        let draws = (settings.chat_pages != self.settings.chat_pages).then_some(settings.chat_pages);
         self.settings = settings;
         if self.main() {
             windows::set_settings(view, &self.settings);
+            draws.into_iter().for_each(crate::claude::mods::drawing);
         }
         if keys {
             self.install_keys(view);

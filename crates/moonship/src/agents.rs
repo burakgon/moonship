@@ -90,6 +90,16 @@ pub fn pin(argv: &mut [String]) -> bool {
 /// with the user's own shell, which may be one that reads no POSIX.
 pub const CODEX_COMMAND: &str = r#"/bin/sh -c '[ -n "$MOONSHIP_EXE" ] && "$MOONSHIP_EXE" hook codex 2>/dev/null || true'"#;
 
+/// The guide as `moonship skill show` prints it: without what it says of pages
+/// in answers where the person wants none (Settings › Chat).
+pub fn guide(pages: bool) -> String {
+    const ABOUT: &str = "\n## A page in your answer\n";
+    match GUIDE.split_once(ABOUT) {
+        Some((before, after)) if !pages => format!("{before}{}", after.find("\n## ").map_or("", |next| &after[next..])),
+        _ => GUIDE.to_owned(),
+    }
+}
+
 /// What `moonship skill show` prints: how an agent in a Moonship Terminal
 /// uses Moonship. Every command in it is one the tests run.
 pub const GUIDE: &str = r#"# Moonship
@@ -288,6 +298,19 @@ If no window can show a page, `open` says so: give the user the address.
 A window that is away answers again once its computer is back, by the same
 page id. If Chromium is unavailable, tell the user. Do not silently open
 their personal browser or install software.
+
+## A page in your answer
+
+Where seeing something explains more than words, as with numbers to compare,
+a flow, a table to sort or a mock-up of a screen, write it as one HTML file
+outside the project and run
+
+    moonship chat show /tmp/latency.html --title "Latency by region"
+
+Put the line it prints into your answer, alone on its line: the user sees the
+page there and can point at it and press in it. `moonship chat show --help`
+tells what works in a page and which colours follow the user's theme.
+In Claude Code use the skill `visuals` instead, where you have it.
 
 ## Working with other agents
 
@@ -771,6 +794,17 @@ pub(crate) fn same(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_guide_tells_of_pages_only_where_the_person_wants_any() {
+        assert_eq!(guide(true), GUIDE);
+        let without = guide(false);
+        let heads = |text: &str| text.lines().filter(|line| line.starts_with("## ")).map(str::to_owned).collect::<Vec<_>>();
+        let mut all = heads(GUIDE);
+        all.retain(|head| head != "## A page in your answer");
+        assert!(heads(&without) == all && heads(GUIDE).len() == all.len() + 1, "{all:?}");
+        assert!(!without.contains("chat show") && GUIDE.contains("chat show") && without.contains("install software.\n\n## Working with other agents\n"));
+    }
 
     #[test]
     fn a_title_says_the_conversation_and_not_the_agent_or_its_project() {

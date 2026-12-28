@@ -93,7 +93,8 @@ const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL | keep AGENT SESSION
-       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
+       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID
+       moonship chat show FILE|- [--title WORDS] [--json]";
 
 /// The agents a chat can be held with, by the names clients use: those of
 /// before 0.29 in their order, then Pi, then every one that speaks ACP
@@ -486,6 +487,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["apart", terminal] => apart(terminal).map(|()| 0),
         // For an agent that goes to sleep, whose conversation is kept.
         ["whole", terminal, path] => whole(terminal, path).map(|()| 0),
+        // A page for an answer, from the agent itself (0.51).
+        ["show", rest @ ..] => visuals::taken::run(rest).map(|()| 0),
         // Beside the Core, which tells it of the agents at work.
         ["keep"] => kept::beside::run().map(|()| 0),
         // In an agent's own program, for a message typed to it there.

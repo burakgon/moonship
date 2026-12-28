@@ -18,6 +18,7 @@
 pub mod colours;
 pub mod large;
 pub mod line;
+pub mod taken;
 mod document;
 mod markup;
 mod pictures;
@@ -229,8 +230,16 @@ struct Whole {
 static GOING: Mutex<Option<Whole>> = Mutex::new(None);
 
 /// Looks, for the request with `key`, for the page it names: in the folder of
-/// `session` of `agent`, or in those its `record` names.
+/// `session` of `agent`, or in those its `record` names. Or says that folder,
+/// for a page that is to be taken over into it ([`taken`]).
 pub fn ask(later: &mut Later, key: &str, request: &J, agent: &str, session: &str, record: Option<SoFar>) {
+    if request.flag("folder") {
+        let (agent, session) = (agent.to_owned(), session.to_owned());
+        return later.job("visual", key, false, move || {
+            let folder = state().and_then(|state| made(&state, &agent, &session)).ok_or("There is no place for pages of this conversation.")?;
+            Ok(J::obj().with("visual", J::obj().with("folder", folder.to_string_lossy().into_owned())))
+        });
+    }
     let word = |name: &str| request.str(name).map(str::to_owned);
     let from = request.num("from").filter(|from| *from >= 1.).map(|from| from as usize);
     let asked = Asked { file: word("file").unwrap_or_default(), have: word("have"), rest: word("stamp").zip(from) };

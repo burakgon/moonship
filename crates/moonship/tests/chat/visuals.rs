@@ -83,3 +83,45 @@ fn a_page_of_a_conversation_in_a_terminal_is_there_in_the_copy_that_goes_on_from
     draws(&ms, &new, "map.html", "<h1>The copy</h1>");
     assert!(asks(&mut client, r#""file":"map.html""#).contains("<h1>The copy</h1>"));
 }
+
+/// What `moonship chat show` says as Terminal `id`'s program runs it.
+fn shows(ms: &Moonship, id: &str, args: &[&str]) -> Result<String, String> {
+    let out = ms.command(&[&["chat", "show"], args].concat()).env("MOONSHIP_TERMINAL", id).stdin(Stdio::null()).output().unwrap();
+    let said = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    if out.status.success() { Ok(said(out.stdout)) } else { Err(said(out.stderr)) }
+}
+
+#[test]
+fn a_page_that_any_agent_wrote_is_shown_by_the_line_a_command_gives_it() {
+    let ms = agents();
+    let page = ms.dir.join("latency.html");
+    std::fs::write(&page, "<h1>Slow in the north</h1>").unwrap();
+    let page = page.to_str().unwrap();
+    // In Pi's own program, whose chat nobody has open.
+    let id = super::pi::pi_terminal(&ms, &[]);
+    let said = shows(&ms, &id, &[page, "--title", "Latency by \"region\""]).unwrap();
+    let line = said.lines().next().unwrap();
+    let file = line.split('"').nth(1).unwrap();
+    assert!(line == format!("::moonship-visual{{file=\"{file}\" title=\"Latency by 'region'\"}}") && file.starts_with("latency-"), "{said}");
+    let (mut client, _) = Client::reach(&ms, &id);
+    let there = asks(&mut client, &format!(r#""file":"{file}""#));
+    let path = field(&there, "path").unwrap();
+    assert!(there.contains("<h1>Slow in the north</h1>") && path.contains("/visuals/pi-") && said.contains(&path), "{there}\n{said}");
+    // The same in a chat, as data, with what will be missing in it.
+    std::fs::write(page, "<title>North</title><img src=gone.png>").unwrap();
+    let (ms, id, mut client) = claude_chat();
+    let said = shows(&ms, &id, &["--json", page]).unwrap();
+    assert!(said.contains(r#""title":"North""#) && said.contains(r#""missing":["gone.png: Picture not found."]"#), "{said}");
+    let there = asks(&mut client, &format!(r#""file":"{}""#, field(&said, "file").unwrap()));
+    assert!(there.contains(r#""sealed":true"#) && field(&there, "path") == field(&said, "path") && said.contains("/visuals/claude-"), "{there}\n{said}");
+    // Where nobody would see it, or wants none, the agent hears that at once.
+    let alone = ms.open(&["cat"]);
+    assert!(shows(&ms, &alone, &[page]).unwrap_err().contains("No page can be shown here: this Terminal has no chat"));
+    assert!(ms.ok(&["skill", "show"]).contains("moonship chat show /tmp/latency.html"));
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/settings"), "chat-pages = off\n").unwrap();
+    assert!(shows(&ms, &id, &[page]).unwrap_err().contains("The user wants no pages in answers"));
+    assert!(!ms.ok(&["skill", "show"]).contains("chat show"));
+    // What stands in an answer is drawn all the same.
+    assert!(asks(&mut client, &format!(r#""file":"{}""#, field(&said, "file").unwrap())).contains("<title>North</title>"));
+}

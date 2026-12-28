@@ -113,6 +113,8 @@ pub enum Part {
     After,
     /// Whether the next conversation opens after Done or Snooze.
     NextAfterDone,
+    /// Whether agents may draw pages into their answers.
+    AnswerPages,
     /// When a renewed limit and a banked reset about to end are told, on
     /// their rows (0.31).
     RenewedWhen,
@@ -276,6 +278,7 @@ enum Row {
     Merged,
     After,
     NextAfterDone,
+    AnswerPages,
     Voice,
     HeardBy,
     Language,
@@ -449,7 +452,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -668,6 +671,7 @@ impl Row {
             Row::Quiet => "Quiet hours",
             Row::Merged => "When its pull request is merged",
             Row::NextAfterDone => "Open the next one after Done or Snooze",
+            Row::AnswerPages => "Pages in answers",
             Row::After => "When finished and left alone",
             Row::Voice => "Talk instead of typing",
             Row::HeardBy => "Heard by",
@@ -732,6 +736,7 @@ impl Row {
             Row::Quiet => "quiet hours do not disturb night silence mute schedule",
             Row::Merged => "done merged pull request automatically mark",
             Row::NextAfterDone => "done snooze next conversation advance waiting sonraki sohbet",
+            Row::AnswerPages => "chart diagram graph table mock-up mockup html visual drawing artifact page grafik çizim",
             Row::After => "done days untouched automatically mark old stale idle",
             Row::Voice => "voice talk dictation speech microphone mic speak",
             Row::HeardBy => "who hears voice speech dictation transcribe transcription recognizer provider service model key computer apple whisper openai openrouter groq mistral elevenlabs grok server",
@@ -810,6 +815,7 @@ impl Row {
             Row::Quiet => "From and to, such as 22:00-08:00: nothing sounds or comes up, and the Dock still counts. Empty for none.".into(),
             Row::Merged => "Unless an agent there works, asks or failed. This archives and deletes nothing.".into(),
             Row::NextAfterDone => "The one that waits for you, else the next below it in the list.".into(),
+            Row::AnswerPages => "Lets agents draw charts, diagrams and mock-ups into what they write.".into(),
             Row::After => after_line(settings.rings.done_after),
             Row::HeardBy => return Some(heard_by::state(&crate::app::voice::known(), &settings.voice).0.unwrap_or_else(|| format!("{HERE_HEARS}, another of your computers, a service by your key, or your own server."))),
             Row::Advanced => return None,
@@ -856,7 +862,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::NextAfterDone | Row::Voice | Row::Words)
+        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -932,6 +938,7 @@ impl Row {
             "quiet-hours" => Row::Quiet,
             "done-when-merged" => Row::Merged,
             "next-after-done" => Row::NextAfterDone,
+            "chat-pages" => Row::AnswerPages,
             "done-after" => Row::After,
             "voice" => Row::Voice,
             "voice-language" => Row::Language,
@@ -990,6 +997,7 @@ impl Row {
             Part::Quiet => Row::Quiet,
             Part::Merged => Row::Merged,
             Part::NextAfterDone => Row::NextAfterDone,
+            Part::AnswerPages => Row::AnswerPages,
             Part::After => Row::After,
             Part::RenewedWhen => Row::Ring(4),
             Part::ResetsWhen => Row::Ring(5),
@@ -2107,7 +2115,7 @@ impl SettingsScreen {
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) | Part::Advanced => String::new(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::Voice | Part::English | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -2266,7 +2274,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::Voice | Row::English | Row::Sends | Row::Advanced)
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::English | Row::Sends | Row::Advanced)
                     || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
@@ -2316,6 +2324,7 @@ impl SettingsScreen {
                     Row::Ghostty => controls.push((Part::Ghostty, the::switch_at(right, 0, scale))),
                     Row::Merged => controls.push((Part::Merged, the::switch_at(right, 0, scale))),
                     Row::NextAfterDone => controls.push((Part::NextAfterDone, the::switch_at(right, 0, scale))),
+                    Row::AnswerPages => controls.push((Part::AnswerPages, the::switch_at(right, 0, scale))),
                     Row::Voice => controls.push((Part::Voice, the::switch_at(right, 0, scale))),
                     Row::English => controls.push((Part::English, the::switch_at(right, 0, scale))),
                     Row::Sends => controls.push((Part::Sends, the::switch_at(right, 0, scale))),
@@ -2596,6 +2605,7 @@ impl SettingsScreen {
                     Row::Quiet => vec![Part::Quiet],
                     Row::Merged => vec![Part::Merged],
                     Row::NextAfterDone => vec![Part::NextAfterDone],
+                    Row::AnswerPages => vec![Part::AnswerPages],
                     Row::After => vec![Part::After],
                     Row::Voice => vec![Part::Voice],
                     Row::HeardBy if Self::shows(Part::Wants, now).is_empty() => vec![Part::HeardBy],
@@ -2917,6 +2927,7 @@ impl SettingsScreen {
             Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
             Part::Merged => write("done-when-merged", if settings.rings.done_when_merged { "off" } else { "on" }.into()),
             Part::NextAfterDone => write("next-after-done", if settings.next_after_done { "off" } else { "on" }.into()),
+            Part::AnswerPages => write("chat-pages", if settings.chat_pages { "off" } else { "on" }.into()),
             Part::Voice => write("voice", if settings.voice.on { "off" } else { "on" }.into()),
             Part::English => write("voice-english", if settings.voice.english { "off" } else { "on" }.into()),
             Part::Sends => write("voice-sends", if settings.voice.sends { "off" } else { "on" }.into()),
@@ -3455,7 +3466,7 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, style, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::Voice | Part::English | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
+            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
@@ -3467,6 +3478,7 @@ impl SettingsScreen {
                     Part::Ghostty => settings.ghostty_keys,
                     Part::Merged => settings.rings.done_when_merged,
                     Part::NextAfterDone => settings.next_after_done,
+                    Part::AnswerPages => settings.chat_pages,
                     Part::Voice => settings.voice.on,
                     Part::English => settings.voice.english,
                     Part::Sends => settings.voice.sends,
@@ -3600,6 +3612,7 @@ impl SettingsScreen {
                 Part::Quiet => "quiet-hours".to_owned(),
                 Part::Merged => "done-when-merged".to_owned(),
                 Part::NextAfterDone => "next-after-done".to_owned(),
+                Part::AnswerPages => "chat-pages".to_owned(),
                 Part::After => "done-after".to_owned(),
                 Part::RenewedWhen => "renewed-when".to_owned(),
                 Part::ResetsWhen => "resets-when".to_owned(),
@@ -3641,6 +3654,7 @@ impl SettingsScreen {
                 Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
                 Part::Merged => (if now.settings.rings.done_when_merged { "on" } else { "off" }).into(),
                 Part::NextAfterDone => (if now.settings.next_after_done { "on" } else { "off" }).into(),
+                Part::AnswerPages => (if now.settings.chat_pages { "on" } else { "off" }).into(),
                 Part::Voice => (if now.settings.voice.on { "on" } else { "off" }).into(),
                 Part::Advanced if Self::usable(part, now) => (if self.advanced { "open" } else { "closed" }).into(),
                 Part::Pick(i) => (if Self::picked(i, now) { "on" } else { "off" }).into(),

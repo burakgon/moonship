@@ -59,6 +59,24 @@ fn shown(line: &str) -> Option<(Page, usize)> {
     Some((Page { file: file.to_owned(), title: called.to_owned() }, called.as_ptr() as usize - whole.as_ptr() as usize))
 }
 
+/// The line that shows the page `file` under `title`, one that [`title`] made.
+pub fn written(file: &str, title: &str) -> String {
+    format!("{MARK}file=\"{file}\" title=\"{title}\"}}")
+}
+
+/// `words` as a page's title: on one line, no longer than one may be, and
+/// without what may not stand in it.
+pub fn title(words: &str) -> String {
+    let plain = |c: char| match c {
+        '"' => '\'',
+        '\\' => '/',
+        c if c.is_control() => ' ',
+        c => c,
+    };
+    let words = words.chars().map(plain).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().nth(TITLE).is_none() { words } else { words.chars().take(TITLE - 1).chain(['…']).collect() }
+}
+
 /// Whether `name` is that of a page's file: letters, marks and digits of any
 /// script, `.`, `_` and `-`, a letter or digit first; none that leads out of
 /// its folder, and none a system keeps for something else.
@@ -341,6 +359,17 @@ mod tests {
             line.push('}');
             assert_eq!(named(&line).is_some(), case.flag("page"), "{}", case.str("about").unwrap());
         }
+    }
+
+    #[test]
+    fn a_title_is_written_so_that_the_line_shows_its_page() {
+        for (words, is) in [("Latency", "Latency"), (" The \"north\"\n\tis\u{7} slow ", "The 'north' is slow"), ("C:\\new }", "C:/new }"), ("süre 🚀", "süre 🚀")] {
+            assert_eq!(title(words), is);
+            assert_eq!(named(&written("map-1a2b.html", is)), Some(Page { file: "map-1a2b.html".into(), title: is.into() }), "{words}");
+        }
+        let long = title(&"ğ".repeat(200));
+        assert!(long.chars().count() == TITLE && long.ends_with("ğ…") && named(&written(&format!("{}.html", "a".repeat(NAME - 5)), &long)).is_some());
+        assert_eq!(title(&"ğ".repeat(TITLE)), "ğ".repeat(TITLE));
     }
 
     #[test]

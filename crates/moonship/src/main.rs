@@ -299,7 +299,7 @@ fn main() -> ExitCode {
         }
         ["skill", "status", options @ ..] => agents::setup::status(options),
         ["skill", "show"] => {
-            print!("{}", agents::GUIDE);
+            print!("{}", agents::guide(settings::current().chat_pages));
             Ok(())
         }
         ["help"] | ["--help"] | ["-h"] => {
@@ -478,6 +478,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          unless you write first; off takes that off
        moonship chat answer <id> <ask> <choice>
                                          answer a card, from outside Moonship's Terminals
+       moonship chat show <file|-> [--title <words>] [--json]
+                                         take an HTML page into this Terminal's chat and
+                                         print the line that shows it in an answer; see
+                                         moonship chat show --help
        moonship chat --play <file>       play a script of a chat, for windows and phones
        moonship status                   the Status of every Agent, one per line:
                                          id, status, what it waits for, app, message

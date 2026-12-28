@@ -343,6 +343,14 @@ impl Snapshot {
                 "available",
                 "Opening a Terminal starts the local Core. Check the returned id before reading or sending input.",
             ),
+            "pages" if remote => (
+                "local-only",
+                "A page is kept on the computer where the agent runs: use a Terminal there.",
+            ),
+            "pages" if !crate::settings::current().chat_pages => (
+                "off",
+                "The user wants no pages in answers. Use words.",
+            ),
             _ if self.connection == Connection::Older => (
                 "older-core",
                 "Check the installed version. Use agents for compatible discovery. Some newer operations require a Core update.",
@@ -374,6 +382,14 @@ impl Snapshot {
             "agents" => (
                 "available",
                 "Use ask for advice. Use assign only for authorized edits in the intended folder. A program may still need sign-in.",
+            ),
+            "pages" if !own => (
+                "needs-terminal",
+                "Run from the agent in its own Moonship Terminal.",
+            ),
+            "pages" => (
+                "available",
+                "The user sees the page in the chat of this Terminal. Say in words too what matters most in it.",
             ),
             "inbox" => (
                 "available",
@@ -424,6 +440,15 @@ pub const TOPICS: &[Topic] = &[
             "resume-queue --json RECEIPT",
         ],
         detail: "Watch while working. Inbox and history preserve unread results. Answer collects one finished result. A reply continues the same permissions. Never infer permission from another agent. Cancellation may leave earlier edits.",
+    },
+    Topic {
+        key: "pages",
+        description: "Show a chart, a diagram, a table to sort or a mock-up inside your answer",
+        commands: &[
+            "chat show FILE.html --title \"Latency by region\"",
+            "chat show --help",
+        ],
+        detail: "Write the page as one HTML file outside the project. The command takes it over and prints a line: put that into your answer, alone on its line and outside any code block, list or quote. The user can point at the page and press in it. Help tells what works in one and which colours follow the user's theme. In Claude Code use the skill visuals instead, where you have it.",
     },
     Topic {
         key: "signals",
@@ -607,7 +632,7 @@ impl Snapshot {
             return Vec::new();
         }
         if self.destination.is_some()
-            && matches!(t.key, "signals" | "browser" | "setup" | "connections" | "network")
+            && matches!(t.key, "pages" | "signals" | "browser" | "setup" | "connections" | "network")
         {
             return Vec::new();
         }

@@ -1493,6 +1493,12 @@ link. A folder of pages goes thirty days after somebody saw one of them last, on
 neither by its agent nor by a chat here, and no conversation that is kept names the folder, as a copy of it does. That is
 looked at once in thirty days.
 
+`moonship chat show FILE [--title WORDS]` takes a page of any agent over into that folder, with the pictures beside it, and
+prints its line. It runs in a Terminal whose agent has a chat, or in a chat of Moonship's own. The name it gives comes from the
+page's bytes: the same page shown again is the same file. Where the person turned pages off (`chat-pages = off` in the
+settings, "Pages in answers" in Settings › Chat) it refuses, the guide and Claude Code's mod come without a word of pages, and
+the ones in earlier answers are shown as before.
+
 What a page can do, on every client:
 
 - It has no origin of its own, no cookies, nothing that is kept, no camera, microphone, place, clipboard or download; it sends
@@ -1845,6 +1851,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      1.5, 4 and 10 s; `large`, over 512 KB without its
                                                                      pictures; `not-text`; `outside`, no name of a page's
                                                                      or a link that leads elsewhere
+    {"key","do":"visual","folder":true}                              (0.51) the folder a page for this conversation goes
+                                                                     into, made where it is not there → {"re","visual":
+                                                                     {"folder":PATH}}. `moonship chat show` asks so
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint",

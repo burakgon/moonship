@@ -12,7 +12,7 @@
 //! asks for that, and one without a script reaches the six places alone. A
 //! script can make such a tag itself: whether one runs is told with the page
 //! ([`runs`]), and who draws it has the last word (`docs/chat.md`).
-use super::{colours, markup::{self, Part}, pictures::Pictures};
+use super::{colours, markup::{self, Part}, pictures::{self, Pictures}};
 use crate::app::theme;
 use std::ops::Range;
 
@@ -76,6 +76,38 @@ pub fn whole(page: &str, pictures: &Pictures) -> String {
     }
     all.push_str(&page[from..]);
     all
+}
+
+/// What of `page` will not be there as it is drawn, for whoever wrote it and
+/// does not see it: its policy keeps that out, and no browser says so.
+pub fn kept_out(page: &str, sealed: bool) -> Vec<String> {
+    let (mut scripts, mut from_the_web, mut others) = (false, false, Vec::new());
+    for part in markup::parts(page) {
+        let Part::Tag(tag) = part else { continue };
+        let value = |name: &str| tag.attributes.iter().find(|of| of.name == name).map(|of| markup::said(&page[of.value.clone()]).trim().to_owned());
+        scripts |= tag.name == "script";
+        let address = match tag.name.as_str() {
+            "link" => value("rel").filter(|rel| rel.split_ascii_whitespace().any(|rel| rel.eq_ignore_ascii_case("stylesheet"))).and_then(|_| value("href")),
+            "script" | "img" => value("src").filter(|src| tag.name != "img" || !pictures::is_local(src)),
+            _ => None,
+        };
+        let Some(address) = address.filter(|address| !address.is_empty() && !address.starts_with('#')) else { continue };
+        let is = |begins: &str| address.get(..begins.len()).is_some_and(|said| said.eq_ignore_ascii_case(begins));
+        if is("data:") || is("blob:") {
+            continue;
+        }
+        if PLACES.split(' ').any(|place| is(place) && address[place.len()..].starts_with('/')) {
+            from_the_web = true;
+        } else if !others.contains(&address) {
+            others.push(address);
+        }
+    }
+    let places = PLACES.replace("https://", "").replace(' ', ", ");
+    let mut said: Vec<String> = others.iter().map(|address| format!("{} is not loaded: write it into the page, or take it from one of {places}.", address.chars().take(200).collect::<String>())).collect();
+    if sealed && (scripts || from_the_web) {
+        said.push("A picture of this computer is in the page, so no script runs in it and nothing is loaded from the web.".into());
+    }
+    said
 }
 
 /// What a `<link>` may be to the page. What these load its policy has a word

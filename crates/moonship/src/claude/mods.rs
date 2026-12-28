@@ -27,6 +27,15 @@ const FILES: [(&str, &str); 5] = [
     ("skills/visuals/SKILL.md", include_str!("../../extensions/claude/skills/visuals/SKILL.md")),
 ];
 
+/// That of them by which it draws pages into its answers.
+const DRAWS: &str = "skills/visuals/SKILL.md";
+
+/// Its files with what stands in each, and nothing for one that is not to be
+/// there: the person may want no pages (Settings › Chat).
+fn files(draws: bool) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
+    FILES.into_iter().map(move |(name, text)| (name, (draws || name != DRAWS).then_some(text)))
+}
+
 /// Its folder's name, in the user's state folder: beside the restore file.
 pub const FOLDER: &str = "claude-mod";
 
@@ -35,23 +44,51 @@ pub fn folder() -> Option<PathBuf> {
     Some(crate::restore::path()?.with_file_name(FOLDER))
 }
 
-/// Whether the mod is in `folder`, and as this version has it.
+/// Whether the mod is in `folder`, and as this version and the person have it.
 pub fn state(folder: &Path) -> Skill {
+    stands(folder, crate::settings::current().chat_pages)
+}
+
+fn stands(folder: &Path, draws: bool) -> Skill {
     if !folder.is_dir() {
         return Skill::Missing;
     }
-    let as_written = |(name, text): &(&str, &str)| std::fs::read(folder.join(name)).is_ok_and(|bytes| bytes == text.as_bytes());
-    if FILES.iter().all(as_written) { Skill::Current } else { Skill::Outdated }
+    let as_written = |(name, text): (&str, Option<&str>)| match (std::fs::read(folder.join(name)), text) {
+        (Ok(bytes), Some(text)) => bytes == text.as_bytes(),
+        (Err(e), None) => e.kind() == std::io::ErrorKind::NotFound,
+        _ => false,
+    };
+    if files(draws).all(as_written) { Skill::Current } else { Skill::Outdated }
 }
 
 /// Puts it into `folder`, or what is there up to date.
 pub fn put(folder: &Path) -> Result<(), String> {
-    for (name, text) in FILES {
+    write(folder, crate::settings::current().chat_pages)
+}
+
+fn write(folder: &Path, draws: bool) -> Result<(), String> {
+    for (name, text) in files(draws) {
         let file = folder.join(name);
-        std::fs::create_dir_all(file.parent().ok_or("it has no folder")?).map_err(|e| e.to_string())?;
-        hooks::write(&file, Some(text.to_owned()), true)?;
+        let within = file.parent().ok_or("it has no folder")?;
+        if text.is_some() {
+            std::fs::create_dir_all(within).map_err(|e| e.to_string())?;
+        } else if !file.exists() {
+            continue;
+        }
+        hooks::write(&file, text.map(str::to_owned), true)?;
+        if text.is_none() {
+            let _ = std::fs::remove_dir(within);
+        }
     }
     Ok(())
+}
+
+/// Has the mod, where it is, as the person wants it from now on: with what
+/// tells Claude Code that it can draw, or without. One that runs hears of it.
+pub fn drawing(draws: bool) {
+    if let Some(folder) = folder().filter(|folder| stands(folder, draws) == Skill::Outdated) {
+        let _ = write(&folder, draws);
+    }
 }
 
 /// Takes it away whole, with the folders made for its pages that hold none.
@@ -122,6 +159,21 @@ mod tests {
         }
         remove(&folder).unwrap();
         assert!(!folder.exists() && folder.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn where_the_person_wants_no_pages_it_comes_without_what_tells_of_them() {
+        let lab = lab("draws");
+        let folder = lab.0.join("claude-mod");
+        write(&folder, true).unwrap();
+        assert_eq!([stands(&folder, true), stands(&folder, false)], [Skill::Current, Skill::Outdated]);
+        write(&folder, false).unwrap();
+        assert_eq!([stands(&folder, true), stands(&folder, false)], [Skill::Outdated, Skill::Current]);
+        // All else of it stays: what an old answer shows is drawn as before.
+        assert!(!folder.join("skills/visuals").exists() && folder.join("hooks/visuals.js").exists());
+        write(&folder, false).unwrap();
+        write(&folder, true).unwrap();
+        assert_eq!(stands(&folder, true), Skill::Current);
     }
 
     #[test]

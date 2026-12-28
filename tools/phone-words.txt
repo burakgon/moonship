@@ -34,7 +34,10 @@ file chat/pulls/shell_cases.rs
 file chat/ran.rs
 file chat/ran/
 file chat/show.rs
+file chat/visuals/document.rs
+file chat/visuals/line.rs
 file chat/visuals/pictures.rs
+file chat/visuals/taken.rs
 file claude.rs
 file cli.rs
 file consult/command.rs
@@ -213,6 +216,7 @@ Accept: %s
 %s could not be read.
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
+There is no place for pages of this conversation.
 This conversation is a chat in Moonship.
 Where a result says “manually backgrounded by user”, Moonship moved that command or agent to the background so that you read a message of the user's sooner.
 It says nothing about what the user wants of it.
