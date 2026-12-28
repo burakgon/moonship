@@ -228,7 +228,7 @@ mod tests {
     fn a_branch_held_elsewhere_names_the_work_that_has_it() {
         let held = |folders: &[&str], home: &str| {
             let held = folders.iter().enumerate().map(|(at, folder)| (format!("ms/{at}"), (*folder).to_owned())).collect();
-            let branches = Branches { current: "main".into(), changed: 0, local: vec![], remote: vec![], held, key: String::new() };
+            let branches = Branches { current: "main".into(), changed: 0, local: vec![], remote: vec![], held, merged: None, key: String::new() };
             let list = Switcher::new(Connection::default(), "id".into(), branches, false, String::new(), home.into());
             (0..list.rows.len()).map(|at| list.item(at).aside.into_owned()).filter(|aside| !aside.is_empty()).collect::<Vec<_>>()
         };

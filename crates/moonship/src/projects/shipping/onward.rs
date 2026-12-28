@@ -406,9 +406,10 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("branches", []) => {
             let p = ship::branches(folder)?;
             Ok(format!(
-                r#"{{"version":1,"key":"{}","current":{},"changed":{},"local":[{}],"remote":[{}],"held":{{{}}}}}"#,
+                r#"{{"version":1,"key":"{}","current":{},"changed":{},"local":[{}],"remote":[{}],"held":{{{}}},"merged":[{}]}}"#,
                 key("switch", id, &p.fingerprint()), quoted(&p.current), p.changed, list(&p.local), list(&p.remote),
                 p.held.iter().map(|(branch, folder)| format!("{}:{}", quoted(branch), quoted(folder))).collect::<Vec<_>>().join(","),
+                list(&p.merged),
             ))
         }
         ("switch", [given, to, how @ ..]) => {

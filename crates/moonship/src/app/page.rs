@@ -1408,6 +1408,23 @@ pub fn notice_at(r: Rect, n: &Notice<'_>, scale_: f64) -> NoticeLaid {
     laid
 }
 
+impl NoticeLaid {
+    /// With its buttons under its words, at the end of the box, where beside
+    /// them no words had room: its icon stands on the first of the lines.
+    pub fn with_buttons_under(mut self, scale_: f64) -> NoticeLaid {
+        let px = |n: f64| (n * scale_).round() as i32;
+        let r = self.rect;
+        for (part, at) in &mut self.spots.parts {
+            match part {
+                Part::Words => at.width = (r.x + r.width - px(12.) - at.x).max(0),
+                _ => at.y = r.y + r.height - px(6.) - at.height,
+            }
+        }
+        self.icon.height = px(NOTICE);
+        self
+    }
+}
+
 /// Draws a notice as `notice_at` laid it out, and says each part.
 pub fn notice(p: &mut Paint<'_, '_>, laid: &NoticeLaid, n: &Notice<'_>, lit: Lit, theme: &Theme, say: &mut Say<'_>) {
     let c = &theme.chrome;

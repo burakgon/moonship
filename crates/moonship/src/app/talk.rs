@@ -75,6 +75,7 @@ mod of_turn;
 mod once_ready;
 pub(crate) mod others;
 mod drafts;
+mod other_branch;
 pub(crate) mod panel;
 mod parts;
 mod paths;
@@ -623,6 +624,12 @@ impl Talks {
             talk.even = visible && self.even;
             if visible && (talk.moves_on() | talk.side_moves()) {
                 view.request_frame();
+            redraw |= talk.glance_goes_on(view, visible) && visible;
+            if visible {
+                let ws = bar.projects.workspace(talk.terminal);
+                let busy = ws.is_some_and(|ws| !bar.at_work_in(&ws.folder).is_empty());
+                redraw |= talk.follow_branch(route, ws, busy);
+            }
                 redraw = true;
             }
             if talk.poll() | talk.sends_once_ready() {

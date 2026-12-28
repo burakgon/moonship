@@ -24,7 +24,7 @@ use scene::{Action, On, Scene, capital};
 use crate::app::projects::{array as projects_array, read as projects_read};
 pub use scene::{Look as Seeing, short};
 pub use state::{Commit, Opens, Pull, Step, age};
-pub use onward::Stash;
+pub use onward::{Stash, back_to, goes_back};
 pub use several::{All, together};
 use several::{Named, Several};
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};

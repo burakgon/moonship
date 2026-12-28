@@ -355,6 +355,8 @@ impl Talk {
             Press::Helper(_) => "Show the Helper".to_owned(),
             Press::Compare => "Compare".to_owned(),
             Press::KeepOne => "Keep This One".to_owned(),
+            Press::BranchBack => super::notices::BRANCH[1].to_owned(),
+            Press::BranchStays => super::notices::BRANCH[0].to_owned(),
             Press::Sleep => "Put to Sleep".to_owned(),
             Press::Says => self.says_itself(),
             Press::Aloud(bar) => format!("Read aloud: {}", bar.name()),

@@ -25,6 +25,8 @@ pub(crate) struct Branches {
     /// Branches of this clone checked out in another folder, which Git
     /// lets no second folder have: each with that folder.
     pub held: Vec<(String, String)>,
+    /// Those of `local` that have nothing the current one has not (0.53).
+    pub merged: Vec<String>,
     /// How many files are changed and not committed.
     pub changed: usize,
     state: State,
@@ -86,11 +88,13 @@ pub(crate) fn branches(root: &str) -> Result<Branches> {
     let short = |name: &String| name.split_once('/').map_or_else(String::new, |(_, rest)| rest.to_owned());
     remote.retain(|name| short(name) != checkout.branch && !local.contains(&short(name)) && !held.iter().any(|(branch, _)| *branch == short(name)));
     local.truncate(MOST);
+    let whole = read(root, &["for-each-ref", "--merged=HEAD", "--format=%(refname:lstrip=2)", "refs/heads"]).unwrap_or_default();
+    let merged = whole.lines().filter(|branch| local.iter().any(|name| name == branch)).map(str::to_owned).collect();
     remote.truncate(MOST);
     let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"];
     let status = read(root, &[&args[..], new_files(Path::new(root))].concat())?;
     let changed = super::super::rows(format!("## x\0{status}").as_bytes())?.1.len();
-    Ok(Branches { current: checkout.branch, local, remote, held, changed, state: checkout.state, status: crate::sys::sha256(status.as_bytes()) })
+    Ok(Branches { current: checkout.branch, local, remote, held, merged, changed, state: checkout.state, status: crate::sys::sha256(status.as_bytes()) })
 }
 
 /// Switches to `to`: a branch of this clone, one of a remote, which then

@@ -637,10 +637,19 @@ impl Keeper {
         // All of them after it: one that could not be looked at may have
         // changed at any time.
         let look = looks.iter().map(|look| look.latest).reduce(f64::max).map(|latest| Look { latest, whole: looks.len() == of.len() && looks.iter().all(|look| look.whole) });
-        let checkpoint = if of.iter().any(|of| of.place.is_some()) { Some(whole(&of)) } else { new };
+        let checkpoint = if of.iter().any(|of| of.place.is_some()) { Some(whole(&of)) } else { new.map(|told| self.on_branch(told)) };
         let mut done: Vec<Done> = checkpoint.map(|checkpoint| Done::Turn { turn: turn.clone(), checkpoint, counts, unkept, look }).into_iter().collect();
         done.extend(unrecorded(&turn, &of, failed, true));
         done
+    }
+
+    /// With the branch the project's folder is on as the turn ends (0.53):
+    /// the window says it where another one is checked out later.
+    fn on_branch(&self, told: J) -> J {
+        match self.all.first().and_then(|one| crate::chat::holds::branch(&one.folder.to_string_lossy())) {
+            Some(branch) => told.with("branch", branch),
+            None => told,
+        }
     }
 
     /// Why files of a turn cannot be told from another agent's, for each of

@@ -1012,6 +1012,10 @@ pub enum Press {
     /// Compare and Keep This One, beside how many others work on the same.
     Compare,
     KeepOne,
+    /// Beside that another branch is checked out than before: to go back to
+    /// it, or to stay.
+    BranchBack,
+    BranchStays,
     /// What the person is to do elsewhere, by its id: its page, and that it is
     /// done.
     WaitOpen(String),

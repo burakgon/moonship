@@ -35,12 +35,18 @@ pub const GAP: f64 = 8.;
 /// What each line more of a warning adds, and the most it has.
 const LINE: f64 = 18.;
 const LINES: usize = 8;
+/// The least room its words need beside the buttons, in points: else these
+/// stand under them, as high as so many lines.
+const LEAST: f64 = 96.;
+const UNDER: usize = 2;
 
 /// What a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
     Abreast,
     PutAway,
+    /// Another branch is checked out than when it last worked (0.53).
+    Branch,
     SignIn,
     Hook,
     Going,
@@ -71,6 +77,7 @@ impl Of {
         match self {
             Of::Abreast => "abreast",
             Of::PutAway => "put-away",
+            Of::Branch => "branch",
             Of::SignIn => "sign-in",
             Of::Hook => "hook",
             Of::Going => "plan",
@@ -113,7 +120,15 @@ pub(super) fn in_lines(words: &str, buttons: &[&str], r: Rect, scale: f64) -> (N
     if laid.shown == words {
         return (laid, vec![words.to_owned()]);
     }
-    let lines = lines_of(words, Style::Entry, laid.spots.rect(Part::Words).unwrap_or_default().width, LINES, scale);
+    let room = |laid: &NoticeLaid| laid.spots.rect(Part::Words).unwrap_or_default().width;
+    if buttons.is_empty() || f64::from(room(&laid)) >= LEAST * scale {
+        let lines = lines_of(words, Style::Entry, room(&laid), LINES, scale);
+        return (laid, lines);
+    }
+    // Too little is left beside the buttons to read anything in.
+    let laid = laid.with_buttons_under(scale);
+    let mut lines = lines_of(words, Style::Entry, room(&laid), LINES, scale);
+    lines.extend(vec![String::new(); UNDER]);
     (laid, lines)
 }
 
@@ -135,6 +150,9 @@ pub(super) fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Ve
 /// about it, which it does in a Terminal alone.
 const UNAPPROVED: &str = "Codex has not been told yet that it may run Moonship’s hook.";
 const APPROVE: &str = "Approve in Codex…";
+
+/// Of another branch than before: to stay on it, or to go back.
+pub(super) const BRANCH: [&str; 2] = ["Stay", "Switch Back"];
 
 /// The way back while the next message begins another conversation.
 const BRING_BACK: &str = "Bring Back";
@@ -163,6 +181,9 @@ impl Talk {
         // is said of it is for one at rest.
         if self.put_away.is_some() && !self.working() {
             of.push(Of::PutAway);
+        }
+        if self.branch_words().is_some() {
+            of.push(Of::Branch);
         }
         if self.conv.state.flag("signin") {
             of.push(Of::SignIn);
@@ -234,6 +255,7 @@ impl Talk {
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
             Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
             Of::Anew => self.said_anew(r, scale).1.len() - 1,
+            Of::Branch => self.said_branch(r, scale).1.len() - 1,
             Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
             Of::Carried => self.said_carried(r, scale).1.len() - 1,
             Of::Memory => self.said_memory(r, scale).1.len() - 1,
@@ -298,6 +320,10 @@ impl Talk {
     fn said_once(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.composer.once_says().unwrap_or((String::new(), Press::DontSend));
         in_lines(&words, &[once_button(&button)], r, scale)
+    }
+
+    fn said_branch(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        in_lines(&self.branch_words().unwrap_or_default(), &BRANCH, r, scale)
     }
 
     fn said_anew(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
@@ -452,6 +478,16 @@ impl Talk {
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::NotAnew, b)));
                     said.push((of, laid.rect, words));
                 }
+                Of::Branch => {
+                    let words = self.branch_words().unwrap_or_default();
+                    let presses = [Press::BranchStays, Press::BranchBack];
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Branch), words: &words, buttons: &BRANCH, boxed: true };
+                    let lit = Lit::hover(presses.iter().position(|press| self.dock_hover.as_ref() == Some(press)).map(Part::NoticeButton));
+                    let laid = paint_lines(p, t, self.said_branch(r, scale), &n, lit, |r| self.said_branch(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(presses.into_iter().enumerate().filter_map(|(i, press)| Some((press, laid.spots.rect(Part::NoticeButton(i))?))));
+                    said.push((of, laid.rect, words));
+                }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();
                     let help = self.offer().map(offered);
@@ -516,6 +552,9 @@ mod tests {
     /// It is said nowhere else: a narrow chat shows all of it, on more lines.
     #[test]
     fn what_is_said_of_codexs_hook_is_read_whole_in_a_narrow_chat_too() {
+        // With no room beside its button, that stands under the words.
+        let (_, lines) = said_of_hook(Rect { x: 0, y: 500, width: 220, height: 38 }, 1.);
+        assert!(lines.ends_with(&[String::new(), String::new()]) && lines.join(" ").trim_end() == UNAPPROVED, "{lines:?}");
         for (width, one) in [(340, false), (480, false), (860, true)] {
             let (_, lines) = said_of_hook(Rect { x: 0, y: 500, width, height: 38 }, 1.);
             assert_eq!(lines.join(" "), UNAPPROVED, "{width}");

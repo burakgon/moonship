@@ -622,6 +622,9 @@ impl Folder {
         }
         let to = at.max(open.stretch.from);
         open.stretch.to = Some(to);
+        if !open.stretch.other {
+            open.stretch.branch = crate::chat::holds::branch(&open.stretch.folder);
+        }
         self.ended.insert(terminal, to);
         if let Look::Taken(taken, _) = look {
             let since = self.since(taken, to);

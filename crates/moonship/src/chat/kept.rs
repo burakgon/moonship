@@ -71,6 +71,8 @@ pub struct Stretch {
     pub still: f64,
     pub after: Option<String>,
     pub then: Option<String>,
+    /// The branch its folder was on at its end (0.53).
+    pub branch: Option<String>,
     /// When a file last changed before its end, or one was made or gone.
     pub last: f64,
     /// When the files there at its end last changed before it.
@@ -118,6 +120,7 @@ impl Stretch {
         set("still", time(self.still));
         set("after", text(&self.after));
         set("then", text(&self.then));
+        set("branch", text(&self.branch));
         set("last", time(self.last));
         set("newest", self.look.map(|look| J::from(look.latest)));
         set("whole", self.look.map(|look| J::from(look.whole)));
@@ -145,6 +148,7 @@ impl Stretch {
             still: told.num("still").unwrap_or_default(),
             after: tree("after"),
             then: tree("then"),
+            branch: text("branch"),
             last: told.num("last").unwrap_or_default(),
             look: told.num("newest").map(|latest| Look { latest, whole: told.flag("whole") }),
             base: tree("base"),
@@ -729,6 +733,7 @@ impl<'a> Matched<'a> {
             if self.turns[last].last() == Some(&turn) && self.told.turns[turn].ended.is_some() {
                 set("after", &ended.after);
                 set("then", &ended.then);
+                set("branch", &ended.branch);
                 look = ended.look.filter(|_| ended.after.is_some());
             }
             if of.iter().all(|&k| self.turns[k].len() == 1) {
@@ -814,7 +819,7 @@ pub fn hand_on(agent: &str, session: &str, to: &str, stay: &Told) -> Result<(), 
             .filter_map(|stretch| ends.iter().find(|(at, _)| *at == stretch.at()).map(|(_, ended)| (stretch, *ended)))
             // One that went on with a turn that is not in the copy: how the
             // files stood in between nobody kept.
-            .map(|(stretch, ended)| if stretch.to.is_none_or(|to| to > ended + APART) { Stretch { to: Some(ended), after: None, then: None, last: 0.0, look: None, base: None, counts: None, ..stretch } } else { stretch })
+            .map(|(stretch, ended)| if stretch.to.is_none_or(|to| to > ended + APART) { Stretch { to: Some(ended), after: None, then: None, branch: None, last: 0.0, look: None, base: None, counts: None, ..stretch } } else { stretch })
             .collect()
     };
     let (stretches, others) = (stays(kept.stretches), stays(kept.others));

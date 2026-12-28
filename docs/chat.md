@@ -1314,10 +1314,10 @@ program's clock. One read back from a record that does not say has none.
             A Codex turn stopped in an answer whose words Codex kept none of has a note `kept-TURN`, `"of":"cut"`,
             plain, under them: "Codex kept none of this answer, and will not know these words." Codex's words of a plan
             used up are a plain note with no `turn`, drawn in sight after the turn they end (0.29).
-            `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?}` (0.29): the files of the chat's folder as Git
+            `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?,"branch"?}` (0.29): the files of the chat's folder as Git
             trees, kept in the repository's own object store under `refs/moonship/checkpoints/CHAT` (never a branch,
             the person's index, HEAD or stash; never pushed), when the turn began (`before`, with the commit `head`
-            then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
+            then) and ended (`after`, `then`, and since 0.53 `branch`, the one that is checked out then). `base` is `before` with what commits older than the turn brought in
             (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
             the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
             their counts, a file that was moved being one of them (0.51), with the lines that changed on its way.

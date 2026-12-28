@@ -305,6 +305,9 @@ pub struct Branches {
     pub remote: Vec<String>,
     /// Branches checked out in another folder, each with that folder.
     pub held: Vec<(String, String)>,
+    /// Those of `local` with nothing of their own; none where the computer
+    /// does not say (before 0.53).
+    pub merged: Option<Vec<String>>,
     /// The key of this list: a switch is done to what it showed.
     pub key: String,
 }
@@ -327,9 +330,23 @@ pub fn branches(connection: &Connection, id: &str) -> Done {
             Some(crate::json::Kind::Object(members)) => members.iter().filter_map(|member| Some((member.name.clone(), member.value.as_str()?.to_owned()))).collect(),
             _ => Vec::new(),
         };
-        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")?, held, key: text(&root, "key")? })
+        Some(Branches { current: text(&root, "current")?, changed, local: list("local")?, remote: list("remote")?, held, merged: list("merged"), key: text(&root, "key")? })
     });
     parsed.map_or_else(|| Done::Failed(UPDATE.into()), Done::Branches)
+}
+
+/// The key to go back to branch `was` of a workspace on `now`: none where it
+/// is gone or merged, or checked out elsewhere, or where nothing can be
+/// switched now.
+pub fn back_to(connection: &Connection, id: &str, was: &str, now: &str) -> Option<String> {
+    let Done::Branches(branches) = self::branches(connection, id) else { return None };
+    let own = branches.current == now && branches.local.iter().any(|name| name == was) && branches.merged.as_ref()?.iter().all(|name| name != was);
+    own.then_some(branches.key)
+}
+
+/// Goes back to it, with what is not committed.
+pub fn goes_back(connection: &Connection, id: &str, key: &str, was: &str) -> Result<(), String> {
+    request(connection, &["switch", id, key, was, "carry"]).map(|_| ())
 }
 
 pub fn switch(connection: &Connection, id: &str, key: &str, to: &str, new: bool, keep: bool) -> Done {
