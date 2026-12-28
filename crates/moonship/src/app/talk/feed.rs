@@ -572,7 +572,8 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             if !more.is_empty() {
                 height += text::paragraph(&text::plain(more), text::Look { ink: Ink::Secondary, ..look }, room, 0., height, &mut lines);
             }
-            Laid { lines, height, widest: room, ..Laid::default() }
+            let widest = lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
+            Laid { lines, height, widest, ..Laid::default() }
         }
         Lay::Sentence(room, told) => super::failure::lay_sentence(item, told, room),
         Lay::Words(room) => super::failure::lay_words(item, room),

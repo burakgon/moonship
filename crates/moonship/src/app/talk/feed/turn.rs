@@ -409,8 +409,8 @@ impl<'a> Builder<'a> {
         let Some(mut foot) = foot else { return self.item(item, 0) };
         let how = Lay::Note(self.width - 24.);
         let laid = self.laid(item, 0, how);
-        let words = laid.lines.iter().filter_map(|line| line.runs.last()).map(|run| run.x + run.width).fold(0., f64::max);
-        let (left, high) = (words + 14., laid.height.max(20.) + 8.);
+        // Its words themselves are let go while it is far from the view.
+        let (left, high) = (laid.widest + 14., laid.height.max(20.) + 8.);
         let beside = if let Body::Foot { actions } = &foot.body { under::fitting(actions, self.width - left) } else { None };
         let y = if beside.is_some() { foot.y } else { foot.y + foot.height };
         if let Some(actions) = beside {
@@ -587,6 +587,16 @@ mod tests {
         let [.., answer, foot, why, last, _] = built.rows.as_slice() else { panic!() };
         assert!(foot.y == why.y && foot.height == why.height && foot.x > 60. && foot.x + foot.width <= 700., "{foot:?} {why:?}");
         assert!(why.y - (answer.y + answer.height) < 5. && last.y - (why.y + why.height) < 9.);
+        // Also where its words were let go meanwhile, far from the view.
+        let mut cache = Cache::default();
+        let mut foot_of = |far: bool| {
+            let conversation = told(&all, "{}");
+            assert!(!far || cache.far(&why.id, 0).is_some());
+            let built = build(&conversation, &mut cache, &Opened::default(), 700., 61_000.);
+            let foot = built.rows.iter().rfind(|row| row.y == why.y && matches!(row.body, Body::Foot { .. })).unwrap();
+            (foot.x, foot.width)
+        };
+        assert_eq!([foot_of(false), foot_of(true)], [(foot.x, foot.width); 2]);
         // Its program may know better what stays.
         let keeps = |ids: &str| r#","keeps":["#.to_owned() + ids + "]";
         let all = [asked(&keeps(""), LONG), woke(2, &(JOINS.to_owned() + &keeps(r#""x2""#)), "The phone is mended too."), woke(3, &(JOINS.to_owned() + &keeps(r#""x3""#)), "All reports are in.")];
