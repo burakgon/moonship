@@ -626,7 +626,7 @@ fn a_chat_that_went_goes_on_there_after_a_restart_and_from_the_list() {
         for of in [&before, &now] {
             // Its program ends in a moment, and runs on elsewhere until then.
             let resume = ["projects", "resume", agent, of, "chat"];
-            let ends = Instant::now() + Duration::from_secs(10);
+            let ends = patience();
             let opened = loop {
                 let out = ms.run(&resume);
                 if out.status.success() {
