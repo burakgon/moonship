@@ -285,6 +285,58 @@ fn what_was_written_when_stays_over_an_update_and_a_restart_which_gives_each_ter
     assert!(at(&host, PROJECT, root).is_some());
 }
 
+/// Begun by mistake and closed a moment later, with no word written in it, it
+/// was nothing: its project does not stand on top for it with nothing in it.
+#[test]
+fn what_was_begun_and_closed_without_a_word_leaves_its_project_where_it_was() {
+    let host = Host::new();
+    host.install("bin/codex", AGENT);
+    let (repo, id) = host.saved_repo();
+    let repo = repo.canonicalize().unwrap();
+    let root = repo.to_str().unwrap();
+    until(|| at(&host, PROJECT, root).is_some());
+    let before = (wrote(&host, WORKSPACE, &id), wrote(&host, PROJECT, root));
+    let begins = |words: &[&str]| {
+        let begun = later();
+        let reply = host.command(&[&["open", "--"], words].concat()).current_dir(&repo).output().unwrap();
+        let terminal = String::from_utf8(reply.stdout).unwrap().trim().to_owned();
+        until(|| wrote(&host, TERMINAL, &terminal) >= begun && wrote(&host, PROJECT, root) >= begun);
+        terminal
+    };
+    let closes = |terminal: &str| {
+        host.ok(&["close", terminal]);
+        until(|| at(&host, TERMINAL, terminal).is_none());
+        (wrote(&host, WORKSPACE, &id), wrote(&host, PROJECT, root))
+    };
+    // An agent and a shell, and whichever of them goes first.
+    let codex = host.0.join("bin/codex");
+    let agent = begins(&["sh", codex.to_str().unwrap()]);
+    is(&host, agent.parse().unwrap(), "idle");
+    let shell = begins(&["sh", "-i"]);
+    let opened = wrote(&host, TERMINAL, &shell);
+    assert_eq!(closes(&agent), (opened, opened));
+    assert_eq!(closes(&shell), before);
+    // It is there after a restart of the computer as it was before that.
+    let shell = begins(&["sh", "-i"]);
+    let opened = wrote(&host, TERMINAL, &shell);
+    host.ok(&["shutdown"]);
+    let restored = host.ok(&["restore"]);
+    assert_eq!(wrote(&host, PROJECT, root), opened);
+    restored.lines().for_each(|terminal| drop(host.ok(&["close", terminal])));
+    // One that was said something, by them or as it was begun, was there.
+    let agent = begins(&["sh", codex.to_str().unwrap()]);
+    is(&host, agent.parse().unwrap(), "idle");
+    let said = later();
+    host.ok(&["write", &agent, "Fix the login\r"]);
+    until(|| wrote(&host, PROJECT, root) >= said);
+    assert!(closes(&agent).1 >= said);
+    std::fs::write(host.0.join("works"), "").unwrap();
+    let words = begins(&["sh", "-c", &format!("ALONE=1 exec sh '{}'", codex.display())]);
+    let begun = wrote(&host, TERMINAL, &words);
+    is(&host, words.parse().unwrap(), "working");
+    assert_eq!(closes(&words).1, begun);
+}
+
 /// A version of before kept nothing of it: what its files say of when each
 /// agent came to be as it is, and of when a workspace was looked at, stands
 /// for it, so that no list begins without an order.

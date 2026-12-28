@@ -70,6 +70,8 @@ pub(super) struct List {
     /// What a person typed in each Terminal last, until it is known whether
     /// its agent works by it.
     pub(super) typed: BTreeMap<u32, wrote::Keys>,
+    /// What a person began in each Terminal and nobody said a word in yet.
+    pub(super) begun: BTreeMap<u32, wrote::Begun>,
     /// When they last wrote in the workspaces whose project nobody has seen
     /// yet, and looked at them.
     pub(super) unplaced: BTreeMap<String, (u64, u64)>,
@@ -336,6 +338,7 @@ impl Core {
             self.list.rows.closed(|id| terminals.contains_key(&id));
             // What a program posted is replaced by none once it ended.
             self.list.notices.forget_programs(|id| !terminals.contains_key(&id));
+            self.take_back_begun();
         }
         // What the person looks at, they have seen.
         let focus = self.layout.focused();

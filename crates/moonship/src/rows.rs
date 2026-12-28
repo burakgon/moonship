@@ -355,6 +355,17 @@ impl Rows {
         }
     }
 
+    /// Takes back that they wrote in a place at the second `wrote`: nothing
+    /// came of it, and it is by when they wrote there `before`. Where they
+    /// wrote since, that stands.
+    pub fn take_back(&mut self, kind: Place, key: &str, wrote: u64, before: u64) {
+        if let Some(times) = self.times.get_mut(&(kind, key.to_owned())).filter(|times| times.wrote == wrote && wrote != before) {
+            times.wrote = before;
+            times.told = (times.wrote, times.looked);
+            self.changed();
+        }
+    }
+
     /// When the person last wrote in a place and last looked at it; none
     /// where nothing was ever noted of it.
     pub fn times(&self, kind: Place, key: &str) -> Option<(u64, u64)> {

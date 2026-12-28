@@ -24,12 +24,54 @@ pub(super) struct Keys {
     asked: bool,
 }
 
+/// What a person began, and when they had written before where it is: closed
+/// again without a word it was nothing, and its project does not stand on top
+/// for it with nothing in it.
+pub(super) struct Begun {
+    at: u64,
+    before: Vec<(Place, String, u64)>,
+}
+
 impl Core {
     /// The person wrote to the agent in Terminal `id` at the second `at`, gave
     /// its shell a command, or began it.
     pub(super) fn wrote(&mut self, id: u32, at: u64) {
+        let mut of = Some(id);
+        while let Some(id) = of {
+            self.list.begun.remove(&id);
+            of = self.layout.opener(id);
+        }
         self.note(id, at, at);
         self.went_on(id);
+    }
+
+    /// They began what is in Terminal `id`, and wrote nothing in it yet.
+    fn begins(&mut self, id: u32, at: u64) {
+        let workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
+        let project = self.projects.root(&workspace).map(|root| (Place::Project, root.to_owned()));
+        let places = (!workspace.is_empty()).then_some((Place::Workspace, workspace)).into_iter().chain(project);
+        let before = places.map(|(kind, key)| {
+            let wrote = self.list.rows.times(kind, &key).map_or(0, |(wrote, _)| wrote);
+            (kind, key, wrote)
+        });
+        let begun = Begun { at, before: before.collect() };
+        self.wrote(id, at);
+        self.list.begun.insert(id, begun);
+    }
+
+    /// What they began and closed again without a word leaves everything as
+    /// it was before.
+    pub(super) fn take_back_begun(&mut self) {
+        let gone: Vec<u32> = self.list.begun.keys().copied().filter(|id| !self.terminals.contains_key(id)).collect();
+        for id in gone {
+            let Some(Begun { at, before }) = self.list.begun.remove(&id) else { continue };
+            for (kind, key, was) in before {
+                self.list.rows.take_back(kind, &key, at, was);
+                // What was begun there after it goes back to that as well.
+                let after = self.list.begun.values_mut().flat_map(|begun| &mut begun.before);
+                after.filter(|one| (one.0, &one.1, one.2) == (kind, &key, at)).for_each(|one| one.2 = was);
+            }
+        }
     }
 
     /// They looked at what is in Terminal `id`.
@@ -116,7 +158,7 @@ impl Core {
         for (id, agent) in opened {
             let agent = agent || self.resuming.contains_key(&id);
             match (agent, person) {
-                (_, true) => self.wrote(id, now),
+                (_, true) => self.begins(id, now),
                 (true, false) => self.made(id, now),
                 (false, false) => {}
             }
@@ -178,6 +220,10 @@ impl Core {
             // program.
             if phase.is_some() && self.list.rows.times(Place::Terminal, &id.to_string()).is_none() {
                 self.made(id, now);
+            }
+            // It works by what it was begun with.
+            if phase == Some(Phase::Works) {
+                self.list.begun.remove(&id);
             }
             let Some(keys) = self.list.typed.get(&id) else { continue };
             let by = keys.at.elapsed() < BY && match phase {
