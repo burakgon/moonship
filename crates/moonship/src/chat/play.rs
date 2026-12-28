@@ -3,7 +3,8 @@
 //!
 //! A script is JSON lines. A first line without `after` may name the
 //! agent: `{"agent":"claude","name":"Claude Code"}`, and the session it
-//! seems to have, which forks and side questions need. Every other line plays
+//! seems to have, which forks and side questions need; with `"deaf":true` it
+//! does not hear a stop, and has to be ended. Every other line plays
 //! `after` milliseconds after the one before it and carries what the
 //! program tells clients (CONTRACT.md, section 3), without `n`:
 //!
@@ -50,6 +51,8 @@ pub struct Player {
     holding: bool,
     /// A stop skips the rest of the turn it ended.
     skipping: bool,
+    /// It hears no stop, but for the one that ends it.
+    deaf: bool,
     options: J,
     /// What `commands` answers, as the script last said.
     commands: J,
@@ -75,7 +78,7 @@ pub fn load(path: &str) -> Result<(J, Player), String> {
         }
     }
     let mut player =
-        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), looks: J::obj(), events: Vec::new() };
+        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, deaf: head.flag("deaf"), options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), looks: J::obj(), events: Vec::new() };
     player.schedule(Instant::now());
     Ok((head, player))
 }
@@ -235,7 +238,10 @@ impl Driver for Player {
         Ok(self.looks.get(at).cloned())
     }
 
-    fn stop(&mut self, _hard: bool) -> Result<(), String> {
+    fn stop(&mut self, hard: bool) -> Result<(), String> {
+        if self.deaf && !hard {
+            return Ok(());
+        }
         self.open.clear();
         self.holding = false;
         self.skipping = true;

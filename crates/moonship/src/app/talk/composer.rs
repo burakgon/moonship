@@ -895,6 +895,8 @@ pub enum Press {
     Reach,
     /// Approve in Codex…, of Moonship's hook.
     Approve,
+    /// End It, of an agent that does not hear Stop.
+    End,
     /// How full the conversation is: it only says so.
     Room,
     /// What the agent may do, and planning first in its menu.

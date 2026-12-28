@@ -45,6 +45,7 @@ enum Of {
     Changing,
     Unsent,
     Undo,
+    Unheard,
     Warning,
 }
 
@@ -60,6 +61,7 @@ impl Of {
             Of::Changing => "changing",
             Of::Unsent => "unsent",
             Of::Undo => "undo",
+            Of::Unheard => "unheard",
             Of::Warning => "warning",
         }
     }
@@ -143,6 +145,9 @@ impl Talk {
         if self.undo_words().is_some() {
             of.push(Of::Undo);
         }
+        if self.conv.unheard() {
+            of.push(Of::Unheard);
+        }
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
         }
@@ -158,6 +163,7 @@ impl Talk {
             Of::Hook => said_of_hook(r, scale).1.len() - 1,
             Of::Warning => self.warned(r, scale).1.len() - 1,
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
+            Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
             _ => 0,
         };
         of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
@@ -197,6 +203,13 @@ impl Talk {
     pub(super) fn said_lost(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.lost_words();
         in_lines(words, button, r, scale)
+    }
+
+    /// That Stop is not heard, laid out as `warned` is: what ends with the
+    /// agent is read whole before it is ended.
+    fn said_unheard(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        let (words, button) = self.unheard().unwrap_or_default();
+        in_lines(&words, Some(button), r, scale)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -286,6 +299,15 @@ impl Talk {
                     page::notice(p, &laid, &n, lit, t, &mut page::quiet);
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Undo, b)));
                     said.push((of, r, words));
+                }
+                Of::Unheard => {
+                    let (words, button) = self.unheard().unwrap_or_default();
+                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: &[button], boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::End)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, self.said_unheard(r, scale), &n, lit, |r| self.said_unheard(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::End, b)));
+                    said.push((of, laid.rect, words));
                 }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();

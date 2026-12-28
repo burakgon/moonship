@@ -536,6 +536,7 @@ impl Talk {
                 Press::Unsent => "unsent".to_owned(),
                 Press::Reach => "reach".to_owned(),
                 Press::Approve => "approve".to_owned(),
+                Press::End => "end".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
@@ -569,6 +570,7 @@ impl Talk {
                 Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
                 Press::Reach => self.away.as_ref().and_then(|(_, button)| *button).unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
+                Press::End => self.unheard().map(|(_, button)| button).unwrap_or_default().to_owned(),
                 _ => String::new(),
             };
             let _ = writeln!(out, "talk-dock {name} {} {} {} {} {said}", r.x, r.y, r.width, r.height);
@@ -2322,6 +2324,7 @@ impl Talk {
             Press::Unsent => self.move_here(),
             Press::Reach => self.wants.push(Want::Reach),
             Press::Approve => self.wants.push(Want::Approve(self.terminal)),
+            Press::End => self.end_unheard(),
         }
     }
 

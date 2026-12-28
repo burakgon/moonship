@@ -115,3 +115,28 @@ fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away
     app.choose(&snooze);
     see(&mut app, " Snoozed 1\n");
 }
+
+/// A Stop that is not heard: after ten seconds the line over the field names
+/// what ends with the agent, and its button ends it.
+#[test]
+fn an_agent_that_does_not_hear_stop_is_ended_from_the_line_that_says_so() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code","deaf":true}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"set":[{"id":"u1","kind":"user","text":"Run the tests","files":[],"state":"sent"},{"id":"t1","kind":"turn","began":-9000},{"id":"s1","kind":"step","turn":"t1","verb":"run","title":"Running","what":"npm run dev","state":"doing","background":true},{"id":"s2","kind":"step","turn":"t1","verb":"run","title":"Running","what":"npm test","state":"doing"}]}
+"#;
+    play(&host, script);
+    let mut app = window(&host, true);
+    see(&mut app, "\ntalk-dock stop ");
+    // Just as it takes Send's place a press on it is for Send.
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    app.click("talk-dock stop");
+    see(&mut app, " unheard | Claude Code does not hear Stop. What it has at work ends with it: npm run dev.");
+    let scene = app.scene();
+    assert!(!scene.contains("has not stopped yet") && scene.contains("\ntalk-step s2 "), "{scene}");
+    app.click("talk-dock end");
+    until(|| {
+        let scene = app.scene();
+        !scene.contains(" unheard | ") && scene.contains(" Stopped after ")
+    });
+}

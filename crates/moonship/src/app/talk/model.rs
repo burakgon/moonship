@@ -548,6 +548,11 @@ impl Conversation {
     pub fn agent_name(&self) -> &str {
         self.hello.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent")
     }
+
+    /// Whether a Stop was not heard, and the agent can be ended instead.
+    pub(super) fn unheard(&self) -> bool {
+        self.phase() == "stopping" && self.state.arr("can").iter().any(|can| can.as_str() == Some("hard"))
+    }
 }
 
 #[cfg(test)]

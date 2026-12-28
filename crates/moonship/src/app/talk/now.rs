@@ -45,7 +45,8 @@ impl Conversation {
 /// one over the field says that it waits for its sub-agents.
 pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, chip: bool) {
     let Some((told, text)) = conv.state.get("now").and_then(|told| Some((told, told.str("text")?))) else { return };
-    if chip && told.get("agents").is_some() {
+    // The line over the field says it, with what helps.
+    if chip && told.get("agents").is_some() || conv.unheard() {
         return;
     }
     let last = built.rows.last();
