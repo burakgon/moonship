@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,7 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.Measure
@@ -116,18 +114,6 @@ internal fun StepStop(room: ChatRoom, item: ChatItem, what: String, modifier: Mo
     }.semantics { contentDescription = name }.testTag("step-stop-${item.id}"), contentAlignment = Alignment.Center) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(Plane.field).indication(press, LocalIndication.current), contentAlignment = Alignment.Center) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.5.dp)).background(ink.text.copy(alpha = if (able) 1f else .35f)))
-        }
-    }
-}
-
-/** A command that runs: its last five lines, live, in a box under it. */
-@Composable
-internal fun LiveLines(item: ChatItem) {
-    val lines = remember(item.out) { item.out.trimEnd('\n').lines().takeLast(5) }
-    if (lines.all { it.isBlank() }) return
-    WorkBox(Modifier.testTag("live-${item.id}")) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            for (line in lines) Text(line.ifEmpty { " " }, color = ink.muted, style = Type.code, maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false)
         }
     }
 }

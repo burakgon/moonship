@@ -6,6 +6,7 @@ and Kotlin. That is in
       crates/moonship/src/chat/printed.rs
       crates/moonship/src/app/talk/printed.rs
       mobile/Bridge/Sources/MoonshipBridge/Printed.swift
+      android/bridge/src/main/kotlin/com/bgnresearch/moonship/bridge/Printed.kt
   which words of a turn stay in sight once it is folded
       crates/moonship/src/chat/talk/replies.rs
   what a line over several steps names, and a script inside a command

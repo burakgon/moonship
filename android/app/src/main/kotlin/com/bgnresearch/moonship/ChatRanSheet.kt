@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.Printed
 import com.bgnresearch.moonship.kit.HeadControl
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
@@ -347,16 +348,16 @@ private fun ColumnScope.StepPage(room: ChatRoom, opened: ChatItem, close: () -> 
     RanOutput(room, here, item.copied, "", fromEnd = command, prose = item.helper)
 }
 
-/** A step as far as the conversation holds it, or whole once that has come. [goes]: it is still at work; what it prints meanwhile is held from then on. [misses]: there is more of
- * it on the computer. */
-private class StepHere(val step: ChatItem?, val goes: Boolean, val misses: Boolean)
+/** A step as far as the conversation holds it, or whole once that has come, in the place of what was [held]. [goes]: it is still at work; what it prints meanwhile is held from then on.
+ * [misses]: there is more of it on the computer. */
+private class StepHere(val step: ChatItem?, val goes: Boolean, val misses: Boolean, val held: ChatItem?)
 
 @Composable
 private fun stepHere(room: ChatRoom, id: String): StepHere {
     val held = room.items.firstOrNull { it.id == id }?.let(room::live)
     val goes = held?.state == "doing"
     val whole = room.ran.whole?.takeIf { it.id == id }
-    return StepHere(if (goes) held else whole ?: held, goes, !goes && whole == null && (held == null || held.missing > 0))
+    return StepHere(if (goes) held else whole ?: held, goes, !goes && whole == null && (held == null || held.missing > 0), held.takeIf { !goes && whole != null })
 }
 
 /** The sheet's name; of an open run its command and [how] it ended, with the way [back] where there is one. */
@@ -479,7 +480,8 @@ private fun ColumnScope.RanOutput(room: ChatRoom, here: StepHere, typed: String,
     LaunchedEffect(misses) { if (misses) place.fetch() }
     val out = step?.out.orEmpty()
     val missing = step?.missing ?: 0
-    val parts = remember(out, missing) { printed(out, missing) }
+    val held = here.held
+    val parts = remember(out, missing, held) { ranParts(out, missing, held?.out, held?.missing ?: 0) }
     // Over the parts the command and what stands for the missing ones, and under them the end.
     val end = parts.size + 2
     val list = rememberLazyListState(if (fromEnd) end else 0)
@@ -502,6 +504,7 @@ private fun ColumnScope.RanOutput(room: ChatRoom, here: StepHere, typed: String,
             }
         }
     }
+    val look = printedLook(if (prose) ink.text else ink.muted, sheet = true)
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("ran-output"), list, PaddingValues(start = Measure.margin, end = Measure.margin, bottom = Measure.margin)) {
         item("command") {
             val command = step?.copied?.ifEmpty { null } ?: typed
@@ -518,11 +521,13 @@ private fun ColumnScope.RanOutput(room: ChatRoom, here: StepHere, typed: String,
             }
         }
         items(parts, { it.at }, { "part" }) { part ->
-            SelectionContainer { Text(part.text, Modifier.fillMaxWidth(), color = if (prose) ink.text else ink.muted, style = if (prose) Type.row else Type.code) }
+            SelectionContainer {
+                Text(remember(part, look) { look.words(Printed.linesOf(part.text, part.pen)) }, Modifier.fillMaxWidth(), color = look.plain, style = if (prose) Type.row else Type.code)
+            }
         }
         item("end") { Spacer(Modifier.height(1.dp)) }
     }
-    if (parts.isNotEmpty()) RanCopy(out, !misses)
+    if (parts.isNotEmpty()) RanCopy(remember(out) { Printed.words(out) }, !misses)
 }
 
 /** How much is in a list, how much of that it has room for and from where on, whether more comes after it, and whether it is being moved. */
@@ -541,16 +546,31 @@ private fun RanCommand(command: String, more: String, ran: Boolean, prose: Boole
     Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp).background(Plane.line))
 }
 
-/** Some lines of an output, and in which part of all that was printed they begin. */
-internal data class Printed(val at: Long, val text: String)
+/** Some lines of an output, in which part of all that was printed they begin, and the pen with which they do. */
+internal data class RanPart(val at: Long, val text: String, val pen: Printed.Pen = Printed.Pen())
 
-/** An output in parts, each laid out as it comes into sight, without the empty lines at its end. [missing] is how much of it is not here, at its beginning. A part
+/** What a program printed, in parts: as a chat shows it, in its colours. Of an output whose beginning was missing, [held] is what of it was here before, and [before] how much was not: what was
+ * read stays the same part as all of it comes, also where the codes of colours that came with it are not shown. */
+internal fun ranParts(out: String, missing: Long, held: String? = null, before: Long = 0, block: Int = 1_024): List<RanPart> {
+    val text = Printed.settled(out)
+    val from = if (held == null) missing else (before + bytes(Printed.settled(held)) - bytes(text)).coerceAtLeast(0)
+    var pen = Printed.Pen()
+    return inParts(text, from, block).map { part -> part.copy(pen = pen).also { pen = Printed.penAfter(it.text, pen) } }
+}
+
+private fun bytes(text: String): Long {
+    var bytes = 0L
+    for (letter in text) bytes += when { letter.code < 0x80 -> 1; letter.code < 0x800 || letter.isSurrogate() -> 2; else -> 3 }
+    return bytes
+}
+
+/** A text in parts, each laid out as it comes into sight, without the empty lines at its end. [missing] is how much of it is not here, at its beginning. A part
  * begins with the first line that begins in its [block] of all that was printed: so the same lines stay the same part as more is printed after them, and as those
  * that were missing come before them. Of a line that is longer than a block, a part begins with that. */
-internal fun printed(out: String, missing: Long, block: Int = 1_024): List<Printed> {
+internal fun inParts(out: String, missing: Long, block: Int = 1_024): List<RanPart> {
     val last = out.indexOfLast { it != '\n' && it != '\r' } + 1
     if (last == 0) return emptyList()
-    val parts = ArrayList<Printed>()
+    val parts = ArrayList<RanPart>()
     /** The open part, and where it begins. */
     var open = missing / block
     var from = 0
@@ -559,7 +579,7 @@ internal fun printed(out: String, missing: Long, block: Int = 1_024): List<Print
     var cut = 0
     var bytes = missing
     fun close(until: Int, next: Long, at: Int) {
-        parts += Printed(open, out.substring(from, until).removeSuffix("\r"))
+        parts += RanPart(open, out.substring(from, until).removeSuffix("\r"))
         open = next
         from = at
     }

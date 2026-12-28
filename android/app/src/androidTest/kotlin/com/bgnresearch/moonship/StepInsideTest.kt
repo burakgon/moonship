@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
@@ -139,7 +141,8 @@ internal class StepInsideTest {
         main { board.setPrimaryClip(ClipData.newPlainText("", "nothing")) }
         main { checkNotNull(copy) { "nothing is marked" }() }
         ui.waitUntil(5_000) { ui.runOnUiThread<Boolean> { board.primaryClip!!.getItemAt(0).text != "nothing" } }
-        assertEquals("system();\n    let clock = Clock::by_hand", ui.runOnUiThread<String> { board.primaryClip!!.getItemAt(0).text.toString() })
+        // Where a word begins there the system says.
+        assertEquals("system();\n    let clock = Clock::by_hand", ui.runOnUiThread<String> { board.primaryClip!!.getItemAt(0).text.toString().trimStart(':') })
     }
 
     /** Nor does a name that leads nowhere look like one that does. */
@@ -183,5 +186,82 @@ internal class StepInsideTest {
         assertEquals(emptyList<String>(), ui.cutIn("answered-whole-a1"))
         press("answered-a2")
         assertEquals("make harbour", ui.onNodeWithTag("answered-whole-a2", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.Text].single().text)
+    }
+
+    // What a command printed
+
+    private fun ran(out: String, state: String = "done", what: String = "make test") = step("s1", "t", "run").put("at", 2).put("title", "Ran").put("what", what).put("state", state).put("out", out)
+    /** Its turn runs still. */
+    private fun runs() = JSONObject().put("id", "t").put("kind", "turn").put("at", 1).put("began", System.currentTimeMillis() - 40_000)
+    private fun printed(tag: String = "printed-s1") = ui.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+
+    /** With none of the codes that say its colours, and nobody moves it to read it. */
+    @Test fun whatACommandPrintedStandsWholeInItsColours() {
+        draw { tells(turn("t").put("at", 1), ran("\u001b[32m✓\u001b[0m 12 passed\n\u001b[1;31m✗ search::finds\u001b[0m\n$long\n\n").put("exit", 0)); room.opened["t"] = true }
+        press("step-s1")
+        for (window in listOf(Shown(), Shown(320.dp), Shown(840.dp), Shown(360.dp, 2f), Shown(360.dp, 1.3f, "tr"))) {
+            main { shown = window }
+            val words = printed()
+            assertEquals("✓ 12 passed\n✗ search::finds\n$long", words.text.replace('\u00a0', ' '))
+            val looks = words.spanStyles.associate { words.text.substring(it.start, it.end) to it.item }
+            assertEquals("in $window", setOf("✓", "✗ search::finds"), looks.keys)
+            assertEquals(FontWeight.Bold, looks.getValue("✗ search::finds").fontWeight)
+            assertTrue("each has a colour of its own", looks.values.map { it.color }.toSet().size == 2)
+            assertEquals("in $window", emptyList<String>(), ui.cutIn("window"))
+            assertEquals("nothing of it moves sideways in $window", 0, slides("window"))
+        }
+    }
+
+    /** One that said nothing at all says so, and one that failed why, over the last that it said. */
+    @Test fun ofOneThatFailedWhyIsInSightAndOneThatSaidNothingSaysSo() {
+        val out = (1..60).map { "test part_$it ... ok" } + listOf("error[E0425]: cannot find value `cty` in this scope", "  --> src/search.rs:12:9", "") + (1..60).map { "   Compiling part_$it" } + "error: could not compile `orbit`"
+        draw { tells(turn("t").put("at", 1), ran("Exit code 101\n" + out.joinToString("\n"), "failed").put("exit", 101)); room.opened["t"] = true; room.opened["s1"] = true }
+        assertTrue(printed().text, printed().text.startsWith("error[E0425]: cannot find value"))
+        assertTrue(printed("printed-end-s1").text, printed("printed-end-s1").text.endsWith("error: could not compile `orbit`"))
+        assertTrue(at("printed-s1").bottom <= at("more-lines-s1").top && at("more-lines-s1").bottom <= at("printed-end-s1").top)
+        assertTrue(written("earlier-lines-s1"), "60" in written("earlier-lines-s1"))
+        main { chat.tells(ran("Exit code 1", "failed").put("exit", 1)) }
+        assertFalse(there("printed-s1"))
+        assertTrue(written("window"), ui.activity.getString(R.string.ran_no_output) in written("window"))
+    }
+
+    /** Its box grows up to that; from then on they go up in it, and what is under it stays where it is. */
+    @Test fun theLastRowsOfACommandThatRunsStandUnderItAndMoveNothing() {
+        draw { tells(runs(), ran("", "doing"), more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1))) }
+        assertFalse("of one that said nothing yet nothing is there", there("live-s1"))
+        fun says(out: String) = main { chat.tells(ran(out, "doing"), more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1))) }
+        for (window in listOf(Shown(), Shown(320.dp, 1.3f))) {
+            main { shown = window }
+            val highs = (1..9).map { n -> says((1..n).joinToString("\n") { "part_$it" }); at("live-s1").height }
+            assertEquals("in $window it grows: $highs", highs.take(5).distinct(), highs.take(5).sorted())
+            assertEquals("in $window and stays: $highs", 5, highs.toSet().size)
+            // What it says goes on in the next rows, and takes the room of what is over it.
+            says("part_1\npart_2\n" + long + long)
+            assertEquals("in $window", highs.last(), at("live-s1").height, 1f)
+            // A bar that draws itself anew is one line.
+            says("\u001b[2K\r[#   ] 25%\r[##  ] 50%\r[### ] 75%")
+            assertEquals("[### ] 75%", written("live-s1"))
+            assertEquals("in $window", highs.first(), at("live-s1").height, 1f)
+        }
+    }
+
+    /** With others beside it a few rows of each, and with a press as many as a step has. */
+    @Test fun theListOfWhatWorksHasTheLastRowsOfEachCommand() {
+        val out = (1..40).joinToString("\n") { "part_$it" }
+        fun one(id: String, n: Int) = step(id, "t", "run").put("at", 2 + n).put("title", "Ran").put("what", "make $id").put("state", "doing").put("background", true).put("stop", true).put("out", out)
+        val works = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1))
+        draw({ WorkingNow(room, "everything") }) { tells(runs(), one("s1", 0), one("s2", 1), more = works); room.showsGoing = true }
+        ui.waitUntil("the sheet is there", 5_000) { there("going-s2") }
+        val few = at("live-s1").height
+        assertTrue(written("live-s1").endsWith("part_40"))
+        press("live-s1")
+        assertTrue("more of it: $few, then ${at("live-s1").height}", at("live-s1").height > few * 2)
+        assertEquals("the other stays as it was", few, at("live-s2").height, 1f)
+        press("live-s1")
+        assertEquals(few, at("live-s1").height, 1f)
+        // Alone it has all of that at once.
+        main { chat.tells(one("s2", 1).put("state", "done"), more = works) }
+        ui.waitUntil("one is left", 5_000) { !there("going-s2") }
+        assertTrue(at("live-s1").height > few * 2)
     }
 }

@@ -84,8 +84,8 @@ internal fun linesSaid(lines: Int): String = pluralStringResource(R.plurals.foot
 /** A long text that was pasted, to be read before it is sent, or to be made [words] again. */
 @Composable
 internal fun PastedSheet(file: ChatFile, words: () -> Unit, leave: () -> Unit) = WholeSheet(t(R.string.foot_pasted), leave, "pasted", about = linesSaid(file.pasted ?: 1)) { go ->
-    val parts by produceState(emptyList<Printed>(), file) {
-        value = withContext(Dispatchers.IO) { try { printed(file.file.readText(), 0) } catch (_: IOException) { emptyList() } }
+    val parts by produceState(emptyList<RanPart>(), file) {
+        value = withContext(Dispatchers.IO) { try { inParts(file.file.readText(), 0) } catch (_: IOException) { emptyList() } }
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("pasted-text"), contentPadding = PaddingValues(horizontal = Measure.margin, vertical = Measure.gap)) {
         items(parts, { it.at }) { part -> SelectionContainer { Text(part.text, Modifier.fillMaxWidth(), color = ink.text, style = Type.code) } }

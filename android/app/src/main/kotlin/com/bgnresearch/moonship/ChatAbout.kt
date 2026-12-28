@@ -35,6 +35,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -523,9 +524,9 @@ internal fun Fullness(used: Long, of: Long, tag: String, note: String?, parts: L
 }
 
 /** What goes on by itself, one row each, those among it that wait for the person as [asking], and under a line from side to side the sub-agents that [ended] beside
- * those at work. */
-internal fun MutableList<AboutRow>.goingRows(room: ChatRoom, going: List<ChatItem>, ended: List<ChatItem>, asking: Set<String>, show: (ChatItem) -> Unit) {
-    for (item in going) add(AboutRow("going-${item.id}") { GoingRow(room, item, item.id in asking, last = ended.isNotEmpty() && item === going.last()) { show(item) } })
+ * those at work. So many of the last rows that a command [printed] stand under it. */
+internal fun MutableList<AboutRow>.goingRows(room: ChatRoom, going: List<ChatItem>, ended: List<ChatItem>, asking: Set<String>, printed: Int = 0, show: (ChatItem) -> Unit) {
+    for (item in going) add(AboutRow("going-${item.id}") { GoingRow(room, item, item.id in asking, last = ended.isNotEmpty() && item === going.last(), printed) { show(item) } })
     for (item in ended) add(AboutRow("ended-${item.id}") { GoingRow(room, item, asks = false, last = item === ended.last()) { show(item) } })
 }
 
@@ -538,9 +539,10 @@ internal fun goesBy(item: ChatItem): String {
 }
 
 /** Something that goes on by itself: what it is and for how long, and its stop. Under a sub-agent what it does now, or that it asks something; of one that ended how
- * long it took, and what came of it (0.48). A press shows it in the conversation. */
+ * long it took, and what came of it (0.48). Under a command the last rows that it [printed], so many of them, and with a press as many as a step has. A press shows it in the
+ * conversation. */
 @Composable
-internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boolean = false, show: () -> Unit) {
+internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boolean = false, printed: Int = 0, show: () -> Unit) {
     val command = item.json.text("verb") != "agent"
     val works = item.state == "doing"
     val what = goesBy(item)
@@ -558,6 +560,10 @@ internal fun GoingRow(room: ChatRoom, item: ChatItem, asks: Boolean, last: Boole
                 else -> Text(cameWords(item), color = if (item.state == "failed") ink.danger else ink.muted, style = Type.second, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             room.actProblem[item.id]?.let { NameText(saidSentences(it), Modifier.padding(top = 2.dp), color = ink.danger, style = Type.second) }
+            if (command && works && printed > 0) {
+                var whole by rememberSaveable(item.id) { mutableStateOf(false) }
+                LiveLines(item, if (whole) FIT else printed, press = if (printed < FIT) ({ whole = !whole }) else null)
+            }
         }
         // The round of it ends where the lines do.
         if (works && stops(item)) StepStop(room, item, what, Modifier.offset(x = 8.dp))

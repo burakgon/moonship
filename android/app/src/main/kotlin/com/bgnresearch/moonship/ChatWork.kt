@@ -4,7 +4,6 @@ import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -65,6 +63,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.Printed
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
@@ -492,7 +491,7 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
         diff.isNotEmpty() -> {
             // Why it could not be made stands over what it was to be.
             if (item.state != "done" && item.state != "doing" && item.out.isNotBlank()) WorkBox(wide = true) {
-                SelectionContainer { Text(remember(item.out) { someOf(item.out, end = false).text }, Modifier.padding(12.dp).testTag("printed-${item.id}"), color = ink.text, style = Type.code) }
+                SelectionContainer { Text(remember(item.out) { someOf(Printed.words(item.out), end = false).text }, Modifier.padding(12.dp).testTag("printed-${item.id}"), color = ink.text, style = Type.code) }
             }
             ChangeBox(item, link) {
                 val what = json.optString("what").lineSequence().first()
@@ -510,49 +509,28 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
             for (line in found.text.lines()) Text(line, Modifier.padding(vertical = 3.dp), color = ink.muted, style = Type.code, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (found.others > 0) MoreLines(room, item, found.others)
         }
-        else -> {
-            // What ran, whole, as its line has no room for it; then what it printed.
-            val ran = if (verb == "run") item.copied else ""
-            val printed = remember(item.out, verb) { someOf(item.out, end = verb == "run") }
-            if (ran.isNotEmpty() || printed.text.isNotEmpty()) WorkBox {
-                if (ran.isNotEmpty()) Row {
-                    SelectionContainer(Modifier.weight(1f).padding(start = 12.dp, top = 11.dp, bottom = 10.dp)) {
-                        Text(ran, Modifier.testTag("ran-${item.id}"), color = ink.text, style = Type.code, maxLines = 12, overflow = TextOverflow.Ellipsis)
-                    }
-                    ChatCopyButton(ran, Modifier.testTag("copy-${item.id}"), t(R.string.chat_copy_command))
-                }
-                if (ran.isNotEmpty() && printed.text.isNotEmpty()) Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(1.dp).background(Plane.line))
-                if (printed.text.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    Earlier(room, item, if (verb == "run") printed.others else 0)
-                    val along = rememberScrollState()
-                    val over = if (item.missing > 0 || verb == "run" && printed.others > 0) 0.dp else 12.dp
-                    SelectionContainer {
-                        Text(printed.text, Modifier.padding(top = over, bottom = 12.dp).fadingEdges(along).horizontalScroll(along).testTag("printed-${item.id}"),
-                            color = if (ran.isEmpty()) ink.text else ink.muted, style = Type.code, softWrap = false)
-                    }
-                    if (verb != "run" && printed.others > 0) MoreLines(room, item, printed.others)
-                }
-            }
-        }
+        else -> PrintedBox(room, item)
     }
 }
 
 /** Over the lines of an output that stand in the conversation: how much of it lies before them, [others] in lines, or in bytes where the program told only its end. It leads to
- * all of it. */
+ * all of it. [cut]: of the only line there. Whether there is something before them. */
 @Composable
-private fun Earlier(room: ChatRoom, item: ChatItem, others: Int) {
+internal fun Earlier(room: ChatRoom, item: ChatItem, others: Int, cut: Boolean = false): Boolean {
     val words = when {
         item.missing > 0 -> t(R.string.chat_earlier, android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.missing))
         others > 0 -> pluralStringResource(R.plurals.chat_earlier_lines, others, others)
-        else -> return
+        cut -> t(R.string.home_show_all)
+        else -> return false
     }
     WordButton(words, "earlier-lines-${item.id}", arrow = true) { room.ran.open(item) }
+    return true
 }
 
-/** Under them: how many come after them. */
+/** Under them: how many come after them; of a line that is only begun there, all of it. */
 @Composable
-private fun MoreLines(room: ChatRoom, item: ChatItem, others: Int) =
-    WordButton(pluralStringResource(R.plurals.chat_more_lines, others, others), "more-lines-${item.id}", arrow = true) { room.ran.open(item) }
+internal fun MoreLines(room: ChatRoom, item: ChatItem, others: Int) =
+    WordButton(if (others > 0) pluralStringResource(R.plurals.chat_more_lines, others, others) else t(R.string.home_show_all), "more-lines-${item.id}", arrow = true) { room.ran.open(item) }
 
 /** How the report of a sub-agent begins that told nothing else: it is words, and no output of a program. */
 @Composable

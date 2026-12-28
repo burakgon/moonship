@@ -325,8 +325,8 @@ private fun GoingCard(room: ChatRoom, going: List<ChatItem>, beside: Boolean) {
 internal fun workWords(agents: Int, commands: Int): String = listOfNotNull(agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.now_agents, it, it) },
     commands.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.now_commands, it, it) }).joinToString(", ")
 
-/** What works by itself, in a sheet of half the height: each with what it does now, for how long, and its Stop; and one for all at its foot. A press on one shows it in the
- * conversation, of whose work so much [shows]. Once nothing works any more the sheet goes by itself. */
+/** What works by itself, in a sheet of half the height: each with what it does now, for how long, and its Stop, a command with the last lines it printed; and one for all at its foot. A
+ * press on one shows it in the conversation, of whose work so much [shows]. Once nothing works any more the sheet goes by itself. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkingNow(room: ChatRoom, shows: String) {
@@ -359,7 +359,7 @@ internal fun WorkingNow(room: ChatRoom, shows: String) {
             }
             val asking = remember(room.items) { thatAsk(room.items) }
             val rows = buildList {
-                goingRows(room, last[0], emptyList(), asking) { step ->
+                goingRows(room, last[0], emptyList(), asking, printed = if (last[0].size > 1) 3 else FIT) { step ->
                     room.show(step, shows)
                     go()
                 }

@@ -99,7 +99,7 @@ private fun helperRows(room: ChatRoom, helpers: List<ChatItem>, ended: List<Chat
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
         if (helpers.isNotEmpty()) {
             row("now") { AboutTitle(t(R.string.helpers_now), "agents-now") }
-            goingRows(room, helpers, ended, waiting, show)
+            goingRows(room, helpers, ended, waiting, show = show)
         } else if (types?.untold == true) row("untold") { Quiet(t(R.string.helpers_untold, name), "agents-untold") }
         row("types") { AboutTitle(t(R.string.helpers_types)) }
         when {

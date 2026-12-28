@@ -261,7 +261,9 @@ internal class WorkRowsTest {
         val acted = chat!!.room.items.flatMap { item -> listOf("what", "short", "code").map { item.json.optString(it) } + item.out.lines() }
         for (words in ui.cutIn("window")) if (words !in buttons && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” is cut"
         // No line of a phone holds the name of a setting such as this one.
-        for (words in ui.brokenIn("window")) if ("SKIP_PERMISSIONS" !in words && acted.none { words.trim() in it }) wrong += "$at: “${words.take(40)}” ends a line in a word"
+        // A line of a file goes on where it has to, as in an editor.
+        val lines = chat!!.room.items.flatMap { it.json.optString("diff").lines().map { line -> line.drop(1).trim() } }.filter { it.isNotEmpty() }
+        for (words in ui.brokenIn("window")) if ("SKIP_PERMISSIONS" !in words && acted.none { words.trim() in it } && words.lines().first().replace('\u00a0', ' ').trim() !in lines) wrong += "$at: “${words.take(40)}” ends a line in a word"
         for (node in ui.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
             val named = node.config.getOrNull(SemanticsProperties.TestTag) ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() ?: "?"
             // Each of its edges is on a whole dot of the screen.

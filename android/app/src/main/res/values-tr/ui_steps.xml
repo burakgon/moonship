@@ -4,6 +4,6 @@
     <string name="step_no_lines">Hiçbir satır değişmedi.</string>
     <string name="step_deleted">Silindi</string>
     <string name="step_lines_apart">Gösterilmeyen satırlar</string>
-    <string name="step_lines_added">Eklenen</string>
-    <string name="step_lines_removed">Çıkarılan</string>
+    <string name="step_lines_added">Eklendi</string>
+    <string name="step_lines_removed">Çıkarıldı</string>
 </resources>

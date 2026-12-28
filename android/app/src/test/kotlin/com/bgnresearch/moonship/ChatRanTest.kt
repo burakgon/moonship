@@ -5,6 +5,7 @@ import com.bgnresearch.moonship.ChatRan.Sign
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatPipe
+import com.bgnresearch.moonship.bridge.Printed
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -416,7 +417,7 @@ class ChatRanTest {
 
     // The output
 
-    private fun texts(out: String, missing: Long = 0, block: Int = 10) = printed(out, missing, block).map { it.text }
+    private fun texts(out: String, missing: Long = 0, block: Int = 10) = inParts(out, missing, block).map { it.text }
 
     @Test fun anOutputIsCutIntoPartsWhereItsLinesBegin() {
         assertEquals(emptyList<String>(), texts(""))
@@ -439,21 +440,39 @@ class ChatRanTest {
     /** What is here keeps its place as more of it comes after it, and as the beginning comes that was missing. */
     @Test fun whatIsHereOfAnOutputStaysWhereItIsAsMoreOfItComes() {
         val whole = (1..400).joinToString("\n") { "line $it of it" }
-        val all = printed(whole, 0, 100)
+        val all = inParts(whole, 0, 100)
         assertEquals(whole, all.joinToString("\n") { it.text })
         assertEquals(all.map { it.at }, all.map { it.at }.distinct())
         val missing = 2_345
-        val end = printed(whole.substring(missing), missing.toLong(), 100)
+        val end = inParts(whole.substring(missing), missing.toLong(), 100)
         // But for the first, which is cut somewhere in its middle.
         assertTrue(end.size > 2)
         assertEquals(all.takeLast(end.size - 1), end.drop(1))
-        val begun = printed(whole.substring(0, 4_000), 0, 100)
+        val begun = inParts(whole.substring(0, 4_000), 0, 100)
         assertEquals(all.take(begun.size - 1), begun.dropLast(1))
         // The same by the bytes the computer counts, where letters have several.
         val letters = (1..400).joinToString("\n") { "satır $it, değişti" }
         val from = letters.indexOf("satır 90,")
-        val rest = printed(letters.substring(from), letters.substring(0, from).toByteArray().size.toLong(), 100)
-        assertEquals(printed(letters, 0, 100).takeLast(rest.size - 1), rest.drop(1))
+        val rest = inParts(letters.substring(from), letters.substring(0, from).toByteArray().size.toLong(), 100)
+        assertEquals(inParts(letters, 0, 100).takeLast(rest.size - 1), rest.drop(1))
+    }
+
+    /** The end of an output is read before its beginning comes, in the colours that hold there, and stays the same then. */
+    @Test fun colouredLinesStayWhereTheyAreAsWhatWasMissingComes() {
+        val lines = (1..400).map { "\u001b[1;32mok\u001b[0m   package/$it\u001b[2m 0.${it}s\u001b[0m" }
+        val whole = "\u001b[33m" + lines.joinToString("\n") + "\n\u001b[31mFAILED\n" + (1..60).joinToString("\n") { "why it is so, part $it" }
+        val cut = whole.indexOf("package/200")
+        val held = whole.substring(cut)
+        val before = ranParts(held, cut.toLong(), block = 100)
+        val all = ranParts(whole, 0, held, cut.toLong(), block = 100)
+        assertTrue(before.size > 20)
+        // But for the first, which is cut somewhere in its middle.
+        assertEquals(before.drop(1), all.takeLast(before.size - 1))
+        assertEquals("a part begins in the colour that the one before ended in", Printed.Tint.Named(1), before.last().pen.ink)
+        assertEquals(Printed.words(whole), all.joinToString("\n") { Printed.words(it.text) })
+        assertEquals(all.map { it.at }, all.map { it.at }.distinct().sorted())
+        // A line that was written over is the one it was at last, in whichever part it stands.
+        assertEquals(listOf("100%", "done"), ranParts((1..99).joinToString("") { "$it%\r" } + "100%\ndone\n", 0, block = 4).map { it.text })
     }
 
     private companion object {
