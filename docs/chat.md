@@ -130,7 +130,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   the chat's answer with `{"do":"answer","id":ID,"result":{…}}`, what the tool gives back then, and the dialog goes; false
   comes back where it was answered before. `{"over":ID}` says that it is over, with `"by":"chat"`, with the `answers` and
   `annotations` it was answered with there, or with `"gone":true` after an Esc or a stop. A follower that comes later is
-  told of each that is open. The screen is not read for a question the mod told of. Where the line ends before one is over,
+  told of each that is open. The screen is not read for a question the mod told of. A plan is said as `{"question":ID,
+  "plan":WORDS}` where `can` has "plan": its card is made from the screen and started on with the dialog's keys, which say
+  what Claude Code may do then, and what to change in it goes as `{"do":"answer","id":ID,"words":WORDS}`, in the words
+  Claude Code has for it itself, so that its record tells whose they are. Where the line ends before one is over,
   its card is `gone` and the dialog is read off the screen again, as in a Claude Code without the mod.
   What it asks leave for is said as its dialog comes to stand there (0.52, where `can` has "asks"): `{"asks":ID,"tool",
   "input","reason"?,"plugin"?,"agent"?,"folder"?}`, ID its call's, `input` whole, `folder` where a command of the
@@ -1069,7 +1072,9 @@ program's clock. One read back from a record that does not say has none.
               agent. An answer that can't go ("There is an unsent answer in the Terminal.") is the request's error, and
               the card, still open, has the `action` from then on. Once all were answered from a chat they go by
               themselves; else an `allow` card shows them first: "Send these answers?", each a line of `why`.
-            - A plan has the dialog's answers, and "Keep Planning", which takes as `words` what to change.
+            - A plan has the dialog's answers, and "Keep Planning", which takes as `words` what to change. They go by
+              Moonship's mod where that is there (0.52), with no key pressed; words that somebody typed at the dialog
+              are never taken away with it: then it is refused with "There is an unsent answer in the Terminal."
             What was answered in the Terminal is known once its dialog is over: the card's `answer` gets its `answers`
             then. Questions answered before anyone followed come as such cards, too.
             A Helper asks one thing at a time, in words of its own: a `choose` card with one question `q1`, `own` and no

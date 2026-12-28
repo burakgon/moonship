@@ -1373,7 +1373,7 @@ fn a_plan_stands_whole_in_the_conversation_and_is_changed_or_started_on_from_its
 
 /// A plan with a line that reads as one of the dialog's own, and what notes
 /// on its lines begin with.
-const SHORT: &str = "# Plan: say the number\n\n1. Write it\n2. Show 20 more lines\n";
+pub(super) const SHORT: &str = "# Plan: say the number\n\n1. Write it\n2. Show 20 more lines\n";
 const NOTES: &str = "My notes on your plan. The quoted lines are the plan's.";
 
 /// The plans that `lines` tell, by their ids without what those begin with.
@@ -1382,7 +1382,7 @@ fn plan_ids(lines: &str) -> std::collections::BTreeSet<&str> {
 }
 
 /// Writes down the plan the stand-in asks about once it is told `plan NAME`.
-fn plans(ms: &Moonship, name: &str, plan: &str) {
+pub(super) fn plans(ms: &Moonship, name: &str, plan: &str) {
     std::fs::create_dir_all(ms.dir.join("home/records")).unwrap();
     std::fs::write(ms.dir.join(format!("home/records/{name}.md")), plan).unwrap();
 }

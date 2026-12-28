@@ -4,9 +4,12 @@
 //! the first answer counts: one given here goes over the line to the mod and
 //! takes the dialog away, one given there closes the card with what was
 //! chosen. The screen is not read for the same meanwhile. Without the mod, or
-//! with one of before, it is (`asked`).
+//! with one of before, it is (`asked`). A plan is read off the screen, and
+//! started on by its dialog's keys, which say what Claude Code may do then: over
+//! the line it is sent back, with what to change in it.
 use super::*;
 use crate::chat::drive::claude::questions;
+use crate::chat::drive::transcript::instead;
 
 /// How long the mod may take over an answer: it has it at once, unless Claude
 /// Code is stopped.
@@ -29,6 +32,9 @@ pub(super) struct Raced {
     /// The Status report under which the last one ended: what it says is asked
     /// is answered, until there is another.
     past: Option<u64>,
+    /// The plan that stands there to be started on: the id of its call, and all
+    /// of it.
+    plan: Option<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -80,6 +86,10 @@ impl Follow {
     /// The mod heard Claude ask.
     pub(super) fn is_asked(&mut self, said: &J) {
         let Some(id) = said.str("question").filter(|id| !self.raced.open.iter().any(|open| open.id == *id)) else { return };
+        if let Some(plan) = said.str("plan") {
+            self.raced.plan = Some((id.to_owned(), plan.to_owned()));
+            return;
+        }
         // What was written before it stands before it.
         self.grow();
         // The screen told of it before the mod was there.
@@ -116,6 +126,7 @@ impl Follow {
     /// The mod told how one ended: answered there, with what was chosen, or
     /// passed over by an Esc or a stop.
     pub(super) fn is_over(&mut self, said: &J) {
+        self.raced.plan = self.raced.plan.take().filter(|(id, _)| Some(id.as_str()) != said.str("over"));
         let Some(at) = self.raced.open.iter().position(|open| Some(open.id.as_str()) == said.str("over")) else { return };
         let Open { asks, card, given, .. } = self.raced.ends(at, self.told.reports);
         let there = said.get("answers").and_then(|answers| {
@@ -153,7 +164,7 @@ impl Follow {
             self.events.push(Event::Set(card.with("state", "gone")));
             self.held = Some(Instant::now() + HELD);
         }
-        self.raced.past = None;
+        (self.raced.past, self.raced.plan) = (None, None);
     }
 
     /// Whether the record's `item` is of a question whose card is told
@@ -167,6 +178,17 @@ impl Follow {
             return true;
         }
         self.raced.over.iter().any(|over| over == id)
+    }
+
+    /// Sends the plan `on` the card back over the line, with `words` that say
+    /// what to change in it: its dialog goes, and Claude plans on. False where
+    /// nobody heard that, or another one stands there: it is for the keys then.
+    pub(super) fn sends_back(&mut self, on: &str, words: &str) -> bool {
+        let Some((id, _)) = self.raced.plan.clone().filter(|(_, plan)| plan.trim() == on.trim()) else { return false };
+        let asked = self.line.ask(J::obj().with("do", "answer").with("id", id).with("words", instead(words)), TAKES);
+        let took = asked.and_then(|asked| self.line.answer_to(asked, TAKES + STEP));
+        self.mod_said(Instant::now());
+        matches!(took, Some(Ok(J::Bool(true))))
     }
 
     /// Which of them is on the card `ask`.
@@ -325,6 +347,28 @@ mod tests {
         reader.none_raced();
         assert_eq!(told(&mut reader), [is("asked-toolu_1", "gone", "")]);
         assert!(!reader.is_raced() && reader.held.is_some() && reader.raced_as(&card).is_none());
+    }
+
+    /// The mod tells which plan stands there: that makes no card, and one that
+    /// is over, or another than the card's, is not sent back over the line.
+    #[test]
+    fn a_plan_has_its_card_from_the_screen_and_is_sent_back_as_the_one_it_is() {
+        let mut reader = follow();
+        let asks = |reader: &mut Follow, id: &str, plan: &str| reader.is_asked(&J::obj().with("question", id).with("plan", plan));
+        asks(&mut reader, "toolu_1", "# Look\n");
+        assert!(told(&mut reader).is_empty() && !reader.raced.asks());
+        assert_eq!(reader.raced.plan, Some(("toolu_1".to_owned(), "# Look\n".to_owned())));
+        // Nobody is at the line here.
+        assert!(!reader.sends_back("# Look", "Sooner") && !reader.sends_back("# Another", "Sooner"));
+        over(&mut reader, r#"{"over":"toolu_2","gone":true}"#);
+        assert!(reader.raced.plan.is_some());
+        over(&mut reader, r#"{"over":"toolu_1","gone":true}"#);
+        assert!(reader.raced.plan.is_none() && told(&mut reader).is_empty());
+        asks(&mut reader, "toolu_3", "# Look\n");
+        reader.none_raced();
+        assert!(reader.raced.plan.is_none() && reader.held.is_none());
+        // As Claude Code says itself what the person said at its dialog.
+        assert_eq!(instead("Sooner"), "The user doesn't want to proceed with this tool use. To tell you how to proceed, the user said:\nSooner");
     }
 
     /// What a permission or a plan asks is on the screen alone, also while a

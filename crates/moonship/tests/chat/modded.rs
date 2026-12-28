@@ -2,7 +2,7 @@
 //! Moonship's mod in it: what the chat asks for is done there without a key,
 //! and the chat knows what fills the context.
 use super::claude::log;
-use super::follow::{PROCEED, THREE, boxed, claude_terminal, logged_once, records, say, shows, tool, user};
+use super::follow::{PROCEED, SHORT, THREE, boxed, claude_terminal, logged_once, plans, records, say, shows, tool, user};
 use super::gone_back::{back, began_with, message, said, sessions, transcript};
 use super::*;
 
@@ -645,6 +645,44 @@ fn without_a_mod_that_hears_them_questions_are_read_off_the_screen() {
     let answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{there}","answers":{{"q1":["choice-2"]}}}}"#)).join("\n");
     assert!(answered.contains(r#""ok":true"#), "{answered}");
     assert_eq!(chose(&ms), 1, "{}", log(&ms));
+}
+
+/// What to change in a plan goes by the mod, with no key, and is the person's in
+/// the chat, once. It is started on at its dialog, and what somebody types there
+/// is not taken away with it.
+#[test]
+fn a_plan_is_sent_back_without_a_key_and_started_on_with_one_and_never_over_what_is_typed_at_its_dialog() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    plans(&ms, "short", SHORT);
+    let asks = |client: &mut Client| {
+        ms.ok(&["write", &id, "plan short\r"]);
+        let open = |l: &str| l.contains("Start on this plan?") && l.contains(r#""state":"open""#);
+        card_id(&client.until(open).pop().unwrap())
+    };
+    let ask = asks(&mut client);
+    let told = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"Sooner"}}"#)).join("\n");
+    assert!(told.contains(r#""ok":true"#), "{told}\n{}", log(&ms));
+    let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+    assert!(after.contains(&format!(r#"{{"id":"{ask}-words","kind":"user","text":"Sooner""#)) && !after.contains(r#""id":"toolu_"#), "{after}");
+    assert!(after.contains("the user said:\\nSooner"), "{after}");
+    logged_once(&ms, "mod sends back");
+    assert_eq!(chose(&ms), 0, "{}", log(&ms));
+    let ask = asks(&mut client);
+    let started = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"2"}}"#)).join("\n");
+    assert!(started.contains(r#""ok":true"#), "{started}\n{}", log(&ms));
+    if !started.contains("Told: started 2") {
+        client.until(|l| l.contains("Told: started 2"));
+    }
+    logged_once(&ms, "chose 2");
+    let ask = asks(&mut client);
+    ms.ok(&["write", &id, "3"]);
+    ms.ok(&["write", &id, "half a thought"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("half a thought")));
+    let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"Later"}}"#));
+    assert!(refused.contains("There is an unsent answer in the Terminal."), "{refused}");
+    assert_eq!(log(&ms).matches("mod sends back").count(), 1, "{}", log(&ms));
 }
 
 /// Claude Code asks leave for a command of `rows` lines, by the call `call`:

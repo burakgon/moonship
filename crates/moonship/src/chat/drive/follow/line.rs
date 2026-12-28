@@ -316,7 +316,7 @@ mod tests {
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
     /// What it can do, as it says that.
-    const CAN: &str = r#"["show","compact","context","prompt","answer","asks"]"#;
+    const CAN: &str = r#"["show","compact","context","prompt","answer","asks","plan"]"#;
 
     struct Code {
         child: Child,
@@ -725,6 +725,27 @@ mod tests {
         code.does(r#"{"does":"fails","id":"toolu_3"}"#);
         assert_eq!(code.next().text(), r#"{"called":"toolu_3","failed":"the tool ended"}"#);
         code.is(r#""tokens":1"#);
+    }
+
+    /// A plan is told, too, and sent back with words; the yes to it is the
+    /// dialog's, which goes on as it was answered there.
+    #[test]
+    fn a_plan_is_sent_back_with_words_and_started_on_at_its_dialog_alone() {
+        let Some(mut code) = Code::with_line() else { return };
+        let asks = |code: &mut Code, id: &str| {
+            code.does(&format!(r##"{{"does":"call","tool":"ExitPlanMode","tool_use_id":"{id}","plan":"# Look","planFilePath":"/w/plan.md"}}"##));
+            let (said, came) = heard(code, 2);
+            assert_eq!((said[0].text(), came[0].str("shows")), (format!(r##"{{"question":"{id}","plan":"# Look"}}"##), Some(id)));
+        };
+        asks(&mut code, "toolu_1");
+        code.asks(r#"{"do":"answer","id":"toolu_1","words":"Sooner"}"#, 9000.);
+        let (said, came) = heard(&mut code, 3);
+        assert_eq!(came[0].text(), r#"{"called":"toolu_1","came":{"deny":"Sooner"}}"#);
+        assert!(said.iter().any(|said| said.text() == r#"{"over":"toolu_1","by":"chat"}"#), "{said:?}");
+        asks(&mut code, "toolu_2");
+        code.does(r##"{"does":"answers","id":"toolu_2","result":{"plan":"# Look"}}"##);
+        let (said, came) = heard(&mut code, 2);
+        assert_eq!((said[0].text().as_str(), came[0].text().as_str()), (r#"{"over":"toolu_2","gone":true}"#, r##"{"called":"toolu_2","came":{"result":{"plan":"# Look"}}}"##));
     }
 
     /// No other tool is held for a moment, nor is one that asks where nobody

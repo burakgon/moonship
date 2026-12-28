@@ -512,7 +512,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # with a no what was said to do instead.
         my $result = "The user doesn't want to proceed with this tool use.";
         my $kept = $refused ? 'User rejected tool use' : $told;
-        if (defined $plan && $told =~ /^to change: (.*)/s) { $result .= " To tell you how to proceed, the user said:\n$1"; $kept = "Error: $result" }
+        # By the mod it reads what that said, as it says it.
+        if (defined $plan && $told =~ /^to change: (.*)/s) { $result = $by ? $1 : "$result To tell you how to proceed, the user said:\n$1"; $kept = "Error: $result" }
         elsif (!defined $plan && !$refused) {
             my @q = @{ $ask->{questions} };
             $kept = { questions => \@q, annotations => $beside // {}, answers => { map { $q[$_]{question} => $ask->{said}[$_] } grep { $ask->{said}[$_] ne '' } 0 .. $#q } };
@@ -520,7 +521,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $result = $told unless $refused || $kept eq "Error: $result";
         $ask = undef;
         logged($refused ? 'declined' : "answers $told");
-        $mod_says->({ over => "toolu_$id", $by ? (by => $by) : $refused ? (gone => JSON::PP::true) : (answers => $kept->{answers}, annotations => $kept->{annotations}) }) if $races && !defined $plan;
+        $mod_says->({ over => "toolu_$id", $by ? (by => $by) : $refused ? (gone => JSON::PP::true) : defined $plan ? (gone => JSON::PP::true) : (answers => $kept->{answers}, annotations => $kept->{annotations}) }) if $races;
         $write->(($written ? '' : $used->($id, $name, $input))
             . $json->encode({ type => 'user', uuid => "ar-$id", timestamp => '2026-12-16T15:00:08.000Z', message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => "toolu_$id", content => $result, is_error => $result eq $told ? JSON::PP::false : JSON::PP::true }] }, toolUseResult => $kept }) . "\n"
             . ($refused ? $json->encode({ type => 'user', uuid => "ai-$id", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user for tool use]' }] } })
@@ -634,7 +635,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('answer', 'asks') : ()], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('answer', 'asks', 'plan') : ()], model => $models[$model][2] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -657,7 +658,13 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if (delete $told_to{mute}) { close $_ for $tells, $hears; ($tells, $hears) = (); return }
         # The chat's answer to what stands there: the dialog goes.
         if ($asked->{do} eq 'answer') {
-            return $answers->(ok => JSON::PP::false) unless $ask && !defined $ask->{plan} && $asked->{id} eq "toolu_$ask->{id}";
+            return $answers->(ok => JSON::PP::false) unless $ask && $asked->{id} eq "toolu_$ask->{id}";
+            if (defined $ask->{plan}) {
+                $ask->{by} = 'chat';
+                logged('mod sends back');
+                $over->("to change: $asked->{words}");
+                return $answers->(ok => JSON::PP::true);
+            }
             my ($result, @q) = ($asked->{result}, @{ $ask->{questions} });
             @$ask{qw(by beside said)} = ('chat', $result->{annotations}, [map { $result->{answers}{ $_->{question} } // '' } @q]);
             logged('mod answers', $json->encode($result->{annotations}));
@@ -1041,6 +1048,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 . qq({"parentUuid":"ua-$ask->{id}","isSidechain":false,"attachment":{"type":"plan_mode","reminderType":"full","isSubAgent":false,"planFilePath":"$path","planExists":false},"type":"attachment","uuid":"up-$ask->{id}","timestamp":"2026-12-16T15:00:06.000Z"}\n)
                 . ($told_to{screen} ? $used->($ask->{id}, 'ExitPlanMode', { plan => $kept, planFilePath => $path }) : ''));
             $ask->{written} = $told_to{screen};
+            $mod_says->({ question => "toolu_$ask->{id}", plan => $kept }) if $races;
             print "\e]7501;state=blocked:app=claude-code:kind=permission:msg=" . MIME::Base64::encode_base64('approve plan', '') . "\e\\";
             $working = 1; $draw->(); next
         }

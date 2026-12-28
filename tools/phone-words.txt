@@ -921,3 +921,4 @@ Do you want to proceed?
 Claude requested permissions to
 The following parts require approval
 The path is inside the working directories for this session
+To tell you how to proceed, %s%s

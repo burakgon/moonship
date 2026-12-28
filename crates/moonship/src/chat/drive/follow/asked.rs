@@ -158,6 +158,10 @@ impl Follow {
     /// A client's answer to the dialog of the card: the numbers of its
     /// choices and words of one's own, or none of both to pass it over.
     pub(super) fn choose(&mut self, asked: &Asks, answer: &J) -> Result<(), String> {
+        if self.sent_back(asked, answer) {
+            (self.card, self.shown, self.planned) = (None, None, None);
+            return Ok(());
+        }
         let after = self.alone().and_then(|()| self.go_on(asked, answer));
         self.alone = false;
         self.watch.let_go();
@@ -279,6 +283,30 @@ impl Follow {
             now = self.step(asked, b"\x1b[B", |q| q.cursor != before)?;
         }
         self.press(asked, b"\r", Seen::over)
+    }
+
+    /// Whether what to change in the plan went by Moonship's mod, with no key
+    /// pressed: not where words stand in the dialog that a person typed there,
+    /// which would go with it.
+    fn sent_back(&mut self, asked: &Asks, answer: &J) -> bool {
+        let Asks::Plan(plan, _) = asked else { return false };
+        let words = pasted(answer.str("words").unwrap_or_default().trim());
+        let no = answer.str("choice") == Some((plan.choices.len() + 1).to_string().as_str());
+        let Some(on) = self.planned.clone().filter(|_| no && !words.is_empty() && self.line.can("plan")) else { return false };
+        let free = match self.seen(asked) {
+            Ok(Seen::Same(Asks::Plan(now, _))) => now.own.name.is_empty(),
+            Ok(Seen::Cut(sight)) => sight.is_empty(),
+            _ => false,
+        };
+        if !free || !self.sends_back(&on, &words) {
+            return false;
+        }
+        // It is drawn for a moment still.
+        let until = Instant::now() + SHOWS;
+        while self.seen(asked).is_ok_and(|seen| !seen.over()) && Instant::now() < until {
+            std::thread::sleep(LOOK);
+        }
+        true
     }
 
     /// Starts on the plan as the answer says, or tells what to change in it.

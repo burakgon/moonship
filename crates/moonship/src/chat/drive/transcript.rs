@@ -214,6 +214,13 @@ pub const UNREAD: &str = "Claude Code ended before it read this.";
 const REFUSED: &str = "The user doesn't want to proceed with this tool use.";
 const INSTEAD: &str = "the user said:\n";
 
+/// What Claude reads of a tool it was not let use, with the `words` that the
+/// person said to do instead: as Claude Code says it of those given at its
+/// dialog, so that its record tells whose they are.
+pub(super) fn instead(words: &str) -> String {
+    format!("{REFUSED} To tell you how to proceed, {INSTEAD}{words}")
+}
+
 /// A record's id, as it is remembered.
 fn mark(uuid: &[u8]) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};

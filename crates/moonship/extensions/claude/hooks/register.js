@@ -10,8 +10,9 @@
 // can be taken back; the chat shows it at once. What Claude writes is shown
 // there as it comes, which its own record has only once a part of it is whole.
 // What Claude asks stands in both places, whole, and the first answer counts,
-// wherever it is given. What it asks leave for the chat shows whole, too; that
-// is given at the dialog in the Terminal alone, never here. They speak through a
+// wherever it is given; a plan is sent back with words from either. What it asks
+// leave for the chat shows whole, too; that is given at the dialog in the
+// Terminal alone, never here, as is the yes to a plan. They speak through a
 // program of Moonship's that this holds open and that lets in Moonship's own
 // reader of this Terminal alone. Outside Moonship it does nothing.
 import { unchecked } from "./unchecked.js";
@@ -66,6 +67,10 @@ export function register(on) {
     // What the person is asked: the dialog stands in the Terminal as ever, and
     // the chat has the same questions.
     on("tool.call", { tool: "AskUserQuestion" }, ($, e, next) => both($, e, next, { questions: e.questions }));
+    // A plan is sent back from here with what to change in it. A yes from here
+    // would leave Claude Code planning: the dialog's own answers say what it may
+    // do then.
+    on("tool.call", { tool: "ExitPlanMode" }, ($, e, next) => both($, e, next, { plan: e.plan ?? "" }));
     // What leave is asked for, as its dialog comes to stand there. That does not
     // say whose call it is, and is not changed by this.
     on("ui.render", { component: "Ask" }, ($, e, next) => {
@@ -208,7 +213,7 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer", "asks"], model });
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "answer", "asks", "plan"], model });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
