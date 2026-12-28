@@ -720,7 +720,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             let row = store.shown(id)
             cell.contentConfiguration = UIHostingConfiguration {
                 ChatListRow(store: store, id: id, shown: row, host: host, terminal: terminal, feed: feed)
-                    .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
+                    // The one it has by now, not the one it began with.
+                    .environment(\.theme, self.theme).environment(fleet).environment(\.chatWidth, width)
                     .environment(feed.drawings).environment(feed.visuals).environment(\.chatMarks, .together(marks))
             }
             .margins(.all, 0).minSize(height: 0)
@@ -1028,6 +1029,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             }
             collection.layoutIfNeeded()
         }
+        // Where the end is followed, that went with the new heights.
+        follow()
     }
 
     /// How far what is read in a row on the screen, measured just now, moves
