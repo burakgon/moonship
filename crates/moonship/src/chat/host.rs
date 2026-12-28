@@ -976,7 +976,7 @@ impl Host {
             // Taken for a program only as this computer's Core could not
             // tell yet: asked again for what a program may not do.
             // A message too, as whose it is goes with it.
-            let reads = matches!(value.str("do"), Some("stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
+            let reads = matches!(value.str("do"), Some("stop" | "page" | "item" | "commands" | "picture" | "visual" | "file" | "part"));
             if ready && !reads && let Some(older) = self.ask_again(fd) {
                 who = older.0;
                 if older.1 && value.str("do") != Some("send") {

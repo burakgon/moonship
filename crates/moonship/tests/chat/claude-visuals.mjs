@@ -88,12 +88,17 @@ const check = async (tool, file_path, verdict = { decision: "ask", reason: "asks
     const { matcher, hook } = hooks.get("tool.check");
     assert.ok(matcher.tool.test(tool) || tool === "Bash");
     const got = await hook($, { tool, input: { file_path } }, async () => verdict);
-    return got === verdict ? "as it was" : got.decision;
+    return got === verdict ? "as it was" : /^The folder .* is (\S+) now/.exec(got.reason)?.[1] ?? got.decision;
 };
 fresh();
 for (const tool of ["Write", "Edit", "Read"]) assert.equal(await check(tool, `${PLACE}/a.html`), "allow", tool);
 assert.ok(!hooks.get("tool.check").matcher.tool.test("Bash") && !hooks.get("tool.check").matcher.tool.test("NotebookEdit"));
-for (const file of [`${PLACE}/below/a.html`, "/state/visuals/claude-two/a.html", "/home/ada/notes/a.html", undefined, 7]) assert.equal(await check("Write", file), "as it was", String(file));
+for (const file of [`${PLACE}/below/a.html`, "/home/ada/notes/a.html", undefined, 7]) assert.equal(await check("Write", file), "as it was", String(file));
+// Gone on with as a copy, it still says where the conversation it was has
+// its pages: it is told where its own are, and nobody is asked.
+const BEFORE = "/state/visuals/claude-two/a.html";
+assert.deepEqual([await check("Write", BEFORE), await check("Edit", BEFORE), await check("Read", BEFORE)], [PLACE, PLACE, "as it was"]);
+for (const file of ["/state/visuals/claude-two/below/a.html", "/other/visuals/claude-two/a.html", "/state/visuals/a.html"]) assert.equal(await check("Write", file), "as it was", file);
 // Nobody is asked about files that are plainly elsewhere.
 ran = [];
 await check("Write", "/home/ada/notes/a.html");
@@ -104,12 +109,12 @@ for (const verdict of [{ decision: "allow" }, { decision: "deny" }, { decision: 
 for (const without of [() => (place = ""), () => (place = undefined), () => (moonship = undefined)]) {
     fresh();
     without();
-    assert.equal(await check("Write", `${PLACE}/a.html`), "as it was");
+    assert.deepEqual([await check("Write", `${PLACE}/a.html`), await check("Write", BEFORE)], ["as it was", "as it was"]);
 }
 // In plan mode nothing is written, and nobody is asked about a page.
 fresh();
 mode = "plan";
-assert.deepEqual([await check("Write", `${PLACE}/a.html`), await check("Edit", `${PLACE}/a.html`), await check("Read", `${PLACE}/a.html`), await check("Write", "/home/ada/a.html")], ["deny", "deny", "allow", "as it was"]);
+assert.deepEqual([await check("Write", `${PLACE}/a.html`), await check("Edit", `${PLACE}/a.html`), await check("Read", `${PLACE}/a.html`), await check("Write", "/home/ada/a.html"), await check("Write", BEFORE)], ["deny", "deny", "allow", "as it was", "deny"]);
 
 // In the Terminal the line says where the page is; the rest goes on as it came.
 const drawn = async (props) => {

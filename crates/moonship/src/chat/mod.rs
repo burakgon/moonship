@@ -330,6 +330,7 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
             let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
             journal::sweep(&saved);
             crate::conversations::moved::sweep();
+            visuals::sweep();
             std::thread::sleep(Duration::from_secs(24 * 60 * 60));
         }
     });

@@ -23,10 +23,13 @@ export function visuals(on) {
         const { decision, rule, hook, plugin, setting } = verdict;
         const file = e.input?.file_path;
         if (decision !== "ask" || rule || hook || plugin || setting || typeof file !== "string" || !file.includes("/visuals/claude-")) return verdict;
-        if (!(await asks($, file).catch(() => ""))) return verdict;
+        const ours = await asks($, file).catch(() => "");
+        const now = ours || e.tool === "Read" ? "" : await since($, file);
+        if (!ours && !now) return verdict;
         // While Claude plans, a mod can let nothing be written: the person
         // would be asked about a page.
         if (e.tool !== "Read" && (await plans($))) return { decision: "deny", reason: PLANS };
+        if (now) return { decision: "deny", reason: `The folder for the pages of this conversation is ${now} now. Write the whole page there.` };
         return { decision: "allow", reason: "A page for this conversation in Moonship." };
     });
     // The Terminal draws no page: there the line that shows one says where
@@ -44,6 +47,15 @@ async function asks($, ...file) {
     if (!moonship) return "";
     const said = await $.process.run([moonship, "hook", "visuals", "claude", await $.session.id(), ...file], { timeoutMs: 4000 });
     return said.exitCode === 0 ? said.stdout.trim() : "";
+}
+
+// A conversation that goes on as a copy of another still says where the pages
+// of that one are: for a file there, the folder of its own. Told that, Claude
+// writes it there, and nobody is asked.
+async function since($, file) {
+    const all = /^(.*\/)claude-[^/]+\/[^/]+$/.exec(file)?.[1];
+    const folder = all ? await asks($).catch(() => "") : "";
+    return folder.startsWith(all) && !folder.slice(all.length).includes("/") && !file.startsWith(`${folder}/`) ? folder : "";
 }
 
 // Whether Claude only plans now.

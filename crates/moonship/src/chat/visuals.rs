@@ -10,11 +10,40 @@
 //! nothing else is: whether one does is judged here alone. Nothing of all
 //! this stands in an answer's way: where a folder cannot be made there is no
 //! page, and the words remain.
+//!
+//! A chat's clients ask for a page by its name alone (`{"do":"visual"}`), and
+//! are given it as they draw it: read from the folder of this conversation,
+//! or of the one it was before it went on as a copy, whose steps say where
+//! that was.
+pub mod line;
+mod colours;
+mod document;
+mod markup;
+mod pictures;
+
+use super::asked::Later;
+use super::journal::SoFar;
+use super::js::J;
+use crate::sys::document::{directory, read as opened_in};
+use pictures::Pictures;
+use std::fs::File;
+use std::io::{BufRead, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 /// Their folders' own, in a state folder.
 const FOLDER: &str = "visuals";
+/// The longest page, without the pictures it names.
+const LONGEST: u64 = 512 << 10;
+/// How much of a document goes at once: the conversation goes on between, and
+/// written out it fits a line.
+const PART: usize = 256 << 10;
+/// How long what goes in parts is kept for the next one.
+const HELD: Duration = Duration::from_secs(60);
+/// How long the pages of a conversation that is kept nowhere any more stay.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// `moonship hook visuals AGENT SESSION [FILE]`: makes the folder for the
 /// pages of a conversation and says it; with a file, only where that one may
@@ -62,6 +91,255 @@ fn made(state: &Path, agent: &str, session: &str) -> Option<PathBuf> {
 /// Whether `folder` is one, of this person's and no link to another.
 fn own(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && m.uid() == crate::sys::uid())
+}
+
+/// The state folders pages may lie in: that of the Terminal this runs in, and
+/// those the conversations of this computer are kept in.
+fn states() -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    for state in state().into_iter().chain(super::journal::folders().iter().filter_map(|chats| chats.parent()).map(Path::to_path_buf)) {
+        if !all.contains(&state) {
+            all.push(state);
+        }
+    }
+    all
+}
+
+/// Why there is no page to draw, as a client is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum No {
+    /// None is there, or none yet: the line that shows it may come first.
+    Gone,
+    Large,
+    NotText,
+    /// Its name, or what lies there by it, leads elsewhere.
+    Outside,
+}
+
+impl No {
+    fn word(self) -> &'static str {
+        match self {
+            No::Gone => "gone",
+            No::Large => "large",
+            No::NotText => "not-text",
+            No::Outside => "outside",
+        }
+    }
+}
+
+/// A page as it lies there.
+struct Found {
+    folder: PathBuf,
+    words: String,
+}
+
+/// The page `file` of the conversation whose folder in `state` has the name
+/// `of`. Each folder is held as it is gone into, and none is a link, nor is
+/// the file: nobody can lead this elsewhere meanwhile.
+fn read(state: &Path, of: &str, file: &str) -> Result<Found, No> {
+    let folder = state.join(FOLDER).join(of);
+    // Whether what is not to be opened is there as a link, or not at all.
+    let no = |path: &Path| if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) { No::Outside } else { No::Gone };
+    let theirs = |opened: &File| opened.metadata().is_ok_and(|m| m.is_dir() && m.uid() == crate::sys::uid());
+    let state = File::open(state).map_err(|_| No::Gone)?;
+    let all = directory(&state, FOLDER).ok().filter(theirs).ok_or_else(|| no(folder.parent().unwrap_or(&folder)))?;
+    let held = directory(&all, of).ok().filter(theirs).ok_or_else(|| no(&folder))?;
+    let opened = opened_in(&held, file).map_err(|_| no(&folder.join(file)))?;
+    let there = opened.metadata().map_err(|_| No::Gone)?;
+    match there.is_file() {
+        false => return Err(No::NotText),
+        // One that has another name somewhere is not this conversation's.
+        true if there.nlink() != 1 => return Err(No::Outside),
+        true if there.len() > LONGEST => return Err(No::Large),
+        true => {}
+    }
+    let mut bytes = Vec::with_capacity(there.len() as usize + 1);
+    opened.take(LONGEST + 1).read_to_end(&mut bytes).map_err(|_| No::Gone)?;
+    if bytes.len() as u64 > LONGEST {
+        return Err(No::Large);
+    }
+    let words = String::from_utf8(bytes).ok().filter(|words| !words.contains('\0')).ok_or(No::NotText)?;
+    // Looked at, it is in use: kept for as long again.
+    if held.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > Duration::from_secs(24 * 60 * 60))) {
+        let _ = held.set_modified(SystemTime::now());
+    }
+    Ok(Found { folder, words })
+}
+
+/// The folders that `record` names for a page called `file`, the last first:
+/// a conversation that went on as a copy of another has the step that wrote
+/// the page with the path it had.
+fn before(record: impl Read, file: &str) -> Vec<String> {
+    let (mark, name) = (format!("/{FOLDER}/"), format!("/{file}"));
+    let mut found: Vec<String> = Vec::new();
+    let mut lines = std::io::BufReader::with_capacity(256 << 10, record);
+    let mut line = Vec::new();
+    while lines.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+        let text = String::from_utf8_lossy(&line);
+        for (at, _) in text.match_indices(&name) {
+            // Not the beginning of a longer name or path.
+            if text[at + name.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')) {
+                continue;
+            }
+            let Some((_, of)) = text[..at].rsplit_once(&mark) else { continue };
+            if plain(of) {
+                found.retain(|known| known != of);
+                found.insert(0, of.to_owned());
+            }
+        }
+        line.clear();
+    }
+    found
+}
+
+/// What a client asks for.
+struct Asked {
+    file: String,
+    /// The stamp of what it has.
+    have: Option<String>,
+    /// The rest, from here on, of the document with that stamp.
+    rest: Option<(String, usize)>,
+}
+
+/// A document that goes in parts: one, for as long as its parts are asked for.
+#[derive(Clone)]
+struct Whole {
+    stamp: String,
+    sealed: bool,
+    path: PathBuf,
+    html: Arc<str>,
+    since: SystemTime,
+}
+
+static GOING: Mutex<Option<Whole>> = Mutex::new(None);
+
+/// Looks, for the request with `key`, for the page it names: in the folder of
+/// `session` of `agent`, or in those its `record` names.
+pub fn ask(later: &mut Later, key: &str, request: &J, agent: &str, session: &str, record: Option<SoFar>) {
+    let word = |name: &str| request.str(name).map(str::to_owned);
+    let from = request.num("from").filter(|from| *from >= 1.).map(|from| from as usize);
+    let asked = Asked { file: word("file").unwrap_or_default(), have: word("have"), rest: word("stamp").zip(from) };
+    let of = (plain(agent) && plain(session)).then(|| format!("{agent}-{session}"));
+    later.job("visual", key, false, move || Ok(J::obj().with("visual", told(&states(), of.as_deref(), record, &asked))));
+}
+
+/// The answer to `asked`, of the page in the folder `of` one of `states` has,
+/// or in one its `record` names.
+fn told(states: &[PathBuf], of: Option<&str>, record: Option<impl Read>, asked: &Asked) -> J {
+    let answer = J::obj().with("file", asked.file.as_str());
+    if let Some((stamp, from)) = &asked.rest
+        && let Some(going) = GOING.lock().unwrap_or_else(PoisonError::into_inner).clone().filter(|going| going.stamp == *stamp && going.path.file_name().is_some_and(|name| *name == *asked.file))
+    {
+        return part(answer, &going, *from);
+    }
+    match looked_for(states, of, record, &asked.file) {
+        Err(no) => answer.with("why", no.word()),
+        Ok(found) => {
+            let path = found.folder.join(&asked.file);
+            let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+            let folder = found.folder.canonicalize().unwrap_or(found.folder);
+            let words = found.words.trim_start_matches('\u{feff}');
+            let pictures = Pictures::of(words, &folder, home.as_deref());
+            // Of all it is made of, what this version puts around it too.
+            let made = [words, &pictures.mark(), env!("CARGO_PKG_VERSION")].join("\0");
+            let stamp: String = crate::sys::sha256(made.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
+            if asked.have.as_deref() == Some(stamp.as_str()) {
+                return answer.with("stamp", stamp).with("same", true);
+            }
+            let whole = Whole { stamp, sealed: pictures.any(), path, html: document::whole(words, &pictures).into(), since: SystemTime::now() };
+            let from = asked.rest.as_ref().filter(|(stamp, _)| *stamp == whole.stamp).map_or(0, |(_, from)| *from);
+            if whole.html.len() > PART {
+                hold(&whole);
+            }
+            part(answer, &whole, from)
+        }
+    }
+}
+
+fn looked_for(states: &[PathBuf], of: Option<&str>, record: Option<impl Read>, file: &str) -> Result<Found, No> {
+    if !line::is_file(file) {
+        return Err(No::Outside);
+    }
+    let mut why = No::Gone;
+    let mut look = |of: &str| {
+        for state in states {
+            match read(state, of, file) {
+                Ok(found) => return Some(found),
+                Err(No::Gone) => {}
+                Err(no) => why = no,
+            }
+        }
+        None
+    };
+    let found = of.and_then(&mut look).or_else(|| before(record?, file).iter().find_map(|of| look(of)));
+    found.ok_or(why)
+}
+
+/// The part of `whole` from `from` on, with where the next begins.
+fn part(answer: J, whole: &Whole, from: usize) -> J {
+    let html = &*whole.html;
+    let near = |mut at: usize| {
+        while !html.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let from = near(from.min(html.len()));
+    let to = near((from + PART).min(html.len()));
+    let mut answer = answer.with("stamp", whole.stamp.as_str()).with("path", whole.path.to_string_lossy().into_owned()).with("sealed", whole.sealed);
+    if from > 0 {
+        answer.set("from", from);
+    }
+    answer.set("html", &html[from..to]);
+    if to < html.len() {
+        answer.set("next", to);
+        answer.set("of", html.len());
+    }
+    answer
+}
+
+/// Keeps `whole` for whoever asks for the rest of it, for a while.
+fn hold(whole: &Whole) {
+    let going = || GOING.lock().unwrap_or_else(PoisonError::into_inner);
+    *going() = Some(whole.clone());
+    let since = whole.since;
+    let _ = std::thread::Builder::new().name("chat-page".into()).spawn(move || {
+        std::thread::sleep(HELD);
+        let mut going = going();
+        if going.as_ref().is_some_and(|going| going.since == since) {
+            *going = None;
+        }
+    });
+}
+
+/// Lets go of the pages of conversations that are kept nowhere any more: a
+/// month after the last was written or looked at.
+pub fn sweep() {
+    let homes = crate::profiles::homes();
+    let others: Vec<_> = homes.into_iter().map(|(profile, agent, folder)| crate::conversations::Elsewhere { profile, agent: agent.chat_name().to_owned(), folder }).collect();
+    // While one of them cannot be looked into, nobody knows what it keeps.
+    if others.iter().any(|other| !other.folder.is_dir()) {
+        return;
+    }
+    for state in states() {
+        sweep_in(&state, |agent, session| crate::conversations::find(agent, session, &others).is_some());
+    }
+}
+
+fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> bool) {
+    let all = state.join(FOLDER);
+    let Some(entries) = own(&all).then(|| std::fs::read_dir(&all).ok()).flatten() else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
+        if !old || !own(&entry.path()) {
+            continue;
+        }
+        let Some((agent, session)) = name.to_str().and_then(|name| super::known().find_map(|agent| Some((agent, name.strip_prefix(agent)?.strip_prefix('-')?)))) else { continue };
+        if !kept(agent, session) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Whether `file` lies directly in `folder` and writing it changes nothing
@@ -146,6 +424,167 @@ mod tests {
             assert!(!takes(&folder, Path::new(path)), "{path:?}");
         }
         assert!(!takes(&folder, &lab.0.join("visuals/claude-other/a.html")));
+    }
+
+    fn asked(file: &str) -> Asked {
+        Asked { file: file.into(), have: None, rest: None }
+    }
+
+    /// What a client is told of `asked`, of a page of [`SESSION`].
+    fn answer(lab: &Lab, asked: &Asked) -> J {
+        told(std::slice::from_ref(&lab.0), Some(&format!("claude-{SESSION}")), None::<&[u8]>, asked)
+    }
+
+    #[test]
+    fn a_page_is_read_where_its_conversation_has_it_and_never_through_a_link() {
+        let lab = lab("read");
+        let folder = made(&lab.0, "claude", SESSION).unwrap();
+        let at = |name: &str| folder.join(name);
+        for (name, bytes) in [("a.html", "<p>ş</p>".as_bytes()), ("行程地图.html", b"<p>1</p>"), ("zero.html", b"<p>\0</p>"), ("latin.html", b"<p>\xfc</p>"), ("other.html", b"<p>2</p>"), ("notes.txt", b"<p>3</p>"), (".hidden.html", b"<p>4</p>")] {
+            std::fs::write(at(name), bytes).unwrap();
+        }
+        std::fs::write(lab.0.join("secret.html"), "secret").unwrap();
+        std::os::unix::fs::symlink(lab.0.join("secret.html"), at("link.html")).unwrap();
+        std::os::unix::fs::symlink(lab.0.join("nowhere.html"), at("dangling.html")).unwrap();
+        std::fs::hard_link(at("other.html"), at("another.html")).unwrap();
+        std::fs::create_dir(at("folder.html")).unwrap();
+        for (name, size) in [("most.html", LONGEST), ("large.html", LONGEST + 1)] {
+            std::fs::write(at(name), vec![b' '; size as usize]).unwrap();
+        }
+        for (name, why) in [("a.html", None), ("行程地图.html", None), ("most.html", None), ("gone.html", Some("gone")), ("large.html", Some("large")), ("zero.html", Some("not-text")), ("latin.html", Some("not-text")), ("folder.html", Some("not-text")), ("link.html", Some("outside")), ("dangling.html", Some("outside")), ("another.html", Some("outside")), ("../a.html", Some("outside")), ("/etc/hosts", Some("outside")), ("notes.txt", Some("outside")), (".hidden.html", Some("outside")), ("", Some("outside"))] {
+            let answer = answer(&lab, &asked(name));
+            assert_eq!((answer.str("file"), answer.str("why")), (Some(name), why), "{name}");
+            assert_eq!((answer.str("html").is_some(), answer.str("stamp").is_some()), (why.is_none(), why.is_none()), "{name}");
+        }
+        let there = answer(&lab, &asked("a.html"));
+        assert!(there.str("html").unwrap().ends_with("<p>ş</p>") && !there.flag("sealed"), "{}", there.text());
+        assert_eq!(there.str("path"), at("a.html").to_str());
+        // Its own folder led elsewhere, or that of all pages.
+        for linked in [folder.clone(), lab.0.join(FOLDER)] {
+            let aside = lab.0.join("aside");
+            std::fs::rename(&linked, &aside).unwrap();
+            std::os::unix::fs::symlink(&aside, &linked).unwrap();
+            assert_eq!(answer(&lab, &asked("a.html")).str("why"), Some("outside"), "{}", linked.display());
+            std::fs::remove_file(&linked).unwrap();
+            assert_eq!(answer(&lab, &asked("a.html")).str("why"), Some("gone"));
+            std::fs::rename(&aside, &linked).unwrap();
+        }
+        assert!(answer(&lab, &asked("a.html")).str("html").is_some());
+    }
+
+    #[test]
+    fn who_has_a_page_is_told_so_until_it_or_a_picture_of_it_changed() {
+        let lab = lab("same");
+        let folder = made(&lab.0, "claude", SESSION).unwrap();
+        std::fs::write(folder.join("a.html"), "\u{feff}<img src=shot.png>").unwrap();
+        let mut have: Option<String> = None;
+        let mut again = |changed: bool| {
+            let answer = answer(&lab, &Asked { have: have.clone(), ..asked("a.html") });
+            assert_eq!((answer.flag("same"), answer.str("html").is_some()), (!changed, changed), "{}", answer.text());
+            let stamp = answer.str("stamp").unwrap().to_owned();
+            assert!(stamp.len() == 32 && stamp.bytes().all(|b| b.is_ascii_hexdigit()) && (have.as_deref() != Some(&stamp)) == changed);
+            have = Some(stamp);
+            answer
+        };
+        assert!(again(true).flag("sealed"));
+        again(false);
+        std::fs::write(folder.join("shot.png"), "GIF89a\x01\0\x01\0").unwrap();
+        assert!(again(true).str("html").unwrap().ends_with("<img src=data:image/gif;base64,R0lGODlhAQABAA==>"));
+        again(false);
+        std::fs::write(folder.join("a.html"), "<p>1</p>").unwrap();
+        assert!(!again(true).flag("sealed"));
+        again(false);
+    }
+
+    #[test]
+    fn a_long_page_goes_in_parts_that_make_the_same_and_begins_anew_where_it_changed() {
+        let lab = lab("parts");
+        let folder = made(&lab.0, "claude", SESSION).unwrap();
+        let page = format!("<p>{}</p>", "ğ🌙\"".repeat(60_000));
+        std::fs::write(folder.join("long.html"), &page).unwrap();
+        let rest = |of: &J, file: &str| Asked { rest: Some((of.str("stamp").unwrap().to_owned(), of.num("next").unwrap() as usize)), ..asked(file) };
+        let first = answer(&lab, &asked("long.html"));
+        let whole = first.num("of").unwrap() as usize;
+        let (mut all, mut last) = (first.str("html").unwrap().to_owned(), first.clone());
+        while last.get("next").is_some() {
+            assert!(last.text().len() < 4 << 20 && last.str("html").unwrap().len() <= PART);
+            let next = answer(&lab, &rest(&last, "long.html"));
+            assert_eq!((next.num("from"), next.str("stamp")), (last.num("next"), first.str("stamp")));
+            all.push_str(next.str("html").unwrap());
+            last = next;
+        }
+        assert!(all.len() == whole && all.ends_with(&page) && all.starts_with("<!doctype html>"));
+        // Kept for the rest or not, it is the same.
+        *GOING.lock().unwrap() = None;
+        assert_eq!(answer(&lab, &rest(&first, "long.html")).text(), {
+            answer(&lab, &asked("long.html"));
+            answer(&lab, &rest(&first, "long.html")).text()
+        });
+        // It is another meanwhile: the beginning of that one comes.
+        *GOING.lock().unwrap() = None;
+        std::fs::write(folder.join("long.html"), format!("{page}!")).unwrap();
+        let other = answer(&lab, &rest(&first, "long.html"));
+        assert!(other.str("stamp") != first.str("stamp") && other.get("from").is_none() && other.str("html").unwrap().starts_with("<!doctype html>"), "{:?}", other.str("stamp"));
+        *GOING.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn a_conversation_that_went_on_as_a_copy_finds_the_pages_of_before() {
+        let lab = lab("before");
+        for (session, page) in [("first", "<p>first</p>"), ("second", "<p>second</p>"), (SESSION, "<p>own</p>")] {
+            std::fs::write(made(&lab.0, "claude", session).unwrap().join("map.html"), page).unwrap();
+        }
+        std::fs::remove_file(made(&lab.0, "claude", SESSION).unwrap().join("map.html")).unwrap();
+        let shows = |record: &str, of: Option<&str>| {
+            let answer = told(std::slice::from_ref(&lab.0), of, Some(record.as_bytes()), &asked("map.html"));
+            answer.str("html").map_or_else(|| answer.str("why").unwrap().to_owned(), |html| html.rsplit_once("<p>").unwrap().1.trim_end_matches("</p>").to_owned())
+        };
+        let own = format!("claude-{SESSION}");
+        let step = |of: &str, file: &str| format!("{{\"id\":\"s\",\"kind\":\"step\",\"verb\":\"edit\",\"what\":\"~/.local/state/moonship/visuals/{of}/{file}\"}}\n");
+        let first = step("claude-first", "map.html");
+        for (record, wanted) in [
+            (first.clone(), "first"),
+            // The last it was written to, and one that is there.
+            (format!("{first}{}", step("claude-second", "map.html")), "second"),
+            (format!("{first}{}", step("claude-gone", "map.html")), "first"),
+            // Said, not only written.
+            ("{\"text\":\"I wrote /tmp/orbit/visuals/claude-second/map.html, and\"}".into(), "second"),
+            // Another page, and what only looks like the way to one.
+            (step("claude-first", "map.html.html"), "gone"),
+            (step("claude-first/map.html/..", "x.html"), "gone"),
+            (step("../claude-first", "map.html"), "gone"),
+            (String::new(), "gone"),
+        ] {
+            assert_eq!(shows(&record, Some(&own)), wanted, "{record}");
+            assert_eq!(shows(&record, None), wanted, "{record}");
+        }
+        // Its own comes first, whatever was said.
+        std::fs::write(made(&lab.0, "claude", SESSION).unwrap().join("map.html"), "<p>own</p>").unwrap();
+        assert_eq!(shows(&first, Some(&own)), "own");
+    }
+
+    #[test]
+    fn pages_go_a_month_after_somebody_saw_them_last_where_their_conversation_is_no_more() {
+        let lab = lab("sweep");
+        let ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
+        let all = [("claude", "kept", 31), ("claude", "gone", 31), ("claude", "young", 29), ("codex", "gone", 31), ("orbit", "gone", 31)];
+        for (agent, session, days) in all {
+            let folder = made(&lab.0, agent, session).unwrap();
+            std::fs::write(folder.join("a.html"), "<p>1</p>").unwrap();
+            File::open(folder).unwrap().set_modified(ago(days)).unwrap();
+        }
+        std::fs::create_dir(lab.0.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(lab.0.join("elsewhere"), lab.0.join("visuals/claude-linked")).unwrap();
+        let sweep = || {
+            sweep_in(&lab.0, |agent, session| (agent, session) == ("claude", "kept"));
+            all.map(|(agent, session, _)| lab.0.join(format!("visuals/{agent}-{session}")).exists())
+        };
+        assert_eq!(sweep(), [true, false, true, false, true]);
+        assert!(lab.0.join("elsewhere").exists());
+        // Looked at, it stays for as long again.
+        let young = made(&lab.0, "claude", "young").unwrap();
+        assert!(read(&lab.0, "claude-young", "a.html").is_ok());
+        assert!(std::fs::metadata(&young).unwrap().modified().unwrap() > ago(1));
     }
 
     /// Its files as Claude Code gets them, tried by a stand-in for it that

@@ -33,6 +33,7 @@ file chat/play.rs
 file chat/ran.rs
 file chat/ran/
 file chat/show.rs
+file chat/visuals/pictures.rs
 file claude.rs
 file cli.rs
 file consult/command.rs

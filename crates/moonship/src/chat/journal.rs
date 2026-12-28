@@ -377,11 +377,33 @@ impl Journal {
         self.file.try_clone().ok()
     }
 
+    /// The same, to be read apart from this program, which writes on.
+    pub fn so_far(&self) -> io::Result<SoFar> {
+        Ok(SoFar { file: self.file.try_clone()?, at: 0, end: self.end })
+    }
+
     /// The item whose line is at `place`.
     pub fn read(&self, place: (u64, u32)) -> Option<J> {
         let mut bytes = vec![0; place.1 as usize];
         self.file.read_exact_at(&mut bytes, place.0).ok()?;
         J::parse(std::str::from_utf8(&bytes).ok()?)
+    }
+}
+
+/// What a journal had when it was asked for, from its beginning.
+#[derive(Debug)]
+pub struct SoFar {
+    file: File,
+    at: u64,
+    end: u64,
+}
+
+impl Read for SoFar {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let most = into.len().min(usize::try_from(self.end - self.at).unwrap_or(usize::MAX));
+        let read = self.file.read_at(&mut into[..most], self.at)?;
+        self.at += read as u64;
+        Ok(read)
     }
 }
 
@@ -458,6 +480,25 @@ mod tests {
         drop(journal);
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(read, (Some(("claude".into(), "b".into())), None));
+    }
+
+    #[test]
+    fn what_was_kept_so_far_is_read_while_more_is_written() {
+        let folder = std::env::temp_dir().join(format!("ms-journal-so-far-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut journal = Journal::create(&folder.join(format!("{}.jsonl", "a".repeat(32))), &J::obj().with("agent", "claude")).unwrap();
+        journal.append(r#"{"id":"u-1","kind":"user","at":1}"#, false).unwrap();
+        let mut so_far = journal.so_far().unwrap();
+        journal.append(r#"{"id":"u-2","kind":"user","at":2}"#, false).unwrap();
+        let mut read = String::new();
+        so_far.read_to_string(&mut read).unwrap();
+        // Both are written on and read whole after it.
+        journal.append(r#"{"id":"u-3","kind":"user","at":3}"#, false).unwrap();
+        let mut all = String::new();
+        journal.so_far().unwrap().read_to_string(&mut all).unwrap();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(read.ends_with("{\"id\":\"u-1\",\"kind\":\"user\",\"at\":1}\n") && read.lines().count() == 2, "{read}");
+        assert_eq!(all.lines().map(|line| J::parse(line).unwrap().str("id").unwrap_or("-").to_owned()).collect::<Vec<_>>(), ["-", "u-1", "u-2", "u-3"]);
     }
 
     #[test]

@@ -122,7 +122,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   lies directly in there is written, changed and read without a question, a link or a second name of another file never,
   and not where a rule, a hook or another mod of the person's asks. In plan mode there is no page: the skill says so, and
   nobody is asked. The answer names the page on a line of its own, `::moonship-visual{file="latency-7c1e.html"
-  title="Latency by region"}`, and the Terminal shows "[Page in the chat: Latency by region]" there.
+  title="Latency by region"}`, and the Terminal shows "[Page in the chat: Latency by region]" there. What clients make of
+  such a line, and how they get the page, stands under "A page in an answer".
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and none
@@ -472,7 +473,7 @@ when it already holds a part of this chat; `by` is how its answers are signed, e
 answers with
 
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit",
-     "clock":1797…,"paths":true,"find":true}
+     "clock":1797…,"paths":true,"find":true,"visuals":true}
 
 (`clock` is the time by the program's computer, 0.48: a client whose own differs by more than a second counts what is told
 as "since then" by that one) and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
@@ -1229,6 +1230,54 @@ agent works is looked at from the next stretch on, and goes back as far as that;
   and Undo brings it again. A copy of the conversation that a going back opened has the stretches of the turns it came
   with.
 
+### A page in an answer
+
+An answer (`text`) may show a page (0.51): a chart, a table that sorts, a mock-up, which an agent wrote as an HTML file into
+the folder of its conversation's pages. It names it on a line of its own, and the text stays as the agent wrote it, with that
+line: each client reads it there.
+
+    ::moonship-visual{file="latency-7c1e.html" title="Latency by region"}
+
+It is such a line where all of this holds, and words like any other else:
+
+- It is the whole line, with at most three spaces before it and blanks behind, at most 512 characters, and stands in the
+  answer itself, in no list, quote or block of code. The first eight of an answer count.
+- Between the braces stands `name="value"`, with blanks between two. Names are `[a-z]+`; one given twice makes it words, and
+  one nobody knows is passed over. A value holds no quote, backslash or control character.
+- `file` is a name, never a path: 1 to 128 characters, the first a letter or digit of any script, then those, `.`, `_` and
+  `-`, with `.html` at the end and no `..`. None that Windows keeps for devices. `title` may be missing: then it is the
+  file's name without its end.
+
+While the words still come, a last line that may become one is held back. Where an answer is copied, quoted, read aloud, told
+in a list or by a notification, the line is left out with one blank line beside it; in an export it is
+`[Page: Latency by region]`. `crates/moonship/tests/markdown/pages.json` has what every client makes of which text.
+
+A client asks for the page with `visual`, below, and is given the whole document, ready for a view of the web: nobody adds a
+policy or a style to it. Its page is the one in the folder of this conversation, or, where that has none of the name, the last
+that a step of it names: a conversation that went on as a copy shows the pages of the one it was. It is never read through a
+link. A folder of pages goes thirty days after somebody saw one of them last, once its conversation is kept nowhere any more.
+
+What a page can do, on every client:
+
+- It has no origin of its own, no cookies, nothing that is kept, no camera, microphone, place, clipboard or download; it sends
+  no form and opens no window.
+- It loads scripts, styles, fonts and pictures from `cdn.jsdelivr.net`, `unpkg.com`, `cdnjs.cloudflare.com`, `esm.sh`,
+  `fonts.googleapis.com` and `fonts.gstatic.com`, and asks for nothing else.
+- Pictures of the computer it was drawn on are in the document already, where its markup and its styles name them by a path:
+  at most 32, of 8 MB each and 16 MB in all. What is none by its bytes, and what is hidden, is not. A page that names one is
+  `sealed`, whether it is there or not: no script runs in it, and it loads nothing.
+- It goes nowhere: a client refuses all but its first load. A press on an `http(s)` link in it is the client's to follow, as
+  one in an answer, at most one a second; `#part` stays inside.
+
+Its colours are names, which have values for light and dark in the document: `--background`, `--foreground`, `--card`,
+`--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, each with the one of the words on it
+(`--card-foreground`), `--success`, `--warning`, `--info`, `--border`, `--input`, `--ring`, `--code-background`, `--chart-1` to
+`--chart-6`, with `--radius`, `--font-sans` and `--font-mono`. A client with colours of its own sets them as the text of
+`<style id="moonship-theme">`, `:root{color-scheme:dark;--background:#…;…}`, from a script world the page cannot reach, and
+nothing loads again. From there too it reads how high the page is, which the page is never asked: 160 points until that is
+known, then what it holds, at least 80 and at most 4,000 in a window and 1,600 on a phone, above which it scrolls inside. One
+that grew ten times in a row, each within half a second, grows no more.
+
 ### What a client asks
 
 Every request has a `key` the client makes up (a UUID; the program takes 1 to 96 letters, digits, `.`, `_`, `-`); the same
@@ -1438,6 +1487,22 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      and never opens one unasked. A `path` beside
                                                                      `several` is the one of just these words, where the
                                                                      turn worked on others of them only
+    {"key","do":"visual","file":"latency-7c1e.html","have"?:STAMP}   (0.51, where `hello` has "visuals") the page an answer
+                                                                     shows → {"re","visual":{"file","stamp","path",
+                                                                     "sealed":false,"html":"<!doctype html>…"}}: the whole
+                                                                     document, which nobody adds to. `stamp` is another
+                                                                     where the page or a picture in it changed; with the
+                                                                     one a client `have`s it gets {"file","stamp",
+                                                                     "same":true}. A long one comes in parts: `html` is its
+                                                                     beginning, `next` where the rest begins and `of` how
+                                                                     many bytes it has in all; asked with "stamp" and
+                                                                     "from":NEXT, until there is no `next`. An answer with
+                                                                     another `stamp` than asked for is the beginning of the
+                                                                     page as it is by now. {"file","why"} where there is
+                                                                     none: `gone`, also not yet: a client asks again after
+                                                                     1.5, 4 and 10 s; `large`, over 512 KB without its
+                                                                     pictures; `not-text`; `outside`, no name of a page's
+                                                                     or a link that leads elsewhere
     {"inside":true}                                                  this client speaks for a program in a Terminal:
                                                                      from then on it may read, send and stop only
     {"key","do":"commands"}                                          → {"re","commands":[{"name":"/review","about","hint"}]};

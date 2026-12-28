@@ -83,7 +83,7 @@ pub fn facts(bytes: &[u8]) -> Option<Facts> {
 
 /// The kind of a picture no model is shown as it is, by its own header,
 /// whatever it is said to be: HEIC and HEIF, AVIF, TIFF and BMP.
-fn unshown(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn unshown(bytes: &[u8]) -> Option<&'static str> {
     if bytes.get(4..8) == Some(b"ftyp") {
         // Its own name, and after a number those it goes by, too.
         let brands = bytes.get(8..(be32(bytes, 0)? as usize).min(bytes.len()))?.as_chunks::<4>().0;

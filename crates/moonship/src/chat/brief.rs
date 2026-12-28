@@ -123,7 +123,7 @@ fn turns(items: &[J]) -> Vec<Said> {
                         if !said.answered.is_empty() {
                             said.answered.push_str("\n\n");
                         }
-                        said.answered.push_str(item.str("text").unwrap_or_default());
+                        said.answered.push_str(&super::visuals::line::without(item.str("text").unwrap_or_default()));
                     }
                     "step" => said.steps += 1,
                     _ => {}
@@ -171,6 +171,15 @@ mod tests {
 
     fn item(json: &str) -> J {
         J::parse(json).unwrap()
+    }
+
+    #[test]
+    fn a_page_drawn_into_an_answer_is_no_word_of_it() {
+        let drew = |n: usize| item(&format!(r#"{{"id":"a{n}","kind":"text","turn":"t{n}","text":"Answer {n}:\n\n::moonship-visual{{file=\"a.html\" title=\"Latency\"}}\n\nThe north is slowest."}}"#));
+        let asked = |n: usize| item(&format!(r#"{{"id":"u{n}","kind":"user","text":"Question {n}."}}"#));
+        let items: Vec<J> = (0..5).flat_map(|n| [asked(n), item(&format!(r#"{{"id":"t{n}","kind":"turn"}}"#)), drew(n)]).collect();
+        let brief = brief("Claude Code", "/work", &items);
+        assert!(!brief.contains("moonship-visual") && brief.contains("Answer 4:\n\nThe north is slowest."), "{brief}");
     }
 
     #[test]

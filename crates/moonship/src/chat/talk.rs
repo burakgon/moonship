@@ -865,7 +865,7 @@ impl Talk {
             let item = e.item.as_ref().filter(|i| i.get("in").is_none())?;
             (kind == "text" || item.str("tone") == Some("bad")).then(|| item.str(field).map(str::to_owned)).flatten()
         })?;
-        let line = super::show::sentence(&said);
+        let line = super::show::sentence(&if kind == "text" { super::visuals::line::without(&said) } else { said.into() });
         (!line.is_empty()).then_some(line)
     }
 
@@ -2102,6 +2102,7 @@ impl Talk {
             .with("folder", self.head.str("folder").unwrap_or_default())
             .with("clock", js::now_ms())
             .with("paths", true)
+            .with("visuals", true)
             .with("find", true);
         // A copy of another chat says of which, and how (0.29).
         let mut head = head;
@@ -2253,11 +2254,11 @@ impl Talk {
         };
         let request = instead.as_ref().unwrap_or(request);
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "look");
+        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "visual" | "look");
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "file" | "part") {
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part") {
             Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -2319,6 +2320,14 @@ impl Talk {
                         let (mut later, mut made) = (std::mem::take(&mut self.later), HashMap::new());
                         super::paths::ask(&mut later, &key, request, self.journal.beside(), &self.names, |id| self.named_in(id, &mut made));
                         self.later = later;
+                    }
+                    return String::new();
+                }
+                "visual" => {
+                    if !self.later.waits(&key) {
+                        let (agent, session) = (self.head.str("agent").unwrap_or_default(), driver.conversation());
+                        let session = session.as_deref().or(self.head.str("session")).unwrap_or_default();
+                        super::visuals::ask(&mut self.later, &key, request, agent, session, self.journal.so_far().ok());
                     }
                     return String::new();
                 }
@@ -3946,6 +3955,20 @@ mod tests {
         assert_eq!(t.item("i5").unwrap().str("state"), Some("gone"));
         assert_eq!(t.item("i1").unwrap().str("end"), Some("stopped"));
         assert_eq!(t.state().str("phase"), Some("quiet"));
+    }
+
+    #[test]
+    fn the_list_says_what_an_answer_says_beside_its_page() {
+        for (text, says) in [
+            (r#"::moonship-visual{file=\"a.html\" title=\"Latency\"}\n\nThe north is slowest. The rest is fine."#, Some("The north is slowest.")),
+            (r#"::moonship-visual{file=\"a.html\" title=\"Latency\"}"#, None),
+        ] {
+            let mut t = talk("page");
+            t.put(request(r#"{"id":"i1","kind":"turn","began":1}"#));
+            t.put(request(&format!(r#"{{"id":"i2","kind":"text","text":"{text}"}}"#)));
+            t.apply(Event::Ended("done"), &mut Taker::default());
+            assert_eq!(t.last_words().as_deref(), says, "{text}");
+        }
     }
 
     #[test]

@@ -361,7 +361,7 @@ fn render_alone(item: &J) -> Option<String> {
             };
             format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(&state))
         }
-        "text" if !item.flag("open") => format!("\n{text}"),
+        "text" if !item.flag("open") => format!("\n{}", super::visuals::line::told(&text)),
         "thought" if !item.flag("open") => dim(&format!("  Thought: {}", text.lines().next().unwrap_or_default())),
         "step" if item.str("state") != Some("doing") => {
             let mut line = format!("  {} {}", item.str("title").unwrap_or("Step"), clean(item.str("what").unwrap_or_default()));
@@ -552,6 +552,13 @@ mod tests {
         assert!(!says(&counted) && !says(&ended));
         // How it ended is news.
         assert!(says(&counted.with("end", "stopped")));
+    }
+
+    /// A Terminal draws no page: the words name it, as in an export.
+    #[test]
+    fn a_page_in_an_answer_is_read_by_its_title() {
+        let answer = J::obj().with("id", "i1").with("kind", "text").with("text", "Here:\n\n::moonship-visual{file=\"a.html\" title=\"Latency by region\"}\n\nThe north is slowest.");
+        assert_eq!(render(&answer).unwrap(), "\nHere:\n\n[Page: Latency by region]\n\nThe north is slowest.");
     }
 
     /// `moonship chat read` says of a turn what the windows and phones say
