@@ -45,6 +45,7 @@ pub use going_on::WORDS;
 pub mod now;
 mod pulls;
 mod ran;
+mod remembers;
 mod replies;
 mod secret;
 pub use secret::{LONGEST, STANDS};
@@ -1021,6 +1022,7 @@ impl Talk {
         let item = self.name_pictures(item);
         let listed = listed::Beside::of(&item);
         let Some(item) = self.normalize(item) else { return false };
+        let item = self.remembers(item);
         let item = self.joined(self.helped(item));
         let item = self.subagents.keeps(item);
         let item = self.knows_still(item);

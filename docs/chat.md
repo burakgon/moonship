@@ -1036,6 +1036,11 @@ program's clock. One read back from a record that does not say has none.
             are besides; `done` and `of` are how the list stood then, and in the whole `item` `"list"` has all of it as
             `"tasks":[{"text","state"}]`. What changes with nothing else done in between is one step, told anew. The list
             itself is the `plan`, below, and stands as it is now.
+            **An edit of what the agent knows from then on** (0.52) has `"memory":{"line"?:"Release notes are written in English."}`:
+            Claude Code's `CLAUDE.md`, `CLAUDE.local.md`, a rule in `.claude/rules` or one of its notes on the project, for
+            another agent its own such file. `line` is the first line that is new, in plain words; none where it only lost
+            some, or its lines are not kept. A client says "Remembered: …", else "Memory changed", and leads to what the
+            agent knows (`look` at `memory`).
     ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"where"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
