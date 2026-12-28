@@ -134,6 +134,112 @@ internal class PhonesFiveTest {
         assertEquals(asks.joinToString(" | "), 1, asks.count { "make install" in it })
     }
 
+    /** The page as it looks, from its top, as its agent took a picture of it: as wide as a computer shows one. */
+    private fun webPage(): ByteArray {
+        lateinit var web: android.webkit.WebView
+        val done = java.util.concurrent.CountDownLatch(1)
+        val (wide, high) = 1280 to 800
+        ui.runOnUiThread {
+            web = android.webkit.WebView(ui.activity)
+            web.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
+            web.webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(view: android.webkit.WebView, url: String) =
+                    view.postVisualStateCallback(1, object : android.webkit.WebView.VisualStateCallback() { override fun onComplete(id: Long) = done.countDown() })
+            }
+            web.setInitialScale(100)
+            web.measure(android.view.View.MeasureSpec.makeMeasureSpec(wide, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(high, android.view.View.MeasureSpec.EXACTLY))
+            web.layout(0, 0, wide, high)
+            web.loadDataWithBaseURL(null, """<!doctype html><style>body{margin:0;font:22px sans-serif;background:#f6f7fb;color:#1c1c1e}header{background:#1f3a8a;color:#fff;padding:28px 48px;font-size:40px;font-weight:700}
+                main{padding:36px 48px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:28px}article{background:#fff;border-radius:18px;padding:28px;height:230px}article b{display:block;font-size:64px;color:#0f8f7e}</style>
+                <header>Hava Durumu</header><main>${listOf("Pazartesi" to 14, "Salı" to 17, "Çarşamba" to 12, "Perşembe" to 9, "Cuma" to 11, "Cumartesi" to 16).joinToString("") { (day, warm) -> "<article>$day<b>$warm°</b>Parçalı bulutlu</article>" }}</main>""",
+                "text/html", "utf-8", null)
+        }
+        assertTrue("the page is drawn", done.await(15, java.util.concurrent.TimeUnit.SECONDS))
+        val image = Bitmap.createBitmap(wide, high, Bitmap.Config.ARGB_8888)
+        ui.runOnUiThread { web.draw(android.graphics.Canvas(image)); web.destroy() }
+        return java.io.ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    @Test fun theSmallPageShowsWhatItsAgentSaw() {
+        val seen = webPage()
+        stage.draw(follows = true)
+        stage.chat.picture = seen
+        fun step(id: String, at: Int, verb: String, what: String, more: String = "") = item("""{"id":"$id","kind":"step","turn":"t","at":$at,"verb":"$verb","state":"done","title":"Ran","what":"$what"$more}""")
+        val pictures = ""","pictures":[{"name":"page.png","w":1280,"h":800,"bytes":${seen.size}}]"""
+        stage.main { stage.chat.tells(user, turn, step("s1", 2, "run", "moonship browser open localhost:5173", ""","out":"4""""), step("s2", 3, "run", "moonship browser screenshot 4 /tmp/page.png"),
+            step("s3", 4, "read", "/tmp/page.png", pictures), more = ChatStage.phase("working")) }
+        stage.seen("little-page")
+        ui.waitUntil("its picture is asked for", 5_000) { stage.chat.heard("picture").isNotEmpty() }
+        // The colour of the page's own head, where the globe and the address stood before.
+        ui.waitUntil("the picture stands there", 10_000) {
+            val at = ui.onNodeWithTag("little-page").fetchSemanticsNode().boundsInWindow
+            val all = ui.picture()
+            val color = all.getPixel((at.left + at.width * .7f).toInt(), (at.top + at.height * .06f).toInt())
+            all.recycle()
+            android.graphics.Color.blue(color) in 125..150 && android.graphics.Color.red(color) in 20..45
+        }
+        stage.shows("little-seen", *ChatStage.LOOKS, ChatStage.WIDE, ChatStage.WIDE_DARK)
+    }
+
+    /** What each of them said last is asked in its own chat, over a line that lasts as long as the answer takes. */
+    @Test fun whatEachSaidLastIsAskedInItsChat() {
+        lateinit var chat: ToldChat
+        lateinit var wire: ToldWire
+        val heard = java.util.Collections.synchronizedList(ArrayList<Pair<Int, JSONObject>>())
+        val settings = Preferences(ui.activity)
+        val whos = listOf("Claude" to "claude", "Codex" to "codex", "Pi" to "pi", "Antigravity" to "agy")
+        val long = "The login is **fixed**: the session is kept now. " + "It is kept in the store of the app. ".repeat(900)
+        val gone = java.util.concurrent.atomic.AtomicBoolean()
+        ui.runOnUiThread {
+            chat = ToldChat(ui.activity, "queue", follows = true)
+            val host = chat.host
+            wire = ToldWire({ terminal, request ->
+                heard += terminal to request
+                when {
+                    terminal == 99 -> throw ToldWire.No("This chat is busy with its start.")
+                    request.has("hello") -> JSONObject().put("hello", 1).put("version", "0.53.0").put("chat", "9f").put("agent", "claude").put("name", "Claude Code").put("folder", "/orbit").put("epoch", "k")
+                    terminal == 98 -> JSONObject().put("error", "Nothing was said in it yet.")
+                    terminal == 97 -> JSONObject().put("brief", "Login fix")
+                    // It is on its way as the line is lost.
+                    !gone.get() -> null
+                    else -> JSONObject().put("brief", "Login fix").put("last", JSONObject().put("answer", long.take(8_000)).put("ran", "12 tests passed").put("well", true))
+                }
+            }) { _, words ->
+                if (words.first() == "abreast") """{"version":1,"workspaces":[${listOf("a", "b", "c", "d").joinToString(",") { """{"id":"$it","name":"Login fix","files":1,"added":3,"removed":1}""" }}]}""" else throw ToldWire.No("Busy.")
+            }
+            val bridge = wire.bridge()
+            bridge.start()
+            host.now("link", Connected("told", bridge = bridge))
+            val tabs = listOf(chat.session.id, 98, 97, 99)
+            host.projects.take(ProjectListing(listOf("a", "b", "c", "d").mapIndexed { n, id ->
+                WorkspaceInfo(id, "orbit", "/orbit", "Login fix · ${whos[n].first}", "/ws/$id", id, listOf(tabs[n]), git = true, deletable = true, abreast = "k") }, shelves = true))
+            tabs.forEachIndexed { n, id -> host.facts[id] = Facts(id, "Login fix", program = whos[n].second, app = whos[n].second, status = "idle", conversation = true); host.sessions.getOrPut(id) { Session(host, id) } }
+            host.now("sidebar", host.sidebar.copy(rows = tabs.map { Pane.Terminal(it) }, talks = mapOf(chat.session.id to "a-talk", 98 to "b-talk", 97 to "c-talk", 99 to "d-talk")))
+            chat.isThere()
+        }
+        val page = ui.runOnUiThread<AbreastPage> { AbreastPage(chat.host, chat.session.id) }
+        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { CompositionLocalProvider(LocalFleet provides chat.fleet) { AbreastScreen(chat.fleet, page) } } } }
+        ui.waitUntil("each says why it has none", 10_000) { page.said.size == 3 && heard.any { it.first == chat.session.id && it.second.has("do") } }
+        assertEquals(AbreastPage.Said.Told(ChatLast("", null, false)), page.said["b"])
+        assertEquals(AbreastPage.Said.Not(R.string.abreast_untold), page.said["c"])
+        assertEquals("in the computer's words", AbreastPage.Said.Not(theirs = "This chat is busy with its start."), page.said["d"])
+        assertEquals("only the one that has yet to answer is open", listOf(chat.session.id), wire.talks)
+        gone.set(true)
+        wire.hangsUp()
+        ui.waitUntil("the line was lost", 5_000) { page.said["a"] is AbreastPage.Said.Not }
+        ui.runOnUiThread { chat.away(true) }
+        ui.waitForIdle()
+        ui.runOnUiThread { chat.away(false) }
+        ui.waitUntil("it is asked once more as the computer is there again", 10_000) { page.said["a"] is AbreastPage.Said.Told }
+        assertTrue(reads("The login is fixed: the session is kept now.") && reads("12 tests passed"))
+        ui.waitUntil("no line stays open", 5_000) { wire.talks.isEmpty() }
+        val asked = heard.filter { it.first == chat.session.id }.map { it.second }
+        assertEquals(listOf("hello", "brief", "hello", "brief"), asked.map { it.optString("do", "hello") })
+        assertTrue("no more of it than needed", asked.filter { it.has("hello") }.all { it.getInt("last") == 1 })
+        assertTrue("meant for the conversation that is there", asked.filter { it.has("do") }.all { it.getString("for") == "a-talk" })
+        keeps("together-last")
+    }
+
     /** Several agents on one task: the line over the field, the page of all of them, and what is asked before one is kept. */
     @Test fun oneOfSeveralIsKept() {
         lateinit var chat: ToldChat

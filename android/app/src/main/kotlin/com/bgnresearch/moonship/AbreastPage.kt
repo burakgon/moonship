@@ -149,6 +149,9 @@ internal class AbreastPage(val host: Computer, val terminal: Int) : TaskPanel() 
         try {
             line.connect { opening, receive, end -> bridge.chat(terminal, opening, receive, end) }
             return withTimeout(PATIENCE) { ChatLast.of(line.brief()) }
+        } catch (error: LinkException) {
+            // There is no chat to be had, and the computer said why.
+            throw line.refused?.let { ChatRefusal(it, null) } ?: error
         } finally { line.close() }
     }
 
@@ -221,8 +224,9 @@ internal fun AbreastScreen(fleet: Fleet, page: AbreastPage) {
             } while (page.ones.any { page.at(it.first) == AbreastAt.Works } || page.changed == null)
         }
     }
-    // Asked as the page opens, and once more as a turn ends: what it said last is something else then.
-    for ((id, at) in works) androidx.compose.runtime.key(id) { LaunchedEffect(at == AbreastAt.Works) { page.asks(id); if (at != AbreastAt.Works && page.changed != null) page.counts() } }
+    // Asked as the page opens, once more as a turn ends, for what it said last is something else then, and as the computer is there again.
+    val there = page.host.interactive
+    for ((id, at) in works) androidx.compose.runtime.key(id) { LaunchedEffect(at == AbreastAt.Works, there) { if (there || page.said[id] == null) page.asks(id); if (at != AbreastAt.Works && page.changed != null) page.counts() } }
     val (common, whos) = toldApart(page.ones.map { it.second })
     val back: () -> Unit = { fleet.back() }
     val leaves: () -> Unit = { if (fleet.panel === page) fleet.back() }
