@@ -198,6 +198,10 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
     var form: JSONObject?
         get() = one("form") { it }
         set(value) = put("form", value)
+    /** The card whose page was opened from here: Done answers it, and not a second time to that page. */
+    var page: String?
+        get() = store["page.$id"]
+        set(value) { store["page.$id"] = value }
     /** What was noted on the plans of this chat. */
     var plans: PlanBook
         get() = one("plans", PlanBook::of) ?: PlanBook()
@@ -227,7 +231,7 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
         /** By which names what a person wrote is kept, */
         private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions", "form", "plans")
         /** and what is known of it. */
-        private val BESIDE = listOf("agreed", "synced", "told", "run", "shot")
+        private val BESIDE = listOf("agreed", "synced", "told", "run", "shot", "page")
 
         /** The chats in which something was said in this [run] of [computer] that has not gone. */
         fun said(store: ChatStore, computer: String, run: String): List<String> =

@@ -275,6 +275,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val asked = open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Question }
         val wait = keeper.told(asked?.item?.id, asked?.print, ::given, field)
         card = askedCard(open, card, keeper.lingeringId())
+        if (opened != null && open.none { it.id == opened }) opened = null
         formed(open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Form })
         turned()
         showOwn()
@@ -377,9 +378,16 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     /** The form that is asked, in sight or behind another card, as far as it is filled in here. */
     var form by mutableStateOf<FormFill?>(null)
         private set
-    /** The one that is open to be filled in, and the page that was opened from here, each by its card. */
+    /** The one that is open to be filled in, by its card. */
     var fills by mutableStateOf<String?>(null)
-    var opened by mutableStateOf<String?>(null)
+    private var page by mutableStateOf(keep.page)
+    /** The page that was opened from here, by its card: also after the app was ended while one signs in there. */
+    var opened: String?
+        get() = page
+        set(value) {
+            page = value
+            keep.page = value
+        }
 
     /** The same form asked again under another id goes on as it was left, and one that is over is kept no more. */
     private fun formed(card: ChatAsk.Form?) {

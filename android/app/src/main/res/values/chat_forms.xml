@@ -13,6 +13,8 @@
     <!-- Why a field cannot go as it stands. -->
     <string name="form_needed">This is needed.</string>
     <string name="form_no_number">This is no number.</string>
+    <!-- "1,000" may be a thousand or a one. -->
+    <string name="form_no_thousands">Write it without separators for the thousands.</string>
     <string name="form_no_whole">Only a whole number fits here.</string>
     <string name="form_min">At least %1$s.</string>
     <string name="form_max">At most %1$s.</string>

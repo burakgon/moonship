@@ -95,6 +95,23 @@ class ChatFormTest {
         assertTrue(form.ready())
     }
 
+    /** "1,000" went as 1, and nobody was told. */
+    @Test fun aSeparatorOfTheThousandsIsNoDecimalPoint() {
+        for (text in listOf("1,000", "10,000", "100,000", "-1,000", "1.500", "12.500")) assertNull(text, FormFill.number(text, whole = true, decimal = '.'))
+        assertEquals("as this phone writes a part of one", listOf(1.5, null), listOf("1.500", "1,500").map { FormFill.number(it, decimal = '.') })
+        assertEquals(listOf(null, 1.5), listOf("1.500", "1,500").map { FormFill.number(it, decimal = ',') })
+        assertEquals("nothing but a part of one", listOf(2.5, 2.5, 0.125, 0.125, 1.25, 1234.567, 1000.0), listOf("2,5", "2.5", "0,125", "0.125", "1,25", "1234,567", "1000").map { FormFill.number(it, decimal = '.') })
+        val form = fill("""{"id":"n","name":"Limit","type":"whole"}""", """{"id":"p","name":"Price","type":"number","value":1.125}""")
+        for (text in listOf("1,000", "1.500", "1,000,000", "1 000", "1.000,50")) {
+            form.write("n", text)
+            assertEquals(text, Say.of(R.string.form_no_thousands), form.wrong(form.field("n")))
+            assertFalse(form.form().has("n"))
+        }
+        form.write("n", "1000")
+        assertTrue(form.ready())
+        assertEquals("the server's own number is what it wrote, however this phone writes them", mapOf<String, Any>("n" to 1000L, "p" to 1.125), form.told())
+    }
+
     @Test fun aFormIsKeptAsItWasLeftThroughTheAppsEndAndGoesOnce() = test {
         val fields = arrayOf("""{"id":"t","name":"Title","type":"text","needed":true}""", """{"id":"y","name":"Tell the team","type":"yes"}""")
         val before = phone()
@@ -170,6 +187,15 @@ class ChatFormTest {
         phone.asks.answer(phone.asks.card!!.item, ChatAsk.DONE)
         settled()
         assertEquals("done", program.did("answer").last().getString("choice"))
+        // One signs in there, and the app is ended meanwhile: Done is there still, and opening it once more is not asked for.
+        program.set(link("q6", "https://orbit.example/authorize"))
+        phone.asks.opened = "q6"
+        program.lose()
+        val again = phone(phone.store)
+        assertEquals("q6", again.asks.opened)
+        program.over("q6")
+        assertNull("gone with its card", again.asks.opened)
+        assertNull(again.store["page.ada.9f"])
         // A name that only looks like another shows as what it is; and what is no page of the web cannot be opened.
         assertEquals("xn--rbit-4qa.example", ChatAsk.Link(told(link("q4", "https://örbit.example/"))).site?.authority)
         for (url in listOf("file:///etc/hosts", "javascript:alert(1)", "https://" + "a".repeat(9_000), "")) assertNull(url.take(20), ChatAsk.Link(told(link("q5", url))).site)

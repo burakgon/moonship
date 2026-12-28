@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.net.URI
+import java.text.DecimalFormatSymbols
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -71,6 +72,10 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
 
     private fun given(field: FormField): List<String> = if (field.of.written) listOfNotNull(words(field).text.toString().trim().ifEmpty { null }) else picked(field)
 
+    /** The number in [field], as it is sent. One that the server put there reads as it wrote it. */
+    private fun number(field: FormField, one: String): Double? =
+        if (one == field.value.firstOrNull()) one.toDoubleOrNull()?.takeIf { it.isFinite() } else number(one, whole = field.of == FormField.Of.Whole)
+
     /** What is wrong with [field] as it stands; nothing with one that may be left empty and is. */
     fun wrong(field: FormField): Say? {
         val given = given(field)
@@ -79,10 +84,10 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
         val one = given.first()
         return when (field.of) {
             FormField.Of.Number, FormField.Of.Whole -> {
-                val number = number(one)
+                val number = number(field, one)
                 val (min, max) = field.min to field.max
                 when {
-                    number == null -> Say.of(R.string.form_no_number)
+                    number == null -> Say.of(if (THOUSANDS.matches(one)) R.string.form_no_thousands else R.string.form_no_number)
                     field.of == FormField.Of.Whole && number % 1.0 != 0.0 -> Say.of(R.string.form_no_whole)
                     min != null && number < min -> Say.of(R.string.form_min, shown(min))
                     max != null && number > max -> Say.of(R.string.form_max, shown(max))
@@ -119,7 +124,7 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
             when (field.of) {
                 FormField.Of.Yes -> if (one != null || field.needed) put(field.id, one == "true")
                 FormField.Of.Many -> if (given.isNotEmpty() || field.needed) put(field.id, JSONArray(given))
-                FormField.Of.Number, FormField.Of.Whole -> one?.let(::number)?.let { put(field.id, if (it % 1.0 == 0.0 && kotlin.math.abs(it) < 1e15) it.toLong() else it) }
+                FormField.Of.Number, FormField.Of.Whole -> one?.let { number(field, it) }?.let { put(field.id, if (it % 1.0 == 0.0 && kotlin.math.abs(it) < 1e15) it.toLong() else it) }
                 else -> one?.let { put(field.id, it) }
             }
         }
@@ -141,8 +146,15 @@ internal class FormFill(val ask: ChatAsk.Form, kept: JSONObject? = null) {
 
         private val MAIL = Regex("[^\\s@]+@[^\\s@]+")
         private fun scheme(text: String): String? = try { URI(text).scheme } catch (_: java.net.URISyntaxException) { null }
-        /** As it is written anywhere: "2,5" is one too. */
-        fun number(text: String): Double? = text.replace(',', '.').takeIf { it.count { c -> c == '.' } <= 1 }?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        /** As it is written anywhere: "2,5" is one too. "1,000" is none: a thousand to one person and a one to another, and nobody would see which of them went. With three digits behind it only the
+         * phone's own [decimal] separator is taken for one, and not even that where a [whole] number is asked for. */
+        fun number(text: String, whole: Boolean = false, decimal: Char = DecimalFormatSymbols.getInstance().decimalSeparator): Double? = when {
+            THOUSAND.matches(text) && (whole || decimal !in text) -> null
+            else -> text.replace(',', '.').takeIf { it.count { c -> c == '.' } <= 1 }?.toDoubleOrNull()?.takeIf { it.isFinite() }
+        }
+        private val THOUSAND = Regex("[+-]?[1-9]\\d{0,2}[.,]\\d{3}")
+        /** Its thousands are set apart, or seem to be. */
+        private val THOUSANDS = Regex("[+-]?[1-9]\\d{0,2}([.,'’ \\u00a0\\u202f]\\d{3})+([.,]\\d+)?")
         private fun shown(number: Double) = if (number % 1.0 == 0.0 && kotlin.math.abs(number) < 1e15) number.toLong().toString() else number.toString()
     }
 }
