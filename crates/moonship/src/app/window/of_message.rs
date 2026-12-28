@@ -42,9 +42,21 @@ impl Viewer {
             Some(Hit::File(path, line)) => {
                 if let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {
                     if opens {
-                        menu.add("Open File", Offer::Said(terminal, Hit::File(path, line)));
+                        menu.add("Open File", Offer::Said(terminal, Hit::File(path.clone(), line)));
                     }
+                    // What the last turn that changed it did to it.
+                    if let Some((turn, n)) = self.talks.changed_last(&self.connection, terminal, &whole) {
+                        menu.add("Show in Changes", Offer::Said(terminal, Hit::Act(Does::FileThere(turn, n))));
+                    }
+                    if !self.connection.remote() && whole.starts_with('/') {
+                        menu.add(super::menu::REVEAL, Offer::ShowFile(whole.clone()));
+                    }
+                    menu.rule();
+                    let short = self.talks.path_within(&self.connection, terminal, &whole);
                     menu.add("Copy Path", Offer::Copy(whole));
+                    if let Some(short) = short {
+                        menu.add("Copy Relative Path", Offer::Copy(short));
+                    }
                 }
             }
             Some(hit) if pulls::of(&hit).is_some() => {

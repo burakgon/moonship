@@ -94,6 +94,8 @@ pub(super) enum Offer {
     Diff(String, String),
     Changed(String, String),
     CopyPath(String, String),
+    /// A file of this computer, where its folder shows it.
+    ShowFile(String),
     /// These files are discarded, once the person says so.
     Discard(String, Vec<String>),
     /// One file of a conflict settled one way.
@@ -1316,6 +1318,7 @@ impl Viewer {
             }
             Offer::Diff(of, path) => self.open_change(view, &of, Some(changes::Shown::File(path)), ""),
             Offer::Changed(of, path) => self.open_changed_file(view, &of, path),
+            Offer::ShowFile(path) => self.show_file(&path),
             Offer::CopyPath(of, path) => self.copy_changed_path(view, &of, &path),
             Offer::Discard(of, files) => self.discard_changes(view, &of, files),
             Offer::Settle(of, path, how) => self.settle_conflict(view, &of, path, how),

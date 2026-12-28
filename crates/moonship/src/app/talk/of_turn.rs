@@ -65,6 +65,18 @@ impl Talk {
         Some((if own { file.path } else { format!("{of}/{}", file.path) }, file.how != How::Gone))
     }
 
+    /// The last turn that changed the file at a whole path, and which of its
+    /// files that is.
+    pub fn changed_last(&self, whole: &str) -> Option<(String, usize)> {
+        let folder = self.folder();
+        let is = |file: &File| {
+            let of = if file.part.folder.is_empty() { folder } else { file.part.folder.trim_end_matches('/') };
+            whole.strip_prefix(of).and_then(|rest| rest.strip_prefix('/')) == Some(file.path.as_str())
+        };
+        let turns = self.conv.items.iter().rev().filter(|item| item.kind == "turn");
+        turns.take(200).find_map(|turn| Some((turn.id.clone(), files_of(&self.conv, &turn.id)?.named.iter().position(is)?)))
+    }
+
     fn want_file(&mut self, turn: &str, file: File, state: State) {
         self.wants.push(Want::Takeback(Ask::File { terminal: self.terminal, turn: turn.to_owned(), file: file.clone() }));
         self.opened.file.insert(turn.to_owned(), Shown { file, state });
@@ -194,6 +206,15 @@ mod tests {
         let rows = &talk.rows(700.).rows;
         let open = rows.iter().find(|row| matches!(row.body, Body::Named { open: true, .. })).map(words);
         (rows.iter().filter(|row| matches!(row.body, Body::Change { .. } | Body::Thought { .. })).map(|row| words(row).lines().last().unwrap_or_default().to_owned()).collect(), open)
+    }
+
+    #[test]
+    fn a_file_leads_to_the_last_turn_that_changed_it() {
+        let mut talk = chat();
+        hears(&mut talk, &[told(2, ("b1", "a1"), &["a.rs", "src/b.rs"]), told(3, ("b2", "a2"), &["src/b.rs"]).replace("\"t1\"", "\"t2\"").replace("x1", "x2")]);
+        let folder = talk.folder().to_owned();
+        let last = |path: &str| talk.changed_last(&format!("{folder}/{path}")).map(|(turn, n)| format!("{turn} {n}"));
+        assert_eq!([last("a.rs"), last("src/b.rs"), last("b.rs")], [Some("t1 0".into()), Some("t2 0".into()), None]);
     }
 
     #[test]

@@ -6530,8 +6530,8 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
     let mut app = open(&host);
     let plain = menu_on_first_words(&mut app, "talk-text i8");
     assert!(plain.iter().any(|item| item == "Copy") && !plain.iter().any(|item| item.contains("Link") || item.contains("Path")), "{plain:?}");
-    let with = |first: [&str; 2]| first.into_iter().map(str::to_owned).chain(plain.iter().cloned()).collect::<Vec<_>>();
-    assert_eq!(menu_on_first_words(&mut app, "talk-text i6"), with(["Open in Default Browser", "Copy Link"]));
+    let with = |first: &[&str]| first.iter().copied().map(str::to_owned).chain(plain.iter().cloned()).collect::<Vec<_>>();
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i6"), with(&["Open in Default Browser", "Copy Link"]));
     app.choose("Copy Link");
     until(|| app.ask("pasteboard").trim() == "ok https://example.com/notes");
     assert_eq!(app.ask("links").trim(), "ok", "copied, not opened");
@@ -6540,11 +6540,15 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
     until(|| app.ask("links").trim() == "ok https://example.com/notes");
     // Its name is a link from the moment it is drawn, and stays one as the
     // program answers.
-    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
+    let file = ["Open File", if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }, "Copy Path", "Copy Relative Path"];
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(&file));
+    app.choose("Copy Relative Path");
+    until(|| app.ask("pasteboard").trim() == "ok src/render.rs");
+    menu_on_first_words(&mut app, "talk-text i7");
     app.choose("Copy Path");
     until(|| app.ask("pasteboard").trim() == format!("ok {}/src/render.rs", folder.display()));
     see(&mut app, "\ntalk-file i7 ");
-    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(["Open File", "Copy Path"]));
+    assert_eq!(menu_on_first_words(&mut app, "talk-text i7"), with(&file));
 }
 
 /// What the agent of another computer names is of that computer: a server

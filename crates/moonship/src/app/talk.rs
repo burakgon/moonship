@@ -1396,6 +1396,19 @@ impl Talks {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.file_named(path))
     }
 
+    /// The last turn of the chat of `terminal` that changed the file at a
+    /// whole path, and which of its files that is.
+    pub fn changed_last(&self, route: &Connection, terminal: u32, whole: &str) -> Option<(String, usize)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.changed_last(whole)
+    }
+
+    /// The same path from the chat's folder, where it lies in that.
+    pub fn path_within(&self, route: &Connection, terminal: u32, whole: &str) -> Option<String> {
+        let talks = self.talks.borrow();
+        let folder = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?.folder();
+        whole.strip_prefix(folder)?.strip_prefix('/').filter(|short| !short.is_empty() && !folder.is_empty()).map(str::to_owned)
+    }
+
     /// What a menu over a picture of the chat of `terminal` offers, each with
     /// its key for `picked`.
     pub fn picture_offers(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Vec<(&'static str, String)> {
