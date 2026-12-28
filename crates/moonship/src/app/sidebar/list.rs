@@ -2669,6 +2669,31 @@ mod tests {
         assert_eq!(lit(&bar), Some(true));
     }
 
+    /// Going to what is in sight on another computer moves nothing in the
+    /// list: that one has the whole of the same window for it.
+    #[test]
+    fn the_list_stays_as_what_is_in_sight_on_another_computer_comes_in_front() {
+        let mut bar = long_list();
+        (1..=100).for_each(|id| agent(&mut bar, id, "idle", ""));
+        wrote(&mut bar, &(1..=100).map(|id| (id, 60 * u64::from(id))).collect::<Vec<_>>());
+        let mut there = listing(&[("ingest", "", "ingest", "main", &[1])]);
+        agent(&mut there, 1, "idle", "");
+        wrote(&mut there, &[(1, 60 * 20 + 30)]);
+        let other = there.group("workbench", "online", "12 ms");
+        bar.lay_out((1280, 800), 1.);
+        bar.groups_changed("local", vec![Group::local(), other.clone()]);
+        assert!(bar.scroll_list(-1000., true));
+        let row = |bar: &Bar| bar.list.places.iter().find(|place| matches!(place.kind, Kind::Agent(..)) && bar.list.entry(place.kind).is_some_and(|(group, _)| group.name == "workbench")).unwrap().rect;
+        let stood = (bar.list.scroll, row(&bar));
+        assert!(stood.1.y > bar.list_top() + 200 && stood.1.y + stood.1.height < bar.list_bottom() - 60, "{stood:?}");
+        let here = bar.group("local", "online", "");
+        there.inherit(&mut bar);
+        there.groups_changed("workbench", vec![here, other]);
+        there.lay_out((1280, 800), 1.);
+        assert!(there.list.places.iter().any(|place| there.in_front(place.kind)));
+        assert_eq!((there.list.scroll, row(&there)), stood);
+    }
+
     #[test]
     fn work_with_one_agent_is_one_row_and_a_branch_with_several_has_its_own_with_each_a_step_in_under_it() {
         let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[1, 2]), ("orbit", "/ws/plain", "Plain", "ms/plain", &[])]);

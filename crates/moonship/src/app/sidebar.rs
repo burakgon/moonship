@@ -827,6 +827,12 @@ impl Bar {
     /// What the window keeps when it turns to another computer: how its own
     /// parts stand. What is open there belongs to each computer.
     pub fn inherit(&mut self, old: &mut Bar) {
+        // It is the same window: what is in sight in the list, and what has to
+        // come there, is by how high that is.
+        if self.scale != old.scale {
+            self.widths = Widths::default();
+        }
+        (self.size, self.scale) = (old.size, old.scale);
         self.width = old.width;
         self.full_screen = old.full_screen;
         self.frame = old.frame.take();
