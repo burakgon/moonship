@@ -2616,11 +2616,16 @@ pub(super) fn model_name(id: &str) -> String {
 /// name `shown`.
 pub(super) fn model_option(value: &str, shown: &str, models: &[J]) -> J {
     let choice = |m: &J| {
-        let choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
-        match m.str("description") {
-            Some(about) => choice.with("about", about),
-            None => choice,
+        let mut choice = J::obj().with("id", m.str("value").unwrap_or_default()).with("name", m.str("displayName").unwrap_or_default());
+        if let Some(about) = m.str("description") {
+            choice.set("about", about);
         }
+        // How hard it can think, for whoever chooses it for a message that
+        // still waits (0.52).
+        if !m.arr("supportedEffortLevels").is_empty() {
+            choice.set("efforts", J::Arr(m.arr("supportedEffortLevels").to_vec()));
+        }
+        choice
     };
     J::obj().with("id", "model").with("name", "Model").with("value", value).with("shown", shown).with("choices", J::Arr(models.iter().map(choice).collect()))
 }

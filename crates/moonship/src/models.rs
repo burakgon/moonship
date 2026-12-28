@@ -123,6 +123,14 @@ pub fn stepped(levels: &[String], now: &str, own: &str, up: bool) -> Option<Stri
     levels.get(to).map(|level| (*level).clone())
 }
 
+/// How hard the model `value` can think, as a chat's option of its `models`
+/// tells it (0.52): none where the agent tells that of none of them.
+pub fn levels_told<'a>(models: &'a crate::chat::js::J, value: &str) -> Option<&'a [crate::chat::js::J]> {
+    let rows = models.arr("choices");
+    let told = rows.iter().any(|row| !row.arr("efforts").is_empty());
+    told.then(|| rows.iter().find(|row| row.str("id") == Some(value)).map_or(&[][..], |row| row.arr("efforts")))
+}
+
 impl Model {
     fn valid(&self) -> bool {
         !self.id.is_empty()

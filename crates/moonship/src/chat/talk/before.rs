@@ -200,7 +200,8 @@ impl Talk {
             }
             let text = [&first, &item].map(|item| item.str("text").unwrap_or_default().trim()).into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
             let files: Vec<J> = first.arr("files").iter().chain(item.arr("files")).cloned().collect();
-            if alone(&item) || item.str("by") != first.str("by") || files.len() > crate::uploads::MOST || text.len() > super::TEXT_MAX {
+            let others = item.get("options").is_some_and(|options| first.get("options") != Some(options));
+            if alone(&item) || others || item.str("by") != first.str("by") || files.len() > crate::uploads::MOST || text.len() > super::TEXT_MAX {
                 break;
             }
             let with = first.arr("with").iter().cloned().chain(item.arr("with").iter().cloned()).chain((!key.is_empty()).then(|| J::from(key))).collect();
@@ -234,6 +235,7 @@ impl Talk {
             Some(_) => return Err("What waits goes one by one, or as one.".into()),
         }
         self.held = None;
+        self.goes.let_go();
         self.next(driver);
         if driver.blocked() && !self.lined().is_empty() {
             driver.waiting();

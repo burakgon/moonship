@@ -64,6 +64,8 @@ const QUOTE_WIDEST: f64 = 340.;
 
 /// So many messages show unless all are asked for.
 pub const FEW: usize = 3;
+/// The most of its line that says what a message goes with.
+const WITH_MOST: f64 = 0.45;
 
 /// A message opened where it waits shows so many rows of its words, each so
 /// high; and how wide the arrow is that opens it, with the room before it.
@@ -106,10 +108,11 @@ struct Card {
 /// how wide it is with both.
 struct Shape {
     rows: Vec<String>,
-    /// What goes with it besides words, how many of each; and what a Helper
-    /// may do with it, where that is more than answer.
+    /// What goes with it besides words, how many of each; and in words what
+    /// a Helper may do with it, where that is more than answer, or the
+    /// model, the effort and the permissions it goes with (0.52).
     marks: Vec<(Icon, usize)>,
-    edits: Option<&'static str>,
+    with: Option<String>,
     /// It has no words of its own.
     bare: bool,
     /// It says more than its line has room for: whether all of that shows.
@@ -124,7 +127,7 @@ impl Shape {
 
     fn marks_wide(&self) -> f64 {
         let marks: f64 = self.marks.iter().map(|(_, n)| 14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.).sum();
-        marks + self.edits.map_or(0., |edits| text::wide(Style::Note, edits))
+        marks + self.with.as_ref().map_or(0., |with| text::wide(Style::Note, with))
     }
 
     /// How wide what stands beside its words is, with the room before each.
@@ -160,10 +163,13 @@ impl Talk {
         // them.
         let marks = [(Icon::Reply, quotes), (Icon::Picture, pictures), (Icon::File, files - pictures.min(files))].into_iter().filter(|(_, n)| *n > 0).collect();
         let id = card.id.as_deref().unwrap_or_default();
-        let edits = self.conv.get(id).is_some_and(|item| item.str("access") == "edits").then_some("Edits allowed");
+        let item = self.conv.get(id);
+        let edits = item.is_some_and(|item| item.str("access") == "edits").then(|| "Edits allowed".to_owned());
+        // They leave its words the most of its line.
+        let with = edits.or_else(|| super::goes_with::said(&item?.j).map(|with| page::cut(Style::Note, &with, (widest * WITH_MOST) as i32, 1.)));
         let first = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
         let more = said.trim().lines().count() > 1;
-        let mut shape = Shape { rows: Vec::new(), marks, edits, bare: first.is_empty(), long: None, wide: 0. };
+        let mut shape = Shape { rows: Vec::new(), marks, with, bare: first.is_empty(), long: None, wide: 0. };
         if more || text::wide(Style::Body, first) > widest - 28. - shape.beside() {
             shape.long = Some(self.slot.open.contains(id));
         }
@@ -403,6 +409,9 @@ impl Talk {
         for (id, r) in &self.slot.bubbles {
             let words = queued.iter().find(|(q, _)| q == id).map(|(_, w)| w.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned()).unwrap_or_default();
             let _ = writeln!(out, "talk-waiting {id} {} {} {} {} {words}", r.x, r.y, r.width, r.height);
+            if let Some(with) = self.conv.get(id).and_then(|item| super::goes_with::said(&item.j)) {
+                let _ = writeln!(out, "talk-waiting-with {id} {with}");
+            }
         }
         for (id, r, why) in &self.slot.whys {
             let _ = writeln!(out, "talk-waiting-why {id} {} {} {} {} {why}", r.x, r.y, r.width, r.height);
@@ -506,8 +515,8 @@ impl Talk {
                 p.text(Rect { x, width: px(text::wide(Style::Note, &n)) + 2, ..row(0) }, &n, Style::Note, Align::Start, c.tertiary);
                 x += px(text::wide(Style::Note, &n) + 8.);
             }
-            if let Some(edits) = shape.edits {
-                p.text(Rect { x, width: px(text::wide(Style::Note, edits)) + 2, ..row(0) }, edits, Style::Note, Align::Start, c.tertiary);
+            if let Some(with) = &shape.with {
+                p.text(Rect { x, width: px(text::wide(Style::Note, with)) + 2, ..row(0) }, with, Style::Note, Align::Start, c.tertiary);
             }
             // The arrow stands at its foot, which stays under the pointer
             // as it opens and closes at the conversation's end.

@@ -179,7 +179,15 @@ impl Follow {
     /// where it told of none it is asked again only as somebody comes anew.
     pub(super) fn looked_at(&mut self, seen: bool) {
         let comes = seen && !std::mem::replace(&mut self.chosen.seen, seen);
-        if !seen || !self.chosen.models.is_empty() || self.chosen.asked.is_some() || self.chosen.none && !comes {
+        if seen && (comes || !self.chosen.none) {
+            self.asks_for_models();
+        }
+    }
+
+    /// Asks Claude Code for its models, unless they are known or on their
+    /// way.
+    fn asks_for_models(&mut self) {
+        if !self.chosen.models.is_empty() || self.chosen.asked.is_some() {
             return;
         }
         let folder = crate::sys::variable(self.told.pid, "CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty()).map(PathBuf::from);
@@ -326,6 +334,11 @@ impl Follow {
                 if let (What::Mode(_), Some((_, since))) = (&what, &mut self.chosen.within) {
                     *since = None;
                 }
+                // A message that waited may go with a model where nobody has
+                // looked since this program began.
+                if matches!(what, What::Model(_)) && !self.chosen.none {
+                    self.asks_for_models();
+                }
                 self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS });
                 self.tell_state();
             }
@@ -342,7 +355,8 @@ impl Follow {
                 let why = change.what.works();
                 return self.changed(change, Err(why));
             }
-            if self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
+            let unknown = matches!(change.what, What::Model(_)) && self.chosen.asked.is_some();
+            if !unknown && self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
                 // It was chosen twice, or by its person there meanwhile.
                 if self.is_so(&change.what) {
                     return self.changed(change, Ok(J::obj()));
@@ -511,6 +525,28 @@ pub(super) mod tests {
         for _ in 0..3 {
             reader.looked_at(true);
             assert!(reader.chosen.none && reader.chosen.asked.is_none());
+        }
+    }
+
+    /// A message that waits may go with a model of its own where nobody has
+    /// looked since the chat's program began: Claude Code is asked which there
+    /// are before it is said that this one is none.
+    #[test]
+    fn a_model_chosen_before_anybody_looked_waits_for_the_models_to_be_known() {
+        for (told, goes) in [(models(), true), (Vec::new(), false)] {
+            let mut reader = follow();
+            let (tell, asked) = channel();
+            reader.chosen.asked = Some(asked);
+            reader.change("k", "option", &J::obj().with("id", "model").with("value", "haiku")).unwrap();
+            let now = Instant::now();
+            let answered = |reader: &mut Follow| reader.events.drain(..).filter(|event| matches!(event, Event::Answer(..))).count();
+            reader.beside(now);
+            reader.changing(now);
+            assert_eq!((answered(&mut reader), reader.chosen.changes.len(), reader.chosen.busy()), (0, 1, false));
+            tell.send(told).unwrap();
+            reader.beside(now);
+            reader.changing(now);
+            assert_eq!((answered(&mut reader), reader.chosen.busy()), (usize::from(!goes), goes));
         }
     }
 

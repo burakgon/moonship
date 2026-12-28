@@ -263,7 +263,7 @@ The line above a **Chat**'s field with the **Sub-agents** and shells that go on 
 _Avoid_: status line, tray
 
 **Waiting message**:
-A message written while the Agent works: it waits above the field and is sent when the turn comes, or is added to the turn now where the user chose that.
+A message written while the Agent works: it waits above the field and is sent when the turn comes, or is added to the turn now where the user chose that. It may go with a model, an effort and permissions of its own, which hold from then on.
 _Avoid_: queued message, queue, steer
 
 **Paused**:

@@ -768,6 +768,7 @@ impl Host {
     fn settle(&mut self) {
         // Going on at a reset waits as a message does, and asks as one.
         self.talk.go_on_if_due(self.driver.as_mut());
+        self.talk.choose_for_next(self.driver.as_mut());
         if self.talk.next_goes(self.driver.as_ref()) {
             self.freshen();
         }

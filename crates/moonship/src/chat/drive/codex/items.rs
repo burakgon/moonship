@@ -638,6 +638,12 @@ pub fn options(models: &[J], model: &str, effort: &str) -> Vec<J> {
         if let Some(about) = m.str("description").filter(|about| !about.is_empty()) {
             choice.set("about", about);
         }
+        // How hard it can think, for whoever chooses it for a message that
+        // still waits (0.52).
+        let levels: Vec<J> = m.arr("supportedReasoningEfforts").iter().filter_map(|e| e.str("reasoningEffort")).map(J::from).collect();
+        if !levels.is_empty() {
+            choice.set("efforts", J::Arr(levels));
+        }
         choice
     };
     let found = models.iter().find(|m| m.str("id") == Some(model) || m.str("model") == Some(model));

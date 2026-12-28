@@ -34,6 +34,7 @@ pub(crate) mod filed;
 mod find;
 pub(crate) mod footnotes;
 mod forms;
+mod goes_with;
 mod going_on;
 mod growing;
 mod helpers;
@@ -1432,7 +1433,7 @@ impl Talks {
 
     /// The options of the chat in Terminal `terminal`: for its menus.
     pub fn options(&self, route: &Connection, terminal: u32) -> Option<crate::chat::js::J> {
-        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| t.conv.state.clone())
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| t.chosen_state().into_owned())
     }
 
     /// Draws each chat shown; where the caret of the one with the keys is.

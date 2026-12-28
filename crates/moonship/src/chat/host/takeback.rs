@@ -186,6 +186,7 @@ impl Host {
     /// Before a waiting message goes by itself, the files are kept, as for
     /// one sent.
     pub(super) fn ahead_of_next(&mut self) {
+        self.talk.choose_for_next(self.driver.as_mut());
         if self.talk.next_goes(self.driver.as_ref()) {
             self.taking.ahead(&mut self.talk);
         }

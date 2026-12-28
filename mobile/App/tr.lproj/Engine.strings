@@ -2657,3 +2657,7 @@
 "This conversation could not be read (%@)." = "Bu konuşma okunamadı (%@).";
 "That conversation is not there any more." = "O konuşma artık yok.";
 "This conversation did not begin from another one." = "Bu konuşma başka bir konuşmadan başlamadı.";
+"A moment: what the message before it goes with is still being chosen." = "Bir dakika: önceki mesaj için yapılan seçim hâlâ uygulanıyor.";
+"“%@” could not be chosen for the next message." = "“%@” sonraki mesaj için seçilemedi.";
+"“%@” could not be chosen." = "“%@” seçilemedi.";
+"It goes with %@, which can only be chosen between two answers: it goes next." = "%@ ile gidecek ve bu ancak iki yanıt arasında seçilebilir: sırada o var.";

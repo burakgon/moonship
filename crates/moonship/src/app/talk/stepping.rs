@@ -39,7 +39,7 @@ impl Talk {
             Command::ChooseModel => self.may_choose("model").map(|()| self.dock_press(Press::Model)),
             Command::LessEffort => self.step_effort(false),
             Command::MoreEffort => self.step_effort(true),
-            Command::ChooseAccess => self.may_choose("mode").map(|()| self.dock_press(if Access::of(&self.conv.state).is_some() { Press::Access } else { Press::Mode })),
+            Command::ChooseAccess => self.may_choose("mode").map(|()| self.dock_press(if Access::of(&self.chosen_state()).is_some() { Press::Access } else { Press::Mode })),
             Command::NextAccess => self.may_choose("mode").and_then(|()| if self.next_access() { Ok(()) } else { Err(format!("{} has nothing else to choose here.", self.conv.agent_name())) }),
             _ => Ok(()),
         };
@@ -48,8 +48,10 @@ impl Talk {
         }
     }
 
-    fn offered_option(&self, id: &str) -> Option<&J> {
-        self.conv.state.arr("options").iter().find(|option| option.str("id") == Some(id))
+    /// An option as it is for what stands in the field: for the conversation,
+    /// or for the waiting message that is changed there.
+    fn offered_option(&self, id: &str) -> Option<J> {
+        self.chosen_state().arr("options").iter().find(|option| option.str("id") == Some(id)).cloned()
     }
 
     /// Whether option `id` can be chosen now, or why not, in a sentence.
@@ -59,7 +61,8 @@ impl Talk {
             id => id,
         };
         let name = self.conv.agent_name();
-        match self.offered_option(id) {
+        let offered = self.offered_option(id);
+        match &offered {
             Some(option) if !shut(option) => return Ok(()),
             // As the tip of its chip says it, with what it is about.
             Some(option) if let Some(why) = option.str("why") => {
@@ -77,8 +80,8 @@ impl Talk {
         if self.helper() {
             return Err(format!("A Helper keeps the {} it was opened with.", if id == "mode" { "access" } else { what }));
         }
-        Err(match (self.offered_option(id), id) {
-            (None, "effort") if let Some(model) = self.offered_option("model").and_then(|model| model.str("shown")).filter(|model| !model.is_empty()) => format!("{model} has no levels of effort to choose."),
+        Err(match (&offered, id) {
+            (None, "effort") if let Some(model) = self.offered_option("model").and_then(|model| model.str("shown").map(str::to_owned)).filter(|model| !model.is_empty()) => format!("{model} has no levels of effort to choose."),
             _ if self.conv.state.flag("follows") => format!("Choose {} in its Terminal.", if id == "mode" { what.to_owned() } else { format!("the {what}") }),
             _ => format!("{name} chooses {} itself.", if id == "mode" { what.to_owned() } else { format!("its {what}") }),
         })

@@ -220,13 +220,13 @@ impl Talk {
     /// Whether the model cannot be chosen here: told so, or not told at
     /// all by one followed in its Terminal.
     pub(super) fn model_locked(&self) -> bool {
-        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("model")).is_none_or(super::access::shut)
+        self.chosen_state().arr("options").iter().find(|o| o.str("id") == Some("model")).is_none_or(super::access::shut)
     }
 
     /// Why option `id` cannot be chosen now, where its agent's program says
     /// it: for the tip of its chip.
     pub(super) fn not_now(&self, id: &str) -> Option<String> {
-        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id))?.str("why").map(str::to_owned)
+        self.chosen_state().arr("options").iter().find(|o| o.str("id") == Some(id))?.str("why").map(str::to_owned)
     }
 
     /// What the model's chip says under the pointer, where it cannot be
@@ -389,7 +389,7 @@ impl Talk {
         } else {
             proposed.as_deref().unwrap_or(asks)
         };
-        let state = self.conv.state.clone();
+        let state = self.chosen_state().into_owned();
         // Pictures about to be sent are themselves, 44 points square.
         let side = (super::composer::THUMB * frame.scale).round() as usize;
         let thumbs: Vec<Option<u64>> = self
@@ -618,7 +618,7 @@ impl Talk {
                 Press::Said => self.composer.menu.as_ref().and_then(super::menu::Menu::lit).map_or(String::new(), |row| format!("{} | {}", row.says(), row.file.as_deref().unwrap_or("-"))),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
-                    let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+                    let shown = |id: &str| self.chosen_state().arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
                     let mut said = if *press == Press::Mode { super::access::named(&shown(id)) } else { shown(id) };
                     // The model chip's effort, and who holds the chat with
                     // what its plan has left, where the window knows it.
@@ -630,7 +630,7 @@ impl Talk {
                     }
                     said
                 }
-                Press::Access => super::access::Access::of(&self.conv.state).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
+                Press::Access => super::access::Access::of(&self.chosen_state()).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
                 // What the worded buttons say, while the agent works.
                 Press::Send => self.dock.ways[0].unwrap_or_default().to_owned(),
                 Press::Other => self.dock.ways[1].unwrap_or_default().to_owned(),
@@ -1108,7 +1108,10 @@ impl Talk {
         let files = J::Arr(self.file_refs());
         let draft = self.composer.draft();
         let key = match self.composer.editing.clone() {
-            Some(Editing { id: Some(id), .. }) => self.ask(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)),
+            Some(Editing { id: Some(id), .. }) => {
+                let request = self.with_its_choices(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files));
+                self.ask(request)
+            }
             Some(Editing { id: None, place, was, .. }) => {
                 let mut request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place);
                 if let Some(folder) = was.as_ref().and_then(|was| was.str("in")) {
@@ -1448,6 +1451,8 @@ impl Talk {
             self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
+        // A level stepped to just now is still for the conversation.
+        self.settle_level(true);
         let Some(item) = self.conv.get(id) else { return };
         let edits = item.str("access") == "edits";
         let mut message = J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j)));
@@ -1465,6 +1470,7 @@ impl Talk {
             self.composer.clear();
             self.composer.take(&placed::apart(&message));
             self.composer.editing = Some(Editing { id: Some(id.to_owned()), place, before, dropping: None, was: Some(message) });
+            self.composer.goes_with = self.goes_with(id);
             self.change_on();
         } else if self.can("move") || self.helper() {
             let place = if self.helper() { usize::MAX } else { self.queued().iter().position(|(q, _)| q == id).unwrap_or(0) };
@@ -1511,6 +1517,7 @@ impl Talk {
         } else if let (None, Some(was)) = (&editing.id, &editing.was) {
             self.waits_again(was, editing.place, was.flag("held"));
         }
+        self.no_level_of_its_own();
         self.composer.clear();
         self.composer.take(&editing.before);
         self.restore_files();
@@ -1523,6 +1530,7 @@ impl Talk {
     /// answer came stays, before that.
     fn gone_before_the_change(&mut self, why: &str) {
         let Some(Editing { before, was, .. }) = self.composer.editing.take() else { return };
+        self.no_level_of_its_own();
         self.allow_again(false);
         let as_it_was = was.is_none_or(|was| {
             let files = was.arr("files").iter().filter_map(File::there_of).count();
@@ -2447,7 +2455,7 @@ impl Talk {
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
             Press::Access => {
-                if let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) {
+                if let Some(access) = super::access::Access::of(&self.chosen_state()).filter(|a| !a.locked) {
                     let mut lines = access.menu();
                     lines.extend(access.plan_rows("fold:plan"));
                     self.wants.push(Want::Pick(self.terminal, lines, Some(self.dock.access)));
@@ -2569,7 +2577,7 @@ impl Talk {
     /// phones: files, the model with its effort, and what the agent may do
     /// with planning first, or the agent's own mode.
     fn offer_folded(&mut self) {
-        let state = &self.conv.state;
+        let state = &*self.chosen_state();
         let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !super::access::shut(o)).and_then(|o| o.str("shown").map(str::to_owned));
         let files = if self.helper() { "Add a File’s Path…" } else { "Add Pictures or Files…" };
         let mut lines = vec![(files.to_owned(), false, "fold:files".to_owned())];
@@ -2694,6 +2702,9 @@ impl Talk {
 
     /// A choice of a menu the window showed for an option.
     pub fn choose(&mut self, option: &str, value: &str) -> String {
+        if self.choose_for_it(option, value) {
+            return String::new();
+        }
         let key = self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
         if option == "mode" && self.keeps_its_mode() {
             self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
@@ -2710,7 +2721,7 @@ impl Talk {
     /// Planning first, turned on or off, as its row in the access chip's
     /// menu does.
     fn toggle_plan(&mut self) {
-        if let Some((plan, on, back)) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked).and_then(|a| a.plan) {
+        if let Some((plan, on, back)) = super::access::Access::of(&self.chosen_state()).filter(|a| !a.locked).and_then(|a| a.plan) {
             self.choose("mode", if on { &back } else { &plan });
         }
     }
@@ -2720,7 +2731,7 @@ impl Talk {
     /// and back, those the agent has. Full Access is chosen in the menu
     /// only, never by a key pressed once too often. Whether it went on.
     pub fn next_access(&mut self) -> bool {
-        let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) else { return false };
+        let Some(access) = super::access::Access::of(&self.chosen_state()).filter(|a| !a.locked) else { return false };
         let mut round: Vec<String> = Vec::new();
         for kind in ["ask", "edits", "plan", "auto"] {
             let id = if kind == "plan" { access.plan.as_ref().map(|p| p.0.clone()) } else { access.choices.iter().find(|c| c.1 == kind).map(|c| c.0.clone()) };

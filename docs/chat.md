@@ -582,6 +582,9 @@ STATE:
           agent's own and are shown as they are. A client before 0.29 shows every choice by its name.
           An option, or a single choice, may have "why":"Once it is quiet." (0.38): it cannot be chosen now, the
           program refuses it with those words, and a client shows it so
+          A choice of "model" may have "efforts":["low","high","max"] (0.52): how hard that model can think, for a
+          client that chooses both for a message that waits. One that has none beside others that have some has no
+          levels; where no choice has any the agent does not tell them, and `effort` stands as it is
      "asks":["i40"],                      items that wait for an answer, oldest first
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves,
                                           and `go` sends them at once, whatever it says. "The last turn failed."
@@ -624,6 +627,8 @@ STATE:
                                           "computer" (0.51): and on another computer, with its code;
                                           "anew" (0.51): `send` takes `anew`, so that a message can begin a new
                                           conversation, wherever "clear" is;
+                                          "options" (0.52): a message that waits can go with a model, an effort and
+                                          permissions of its own: `edit` and `send` take `options`;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -802,6 +807,9 @@ program's clock. One read back from a record that does not say has none.
             `"changing":{"by":"iPhone"}` (0.50) on one that waits: somebody edits it there, and nothing of the queue goes
             until they are done. `"awaits":[{"name":"photo.jpg","from":"iPhone"}]` (0.50): files of it that have not
             arrived on this computer yet; it does not go without them.
+            `"options":[{"id":"model","value":"opus","shown":"Opus 5.5"},{"id":"effort",…},{"id":"mode",…}]` (0.52) on
+            one that waits: what it goes with where that is other than the conversation has. The agent takes them right
+            before it goes, and they hold from then on. A client says it beside its words, "with Opus 5.5 · High".
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with
@@ -1797,7 +1805,22 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      message waits, as that was written for the one
                                                                      before. With nothing said yet in the one that goes
                                                                      on it is sent as any other, and so it is with a
-                                                                     `key` that was taken before
+                                                                     `key` that was taken before.
+                                                                     `"options":[{"id":"model","value":"opus"}]` (0.52,
+                                                                     where `can` has "options"): what it goes with, of
+                                                                     `model`, `effort` and `mode`, where that is other
+                                                                     than the conversation has. A person's client alone
+                                                                     may say it, and only what STATE offers: an effort is
+                                                                     one of the model's that holds as it goes. The agent
+                                                                     takes each right before the message, as with
+                                                                     `option`, and it holds from then on. In a Terminal
+                                                                     that is between two answers: such a message waits
+                                                                     for the end of the turn, and `now` says so. One that
+                                                                     cannot be had holds the queue, and `held` says
+                                                                     which: "“Opus” could not be chosen for the next
+                                                                     message. Choose it in the Terminal." `go` has it
+                                                                     tried again, an `edit` or `drop` of that message
+                                                                     ends it
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process;
                                                                      `now` says so in words from then on (0.49)
@@ -1885,7 +1908,10 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      edits, `change` and `edit` are refused, "It is being
                                                                      changed on iPhone."; the same name may go on over
                                                                      another line. `edit` keeps the files it still waits
-                                                                     for, and with `"awaits":[]` lets go of them
+                                                                     for, and with `"awaits":[]` lets go of them. It keeps
+                                                                     what the message goes with, too, and with `options`
+                                                                     (0.52) puts others in their place: `[]` is none, so
+                                                                     that it goes with what the conversation has by then
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that

@@ -2656,3 +2656,7 @@ A conversation goes into a file as markdown or as a page.	Bir konuşma dosyaya M
 This conversation could not be read (%s).	Bu konuşma okunamadı (%s).
 That conversation is not there any more.	O konuşma artık yok.
 This conversation did not begin from another one.	Bu konuşma başka bir konuşmadan başlamadı.
+A moment: what the message before it goes with is still being chosen.	Bir dakika: önceki mesaj için yapılan seçim hâlâ uygulanıyor.
+“%s” could not be chosen for the next message.	“%s” sonraki mesaj için seçilemedi.
+“%s” could not be chosen.	“%s” seçilemedi.
+It goes with %s, which can only be chosen between two answers: it goes next.	%s ile gidecek ve bu ancak iki yanıt arasında seçilebilir: sırada o var.

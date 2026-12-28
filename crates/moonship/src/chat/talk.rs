@@ -28,6 +28,7 @@ pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;
 mod folded;
+mod goes_with;
 mod going_on;
 mod handed;
 mod helpers;
@@ -433,6 +434,8 @@ pub struct Talk {
     asked_anew: Option<anew::Begins>,
     /// The cards of keys the agent needs, and where what was given lies.
     secrets: secret::Secrets,
+    /// How far the agent is with what the next message goes with.
+    goes: goes_with::GoesWith,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -626,6 +629,7 @@ impl Talk {
             edited_since: false,
             asked_anew: None,
             secrets: secret::Secrets::default(),
+            goes: goes_with::GoesWith::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -1587,6 +1591,7 @@ impl Talk {
     /// The next waiting message goes now, unless the queue is held, a turn
     /// runs or its files are being kept.
     pub fn send_next(&mut self, driver: &mut dyn Driver) {
+        self.choose_for_next(driver);
         // A message waits while the last agent process is not proven gone.
         if !self.next_goes(driver) || self.gate {
             return;
@@ -1620,9 +1625,14 @@ impl Talk {
         lined.into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
     }
 
-    /// The waiting message that would go now if the agent takes one: none
-    /// goes, and nothing holds it.
+    /// The waiting message that would go now if the agent takes one, and has
+    /// what it goes with: none goes, and nothing holds it.
     fn due(&self) -> Option<String> {
+        self.next_up().filter(|id| self.has_its_choices(id))
+    }
+
+    /// The same, whatever it goes with.
+    fn next_up(&self) -> Option<String> {
         if self.helper || self.running.is_some() || self.gated.is_some() || self.holds() {
             return None;
         }
@@ -1703,6 +1713,10 @@ impl Talk {
         }
         self.settle_moved();
         item.remove("for");
+        // The conversation has what it goes with by now.
+        if item.remove("options").is_some() {
+            self.chosen_anew(item.str("id").unwrap_or_default());
+        }
         item.set("state", "sending");
         if driver.types() {
             self.untyped.extend(item.str("id").map(str::to_owned));
@@ -1911,8 +1925,10 @@ impl Talk {
                 if let Err(refusal) = &result {
                     self.plan_refused(&key, &refusal.why);
                 }
-                let result = self.named_there(&key, result);
-                self.later.answer(&key, result, driver.given());
+                if let Some(result) = self.choice_came(&key, result) {
+                    let result = self.named_there(&key, result);
+                    self.later.answer(&key, result, driver.given());
+                }
             }
             // The program's own, which asked for it (`host::takeback`).
             Event::Copied(_) | Event::Opened(_) => {}
@@ -2034,7 +2050,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake());
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
         own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.kin_wake()).min()
     }
 
@@ -2067,6 +2083,7 @@ impl Talk {
         self.names.tick(now);
         self.joins.tick(now);
         self.kin_tick();
+        self.choosing(now);
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -2156,6 +2173,11 @@ impl Talk {
             // (0.50); and all go as one message (0.51).
             can.push(J::from("change"));
             can.push(J::from("together"));
+        }
+        // One that waits goes with a model, an effort or permissions of its
+        // own, where its person chose them for it (0.52).
+        if self.goes_with_its_own() {
+            can.push(J::from("options"));
         }
         can.push(J::from("draft"));
         // Edit, Dismiss and one that goes again in its own place (0.48).
@@ -2662,6 +2684,7 @@ impl Talk {
             return Ok(J::obj().with("id", id.as_str()));
         }
         let (text, unseen, files) = self.said_in(who, request)?;
+        let options = self.choices_of(who, request)?;
         let when = request.str("when").unwrap_or("now");
         // One for another folder goes nowhere yet: it makes nothing final.
         let elsewhere = self.waits_for(request);
@@ -2677,6 +2700,9 @@ impl Talk {
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if unseen > 0 {
             item.set("unseen", unseen);
+        }
+        if !options.is_empty() {
+            item.set("options", J::Arr(options));
         }
         if who.inside {
             item.set("by", who.by.as_str());
@@ -2736,20 +2762,21 @@ impl Talk {
                 return Ok(J::obj().with("id", id));
             }
         }
-        let steer = when == "now" && self.steerable();
+        let steer = when == "now" && self.steerable() && Self::goes_into_a_turn(&item, driver);
         let back = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None));
         if self.running.is_none() {
             driver.about();
         }
-        if steer {
-            self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.gated.is_some() || self.holds() || self.is_edited() || (when == "after" && (waiting || self.held.is_some())) {
+        let goes = if steer {
+            self.goes(item, true, driver)
+        } else if self.running.is_some() || self.gated.is_some() || self.holds() || self.is_edited() || self.goes.busy() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = back {
                 item.set("at", at);
             }
             self.put(item);
+            Ok(())
         } else if driver.blocked() {
             // It waits for the agent, which may not start yet: it asks.
             // For nothing else: not for the word of the person that a turn
@@ -2766,10 +2793,15 @@ impl Talk {
             item.set("state", "waiting");
             self.put(item);
             driver.waiting();
+            Ok(())
         } else {
-            self.dispatch(item, false, driver);
+            self.goes(item, false, driver)
+        };
+        // It is the person's again, as it was not sent.
+        if goes.is_err() {
+            self.sends.remove(key);
         }
-        Ok(J::obj().with("id", id))
+        goes.map(|()| J::obj().with("id", id))
     }
 
     fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
@@ -3137,10 +3169,17 @@ impl Talk {
             let awaits: Vec<J> = item.arr("awaits").iter().filter(kept).cloned().collect();
             if awaits.is_empty() { drop(item.remove("awaits")) } else { item.set("awaits", J::Arr(awaits)) }
         }
+        // With what it goes with, where that is named: with nothing of its
+        // own where that is none.
+        if request.get("options").is_some() {
+            let options = self.choices_of(who, request)?;
+            if options.is_empty() { drop(item.remove("options")) } else { item.set("options", J::Arr(options)) }
+        }
         let bare = text.trim().is_empty() && item.arr("files").is_empty() && item.arr("awaits").is_empty();
         if bare || text.len() > TEXT_MAX {
             return Err("Write something, at most 1 MB.".into());
         }
+        self.chosen_anew(&id);
         self.put_back(&id);
         item.remove("changing");
         self.put(item.with("text", text));
@@ -3326,7 +3365,7 @@ impl Talk {
         }
         let at = self.new_at();
         let running = self.running.is_some();
-        self.dispatch(item.with("at", at), running, driver);
+        self.goes(item.with("at", at), running, driver)?;
         self.hold_ends();
         Ok(J::obj())
     }
@@ -3351,6 +3390,7 @@ impl Talk {
             self.sends.remove(key);
         }
         self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
+        self.chosen_anew(item.str("id").unwrap_or_default());
         self.hold_ends();
         Ok(J::obj())
     }

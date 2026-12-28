@@ -26,11 +26,22 @@ impl Talk {
             }
             .into());
         }
-        let sent = self.send(who, key, request, driver)?;
+        let again = instead.and_then(|id| self.as_it_was(who, id, request));
+        let sent = self.send(who, key, again.as_ref().unwrap_or(request), driver)?;
         if let Some(id) = instead {
             self.put_away(id);
         }
         Ok(sent)
+    }
+
+    /// `request` with the model, the effort and the permissions the message
+    /// `id` was to go with, where it is sent again as it was and the agent
+    /// still has them.
+    fn as_it_was(&self, who: &Who, id: &str, request: &J) -> Option<J> {
+        let item = self.not_sent(id).filter(|item| item.str("text") == request.str("text"))?;
+        let options = item.get("options").filter(|_| request.get("options").is_none())?;
+        let again = request.clone().with("options", options.clone());
+        self.choices_of(who, &again).is_ok().then_some(again)
     }
 
     /// The message `id` that was not sent goes from the chat, with what was

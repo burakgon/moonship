@@ -24,6 +24,7 @@ mod files;
 mod folders;
 mod follow;
 mod forms;
+mod goes_with;
 mod gone_back;
 mod helper;
 mod joined;
@@ -159,6 +160,12 @@ pub(crate) fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::pat
         std::fs::create_dir_all(usual.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(ms.dir.join("state"), usual).unwrap();
     }
+}
+
+/// `said` as it is while nothing can be chosen for a message that waits, which
+/// comes once the agent told what there is to choose.
+fn but_options(said: &str) -> String {
+    said.replace(r#""together","options","#, r#""together","#)
 }
 
 /// The value of the string member `name` in a line, if it has one.

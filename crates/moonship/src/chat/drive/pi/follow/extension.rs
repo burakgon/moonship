@@ -241,7 +241,9 @@ impl Follow {
             .take(MOST)
             .map(|model| {
                 let (name, provider) = told(model);
-                J::obj().with("id", model.id.as_str()).with("name", name).with("about", provider)
+                let choice = J::obj().with("id", model.id.as_str()).with("name", name).with("about", provider);
+                // How hard it can think, where it is to choose (0.52).
+                if model.efforts.len() > 1 { choice.with("efforts", J::Arr(model.efforts.iter().map(|level| J::from(level.as_str())).collect())) } else { choice }
             })
             .collect();
         let locked = |option: J, locked: bool| if locked { option.with("locked", true) } else { option };

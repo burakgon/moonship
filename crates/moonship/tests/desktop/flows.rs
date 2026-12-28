@@ -85,6 +85,8 @@ mod setting_up_pictures;
 mod sleeping;
 #[path = "snapping.rs"]
 mod snapping;
+#[path = "goes_with.rs"]
+mod goes_with;
 #[path = "sleeping_pictures.rs"]
 mod sleeping_pictures;
 #[path = "list.rs"]

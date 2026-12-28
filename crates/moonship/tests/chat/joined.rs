@@ -120,7 +120,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","anew","move","change","together","draft","instead","fork-check","status","kin","brief","export","memory","room","agents","rules","name"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && but_options(&first).contains(r#""can":["images","queue","steer","back","fork","side","mcp","shell","review","clear","compact","anew","move","change","together","draft","instead","fork-check","status","kin","brief","export","memory","room","agents","rules","name"]"#), "{first}");
     // What is said there comes as it is said, word by word.
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");

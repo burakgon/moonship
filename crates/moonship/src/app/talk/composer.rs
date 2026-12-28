@@ -86,6 +86,9 @@ pub struct Composer {
     /// What was selected elsewhere and goes first, as quoted blocks.
     pub quotes: Vec<Quote>,
     pub editing: Option<Editing>,
+    /// What was chosen for that one, where it goes with choices of its own
+    /// (0.52, `goes_with`).
+    pub goes_with: Option<Vec<J>>,
     /// How many rows the field grows to before it scrolls.
     rows: std::cell::Cell<f64>,
     /// How far back ↑ went through what was said, and what was written
@@ -317,6 +320,7 @@ impl Composer {
             files: vec![],
             quotes: vec![],
             editing: None,
+            goes_with: None,
             rows: std::cell::Cell::new(*ROWS_MOST.start()),
             recall: None,
             asked: None,
@@ -405,7 +409,7 @@ impl Composer {
     }
 
     /// The draft and the one being changed out of the queue, as kept.
-    fn whole(&self) -> J {
+    pub(super) fn whole(&self) -> J {
         let mut whole = self.draft();
         if let Some(editing) = &self.editing {
             let mut kept = J::obj().with("place", editing.place).with("before", editing.before.clone());
@@ -414,6 +418,9 @@ impl Composer {
             }
             if let Some(id) = editing.stays() {
                 kept.set("id", id);
+            }
+            if let Some(options) = &self.goes_with {
+                kept.set("options", J::Arr(options.clone()));
             }
             whole.set("editing", kept);
         }
@@ -458,6 +465,7 @@ impl Composer {
         self.find_places();
         if let Some(e) = draft.get("editing") {
             let before = e.get("before").cloned().unwrap_or_else(J::obj);
+            self.goes_with = e.get("options").map(|options| options.as_arr().to_vec());
             self.editing = Some(Editing { id: e.str("id").map(str::to_owned), place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
         }
     }
@@ -668,7 +676,7 @@ impl Composer {
         self.restore.clear();
         self.forget_places();
         self.elsewhere.iter().for_each(Elsewhere::look_again);
-        self.editing = None;
+        (self.editing, self.goes_with) = (None, None);
         self.recall = None;
         (self.menu, self.shut) = (None, None);
         (self.warning, self.once) = (None, None);

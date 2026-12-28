@@ -10,7 +10,7 @@ const PROMPT: &str = "❯ Try \"refactor <filepath>\"";
 
 /// The chat of a Terminal whose Claude Code draws as the real one, once it
 /// told what there is to choose; the Terminal's id with it.
-fn opened(ms: &Moonship) -> (String, Client) {
+pub(super) fn opened(ms: &Moonship) -> (String, Client) {
     let id = claude_terminal(ms);
     boxed(ms, &id);
     let (mut client, first) = Client::reach(ms, &id);
@@ -31,7 +31,7 @@ fn choose(client: &mut Client, id: &str, value: &str) -> Vec<String> {
 }
 
 /// What the last state of `lines` says option `id` is, and how it is shown.
-fn holds(lines: &[String], id: &str) -> Option<(String, String)> {
+pub(super) fn holds(lines: &[String], id: &str) -> Option<(String, String)> {
     let state = lines.iter().rev().find(|l| l.contains(r#""options":["#))?;
     let option = &state[state.find(&format!(r#"{{"id":"{id}","name":""#))?..];
     Some((field(option, "value")?, field(option, "shown")?))
