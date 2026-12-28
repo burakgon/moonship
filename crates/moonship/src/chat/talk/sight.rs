@@ -4,6 +4,7 @@
 //! what had failed, and the edits of one file in one stretch.
 
 use super::joins::JOINS;
+use super::listed::LIST;
 use super::replies::{self, Met, Words};
 use super::{J, Talk, now};
 use crate::chat::ran;
@@ -123,7 +124,7 @@ fn met(item: &J) -> Option<Met> {
         ("ask", _) => Met::Pause,
         ("step", Some("ask")) => Met::Asks,
         ("step", Some("agent")) => Met::Agent,
-        ("step", _) if tidies(item) => Met::Tidies,
+        ("step", _) if tidies(item) || item.get(LIST).is_some() => Met::Tidies,
         ("step", _) => Met::Works,
         _ => return None,
     })

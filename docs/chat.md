@@ -1029,6 +1029,13 @@ program's clock. One read back from a record that does not say has none.
             under it, "setup-note", "setup-note-2" and so on ("Setup of server ended with 1."), with two actions: `again`
             ("Run Again") runs that one alone, and `start` leaves it as it is, "Start Anyway" for the last and "Go On"
             while others wait, which then run.
+            **What the agent changed in its list** (0.52) is a step too, where it did so:
+            `"list":{"done":3,"of":7,"changed":[{"how":"done|doing|added|next|renamed|removed","text":"Write the parser"}],"more"?:12}`
+            beside `"verb":"tool"`, the `title` and `what` of which say the same for a client that has no words for it
+            ("Completed", "Write the parser, started Run the tests"). `changed` names at most 8 and `more` how many there
+            are besides; `done` and `of` are how the list stood then, and in the whole `item` `"list"` has all of it as
+            `"tasks":[{"text","state"}]`. What changes with nothing else done in between is one step, told anew. The list
+            itself is the `plan`, below, and stands as it is now.
     ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"where"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers

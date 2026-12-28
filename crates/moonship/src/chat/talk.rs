@@ -34,6 +34,7 @@ mod handed;
 mod helpers;
 mod kin;
 mod joins;
+mod listed;
 mod lost;
 mod moved;
 pub use moved::{LEFT, ON_ITS_WAY, files_then};
@@ -391,6 +392,8 @@ pub struct Talk {
     subagents: subagents::Subagents,
     /// The conversations of sub-agents that clients have open.
     within: within::Within,
+    /// What the agent changed in its list last.
+    listed: listed::Listed,
     /// When the folders of the project's repositories were found, for the
     /// lines of commands, and which they are.
     repositories: Option<(Instant, Vec<String>)>,
@@ -615,6 +618,7 @@ impl Talk {
             now: now::Now::default(),
             subagents: subagents::Subagents::default(),
             within: within::Within::default(),
+            listed: listed::Listed::default(),
             repositories: None,
             copying: None,
             keeps_first: false,
@@ -1015,6 +1019,7 @@ impl Talk {
         let item = if std::mem::take(&mut self.sight.made) { item } else { self.carry(item) };
         let item = self.accessed(item);
         let item = self.name_pictures(item);
+        let listed = listed::Beside::of(&item);
         let Some(item) = self.normalize(item) else { return false };
         let item = self.joined(self.helped(item));
         let item = self.subagents.keeps(item);
@@ -1057,7 +1062,7 @@ impl Talk {
                     self.entries[index].place = old.place;
                 }
                 was = old.marks.get();
-                before = old.item.or_else(|| old.place.filter(|_| kind == "turn").and_then(|place| self.journal.read(place)));
+                before = old.item.or_else(|| old.place.filter(|_| matches!(kind.as_str(), "turn" | "plan")).and_then(|place| self.journal.read(place)));
                 if moved {
                     let entry = self.entries.remove(index);
                     let to = self.entries.partition_point(|e| e.at <= entry.at);
@@ -1083,6 +1088,9 @@ impl Talk {
         self.joins_note(&item, was, before.as_ref());
         self.within_note(&item, new);
         self.pulls_note(&item);
+        if let Some(from) = listed {
+            self.list_note(&item, before.as_ref(), from);
+        }
         let held = kind != "user" || self.message_is(&item);
         held && (streams || place.is_some())
     }
@@ -3530,7 +3538,7 @@ pub fn wire(item: &J) -> J {
     if item.str("kind") != Some("step") {
         return item.clone();
     }
-    let mut item = within::told(item.clone());
+    let mut item = listed::told(within::told(item.clone()));
     if let Some(out) = item.str("out").filter(|out| out.len() > OUT_SHOWN).map(str::to_owned) {
         let (kept, dropped) = tail(&out, OUT_SHOWN);
         let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
