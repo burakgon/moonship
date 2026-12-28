@@ -410,6 +410,13 @@ enum ChatAsk {
             && item["answer"]?["answers"] != nil
     }
 
+    /// An approval that the person gave: of what the agent did, and in its line.
+    static func allowed(_ item: ChatItem) -> Bool {
+        guard item.kind == "ask", item["of"]?.string == "allow", item.state == "answered" else { return false }
+        let chosen = item["answer"]?["choice"]?.string
+        return item["choices"]?.array?.contains { $0["id"]?.string == chosen && $0["no"]?.bool == true } != true
+    }
+
     /// Which it is of those that come one card at a time, beside its title and after what it is
     /// about, in the agent's word or two: "Layout · 2 of 3". A longer one would take the title its
     /// room. Those of one card have their names over it.

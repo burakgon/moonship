@@ -1003,12 +1003,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         /// What the finished rows were made of: they change only with it.
         var settled: Settled
 
-        /// The row that this one is now, or that holds its first step with others.
+        /// The row that this one is now, or that holds its first step, or its thought, with others.
         func holding(_ row: String) -> String? {
             if ids.contains(row) { return row }
-            guard row.hasPrefix(ChatFeed.Row.run) else { return nil }
-            let step = row.dropFirst(ChatFeed.Row.run.count)
-            return ids.first { rows[$0]?.holds(String(step)) == true }
+            let step = row.hasPrefix(ChatFeed.Row.run) ? String(row.dropFirst(ChatFeed.Row.run.count)) : row
+            return ids.first { rows[$0]?.holds(step) == true }
         }
     }
     private struct Settled: Equatable {
@@ -1026,23 +1025,29 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     /// The rows now. A turn folds as it ends: where somebody reads in it, it stays open
-    /// until they fold it.
+    /// until they fold it, with what followed a message sent into it where that is read.
     private func read() -> Made {
         let made = make()
-        guard let place = feed.stand.place, held(place, in: made) == nil,
-            let turn = turn(of: place.row.row), !feed.opened.contains(turn),
+        guard let place = feed.stand.place, held(place, in: made) == nil, let turn = turn(of: place.row.row),
             feed.items.contains(where: { $0.id == turn && $0["end"] != nil })
         else { return made }
-        feed.opened.insert(turn)
+        let opens = ChatTogether.opens(item(of: (place.within ?? place.row).row), of: turn, in: feed.items)
+        guard !opens.isSubset(of: feed.opened) else { return made }
+        feed.opened.formUnion(opens)
         return make()
     }
 
     /// The turn that a row is of.
     private func turn(of row: String) -> String? {
         if row.hasPrefix(ChatRowStore.running) { return String(row.dropFirst(ChatRowStore.running.count)) }
-        let run = ChatFeed.Row.run
-        let id = row.hasPrefix(run) ? String(row.dropFirst(run.count)) : row
+        let id = item(of: row)
         return feed.items.first { $0.id == id }?.turn
+    }
+
+    /// The item a row begins with.
+    private func item(of row: String) -> String {
+        let kinds = [ChatFeed.Row.run, ChatFeed.Row.group, ChatTogether.part]
+        return kinds.first(where: row.hasPrefix).map { String(row.dropFirst($0.count)) } ?? row
     }
 
     private func make() -> Made {
@@ -1228,9 +1233,12 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if let left = layout.firstInSight(among: Set(made.ids)) {
             return Hold(row: left.id, y: left.y - collection.contentOffset.y)
         }
-        // None in sight is left: the line they folded into stands at the top.
-        return turn(of: row.row).map { "turn-" + $0 }.flatMap { made.ids.contains($0) ? $0 : nil }
-            .map { Hold(row: $0, y: collection.adjustedContentInset.top) }
+        // None in sight is left: the line they folded into stands at the top, that of their turn or of
+        // those that are one with it.
+        return turn(of: row.row).flatMap { turn in
+            [turn, ChatTogether.all(with: turn, in: feed.items)[0]].lazy.map { "turn-" + $0 }.first(where: made.ids.contains)
+        }
+        .map { Hold(row: $0, y: collection.adjustedContentInset.top) }
     }
 
     /// The row to stand at for who comes back: the one they read, or what holds that

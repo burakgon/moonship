@@ -103,8 +103,8 @@ import UIKit
         let opened = ChatFeed.open("t1", at: seen, all, state: nil, opened: [])
         #expect(opened == ["t1", "b", "fold-a"])
         #expect(shown(opened) == ["a", "b", "c", "f"])
-        // Where every step shows, no line folds them in an open turn that is over.
-        #expect(ChatFeed.open("t1", at: seen, all, state: nil, opened: [], shows: .everything) == ["t1", "b"])
+        // Where every step shows, what was done before a word is a line all the same once the turn is over.
+        #expect(ChatFeed.open("t1", at: seen, all, state: nil, opened: [], shows: .everything) == opened)
     }
 
     private static let png: Data = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 48), format: {

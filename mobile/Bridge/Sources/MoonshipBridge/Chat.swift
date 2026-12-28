@@ -693,8 +693,11 @@ public final class ChatSession {
 
     /// All of a turn that was told folded, into place at once. The program tells the
     /// last of it first, as much at a time as one answer has room for.
-    public func whole(turn: String) async throws {
+    public func whole(turn: String, with others: [String] = []) async throws {
         var line: [String: Any] = ["do": "page", "turn": turn, "count": 200]
+        // Those that are one with it come with it (0.51): only a program that tells of such knows this.
+        let turns = Set(others).union([turn])
+        if turns.count > 1 { line["group"] = true }
         var (found, told) = ([ChatItem](), epoch)
         while true {
             let answer = try await request(line)
@@ -711,9 +714,9 @@ public final class ChatSession {
         // Gone meanwhile, as they went back to before it.
         guard let head = item(turn) else { return }
         for item in found where index(of: item.id) == nil { insert(item) }
-        left[turn] = nil
+        for turn in turns { left[turn] = nil }
         // The part held without a gap began in it: now it begins with it.
-        if let floor, first?.turn == turn { self.floor = min(floor, head.at) }
+        if let floor, let begins = first?.turn, turns.contains(begins) { self.floor = min(floor, item(begins)?.at ?? head.at) }
         onChange?()
     }
 

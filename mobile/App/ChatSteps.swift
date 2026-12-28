@@ -6,43 +6,8 @@ enum ChatWork {
     /// So many sub-agents begun one after the other are one line.
     static let several = 3
 
-    /// "Read 3 files, ran 2 commands": each kind of step in the order it was first used,
-    /// and a file that was read or edited more than once as one.
-    static func summary(_ steps: [ChatItem]) -> String {
-        let known: Set = ["read", "search", "edit", "run", "fetch", "agent", "thought"]
-        var kinds = [(verb: String, count: Int)]()
-        var seen = Set<[String]>()
-        for step in steps {
-            let told = step.kind == "thought" ? step.kind : step["verb"]?.string ?? ""
-            let verb = known.contains(told) ? told : "other"
-            let files = verb == "read" || verb == "edit" ? step.names : []
-            let count = files.isEmpty ? 1 : files.count { seen.insert([verb, $0]).inserted }
-            if let at = kinds.firstIndex(where: { $0.verb == verb }) {
-                kinds[at].count += count
-            } else {
-                kinds.append((verb, count))
-            }
-        }
-        let said = kinds.map { words($0.verb, $0.count) }.joined(separator: ", ")
-        return said.prefix(1).uppercased() + said.dropFirst()
-    }
-
-    private static func words(_ verb: String, _ count: Int) -> String {
-        let one = count == 1
-        return switch verb {
-        case "read": one ? String(localized: "read 1 file") : String(localized: "read \(count) files")
-        case "search": one ? String(localized: "searched once") : String(localized: "searched \(count) times")
-        case "edit": one ? String(localized: "edited 1 file") : String(localized: "edited \(count) files")
-        case "run": one ? String(localized: "ran 1 command") : String(localized: "ran \(count) commands")
-        case "fetch": one ? String(localized: "fetched 1 page") : String(localized: "fetched \(count) pages")
-        case "agent": one ? String(localized: "ran 1 agent") : String(localized: "ran \(count) agents")
-        case "thought": one ? String(localized: "thought once") : String(localized: "thought \(count) times")
-        default: one ? String(localized: "1 other step") : String(localized: "\(count) other steps")
-        }
-    }
-
-    /// How many of these failed at last: of each kind those after the last that went well.
-    /// What was mended since is no failure any more.
+    /// How many of these are wrong still: of each kind those after the last that went well. One
+    /// that was put right since is no failure any more, and its program may say so itself.
     static func failed(_ steps: [ChatItem]) -> Int {
         var well = Set<String>()
         var count = 0
@@ -65,17 +30,6 @@ enum ChatWork {
         let files = Set(lines.compactMap { line in line.firstIndex(of: ":").map { line[..<$0] } })
         if !files.isEmpty { return RepositoryWords.files(files.count) }
         return lines.count == 1 ? String(localized: "1 found") : String(localized: "\(lines.count) found")
-    }
-
-    /// "2 working, 1 failed": how several sub-agents stand; nothing where all went well.
-    static func stand(_ agents: [ChatItem]) -> String {
-        func count(_ state: String) -> Int { agents.count { $0.state == state } }
-        let (works, failed, stopped) = (count("doing"), count("failed"), count("stopped"))
-        return [
-            works > 0 ? String(localized: "\(works) working") : nil,
-            failed > 0 ? Self.failed(count: failed) : nil,
-            stopped > 0 ? String(localized: "\(stopped) stopped") : nil,
-        ].compactMap(\.self).joined(separator: ", ")
     }
 
     /// The lines of an output that stand in the chat, its last or its first, no more of them
@@ -109,25 +63,35 @@ extension ChatItem {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// What a sub-agent was given to do, by which its line goes.
+    var given: String? {
+        guard kind == "step", self["verb"]?.string == "agent" else { return nil }
+        let line = (self["what"]?.string ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
+        return line.map { ReviewSource.visible($0.trimmingCharacters(in: .whitespaces)) }
+    }
+
     /// With what a command ended, where that says that it did not go well.
     var exit: Int? { self["exit"]?.number.flatMap { $0 == 0 ? nil : Int(exactly: $0) ?? -1 } }
 
     /// A step that failed, and one that went well: what goes on, was stopped or was not
-    /// allowed is neither.
-    var bad: Bool { kind == "step" && (state == "failed" || exit != nil) }
-    var well: Bool { kind == "step" && state == "done" && exit == nil }
+    /// allowed is neither. One that failed and was put right later in its turn (`mended`, 0.51)
+    /// says how it ended, and is no alarm.
+    var bad: Bool { kind == "step" && self["mended"] == nil && (state == "failed" || exit != nil) }
+    var well: Bool { kind == "step" && (self["mended"] != nil || state == "done" && exit == nil) }
 
     /// What stands under a sub-agent's line without it being opened, where its own steps are
-    /// not told: what it does now, and once it is over how what it came back with begins.
-    var tells: ChatItem? {
+    /// not told: what it does now, and once it is over how what it came back with begins. `asks`:
+    /// it waits for its person, and says that.
+    func tells(asks: Bool) -> ChatItem? {
+        let doing = state == "doing"
         guard kind == "step", self["verb"]?.string == "agent",
-            let words = (state == "doing" ? self["does"]?["text"] : self["came"])?.string,
-            !words.allSatisfy(\.isWhitespace)
+            let words = asks ? "" : (doing ? self["does"]?["text"] : self["came"])?.string,
+            asks || !words.allSatisfy(\.isWhitespace)
         else { return nil }
         return ChatItem(
             .object([
                 "id": .string(id + "-says"), "kind": .string("says"), "at": .number(at), "in": .string(id),
-                "text": .string(words), "open": .bool(state == "doing"),
+                "text": .string(words), "open": .bool(doing), "asks": .bool(asks),
             ]))
     }
 }

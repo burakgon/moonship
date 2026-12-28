@@ -490,13 +490,15 @@ import Testing
                 .contains { $0.shows(id) }
         }
         func show(_ id: String) throws { feed.show(try #require(feed.items.first { $0.id == id })) }
-        // The three are one line, which opens to them.
+        // The three are under one line, which their person has shut: it opens to them.
+        #expect(shown("c") && shown("b"))
+        feed.opened = ["agents-a-shut"]
         #expect(!shown("c"))
         try show("c")
-        #expect(feed.opened.isSuperset(of: ["c", "agents-a"]) && shown("c") && shown("b"))
+        #expect(feed.opened.contains("c") && shown("c") && shown("b"))
         talk.working = false
         feed.opened = []
-        talk.begin(with: [turn.merging(["ms": 60_000, "end": "done"]) { $1 }] + steps)
+        talk.begin(with: [turn.merging(["ms": 60_000, "end": "done"]) { $1 }] + steps.map { $0.merging(["state": "done"]) { $1 } })
         try await talk.until { feed.items.first?["end"]?.string == "done" }
         #expect(!shown("a"))
         try show("a")

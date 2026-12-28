@@ -242,9 +242,18 @@ What it thinks is such a line, too, and a tap opens its words. Over the field
 stands the list of what it set out to do, where it keeps one, with the step it
 is at and how much is done, such as “2/5”: a tap opens it there. Beside it
 stands what works by itself, sub-agents and commands in the background, each
-with its stop. What went well folds into lines such as **Read 3 files, ran 2
-commands**; what runs, failed or asks stays in sight. **About** has two other
-ways to show the work: **All Steps** and **Messages Only**.
+with its stop. **About** has two other ways to show the work than the one
+described here: **All Steps** and **Messages Only**.
+
+What the agent did between two things it said is one line, such as **Edited 2
+files, ran 3 commands**, and a tap opens it to the steps; what runs, asks or is
+still wrong stays in sight, and several edits of one file are one row. Three
+sub-agents or more stand under one line, each by what it was given, with what
+it does now or came back with. Where Claude Code goes on by itself as they come
+back, that stays one with the turn that sent them off: one line stands over all
+of it, and counts until the last is done. A message sent into the work parts a
+long turn: what followed it folds under it by itself, as **Continued for 2 m ·
+14 steps**.
 
 Tap a step to open it. What a command printed has its own colours there, as in
 a Terminal, and long lines go on in the next row; while it runs its last lines

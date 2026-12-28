@@ -169,6 +169,38 @@ import UIKit
         }
     }
 
+    /// So it is with a turn that is one with those before it, and with what followed a message sent into one: all
+    /// that holds what is read stands open then.
+    @Test func whoReadsInATurnThatIsOneWithOthersStaysThereAsItEnds() async throws {
+        func stays(_ items: [[String: Any]], _ turn: [String: Any], open: Set<String>) async throws {
+            let (talk, list) = try await chat(items + words(3, 30))
+            defer { talk.end() }
+            try await move(list, by: 900)
+            let mark = (3...30).first { n in
+                talk.frame(saying: "What is said at \(n).").map { $0.minY > 200 && $0.maxY < 500 } == true
+            }
+            let read = try #require(mark)
+            let place = try #require(talk.frame(saying: "What is said at \(read)."))
+            talk.working = false
+            talk.say(json(["n": 1, "set": [turn.merging(["ms": 9000, "end": "done", "keeps": ["i30"]]) { $1 }]]))
+            try await talk.until { !list.shown.contains("running-t") }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(talk.feed.opened == open)
+            let now = try #require(talk.frame(saying: "What is said at \(read)."))
+            #expect(abs(now.minY - place.minY) < 1, "\(place) \(now)")
+        }
+        let joins = began.merging(["joins": "t1"]) { $1 }
+        try await stays(
+            [
+                ["id": "t1", "kind": "turn", "at": 0, "began": 1, "ms": 4000, "end": "done", "keeps": [String]()],
+                ["id": "a", "kind": "step", "at": 0.5, "turn": "t1", "verb": "agent", "what": "Look", "state": "done"], joins,
+            ], joins, open: ["t"])
+        let parts: [[String: Any]] = [["ms": 1000, "steps": 0], ["from": "m", "ms": 8000, "steps": 0]]
+        try await stays(
+            [began, ["id": "m", "kind": "user", "at": 2, "turn": "t", "text": "And the phone", "state": "sent"]],
+            began.merging(["parts": parts]) { $1 }, open: ["t", "went-m"])
+    }
+
     @Test func whoComesBackIsAtTheRowTheyReadAndWhatOneSaysIsSeenToGo() async throws {
         let (talk, list) = try await chat([began] + words(961, 1000))
         defer { talk.end() }

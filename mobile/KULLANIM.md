@@ -266,10 +266,19 @@ söyler. Düşündüğü de böyle bir satırdır; dokununca sözleri açılır.
 yapılacaklar listesi tutuyorsa liste, hangi adımda olduğu ve ne kadarının
 bittiğiyle (“2/5”) alanın üstünde durur; dokununca orada açılır. Yanında kendi
 kendine çalışanlar, yani alt ajanlar ve arka plandaki komutlar, durdurma
-düğmeleriyle durur. İyi giden işler **3 dosya okudu, 2 komut çalıştırdı** gibi
-satırlara katlanır; süren, başarısız olan ya da soran göz önünde kalır.
-**Hakkında**’da işi göstermenin iki yolu daha vardır: **Tüm Adımlar** ve
-**Yalnızca Mesajlar**.
+düğmeleriyle durur. **Hakkında**’da işi göstermenin burada anlatılandan başka
+iki yolu daha vardır: **Tüm Adımlar** ve **Yalnızca Mesajlar**.
+
+Ajanın söylediği iki söz arasında yaptıkları tek satırdır: **2 dosya düzenledi,
+3 komut çalıştırdı**. Dokununca adımları açılır; süren, soran ya da hâlâ
+başarısız olan göz önünde kalır, bir dosyanın art arda düzenlenmesi de tek
+satırda durur. Üç ya da daha çok alt ajan tek satırın altında, her biri
+kendisine verilen işle, şu an ne yaptığı ya da ne ile döndüğüyle birlikte
+yazar. Onlar döndükçe Claude Code kendiliğinden sürdürüyorsa bunların hepsi,
+onları gönderen turla birdir: üstlerinde tek satır durur ve sonuncusu bitene
+dek saymayı sürdürür. Çalışırken gönderdiğiniz bir mesaj uzun bir turu böler:
+ardından yapılanlar onun altında kendiliğinden katlanır: **2 dk daha çalıştı ·
+14 adım**.
 
 Bir adıma dokununca açılır. Bir komutun yazdırdıkları orada Terminal’deki gibi
 kendi renkleriyle durur, uzun satırlar altta sürer; komut çalışırken son

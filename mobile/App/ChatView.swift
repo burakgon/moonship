@@ -361,14 +361,8 @@ struct ChatRowView: View {
                 .accessibilityIdentifier("chat-working-for")
             }
         case .turn(let item, let open, let pictures, let steps, let folds, let failed):
-            if let ms = item["ms"]?.int, item["end"] != nil {
-                // One its plan stopped did not fail: it waits for its plan.
-                let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
-                let head = ChatFold(
-                    words: plan
-                        ? ChatTime.steps(PlanStopWords.fold(ms), steps)
-                        : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
-                    failed: failed, open: folds ? open : nil, ink: plan ? Ink.waitingText : Ink.secondary)
+            if item["ms"]?.int != nil && item["end"] != nil || item["goes"] != nil {
+                let head = head(item, steps, failed, open: folds ? open : nil)
                 VStack(alignment: .leading, spacing: 0) {
                     if folds {
                         Button {
@@ -389,6 +383,15 @@ struct ChatRowView: View {
                     }
                 }
             }
+        case .went(_, let message, let went, let open):
+            Button {
+                toggle(ChatTogether.part + message)
+            } label: {
+                ChatFold(words: ChatTime.continued(went), failed: went.failed, open: open)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+            .accessibilityIdentifier("chat-continued-" + message)
         case .rest(let turn, let steps, let failed):
             if failed {
                 Button("The rest didn’t come. Press again to fetch it.") { feed.again(turn.id) }
@@ -430,7 +433,7 @@ struct ChatRowView: View {
         case .agents(let id, let group, let shown, let open):
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    toggle(ChatFeed.Row.group + id)
+                    toggle(ChatFeed.Row.agents(id, works: ChatWork.works(group)))
                 } label: {
                     ChatAgentsLine(agents: group, open: open, feed: feed)
                 }
@@ -438,7 +441,16 @@ struct ChatRowView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
                 .accessibilityIdentifier("chat-agents-" + id)
-                lines(shown, under: nil)
+                lines(shown, under: nil, among: true)
+                let away = open ? group.count { one in !shown.contains { $0.id == one.id } } : 0
+                if away > 0 {
+                    Button {
+                        toggle(ChatFeed.Row.agents(id, works: false))
+                    } label: {
+                        ChatFold(words: String(localized: "\(away) more"), open: false, among: true)
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("chat-agents-more-" + id)
+                }
             }
         case .note(let item):
             if let clone = item.clone {
@@ -473,20 +485,54 @@ struct ChatRowView: View {
         }
     }
 
-    /// The lines of steps, and under each what was done inside it.
-    private func lines(_ shown: [ChatItem], under first: ChatItem?) -> some View {
+    /// The line over a turn that is over, or over several that are one: how it ended and after how long. While it
+    /// is not over for its person, as it goes on by itself or will, for how long it has worked.
+    @ViewBuilder private func head(_ item: ChatItem, _ steps: Int, _ failed: Int, open: Bool?) -> some View {
+        if item["goes"] == nil {
+            // One its plan stopped did not fail: it waits for its plan.
+            let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
+            let ms = item["ms"]?.int ?? 0
+            ChatFold(
+                words: plan
+                    ? ChatTime.steps(PlanStopWords.fold(ms), steps)
+                    : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
+                failed: failed, open: open, ink: plan ? Ink.waitingText : Ink.secondary)
+        } else if feed.phase == "asking" {
+            ChatFold(
+                words: ChatTime.steps(String(localized: "Waiting for you"), steps), failed: failed, open: open, ink: Ink.waitingText
+            )
+            .accessibilityIdentifier("chat-waiting-for")
+        } else {
+            let began = item["began"]?.number ?? 0
+            TimelineView(.seconds(of: began, feed)) { tick in
+                let words = began > 0 ? ChatTime.working(began, at: feed.clock(tick.date)) : String(localized: "Working")
+                ChatFold(words: ChatTime.steps(words, steps), failed: failed, open: open)
+            }
+            .accessibilityIdentifier("chat-working-for")
+        }
+    }
+
+    /// The lines of steps, and under each what was done inside it. `among`: sub-agents under the line of several,
+    /// which says what they are; one that stands alone says it itself.
+    private func lines(_ shown: [ChatItem], under first: ChatItem?, among: Bool = false) -> some View {
         ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
             // One that runs has air around it; lines of what was done stand close.
             let over = at > 0 ? shown[at - 1] : first
-            let apart = over != nil && (item.state == "doing" || over?.state == "doing")
+            let apart = !among && over != nil && (item.state == "doing" || over?.state == "doing")
             if item["in"]?.string == nil {
                 step(item).padding(.top, apart ? ChatType.between : 0).environment(\.chatPath, [at])
+                if !among, item.helper, !feed.opened.contains(item.id), at + 1 == shown.count || shown[at + 1]["in"]?.string != item.id {
+                    says(String(localized: "Sub-agent"), of: item.id)
+                }
             } else if item.kind == "says" {
                 // What it does is told in the phone's words; what it came back with is its own.
-                Text(verbatim: ChatVisible.text(item.open ? ChatWords.shared.now(item.text, step: nil) : item.text))
-                    .chatFont(size: ChatType.line).foregroundStyle(Ink.secondary).lineLimit(1)
-                    .padding(.leading, mark + ChatType.gap).padding(.top, -3).padding(.bottom, 5)
-                    .accessibilityIdentifier("chat-step-says-" + (item["in"]?.string ?? ""))
+                let words = ChatVisible.text(item.open ? ChatWords.shared.now(item.text, step: nil) : item.text)
+                let own = among || at > 0 && !shown[at - 1].helper ? words : String(localized: "Sub-agent") + " · " + words
+                if item["asks"]?.bool == true {
+                    says(String(localized: "Asks you"), of: item["in"]?.string ?? "", ink: Ink.waitingText)
+                } else {
+                    says(own, of: item["in"]?.string ?? "")
+                }
             } else {
                 // A sub-agent's work, under its line: its marks under the words of that line.
                 step(item).environment(\.chatPath, [at]).padding(.leading, mark + ChatType.gap)
@@ -495,6 +541,13 @@ struct ChatRowView: View {
                     }
             }
         }
+    }
+
+    /// What a sub-agent does or came back with, under its line.
+    private func says(_ words: String, of step: String, ink: Color = Ink.secondary) -> some View {
+        Text(verbatim: words).chatFont(size: ChatType.line).foregroundStyle(ink).lineLimit(1)
+            .padding(.leading, mark + ChatType.gap).padding(.top, -3).padding(.bottom, 5)
+            .accessibilityIdentifier("chat-step-says-" + step)
     }
 
     /// A line of work: a step, or what a sub-agent thought and said in one.
@@ -609,7 +662,7 @@ struct ChatEdge: View {
 /// or none where nothing is folded (`open` nil). A turn's stands where its
 /// words do; `among` its steps, the chevron stands where their marks do, and
 /// the words under theirs.
-private struct ChatFold: View {
+struct ChatFold: View {
     let words: String
     /// How many of the steps failed, and were not mended since.
     var failed = 0
@@ -682,10 +735,9 @@ extension ChatFeed.Row {
         // The line of what goes on is as high as what stands under an answer, which takes its place.
         case .now, .foot: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
         case .thought(let item) where item.open: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
-        case .turn, .rest, .thought, .plan, .steps, .agents, .ask, .between: EdgeInsets()
-        // Why the agent went on by itself, where a message of the person's would stand:
-        // close over the turn it is about.
-        case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 18, leading: 0, bottom: 0, trailing: 0)
+        case .turn, .rest, .went, .thought, .plan, .steps, .agents, .ask, .between: EdgeInsets()
+        // Why the agent went on by itself: close under what it said before, over what it does since.
+        case .note(let item) where item["of"]?.string == "why": EdgeInsets(top: 4, leading: 0, bottom: 2, trailing: 0)
         case .user: EdgeInsets(top: Self.over, leading: 0, bottom: 8, trailing: 0)
         case .text(_, let apart): EdgeInsets(top: apart ? 21 : 5, leading: 0, bottom: 5, trailing: 0)
         case .note, .compacted: EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)
@@ -1165,8 +1217,17 @@ enum ChatTime {
 
     /// A turn's head with how many steps it folds.
     static func steps(_ head: String, _ steps: Int) -> String {
-        guard steps > 0 else { return head }
-        return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
+        steps > 0 ? head + " · " + Self.steps(steps) : head
+    }
+
+    static func steps(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 step") : String(localized: "\(count) steps")
+    }
+
+    /// "Continued for 2 m · 14 steps": what the agent did from a message on that was sent into its work.
+    static func continued(_ went: ChatTogether.Went) -> String {
+        let head = went.ms.flatMap { duration($0) }.map { String(localized: "Continued for \($0)") }
+        return Self.steps(head ?? String(localized: "Continued"), went.steps)
     }
 
     /// "Opening 243 steps", where it is known how many a turn has.
@@ -1254,7 +1315,10 @@ struct ChatStep: View {
 
     /// What it acted on: a file, a command, what a sub-agent was asked. Nothing beside
     /// the agent's own words for it.
-    private var what: String { item.about == nil ? item["short"]?.string ?? item["what"]?.string ?? "" : "" }
+    private var what: String { item.about == nil && !isNamed ? item["short"]?.string ?? item["what"]?.string ?? "" : "" }
+
+    /// Its line is the agent's own words for it, or what a sub-agent was given to do.
+    private var isNamed: Bool { item.about != nil || item.given != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1355,8 +1419,8 @@ struct ChatStep: View {
             } else {
                 // The verb keeps its width; what it acted on takes the rest. The agent's own
                 // words have all of it, and stand whole once the step is opened.
-                if item.about != nil {
-                    title.lineLimit(open ? nil : 2).padding(.vertical, 4)
+                if isNamed {
+                    title.lineLimit(open ? nil : item.given == nil ? 2 : 1).padding(.vertical, 4)
                 } else {
                     title.fixedSize()
                 }
@@ -1368,7 +1432,7 @@ struct ChatStep: View {
                 Spacer(minLength: 6)
                 // Counts and times on one line, whole: what the step acted on gives way.
                 counts
-                if beside || running && item.about != nil {
+                if beside || running && isNamed {
                     longest.overlay(alignment: .trailing) { time }.foregroundStyle(Ink.secondary)
                 } else if running {
                     time.foregroundStyle(Ink.secondary)
@@ -1382,13 +1446,14 @@ struct ChatStep: View {
     }
 
     private var title: some View {
-        Text(AttributedString(item.about ?? ChatWords.local(item["title"]?.string ?? "")).lit(lights))
+        Text(AttributedString(item.given ?? item.about ?? ChatWords.local(item["title"]?.string ?? "")).lit(lights))
             .chatFont(size: ChatType.line, weight: running ? .semibold : .medium)
             .multilineTextAlignment(.leading)
     }
 
-    /// The lines it added and took out.
+    /// How often its file was edited, where it stands for all of that; the lines it added and took out.
     @ViewBuilder private var counts: some View {
+        if let times = item.times { Text(verbatim: ChatWork.times(times)).foregroundStyle(Ink.secondary).fixedSize() }
         if let add = item["add"]?.int, add > 0 {
             Text(verbatim: "+\(add)").foregroundStyle(Ink.added).fixedSize()
         }
@@ -1431,7 +1496,16 @@ struct ChatStep: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if item["diff"]?.string?.isEmpty == false {
+        if !item.edits.isEmpty {
+            // What each of its edits changed.
+            VStack(alignment: .leading, spacing: ChatType.gap) {
+                ForEach(item.edits, id: \.self) { edit in
+                    if let edit = feed.item(edit), edit["diff"]?.string?.isEmpty == false {
+                        ChatDiff(item: edit, host: host, terminal: terminal)
+                    }
+                }
+            }
+        } else if item["diff"]?.string?.isEmpty == false {
             ChatDiff(item: item, host: host, terminal: terminal)
         } else if ChatPrinted.shows(item) {
             // What ran, whole, as its line has no room for it; then what it printed.

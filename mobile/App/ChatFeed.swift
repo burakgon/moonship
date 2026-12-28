@@ -53,8 +53,8 @@ final class ChatFeed {
     /// What is said of those that were opened: that the rest is coming, or did not.
     private(set) var rests: [String: Rest] = [:]
     enum Rest: Equatable { case coming, failed }
-    /// The one that is asked for, and whether it takes long enough to say so.
-    @ObservationIgnored private var asks: (turn: String, slow: Bool)?
+    /// The one that is asked for, with those that are one with it, and whether it takes long enough to say so.
+    @ObservationIgnored private var asks: (turns: [String], slow: Bool)?
     /// What is to be seen of one once all of it is here.
     @ObservationIgnored private var sights: [String: (ChatItem) -> Bool] = [:]
     /// Since when each step that goes on does, by its computer's clock, where it does not
@@ -705,8 +705,14 @@ final class ChatFeed {
 
     private func lacks(_ turn: String) -> Bool { items.first { $0.id == turn }.map(session.lacks) ?? false }
 
-    /// Whether a turn is to stand open: once a press opened it, until another folds it.
-    private func opens(_ turn: String) -> Bool { opened.contains(turn) }
+    /// Whether a turn is to stand open: once a press opened it, or what followed a message in it, until
+    /// another folds that.
+    private func opens(_ turn: String) -> Bool {
+        opened.contains(turn)
+            || opened.contains { id in
+                id.hasPrefix(ChatTogether.part) && items.contains { $0.turn == turn && $0.id == id.dropFirst(ChatTogether.part.count) }
+            }
+    }
 
     /// Asks for the rest of the turns that are to stand open, one after the other from
     /// the newest on. Until all of it is here one stands as it did, and after a moment
@@ -723,7 +729,7 @@ final class ChatFeed {
             self.left = left
         }
         if let asks {
-            if asks.slow, opens(asks.turn), rests[asks.turn] == nil { rests[asks.turn] = .coming }
+            for turn in asks.turns where asks.slow && opens(turn) && rests[turn] == nil && lacks(turn) { rests[turn] = .coming }
             return
         }
         guard ready,
@@ -731,7 +737,8 @@ final class ChatFeed {
                 $0.kind == "turn" && rests[$0.id] != .failed && opens($0.id) && session.lacks($0)
             })?.id
         else { return }
-        asks = (turn, false)
+        let turns = ChatTogether.all(with: turn, in: items)
+        asks = (turns, false)
         let slow = Task { [weak self] in
             try? await Task.sleep(for: Self.slow)
             guard !Task.isCancelled, let self else { return }
@@ -741,28 +748,31 @@ final class ChatFeed {
         Task { [weak self, session] in
             let came: Bool
             do {
-                try await session.whole(turn: turn)
+                try await session.whole(turn: turn, with: turns)
                 came = true
             } catch { came = false }
             slow.cancel()
             guard let self else { return }
             asks = nil
-            if came { if rests[turn] != nil { rests[turn] = nil } } else { rests[turn] = .failed }
+            for turn in turns { if came { if rests[turn] != nil { rests[turn] = nil } } else if lacks(turn) { rests[turn] = .failed } }
             complete()
         }
     }
     private static let slow: Duration = .milliseconds(300)
 
-    /// A press on a finished turn's line: it opens once all of it is here, or folds.
+    /// A press on a finished turn's line: it opens once all of it is here, or folds, and with it those that are
+    /// one with it.
     func press(_ turn: String) {
         stand.presses()
-        if !opens(turn), session.left[turn] == nil, lacks(turn) { cut.insert(turn) }
-        if opened.contains(turn) { opened.remove(turn) } else { opened.insert(turn) }
+        let turns = ChatTogether.all(with: turn, in: items)
+        if !opened.isDisjoint(with: turns) { return opened.subtract(turns) }
+        for turn in turns where session.left[turn] == nil && lacks(turn) { cut.insert(turn) }
+        opened.formUnion(turns)
     }
 
     /// The rest of a turn is asked for again.
     func again(_ turn: String) {
-        rests[turn] = nil
+        for turn in ChatTogether.all(with: turn, in: items) { rests[turn] = nil }
         complete()
     }
 
@@ -802,6 +812,9 @@ final class ChatFeed {
         /// Under the head of one that was opened and is not all here: that the rest is
         /// coming, or did not.
         case rest(ChatItem, steps: Int, failed: Bool)
+        /// Under a message that was sent into the work of a turn that is over: "Continued for 2 m · 14 steps",
+        /// which folds by itself what followed it.
+        case went(ChatItem, from: String, ChatTogether.Went, open: Bool)
         /// `apart`: work was done between it and the words above it that is
         /// out of sight.
         case text(ChatItem, apart: Bool = false)
@@ -811,9 +824,9 @@ final class ChatFeed {
         /// them, to fold them again. What is inside one, a sub-agent's work,
         /// comes after it and names it as `in`.
         case steps(id: String, folded: [ChatItem], shown: [ChatItem], open: Bool = false)
-        /// Three sub-agents or more begun one after the other, in one line, "3 sub-agents 2
-        /// working", until all of them ended well and fold with what else did: those `shown`
-        /// under it, all of them once it is opened, else one that asks the person.
+        /// Three sub-agents or more begun one after the other: one line, "3 sub-agents 1 done, 2
+        /// working", and while one of them works those `shown` under it, of many those that say most. Its
+        /// person shuts them, or opens them once all are over; one that asks them stays in sight.
         case agents(id: String, [ChatItem], shown: [ChatItem], open: Bool)
         case note(ChatItem)
         case ask(ChatItem)
@@ -861,7 +874,8 @@ final class ChatFeed {
         /// The turn it is of.
         var turn: String? {
             switch self {
-            case .turn(let item, _, _, _, _, _), .foot(let item, _, _, _), .rest(let item, _, _): item.id
+            case .turn(let item, _, _, _, _, _), .foot(let item, _, _, _), .rest(let item, _, _), .went(let item, _, _, _):
+                item.id
             case .steps(_, let folded, let shown, _): (shown.first ?? folded.first)?.turn
             case .agents(_, let group, _, _): group.first?.turn
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
@@ -871,10 +885,11 @@ final class ChatFeed {
             }
         }
 
-        /// Whether a step has a line of its own in it.
+        /// Whether a step has a line of its own in it, or the one of all edits of its file.
         func shows(_ step: String) -> Bool {
             switch self {
-            case .steps(_, _, let shown, _), .agents(_, _, let shown, _): shown.contains { $0.id == step }
+            case .steps(_, _, let shown, _), .agents(_, _, let shown, _):
+                shown.contains { $0.id == step || $0.edits.contains(step) }
             default: false
             }
         }
@@ -885,7 +900,8 @@ final class ChatFeed {
         /// Whether a step is in it, shown or folded.
         func holds(_ step: String) -> Bool {
             switch self {
-            case .steps(_, let away, _, _), .agents(_, let away, _, _): shows(step) || away.contains { $0.id == step }
+            case .steps(_, let away, _, _), .agents(_, let away, _, _):
+                shows(step) || away.contains { $0.id == step || $0.edits.contains(step) }
             default: false
             }
         }
@@ -895,7 +911,7 @@ final class ChatFeed {
             switch self {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
                 .compacted(let item), .plan(let item), .turn(let item, _, _, _, _, _), .foot(let item, _, _, _),
-                .rest(let item, _, _):
+                .rest(let item, _, _), .went(let item, _, _, _):
                 item.at
             case .steps(_, let folded, let shown, _): min(folded.first?.at ?? .infinity, shown.first?.at ?? .infinity)
             case .agents(_, let group, _, _): group.first?.at ?? .infinity
@@ -910,12 +926,16 @@ final class ChatFeed {
         /// Before the id of its first step, a run of steps' own, and that of sub-agents in one line.
         static let run = "steps-"
         static let group = "agents-"
+        /// Among what is open: that those of such a line are shut while one of them works, or stand there, all
+        /// of them, however many.
+        static func agents(_ id: String, works: Bool) -> String { group + id + (works ? "-shut" : "") }
         var id: String {
             switch self {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item):
                 item.id
             case .turn(let item, _, _, _, _, _): "turn-" + item.id
             case .rest(let item, _, _): "rest-" + item.id
+            case .went(_, let from, _, _): ChatTogether.part + from
             case .steps(let id, _, _, _): Self.run + id
             case .agents(let id, _, _, _): Self.group + id
             case .foot(let item, _, _, _): "foot-" + item.id
@@ -972,20 +992,21 @@ final class ChatFeed {
     /// A press on the pictures folded away with a finished turn.
     func openPictures(of turn: String) {
         stand.presses()
-        open(turn) { !ChatPicture.of($0).isEmpty }
+        for turn in ChatTogether.all(with: turn, in: items) { open(turn) { !ChatPicture.of($0).isEmpty } }
     }
 
     /// What ran in a turn, as it is told now.
     func ran(in turn: String) -> ChatRan? { items.first { $0.id == turn }.flatMap { ChatRan($0) } }
 
     /// A press on that. Where there is no row to say of it, it is in the turn
-    /// itself.
+    /// itself. Of turns that are one another may tell it (`ranIn`).
     func openRan(of turn: ChatItem) {
+        let id = turn["ranIn"]?.string ?? turn.id
         guard let ran = ChatRan(turn), !ran.rows(items, me: session.by, device: "").isEmpty else {
-            return openCommands(of: turn.id)
+            return openCommands(of: id)
         }
         ranPath = []
-        sheet = .ran(turn.id)
+        sheet = .ran(id)
     }
 
     /// The turn with every command of it in sight, from its head on: those
@@ -1018,22 +1039,29 @@ final class ChatFeed {
         if shows == .messages { opened.insert("steps-" + turn) }
         var within = [String: String]()
         for item in all { within[item.id] = item["in"]?.string }
-        let seen = all.filter { $0.turn == turn && $0.kind == "step" && wanted($0) }
+        var seen = all.filter { $0.turn == turn && $0.kind == "step" && wanted($0) }
         for step in seen {
             var at = step.id
             while let over = within[at], opened.insert(over).inserted { at = over }
+            // The step of the turn itself that it is in.
+            while let over = within[at] { at = over }
+            if at != step.id, let own = all.first(where: { $0.id == at }) { seen.append(own) }
         }
         let steps = Set(seen.map(\.id))
-        // A line of steps may fold one of sub-agents.
-        for _ in 0..<2 {
-            for row in rows(all, state: state, opened: opened, shows: shows, over: over) {
-                switch row {
-                case .steps(let id, let folded, _, _) where folded.contains { steps.contains($0.id) }:
-                    opened.insert("fold-" + id)
-                case .agents(let id, let group, _, _) where group.contains { steps.contains($0.id) }:
-                    opened.insert(Row.group + id)
-                default: break
-                }
+        // What followed a message in it folds by itself.
+        let after = ChatTogether(all.filter { $0["in"] == nil }).after
+        for item in seen where within[item.id] == nil {
+            if let message = after[item.id] { opened.insert(ChatTogether.part + message) }
+        }
+        for row in rows(all, state: state, opened: opened, shows: shows, over: over) {
+            switch row {
+            case .steps(let id, let folded, _, _) where folded.contains { steps.contains($0.id) || !steps.isDisjoint(with: $0.edits) }:
+                opened.insert("fold-" + id)
+            case .agents(let id, let group, _, _) where group.contains { steps.contains($0.id) }:
+                // Those of one at work stand open unless they were shut, and all of many once that is asked for.
+                opened.remove(Row.agents(id, works: true))
+                opened.insert(Row.agents(id, works: false))
+            default: break
             }
         }
         return opened
@@ -1070,19 +1098,20 @@ final class ChatFeed {
         }
         items = inTheirTurns(items)
         let turns = Dictionary(items.filter { $0.kind == "turn" }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // Of each turn its last words, the last of all it holds, what it left
-        // running, and whether it did anything but answer, or be compacted.
-        var lastWords = [String: String]()
-        var last = [String: String]()
-        var pictures = [String: [ChatPicture]]()
-        for item in all where item.kind == "step" {
-            guard let turn = item.turn, item["pictures"] != nil else { continue }
-            pictures[turn, default: []] += ChatPicture.of(item)
+        // Turns that are one to the person fold as one, by the first of them: what is told of a turn
+        // here is told of all of those.
+        let joined = ChatTogether(items)
+        let units = turns.mapValues(joined.unit)
+        /// By what an item of a turn that is over folds: with all of it, or with what followed the
+        /// message it came after.
+        func part(_ item: ChatItem, _ unit: String) -> String {
+            joined.after[item.id].map { ChatTogether.part + $0 } ?? unit
         }
-        var running = [String: [ChatItem]]()
-        var worked = Set(left.keys)
-        // Those at work that hold what will fold once they are over.
-        var builds = Set<String>()
+        var pictures = [String: [ChatPicture]]()
+        for item in all where item.kind == "step" && item["pictures"] != nil {
+            guard let turn = item.turn else { continue }
+            pictures[units[turn] ?? turn, default: []] += ChatPicture.of(item)
+        }
         var steps = [String: [ChatItem]]()
         for item in items where item.kind == "step" { if let turn = item.turn { steps[turn, default: []].append(item) } }
         /// The name of the one file that the edits of a turn went into.
@@ -1097,21 +1126,56 @@ final class ChatFeed {
         }
         /// What waits stands over the field, until the conversation ends.
         func waits(_ item: ChatItem) -> Bool { item.kind == "user" && item.state == "waiting" && !over }
+        // The words of a turn that stay once it folds, as its program tells them (0.51).
+        let tells = Set(turns.values.lazy.filter { $0["keeps"] != nil }.map(\.id))
+        let kept = tells.isEmpty ? [] : Set(turns.values.flatMap { $0["keeps"]?.strings ?? [] })
+        // Of each turn the last words that stay of it, and those of all that are one with it; the last of
+        // all they hold, whether something of them goes on, and whether they did anything but answer, or be
+        // compacted.
+        var lastWords = [String: String]()
+        var ends = [String: (id: String, at: Double)]()
+        var last = [String: String]()
+        var running = Set<String>()
+        var worked = Set(left.keys.map { units[$0] ?? $0 })
+        // Those at work that hold what will fold once they are over.
+        var builds = Set<String>()
+        // How often they worked with no word between.
+        var stretches = [String: Int]()
+        var works: String?
+        // Sub-agents begun one after the other, by the first of them, and those of whom one works.
+        var beside = [String: String]()
+        var (lead, busy): ((unit: String, id: String)?, Set<String>) = (nil, [])
         for item in items where !waits(item) {
-            guard let turn = item.turn else { continue }
-            last[turn] = item.id
-            if item.kind == "text" { lastWords[turn] = item.id }
-            if item.kind == "step" && item.state == "doing" && (shows != .messages || asked(item)) {
-                running[turn, default: []].append(item)
+            guard let turn = item.turn, let unit = units[turn] ?? item.turn else {
+                (works, lead) = (nil, nil)
+                continue
             }
+            last[unit] = item.id
+            if item.kind == "text", !tells.contains(turn) || kept.contains(item.id) {
+                lastWords[turn] = item.id
+                ends[unit] = (item.id, item.at)
+            }
+            if item.helper {
+                let first = lead.flatMap { $0.unit == unit ? $0.id : nil } ?? item.id
+                (lead, beside[item.id]) = ((unit, first), first)
+                if item.state == "doing" { busy.insert(first) }
+            } else if item.kind != "thought" && item.kind != "note" {
+                lead = nil
+            }
+            if item.kind == "thought" || isWork(item) {
+                if works != unit { stretches[unit, default: 0] += 1 }
+                works = unit
+            } else {
+                works = nil
+            }
+            if item.kind == "step" && item.state == "doing" && (shows != .messages || asked(item)) { running.insert(unit) }
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) && !compacts(item) {
-                worked.insert(turn)
+                worked.insert(unit)
                 if !item.open, shows != .messages, turns[turn]?["began"]?.number ?? 0 > 0 { builds.insert(turn) }
             }
         }
+        // The answer to each thing said into a turn, where its program does not tell which that is.
         let answers = answers(items)
-        var spoken = [String: Double]()
-        for item in items { if let turn = item.turn, lastWords[turn] == item.id { spoken[turn] = item.at } }
         /// Whether a folded turn keeps it in sight: only what the person decided, the answer to what
         /// they said into it, the turn's last words, its failure and its files, and that it could not
         /// be recorded: what to know before taking it back. As the window: what was cut, cut off or
@@ -1119,19 +1183,20 @@ final class ChatFeed {
         /// is hidden, a step that went wrong. A compaction goes with what else it did, and stays
         /// where that is nothing.
         func stays(_ item: ChatItem, in turn: ChatItem) -> Bool {
-            switch item.kind {
-            case "text": lastWords[turn.id] == item.id || answers.contains(item.id)
-            case "note" where compacts(item): !worked.contains(turn.id)
+            let unit = units[turn.id] ?? turn.id
+            return switch item.kind {
+            case "text": tells.contains(turn.id) ? kept.contains(item.id) : lastWords[turn.id] == item.id || answers.contains(item.id)
+            case "note" where compacts(item): !worked.contains(unit)
             case "note":
                 turn["end"]?.string == "failed" || Self.unrecorded(item) || item["action"] != nil
                     || ["cut", "cut-off", "again"].contains(item["of"]?.string ?? "")
-                    || ["warn", "bad"].contains(item["tone"]?.string ?? "") && item.at > spoken[turn.id] ?? -.infinity
+                    || ["warn", "bad"].contains(item["tone"]?.string ?? "") && item.at > ends[unit]?.at ?? -.infinity
             case "step": shows == .hide && item.state != "doing" && Self.wentWrong(item)
             default: ChatAsk.decided(item)
             }
         }
-        /// The turns that have something to fold away, or to show again.
-        var folds = Set(left.keys)
+        /// What has something to fold away, or to show again.
+        var folds = Set(left.keys.map { units[$0] ?? $0 })
         for item in items where !waits(item) {
             guard let turn = item.turn.flatMap({ turns[$0] }), !stays(item, in: turn) else { continue }
             // What has no line in an open turn either is not missed in a folded one, nor a step that
@@ -1146,19 +1211,16 @@ final class ChatFeed {
                 case "note", "ask": true
                 default: item["title"]?.string != nil
                 }
-            if seen { folds.insert(turn.id) }
+            if seen { folds.insert(part(item, units[turn.id] ?? turn.id)) }
         }
-        /// A finished turn is one line until a press opens it, and all of it is here.
-        func stands(_ turn: String) -> Bool { left[turn] == nil && opened.contains(turn) }
-        /// A step and, under it, a sub-agent's work in it: all of it once
-        /// opened, the last step while it goes on. One whose steps are not told says itself
-        /// what it does, and what it came back with.
-        func lines(_ step: ChatItem) -> [ChatItem] {
-            let work = inside[step.id] ?? []
-            if opened.contains(step.id) { return [step] + work.flatMap(lines) }
-            let last = work.last { $0.kind == "step" }
-            if step.state == "doing", let last { return [step] + lines(last) }
-            return [step] + (last == nil ? [step.tells].compactMap(\.self) : [])
+        // What is over is one line until a press opens it, and all of it is here.
+        var stood = Set<String>()
+        for (first, turns) in joined.parts where turns.contains(where: { opened.contains($0.id) }) {
+            if turns.allSatisfy({ left[$0.id] == nil }) { stood.insert(first) }
+        }
+        for item in joined.went.isEmpty ? [] : items where joined.went[item.id] != nil {
+            guard opened.contains(ChatTogether.part + item.id), let unit = item.turn.flatMap({ units[$0] }) else { continue }
+            if joined.turns(unit).allSatisfy({ left[$0.id] == nil }) { stood.insert(ChatTogether.part + item.id) }
         }
         /// The steps that ask the person something now, and those they are inside of.
         let questioned = Set(
@@ -1167,8 +1229,17 @@ final class ChatFeed {
         func isAsked(_ step: ChatItem) -> Bool {
             questioned.contains(step.id) || (inside[step.id] ?? []).contains(where: isAsked)
         }
-        /// Steps in a row, and thoughts between them, under the line that folds others of it:
-        /// from three on, sub-agents begun one after the other are one line.
+        /// A step and, under it, a sub-agent's work in it: all of it once
+        /// opened, the last step while it goes on. One whose steps are not told says itself
+        /// what it does; and each what it came back with.
+        func lines(_ step: ChatItem) -> [ChatItem] {
+            let work = inside[step.id] ?? []
+            if opened.contains(step.id) { return [step] + work.flatMap(lines) }
+            if step.state == "doing", let last = work.last(where: { $0.kind == "step" }) { return [step] + lines(last) }
+            return [step] + [step.tells(asks: step.helper && isAsked(step))].compactMap(\.self)
+        }
+        /// Steps in a row, and thoughts between them and what of them was allowed, under the line that
+        /// folds others of it: from three on, sub-agents begun one after the other are one line.
         func add(_ steps: [ChatItem], id: String? = nil, folded: [ChatItem] = [], open: Bool = false) {
             var (folded, first) = (folded, id)
             var run = [ChatItem]()
@@ -1180,38 +1251,59 @@ final class ChatFeed {
             }
             var at = steps.startIndex
             while at < steps.endIndex {
-                let group = steps[at...].prefix { $0.helper }
+                let group = Array(steps[at...].prefix { $0.helper })
                 if group.count >= ChatWork.several {
                     close()
-                    let open = opened.contains(Row.group + group[at].id)
-                    rows.append(
-                        .agents(
-                            id: group[at].id, Array(group),
-                            shown: (open ? Array(group) : group.filter(isAsked)).flatMap(lines), open: open))
+                    let works = ChatWork.works(group)
+                    let open = opened.contains(Row.agents(group[0].id, works: works)) != works
+                    let all = !works || opened.contains(Row.agents(group[0].id, works: false))
+                    let seen = open ? (all ? group : ChatWork.first(group, asks: isAsked)) : group.filter(isAsked)
+                    rows.append(.agents(id: group[0].id, group, shown: seen.flatMap(lines), open: open))
                     first = nil
-                    at = group.endIndex
+                    at += group.count
                     continue
                 }
-                if steps[at].kind == "thought" {
-                    close()
-                    rows.append(.thought(steps[at]))
-                    first = nil
-                } else {
+                if steps[at].kind == "step" {
                     run.append(steps[at])
+                } else {
+                    close()
+                    rows.append(steps[at].kind == "ask" ? .ask(steps[at]) : .thought(steps[at]))
+                    first = nil
                 }
                 at += 1
             }
             close()
         }
-        /// What stays under a finished turn's last words.
-        func foot(_ turn: ChatItem, words: ChatItem? = nil) {
+        /// Of turns that are one, those whose files stand under them already.
+        var named = Set<String>()
+        /// What stays under the last words that stay of a finished turn. `all`: they are the last of all that
+        /// are one with it; there stands what each of the others changed, once what ran in them, and what they
+        /// left running.
+        func foot(_ turn: ChatItem, words: ChatItem? = nil, all: Bool) {
+            let unit = units[turn.id] ?? turn.id
+            let group = joined.turns(unit)
+            var (words, turn) = (words, turn)
+            if group.count > 1 {
+                let ran = all ? joined.ran(unit) : nil
+                turn.fields["ran"] = ran?["ran"]
+                turn.fields["ranIn"] = ran.map { .string($0.id) }
+            }
             // What it changed, and what ran in it.
             let came = turn.changed.files > 0 || ChatRan.told(turn)
-            var words = words
-            if !stands(turn.id), let left = running[turn.id] {
+            if all, running.contains(unit) {
+                let left = group.flatMap { steps[$0.id] ?? [] }.filter { step in
+                    (step.state == "doing" || beside[step.id].map(busy.contains) == true)
+                        && !stood.contains(part(step, unit)) && (shows != .messages || asked(step))
+                }
                 add(left)
                 // Alone under a step, the button would be that step's.
-                if !came { words = nil }
+                if !left.isEmpty, !came { words = nil }
+            }
+            named.insert(turn.id)
+            for var other in group where all && other["end"] != nil && other.changed.files > 0 {
+                guard named.insert(other.id).inserted else { continue }
+                other.fields["ran"] = nil
+                rows.append(.foot(other, words: nil, file: other.changed.files == 1 ? other.changed.file ?? edited(other.id) : nil))
             }
             if came || words != nil {
                 rows.append(
@@ -1223,48 +1315,44 @@ final class ChatFeed {
         let asks = state?.phase == "asking" && shows != .messages
         // A step whose approval is still open isn't drawn as running: the card is it.
         let asking = Set(items.filter { $0.kind == "ask" && $0.state == "open" }.compactMap { $0["step"]?.string })
-        /// Where sub-agents of one line lie among these that did not all end well.
-        func together(_ steps: ArraySlice<ChatItem>) -> Range<Int>? {
-            var at = steps.startIndex
-            while at < steps.endIndex {
-                let group = steps[at...].prefix { $0.helper }
-                if group.count >= ChatWork.several, group.contains(where: { !$0.well }) { return group.indices }
-                at = max(at + 1, group.endIndex)
-            }
-            return nil
-        }
-        func flushSteps() {
+        /// `newest`: nothing came after them yet. Each sub-agent has a line of its own among them, which
+        /// says what came of it: what is before it and after it folds by itself.
+        func flushSteps(newest: Bool = false) {
             defer { run = [] }
-            guard shows != .messages else { return add(run.filter(asked)) }
-            // Such stay together until each of them ended well: what is before them, and after
-            // them, folds by itself.
-            var rest = run[...]
-            while let group = together(rest) {
-                fold(Array(rest[..<group.lowerBound]))
-                add(Array(rest[group]))
-                rest = rest[group.upperBound...]
+            guard shows != .messages else { return add(run.filter { $0.kind != "step" || asked($0) }) }
+            var rest = ChatWork.joined(run)[...]
+            while let at = rest.firstIndex(where: \.helper) {
+                fold(Array(rest[..<at]), newest: false)
+                let group = rest[at...].prefix { $0.helper }
+                add(Array(group))
+                rest = rest[group.endIndex...]
             }
-            fold(Array(rest))
+            fold(Array(rest), newest: newest)
         }
-        func fold(_ run: [ChatItem]) {
+        /// Whether a line says something in the place of these: one alone stands itself.
+        func many(_ items: [ChatItem]) -> Bool { items.count > 1 && items.contains { $0.kind != "ask" } }
+        func fold(_ run: [ChatItem], newest: Bool) {
             guard let id = run.first?.id else { return }
+            let turn = run[0].turn.flatMap { turns[$0] }
+            let isOver = turn?["end"] != nil
+            // Of a turn that was opened and did all it did at once, each has its line.
+            if isOver, let unit = turn.flatMap({ units[$0.id] }), stretches[unit] == 1 { return add(run) }
             if shows == .everything {
-                // While the turn runs, what ended folds into one line but for the last three of
-                // it. What goes on never does.
-                let runs = run[0].turn.flatMap { turns[$0] }.map { $0["end"] == nil } == true
-                let ended = runs ? run.filter { $0.state != "doing" && !$0.open }.dropLast(3) : []
+                // What is over folds into one line, but for the last three of what a turn at work does
+                // last. What goes on never does.
+                let ended = run.filter { $0.state != "doing" && !$0.open }.dropLast(newest && turn != nil && !isOver ? 3 : 0)
                 let open = opened.contains("fold-" + id)
-                let away = ended.count > 1 && !open ? Set(ended.map(\.id)) : []
-                return add(
-                    run.filter { !away.contains($0.id) }, id: id, folded: ended.count > 1 ? Array(ended) : [], open: open)
+                let over = turn == nil ? [] : ended.filter { open || !opened.contains($0.id) }
+                let away = many(over) && !open ? Set(over.map(\.id)) : []
+                return add(run.filter { !away.contains($0.id) }, id: id, folded: many(over) ? over : [], open: open)
             }
             // What went well folds into one line; what failed, what still runs and what was
             // stopped stay in sight.
-            let done = run.filter(\.well)
+            let done = run.filter { $0.well || $0.kind == "ask" }
             let well = done.filter { !opened.contains($0.id) }
-            if done.count >= 2, opened.contains("fold-" + id) {
+            if many(done), opened.contains("fold-" + id) {
                 add(run, id: id, folded: done, open: true)
-            } else if well.count >= 2 {
+            } else if many(well) {
                 let away = Set(well.map(\.id))
                 add(run.filter { !away.contains($0.id) }, id: id, folded: well)
             } else {
@@ -1273,6 +1361,8 @@ final class ChatFeed {
         }
         /// Whether something a finished turn folds away comes before the item.
         var leftOut = false
+        /// Of turns that are one, folded: the words in sight last, and why the agent went on since.
+        var (said, why): (ChatItem?, ChatItem?) = (nil, nil)
         /// Whether what follows is held without a gap, and is in the cell of the turn at
         /// work. That there was a gap is said once, where something over it is in sight:
         /// the head of a turn at work is not.
@@ -1290,9 +1380,10 @@ final class ChatFeed {
                 within = true
                 flushSteps()
             }
-            let turn = item.turn.flatMap { turns[$0] }
+            let turn = (item.turn ?? joined.whys[item.id]).flatMap { turns[$0] }
+            let unit = turn.flatMap { units[$0.id] } ?? ""
             let finished = turn?["end"]?.string != nil
-            let folded = finished && !stands(turn?.id ?? "")
+            let folded = finished && !stood.contains(part(item, unit))
             // A thought that ended went well: it is hidden with what worked, and the steps before it
             // and after it are one run. One that the person opened is read, and stays.
             let hidden =
@@ -1302,37 +1393,66 @@ final class ChatFeed {
             // a finished thought under five seconds there, which is no line of its own.
             if item.kind == "plan" && !finished { continue }
             if quick(item), turn != nil, !finished, !opened.contains(item.id) { continue }
-            // With every step shown, what is thought between those of a turn that runs folds with them.
-            if item.kind == "thought", shows == .everything, turn != nil, !finished {
-                run.append(item)
-                continue
+            // With every step shown, what is thought between them folds with them; and so does, however
+            // much of them shows, that the person allowed one.
+            if !folded, turn != nil, item.kind == "thought" && shows == .everything || item.kind == "ask" && isWork(item) {
+                if shows != .messages {
+                    run.append(item)
+                    continue
+                }
             }
             if item.kind != "step" && !hidden { flushSteps() }
             switch item.kind {
-            case "user": rows.append(.user(item))
+            case "user":
+                rows.append(.user(item))
+                (said, why) = (nil, nil)
+                let from = ChatTogether.part + item.id
+                if finished, shows != .messages, let turn, let went = joined.went[item.id],
+                    folds.contains(from) || left[turn.id] != nil && went.steps > 0
+                {
+                    rows.append(.went(turn, from: item.id, went, open: stood.contains(from)))
+                    if let rest = rests[turn.id], opened.contains(from), !opened.contains(turn.id) {
+                        rows.append(.rest(turn, steps: went.steps, failed: rest == .failed))
+                    }
+                }
             case "turn":
-                let open = item["end"] == nil || stands(item.id)
+                // One that goes on with another goes by the line of that.
+                guard units[item.id] == item.id else { break }
+                (said, why) = (nil, nil)
+                let open = item["end"] == nil || stood.contains(item.id)
+                let group = joined.turns(item.id)
+                let isOpened = opened.contains(item.id) || group.contains { opened.contains($0.id) }
+                // While its beginning is on its way nobody knows how many steps it holds.
+                let began = held(item)
+                let head = joined.head(item, left: left) { began ? steps[$0] ?? [] : [] }
+                let done = head.turn["end"]?.string == "done"
+                let rest = group.lazy.compactMap { rests[$0.id] }.first
                 // One that did nothing but answer has no head; with only
                 // messages shown, one that went well has none either, but
-                // where it was opened, to fold it again. While its beginning is
-                // on its way nobody knows, nor how many steps it holds.
-                let began = held(item)
-                let headed =
-                    item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id) || !began
-                let quiet = shows == .messages && !open && item["end"]?.string == "done" && rests[item.id] == nil
+                // where it was opened, to fold it again.
+                let headed = !done || worked.contains(item.id) || isOpened || !began || joined.goesOn(item.id)
+                let quiet = shows == .messages && !open && done && rest == nil
                 if headed && !quiet {
+                    // What the line of others says already, one that goes on with them does not.
+                    let follows = joined.first[item.id] != item.id
                     rows.append(
                         .turn(
-                            item, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
-                            steps: left[item.id] ?? (began ? steps[item.id]?.count ?? 0 : 0),
-                            folds: item["end"] == nil ? asks || builds.contains(item.id) : folds.contains(item.id),
-                            failed: item["end"] == nil ? 0 : ChatWork.failed(steps[item.id] ?? [])))
+                            head.turn, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
+                            steps: head.steps,
+                            folds: item["end"] == nil ? !follows && (asks || builds.contains(item.id)) : folds.contains(item.id),
+                            failed: item["end"] == nil ? 0 : head.failed))
                 }
                 // Of one that stands open what is missing has a place of its own (`between`).
-                if let rest = rests[item.id], rest == .failed || !open {
-                    rows.append(.rest(item, steps: left[item.id] ?? 0, failed: rest == .failed))
+                if let rest, isOpened, rest == .failed || !open {
+                    rows.append(.rest(item, steps: head.steps, failed: rest == .failed))
                 }
-                if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
+                if item["end"]?.string != nil, ends[item.id] == nil, !open {
+                    foot(group.last { $0["end"] != nil } ?? item, all: true)
+                }
+            case "note" where joined.whys[item.id] != nil:
+                // Why it went on: in its place while it is at that and where all of it stands open, else only
+                // between words of before and of after that both stay.
+                if folded { why = item } else { rows.append(.note(item)) }
             case _ where folded:
                 guard let turn, stays(item, in: turn) else {
                     leftOut = true
@@ -1340,6 +1460,8 @@ final class ChatFeed {
                 }
                 switch item.kind {
                 case "text":
+                    if let why, let said, said.turn != item.turn { rows.append(.note(why)) }
+                    (said, why) = (item, nil)
                     // Said before the work left out here and after it, they are not one text.
                     var apart = false
                     if leftOut || left[turn.id] != nil, case .text = rows.last { apart = true }
@@ -1373,16 +1495,14 @@ final class ChatFeed {
             }
             if let turn, finished, item.id == lastWords[turn.id] {
                 flushSteps()
-                foot(turn, words: item)
-            } else if let turn, finished, !folded, lastWords[turn.id] == nil, item.id == last[turn.id],
-                ChatRan.told(turn)
-            {
+                foot(turn, words: item, all: ends[unit]?.id == item.id)
+            } else if let turn, finished, !folded, ends[unit] == nil, item.id == last[unit], joined.ran(unit) != nil {
                 // One without last words says what ran in it at its end.
                 flushSteps()
-                foot(turn)
+                foot(turn, all: true)
             }
         }
-        flushSteps()
+        flushSteps(newest: true)
         if let going = ChatGoing(state, of: all, after: rows) { rows.append(.now(going)) }
         if let moved = state?.moved, moved.undo { rows.append(.moved(moved)) }
         for at in rows.indices.reversed() {
@@ -1391,6 +1511,12 @@ final class ChatFeed {
             break
         }
         return rows
+    }
+
+    /// Whether it is of what an agent does between two things it says or asks: a step, but for a sub-agent, which
+    /// has its own line, or that the person allowed one.
+    private static func isWork(_ item: ChatItem) -> Bool {
+        item.kind == "step" ? !item.helper : ChatAsk.allowed(item)
     }
 
     /// The messages whose sender a note over them says, "Pull requests sent
