@@ -34,7 +34,8 @@ import Testing
     var holds = Set<String>()
     /// What more its program says hello with.
     var hello = [String: Any]()
-    /// What more an answer says, by what is asked: "find", and "find u5" for what is before that one.
+    /// What more an answer says, by what is asked: "find", "find u5" for what is before that one, "page a" for what
+    /// lies in that step and "item a" for that one.
     var answers = [String: String]()
     /// It tells who names what they have only this that changed since, as a chat's program does.
     var changed: [[String: Any]]? { didSet { open() } }
@@ -155,8 +156,9 @@ import Testing
         if let why = refuses[what] { return [refusal(key, why, offers[what])] }
         // The same key again gives the same answer, and does nothing twice.
         if let answer = taken[key] { return [answer] }
-        let earlier = (line["before"] as? String).flatMap { answers[what + " " + $0] }
-        var more = (earlier ?? answers[what]).map { "," + $0 } ?? "", told = [String]()
+        let ids = ["before", "in", "id"].compactMap { line[$0] as? String }
+        let one = ids.lazy.compactMap { [answers] in answers[what + " " + $0] }.first
+        var more = (one ?? answers[what]).map { "," + $0 } ?? "", told = [String]()
         switch what {
         case "draft": told = [keep(line, by: UIDevice.current.name)]
         // Each page by its file: "visual a.html".

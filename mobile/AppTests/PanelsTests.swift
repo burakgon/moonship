@@ -221,7 +221,9 @@ import Testing
         talk.answers["look"] = #""agents":[]"#
         try await talk.show(ChatAgentsPage(host: talk.host, terminal: talk.terminal, feed: talk.feed))
         try await talk.until { talk.reads("Survey the retry tests") && talk.reads(words("Working now")) }
-        #expect(talk.takes("chat-stop-step-a") && !talk.shows("chat-stop-step-b") && !talk.reads("Inside the first"))
+        #expect(talk.takes("chat-stop-step-a") && !talk.shows("chat-stop-step-b"))
+        // One that another began stands under that.
+        #expect(talk.reads("Inside the first"))
         // Why one was not stopped stands in its row.
         talk.refuses["act"] = "It has ended already, or cannot be stopped alone."
         try await talk.press("chat-stop-step-a")

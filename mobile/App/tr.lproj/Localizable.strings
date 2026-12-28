@@ -2219,6 +2219,19 @@
 "A new one is a file in %@: its name, when to use it, its tools, then what it is." = "Yenisi şu klasörde bir dosyadır: %@. Adı, ne zaman kullanılacağı, araçları, sonra da ne olduğu yazılır.";
 "New Sub-agent" = "Yeni Alt Ajan";
 "Made %@: press Open beside it to say what it does." = "%@ oluşturuldu: ne yapacağını yazmak için yanındaki Aç’a basın.";
+"%@ tokens" = "%@ token";
+"1 tool used" = "1 araç kullanıldı";
+"%lld tools used" = "%lld araç kullanıldı";
+"Not begun yet" = "Henüz başlamadı";
+"From an earlier run" = "Önceki bir çalışmadan";
+"Earlier" = "Önce çalışanlar";
+"Others" = "Diğerleri";
+"Main Agent" = "Ana Ajan";
+"What it was asked" = "Ondan istenen";
+"%@ wrote" = "%@ yazdı";
+"Stop this workflow?" = "Bu iş akışı durdurulsun mu?";
+"“%@”: every sub-agent that works in it stops too." = "“%@”: içinde çalışan bütün alt ajanlar da durur.";
+"Stop Workflow" = "İş Akışını Durdur";
 
 /* Notes on the lines of a plan: under them, their sheet, and the card that asks */
 "What should the agent know about this?" = "Ajan bununla ilgili ne bilmeli?";
@@ -2310,6 +2323,7 @@
 "did not finish" = "bitmedi";
 "result not known" = "sonuç bilinmiyor";
 "not allowed" = "izin verilmedi";
+"could not be checked" = "denetlenemedi";
 "Its output went through %@, which hides how it ended." = "Çıktısı %@ geçti, nasıl bittiği görünmüyor.";
 "Its output went through another command, which hides how it ended." = "Çıktısı başka bir komuttan geçti, nasıl bittiği görünmüyor.";
 "It ran in one line with other commands, which hides how it ended." = "Başka komutlarla tek satırda çalıştı, nasıl bittiği görünmüyor.";
@@ -2840,3 +2854,4 @@
 "Shows your projects and folders" = "Projelerinizi ve klasörlerinizi gösterir";
 "Goes on in" = "Artık burada sürüyor:";
 "See this page on %@." = "Bu sayfayı %@ üzerinde görebilirsiniz.";
+"%lld of %lld sub-agents done" = "%2$lld alt ajandan %1$lld tanesi bitti";

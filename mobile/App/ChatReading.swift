@@ -81,21 +81,12 @@ struct ChatStopStep: View {
     let feed: ChatFeed
     var refused: Binding<String?>? = nil
     @State private var asked = false
+    /// Whether a workflow shall stop, which is more than its line says.
+    @State private var asks = false
 
     var body: some View {
         Button {
-            asked = true
-            refused?.wrappedValue = nil
-            Task {
-                do {
-                    try await feed.session.request(
-                        item.isLine ? ["do": "shell", "stop": true] : ["do": "act", "id": item.id, "action": "stop"],
-                        again: false)
-                } catch ChatFailure.refused(let words) {
-                    if let refused { refused.wrappedValue = words } else { feed.problemWithSend = words }
-                    asked = false
-                } catch { asked = false }
-            }
+            if item["workflow"] == nil { stop() } else { asks = true }
         } label: {
             Image(systemName: "stop.fill").font(.caption2)
                 .frame(width: 28, height: 28).background(Plane.field, in: .circle)
@@ -109,6 +100,27 @@ struct ChatStopStep: View {
         // Whether it still goes on nobody knows before its computer has told what is new.
         .disabled(asked || !feed.ready)
         .accessibilityIdentifier("chat-stop-step-" + item.id)
+        .askBeside(
+            Text("Stop this workflow?"), isPresented: $asks,
+            message: Text("“\(item.helperName)”: every sub-agent that works in it stops too.")
+        ) {
+            Button("Stop Workflow", role: .destructive) { stop() }.identified("chat-stop-workflow")
+        }
+    }
+
+    private func stop() {
+        asked = true
+        refused?.wrappedValue = nil
+        Task {
+            do {
+                try await feed.session.request(
+                    item.isLine ? ["do": "shell", "stop": true] : ["do": "act", "id": item.id, "action": "stop"],
+                    again: false)
+            } catch ChatFailure.refused(let words) {
+                if let refused { refused.wrappedValue = words } else { feed.problemWithSend = words }
+                asked = false
+            } catch { asked = false }
+        }
     }
 }
 
@@ -223,31 +235,49 @@ struct ChatRunningRows: View {
 
 /// Something that runs by itself: what and for how long, and its stop. Under a
 /// sub-agent what it does now, or that it asks something; of one that ended how long
-/// it took, and what came of it (0.48). A press leads to its step in the chat.
+/// it took, and what came of it (0.48). A press leads to what a sub-agent said and did
+/// where that can be read (0.51), else to its step in the chat.
 struct ChatRunningRow: View {
     let step: ChatItem
     var asks = false
+    /// Which it is of several with that name, and where one of a workflow's is read.
+    var number: Int?
+    var opens: ChatWithin?
     /// So many of the last rows that a command printed stand under it.
     var tail = 0
     let feed: ChatFeed
     /// Why it was not stopped.
     @State private var refused: String?
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(Fleet.self) private var fleet
     @PageStack private var stack
 
     private var works: Bool { step.state == "doing" }
+    private var host: Computer? { fleet.computers.first { $0.id == feed.home } }
+
+    /// From a page to the next over that; from the sheet over the chat.
+    private func way(_ terminal: Terminal, _ host: Computer) -> ((WorkPage) -> Void)? {
+        guard stack.beside || fleet.pageStands else { return nil }
+        return { page in stack.open(WorkRoute(page, terminal, on: host)) }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             sign.frame(width: 20)
             Button {
                 if feed.sheet == .running { feed.sheet = nil }
-                feed.show(step)
-                stack.close()
+                if let host, let terminal = host.terminals[feed.terminal],
+                    let lead = opens.map({ ChatLead.page(.helper($0)) }) ?? ChatLead(step, on: host)
+                {
+                    lead.go(from: terminal, on: host, in: fleet, leads: way(terminal, host))
+                } else if step["member"] == nil {
+                    feed.show(step)
+                    stack.close()
+                }
             } label: {
                 words.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).accessibilityIdentifier("chat-running-open-" + step.id)
             if works, step["stop"]?.bool == true { ChatStopStep(item: step, feed: feed, refused: $refused) }
         }
         .accessibilityElement(children: .contain)
@@ -257,26 +287,22 @@ struct ChatRunningRow: View {
     /// The failed one stands out, and one that asks; how the others ended is quiet. A ring says
     /// that an agent works: a command has the prompt's sign.
     @ViewBuilder private var sign: some View {
-        switch step.state {
-        case "doing" where !step.helper:
+        if step.state == "doing", !isHelper {
             Image(systemName: "apple.terminal").font(.subheadline).foregroundStyle(Ink.secondary)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityLabel(Text("Working"))
-        case "doing": StatusGlyph(state: asks ? .question : .working, size: 18)
-        case "failed": StatusGlyph(state: .failed, size: 18)
-        case "stopped":
-            Image(systemName: "stop.circle").resizable().scaledToFit().frame(width: 18, height: 18)
-                .foregroundStyle(Ink.secondary).accessibilityLabel(Text("Stopped"))
-        default:
-            Image(systemName: "checkmark.circle").resizable().scaledToFit().frame(width: 18, height: 18)
-                .foregroundStyle(Ink.secondary).accessibilityLabel(Text("Done"))
+        } else {
+            ChatHelperSign(state: step.state, asks: asks)
         }
     }
 
+    /// Also one that another sub-agent began.
+    private var isHelper: Bool { step["verb"]?.string == "agent" }
+
     private var words: some View {
         let large = size.isAccessibilitySize
-        let command = !step.helper
+        let command = !isHelper
         let about = step.about
-        let what = about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? ""
+        let what = (about ?? (command ? step["short"]?.string : nil) ?? step["what"]?.string ?? "") + (number.map { " \($0)" } ?? "")
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: what.isEmpty ? ChatWords.local(step["title"]?.string ?? "") : what)
@@ -298,6 +324,11 @@ struct ChatRunningRow: View {
                 }
             } else {
                 under
+                let facts = step.helperFacts
+                if !facts.isEmpty {
+                    Text(verbatim: facts.joined(separator: " · ")).font(.footnote).foregroundStyle(Ink.tertiary)
+                        .lineLimit(large ? 3 : 1)
+                }
             }
             if let refused {
                 Text(verbatim: ChatWords.sentences(refused)).font(.footnote).foregroundStyle(Ink.failedText)
@@ -322,24 +353,29 @@ struct ChatRunningRow: View {
         if asks {
             Text("Asks you").font(.subheadline).foregroundStyle(Ink.waitingText)
         } else if works {
-            let line = AnyLayout.timed(size, .firstTextBaseline, spacing: 6)
-            line {
-                if let does = step["does"]?["text"]?.string, !does.isEmpty {
-                    Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(
-                        size.isAccessibilitySize ? 3 : 1
-                    )
-                    .multilineTextAlignment(.leading)
-                } else {
-                    Text("Sub-agent")
+            let does = step["does"]?["text"]?.string?.nilIfEmpty
+            if let of = step["workflow"]?["of"]?.int, of > 0 {
+                Text("\(step["workflow"]?["done"]?.int ?? 0) of \(of) sub-agents done").font(.subheadline).foregroundStyle(Ink.secondary)
+            } else if does != nil || step.helperFacts.isEmpty {
+                let line = AnyLayout.timed(size, .firstTextBaseline, spacing: 6)
+                line {
+                    if let does {
+                        Text(verbatim: ChatVisible.text(ChatWords.shared.now(does, step: nil))).lineLimit(
+                            size.isAccessibilitySize ? 3 : 1
+                        )
+                        .multilineTextAlignment(.leading)
+                    } else {
+                        Text("Sub-agent")
+                    }
+                    ChatClock(since: step["does"]?["since"]?.number, feed: feed)
+                        .foregroundStyle(Ink.tertiary).monospacedDigit().fixedSize()
                 }
-                ChatClock(since: step["does"]?["since"]?.number, feed: feed)
-                    .foregroundStyle(Ink.tertiary).monospacedDigit().fixedSize()
+                .font(.subheadline).foregroundStyle(Ink.secondary)
             }
-            .font(.subheadline).foregroundStyle(Ink.secondary)
         } else {
             Text(verbatim: Self.came(of: step)).font(.subheadline)
                 .foregroundStyle(step.state == "failed" ? Ink.failedText : Ink.secondary)
-                .lineLimit(size.isAccessibilitySize ? 4 : 2).multilineTextAlignment(.leading)
+                .lineLimit(size.isAccessibilitySize ? 4 : 3).multilineTextAlignment(.leading)
         }
     }
 
@@ -350,11 +386,7 @@ struct ChatRunningRow: View {
             return step.state != "failed" && came == step["why"]?.string
                 ? ChatWords.sentences(came) : ChatVisible.text(came)
         }
-        return switch step.state {
-        case "failed": String(localized: "Failed")
-        case "stopped": String(localized: "Stopped")
-        default: String(localized: "Done")
-        }
+        return String(localized: ChatHelperSign.words(step.state))
     }
 }
 

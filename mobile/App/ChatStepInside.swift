@@ -356,7 +356,7 @@ struct ChatFoundPlaces: View {
     }
 }
 
-/// A path whose folders are fainter than its name, which is never cut.
+/// A path whose folders are fainter than its name, and give way to that.
 struct ChatPath: View {
     let path: String
 
@@ -365,7 +365,16 @@ struct ChatPath: View {
         let name = whole.split(separator: "/").last.map(String.init) ?? whole
         let folder = String(whole.dropLast(name.count))
         HStack(spacing: 0) {
-            if !folder.isEmpty { Text(verbatim: folder).foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.head) }
+            if !folder.isEmpty {
+                // None of them where there is room for no more than a letter.
+                let words = Text(verbatim: folder).lineLimit(1).truncationMode(.head)
+                ViewThatFits(in: .horizontal) {
+                    words.fixedSize()
+                    words.frame(minWidth: 40, idealWidth: 40, maxWidth: .infinity, alignment: .trailing)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .foregroundStyle(Ink.secondary)
+            }
             Text(verbatim: name).lineLimit(1).truncationMode(.middle).layoutPriority(1)
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: whole))

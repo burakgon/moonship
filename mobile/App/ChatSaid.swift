@@ -149,10 +149,12 @@ struct ChatQuoted: View {
 }
 
 /// What a part of Moonship gave the agent, as its watcher of pull requests does: Moonship's own,
-/// on the left as it is, and no bubble of the person's. Folded to its first lines.
+/// on the left as it is, and no bubble of the person's. Folded to its first lines. So does what an
+/// agent gave its sub-agent stand over that one's work (`asked`), and what it wrote to it since.
 struct ChatGiven: View {
     let item: ChatItem
     let feed: ChatFeed
+    var asked = false
     let open: Bool
     let turn: () -> Void
     @Environment(\.chatWidth) private var width
@@ -164,20 +166,29 @@ struct ChatGiven: View {
         let blocks = feed.read.blocks(item)
         let plain = ChatPiece.of(blocks).map(\.words).joined(separator: "\n")
         let room = min(width, measure) - 2 * Measure.edge - mark - ChatType.gap
-        let isLong = ChatOwnWords.isLong(plain, in: room, size: size, most: 4)
+        let isLong = ChatOwnWords.isLong(plain, in: room, size: size, most: asked ? 12 : 4)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ChatType.gap) {
-                Image(systemName: "arrow.triangle.pull").chatFont(size: 14).foregroundStyle(Brand.blue)
+                Image(systemName: asked ? "text.bubble" : "arrow.triangle.pull").chatFont(size: 14)
+                    .foregroundStyle(asked ? Ink.secondary : Brand.blue)
                     .frame(width: mark).accessibilityHidden(true)
-                Text(verbatim: "Moonship · " + ChatWords.shared.sender(item.part ?? ""))
-                    .chatFont(size: ChatType.line, weight: .medium)
+                Group {
+                    if !asked {
+                        Text(verbatim: "Moonship · " + ChatWords.shared.sender(item.part ?? ""))
+                    } else if feed.items.first(where: { $0.kind == "user" })?.id == item.id {
+                        Text("What it was asked")
+                    } else {
+                        Text("\(feed.agentName) wrote")
+                    }
+                }
+                .chatFont(size: ChatType.line, weight: .medium).foregroundStyle(asked ? Ink.secondary : .primary)
             }
             .frame(minHeight: ChatType.row)
             Group {
                 if isLong, !open {
-                    Text(verbatim: plain).chatFont(size: ChatType.text).lineSpacing(ChatType.leading).lineLimit(3)
+                    Text(verbatim: plain).chatFont(size: ChatType.text).lineSpacing(ChatType.leading).lineLimit(asked ? 8 : 3)
                 } else {
-                    ChatMarkdownView(blocks: blocks, said: "Moonship")
+                    ChatMarkdownView(blocks: blocks, said: asked ? feed.agentName : "Moonship")
                 }
             }
             .padding(.leading, mark + ChatType.gap)

@@ -258,6 +258,15 @@ of it, and counts until the last is done. A message sent into the work parts a
 long turn: what followed it folds under it by itself, as **Continued for 2 m ·
 14 steps**.
 
+A tap on a sub-agent opens all it said and did as a conversation of its own:
+what it was asked, its steps and words as they come, and what it came back
+with. The foot says how it stands and for how long, with its stop, then its
+kind, its model and the tokens and tools it used; nobody writes to it, and what
+it asks is asked in the chat. The title leads back to the main agent or on to
+another, and one that it began itself opens the same way. An older Moonship on
+the computer, or an agent that does not tell all of it, shows its report under
+its line as before.
+
 Tap a step to open it. What a command printed has its own colours there, as in
 a Terminal, and long lines go on in the next row; while it runs its last lines
 stand under it, also in the list of what works by itself. An edit shows its
@@ -322,7 +331,9 @@ over the field says why, with a button to its Terminal.
 **Context**, among the Panels in a chat's Actions or by `/context`, says how
 full the conversation is for every agent that tells it, and what fills it
 where the agent says that too. **Sub-agents** lists those at work now, each
-with its stop, then the types the agent may hand work to here: **Open** shows
+with its stop, then all that ended, those that one began under it, and a
+workflow in its phases with how many are through; a tap opens what each did.
+Below them are the types the agent may hand work to here: **Open** shows
 the file a type is in, **Use** puts its name in the field, and **New
 Sub-agent** makes one in the project. While they work on after an answer, the
 line over the field says how many. A model or a mode that cannot be chosen

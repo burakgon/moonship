@@ -77,6 +77,8 @@ extension EnvironmentValues {
     private(set) var sent: String?
     /// It was opened, and goes to the last message of its person, as they chose, once that is known.
     private(set) var opens = false
+    /// One that has no such message opens at its end, whatever they chose.
+    var opensAtLast = true
     /// The message at the top, and the room under it.
     private(set) var top: ChatTop?
     /// While that is answered the end is not followed, also by who has come to it: they read, and go
@@ -208,7 +210,7 @@ extension EnvironmentValues {
         if late { (top, sent) = (nil, nil) }
         if late || place == nil {
             stands(0)
-            opens = ChatOpens.current == .message
+            opens = opensAtLast && ChatOpens.current == .message
         }
         left = nil
     }
@@ -734,7 +736,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         marking = ChatMarkView(marks, over: collection)
         marking.turned = { [weak self] in self?.marked($0) }
         marking.quotes = { [weak self] in
-            guard let self, terminal.chatTakesWords else { return nil }
+            guard let self, terminal.chatTakesWords, self.feed.within == nil else { return nil }
             return { words, row in self.feed.quote(words, own: self.marks.row(row)?.isOwn == true) }
         }
         control.toEnd = { [weak self] animated in self?.goToEnd(animated: animated) }
@@ -1108,11 +1110,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // The head of a turn at work shows nothing until there is something to fold.
         var works = false
         if case .turn(_, _, _, _, true, _)? = rows[..<cut].first(where: { $0.id == head }) { works = true }
-        for row in rows[..<cut] where byID[row.id] == nil && (row.id != head || works) {
+        // How a sub-agent stands is said at the foot of what it did, in the place of a field.
+        func isHead(_ row: ChatFeed.Row) -> Bool { if case .turn = row { feed.within != nil } else { false } }
+        for row in rows[..<cut] where byID[row.id] == nil && (row.id != head || works) && !isHead(row) {
             ids.append(row.id)
             byID[row.id] = row
         }
-        let tail = Array(rows[cut...])
+        let tail = rows[cut...].filter { !isHead($0) }
         if let running, !tail.isEmpty { ids.append(ChatRowStore.running + running.id) }
         // What waits to be sent stands where it will once sent.
         if ChatQueue.shows(feed) { ids.append(ChatRowStore.queue) }

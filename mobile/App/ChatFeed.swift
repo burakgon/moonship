@@ -89,7 +89,7 @@ final class ChatFeed {
     /// What stayed behind of its project on another computer, and is brought from this phone.
     @ObservationIgnored let bringing = ChatBringing()
     /// What the steps opened here hold, as far as their computer was asked for it.
-    @ObservationIgnored let inside = ChatInside()
+    @ObservationIgnored let inside: ChatInside
     /// Quotes and files of the conversation's draft, from a window.
     var extras: ChatDraftExtras {
         get { writing.extras }
@@ -225,7 +225,7 @@ final class ChatFeed {
     /// The copy of it that this phone keeps, and whether that is what stands here.
     @ObservationIgnored let keeping = ChatKeeping()
     /// Its computer is there to open the chat on.
-    var reaches: Bool { bridge != nil }
+    var reaches: Bool { outer?.reaches ?? (bridge != nil) }
     /// A finger moves its list, or that glides on from one.
     @ObservationIgnored var isScrolled = false
     /// Somebody reads on in it: the head of its page is out of the way (`ChatHead`).
@@ -259,6 +259,19 @@ final class ChatFeed {
 
     @ObservationIgnored private var openSteps = false
     @ObservationIgnored let session: ChatSession
+    /// What lies in a step of another is a conversation of its own (`ChatHelperPage`): in which step, of which.
+    @ObservationIgnored let within: ChatWithin?
+    @ObservationIgnored private(set) weak var outer: ChatFeed?
+    /// Those that were opened of this one, the last of them last.
+    @ObservationIgnored var inner = [(place: ChatWithin, feed: ChatFeed)]()
+    /// So many pages show this one of them.
+    @ObservationIgnored var lookers = 0
+    /// Its step, with all that was told of it.
+    private(set) var work: ChatItem?
+    /// Every sub-agent the conversation had, once its program was asked for them (`bringAgents`).
+    private(set) var agents: [ChatItem]?
+    /// Leads to what lies in a step from where this one is shown.
+    @ObservationIgnored var leads: ((WorkPage) -> Void)?
     @ObservationIgnored private weak var bridge: Bridge?
     @ObservationIgnored private var retry: Task<Void, Never>?
     private(set) var paging = false
@@ -266,6 +279,8 @@ final class ChatFeed {
     init(terminal: TerminalID, home: UUID? = nil) {
         self.terminal = terminal
         self.home = home
+        within = nil
+        inside = ChatInside()
         #if DEBUG
             // Pictures: -MoonshipTestOpenSteps opens every step as it comes.
             openSteps = ProcessInfo.processInfo.arguments.contains("-MoonshipTestOpenSteps")
@@ -280,16 +295,39 @@ final class ChatFeed {
             return (data, answer["bytes"]?.int ?? 0, answer["type"]?.string ?? "")
         }
         bringing.tell = { try await session.request($0) }
+        listens()
+        session.onFailure = { [weak self] error in self?.lost(error) }
+    }
+
+    /// The conversation of what lies in a step of `outer`: over that one's session, with its pictures and what was read
+    /// of its steps. All of it stands open.
+    init(_ place: ChatWithin, of outer: ChatFeed) {
+        (terminal, home, within) = (outer.terminal, outer.home, place)
+        (shelf, inside, session) = (outer.shelf, outer.inside, outer.session.inside(place))
+        self.outer = outer
+        opened = [place.step]
+        shows = Self.shows(in: place)
+        stand.opensAtLast = false
+        listens()
+        sync()
+    }
+
+    private func listens() {
         session.onChange = { [weak self] in self?.sync() }
         session.onGrowth = { [weak self] in self?.grew($0) }
         NotificationCenter.default.addObserver(forName: ChatShows.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.shows = ChatShows.current
+                self.shows = Self.shows(in: self.within)
                 self.complete()
             }
         }
-        session.onFailure = { [weak self] error in self?.lost(error) }
+    }
+
+    /// As its person chose for every chat. Who opens what a sub-agent did wants to see that, also where the messages
+    /// alone are shown.
+    private static func shows(in within: ChatWithin?) -> ChatShows {
+        within != nil && ChatShows.current == .messages ? .hide : ChatShows.current
     }
 
     /// Follows the computer's Bridge: a new one after a reconnection opens
@@ -617,6 +655,7 @@ final class ChatFeed {
             taken = ChatTaken()
             goingBack = nil
             leftOff.forget()
+            closeInner()
             (commands, commandsRead) = ([], false)
             (paths, pathsReader, pathsFailed) = (nil, nil, false)
         }
@@ -651,6 +690,7 @@ final class ChatFeed {
         floor = session.floor
         began = began ?? floor
         if ready { denied = 0 }
+        if within != nil { return standsInside() }
         if let told = session.draft { draftArrived(told) }
         if ready { followQuestion() }
         followPlans()
@@ -683,8 +723,20 @@ final class ChatFeed {
             away: !ready && !reaches)
     }
 
+    /// Nothing is written, asked or kept of what lies in a step but over the conversation it is in.
+    private func standsInside() {
+        if session.trouble != problem { problem = session.trouble }
+        let work = session.work
+        if work != self.work { self.work = work }
+        let since = work.flatMap { $0.state == "doing" ? $0["began"]?.number : nil }
+        if since != workingSince { workingSince = since }
+        complete()
+    }
+
     /// What is shown apart from the conversation, each told on only where it is another.
     private func stands() {
+        let agents = session.agents?.all
+        if agents != self.agents { self.agents = agents }
         let since = items.last { $0.kind == "turn" && $0["end"] == nil }?["began"]?.number
         if since != workingSince { workingSince = since }
         let todos = ChatTodoList(items, state)
@@ -733,6 +785,7 @@ final class ChatFeed {
     }
 
     private func newer() {
+        guard within == nil else { return }
         leftOff.told(items, ready: ready)
         if leftOff.after != newAfter { newAfter = leftOff.after }
     }
@@ -743,7 +796,8 @@ final class ChatFeed {
     /// counted by (0.48). It stands while nothing is told: how long something goes on is
     /// known only up to then.
     func clock(_ date: Date = .now) -> Date {
-        (keeping.asOf.map { min(date, $0) } ?? date).addingTimeInterval((hello?.ahead ?? 0) / 1000)
+        if let outer { return outer.clock(date) }
+        return (keeping.asOf.map { min(date, $0) } ?? date).addingTimeInterval((hello?.ahead ?? 0) / 1000)
     }
 
     /// Since when a step goes on, by that clock; none where nobody knows.

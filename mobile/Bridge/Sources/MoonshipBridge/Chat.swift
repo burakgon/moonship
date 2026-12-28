@@ -464,27 +464,27 @@ public enum ChatFailure: Error, Equatable, LocalizedError {
 @MainActor
 public final class ChatSession {
     public let terminal: TerminalID
-    public private(set) var hello: ChatHello?
+    public internal(set) var hello: ChatHello?
     /// In the program's order, by `at`.
-    public private(set) var items: [ChatItem] = []
-    public private(set) var state: ChatState?
+    public internal(set) var items: [ChatItem] = []
+    public internal(set) var state: ChatState?
     /// What stands in the field, as a client last wrote it (0.29); nil where
     /// none was told.
     public private(set) var draft: ChatDraft?
     /// Everything up to `n` of `epoch` is held.
     public private(set) var n = 0
-    public private(set) var epoch: String?
+    public internal(set) var epoch: String?
     /// The first part after hello has come.
-    public private(set) var ready = false
-    public private(set) var connected = false
+    public internal(set) var ready = false
+    public internal(set) var connected = false
     /// The place (`at`) of the first item of the part held without a gap up to
     /// the end. Before it lie those that came alone: a question still open, the
     /// turn of items held, the step of a sub-agent they are in. What is between
     /// them and this part is not held. None until a first part is here whole.
-    public private(set) var floor: Double?
+    public internal(set) var floor: Double?
     /// Something lies before `floor`; taken to be so until a first part or a
     /// page says.
-    public private(set) var more = true
+    public internal(set) var more = true
     /// Finished turns are asked for folded (0.48): what is said in them and what
     /// stays in sight of one; the rest once it is opened (`whole(turn:)`).
     public var folded = true
@@ -503,9 +503,9 @@ public final class ChatSession {
     public var onGrowth: ((Set<String>) -> Void)?
     public var onFailure: ((Error) -> Void)?
 
-    private let app: String
+    let app: String
     public let by: String
-    private let last: Int
+    let last: Int
     /// The session of a conversation that goes on in its Terminal. What is
     /// asked is meant for it: should the Terminal show another by the time
     /// it comes there, it is refused (0.19.1).
@@ -516,7 +516,7 @@ public final class ChatSession {
     /// What came of a line that has no end yet, as far as it was looked through for one.
     private var buffer = Data()
     /// What the lines read since it was told last changed.
-    private var changed = (all: false, grew: Set<String>())
+    var changed = (all: false, grew: Set<String>())
     private(set) var requests:
         [String: (line: [String: Any], again: Bool, done: CheckedContinuation<[String: ChatValue], Error>)] = [:]
     private var order: [String] = []
@@ -528,7 +528,21 @@ public final class ChatSession {
     /// The first part of this epoch is still coming: the next `ready` ends it.
     private var beginning = true
     /// What its program said hello with, as it said it.
-    private var greeting: [String: ChatValue] = [:]
+    private(set) var greeting: [String: ChatValue] = [:]
+    /// What lies in a step is a conversation of its own to who opens it (0.51, `ChatWithin`): which one of
+    /// another this is, and that, over which it asks and is told; and those that stand open of this one.
+    public internal(set) var within: ChatWithin?
+    weak var outer: ChatSession?
+    var inner: [ChatWithin: ChatSession] = [:]
+    /// The step it lies in with all that is in it; what was asked for last, whether that came, or why not; and what
+    /// was here before that and was not told again.
+    var whole: ChatItem?
+    var asks = UUID()
+    var begun = false
+    public internal(set) var trouble: String?
+    var stale = Set<String>()
+    /// The steps of all sub-agents, once they were asked for, the newest first; whether there were more.
+    public internal(set) var agents: (all: [ChatItem], more: Bool)?
 
     public init(terminal: TerminalID, app: String, by: String, last: Int = 40) {
         self.terminal = terminal
@@ -604,7 +618,7 @@ public final class ChatSession {
     /// What stands here is of another conversation than the one that is to be opened.
     public func forget() {
         (hello, greeting, epoch, n) = (nil, [:], nil, 0)
-        (items, state, draft) = ([], nil, nil)
+        (items, state, draft, agents) = ([], nil, nil, nil)
         (floor, more, left, folds, beginning) = (nil, true, [:], false, true)
         onChange?()
     }
@@ -620,6 +634,7 @@ public final class ChatSession {
             requests.removeValue(forKey: key)?.done.resume(throwing: CancellationError())
         }
         order.removeAll { requests[$0] == nil }
+        tellInner()
     }
 
     /// The requests with no answer yet are given up: each ends in `error`,
@@ -647,6 +662,10 @@ public final class ChatSession {
     public func request(
         _ line: [String: Any], key: String = UUID().uuidString, again: Bool = true
     ) async throws -> [String: ChatValue] {
+        if within != nil {
+            guard let outer else { throw CancellationError() }
+            return try await outer.request(line, key: key, again: again)
+        }
         guard again || connected else { throw CancellationError() }
         let line = asking(line, key: key)
         return try await withCheckedThrowingContinuation { done in
@@ -674,6 +693,7 @@ public final class ChatSession {
 
     /// Older items before `first`, into place.
     public func older(count: Int = 40) async throws {
+        if within != nil { return try await olderWithin(count) }
         var line: [String: Any] = ["do": "page", "count": min(200, max(1, count))]
         if folded { line["folded"] = true }
         let from = first?.id
@@ -772,10 +792,19 @@ public final class ChatSession {
         tell()
     }
 
-    private func tell() {
+    func tell() {
         let (all, grew) = changed
         changed = (false, [])
         if all || !grew.isEmpty && onGrowth == nil { onChange?() } else if !grew.isEmpty { onGrowth?(grew) }
+        tellInner()
+    }
+
+    /// What lies in its steps hears of what it was told of itself, and of how the whole stands.
+    private func tellInner() {
+        for one in inner.values {
+            one.stands()
+            one.tell()
+        }
     }
 
     /// One line: members in the order the contract tells them.
@@ -795,7 +824,8 @@ public final class ChatSession {
                 n = 0
                 (floor, more, beginning) = (nil, true, true)
                 (folds, left) = (false, [:])
-                passed = []
+                (passed, agents) = ([], nil)
+                for one in inner.values { one.beginsAnew() }
             }
             if let part = line["part"] {
                 take(part)
@@ -809,9 +839,12 @@ public final class ChatSession {
         if let gone = line["gone"]?.strings, !gone.isEmpty {
             let ids = Set(gone)
             items.removeAll { ids.contains($0.id) }
+            for one in inner.values { one.loses(ids) }
         }
         for value in line["set"]?.array ?? [] {
-            guard let item = ChatItem(value), !passes(item) else { continue }
+            guard let item = ChatItem(value) else { continue }
+            hears(item)
+            guard !passes(item) else { continue }
             if let at = index(of: item.id) { items.remove(at: at) }
             insert(item)
         }
@@ -836,6 +869,7 @@ public final class ChatSession {
             }
             beginning = false
             ready = true
+            for one in inner.values { one.begins() }
         }
         if let key = line["re"]?.string, let request = requests.removeValue(forKey: key) {
             order.removeAll { $0 == key }
@@ -852,19 +886,19 @@ public final class ChatSession {
     }
 
     /// Looked for from the end on: what is told anew is nearly always near it.
-    private func index(of id: String) -> Int? { items.lastIndex { $0.id == id } }
+    func index(of id: String) -> Int? { items.lastIndex { $0.id == id } }
 
     /// Whether an item told anew is from before the part held without a gap and
     /// nothing here asks for it: a page brings it as it is then. In front of that
     /// part it would stand as if nothing lay between. Not in the first part, which
     /// tells the turns its items came in before them.
     private func passes(_ item: ChatItem) -> Bool {
-        !beginning && more && !follows(item) && !item.unsettled && index(of: item.id) == nil
+        lies(item) || !beginning && more && !follows(item) && !item.unsettled && index(of: item.id) == nil
             && !items.contains { $0.turn == item.id || $0["in"]?.string == item.id }
     }
 
     /// Into place by `at`; equal ones keep the order they came in.
-    private func insert(_ item: ChatItem) {
+    func insert(_ item: ChatItem) {
         // The first that comes later.
         var (at, end) = (items.startIndex, items.endIndex)
         while at < end {
@@ -878,9 +912,11 @@ public final class ChatSession {
 
     /// Text appended where this side holds exactly `from` UTF-16 units;
     /// otherwise the whole item is asked for again. The item that grew.
-    private func grow(_ grow: [String: ChatValue]) -> String? {
+    func grow(_ grow: [String: ChatValue]) -> String? {
         guard let id = grow["id"]?.string else { return nil }
+        let isInner = growsInner(id, grow)
         guard let at = index(of: id) else {
+            guard !isInner, within == nil else { return nil }
             // One from before the part held is looked at once: it goes on, or comes
             // with its page.
             if passed.insert(id).inserted { refetch(id) }
@@ -902,10 +938,12 @@ public final class ChatSession {
         Task { [weak self] in
             defer { self?.refetching.remove(id) }
             guard let self, let answer = try? await request(["do": "item", "id": id]),
-                let item = answer["item"].flatMap(ChatItem.init), !passes(item)
+                let item = answer["item"].flatMap(ChatItem.init)
             else { return }
+            if within == nil { hears(item) }
+            guard !passes(item) else { return tellInner() }
             if let at = index(of: item.id) { items.remove(at: at) }
-            insert(item)
+            insert(ours(item))
             onChange?()
         }
     }

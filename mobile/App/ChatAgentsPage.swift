@@ -2,7 +2,8 @@ import MoonshipBridge
 import SwiftUI
 
 /// The sub-agents of a conversation: those at work now, each with what it does and its
-/// stop, those that ended beside them, and the types the agent may hand work to here, the project's, the person's
+/// stop, and those that ended, all with those they began under them and a workflow in its phases (0.51); then the
+/// types the agent may hand work to here, the project's, the person's
 /// and its own. A type is a file, which opens over this page; a new one is
 /// made in the project, where it is known where one goes.
 struct ChatAgentsPage: View {
@@ -24,6 +25,8 @@ struct ChatAgentsPage: View {
     @State private var opened: String?
     /// The field has a type's name in it, and this page is on its way out.
     @State private var used = false
+    /// The phases that were pressed, which are not as they would be by themselves, and what was asked for more of.
+    @State private var turned = Set<String>()
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var size
     @PageStack private var stack
@@ -70,8 +73,13 @@ struct ChatAgentsPage: View {
             used = false
         }
         .environment(\.defaultMinListRowHeight, 1)
-        .refreshable { await read() }
+        .refreshable {
+            await feed.bringAgents()
+            await read()
+        }
         .task(id: chat) { await read() }
+        // Once the chat is up to date, and as another conversation stands there.
+        .task(id: feed.ready ? feed.hello?.epoch : nil) { if feed.ready { await feed.bringAgents() } }
         .task(id: feed.helpersApart) { await feed.bringHelpers() }
         .navigationTitle("Sub-agents")
         .barSubtitle(terminal.called)
@@ -80,19 +88,94 @@ struct ChatAgentsPage: View {
     }
 
     /// Those at work as the chat tells them, or that the agent does not say
-    /// which are. Of one that says it, none here is none at work.
+    /// which are; under them those that ended, the newest first. Of one that says it, none here is none at work.
     @ViewBuilder private var atWork: some View {
-        let helpers = feed.helpers
-        if !helpers.isEmpty {
+        let all = feed.everyHelper
+        let roots = ChatAgents.roots(all)
+        if !roots.working.isEmpty {
             Section {
-                ChatRunningRows(steps: helpers, feed: feed)
+                rows(roots.working, among: all)
             } header: {
                 SectionTitle("Working now")
             }
-        } else if told?["untold"]?.bool == true {
+        }
+        if !roots.ended.isEmpty {
+            let few = turned.contains(Self.earlier) || roots.ended.count <= Self.few + 1 ? roots.ended : Array(roots.ended.prefix(Self.few))
+            Section {
+                rows(few, among: all)
+                if few.count < roots.ended.count {
+                    more(roots.ended.count - few.count, of: Self.earlier, depth: 0)
+                }
+            } header: {
+                SectionTitle("Earlier")
+            }
+        }
+        if roots.working.isEmpty, told?["untold"]?.bool == true {
             Text("\(feed.agentName) does not say which sub-agents work now.").foregroundStyle(Ink.secondary)
                 .listRowSeparator(.hidden).accessibilityIdentifier("chat-agents-untold")
         }
+    }
+
+    private static let earlier = "earlier", few = 8
+
+    private func rows(_ steps: [ChatItem], among all: [ChatItem]) -> some View {
+        let asks = feed.asksNow
+        return ForEach(ChatAgents.rows(steps, among: all, turned: turned)) { row in
+            switch row.what {
+            case .agent(let step):
+                ChatRunningRow(step: step, asks: asks.contains(step.id), number: row.number, opens: row.opens, feed: feed)
+                    .padding(.leading, inset(row.depth))
+            case .phase(let phase): self.phase(phase, of: row)
+            case .more(let count): more(count, of: row.id, depth: row.depth)
+            }
+        }
+    }
+
+    /// As far in as who began it stands, but never so far that no word has room.
+    private func inset(_ depth: Int) -> CGFloat { CGFloat(min(depth, size.isAccessibilitySize ? 1 : 4)) * 22 }
+
+    private func turn(_ id: String) {
+        withAnimation(.snappy(duration: 0.25)) { if turned.remove(id) == nil { turned.insert(id) } }
+    }
+
+    /// A phase of a workflow: how many are through of how many, and those that are in it under it.
+    private func phase(_ phase: ChatAgentRow.Phase, of row: ChatAgentRow) -> some View {
+        Button {
+            turn(row.id)
+        } label: {
+            HStack(spacing: 10) {
+                ChatHelperSign(state: phase.state).frame(width: 20)
+                Text(verbatim: phase.title.map(ReviewSource.visible) ?? String(localized: "Others")).font(.body.weight(.medium))
+                    .foregroundStyle(phase.state == "waits" ? Ink.secondary : .primary)
+                    .lineLimit(size.isAccessibilitySize ? 3 : 1)
+                if phase.of > 0 {
+                    Text(verbatim: "\(phase.done)/\(phase.of)").font(.subheadline).foregroundStyle(Ink.secondary)
+                        .monospacedDigit().fixedSize()
+                }
+                Spacer(minLength: 4)
+                if phase.of > 0 {
+                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(Ink.secondary)
+                        .rotationEffect(.degrees(phase.isOpen ? 90 : 0)).accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, inset(row.depth)).frame(minHeight: Measure.target).contentShape(.rect)
+        }
+        .buttonStyle(.plain).disabled(phase.of == 0)
+        .listRowInsets(.vertical, 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(phase.isOpen ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+        .accessibilityIdentifier("chat-phase-" + row.id)
+    }
+
+    private func more(_ count: Int, of id: String, depth: Int) -> some View {
+        Button {
+            turn(id)
+        } label: {
+            Text("\(count) more").font(.subheadline.weight(.medium)).foregroundStyle(Ink.secondary)
+                .padding(.leading, inset(depth) + 30).frame(maxWidth: .infinity, minHeight: Measure.target, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain).listRowInsets(.vertical, 2).accessibilityIdentifier("chat-agents-more-" + id)
     }
 
     // MARK: Types

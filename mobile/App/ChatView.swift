@@ -351,6 +351,11 @@ struct ChatRowView: View {
             ChatGiven(item: item, feed: feed, open: feed.opened.contains("whole-" + item.id)) {
                 toggle("whole-" + item.id)
             }
+        case .user(let item) where feed.within != nil:
+            // Nothing in it is a person's: its agent wrote that.
+            ChatGiven(item: item, feed: feed, asked: true, open: feed.opened.contains("whole-" + item.id)) {
+                toggle("whole-" + item.id)
+            }
         case .user(let item):
             ChatBubble(
                 item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
@@ -529,12 +534,13 @@ struct ChatRowView: View {
             if item["in"]?.string == nil {
                 step(item).padding(.top, apart ? ChatType.between : 0).environment(\.chatPath, [at])
                 if !among, item.helper, !feed.opened.contains(item.id), at + 1 == shown.count || shown[at + 1]["in"]?.string != item.id {
-                    says(String(localized: "Sub-agent"), of: item.id)
+                    says(item.helperKind ?? String(localized: "Sub-agent"), of: item.id)
                 }
             } else if item.kind == "says" {
                 // What it does is told in the phone's words; what it came back with is its own.
                 let words = ChatVisible.text(item.open ? ChatWords.shared.now(item.text, step: nil) : item.text)
-                let own = among || at > 0 && !shown[at - 1].helper ? words : String(localized: "Sub-agent") + " · " + words
+                let kind = at > 0 && shown[at - 1].helper ? shown[at - 1].helperKind : nil
+                let own = among || at > 0 && !shown[at - 1].helper ? words : (kind ?? String(localized: "Sub-agent")) + " · " + words
                 if item["asks"]?.bool == true {
                     says(String(localized: "Asks you"), of: item["in"]?.string ?? "", ink: Ink.waitingText)
                 } else {
@@ -891,7 +897,7 @@ private struct ChatAnswerFoot: View {
     /// What else can be done with an answer, under when it was said.
     @ViewBuilder private func more(_ answer: ChatItem, ink: Color) -> some View {
         let fork = feed.forkable(answer) ? feed.goOnWords(host: host, terminal: terminal, at: answer.id, way: nil) : nil
-        let replies = terminal.chatTakesWords && !answer.copied.isEmpty
+        let replies = terminal.chatTakesWords && feed.within == nil && !answer.copied.isEmpty
         if fork != nil || replies || said != nil {
             Menu {
                 ChatSaidOver(said: said, empty: fork == nil && !replies) {
@@ -1300,6 +1306,7 @@ struct ChatStep: View {
     let feed: ChatFeed
     /// Opens or folds it, or a part of what it holds, by its name.
     let turn: (String) -> Void
+    @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.chatLights) private var lights
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
@@ -1318,6 +1325,9 @@ struct ChatStep: View {
     }
 
     private var running: Bool { item.state == "doing" }
+
+    /// Where a press on a sub-agent leads, whose work is read as a conversation of its own.
+    private var lead: ChatLead? { ChatLead(item, on: host) }
 
     /// What it acted on: a file, a command, what a sub-agent was asked. Nothing beside
     /// the agent's own words for it.
@@ -1373,7 +1383,8 @@ struct ChatStep: View {
     private func head(beside: Bool) -> some View {
         HStack(spacing: 4) {
             Button {
-                turn(item.id)
+                // One that Find opened here folds here.
+                if let lead, !open { lead.go(from: terminal, on: host, in: fleet, leads: feed.leads) } else { turn(item.id) }
             } label: {
                 line(beside: beside)
             }
@@ -1381,6 +1392,7 @@ struct ChatStep: View {
             .contextMenu { ChatStepMenu(step: item, feed: feed) }
             .accessibilityElement(children: .combine)
             .accessibilityValue(running ? Text("Working") : Text(""))
+            .accessibilityIdentifier("chat-step-" + item.id)
             // Claude Code's lines run beside its turns, and its Stop is not theirs.
             if running, item["stop"]?.bool == true || item.isLine && feed.hello?.agent == "claude" {
                 ChatStopStep(item: item, feed: feed)
@@ -1451,6 +1463,11 @@ struct ChatStep: View {
                     end
                 }
             }
+            // It opens a page: what unfolds here has no sign.
+            if lead != nil, !open {
+                Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold).foregroundStyle(Ink.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .chatFont(size: ChatType.small, digits: true)
         .frame(minHeight: ChatType.row).contentShape(.rect)
@@ -1494,7 +1511,7 @@ struct ChatStep: View {
         switch item.state {
         case "failed": return String(localized: "failed")
         case "stopped": return String(localized: "stopped")
-        case "refused": return String(localized: "not allowed")
+        case "refused": return item.refusal
         default: break
         }
         switch item["verb"]?.string {

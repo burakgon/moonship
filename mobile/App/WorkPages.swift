@@ -35,6 +35,8 @@ enum WorkPage: Hashable {
     case about(ChatAboutPart?)
     /// The sub-agents of a chat: those at work, and their types.
     case agents
+    /// What one of them was given, said and did.
+    case helper(ChatWithin)
     /// A conversation in no project goes on in one.
     case project
     /// A page that an agent drew into its answer, large.
@@ -47,7 +49,7 @@ enum WorkPage: Hashable {
         case .changes, .turn, .diff: .changes
         case .pull: .pull
         case .folder: .files
-        case .about, .agents: .about
+        case .about, .agents, .helper: .about
         default: nil
         }
     }
@@ -278,6 +280,8 @@ struct WorkPageView: View {
                 case .about(let part):
                     ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
                 case .agents: ChatAgentsPage(host: host, terminal: terminal, feed: terminal.chatFeed())
+                case .helper(let place):
+                    ChatHelperPage(host: host, terminal: terminal, chat: terminal.chatFeed(), place: place).id(place)
                 case .project: TurnIntoProject(host: host, terminal: terminal)
                 case .visual(let page): ChatVisualPage(host: host, terminal: terminal, page: page)
                 }

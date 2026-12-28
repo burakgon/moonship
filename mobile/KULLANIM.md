@@ -284,6 +284,15 @@ dek saymayı sürdürür. Çalışırken gönderdiğiniz bir mesaj uzun bir turu
 ardından yapılanlar onun altında kendiliğinden katlanır: **2 dk daha çalıştı ·
 14 adım**.
 
+Bir alt ajana dokununca söylediği ve yaptığı her şey kendi başına bir konuşma
+olarak açılır: ondan istenen, geldikçe adımları ve sözleri, sonunda ne ile
+döndüğü. En altta nasıl olduğu ve ne kadardır sürdüğü durdurma düğmesiyle,
+onun altında türü, modeli, kullandığı token ve araç sayısı yazar. Ona kimse
+yazmaz; sorduğu şey sohbette sorulur. Başlık ana ajana ya da ötekilere götürür,
+kendi başlattığı bir alt ajan da aynı biçimde açılır. Bilgisayarda daha eski
+bir Moonship varsa ya da ajan bunların hepsini söylemiyorsa raporu eskisi gibi
+satırının altında açılır.
+
 Bir adıma dokununca açılır. Bir komutun yazdırdıkları orada Terminal’deki gibi
 kendi renkleriyle durur, uzun satırlar altta sürer; komut çalışırken son
 satırları, kendi kendine çalışanların listesinde de, altında görünür. Bir
@@ -339,11 +348,14 @@ yanında Terminal’ine götüren bir düğme olur.
 **Bağlam**, sohbetin Eylemler menüsündeki Paneller’den ya da `/context` ile
 açılır: bunu bildiren her ajanda konuşmanın ne kadar dolu olduğunu, ajan
 söylüyorsa neyin doldurduğunu da gösterir. **Alt Ajanlar** şu an çalışanları,
-her birini durduran düğmesiyle, sonra ajanın burada iş verebileceği türleri
-listeler: **Aç** türün dosyasını gösterir, **Kullan** adını alana yazar,
-**Yeni Alt Ajan** projede bir tane oluşturur. Yanıttan sonra çalışmayı
-sürdürürlerse alanın üstündeki satır kaç tane olduklarını söyler. Şu an
-seçilemeyen bir model ya da mod soluk durur ve nedenini söyler.
+her birini durduran düğmesiyle, sonra bitenlerin hepsini listeler: birinin
+başlattıkları onun altında, bir iş akışı da kaçının bittiğini söyleyen
+aşamalarıyla durur; dokununca her birinin ne yaptığı açılır. Altlarında ajanın
+burada iş verebileceği türler vardır: **Aç** türün dosyasını gösterir,
+**Kullan** adını alana yazar, **Yeni Alt Ajan** projede bir tane oluşturur.
+Yanıttan sonra çalışmayı sürdürürlerse alanın üstündeki satır kaç tane
+olduklarını söyler. Şu an seçilemeyen bir model ya da mod soluk durur ve
+nedenini söyler.
 
 **MCP Sunucuları** aynı yerden ya da `/mcp` ile açılır ve her ajanın
 sohbetinde o ajanın sunucularını listeler. Bilgisayarda tuttuğunuz listeden

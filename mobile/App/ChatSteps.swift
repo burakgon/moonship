@@ -79,6 +79,12 @@ extension ChatItem {
     var bad: Bool { kind == "step" && self["mended"] == nil && (state == "failed" || exit != nil) }
     var well: Bool { kind == "step" && (self["mended"] != nil || state == "done" && exit == nil) }
 
+    /// Why a step was not run: somebody said no, or nobody could tell what it would delete, which its person has
+    /// refused by their settings (0.51).
+    var refusal: String {
+        self["by"]?.string == "settings" ? String(localized: "could not be checked") : String(localized: "not allowed")
+    }
+
     /// What stands under a sub-agent's line without it being opened, where its own steps are
     /// not told: what it does now, and once it is over how what it came back with begins. `asks`:
     /// it waits for its person, and says that.
@@ -288,7 +294,7 @@ extension ChatRan.Run {
                 case "doing": String(localized: "running")
                 case "failed": String(localized: "failed")
                 case "stopped": String(localized: "stopped")
-                case "refused": String(localized: "not allowed")
+                case "refused": step.refusal
                 default: ""
                 }
             }
