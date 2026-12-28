@@ -292,7 +292,7 @@ fn a_server_that_says_all_in_one_word_is_told_of_at_once() {
     let long = "://a/:@".repeat(MOST_READ / 7);
     let secrets = Secrets::of(&server(Runs::Address("https://a.example/mcp".into()), &[("X-Key", KEY)]), &|_| None);
     let began = crate::sys::worked();
-    let found = Found { version: long.clone(), tools: vec![Tool { name: long.clone(), about: long.clone() }] }.plain(&secrets);
+    let found = Found { version: long.clone(), tools: vec![Tool { name: long.clone(), about: long.clone(), app: String::new() }] }.plain(&secrets);
     let Over::Failed { why, said } = Over::with(long.clone(), &long) else { panic!() };
     let told = [&found.version, &found.tools[0].name, &found.tools[0].about, &secrets.dotted(&why), &secrets.dotted(&said)].map(String::len);
     let worked = crate::sys::worked() - began;

@@ -15,6 +15,7 @@
 //! are given it as they draw it: read from the folder of this conversation,
 //! or of the one it was before it went on as a copy, whose steps say where
 //! that was.
+pub mod apps;
 pub mod colours;
 pub mod large;
 pub mod line;
@@ -175,6 +176,7 @@ fn read(state: &Path, of: &str, file: &str) -> Result<Found, No> {
         return Err(No::Large);
     }
     let words = String::from_utf8(bytes).ok().filter(|words| !words.contains('\0')).ok_or(No::NotText)?;
+    let words = apps::whole(words, &held).ok_or(No::Gone)?;
     // Looked at, it is in use: kept for as long again.
     if held.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > Duration::from_secs(24 * 60 * 60))) {
         let _ = held.set_modified(SystemTime::now());

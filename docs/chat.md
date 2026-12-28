@@ -1834,6 +1834,16 @@ request changed is told before its answer.
 
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
+**The page of an MCP server's tool** (0.53). A server may have a page for what a tool of its answers (MCP Apps: `_meta.ui`
+with `resourceUri` on the tool, `text/html` as the resource). Moonship reads it as the server is tried in Settings › MCP, or
+signed in to there, keeps it by its hash beside its own list, and the tool in that list has `"app":"HASH.app"`. As such a tool
+ends well in a chat, a page is written into the folder of the conversation's pages from the server's, with what the tool was
+given and what it answered in it, and a `text` item `STEP-app` under the step shows it with the line above. From there on it is
+a page as any other, under the same rules: on its card until Show Page unless the conversation has full access, a card on
+Linux, sealed as it says there. It is told its tool's input and result, and the colours; what it asks for besides is refused:
+it calls no tool, reads nothing of the server and opens no link by itself. A page that names other places than those above is
+not kept, and a server that was never tried here has none.
+
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
 A conversation may work in another folder by the time a message comes there (0.50), as a window that was away still shows

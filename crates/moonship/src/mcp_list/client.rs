@@ -185,7 +185,7 @@ impl Found {
     fn plain(self, secrets: &Secrets) -> Found {
         let first = |about: &str| line(about.trim().lines().next().unwrap_or_default());
         // A name and a version may be a row of letters and digits themselves.
-        let tool = |tool: Tool| Tool { name: secrets.hidden(&line(&tool.name)), about: secrets.dotted(&first(&tool.about)) };
+        let tool = |tool: Tool| Tool { name: secrets.hidden(&line(&tool.name)), about: secrets.dotted(&first(&tool.about)), app: tool.app };
         Found { version: secrets.hidden(&line(&self.version)), tools: self.tools.into_iter().take(MOST_TOOLS).map(tool).collect() }
     }
 }
@@ -274,7 +274,7 @@ fn talk(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Found, N
         Err(_) => {}
     }
     let client = J::obj().with("name", "moonship").with("version", env!("CARGO_PKG_VERSION"));
-    let greeting = J::obj().with("protocolVersion", OLD).with("capabilities", J::obj()).with("clientInfo", client);
+    let greeting = J::obj().with("protocolVersion", OLD).with("capabilities", super::apps::can()).with("clientInfo", client);
     way.speaks("");
     let mut hello = way.ask("initialize", greeting.clone(), until);
     if matches!(hello, Err(No::Error(..) | No::Status(_) | No::Gone)) {
@@ -311,7 +311,7 @@ fn newer(way: &mut dyn Way, it: &J, until: Instant) -> Result<Found, No> {
 /// The params of a request of the newer way: each says for itself who asks.
 fn of_its_own(params: J) -> J {
     let client = J::obj().with("name", "moonship").with("version", env!("CARGO_PKG_VERSION"));
-    params.with("_meta", J::obj().with("io.modelcontextprotocol/protocolVersion", NEW).with("io.modelcontextprotocol/clientInfo", client).with("io.modelcontextprotocol/clientCapabilities", J::obj()))
+    params.with("_meta", J::obj().with("io.modelcontextprotocol/protocolVersion", NEW).with("io.modelcontextprotocol/clientInfo", client).with("io.modelcontextprotocol/clientCapabilities", super::apps::can()))
 }
 
 /// The tools of a server that said what it can in `it`, to the end of its
@@ -320,18 +320,28 @@ fn found(way: &mut dyn Way, it: &J, version: Option<&str>, until: Instant, param
     let mut found = Found { version: version.unwrap_or_default().to_owned(), tools: Vec::new() };
     let mut asked: Vec<String> = Vec::new();
     let can = it.get("capabilities").and_then(|can| can.get("tools")).is_some();
+    let mut pages = Vec::new();
     while can && found.tools.len() < MOST_TOOLS {
         let page = way.ask("tools/list", params(asked.last().map_or_else(J::obj, |cursor| J::obj().with("cursor", cursor))), until)?;
-        found.tools.extend(page.arr("tools").iter().filter_map(|tool| {
+        let from = found.tools.len();
+        found.tools.extend(page.arr("tools").iter().filter(|tool| !super::apps::is_for_pages(tool)).filter_map(|tool| {
             let about = tool.str("description").filter(|about| !about.trim().is_empty()).or_else(|| tool.str("title")).unwrap_or_default();
-            Some(Tool { name: tool.str("name")?.to_owned(), about: about.to_owned() })
+            Some(Tool { name: tool.str("name")?.to_owned(), about: about.to_owned(), app: String::new() })
         }));
+        let named = page.arr("tools").iter().filter(|tool| !super::apps::is_for_pages(tool) && tool.str("name").is_some());
+        pages.extend(named.enumerate().filter_map(|(at, tool)| Some((from + at, super::apps::address(tool)?.to_owned()))));
         match page.str("nextCursor") {
             // One it named before leads round in a circle.
             Some(next) if !asked.iter().any(|known| known == next) => asked.push(next.to_owned()),
             _ => break,
         }
     }
+    // What it has for them is no reason not to say what they are.
+    super::apps::come(&mut found.tools, &pages, |address| match way.ask("resources/read", params(J::obj().with("uri", address)), until) {
+        Ok(page) => Some(page),
+        Err(No::Error(..) | No::Status(_)) => Some(J::Null),
+        Err(_) => None,
+    });
     Ok(found)
 }
 

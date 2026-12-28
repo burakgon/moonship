@@ -513,6 +513,9 @@ pub enum Event {
     /// Words added to an item's `text`, or output to its `out`.
     Grow { id: String, field: &'static str, text: String },
     /// What the command of step `step` printed since it was told last (0.52),
+    /// What the tool of step `step` was given and gave, whose server has a page
+    /// for that (0.53): it is shown under the step.
+    App { step: String, call: crate::chat::visuals::apps::Call },
     /// one of this chat or of a sub-agent's conversation that is open. Where
     /// some before it is left out, how many bytes there are before it.
     Prints { step: String, text: String, before: Option<u64> },

@@ -129,7 +129,7 @@ fn an_old_revision_is_refused() {
         .unwrap();
     };
     told(&["use", "github", "pi", "off"]).unwrap();
-    list(&|list| list.found("github", 2, Tried { at: 5, answered: Answered::Works, why: String::new(), said: String::new(), version: "1".into(), tools: vec![Tool { name: "a".into(), about: "b".into() }] }));
+    list(&|list| list.found("github", 2, Tried { at: 5, answered: Answered::Works, why: String::new(), said: String::new(), version: "1".into(), tools: vec![Tool { name: "a".into(), about: "b".into(), app: String::new() }] }));
     assert_eq!(told(&["list"]).unwrap().server("github").map(|server| (server.revision, server.tools.len())), Some((2, 1)));
     // What a try found of an earlier revision is not said of this one, and a
     // change leaves the last try behind.

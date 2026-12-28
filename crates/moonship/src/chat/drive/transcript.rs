@@ -9,6 +9,7 @@ use super::live::Runs;
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
+use crate::chat::visuals::apps::Call;
 use crate::chat::talk::{ACCESS, AHEAD_OF, RECORD, WAITED, now::WROTE, width};
 use std::collections::HashMap;
 
@@ -1163,7 +1164,9 @@ impl Transcript {
     }
 
     /// The step `item`, begun with `input` at `began`, is work of the sub-agent
+        let app = (how.is_none() && !block.flag("is_error") && !self.lean && !self.side).then(|| Call::of_claude(&open.name, &open.input, block.get("content"), record.get("mcpMeta"))).flatten();
     /// Claude calls `task`: it says what its `result` tells of that one, and of
+        self.events.extend(app.map(|call| Event::App { step: id, call }));
     /// one that had ended and works again what was known.
     fn knows(&mut self, task: &str, item: &mut J, result: &J, input: &J, began: f64) {
         if task.is_empty() || item.str("verb") != Some("agent") {

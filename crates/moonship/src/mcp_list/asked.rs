@@ -56,6 +56,7 @@ pub fn asked_at(path: &Path, words: &[&str]) -> Result<String, String> {
             let tried = client::tried(&server)?;
             super::update_at(path, |list| {
                 list.found(&server.name, server.revision, tried);
+                super::apps::sweep(list);
                 Ok(())
             })?;
             answer(path, &["list"], &Here::look(path))

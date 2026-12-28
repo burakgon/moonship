@@ -8,7 +8,7 @@
 use super::{Asked, Begun, Found, MOST_SAID, says, stopped, update};
 use crate::agents::Agent;
 use crate::chat::js::J;
-use crate::mcp_list::{Server, Tool, given};
+use crate::mcp_list::{Server, Tool, apps, given};
 use crate::sys::Pid;
 use crate::usage::{Problem, Run, Stop};
 use std::process::Command;
@@ -103,7 +103,14 @@ impl Claude {
             return Ok(State::Failed("Claude Code did not take this server.".into()));
         };
         Ok(match server.str("status").unwrap_or_default() {
-            "connected" => State::Connected(Found { version: server.get("serverInfo").and_then(|info| info.str("version")).unwrap_or_default().to_owned(), tools: server.arr("tools").iter().filter_map(|tool| Some(Tool { name: tool.str("name")?.to_owned(), about: tool.str("description").unwrap_or_default().to_owned() })).collect() }),
+            "connected" => {
+                let named: Vec<&J> = server.arr("tools").iter().filter(|tool| tool.str("name").is_some() && !apps::is_for_pages(tool)).collect();
+                let mut tools: Vec<Tool> = named.iter().map(|tool| Tool { name: tool.str("name").unwrap_or_default().to_owned(), about: tool.str("description").unwrap_or_default().to_owned(), app: String::new() }).collect();
+                let pages: Vec<(usize, String)> = named.iter().enumerate().filter_map(|(at, tool)| Some((at, apps::address(tool)?.to_owned()))).collect();
+                // An earlier Claude Code tells of none and reads none.
+                apps::come(&mut tools, &pages, |address| self.control("mcp_read_resource", J::obj().with("serverName", &self.server.name.clone()).with("uri", address), until).ok());
+                State::Connected(Found { version: server.get("serverInfo").and_then(|info| info.str("version")).unwrap_or_default().to_owned(), tools })
+            }
             "needs-auth" => State::NeedsYou,
             "pending" => State::Pending,
             _ => State::Failed(format!("Claude Code has no connection to it: {}.", says(&self.server, server.str("error").unwrap_or_default()))),

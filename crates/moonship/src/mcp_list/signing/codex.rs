@@ -92,7 +92,7 @@ impl Asked for Codex {
             "oAuth" | "bearerToken" if error.is_empty() => Ok(Some(Found {
                 version: status.get("serverInfo").and_then(|info| info.str("version")).unwrap_or_default().to_owned(),
                 tools: {
-                    let mut tools: Vec<Tool> = status.get("tools").map(J::members).unwrap_or_default().iter().map(|(name, tool)| Tool { name: tool.str("name").unwrap_or(name).to_owned(), about: tool.str("description").unwrap_or_default().to_owned() }).collect();
+                    let mut tools: Vec<Tool> = status.get("tools").map(J::members).unwrap_or_default().iter().map(|(name, tool)| Tool { name: tool.str("name").unwrap_or(name).to_owned(), about: tool.str("description").unwrap_or_default().to_owned(), app: String::new() }).collect();
                     // It tells them in no order.
                     tools.sort_by(|one, other| one.name.cmp(&other.name));
                     tools

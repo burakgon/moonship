@@ -1132,7 +1132,9 @@ impl Claude {
         let mut item = step_end(item, &tool.name, &tool.input, block, result, how, &self.folder, said);
         self.goes_by(&mut item, result);
         crate::chat::pictures::give(&mut item, block.get("content"), None);
+        let app = (how.is_none() && !block.flag("is_error") && tool.inside.is_none()).then(|| crate::chat::visuals::apps::Call::of_claude(&tool.name, &tool.input, block.get("content"), Some(result))).flatten();
         self.events.push(Event::Set(item));
+        self.events.extend(app.map(|call| Event::App { step: tool.id, call }));
     }
 
     fn stream(&mut self, frame: &J) {

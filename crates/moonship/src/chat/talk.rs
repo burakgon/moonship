@@ -1852,6 +1852,14 @@ impl Talk {
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Prints { step, text, before } => self.prints(&step, &text, before),
+            Event::App { step, call } => {
+                let (agent, session) = (self.head.str("agent").unwrap_or_default(), driver.conversation());
+                let session = session.as_deref().or(self.head.str("session")).unwrap_or_default();
+                let turn = self.item(&step).and_then(|step| step.get("turn").cloned());
+                if let (Some(turn), Some(line)) = (turn, call.shown(agent, session)) {
+                    self.apply(Event::Set(crate::chat::visuals::apps::item(&step, &line).with("turn", turn)), driver);
+                }
+            }
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => {
                 self.came_after_all(&id);

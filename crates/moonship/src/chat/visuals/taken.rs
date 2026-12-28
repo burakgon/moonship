@@ -118,7 +118,7 @@ impl Taken {
 
 /// `words` as a file's name begins: its letters and digits, and one hyphen
 /// for all that stands between.
-fn stem(words: &str) -> String {
+pub(super) fn stem(words: &str) -> String {
     let mut name = String::new();
     for c in words.trim().chars() {
         if c.is_alphanumeric() {
@@ -136,7 +136,7 @@ fn stem(words: &str) -> String {
 
 /// Puts `bytes` into `folder` under a name that begins with `stem` and goes on
 /// with what they are: the same are there once, and no other is replaced.
-fn put(folder: &File, stem: &str, kind: &str, bytes: &[u8]) -> std::io::Result<String> {
+pub(super) fn put(folder: &File, stem: &str, kind: &str, bytes: &[u8]) -> std::io::Result<String> {
     let hash: String = crate::sys::sha256(bytes)[..8].iter().map(|b| format!("{b:02x}")).collect();
     for long in [4, 8, 16] {
         let name = format!("{stem}-{}.{kind}", &hash[..long]);
@@ -164,6 +164,14 @@ fn put(folder: &File, stem: &str, kind: &str, bytes: &[u8]) -> std::io::Result<S
         }
     }
     Err(Error::from(ErrorKind::AlreadyExists))
+}
+
+/// Puts `bytes` into `folder` as `name`, which says what they are: one that is
+/// there already is the same.
+pub(super) fn add(folder: &File, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let new = Sibling::new(folder)?;
+    new.file().write_all(bytes)?;
+    new.over(name)
 }
 
 /// Takes `page` over into `folder`, with the pictures that lie beside it.

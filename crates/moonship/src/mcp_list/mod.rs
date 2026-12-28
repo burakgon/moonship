@@ -13,6 +13,7 @@
 //! `told`; `paste` makes a server of what its maker's page gives, and
 //! `elsewhere` what goes of one to another computer.
 
+pub mod apps;
 pub mod asked;
 pub mod client;
 pub mod command;
@@ -90,6 +91,9 @@ impl Answered {
 pub struct Tool {
     pub name: String,
     pub about: String,
+    /// The page its server has for it, as it is kept (`apps`); empty where it
+    /// has none.
+    pub app: String,
 }
 
 /// What the last try of a server found.
@@ -369,7 +373,11 @@ impl Server {
 
 impl Tried {
     fn json(&self) -> J {
-        let tools = self.tools.iter().map(|tool| J::obj().with("name", &tool.name).with("about", &tool.about)).collect::<Vec<_>>();
+        let tools = self.tools.iter().map(|tool| {
+            let told = J::obj().with("name", &tool.name).with("about", &tool.about);
+            if tool.app.is_empty() { told } else { told.with("app", &tool.app) }
+        });
+        let tools = tools.collect::<Vec<_>>();
         J::obj().with("at", self.at).with("state", self.answered.word()).with("why", &self.why).with("said", &self.said).with("version", &self.version).with("tools", tools)
     }
 
@@ -398,7 +406,7 @@ impl Tried {
 
 /// Tools as JSON has them.
 fn tools_of(tools: &[J]) -> Vec<Tool> {
-    tools.iter().filter_map(|tool| Some(Tool { name: tool.str("name")?.to_owned(), about: tool.str("about").unwrap_or_default().to_owned() })).take(MOST_TOOLS).collect()
+    tools.iter().filter_map(|tool| Some(Tool { name: tool.str("name")?.to_owned(), about: tool.str("about").unwrap_or_default().to_owned(), app: tool.str("app").filter(|app| apps::is_name(app)).unwrap_or_default().to_owned() })).take(MOST_TOOLS).collect()
 }
 
 /// The beginning of `text`, `most` characters of it.

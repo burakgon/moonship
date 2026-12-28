@@ -1096,6 +1096,8 @@ impl Joined {
                 }
                 self.set(shown.clone());
                 self.gave(item, &shown);
+                let app = (item.str("type") == Some("mcpToolCall") && shown.str("state") == Some("done")).then(|| crate::chat::visuals::apps::Call::of_codex(item)).flatten();
+                self.events.extend(app.zip(shown.str("id")).map(|(call, step)| Event::App { step: step.to_owned(), call }));
             }
             None if open.is_some_and(|open| open.told) => self.events.push(Event::Gone(vec![items::id(id)])),
             None => {}
