@@ -14,7 +14,8 @@
 // leave for the chat shows whole, too; that is given at the dialog in the
 // Terminal alone, never here, as is the yes to a plan. What is said in the chat
 // is written into the prompt here, as if typed; the Return that sends it is a
-// key's. They speak through a program of Moonship's that this holds open and
+// key's. So are those that choose a model or a mode for the chat: no dialog
+// comes up while they go in, since they would give leave there. They speak through a program of Moonship's that this holds open and
 // that lets in Moonship's own reader of this Terminal alone. Outside Moonship it
 // does nothing.
 import { unchecked } from "./unchecked.js";
@@ -30,6 +31,10 @@ const asked = new Map();
 // the last calls is, by the call's id.
 let drawn;
 const callers = new Map();
+// The calls leave is about to be asked for: their dialog comes any moment.
+const comes = new Set();
+// While keys go in for the chat, what would bring up a dialog waits for this.
+let held;
 // The turn the conversation itself has had last.
 let turn;
 
@@ -37,6 +42,13 @@ export function register(on) {
     // Once for each Claude Code, however many conversations it shows. One
     // that a program runs has no Terminal to show them in.
     on("session.start", async ($, e, next) => {
+        // A Claude Code that does not tell its mode is asked by its screen.
+        try {
+            on("state.set", { plugin: "engine", key: "mode" }, ($, e, next) => {
+                say($, { mode: e.value });
+                return next(e);
+            });
+        } catch {}
         const started = await next(e);
         if (e.isInteractive !== false) void talk($).catch(() => {}).then(() => { before = undefined; });
         else before = undefined;
@@ -81,12 +93,20 @@ export function register(on) {
         void leave($, e.props).catch(() => {});
         return next(e);
     });
-    on("tool.check", ($, e, next) => {
-        if (e.agentId !== undefined && e.tool_use_id) {
-            callers.set(e.tool_use_id, e.agentId);
+    // What each call may do is settled before any dialog, and is left as it is.
+    on("tool.check", async ($, e, next) => {
+        const id = e.tool_use_id;
+        if (e.agentId !== undefined && id) {
+            callers.set(id, e.agentId);
             if (callers.size > 64) callers.delete(callers.keys().next().value);
         }
-        return next(e);
+        const settled = await next(e);
+        await held?.over;
+        if (id && settled?.decision === "ask") {
+            comes.add(id);
+            stands($, id, 3000);
+        }
+        return settled;
     });
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
@@ -140,6 +160,7 @@ async function both($, e, next, what) {
 // is not told, and the chat has what the dialog shows.
 async function leave($, { tool, input, tool_use_id: id, reason, plugin }) {
     drawn = id;
+    stands($, id, 300);
     if (!line && !before) return;
     const agent = callers.get(id);
     // Asked for each of them, so that they are told in their order.
@@ -148,13 +169,38 @@ async function leave($, { tool, input, tool_use_id: id, reason, plugin }) {
     say($, { asks: id, tool, input, reason, plugin, agent, folder: agent === undefined ? folder : undefined });
 }
 
+// The dialog of call `id` stands there in so many `ms`, or none comes: one that
+// automatic mode or a hook settles has none.
+function stands($, id, ms) {
+    void $.clock.sleep(ms).then(() => comes.delete(id)).catch(() => {});
+}
+
+// Keeps every dialog from coming up until `go`, or for six seconds: the keys
+// that choose a model or a mode would give leave at one. False where one stands
+// there or is about to, and past `until`, when nobody presses any more.
+async function hold($, until) {
+    const late = (await $.clock.now()) >= until;
+    if (late || asked.size || comes.size) return false;
+    go();
+    const mine = {};
+    mine.over = new Promise((done) => (mine.go = done));
+    held = mine;
+    void $.clock.sleep(6000).catch(() => {}).then(() => go(mine));
+    return true;
+}
+
+function go(which = held) {
+    if (held === which) held = undefined;
+    which?.go();
+}
+
 // What is told of answers and has not gone yet, a line each. One is under way
 // at a time, also from one answer to the next, so that each comes in its order;
 // what comes meanwhile goes with the next.
 const waits = [];
 let going = false;
 
-async function go($) {
+async function flows($) {
     if (going) return;
     going = true;
     for (let told; (told = waits.shift()); ) await put($, { ...told, began: await told.began }).catch(() => {});
@@ -169,14 +215,14 @@ function tells($, { turnId, index, model, effort }) {
     const at = `${turnId}.${index}`;
     const tools = new Map();
     waits.push({ begins: at, began: $.clock.now().catch(() => {}), model, effort });
-    void go($);
+    void flows($);
     const add = (...piece) => {
         if (waits.at(-1)?.flow !== at) waits.push({ flow: at, pieces: [] });
         const { pieces } = waits.at(-1);
         const last = pieces.at(-1);
         if (typeof piece[1] === "string" && last?.[0] === piece[0] && typeof last[1] === "string") last[1] += piece[1];
         else pieces.push(piece);
-        void go($);
+        void flows($);
     };
     return (chunk) => {
         switch (chunk?.kind) {
@@ -218,7 +264,8 @@ async function talk($) {
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
     const model = await (async () => $.session.model())().catch(() => undefined);
-    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan", "stop", "abort"], model });
+    const mode = await (async () => $.state.get({ plugin: "engine", key: "mode" }))().catch(() => undefined);
+    await tell($, token, { can: ["show", "compact", "context", "prompt", "type", "answer", "asks", "plan", "stop", "abort", "hold"], model, mode: mode?.value });
     // In its order, and what is said meanwhile behind it.
     for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
@@ -269,6 +316,8 @@ async function act($, ask) {
         // The turn that runs, where Escape was not heard. A command of it goes
         // on in the background then.
         case "abort": return void (await $.turn.abort({ turnId: turn }));
+        case "hold": return hold($, ask.until);
+        case "go": return go();
         default: throw new Error("unknown");
     }
 }

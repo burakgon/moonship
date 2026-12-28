@@ -66,7 +66,8 @@ const context = () => ({ ...(now.tokens === undefined ? {} : { tokens: now.token
 const $ = {
     env: { get: async (name) => process.env[name] },
     clock: { now: async () => Date.now(), sleep },
-    state: { get: async ({ plugin, key }) => ({ value: plugin === "engine" && key === "mode" ? now.mode : undefined, version: 1 }) },
+    // What it says of itself, by its keys.
+    state: { get: async ({ plugin, key }) => ({ value: plugin === "engine" ? now[key] : undefined, version: 1 }) },
     session: {
         id: async () => now.session,
         cwd: async () => now.folder,
@@ -159,7 +160,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             break;
         }
         // What each call may do is looked up before leave is asked for it.
-        case "checks": print({ checked: await around("tool.check", what, async () => ({ behavior: "ask" })) }); break;
+        case "checks": void around("tool.check", what, async () => ({ decision: "ask" })).then((checked) => print({ checked })); break;
+        // Something it says of itself is another from now on.
+        case "sets": now[what.key] = what.value; print({ set: await around("state.set", { plugin: "engine", ...what }, async (e) => e.key) }); break;
         case "renders": print({ rendered: await around("ui.render", { component: "Ask", props: what }, async (e) => e.component) }); break;
         case "answers": dialogs.get(what.id).answer({ result: what.result }); break;
         case "escapes": dialogs.get(what.id).stops.abort(); break;

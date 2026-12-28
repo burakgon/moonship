@@ -3,8 +3,11 @@
 //! Compact, and what the conversation is called. Claude Code's own program
 //! takes each as from a person's keys ([`super::typed`]), one at a time, while
 //! it is quiet; Compact by Moonship's mod where that is there, and a name also
-//! while an answer runs. What holds is read from what it writes down and from
-//! what stands beside its prompt: a person chooses there as well.
+//! while an answer runs. The keys would give leave where Claude Code asks for
+//! it: the mod keeps it from asking for as long as they go in, and with that a
+//! model, a level and a mode go in while an answer runs, too. What holds is
+//! read from what it writes down and from what stands beside its prompt: a
+//! person chooses there as well.
 use super::typed::{Choice, Compact, Pick, Rename, Round, free};
 use super::way::Way;
 use super::*;
@@ -20,6 +23,10 @@ const WAITS: Duration = Duration::from_secs(12);
 /// How long a person may stand in a mode on the way to another: Shift+Tab
 /// goes from one to the next.
 const PASSES: Duration = Duration::from_secs(3);
+/// How long the mod may take to say whether nothing comes up; and how long the
+/// keys of one choice may take then: less than it holds that back.
+const HEARS: Duration = Duration::from_millis(1500);
+const HOLDS: Duration = Duration::from_secs(5);
 /// Why Full Access is not offered.
 const NOT_FULL: &str = "Only where Claude Code was started with it.";
 /// Why nothing is, while an answer runs or a question waits.
@@ -58,6 +65,11 @@ impl What {
         }
     }
 
+    /// Whether its keys would give leave at a dialog that comes up.
+    fn presses(&self) -> bool {
+        !matches!(self, What::Compact(_))
+    }
+
     /// Why it waits for an answer to end.
     fn works(&self) -> Refusal {
         match self {
@@ -68,11 +80,21 @@ impl What {
     }
 }
 
+/// Whether what Claude Code would ask is held back while the keys go in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Held {
+    Not,
+    /// The mod was asked for it, with this number.
+    Asked(u64),
+    Since(Instant),
+}
+
 /// One of them on its way in, answered by its `key` once it is over.
 #[derive(Debug)]
 struct Change {
     key: String,
     what: What,
+    held: Held,
     /// None while something else goes in.
     way: Option<Way>,
     until: Instant,
@@ -93,6 +115,8 @@ pub(super) struct Chosen {
     /// Whether this Claude Code can be let do everything unasked, once that
     /// was looked at.
     full: Option<bool>,
+    /// Whether the mod tells the mode: then the screen is not asked for it.
+    tells: bool,
     /// The mode it is in, and since when: none where it was chosen here, or
     /// stood so before this reader came.
     within: Option<(String, Option<Instant>)>,
@@ -103,7 +127,7 @@ pub(super) struct Chosen {
 impl Chosen {
     /// Whether a choice is on its way in: nothing else is typed meanwhile.
     pub(super) fn busy(&self) -> bool {
-        self.changes.front().is_some_and(|change| change.way.is_some())
+        self.changes.front().is_some_and(|change| change.way.is_some() || change.held != Held::Not)
     }
 
     pub(super) fn wake(&self) -> Option<Instant> {
@@ -211,11 +235,26 @@ impl Follow {
         }
         self.chosen.beside = Some(now + BESIDE);
         let Some(screen) = self.screen().ok().filter(|screen| !screen.modes().synchronized) else { return };
-        if let Some(mode) = prompt::access(&screen) {
+        if let Some(mode) = prompt::access(&screen).filter(|_| !self.chosen.tells) {
             self.reader.enters(mode.to_owned());
         }
         if let Some(effort) = prompt::effort(&screen) {
             self.reader.effort = Some(effort);
+        }
+    }
+
+    /// The mod says which mode Claude Code is in.
+    pub(super) fn is_in(&mut self, mode: String) {
+        self.chosen.tells = true;
+        self.reader.enters(mode);
+    }
+
+    /// Whether a model, a level or a mode has to wait for the answer that
+    /// runs, or for the person's own: nobody keeps a dialog away then.
+    fn later(&self) -> bool {
+        match self.told.status.as_str() {
+            "working" => !self.line.can("hold"),
+            status => status == "blocked",
         }
     }
 
@@ -298,7 +337,7 @@ impl Follow {
             options.push(model_option(value, &shown, &[]).with("locked", true).with("why", why));
         }
         options.extend(mode.map(|mode| mode_option(chosen.comes("mode").unwrap_or(&mode), row, chosen.back_to(), not_full)));
-        let busy = matches!(self.told.status.as_str(), "working" | "blocked");
+        let busy = self.later();
         for option in options.iter_mut().filter(|option| !option.flag("locked")) {
             if busy || option.str("id").is_some_and(|id| chosen.comes(id).is_some()) {
                 option.set("why", NOT_NOW);
@@ -323,7 +362,7 @@ impl Follow {
         let said = match self.told.status.as_str() {
             _ if self.is_so(&what) && self.chosen.changes.is_empty() => Some(Ok(J::obj())),
             // A name is taken while an answer runs, too.
-            "working" if !matches!(what, What::Name(_)) => Some(Err(what.works())),
+            "working" if matches!(what, What::Compact(_)) || self.later() && !matches!(what, What::Name(_)) => Some(Err(what.works())),
             "blocked" => Some(Err(open::asks())),
             _ => None,
         };
@@ -339,7 +378,7 @@ impl Follow {
                 if matches!(what, What::Model(_)) && !self.chosen.none {
                     self.asks_for_models();
                 }
-                self.chosen.changes.push_back(Change { key: key.to_owned(), what, way: None, until: Instant::now() + WAITS });
+                self.chosen.changes.push_back(Change { key: key.to_owned(), what, held: Held::Not, way: None, until: Instant::now() + WAITS });
                 self.tell_state();
             }
         }
@@ -351,24 +390,33 @@ impl Follow {
     pub(super) fn changing(&mut self, now: Instant) {
         let Some(mut change) = self.chosen.changes.pop_front() else { return };
         let Some(way) = change.way.as_mut() else {
-            if now >= change.until {
-                let why = change.what.works();
+            // It asks by now: that is its person's to answer first.
+            let asks = change.what.presses() && self.told.status == "blocked";
+            if asks || now >= change.until {
+                let why = if asks { open::asks() } else { change.what.works() };
                 return self.changed(change, Err(why));
             }
             let unknown = matches!(change.what, What::Model(_)) && self.chosen.asked.is_some();
-            if !unknown && self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
+            let waits = unknown || matches!(change.held, Held::Asked(_));
+            if !waits && self.going.is_none() && self.out.front().is_none_or(|out| out.step == Step::Waits) {
                 // It was chosen twice, or by its person there meanwhile.
                 if self.is_so(&change.what) {
                     return self.changed(change, Ok(J::obj()));
                 }
-                match self.way(&change.what, now) {
-                    Ok(way) => change.way = Some(way),
-                    Err(why) => return self.changed(change, Err(why)),
+                let holds = (change.held == Held::Not && change.what.presses() && self.line.can("hold")).then(|| self.line.ask(J::obj().with("do", "hold"), HEARS));
+                if let Some(asked) = holds.flatten() {
+                    change.held = Held::Asked(asked);
+                } else {
+                    match self.way(&change.what, change.held != Held::Not, now) {
+                        Ok(way) => change.way = Some(way),
+                        Err(why) => return self.changed(change, Err(why)),
+                    }
                 }
             }
             return self.chosen.changes.push_front(change);
         };
-        let went = way.tick(&mut self.watch, &mut self.line, self.told.pid, now);
+        let over = matches!(change.held, Held::Since(at) if now >= at + HOLDS);
+        let went = if over { Went::Unsigned } else { way.tick(&mut self.watch, &mut self.line, self.told.pid, now) };
         // Its record may say so before the screen is read again.
         let named = matches!(change.what, What::Name(_)) && self.is_so(&change.what);
         self.went(change, if named { Went::Done } else { went });
@@ -377,7 +425,20 @@ impl Follow {
     /// What the mod said to what it was asked with number `n`, or that it
     /// went.
     pub(super) fn mod_changed(&mut self, answer: Option<(u64, &Result<J, String>)>, now: Instant) {
+        if answer.is_none() {
+            self.chosen.tells = false;
+        }
         let Some(mut change) = self.chosen.changes.pop_front() else { return };
+        if let Held::Asked(asked) = change.held {
+            // Something is asked there any moment: it is tried again until that
+            // is told, or was settled without its person.
+            match answer {
+                Some((n, said)) if n == asked => change.held = if *said == Ok(J::Bool(true)) { Held::Since(now) } else { Held::Not },
+                Some(_) => {}
+                None => change.held = Held::Not,
+            }
+            return self.chosen.changes.push_front(change);
+        }
         let went = change.way.as_mut().and_then(|way| match answer {
             Some((n, said)) => way.answered(&mut self.watch, n, said, now),
             None => way.gone(),
@@ -406,20 +467,21 @@ impl Follow {
         }
     }
 
-    /// How it goes in, or why it cannot.
-    fn way(&self, what: &What, now: Instant) -> Result<Way, Refusal> {
+    /// How it goes in, or why it cannot; also while an answer runs, where what
+    /// would be asked meanwhile is `held` back.
+    fn way(&self, what: &What, held: bool, now: Instant) -> Result<Way, Refusal> {
         let not = |name| if free(&[name], &self.own_commands()).is_none() { Err(open::taken(name)) } else { Ok(()) };
         let keys: Box<dyn Errand> = match what {
             What::Model(value) => {
                 let name = self.chosen.row(value).and_then(|row| row.str("displayName")).ok_or_else(|| what.not())?;
                 not("/model")?;
-                Box::new(Choice::new(Pick::Model(name.to_owned())))
+                Box::new(Choice::new(Pick::Model(name.to_owned())).held(held))
             }
             What::Effort(level) => {
                 not("/model")?;
-                Box::new(Choice::new(Pick::Effort(level.clone())))
+                Box::new(Choice::new(Pick::Effort(level.clone())).held(held))
             }
-            What::Mode(mode) => Box::new(Round::new(mode)),
+            What::Mode(mode) => Box::new(Round::new(mode).held(held)),
             What::Name(name) => {
                 not("/rename")?;
                 Box::new(Rename::new(name).ok_or_else(|| what.not())?)
@@ -464,8 +526,16 @@ impl Follow {
 
     /// It is over: what holds is told before the answer.
     fn changed(&mut self, change: Change, said: Result<J, Refusal>) {
+        self.lets_go(change.held);
         self.tell_state();
         self.events.push(Event::Answer(change.key, said));
+    }
+
+    /// What was held back for its keys comes up now.
+    fn lets_go(&mut self, held: Held) {
+        if held != Held::Not {
+            self.line.ask(J::obj().with("do", "go"), HEARS);
+        }
     }
 
     /// Nothing more goes in: the Terminal, or this program, ends.
@@ -474,6 +544,7 @@ impl Follow {
             if let Some(way) = change.way {
                 way.signed(&mut self.watch);
             }
+            self.lets_go(change.held);
             self.events.push(Event::Answer(change.key, Err(why.into())));
         }
     }

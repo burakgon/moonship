@@ -129,6 +129,8 @@ fn reads(pid: sys::Pid, terminal: &str) -> bool {
 pub(super) enum Said {
     /// It is there, and what it can do; the model that is asked, as it began.
     Here(Option<String>),
+    /// The mode Claude Code is in, as it says itself, from now on.
+    Mode(String),
     /// How full the context is, as Claude Code measured it.
     Context(J),
     /// The model is asked, and what it writes from here on answers that
@@ -261,11 +263,14 @@ impl Line {
             if said.get("can").is_some() {
                 self.can = said.arr("can").iter().filter_map(J::as_str).map(str::to_owned).collect();
                 all.push(Said::Here(said.str("model").map(str::to_owned)));
+                all.extend(said.str("mode").map(|mode| Said::Mode(mode.to_owned())));
             } else if let Some(n) = said.num("n") {
                 let answer = said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap_or_default()), |why| Err(why.to_owned()));
                 all.push(Said::Answer(n as u64, answer));
             } else if let Some(context) = said.get("context") {
                 all.push(Said::Context(context.clone()));
+            } else if let Some(mode) = said.str("mode") {
+                all.push(Said::Mode(mode.to_owned()));
             } else if let (Some(at), Some(began)) = (said.str("begins"), said.num("began")) {
                 let word = |name: &str| said.str(name).map(str::to_owned);
                 all.push(Said::Begins { at: at.to_owned(), began, model: word("model"), effort: word("effort") });
@@ -316,7 +321,7 @@ mod tests {
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
     /// What it can do, as it says that.
-    const CAN: &str = r#"["show","compact","context","prompt","type","answer","asks","plan","stop","abort"]"#;
+    const CAN: &str = r#"["show","compact","context","prompt","type","answer","asks","plan","stop","abort","hold"]"#;
 
     struct Code {
         child: Child,
@@ -356,7 +361,7 @@ mod tests {
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
             let mut here = code.said();
             assert_eq!(here.remove("can").map(|can| can.text()).as_deref(), Some(CAN));
-            assert_eq!(here.text(), r#"{"model":"claude-opus-5-6"}"#);
+            assert_eq!(here.text(), r#"{"model":"claude-opus-5-6","mode":"default"}"#);
             Some(code)
         }
 
@@ -841,7 +846,7 @@ mod tests {
         assert_eq!(code.answer().unwrap(), J::Null, "nothing yet");
         let mut leave = |id: &str, agent: &str, more: &str| {
             code.does(&format!(r#"{{"does":"checks","tool":"Bash","tool_use_id":"{id}","input":{{"command":"ls"}}{agent}}}"#));
-            assert_eq!(code.next().text(), r#"{"checked":{"behavior":"ask"}}"#);
+            assert_eq!(code.next().text(), r#"{"checked":{"decision":"ask"}}"#);
             code.does(&format!(r#"{{"does":"renders","tool":"Bash","tool_use_id":"{id}","input":{{"command":"ls"}}{more}}}"#));
             let (said, came) = heard(&mut code, 2);
             assert_eq!(came[0].text(), r#"{"rendered":"Ask"}"#);
@@ -867,6 +872,41 @@ mod tests {
             said = code.next().get("said").cloned().unwrap_or_default();
         }
         assert_eq!(said.str("asks"), Some("toolu_4"));
+    }
+
+    /// Keys that choose for the chat would give leave at a dialog: none comes
+    /// up while they go in, and none of them goes where one is about to.
+    #[test]
+    fn no_dialog_comes_up_while_the_mod_holds_it_back() {
+        let Some(mut code) = Code::with_line() else { return };
+        let holds = |code: &mut Code| {
+            code.asks(r#"{"do":"hold"}"#, 9000.);
+            code.answer().unwrap()
+        };
+        assert_eq!(holds(&mut code), J::Bool(true));
+        code.does(r#"{"does":"checks","tool":"Bash","tool_use_id":"toolu_1","input":{"command":"ls"}}"#);
+        code.is(r#""tokens":1"#);
+        code.asks(r#"{"do":"go"}"#, 9000.);
+        let (said, checked) = heard(&mut code, 2);
+        assert_eq!((said[0].get("ok"), checked[0].text().as_str()), (Some(&J::Null), r#"{"checked":{"decision":"ask"}}"#));
+        // Its dialog comes any moment, and stands there a moment after that.
+        assert_eq!(holds(&mut code), J::Bool(false));
+        code.does(r#"{"does":"renders","tool":"Bash","tool_use_id":"toolu_1","input":{"command":"ls"}}"#);
+        assert_eq!(heard(&mut code, 2).1[0].text(), r#"{"rendered":"Ask"}"#);
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(holds(&mut code), J::Bool(true));
+        // Heard of only once nobody presses any more; and a question stands.
+        code.asks(r#"{"do":"hold"}"#, -1.);
+        assert_eq!(code.answer().unwrap(), J::Bool(false));
+        asking(&mut code, "toolu_2", "");
+        assert_eq!(holds(&mut code), J::Bool(false));
+    }
+
+    #[test]
+    fn the_mode_claude_code_goes_to_is_told_as_it_does() {
+        let Some(mut code) = Code::with_line() else { return };
+        code.does(r#"{"does":"sets","key":"mode","value":"plan"}"#);
+        assert_eq!([code.said().text(), code.next().text()], [r#"{"mode":"plan"}"#, r#"{"set":"mode"}"#]);
     }
 
     #[test]

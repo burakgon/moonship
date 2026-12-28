@@ -148,7 +148,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     # `dull` does nothing on the next Return in a dialog; and of its mod,
     # `forbidden` refuses it each thing, `mute` ends its program as it is
     # asked for one, and `busy` has it write into the prompt without a word.
-    # `numb` hears no Esc while it works, `stubborn` nor its mod either.
+    # `numb` hears no Esc while it works, `stubborn` nor its mod either;
+    # `soon` asks for leave as its mod is to keep it from that.
     my @models = (
         ['Default (recommended)', 'Opus 5.5 · For complex work and everyday tasks', 'claude-opus-5-5'],
         ['Opus 5.5', 'For complex work and everyday tasks', 'claude-opus-5-5'],
@@ -636,7 +637,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('type', 'answer', 'asks', 'plan', 'stop', 'abort') : ()], model => $models[$model][2] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt', $races ? ('type', 'answer', 'asks', 'plan', 'stop', 'abort', 'hold') : ()], model => $models[$model][2], $races ? (mode => $mode) : () });
         logged("mod in $modded");
     }
     # As Claude Code's own: what ran is cut off, in its transcript.
@@ -670,6 +671,14 @@ unless (grep { $_ eq '-p' } @ARGV) {
             return delete $told_to{busy} ? undef : $answers->(ok => { typed => JSON::PP::true });
         }
         return $answers->(ok => $drawn) if $asked->{do} eq 'asks';
+        # Nothing it asks comes up until `go`, where none stands there yet.
+        if ($asked->{do} eq 'hold') {
+            if (delete $told_to{soon}) { print "\e]7501;state=blocked:app=claude-code:kind=permission\e\\"; $menu = 'file'; $draw->() }
+            my $no = $menu ne '' || $ask;
+            logged($no ? 'mod cannot hold' : 'mod holds');
+            return $answers->(ok => $no ? JSON::PP::false : JSON::PP::true);
+        }
+        if ($asked->{do} eq 'go') { logged('mod goes'); return $answers->(ok => undef) }
         # What it runs in the background ends, by its name: none that is gone.
         if ($asked->{do} eq 'stop') {
             logged('mod stops', $asked->{task});
@@ -787,7 +796,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 my @round = ('default', 'acceptEdits', 'plan', ($full ? 'bypassPermissions' : ()), 'auto');
                 my ($at) = grep { $round[$_] eq $mode } 0 .. $#round;
                 $mode = $round[(($at // -1) + 1) % @round];
-                logged("mode $mode"); $draw->(); next
+                logged("mode $mode"); $draw->(); $mod_says->({ mode => $mode }) if $races; next
             }
             if ($list) { if ($more ne '') { } elsif ($typed ne '') { $typed = ''; $draw->() } else { logged('back'); $opens->($parked) } next }
             # Left on an empty line goes to the list, once it left its own there.
@@ -973,7 +982,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($told_to{few}) { my $words = "❯ /compact\n  ⎿  Not enough messages to compact."; utf8::encode($words); $back->(); $draw->(); $say->($words); next }
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few|busy|numb|stubborn)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few|busy|numb|stubborn|soon)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

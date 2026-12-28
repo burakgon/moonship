@@ -94,8 +94,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   stays as it is, and Undo opens it again. The records keep their ids in the copy, so an item has one id in both. That it
   is open is told by the `sessionId` Claude Code writes down (`sessions/PID.json`). It is asked by Moonship's mod where that
   is there, else with its keys: `/resume ID`, `/clear`, `/compact`. The model and the effort are chosen in its list of
-  `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet: an
-  option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
+  `/model` with `s`, which leaves the person's default as it is, and the mode with Shift+Tab, each while it is quiet, or with
+  the mod while an answer runs, too (0.52, below): an option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
   a command and stands there again. One that Claude Code brings back only with Ctrl+S, a command half typed (`/hel`) or a
   line for the shell (`! ls`), stays where it is, and nothing is typed over it. While a command runs that it left in the
   background it goes on reporting `working`, with "1 shell still running" for words. Its turn is over all the same: since
@@ -145,6 +145,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   conversation's own goes. The mod takes no part in it: over the line no leave is given and none refused, and none of its
   hooks stands on the question. `{"do":"asks"}` is answered with the ID of the dialog that came last: right before the
   follower presses a key it knows by that that the card's own stands there still. One that comes later is told of the last.
+  A model, an effort and a mode are chosen with keys that would give leave where Claude Code asks for it. So the follower
+  asks for `{"do":"hold"}` first (0.52, where `can` has "hold"): the mod has every call wait right before its dialog would
+  come up, until `{"do":"go"}` or for six seconds, and answers false where one stands there or is about to. With it the
+  three go in while an answer runs, too, and hold from its next request on; nothing in the prompt is put aside for them
+  then. `"mode"`, in the first line and as `{"mode":MODE}` at each change (0.52), is the mode Claude Code says it is in.
   The order is the transcript's, always (0.51). Claude Code writes a part of an answer down only once that is whole, and
   a moment late, so what the mod told stands at the end of the chat until then, and what the transcript brings meanwhile
   gets an `at` before it, behind all that the transcript had: nothing that stands there moves, and nothing goes and comes
@@ -601,7 +606,8 @@ STATE:
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
           agent's own and are shown as they are. A client before 0.29 shows every choice by its name.
           An option, or a single choice, may have "why":"Once it is quiet." (0.38): it cannot be chosen now, the
-          program refuses it with those words, and a client shows it so
+          program refuses it with those words, and a client shows it so. In a Terminal's Claude Code with Moonship's mod
+          none of them has it while an answer runs (0.52)
           A choice of "model" may have "efforts":["low","high","max"] (0.52): how hard that model can think, for a
           client that chooses both for a message that waits. One that has none beside others that have some has no
           levels; where no choice has any the agent does not tell them, and `effort` stands as it is

@@ -237,6 +237,33 @@ fn nothing_is_chosen_while_claude_code_works_or_asks_and_its_question_is_never_a
     assert!(!logged.contains("allowed") && !logged.contains("mode ") && !logged.contains("esc") && !logged.contains("took"), "{logged}");
 }
 
+/// Where Moonship's mod keeps what Claude Code would ask back meanwhile, each
+/// goes in while it works; where it asks by then all the same, no key does.
+#[test]
+fn each_is_chosen_while_claude_code_works_where_the_mod_keeps_its_questions_back() {
+    let ms = agents();
+    ms.ok(&["skill", "setup", "--agent", "claude"]);
+    let (id, mut client) = opened(&ms);
+    say(&ms, &id, "status working", "told", 1);
+    client.until(|l| l.contains(r#""phase":"working""#) && !l.contains("Once it is quiet."));
+    for (option, value, shown) in [("model", "default", "Opus 5.5"), ("effort", "xhigh", "XHigh"), ("mode", "plan", "Plan First")] {
+        let lines = choose(&mut client, option, value);
+        assert!(took(&lines) && on_its_way(&lines, option, value, shown), "{option}: {lines:#?}");
+        assert_eq!(holds(&lines, option), is(value, shown), "{lines:#?}");
+    }
+    assert!(client.ask(r#"{"do":"compact"}"#).contains("Compact once it is quiet."));
+    super::files::soon(|| log(&ms).matches("mod goes\n").count() == 3, "what was held back was not let go");
+    let logged = log(&ms);
+    assert!(logged.contains("took Default (recommended) xhigh for now\n") && logged.contains("mode plan\n") && !logged.contains("esc"), "{logged}");
+    ms.ok(&["write", &id, "soon\r"]);
+    logged_once(&ms, "told to soon");
+    let refused = choose(&mut client, "mode", "auto").pop().unwrap();
+    assert!(refused.contains(r#""error":"Answer what it asks first.""#), "{refused}");
+    shows(&ms, &id, "   3. No");
+    let logged = log(&ms);
+    assert!(logged.contains("mod cannot hold\n") && !logged.contains("allowed") && !logged.contains("mode auto"), "{logged}");
+}
+
 /// A window of before says `/plan` with words as two requests at once: they
 /// are not worked on unplanned, and stand in its field again. A phone waits
 /// for the first, and what it sends next is another message.

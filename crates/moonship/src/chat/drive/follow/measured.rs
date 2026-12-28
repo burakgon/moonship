@@ -38,6 +38,7 @@ impl Follow {
                     self.measured_anew();
                     self.may_stop_now();
                 }
+                Said::Mode(mode) => self.is_in(mode),
                 Said::Context(context) => self.filled(&context),
                 Said::Begins { at, began, model, effort } => {
                     self.runs(began);

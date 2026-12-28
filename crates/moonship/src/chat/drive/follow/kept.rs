@@ -10,8 +10,10 @@ const MOST: usize = 256 << 10;
 /// Its lines as the mod said them, the last of each kind.
 #[derive(Default)]
 pub(super) struct Kept {
-    /// What the mod can do, how full the context is, and what to say next.
+    /// What the mod can do, the mode since it said that, how full the context
+    /// is, and what to say next.
     can: Vec<u8>,
+    mode: Vec<u8>,
     context: Vec<u8>,
     proposes: Vec<u8>,
     /// The message typed last, until the model is asked: the transcript has
@@ -35,7 +37,9 @@ impl Kept {
         let said = std::str::from_utf8(line).ok().and_then(J::parse_agent).unwrap_or_default();
         let is = |words: &[&str]| words.iter().any(|word| said.get(word).is_some());
         if is(&["can"]) {
-            self.can = line.to_vec();
+            (self.can, self.mode) = (line.to_vec(), Vec::new());
+        } else if is(&["mode"]) {
+            self.mode = line.to_vec();
         } else if is(&["context"]) {
             self.context = line.to_vec();
         } else if is(&["proposes"]) {
@@ -72,7 +76,7 @@ impl Kept {
     /// All of it, in the order it is to be heard in.
     pub(super) fn all(&self) -> Vec<u8> {
         let asked = self.asked.iter().map(|(_, line)| &line[..]);
-        [&self.can[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..], &self.asks[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
+        [&self.can[..], &self.mode[..], &self.context[..], &self.proposes[..], &self.typed[..], &self.flow[..], &self.asks[..]].into_iter().chain(asked).collect::<Vec<_>>().concat()
     }
 }
 
@@ -116,5 +120,8 @@ mod tests {
         // Of what leave is asked for the last.
         const LEAVE: [&str; 2] = [r#"{"asks":"toolu_3","tool":"Bash","input":{"command":"ls"}}"#, r#"{"asks":"toolu_4","tool":"Bash","input":{"command":"pwd"}}"#];
         assert_eq!(says(&LEAVE), with(&[TYPED, LEAVE[1]]));
+        // And of the modes.
+        assert_eq!(says(&[r#"{"mode":"plan"}"#, r#"{"mode":"auto"}"#])[..2], [HERE[0], r#"{"mode":"auto"}"#]);
+        assert_eq!(says(&[HERE[0]])[..2], HERE);
     }
 }

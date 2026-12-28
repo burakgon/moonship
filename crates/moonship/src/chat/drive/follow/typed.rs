@@ -51,6 +51,9 @@ struct Line {
     line: String,
     at: At,
     looks: u32,
+    /// Whether it goes in while an answer runs, too: only where nothing of
+    /// Claude Code's comes up meanwhile that its Return would answer.
+    works: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,13 +71,21 @@ enum At {
 
 impl Line {
     fn new(line: String) -> Line {
-        Line { line, at: At::Looks, looks: 0 }
+        Line { line, at: At::Looks, looks: 0, works: false }
     }
 
     /// What goes in next; none once the line is in.
     fn next(&mut self, screen: &Screen) -> Option<Next> {
         self.looks += 1;
-        Some(match (self.at, prompt::stands(screen)) {
+        let stands = match prompt::stands(screen) {
+            Stands::Works if self.works && self.at == At::Looks => match prompt(screen) {
+                Some(prompt) if prompt.draft.is_empty() => Stands::Empty,
+                // Claude Code brings them back only as a message goes.
+                _ => return Some(Next::Never(open::unsent())),
+            },
+            stands => stands,
+        };
+        Some(match (self.at, stands) {
             (At::In, _) => return None,
             (At::Out, _) => Next::Never(open::unsent()),
             (At::Shows, _) => self.shown(screen),
@@ -314,6 +325,19 @@ impl Choice {
         Choice { line: Line::new("/model".to_owned()), pick, step: Chooses::Opens, looks: 0, keys: 0, was: None }
     }
 
+    /// While an answer runs, too, where what Claude Code would ask meanwhile
+    /// is `held` back.
+    pub(super) fn held(mut self, held: bool) -> Choice {
+        self.line.works = held;
+        self
+    }
+
+    /// Out of what nobody knows: with Esc, which in the middle of an answer
+    /// might stop that.
+    fn leaves(&mut self) -> Next {
+        if self.line.works { Next::Never(open::choose_there()) } else { self.press(ESC, Chooses::Leaves) }
+    }
+
     fn press(&mut self, key: &[u8], step: Chooses) -> Next {
         (self.step, self.looks) = (step, 0);
         Next::Type(key.to_vec())
@@ -367,7 +391,7 @@ impl Errand for Choice {
                 None if self.looks < if self.step == Chooses::Opens { OPENS } else { LOOKS } => Next::Wait,
                 // It never came, and the prompt has nothing to leave.
                 None if back => Next::Never(open::choose_there()),
-                None => self.press(ESC, Chooses::Leaves),
+                None => self.leaves(),
             },
             Chooses::Takes | Chooses::Sure if back => {
                 if models::kept(screen) {
@@ -378,7 +402,7 @@ impl Errand for Choice {
             }
             Chooses::Takes if models::asks_again(screen) => self.press(RETURN, Chooses::Sure),
             Chooses::Takes | Chooses::Sure if self.looks < LOOKS => Next::Wait,
-            Chooses::Takes | Chooses::Sure => self.press(ESC, Chooses::Leaves),
+            Chooses::Takes | Chooses::Sure => self.leaves(),
             Chooses::Leaves if back || self.looks >= LOOKS => Next::Never(open::choose_there()),
             Chooses::Leaves => Next::Wait,
         }
@@ -400,12 +424,19 @@ pub(super) struct Round {
     seen: Vec<&'static str>,
     looks: u32,
     leaves: bool,
+    /// As [`Line::works`].
+    works: bool,
 }
 
 impl Round {
     /// To the mode Claude Code calls `to`.
     pub(super) fn new(to: &str) -> Round {
-        Round { to: to.to_owned(), seen: Vec::new(), looks: 0, leaves: false }
+        Round { to: to.to_owned(), seen: Vec::new(), looks: 0, leaves: false, works: false }
+    }
+
+    /// As [`Choice::held`].
+    pub(super) fn held(self, held: bool) -> Round {
+        Round { works: held, ..self }
     }
 }
 
@@ -418,6 +449,7 @@ impl Errand for Round {
         }
         if self.seen.is_empty()
             && let stands @ (Stands::Works | Stands::Other) = prompt::stands(screen)
+            && !(self.works && stands == Stands::Works)
         {
             return Next::Later(stands.refusal().unwrap_or_else(open::asks));
         }
@@ -434,7 +466,7 @@ impl Errand for Round {
             Some(_) => never(),
             None if self.seen.is_empty() => never(),
             None if self.looks < LOOKS => Next::Wait,
-            None if prompt(screen).is_some() => never(),
+            None if self.works || prompt(screen).is_some() => never(),
             // It asks something first, as before the first time in Auto.
             None => {
                 (self.leaves, self.looks) = (true, 0);
@@ -732,5 +764,37 @@ mod tests {
         };
         assert_eq!(later(&screen(&[RULE, " Bash command", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", " esc to cancel"])), open::asks().why);
         assert_eq!(later(&there("", "  ⏸ manual mode on · esc to interrupt")), open::works().why);
+    }
+
+    /// Where nothing comes up meanwhile that a key would answer. What does all
+    /// the same gets no key, and no Esc, which would say no there.
+    #[test]
+    fn a_choice_goes_in_while_an_answer_runs_only_where_what_would_be_asked_is_held_back() {
+        let works = |draft: &str, mode: &str| there(draft, &format!("  {mode} on · esc to interrupt"));
+        let begun = |pick: Pick| {
+            let mut choice = Choice::new(pick).held(true);
+            assert_eq!(keys(choice.next(&works("", "⏸ manual mode"))), "\x1b[200~/model\x1b[201~");
+            assert_eq!(keys(choice.next(&works("/model", "⏸ manual mode"))), "\r");
+            choice
+        };
+        let mut choice = begun(Pick::Model("Fable 5.2".into()));
+        assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[A");
+        assert_eq!(keys(choice.next(&models(2, "Medium"))), "s");
+        assert_eq!(choice.next(&works("", "⏸ manual mode")), Next::Done);
+        assert_eq!(Choice::new(Pick::Effort("low".into())).next(&works("", "⏸ manual mode")), Next::Later(open::works()));
+        assert_eq!(Choice::new(Pick::Effort("low".into())).held(true).next(&works("half a thought", "⏸ manual mode")), Next::Never(open::unsent()));
+        let leave = screen(&[RULE, " Network request outside of sandbox", " Do you want to allow this connection?", " ❯ 1. Yes", "   2. No", " esc to cancel"]);
+        let mut choice = begun(Pick::Effort("low".into()));
+        waits(&mut choice, &leave, OPENS - 1);
+        assert_eq!(choice.next(&leave), Next::Never(open::choose_there()));
+        let mut round = Round::new("plan").held(true);
+        assert_eq!(keys(round.next(&works("half a thought", "⏸ manual mode"))), "\x1b[Z");
+        assert_eq!(keys(round.next(&works("half a thought", "⏵⏵ accept edits"))), "\x1b[Z");
+        assert_eq!(round.next(&works("half a thought", "⏸ plan mode")), Next::Done);
+        let mut round = Round::new("plan").held(true);
+        round.next(&works("", "⏸ manual mode"));
+        waits(&mut round, &leave, LOOKS - 1);
+        assert_eq!(round.next(&leave), Next::Never(open::choose_there()));
+        assert_eq!(Round::new("plan").held(true).next(&leave), Next::Later(open::asks()));
     }
 }
