@@ -538,6 +538,17 @@ impl Bar {
         group.is_some_and(|group| group.rows.iter().any(|entry| entry.branches() && entry.agents().any(|agent| agent == id)))
     }
 
+    /// The conversation a row stands for by itself: none of a branch with
+    /// several, which each have a row of their own.
+    pub fn conversation_of(&self, computer: &str, row: &Row) -> Option<u32> {
+        let group = self.list.groups.iter().find(|group| group.name == computer)?;
+        group.rows.iter().find_map(|entry| match row {
+            Row::Workspace(id) if entry.workspace == *id && !entry.branches() => entry.agents().next(),
+            Row::Terminal(id) => entry.agents().find(|agent| agent == id),
+            _ => None,
+        })
+    }
+
     /// The row a menu of the list acts on for a workspace or an agent:
     /// none for a project's own folder, which is its heading; a task's
     /// agent goes with its task.

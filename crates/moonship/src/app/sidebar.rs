@@ -14,6 +14,7 @@ pub mod named;
 pub mod task_lines;
 mod tabs;
 mod turned;
+mod unread;
 mod moves;
 pub use moves::{THERE, To};
 mod actions;
@@ -656,6 +657,8 @@ pub struct Bar {
     /// The Terminal the user looks at: the one keys go to, while the
     /// window takes them.
     looked: Option<u32>,
+    /// The one of these they marked as unread, while it is in front.
+    left_unread: Option<unread::Held>,
     /// What the Main area shows, and the dividers between them.
     pub browsers: super::browser_pane::Browsers,
     browser_agents: String,
@@ -791,6 +794,7 @@ impl Bar {
             focus: None,
             front_at: None,
             looked: None,
+            left_unread: None,
             browsers: Default::default(),
             browser_agents: String::new(),
             lost: None,
@@ -1547,6 +1551,7 @@ impl Bar {
         self.activity_revision = self.activity_revision.wrapping_add(1);
         self.measured = false;
         drop(told);
+        self.follow_held();
         self.number_matching_panes();
         // The Core may coalesce a focus and a close into one report.
         // A vanished choice must not swallow the return to its opener.
@@ -1952,6 +1957,10 @@ impl Bar {
     /// The user looks at Terminal `id`, or at none: whether that changes
     /// what the Sidebar shows.
     pub fn look(&mut self, id: Option<u32>) -> bool {
+        // Once they look at another it is read as they come back.
+        if id.is_some_and(|id| !self.is_held(id)) {
+            self.left_unread = None;
+        }
         if self.looked == id {
             return false;
         }
@@ -1967,12 +1976,13 @@ impl Bar {
     /// The Terminal the user looks at, if the Core still has it unseen: to
     /// be told it is seen.
     pub fn seen(&self) -> Option<u32> {
-        self.looked.filter(|id| self.sidebar.unseen.contains(id))
+        self.looked.filter(|&id| self.sidebar.unseen.contains(&id) && !self.is_held(id))
     }
 
-    /// Whether an Agent waits for the user: unseen, and not looked at now.
+    /// Whether an Agent waits for the user: unseen, and not looked at now, or
+    /// marked as unread since they do.
     pub fn needs(&self, id: u32) -> bool {
-        self.sidebar.unseen.contains(&id) && self.looked != Some(id)
+        self.sidebar.unseen.contains(&id) && (self.looked != Some(id) || self.is_held(id))
     }
 
     /// Whether Terminal `id`'s row is pinned.
@@ -2009,7 +2019,7 @@ impl Bar {
         if self.has_here(key) == Some(false) {
             return;
         }
-        self.front_at = None;
+        (self.front_at, self.left_unread) = (None, None);
         if let Some(old) = self.selection().filter(|&old| !self.same_workspace(old, key)) {
             self.leave(old);
         }

@@ -614,6 +614,10 @@ pub enum How {
     /// A time of one's own, typed.
     Archive,
     Mute(bool),
+    /// Its conversation unread, as an answer nobody read, or read.
+    Unread(bool),
+    /// Marked as Done by the person alone, or by the rules too.
+    Keep(bool),
 }
 
 /// What a button over a row does.

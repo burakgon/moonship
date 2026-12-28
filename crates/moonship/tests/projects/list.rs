@@ -3,6 +3,7 @@
 //! program in a Terminal acts on its own row alone and speaks in its own
 //! name, and no request makes the Core carry what it should not.
 use super::*;
+use std::io::{BufRead, BufReader};
 
 /// A workspace made for a task in `project`: its id and its folder.
 fn workspace(host: &Host, project: &str, name: &str) -> (String, String) {
@@ -112,8 +113,77 @@ fn works_then_asks(host: &Host) -> std::path::PathBuf {
     path
 }
 
+/// An agent that works until a line comes, then is at rest; each line more
+/// and it works and rests again.
+fn works_then_rests(host: &Host) -> String {
+    let script = r"while :; do printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=idle:app=test-agent\033\\'; read x; done";
+    host.ok(&["open", "--", "sh", "-c", script])
+}
+
+#[test]
+fn one_at_rest_is_marked_as_unread_until_it_is_looked_at_and_no_other_is() {
+    let host = Host::new();
+    let agent = works_then_rests(&host);
+    let status = |state: &str| until(|| host.ok(&["status"]).contains(&format!("{agent}\t{state}\t")));
+    status("working");
+    let unread = |unread: bool| until(|| host.ok(&["layout"]).lines().any(|line| line == format!("unseen {agent}")) == unread);
+    let refused = "Only a conversation at rest can be marked as unread.";
+    assert!(host.fails(&["list", "unseen", &agent]).contains(refused));
+    assert!(host.fails(&["list", "unseen", "99"]).contains("no terminal 99"));
+    // No agent runs there: it is no conversation.
+    let shell = host.ok(&["open", "--", "cat"]);
+    assert!(host.fails(&["list", "unseen", &shell]).contains(refused));
+    host.ok(&["write", &agent, "\r"]);
+    status("idle");
+    unread(false);
+    // Every window and phone is told it as an answer nobody read, once.
+    assert_eq!(told(&host, &agent), "idle");
+    assert_eq!(host.ok(&["list", "unseen", &agent]), r#"{"done":true}"#);
+    unread(true);
+    assert_eq!(told(&host, &agent), "done");
+    assert_eq!(host.ok(&["list", "unseen", &agent]), r#"{"done":false}"#);
+    assert_eq!(host.ok(&["list", "notifications", "--json"]), r#"{"version":1,"unread":0,"revision":0,"notifications":[]}"#);
+    assert_eq!(host.ok(&["list", "seen", &agent]), r#"{"done":true}"#);
+    unread(false);
+    assert_eq!(told(&host, &agent), "idle");
+}
+
+/// How the lists of windows and phones are told Terminal `id` is.
+fn told(host: &Host, id: &str) -> String {
+    let mut child = host.command(&["sidebar"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
+    let line = lines.find(|line| line.starts_with(&format!("terminal {id}\t"))).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    line.split('\t').nth(4).unwrap().to_owned()
+}
+
+#[test]
+fn a_row_its_person_keeps_or_pinned_is_marked_by_no_rule_and_by_them() {
+    let host = Host::new();
+    let (_, project) = host.saved_repo();
+    let (workspace, folder) = workspace(&host, &project, "Fix login");
+    assert!(host.fails(&["list", "keep", "99", "on"]).contains("no row 99 on this computer"));
+    assert_eq!(host.ok(&["list", "keep", &workspace, "on"]), r#"{"done":true}"#);
+    assert!(host.ok(&["list", "rows"]).ends_with(&format!(r#""muted":[],"kept":["{workspace}"]}}"#)));
+    assert_eq!(host.ok(&["list", "done", &workspace, "merged"]), r#"{"done":false}"#);
+    assert!(host.ok(&["list", "rows"]).contains(r#""rows":[]"#));
+    // The person marks it all the same.
+    assert_eq!(host.ok(&["list", "done", &workspace]), r#"{"done":true}"#);
+    host.ok(&["list", "restore", &workspace]);
+    assert_eq!(host.ok(&["list", "keep", &workspace, "off"]), r#"{"done":true}"#);
+    // A tab of it that is pinned is there to stay as well.
+    let out = host.command(&["open", "--", "cat"]).current_dir(&folder).output().unwrap();
+    let tab = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    host.ok(&["pin", &tab]);
+    assert_eq!(host.ok(&["list", "done", &workspace, "merged"]), r#"{"done":false}"#);
+    assert_eq!(host.ok(&["list", "done", &tab, "merged"]), r#"{"done":false}"#);
+    host.ok(&["unpin", &tab]);
+    assert_eq!(host.ok(&["list", "done", &workspace, "merged"]), r#"{"done":true}"#);
+}
+
 /// `moonship` as a program in a Terminal calls it, in this host's home.
-fn inside(host: &Host) -> String {
+pub(super) fn inside(host: &Host) -> String {
     format!(
         "HOME='{home}' TMPDIR='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}'",
         home = host.0.display(),

@@ -100,6 +100,7 @@ mod roads;
 mod onward;
 mod sending;
 mod talked;
+mod unread;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -2552,6 +2553,7 @@ impl Viewer {
                         | Command::Notifications
                         | Command::ArchivedWorkspaces
                         | Command::MuteWorkspace
+                        | Command::MarkUnread
                         | Command::NotificationSettings => {
                             self.tidy_command(view, command);
                         }

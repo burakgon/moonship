@@ -8,7 +8,7 @@ const DONE: &str = "command 300";
 const SNOOZE: &str = "command 301";
 
 /// A conversation at rest in a project, begun after all before it.
-fn talk(host: &Client, folder: &str, name: &str) -> String {
+pub(super) fn talk(host: &Client, folder: &str, name: &str) -> String {
     let id = agent_in(host, folder, &[("idle", "Ready", name), ("blocked:kind=question", "Which port?", name)]);
     a_second_later();
     id

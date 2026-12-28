@@ -173,6 +173,8 @@ mod text_size;
 #[path = "turning.rs"]
 mod turning;
 #[cfg(target_os = "linux")]
+#[path = "unread.rs"]
+mod unread;
 #[path = "updated.rs"]
 mod updated;
 #[path = "updates_page.rs"]

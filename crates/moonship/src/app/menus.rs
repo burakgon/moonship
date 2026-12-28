@@ -192,6 +192,8 @@ pub enum Command {
     ArchivedWorkspaces = 304,
     /// The alerts of the workspace in front, muted or not.
     MuteWorkspace = 305,
+    /// The conversation in front, or those chosen, as if nobody had read it.
+    MarkUnread = 311,
     /// The agent in front, or those of the rows chosen, put to sleep; and
     /// every quiet one of the computer in front but the one in front.
     Sleep = 309,
@@ -263,7 +265,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 143] = [
+    const ALL: [Command; 144] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -376,6 +378,7 @@ impl Command {
         Command::Notifications,
         Command::ArchivedWorkspaces,
         Command::MuteWorkspace,
+        Command::MarkUnread,
         Command::Sleep,
         Command::SleepQuiet,
         Command::NotificationSettings,
@@ -474,7 +477,7 @@ impl Command {
             OpenInEditor | OpenInMenu => Reach::Window,
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
-            MarkDone | Snooze | Sleep | SleepQuiet | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
+            MarkDone | Snooze | Sleep | SleepQuiet | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | MarkUnread | NotificationSettings => Reach::Front,
             ScheduledTasks | NewScheduledTask => Reach::Front,
         }
     }
@@ -691,6 +694,8 @@ pub const APP: [Menu; 7] = [
             Do("Reopen Closed Tab", Command::ReopenTab as isize, "t", COMMAND | SHIFT),
             Separator,
             Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
+            // On Linux the keys are the input method's.
+            Do("Mark as Unread", Command::MarkUnread as isize, mac_key("u"), COMMAND | SHIFT),
             Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
             Do("Put to Sleep", Command::Sleep as isize, "", 0),
             Do("Put Quiet Agents to Sleep", Command::SleepQuiet as isize, "", 0),

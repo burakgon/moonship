@@ -670,6 +670,19 @@ you, on any computer, else the next below it in the list. **Undo** in the notice
 brings the row back, and the conversation with it. A row you put away while
 another is in front moves nothing. **Settings › General** turns it off.
 
+**Never Mark as Done by Itself** in a row’s menu keeps the two rules of
+**Settings › Notifications** from it, by which a merged pull request, or days
+without a word, mark a row as Done. A pinned row is kept from them as well. You
+mark it all the same.
+
+### Read it again later
+
+**Mark as Unread** (**⇧⌘U** on a Mac), in the menu of a conversation or of the rows
+you chose, has it wait for you as an answer nobody read does: with the green check
+in the list, on every computer and phone you look from, and with **⌘J** you come
+to it. It stays so while it is in front of you, until you open it again. Nothing
+rings for it. A conversation that works, asks or failed says that instead.
+
 ## Open it in a window of its own
 
 Two screens show two projects, or a workspace beside the rest. **Open in New
@@ -1373,7 +1386,11 @@ projects as the Core starts.
 What a person does to the list's rows and to the notifications (0.29) goes to
 the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,
 `snooze`, `archive`, `restore`, `mute`, `notify`, `notifications`, `read`,
-`unread` and `rows`, answered `Text`, JSON, or `Failed`. A phone that has a chat
+`unread` and `rows`, answered `Text`, JSON, or `Failed`. Since 0.51 `unseen
+TERMINAL` marks a conversation at rest as unread, until somebody looks at it or
+says `seen` of it; its status is told as `done` until then, by which a window and
+a phone of before show it too. `keep ROW on` keeps every rule from marking a row
+as Done, and `keep ROW off` lets them; `rows` has those under `kept`. A phone that has a chat
 open as its answer comes says `seen TERMINAL` (0.40): the answer is new no more
 and its notification is read, while the front, and with it each window, stays
 where it is. A Core of before answers `Failed` to that word, and the answer
@@ -1425,6 +1442,11 @@ the key by which one that asked goes on; and what a person begins. What a
 Helper is told counts for the one that opened it too. It is kept in the file
 `list` beside Restore’s with the rows put away, for as long as the Terminal, the
 workspace or the project is there.
+
+Since 0.51 there follow, always, lines that say something of a row, a count first,
+and the awake flag once more: `kept ROW` for each that no rule marks as Done. A
+reader passes by a line whose first word it does not know. A window offers **Mark
+as Unread** and **Never Mark as Done by Itself** where a computer tells this part.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

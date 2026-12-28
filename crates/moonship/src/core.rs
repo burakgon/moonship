@@ -2997,6 +2997,7 @@ impl Core {
             // answered is not to be put to sleep.
             let mut asleep: Vec<u32> = self.sleepers().map(|(id, _)| id).collect();
             asleep.extend(self.read_of_the_woken());
+            asleep.extend(self.read_of_the_marked());
             self.changed.extend(asleep);
             self.changed.extend(self.layout.consultations.all().iter().map(|turn| turn.question.parent).filter(|parent| *parent != 0));
         }
@@ -3699,6 +3700,11 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     }
     // This flag directs clients to Inbox controls requiring an opener.
     let conversation = !t.ended && t.exit_status.is_none() && layout.consultations.in_inbox(id);
+    // At rest and marked as unread it is told of as an answer nobody read:
+    // so every window and phone shows it, also one of before.
+    if status == "idle" && !inferred && !t.typed.stopped && layout.unseen(id) && layout.questions.count(id) == 0 {
+        status = "done".into();
+    }
     let mut facts = wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), sleep: 0, sleep_says: String::new() };
     if let Some(sleeper) = &t.rest.sleeper {
         sleeper.tell(&mut facts, layout.unseen(id));

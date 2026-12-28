@@ -116,6 +116,10 @@ pub enum Going {
 /// that is open is never put out of sight, but it may wait until later.
 pub const ASKS: &str = "It asks you. Answer it, or snooze it.";
 
+/// What marking a conversation as unread says instead while its agent works,
+/// asks or failed: its row tells that.
+pub const NOT_AT_REST: &str = "Only a conversation at rest can be marked as unread.";
+
 /// The longest a row is snoozed: a year. Further is a mistake.
 pub const LONGEST_SNOOZE: u64 = 366 * 24 * 3600;
 
@@ -138,6 +142,10 @@ pub struct Rows {
     muted: BTreeSet<Row>,
     /// Agents muted of another Keeper, waiting for a Restore as `waiting`.
     waiting_muted: BTreeSet<u32>,
+    /// The rows nothing but the person marks as Done; those of another
+    /// Keeper's Terminals wait as `waiting` does.
+    kept: BTreeSet<Row>,
+    waiting_kept: BTreeSet<u32>,
     /// When the person last looked at each row: what "Mine today" and a
     /// row untouched for days are measured by.
     touched: BTreeMap<Row, u64>,
@@ -213,6 +221,25 @@ impl Rows {
         changed
     }
 
+    /// Whether a row is marked as Done by the person alone, and by no rule.
+    pub fn keep(&mut self, row: Row, on: bool) -> bool {
+        let changed = if on { self.kept.insert(row) } else { self.kept.remove(&row) };
+        if changed {
+            self.changed();
+        }
+        changed
+    }
+
+    pub fn is_kept(&self, row: &Row) -> bool {
+        self.kept.contains(row)
+    }
+
+    /// What else is told of the rows, a line each: a word, and the row it is
+    /// about.
+    pub fn said(&self) -> Vec<String> {
+        self.kept.iter().map(|row| kept_line(&row.word())).collect()
+    }
+
     /// Notes that the person looked at a row at `now`. Whether that is
     /// news worth telling: a minute is close enough for a day.
     pub fn touch(&mut self, row: Row, now: u64) -> bool {
@@ -271,13 +298,17 @@ impl Rows {
     /// Forgets what is of workspaces, Terminals and projects that are no
     /// more: `workspace`, `terminal` and `project` say which are.
     pub fn forget(&mut self, workspace: impl Fn(&str) -> bool, terminal: impl Fn(u32) -> bool, project: impl Fn(&str) -> bool) {
-        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len());
+        let kept = |rows: &Self| (rows.marks.len(), rows.muted.len(), rows.times.len(), rows.kept.len());
         let before = kept(self);
         self.marks.retain(|row, _| match row {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
         });
         self.muted.retain(|row| match row {
+            Row::Workspace(id) => workspace(id),
+            Row::Terminal(id) => terminal(*id),
+        });
+        self.kept.retain(|row| match row {
             Row::Workspace(id) => workspace(id),
             Row::Terminal(id) => terminal(*id),
         });
@@ -307,6 +338,11 @@ impl Rows {
         for old in std::mem::take(&mut self.waiting_muted) {
             if let Some(&new) = opened.get(&old) {
                 self.muted.insert(Row::Terminal(new));
+            }
+        }
+        for old in std::mem::take(&mut self.waiting_kept) {
+            if let Some(&new) = opened.get(&old) {
+                self.kept.insert(Row::Terminal(new));
             }
         }
         // One of which nothing was known stays so: it was not made now.
@@ -460,6 +496,8 @@ impl Rows {
             for ((kind, key), times) in &self.times {
                 Wrote { kind: *kind, key: key.clone(), wrote: times.wrote, looked: times.looked }.write(&mut w);
             }
+            // Since 0.51 the rows no rule marks as Done.
+            w.strs(&self.kept.iter().map(Row::word).collect::<Vec<_>>());
         }
         w.finish()
     }
@@ -511,6 +549,13 @@ impl Rows {
                 _ => drop(rows.times.insert((kind, key), times)),
             }
         }
+        for word in if rows.keeps_times { r.strs().unwrap_or_default() } else { Vec::new() } {
+            match Row::parse(&word) {
+                Some(Row::Terminal(id)) if theirs != owner => drop(rows.waiting_kept.insert(id)),
+                Some(row) => drop(rows.kept.insert(row)),
+                None => {}
+            }
+        }
         Some(rows)
     }
 
@@ -520,7 +565,8 @@ impl Rows {
         bytes.and_then(|bytes| Rows::decode(&bytes, owner)).unwrap_or_else(|| Rows::new(owner))
     }
 
-    /// As the list's JSON says it: `{"rows":[…],"muted":[…]}`.
+    /// As the list's JSON says it: `{"rows":[…],"muted":[…]}`, and the rows
+    /// `kept` where there are any.
     pub fn json(&self) -> String {
         use crate::json::quoted;
         let rows: Vec<String> = self
@@ -538,8 +584,9 @@ impl Rows {
                 format!(r#"{{"{kind}":{id},"put":"{}","at":{},"why":"{}"{until}}}"#, mark.put.word(), mark.at, mark.why.word())
             })
             .collect();
-        let muted: Vec<String> = self.muted.iter().map(|row| quoted(&row.word())).collect();
-        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]}}"#, rows.join(","), muted.join(","))
+        let words = |of: &BTreeSet<Row>| of.iter().map(|row| quoted(&row.word())).collect::<Vec<_>>().join(",");
+        let kept = if self.kept.is_empty() { String::new() } else { format!(r#","kept":[{}]"#, words(&self.kept)) };
+        format!(r#"{{"version":1,"rows":[{}],"muted":[{}]{kept}}}"#, rows.join(","), words(&self.muted))
     }
 }
 
@@ -577,6 +624,11 @@ fn read_mark(r: &mut Reader) -> Option<Mark> {
         _ => return None,
     };
     Some(Mark { put, at, why: *Why::ALL.get(why as usize)? })
+}
+
+/// How the lists are told that nothing but the person marks a row as Done.
+pub fn kept_line(word: &str) -> String {
+    format!("kept {word}")
 }
 
 /// Bumped only when what an older version reads would be misread.
@@ -744,6 +796,12 @@ pub fn done(row: &Row, why: Why) -> crate::wire::Request {
     crate::wire::Request::List(vec!["done".into(), row.word(), why.word().into()])
 }
 
+/// The words that mark a conversation as unread, by its Terminal (0.51): it
+/// waits to be looked at again, in every window and on every phone.
+pub fn unseen(id: u32) -> Vec<String> {
+    vec!["unseen".into(), id.to_string()]
+}
+
 /// The request that says of a Terminal a window has in front that its answer
 /// was seen as it came, that `alone`: what was posted of its workspace stays
 /// unread (0.41.1). It names no front, so that one asked for since stays.
@@ -904,8 +962,9 @@ mod tests {
         // A chat takes the place of the Terminal it goes on from.
         later.goes_on(13, 20);
         assert_eq!((later.times(Place::Terminal, "13"), later.times(Place::Terminal, "20")), (None, Some((130, 130))));
-        // Cut anywhere it reads as what is whole of it, or as nothing.
-        for end in 0..bytes.len() {
+        // Cut anywhere it reads as what is whole of it, or as nothing; what
+        // comes after these is told of below.
+        for end in 0..bytes.len() - 4 {
             let mut cut = bytes[..end].to_vec();
             if end > 4 {
                 let len = (end as u32 - 4).to_le_bytes();
@@ -913,6 +972,44 @@ mod tests {
             }
             assert!(Rows::decode(&cut, owner).is_none_or(|rows| rows.wrote().is_empty() && !rows.keeps_times()), "{end}");
         }
+    }
+
+    #[test]
+    fn a_row_no_rule_marks_reads_back_waits_for_its_restore_and_goes_with_what_is_gone() {
+        let owner = (40, 7);
+        let mut rows = Rows::new(owner);
+        rows.begin_times();
+        let plain = rows.encode();
+        assert!(rows.said().is_empty() && !rows.json().contains("kept"));
+        assert!(rows.keep(Row::Workspace(WS.into()), true) && rows.keep(Row::Terminal(3), true));
+        let before = rows.revision();
+        assert!(!rows.keep(Row::Terminal(3), true) && rows.revision() == before);
+        let mut said = rows.said();
+        said.sort();
+        assert_eq!(said, [format!("kept {WS}"), "kept 3".into()]);
+        assert!(rows.json().contains(r#""muted":[],"kept":["#), "{}", rows.json());
+        let bytes = rows.encode();
+        assert_eq!(Rows::decode(&bytes, owner).unwrap().kept, rows.kept);
+        // A file of before has none, and a version of before reads what it
+        // knew of this one; cut anywhere behind that it is all there.
+        assert!(Rows::decode(&plain, owner).unwrap().kept.is_empty());
+        let theirs = plain.len() - 4;
+        assert_eq!(bytes[4..theirs], plain[4..theirs]);
+        for end in theirs..bytes.len() {
+            let mut cut = bytes[..end].to_vec();
+            cut[..4].copy_from_slice(&(end as u32 - 4).to_le_bytes());
+            let read = Rows::decode(&cut, owner).unwrap();
+            assert!(read.keeps_times() && read.kept.is_empty(), "{end}");
+        }
+        // After a reboot another Keeper's Terminal 3 is no longer this one.
+        let mut later = Rows::decode(&bytes, (41, 9)).unwrap();
+        assert!(!later.is_kept(&Row::Terminal(3)) && later.is_kept(&Row::Workspace(WS.into())));
+        later.renumber(&BTreeMap::from([(3, 12)]));
+        assert!(later.is_kept(&Row::Terminal(12)));
+        let before = later.revision();
+        later.forget(|_| false, |_| true, |_| true);
+        assert!(later.revision() != before && later.kept == BTreeSet::from([Row::Terminal(12)]));
+        assert!(later.keep(Row::Terminal(12), false) && later.said().is_empty());
     }
 
     #[test]

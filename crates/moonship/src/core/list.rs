@@ -77,6 +77,8 @@ pub(super) struct List {
     pub(super) unplaced: BTreeMap<String, (u64, u64)>,
     /// The catalog's revision as the rows of what left it were forgotten.
     pub(super) catalog: u64,
+    /// The conversations a person marked as unread, until they look at them.
+    marked: BTreeSet<u32>,
 }
 
 impl List {
@@ -186,7 +188,7 @@ impl Core {
         if !self.row_here(&row) {
             return Ok(false);
         }
-        if why == Why::Merged && !crate::settings::current().rings.done_when_merged {
+        if why == Why::Merged && !crate::settings::current().rings.done_when_merged || why != Why::Person && self.held_open(&row) {
             return Ok(false);
         }
         let going = self.going(&row);
@@ -199,6 +201,24 @@ impl Core {
         let marked = self.list.rows.put(row.clone(), Put::Done, why, seconds());
         self.list.fresh.insert(row);
         Ok(marked)
+    }
+
+    /// Whether nobody but the person marks a row as Done: they said so of it,
+    /// or pinned it or a tab of it, which is there to stay as well.
+    fn held_open(&self, row: &Row) -> bool {
+        let of_it = |id: u32| match row {
+            Row::Terminal(tab) => self.layout.tab_of(id) == *tab,
+            Row::Workspace(ws) => self.layout.workspaces.get(&id) == Some(ws),
+        };
+        self.list.rows.is_kept(row) || self.terminals.keys().any(|&id| self.layout.is_pinned(id) && of_it(id))
+    }
+
+    /// The conversations a person marked as unread that they looked at since:
+    /// each is told of again as it is.
+    pub(super) fn read_of_the_marked(&mut self) -> Vec<u32> {
+        let (seen, marked) = std::mem::take(&mut self.list.marked).into_iter().partition(|&id| !self.layout.unseen(id));
+        self.list.marked = marked;
+        BTreeSet::into_iter(seen).collect()
     }
 
     /// The rows of the Terminals that changed this turn: each one's tab,
@@ -301,7 +321,7 @@ impl Core {
         let unread = u32::try_from(self.list.notices.unread_of(&crate::notifications::FIRST_KINDS)).unwrap_or(u32::MAX);
         let plans = self.terminals.iter().filter_map(|(&id, t)| Some((id, plan_stop(t)?))).collect();
         let wrote = self.list.rows.wrote();
-        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, wrote, tells_wrote: true, ..sidebar }
+        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, wrote, tells_wrote: true, said: Some(self.list.rows.said()), ..sidebar }
     }
 
     /// Once a turn: notes what the agents came to, wakes the rows whose
@@ -527,7 +547,7 @@ impl Core {
         let mut rows: BTreeSet<Row> = self.layout.workspaces.values().filter(|ws| self.projects.facts(ws, &[]).is_ok_and(|f| f.shared)).map(|ws| Row::Workspace(ws.clone())).collect();
         rows.extend(self.terminals.keys().filter(|&&id| self.layout.tab_of(id) == id && self.layout.since_of(id).is_some()).map(|&id| Row::Terminal(id)));
         for row in rows {
-            if self.list.rows.mark(&row).is_some() {
+            if self.list.rows.mark(&row).is_some() || self.held_open(&row) {
                 continue;
             }
             let going = self.going(&row);
@@ -685,6 +705,37 @@ impl Core {
                     };
                     done(&self.list.rows.mute(row, *how == "on").to_string())
                 }
+                // No rule marks it as Done from now on, or any may again
+                // (0.51).
+                ["keep", id, how @ ("on" | "off")] => {
+                    let row = self.row_named(id)?;
+                    if !self.row_here(&row) {
+                        return Err(format!("no row {id} on this computer"));
+                    }
+                    done(&self.list.rows.keep(row, *how == "on").to_string())
+                }
+                // Marked as unread by the person (0.51): it waits to be
+                // looked at as an answer nobody read does, and rings nothing.
+                // One that works, asks or failed says that instead.
+                ["unseen", id] => {
+                    let id: u32 = id.parse().map_err(|_| format!("not a number: {id}"))?;
+                    if !self.terminals.contains_key(&id) {
+                        return Err(format!("no terminal {id}"));
+                    }
+                    if self.layout.since_of(id).is_none_or(|(phase, _)| phase != Phase::Rests) {
+                        return Err(crate::rows::NOT_AT_REST.into());
+                    }
+                    let new = !self.layout.unseen(id);
+                    if let refused @ Reply::Failed { .. } = self.change_layout(|layout| {
+                        layout.waits_on(id);
+                        Ok(())
+                    }) {
+                        return Ok(refused);
+                    }
+                    self.list.marked.insert(id);
+                    self.changed.insert(id);
+                    done(&new.to_string())
+                }
                 // Read elsewhere than in a window, as on a phone (0.40): the
                 // answer is new no more, and the front stays where it is, so
                 // that no window goes there from under who types in it. A
@@ -771,7 +822,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone] | front TERMINAL for TERMINAL".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL [alone] | unseen TERMINAL | keep ROW on|off | front TERMINAL for TERMINAL".into()),
             })
         })();
         // Kept and told as the turn ends.

@@ -522,6 +522,10 @@ impl Layout {
         Ok(())
     }
 
+    pub fn is_pinned(&self, id: u32) -> bool {
+        self.pinned.contains(&id)
+    }
+
     /// The Main area shows `id`, and the user looks at it: it leaves the
     /// Attention strip.
     pub fn focus(&mut self, id: u32) -> Result<(), String> {
@@ -1086,6 +1090,7 @@ impl Layout {
             updates: String::new(),
             wrote: Vec::new(),
             tells_wrote: false,
+            said: None,
         }
     }
 
@@ -1840,6 +1845,13 @@ pub struct Sidebar {
     /// Whether the computer tells that at all: one that does tells the part
     /// also where there is nothing in it, and one of before never.
     pub tells_wrote: bool,
+    /// What else the computer says of the rows of the list, a line each, as
+    /// `rows::Rows::said` writes them: a line of a later version is passed by
+    /// (0.51). After when a person wrote and the flag, and the flag again.
+    /// None from a computer that does not tell it, which does not know what
+    /// goes with it either: marking a conversation as unread, and keeping one
+    /// from being marked as Done.
+    pub said: Option<Vec<String>>,
 }
 
 impl Sidebar {
@@ -1981,6 +1993,10 @@ impl Sidebar {
                     one.write(w);
                 }
                 w.u32(flag);
+                // And what else there is to say of the rows.
+                if let Some(said) = &self.said {
+                    w.strs(said).u32(flag);
+                }
             }
         }
     }
@@ -2074,6 +2090,7 @@ impl Sidebar {
             Some(n) if n as usize <= r.0.len() / Wrote::LEAST => (0..n).map(|_| Wrote::read(r)).collect::<Option<Vec<_>>>(),
             _ => None,
         };
+        let said = wrote.is_some().then(|| r.u32().and_then(|_| r.strs())).flatten();
         let (helper_chats, asleep, updates) = (helper_chats.unwrap_or_default(), asleep.unwrap_or_default(), updates.unwrap_or_default());
         let (tells_wrote, wrote) = (wrote.is_some(), wrote.into_iter().flatten().flatten().collect());
         let (awake, awake_as) = (flag == 1, match flag {
@@ -2081,7 +2098,7 @@ impl Sidebar {
             3 => 1,
             _ => 0,
         });
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep, updates, wrote, tells_wrote })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep, updates, wrote, tells_wrote, said })
     }
 }
 
@@ -2581,6 +2598,31 @@ mod tests {
         // stays so.
         let here: Vec<(u64, u64)> = Sidebar { clock: 5060 + 3600, ..told }.by_clock(5060).wrote.iter().map(|one| (one.wrote, one.looked)).collect();
         assert_eq!(here, [(400, 1450), (0, 1455), (400, 1450), (100, 0)]);
+    }
+
+    #[test]
+    fn what_else_is_said_of_the_rows_comes_last_and_a_reader_of_before_reads_what_it_knew() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let wrote = vec![Wrote { kind: crate::rows::Place::Terminal, key: "3".into(), wrote: 4000, looked: 5050 }];
+        for (awake, wrote) in [(true, wrote), (false, vec![])] {
+            let before = Sidebar { rows: vec![Node::Terminal(3)], clock: 5060, awake, wrote, tells_wrote: true, ..Sidebar::default() };
+            for said in [vec![], vec!["kept 3".to_owned(), "a line of a later version".to_owned()]] {
+                let told = Sidebar { said: Some(said.clone()), ..before.clone() };
+                let with = bytes(&told);
+                assert_eq!(Sidebar::read(&mut Reader(&with[5..])).as_ref(), Some(&told));
+                let flag = u32::from(awake).to_le_bytes();
+                assert_eq!(with[with.len() - 4..], flag);
+                let theirs = with.len() - (4 + said.iter().map(|line| 4 + line.len()).sum::<usize>() + 4);
+                assert_eq!(with[theirs - 4..theirs], flag);
+                for end in theirs..with.len() - 4 {
+                    assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before), "{end}");
+                }
+            }
+        }
     }
 
     #[test]

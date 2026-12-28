@@ -101,6 +101,11 @@ impl Tidying {
         &mut self.elsewhere[at]
     }
 
+    /// What was asked is waited for: only a refusal is told.
+    pub(super) fn awaits(&mut self, done: mpsc::Receiver<Result<(), String>>) {
+        self.sending.push(done);
+    }
+
     /// What was asked for on `done` leads on to `next` once it is there. One
     /// that waited so before leads nowhere any more.
     fn lead_on(&mut self, done: mpsc::Receiver<Result<(), String>>, next: Option<Onward>, undo: Option<isize>) {
@@ -223,7 +228,7 @@ fn stayed_words(stayed: usize, of: usize) -> String {
 
 /// An item of a menu for `rows`: one row's shows its key, that of several
 /// says how many they are, as in "Archive 2 Rows".
-fn rows_item(menu: &mut Menu, rows: &[(String, Row)], (does, rest, how): (&str, &str, How), key: Option<Command>) {
+pub(super) fn rows_item(menu: &mut Menu, rows: &[(String, Row)], (does, rest, how): (&str, &str, How), key: Option<Command>) {
     let offer = Offer::List(Action::Put { rows: rows.to_vec(), how });
     let space = if rest.is_empty() || rest == "…" { "" } else { " " };
     match key {
@@ -343,6 +348,7 @@ impl Viewer {
                 let muted = self.all_muted(&rows);
                 self.put_rows(view, rows, How::Mute(!muted));
             }
+            Command::MarkUnread => self.mark_unread_here(view),
             Command::Notifications => self.toggle_bell(view),
             Command::ArchivedWorkspaces => self.open_archived(view),
             Command::NotificationSettings => self.open_rings(view),
@@ -356,6 +362,7 @@ impl Viewer {
     fn put_rows(&mut self, view: View, rows: Vec<(String, Row)>, how: How) {
         match how {
             How::SnoozeMenu => return self.snooze_menu(view, rows, None),
+            How::Unread(unread) => return self.mark_unread(view, &rows, unread),
             How::SnoozeUntil => {
                 self.tidying.bell = None;
                 self.tidying.archived = None;
@@ -391,6 +398,10 @@ impl Viewer {
                     let word = muted_row.word();
                     (vec!["mute".into(), word.clone(), if on { "on" } else { "off" }.into()], vec!["mute".into(), word, if on { "off" } else { "on" }.into()])
                 }
+                How::Keep(on) => {
+                    let say = |on: bool| vec!["keep".to_owned(), word.clone(), if on { "on" } else { "off" }.to_owned()];
+                    (say(on), say(!on))
+                }
                 How::Archive if !matches!(row, Row::Workspace(_)) => {
                     unfit = true;
                     continue;
@@ -401,7 +412,7 @@ impl Viewer {
                         How::Back => vec!["restore".into(), word.clone()],
                         How::Snooze(after) => vec!["snooze".into(), word.clone(), format!("+{after}")],
                         How::Archive => vec!["archive".into(), word.clone()],
-                        How::Mute(_) | How::SnoozeMenu | How::SnoozeUntil => continue,
+                        How::Mute(_) | How::Keep(_) | How::Unread(_) | How::SnoozeMenu | How::SnoozeUntil => continue,
                     };
                     let back = match before.map(|mark| mark.put) {
                         None => vec!["restore".into(), word.clone()],
@@ -441,7 +452,9 @@ impl Viewer {
             How::Archive => format!("Archived {who}. Nothing was deleted."),
             How::Mute(true) => format!("Muted {who}"),
             How::Mute(false) => format!("Unmuted {who}"),
-            How::SnoozeMenu | How::SnoozeUntil => String::new(),
+            How::Keep(true) => format!("Only you mark {who} as Done"),
+            How::Keep(false) => format!("{who} may be marked as Done by itself"),
+            How::Unread(_) | How::SnoozeMenu | How::SnoozeUntil => String::new(),
         };
         let stayed = (stayed > 0).then(|| stayed_words(stayed, rows.len()));
         let words = stayed.into_iter().chain(unfit.then(|| NOT_ARCHIVED.to_owned())).fold(words, |words, more| format!("{}. {more}", words.trim_end_matches('.')));
@@ -553,6 +566,7 @@ impl Viewer {
         if let Row::Terminal(id) = row
             && bar.one_of_a_branch(computer, id)
         {
+            self.unread_item(menu, &[(computer.to_owned(), row)]);
             return false;
         }
         let heading = (!agent).then(|| row.clone());
@@ -595,6 +609,7 @@ impl Viewer {
     /// the bar of the rows chosen: the same items in the same words. Whether
     /// an agent sleeps its own row says further down (`sleeps`).
     fn rows_items(&self, menu: &mut Menu, rows: &[(String, Row)], sleeps: bool) {
+        self.unread_item(menu, rows);
         if self.all_put(rows, |put| matches!(put, Put::Snoozed(_))) {
             rows_item(menu, rows, ("Bring", "Back Now", How::Back), None);
         }
@@ -603,6 +618,7 @@ impl Viewer {
             let muted = self.all_muted(rows);
             menu.add(if muted { "Unmute Notifications" } else { "Mute Notifications" }, Offer::List(Action::Put { rows: rows.to_vec(), how: How::Mute(!muted) }));
         }
+        self.kept_item(menu, rows);
         if sleeps {
             self.sleep_item(menu, &self.agents_in(rows), rows.len());
         }
@@ -612,6 +628,20 @@ impl Viewer {
             } else {
                 rows_item(menu, rows, ("Archive", "", How::Archive), Some(Command::Archive));
             }
+        }
+    }
+
+    /// The tick of a row that no rule marks as Done. Only where a rule could:
+    /// as its pull request is merged, or once it rested for days.
+    fn kept_item(&self, menu: &mut Menu, rows: &[(String, Row)]) {
+        let [(computer, row)] = rows else { return };
+        let Some(bar) = self.list_named(computer).filter(|bar| bar.tells_said()) else { return };
+        let kept = bar.is_kept(row);
+        // Another computer has settings of its own.
+        let rings = &self.settings.rings;
+        let merged = matches!(row, Row::Workspace(_)) && (rings.done_when_merged || computer != "local");
+        if kept || merged || rings.done_after.is_some() {
+            menu.choose("Never Mark as Done by Itself", kept, Offer::List(Action::Put { rows: rows.to_vec(), how: How::Keep(!kept) }));
         }
     }
 
