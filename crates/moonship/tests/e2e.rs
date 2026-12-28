@@ -5712,30 +5712,35 @@ fn the_sidebar_is_followed_as_it_changes() {
     // program it was opened to run, its exit code, its Agent's Status, what
     // it waits for, app and message, and how many times it came to need the
     // user.
-    assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
-    assert_eq!(sidebar.next(), format!("terminal {b}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
+    let tabs = format!("tab {a}\ntab {b}\n");
+    assert_eq!(sidebar.next(), tabs);
+    assert_eq!(sidebar.next_but(&tabs), format!("terminal {a}\tfirst\tsh\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next_but(&tabs), format!("terminal {b}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     // Then what changes, and nothing while nothing does: output that
     // changes nothing the Sidebar shows, or a request that changes nothing.
-    sidebar.silent();
+    // When a person last wrote goes with the layout, which reads as before.
+    sidebar.silent_but(&tabs);
     ms.ok(&["write", &a, "typed"]);
     ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.contains("typed")));
     ms.ok(&["focus", &b]);
-    assert_eq!(sidebar.next(), format!("tab {a}\ntab {b}\nfocus {b}\n"));
+    let front = format!("{tabs}focus {b}\n");
+    assert_eq!(sidebar.next_but(&tabs), front);
     ms.ok(&["focus", &b]);
-    sidebar.silent();
+    sidebar.silent_but(&front);
     ms.ok(&["join", &b, &a, "right"]);
-    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
+    let split = format!("split row({a}:1,{b}:1)\nfocus {b}\n");
+    assert_eq!(sidebar.next_but(&front), split);
     ms.ok(&["write", &a, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\tsh\t-\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next_but(&split), format!("terminal {a}\tsecond\tsh\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["write", &a, "\r"]);
-    assert_eq!(sidebar.next(), format!("terminal {a}\tsecond\tsh\t3\t-\t-\t-\t\t0\n"));
+    assert_eq!(sidebar.next_but(&split), format!("terminal {a}\tsecond\tsh\t3\t-\t-\t-\t\t0\n"));
     let c = ms.open(&["sleep", "600"]);
-    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\ntab {c}\nfocus {b}\n"));
-    assert_eq!(sidebar.next(), format!("terminal {c}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
+    let more = format!("split row({a}:1,{b}:1)\ntab {c}\nfocus {b}\n");
+    assert_eq!(sidebar.next_but(&split), more);
+    assert_eq!(sidebar.next_but(&more), format!("terminal {c}\t-\tsleep\t-\t-\t-\t-\t\t0\n"));
     ms.ok(&["close", &c]);
-    assert_eq!(sidebar.next(), format!("split row({a}:1,{b}:1)\nfocus {b}\n"));
-    sidebar.silent();
+    assert_eq!(sidebar.next_but(&more), split);
+    sidebar.silent_but(&split);
 }
 
 /// A right click at a pixel of the App's window, with keys `held`.

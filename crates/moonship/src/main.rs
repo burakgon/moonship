@@ -747,19 +747,10 @@ fn sidebar() -> Result<(), String> {
     let mut next = Some(cli::connect().map_err(|e| e.to_string())?);
     let mut out = std::io::stdout().lock();
     while let Some(mut stream) = next.take() {
-        // What else a list goes by, as when a person last wrote, is told with
-        // the rows: with those as they were nothing changed here.
-        let mut rows = None;
         if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
             while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
                 let text = match Reply::decode(&message) {
-                    Some(Reply::Sidebar(sidebar)) => {
-                        let text = sidebar.to_string();
-                        if rows.replace(text.clone()).is_some_and(|before| before == text) {
-                            continue;
-                        }
-                        text
-                    }
+                    Some(Reply::Sidebar(sidebar)) => sidebar.to_string(),
                     Some(Reply::Facts(facts)) => facts_line(&facts),
                     Some(Reply::Failed { reason }) => return Err(reason),
                     // What a newer Core says that this version does not know.
