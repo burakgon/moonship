@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.pm.ShortcutManager
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -239,6 +240,29 @@ internal class PhonesSevenTest {
         stage.seen("chat-put-away")
         ui.waitForIdle()
         stage.shows("put-away")
+    }
+
+    @Test fun theIconNamesTheLastThreeAndNoneOfALockedApp() {
+        stage.draw(follows = true)
+        lateinit var list: ToldList
+        stage.main {
+            list = ToldList(ui.activity)
+            list.computer("Studio") { project("orbit", *(1..5).map { ToldTab(it, "Tide $it", wrote = minutes(it)) }.toTypedArray()) }
+                .let { told -> told.host.now("sidebar", told.host.sidebar.copy(chats = (1..5).associateWith { "c$it" })) }
+        }
+        val manager = ui.activity.getSystemService(ShortcutManager::class.java)
+        val locked = list.fleet.settings.locked
+        fun named(locks: Boolean): List<String> {
+            stage.main {
+                list.fleet.settings.toggle("lock", locks)
+                list.fleet.tellsIcon(ui.activity)
+            }
+            return manager.dynamicShortcuts.sortedBy { it.rank }.map { it.shortLabel.toString() }
+        }
+        try {
+            assertEquals(listOf("New Work", "Tide 1", "Tide 2", "Tide 3"), named(locks = false))
+            assertEquals(listOf("New Work"), named(locks = true))
+        } finally { stage.main { list.fleet.settings.toggle("lock", locked); list.over(); manager.removeAllDynamicShortcuts() } }
     }
 
     @Test fun aSideQuestionStandsOverTheField() {
