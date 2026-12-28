@@ -61,13 +61,13 @@ import UniformTypeIdentifiers
             let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
             #expect((facts?[kCGImagePropertyOrientation] as? Int ?? 1) == 1)
             let seen = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-            #expect(seen.height == 2576 && abs(seen.width - 859) <= 1)
+            #expect(seen.height == 2000 && abs(seen.width - 667) <= 1)
             #expect(try color(seen, 0.9, 0.5) == [1, 0, 0] && color(seen, 0.1, 0.5) == [0, 0, 1])
         }
     }
 
     @Test func whatAModelIsShownGoesAsItIsAndWhatNoJPEGCanBeMadeOfGoesAsAFile() async throws {
-        let image = try drawn(3000, 40)
+        let image = try drawn(2000, 40)
         // By what it is, and not by its name.
         let shot = Attachment(bytes: try file(image, .png), name: "shot.heic")
         let notes = Attachment(bytes: Data("BM is no picture".utf8), name: "notes.txt")
@@ -81,5 +81,49 @@ import UniformTypeIdentifiers
         #expect(goes.file.bytes == scan.bytes && goes.file.type == "application/octet-stream")
         #expect(goes.why == String(localized: "\("scan.tiff") goes as a file: no JPEG could be made of it."))
         #expect(await Attachment(bytes: try file(image, .tiff), name: "scan.tiff").forAgent().file.type == "image/jpeg")
+    }
+
+    /// A conversation with many pictures is refused whole for one that is larger.
+    @Test func aScreenshotAndAPhotoGoNoLargerThanAConversationMayHoldMany() async throws {
+        let image = try drawn(1290, 2796)
+        for (type, name) in [(UTType.png, "IMG_2.PNG"), (.jpeg, "IMG_3.JPG")] {
+            let shot = Attachment(bytes: try file(image, type), name: name)
+            let goes = await shot.forAgent()
+            #expect(goes.file.id == shot.id && goes.file.name == name && goes.why == nil)
+            #expect(goes.file.type == type.preferredMIMEType && goes.file.size == CGSize(width: 923, height: 2000))
+            let seen = try #require(
+                CGImageSourceCreateWithData(goes.file.bytes as CFData, nil).flatMap {
+                    CGImageSourceCreateImageAtIndex($0, 0, nil)
+                })
+            #expect(try color(seen, 0.5, 0.1) == [1, 0, 0] && color(seen, 0.5, 0.9) == [0, 0, 1])
+        }
+        // One that lay as it was taken stands as it was held, and a thin one keeps a pixel.
+        let held = Attachment(bytes: try file(image, .jpeg, orientation: 6), name: "IMG_4.JPG")
+        #expect(await held.forAgent().file.size == CGSize(width: 2000, height: 923))
+        let line = Attachment(bytes: try file(try drawn(4001, 2), .png), name: "line.png")
+        #expect(await line.forAgent().file.size == CGSize(width: 2000, height: 1))
+        // What moves stays as it is, however large.
+        let moves = Attachment(bytes: try file(image, .gif, pages: 2), name: "moves.gif")
+        #expect(await moves.forAgent().file.bytes == moves.bytes)
+    }
+
+    /// Through what one saw through one sees still.
+    @Test func aPNGOneSeesThroughStaysOne() async throws {
+        let paper = try #require(
+            CGContext(
+                data: nil, width: 3000, height: 1500, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        paper.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        paper.fill(CGRect(x: 0, y: 0, width: 1500, height: 1500))
+        let mark = Attachment(bytes: try file(try #require(paper.makeImage()), .png), name: "mark.png")
+        let goes = await mark.forAgent().file
+        #expect(goes.type == "image/png" && goes.size == CGSize(width: 2000, height: 1000))
+        let seen = try #require(UIImage(data: goes.bytes)?.cgImage)
+        var told = [UInt8](repeating: 0, count: 8)
+        let two = CGContext(
+            data: &told, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        two?.draw(seen, in: CGRect(x: 0, y: 0, width: 2, height: 1))
+        #expect(told[3] > 250 && told[7] < 5)
     }
 }
