@@ -252,7 +252,11 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
     val keys by rememberUpdatedState(does)
     BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, told = focused).onPreviewKeyEvent { keys.key(it) }
         .semantics { contentDescription = named }.testTag("chat-field"),
-        inputTransformation = remember(writing) { InputTransformation { if (!writing.pasted(this)) writing.typed(asCharSequence().toString()) } },
+        inputTransformation = remember(writing) { InputTransformation {
+            if (writing.pasted(this)) return@InputTransformation
+            if (!writing.runs) goOnInList()
+            writing.typed(asCharSequence().toString())
+        } },
         textStyle = Type.body.copy(color = ink.text, fontFamily = if (line) FontFamily.Monospace else null), cursorBrush = SolidColor(Brand.blue),
         lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
         keyboardOptions = if (line) KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go) else KeyboardOptions(KeyboardCapitalization.Sentences),
