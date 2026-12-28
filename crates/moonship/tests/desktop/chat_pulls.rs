@@ -65,6 +65,13 @@ fn line(app: &mut App, words: &str) {
     );
 }
 
+/// A press on something of the line, by a hand that has read what stands
+/// there: one right after another is the second of a double click.
+fn press_on(app: &mut App, what: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    app.click(what);
+}
+
 fn steps(there: &Client, mut app: App) {
     app.ask("resize 1280 800");
     app.ask("focus in");
@@ -74,7 +81,7 @@ fn steps(there: &Client, mut app: App) {
     // Its task stands in the field after what was there, and nothing is sent.
     app.click("talk-composer");
     app.ask("paste Be quick.");
-    app.click(&format!("talk-pull-button {URL}/fix"));
+    press_on(&mut app, &format!("talk-pull-button {URL}/fix"));
     see(&mut app, "Checks failed on pull request #128");
     let field = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-composer ")).unwrap().to_owned();
     assert!(field(&mut app).contains("Be quick.") && field(&mut app).contains("Checks failed on pull request #128"), "{}", field(&mut app));
@@ -83,7 +90,7 @@ fn steps(there: &Client, mut app: App) {
     says(there, r#""conclusion":"FAILURE""#, r#""conclusion":"SUCCESS""#);
     says(there, r#""state":"FAILURE""#, r#""state":"SUCCESS""#);
     says(there, r#""mergeStateStatus":"UNSTABLE","reviewDecision":"REVIEW_REQUIRED""#, r#""mergeStateStatus":"CLEAN","reviewDecision":null"#);
-    app.click(&format!("talk-pull-button {URL}/fix"));
+    press_on(&mut app, &format!("talk-pull-button {URL}/fix"));
     line(&mut app, "[open] #128 Draw less [passed] 1 of 1 +1 −1 (Merge) No check of it failed.");
     // The chat says so too, and which commit that was.
     see(&mut app, " Checks passed on #128 at ");
@@ -92,9 +99,9 @@ fn steps(there: &Client, mut app: App) {
     until(|| app.ask("links").trim() == format!("ok {}", commit.split_once('/').unwrap().1));
     let page = std::fs::read_to_string(there.0.join("page")).unwrap();
     std::fs::write(there.0.join("merged"), page.replace(r#""state":"OPEN""#, r#""state":"MERGED""#)).unwrap();
-    app.click(&format!("talk-pull-button {URL}/merge"));
+    press_on(&mut app, &format!("talk-pull-button {URL}/merge"));
     line(&mut app, "[open] Merge #128 into main? (Cancel) (Squash and Merge)");
-    app.click(&format!("talk-pull-button {URL}/cancel"));
+    press_on(&mut app, &format!("talk-pull-button {URL}/cancel"));
     line(&mut app, "[open] #128 Draw less [passed] 1 of 1 +1 −1 (Merge)");
     let writes = || std::fs::read_to_string(there.0.join("writes")).unwrap_or_default();
     assert_eq!(writes(), "");
@@ -103,12 +110,12 @@ fn steps(there: &Client, mut app: App) {
     assert_eq!(menu[..3], ["Open Pull Request", "Squash and Merge…", "Merge…"], "{menu:?}");
     assert!(menu.iter().any(|item| item == "Copy Link"), "{menu:?}");
     app.choose("Squash and Merge…");
-    app.click(&format!("talk-pull-button {URL}/squash-and-merge"));
+    press_on(&mut app, &format!("talk-pull-button {URL}/squash-and-merge"));
     line(&mut app, "[merged] #128 Draw less Merged +1 −1");
     assert!(writes().contains(r#""mergeMethod":"SQUASH""#) && writes().contains(r#""expectedHeadOid""#), "{}", writes());
     see(&mut app, " #128 was merged into main.");
     // The rest of the line leads to its page.
-    app.click(&format!("talk-pull {URL}"));
+    press_on(&mut app, &format!("talk-pull {URL}"));
     see(&mut app, "\npr tab-conversation ");
     assert_eq!(app.ask("links").lines().count(), 1);
 }

@@ -6,6 +6,7 @@
 //! first, in the line itself, and names its way.
 
 use super::Fill;
+use super::asking::CLICK;
 use super::feed::{Act, Body, counted};
 use super::model::Item;
 use super::text::{self, Ink};
@@ -24,7 +25,7 @@ use crate::chat::pulls::Pull;
 use crate::projects::host::Method;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod news;
 pub mod numbers;
@@ -423,8 +424,16 @@ pub fn describe(lines: &[Line], (x, y, width): (i32, i32, i32), scale: f64, out:
 }
 
 impl Talk {
-    /// A press on a line of a pull request, or on one of its buttons.
+    /// A press on a line of a pull request, or on one of its buttons: none
+    /// right after another there, which was meant for what stood in that place
+    /// then. The question has its answer where the button was that asked it,
+    /// and a line whose button is gone is its page.
     pub(super) fn pull_press(&mut self, url: &str, does: Does) {
+        let again = self.opened.pull_pressed.as_ref().is_some_and(|(last, at)| last == url && at.elapsed() < CLICK);
+        if again && matches!(does, Does::Open | Does::Next | Does::Merge | Does::Leave) {
+            return;
+        }
+        self.opened.pull_pressed = Some((url.to_owned(), Instant::now()));
         let pull = told(&self.conv.state, url).cloned().unwrap_or_default();
         let at_work = |doing: &Doing| doing.went.is_some() && doing.until.is_none();
         let doing = self.opened.pulls.entry(url.to_owned()).or_default();

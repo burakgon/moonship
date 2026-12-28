@@ -700,8 +700,10 @@ pub struct Opened {
     pub code_whole: Vec<(f64, bool)>,
     /// The plans whose lines take notes or have some, by their text's id.
     pub noted: HashMap<String, Noted>,
-    /// What was asked of pull requests, by their addresses.
+    /// What was asked of pull requests, by their addresses; and whose line was
+    /// pressed last, and when.
     pub pulls: HashMap<String, super::pulls::Doing>,
+    pub pull_pressed: Option<(String, std::time::Instant)>,
     /// The turn opened last whose steps are still on their way.
     pub coming: Option<String>,
     /// The card that stands over the field, where a person went to it: the

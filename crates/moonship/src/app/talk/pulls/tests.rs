@@ -126,21 +126,86 @@ mod asked {
         talk.asked.iter().filter(|(_, request)| request.str("do") == Some("pull")).cloned().collect()
     }
 
+    /// As long after the last press as it takes for one to be another.
+    fn later(talk: &mut Talk) {
+        talk.opened.pull_pressed = talk.opened.pull_pressed.take().map(|(url, at)| (url, at - CLICK));
+    }
+
+    /// A press on number 3, a while after the last.
+    fn presses(talk: &mut Talk, does: Does) {
+        later(talk);
+        talk.pull_press(URL, does);
+    }
+
+    /// The question of a merge has its answer where the button was that asks
+    /// it, and a line whose button is gone is its page: the second press of a
+    /// double click, quick or slow, is for neither.
+    #[test]
+    fn a_double_click_on_a_line_does_what_its_first_press_did_and_no_more() {
+        let talk = &mut chat();
+        let click = |talk: &mut Talk, does: Does, clicks: usize| {
+            talk.mouse_down(Some(press(URL, does)), false, clicks);
+            talk.mouse_up(Some(press(URL, does)));
+        };
+        let opened = |talk: &Talk| talk.wants.iter().filter(|want| matches!(want, Want::Pull(..))).count();
+        let merge = r#","next":"merge","methods":["squash"]"#;
+        told(talk, merge);
+        click(talk, Does::Next, 1);
+        for (clicks, slow) in [(2, false), (1, false), (2, true)] {
+            if slow {
+                later(talk);
+            }
+            click(talk, Does::Merge, clicks);
+            assert!(asked(talk).is_empty() && line(talk).ends_with("Merge #3 into main? (Cancel) (Squash and Merge)"), "{clicks} {slow}: {}", line(talk));
+        }
+        // A press of its own a moment later merges, once.
+        click(talk, Does::Merge, 1);
+        assert_eq!((asked(talk).len(), asked(talk)[0].1.str("what")), (1, Some("merge")));
+        click(talk, Does::Open, 2);
+        click(talk, Does::Open, 1);
+        later(talk);
+        click(talk, Does::Merge, 1);
+        assert_eq!((asked(talk).len(), opened(talk)), (1, 0));
+        // Nor does it open the page where the step went, or was thought better
+        // of; a press of its own does.
+        let talk = &mut chat();
+        told(talk, r#","next":"ready""#);
+        click(talk, Does::Next, 1);
+        assert!(line(talk).starts_with("[at work]"));
+        for clicks in [2, 1] {
+            click(talk, Does::Open, clicks);
+        }
+        assert_eq!((asked(talk).len(), opened(talk)), (1, 0));
+        let talk = &mut chat();
+        told(talk, merge);
+        click(talk, Does::Next, 1);
+        later(talk);
+        click(talk, Does::Leave, 1);
+        assert!(line(talk).ends_with("(Merge)"));
+        for clicks in [2, 1] {
+            click(talk, Does::Open, clicks);
+        }
+        assert_eq!(opened(talk), 0);
+        later(talk);
+        click(talk, Does::Open, 1);
+        assert_eq!((asked(talk).len(), opened(talk)), (0, 1));
+    }
+
     #[test]
     fn a_merge_is_asked_about_first_and_done_at_the_commits_that_are_seen() {
         let talk = &mut chat();
         told(talk, r#","next":"merge","methods":["squash","rebase"]"#);
         assert!(line(talk).ends_with("(Merge)"), "{}", line(talk));
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Next);
         assert!(line(talk).ends_with("Merge #3 into main? (Cancel) (Squash and Merge)") && asked(talk).is_empty());
-        talk.pull_press(URL, Does::Leave);
+        presses(talk, Does::Leave);
         assert!(line(talk).ends_with("(Merge)"));
         // In a way of one's own choice; twice pressed is once done.
         assert_eq!(talk.ways_of(URL), [("Squash and Merge…".to_owned(), Does::Ask("squash")), ("Rebase and Merge…".to_owned(), Does::Ask("rebase"))]);
-        talk.pull_press(URL, Does::Ask("rebase"));
-        talk.pull_press(URL, Does::Merge);
-        talk.pull_press(URL, Does::Merge);
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Ask("rebase"));
+        presses(talk, Does::Merge);
+        presses(talk, Does::Merge);
+        presses(talk, Does::Next);
         let went = asked(talk);
         assert_eq!(went.len(), 1);
         assert_eq!((went[0].1.str("what"), went[0].1.str("how"), went[0].1.str("head"), went[0].1.str("of")), (Some("merge"), Some("rebase"), Some("a1"), Some(URL)));
@@ -157,12 +222,12 @@ mod asked {
     fn what_was_not_done_says_why_under_its_line_until_the_next_press() {
         let talk = &mut chat();
         told(talk, r#","next":"ready""#);
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Next);
         let went = asked(talk);
         assert_eq!(went[0].1.str("what"), Some("ready"));
         hears(talk, &[format!(r#"{{"re":"{}","error":"GitHub did not take it."}}"#, went[0].0)]);
         assert!(line(talk).ends_with("(Ready) GitHub did not take it."), "{}", line(talk));
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Next);
         assert!(line(talk).starts_with("[at work]") && asked(talk).len() == 1, "{}", line(talk));
     }
 
@@ -171,7 +236,7 @@ mod asked {
         let talk = &mut chat();
         told(talk, r#","next":"fix""#);
         talk.composer.set("And be quick.");
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Next);
         let went = asked(talk);
         hears(talk, &[format!(r#"{{"re":"{}","ok":true,"text":"Checks failed on pull request #3."}}"#, went[0].0)]);
         assert!(talk.composer.text().contains("And be quick.") && talk.composer.text().contains("Checks failed on pull request #3."));
@@ -183,7 +248,7 @@ mod asked {
     fn a_question_goes_with_what_it_was_about_and_no_step_is_begun_while_the_computer_is_away() {
         let talk = &mut chat();
         told(talk, r#","next":"merge","methods":["squash"]"#);
-        talk.pull_press(URL, Does::Next);
+        presses(talk, Does::Next);
         told(talk, r#","next":"fix""#);
         assert!(line(talk).ends_with("(Fix)"), "{}", line(talk));
         let hit = |does| press(URL, does);
@@ -201,7 +266,7 @@ mod asked {
         talk.conv.hello.set(PULLS, true);
         let other = "https://github.com/team/orbit/pull/9";
         assert_eq!((talk.keeps(URL), talk.keeps(other)), (Some(("Remove from Chat", Does::Remove)), Some(("Add to Chat", Does::Add))));
-        talk.pull_press(URL, Does::Remove);
+        presses(talk, Does::Remove);
         talk.pull_press(other, Does::Add);
         let went: Vec<_> = asked(talk).iter().map(|(_, request)| (request.str("what").unwrap().to_owned(), request.str("of").unwrap().to_owned())).collect();
         assert_eq!(went, [("unlink".to_owned(), URL.to_owned()), ("link".to_owned(), other.to_owned())]);

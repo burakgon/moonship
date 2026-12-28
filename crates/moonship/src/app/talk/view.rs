@@ -1890,7 +1890,9 @@ impl Talk {
                 self.begin_lines(&plan, from, to);
             }
             other => {
-                self.pressed = other;
+                // The second press of a double click on a pull request's line
+                // is for what stood there at the first, however slow it is.
+                self.pressed = other.filter(|hit| clicks < 2 || super::pulls::of(hit).is_none());
                 if self.selection.as_ref().is_some_and(|(a, b)| a == b) {
                     self.selection = None;
                 }
