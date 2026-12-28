@@ -22,6 +22,9 @@ pub struct Item {
     pub inside: Option<String>,
     /// Counts each change, for what is laid out of it to know it is old.
     pub rev: u64,
+    /// Whether it came as it was asked for, whole: there is no more of it
+    /// than is here.
+    pub whole: bool,
 }
 
 impl Item {
@@ -31,7 +34,7 @@ impl Item {
         let at = j.num("at").unwrap_or(0.0);
         let turn = j.str("turn").map(str::to_owned);
         let inside = j.str("in").map(str::to_owned);
-        Some(Item { j, id, kind, at, turn, inside, rev })
+        Some(Item { j, id, kind, at, turn, inside, rev, whole: false })
     }
 
     pub fn str(&self, key: &str) -> &str {
@@ -507,6 +510,9 @@ impl Conversation {
                 self.stale.retain(|s| s != id);
             }
             changed.items = self.put(item.clone());
+            if let Some(&at) = item.str("id").and_then(|id| self.index.get(id)) {
+                self.items[at].whole = true;
+            }
             self.version += 1;
         }
         changed

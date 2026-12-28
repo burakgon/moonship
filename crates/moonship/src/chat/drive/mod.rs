@@ -891,6 +891,23 @@ pub trait Driver {
     }
 }
 
+/// What a tool of the agent's printed, on its step: the last `most` bytes of
+/// it, and how much there was before those, with the `left` that were left out
+/// before.
+fn printed(step: &mut J, out: &str, most: usize, left: f64) {
+    let mut from = out.len().saturating_sub(most);
+    while !out.is_char_boundary(from) {
+        from += 1;
+    }
+    step.set("out", &out[from..]);
+    let left = left + from as f64;
+    if left > 0.0 {
+        step.set("cut", left);
+    } else {
+        step.remove("cut");
+    }
+}
+
 /// The most of a picture an agent is given whole (0.29): the least that
 /// every provider behind the agents takes, so that no turn dies on a
 /// provider's limit nor holds a picture's base64 past it in one line.

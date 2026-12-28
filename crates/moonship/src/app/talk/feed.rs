@@ -8,7 +8,7 @@ mod output;
 mod stretch;
 mod turn;
 
-pub use output::{Tops, in_box, said};
+pub use output::{Tops, in_box, lacks, said};
 pub use stretch::{lines_near, row_of};
 pub use turn::together;
 use agents::is_agent;
@@ -56,7 +56,7 @@ pub enum Body {
     /// What an opened step shows: lines in a box.
     /// `out` is what a step printed, by the side of it that shows, which can
     /// be copied whole; `more` says what is left out of it there.
-    Box { lines: Vec<BoxLine>, more: Option<String>, out: Option<Side> },
+    Box { lines: Rc<[BoxLine]>, more: Option<String>, out: Option<Side> },
     /// What an edit changed; `more` brings what is not there of it.
     Change { laid: Rc<Laid>, more: Option<String> },
     /// A thought opened, or streaming.
@@ -423,13 +423,6 @@ const FOLDED_SAID: f64 = 300.;
 const LONG_TEXT: f64 = 1100.;
 const FOLDED_TEXT: f64 = 620.;
 
-/// What a command printed as it stands in a box `room` points wide: a line
-/// longer than that goes on in the next.
-fn printed_lines(out: &str, room: f64) -> Vec<BoxLine> {
-    let rows = printed::lines(out).into_iter().flat_map(|line| printed::wrap(&line, room - 26., usize::MAX));
-    rows.map(|look| BoxLine { text: printed::words(&look), look, ..BoxLine::default() }).collect()
-}
-
 /// Whether a step went wrong: it failed, was stopped or refused, or its
 /// command ended with another code than 0.
 fn went_wrong(item: &Item) -> bool {
@@ -746,6 +739,8 @@ type Kept = (u64, (i64, Size, bool), Rc<Laid>);
 pub struct Cache {
     /// By item and part; or only how high it is, far from the view.
     laid: HashMap<(String, u8), Kept>,
+    /// The boxes under steps, by the same.
+    boxes: HashMap<(String, u8), output::Kept>,
     /// Plans with room under their lines, by their text's id, and what each
     /// was made of.
     noted: HashMap<String, Spread>,
@@ -864,6 +859,7 @@ impl Cache {
         }
         self.noted.retain(|id, _| used.contains(&(id.clone(), 0)));
         self.growing.keep(used);
+        self.boxes.retain(|key, _| used.contains(key));
     }
 }
 
@@ -1425,7 +1421,7 @@ impl<'a> Builder<'a> {
                     self.change(item, indent);
                 } else if open {
                     let room = width - indent - 25.;
-                    let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
+                    let lines: Rc<[BoxLine]> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
                     let height = 20. + lines.len() as f64 * 18.;
                     self.y += 5.;
                     self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None }, None);
@@ -1629,8 +1625,7 @@ impl<'a> Builder<'a> {
         // A command that runs writes as it runs: its last lines are under
         // it, until it ends or is opened.
         if spins && verb == "run" && !open && prints {
-            let mut lines = printed_lines(item.str("out"), width - indent - 25.);
-            lines.drain(..lines.len().saturating_sub(LIVE));
+            let lines = self.last_printed(item, width - indent - 51.);
             let height = 20. + lines.len() as f64 * 18.;
             self.y += 4.;
             self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, out: None }, Some(Act::Step(item.id.clone())));

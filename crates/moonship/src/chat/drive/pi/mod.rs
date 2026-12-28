@@ -875,9 +875,7 @@ impl Pi {
                 if record.str("id") != Some(id.as_str()) {
                     return;
                 }
-                let mut all = step.str("out").unwrap_or_default().to_owned();
-                all.push_str(record.str("delta").unwrap_or_default());
-                file::output(step, &all);
+                file::prints(step, record.str("delta").unwrap_or_default());
                 let step = step.clone();
                 self.events.push(Event::Set(step));
             }

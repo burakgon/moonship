@@ -148,15 +148,7 @@ impl Voice {
             }
         }
         if !out.is_empty() {
-            let cut = out.len().saturating_sub(4096);
-            let mut from = cut;
-            while !out.is_char_boundary(from) {
-                from += 1;
-            }
-            step.set("out", out.get(from..).unwrap_or_default());
-            if from > 0 {
-                step.set("cut", from);
-            }
+            super::super::printed(&mut step, &out, crate::chat::talk::OUT_KEPT, 0.0);
         }
         crate::chat::pictures::give(&mut step, update.get("content"), None);
         let from = step.remove(crate::chat::pictures::FROM);

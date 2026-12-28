@@ -1304,15 +1304,21 @@ mod tests {
         ] {
             a.line(line);
         }
-        // An output of many characters is cut at a character's edge.
-        let long = format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"tool_call_update","toolCallId":"c2","content":[{{"type":"content","content":{{"type":"text","text":"{}"}}}}]}}}}}}"#, "ş".repeat(5000));
-        a.line(&long);
-        let events = a.events();
-        let out = events.iter().find_map(|e| match e {
-            Event::Set(item) if item.str("id") == Some("c2") => item.str("out").map(str::to_owned),
-            _ => None,
-        });
-        assert!(out.is_some_and(|out| out.len() <= 4096 && out.chars().all(|c| c == 'ş')));
+        // An output is told whole, and one of more than a chat keeps is cut
+        // at a character's edge.
+        let mut prints = |times: usize| {
+            a.line(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"tool_call_update","toolCallId":"c2","content":[{{"type":"content","content":{{"type":"text","text":"{}"}}}}]}}}}}}"#, "ş".repeat(times)));
+            let step = a.events().into_iter().find_map(|e| match e {
+                Event::Set(item) if item.str("id") == Some("c2") => Some(item),
+                _ => None,
+            });
+            let step = step.unwrap();
+            assert!(step.str("out").unwrap().chars().all(|c| c == 'ş'));
+            (step.str("out").unwrap().len(), step.num("cut"))
+        };
+        let most = crate::chat::talk::OUT_KEPT;
+        assert_eq!(prints(most / 2 + 1), (most, Some(2.)));
+        assert_eq!(prints(5000), (10_000, None));
         // Its model from its newer options, in groups.
         let options = a.options();
         assert_eq!(options.as_arr().first().and_then(|o| o.str("value")), Some("a"));

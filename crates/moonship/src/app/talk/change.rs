@@ -374,10 +374,16 @@ fn is_cut(item: &Item, (came, went): (usize, usize)) -> bool {
     if item.kind == "ask" { item.j.flag("cut") } else { came < told("add") || went < told("del") }
 }
 
-/// The same of an item that was not laid out.
+/// Whether its program has more of it than is here.
+fn has_more(item: &Item) -> bool {
+    !item.whole && item.str("diff").len() <= TOLD
+}
+
+/// Whether more of a change comes once it is asked for, of an item that was
+/// not laid out.
 pub fn cut(item: &Item) -> bool {
     let (came, went) = diff::counts(item.str("diff"));
-    !item.str("diff").is_empty() && item.str("diff").len() <= TOLD && is_cut(item, (came as usize, went as usize))
+    !item.str("diff").is_empty() && has_more(item) && is_cut(item, (came as usize, went as usize))
 }
 
 /// What stands under a change that is not there whole, and what a press on it
@@ -389,7 +395,8 @@ pub fn rest(item: &Item, laid: &Laid, whole: bool) -> Option<(String, Act)> {
     if beside.all && !cut {
         return None;
     }
-    if whole && (!beside.all || item.str("diff").len() > TOLD) {
+    let all = if beside.all { !has_more(item) } else { whole };
+    if all {
         return Some(("The rest is in Changes".into(), Act::More(item.id.clone())));
     }
     let words = if cut { "All lines".to_owned() } else { format!("All {} lines", thousands(beside.of)) };
@@ -631,6 +638,23 @@ mod tests {
         let (row, laid, more) = change(&built);
         assert_eq!((laid.lines.len(), more, row.act.clone()), (97, Some("All lines"), Some(Act::Whole("e".into()))));
         assert!(cut(conv.get("e").unwrap()) && !cut(held(step("e", &whole)).get("e").unwrap()));
+    }
+
+    /// Of a change that was kept in part no more comes than that, and what is
+    /// missing is said to be where it is.
+    #[test]
+    fn the_rest_of_a_change_no_program_has_is_in_changes() {
+        let part = step("e", &added(300)).with("add", 900.);
+        let mut conv = held(part.clone());
+        let mut opened = feed::Opened { steps: ["e".to_owned()].into(), ..Default::default() };
+        let more = |conv: &Conversation, opened: &feed::Opened| feed::build(conv, &mut feed::Cache::default(), opened, 700., 0.).rows.into_iter().find_map(|row| if let feed::Body::Change { more, .. } = row.body { Some((more, row.act)) } else { None }).unwrap();
+        assert_eq!(more(&conv, &opened), (Some("All lines".into()), Some(Act::Whole("e".into()))));
+        // On its way, and then as short as it was.
+        opened.whole.insert("e".into());
+        assert_eq!(more(&conv, &opened).0.as_deref(), Some("All lines"));
+        conv.whole(&J::obj().with("item", part));
+        assert!(!cut(conv.get("e").unwrap()));
+        assert_eq!(more(&conv, &opened), (Some("The rest is in Changes".into()), Some(Act::More("e".into()))));
     }
 
     #[test]

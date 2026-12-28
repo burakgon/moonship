@@ -28,6 +28,12 @@ pub fn said(item: &Item) -> &str {
     }
 }
 
+/// Whether the chat's program left out some of what a step printed, and has
+/// it still.
+pub fn lacks(item: &Item) -> bool {
+    item.j.num("cut").is_some_and(|cut| cut > 0.) && item.str("out").len() <= SENT && !item.whole
+}
+
 /// Whether a command is known to have printed nothing.
 pub(super) fn silent(item: &Item) -> bool {
     item.str("verb") == "run" && matches!(item.str("state"), "done" | "failed") && item.j.get("out").is_some() && said(item).trim().is_empty()
@@ -85,88 +91,160 @@ fn lines_of(n: usize, which: &str) -> String {
     format!("{n} {which} line{}", if n == 1 { "" } else { "s" })
 }
 
+/// The box under a step as it was made last.
+#[derive(Debug, Clone)]
+struct Made {
+    lines: Rc<[BoxLine]>,
+    more: Option<String>,
+    side: Option<Side>,
+    /// Whether a press on what it says is left out brings that.
+    brings: bool,
+}
+
+/// What it was made of: the change its item had, how wide and large its words
+/// are, and how much of them was asked for.
+#[derive(Debug, PartialEq)]
+struct Of {
+    rev: u64,
+    width: i64,
+    size: Size,
+    fit: usize,
+    /// Whether its command stands in it, and all of that; and what it printed.
+    ran: bool,
+    whole: bool,
+    prints: bool,
+}
+
+/// A box, kept until its step changes or the column does.
+#[derive(Debug)]
+pub(super) struct Kept(Of, Made);
+
+/// The rows of what a step printed, each with the line it is of: a line
+/// longer than `width` goes on in the next.
+fn rows_of(lines: &[printed::Row], width: f64) -> Vec<(usize, printed::Row)> {
+    lines.iter().enumerate().flat_map(|(k, line)| printed::wrap(line, width, usize::MAX).into_iter().map(move |row| (k, row))).collect()
+}
+
+/// The same as they stand in a box.
+fn shown(rows: &[(usize, printed::Row)]) -> Vec<BoxLine> {
+    rows.iter().map(|(_, look)| BoxLine { text: printed::words(look), look: look.clone(), ..BoxLine::default() }).collect()
+}
+
+/// The box of `item`, its words `width` points wide: `ran` is its command,
+/// where that stands in it, `whole` where all of it does; what it printed is
+/// in `fit` rows, where it does.
+fn made(item: &Item, width: f64, ran: Option<&str>, whole: bool, fit: usize, prints: bool) -> Made {
+    let mut lines = vec![];
+    if let Some(ran) = ran {
+        let mut rows = command::rows(ran, width);
+        let more = rows.len().saturating_sub(RAN_FIT);
+        if more > 1 && !whole {
+            rows.truncate(RAN_FIT);
+        }
+        lines.extend(rows.into_iter().map(|inks| BoxLine { text: inks.iter().map(|(words, _)| words.as_str()).collect(), inks, sign: RAN, ..BoxLine::default() }));
+        if more > 1 {
+            lines.push(note(if whole { "Show Less".into() } else { lines_of(more, "more") }, CUT));
+        }
+    }
+    let (mut more, mut brings, mut side) = (None, false, None);
+    if prints {
+        let dropped = item.j.num("cut").unwrap_or(0.) as u64;
+        // What the program left out comes with a press, too; beyond what it
+        // keeps there is no more.
+        let asks = lacks(item);
+        let run = item.str("verb") == "run";
+        let (all, left) = in_rows(item, width, fit, run);
+        side = Some(if run { Side::End } else { Side::Beginning });
+        more = match left {
+            0 if dropped == 0 || !run => None,
+            n if n == 0 || run && asks => Some(format!("{} earlier", crate::app::attached::bytes(dropped))),
+            n => Some(lines_of(n, if run { "earlier" } else { "more" })),
+        };
+        brings = left > 0 || asks || all.iter().any(|line| line.sign == BETWEEN);
+        lines.extend(all);
+        if !item.str("log").is_empty() {
+            lines.push(note(LOG.into(), CUT_SHORT));
+        }
+    } else if silent(item) {
+        lines.push(note("No output.".into(), NOTHING));
+    }
+    Made { lines: lines.into(), more, side, brings }
+}
+
+/// The rows of what a step printed that are in sight, and how many of its
+/// lines are left out before them, or behind those of what was read.
+fn in_rows(item: &Item, width: f64, fit: usize, run: bool) -> (Vec<BoxLine>, usize) {
+    let all = printed::lines(said(item));
+    let rows = rows_of(&all, width);
+    // The line that says of one that is left out is as high as that.
+    let skipped = Some(rows.len().saturating_sub(fit)).filter(|n| *n > 1).unwrap_or(0);
+    if skipped == 0 {
+        return (shown(&rows), 0);
+    }
+    if !run {
+        return (shown(&rows[..rows.len() - skipped]), rows[rows.len() - 1].0 + 1 - rows[rows.len() - skipped].0);
+    }
+    let plain = |skipped: usize| (shown(&rows[skipped..]), rows[skipped - 1].0 + 1);
+    if !mended::bad(&item.j) {
+        return plain(skipped);
+    }
+    // Why it failed stands in sight, over its end.
+    let words: Vec<String> = all.iter().map(printed::words).collect();
+    let Some(why) = cause::of(&words) else { return plain(skipped) };
+    let at = |line: usize| rows.partition_point(|(k, _)| *k < line);
+    let (from, to) = (at(why.start), at(why.end).min(at(why.start) + FIT));
+    if from >= skipped {
+        return plain(skipped);
+    }
+    let from = if from == 1 { 0 } else { from };
+    let last = if fit > FIT { skipped } else { rows.len() - LAST };
+    if to + 1 >= last {
+        return (shown(&rows[from..]), rows[from].0);
+    }
+    let mut seen = shown(&rows[from..to]);
+    seen.push(note(lines_of(rows[last - 1].0 + 1 - rows[to].0, "more"), BETWEEN));
+    seen.extend(shown(&rows[last..]));
+    (seen, rows[from].0)
+}
+
 impl<'a> Builder<'a> {
     /// The box under a step: `ran` is its command, where that is not all in
     /// its line; `prints` where what it printed stands there, too.
     pub(super) fn output(&mut self, item: &'a Item, indent: f64, ran: Option<&str>, prints: bool) {
         let room = self.width - indent - 25.;
-        let mut lines = vec![];
-        if let Some(ran) = ran {
-            let mut rows = command::rows(ran, room - 26.);
-            let (more, whole) = (rows.len().saturating_sub(RAN_FIT), self.opened.whole.contains(&item.id));
-            if more > 1 && !whole {
-                rows.truncate(RAN_FIT);
-            }
-            lines.extend(rows.into_iter().map(|inks| BoxLine { text: inks.iter().map(|(words, _)| words.as_str()).collect(), inks, sign: RAN, ..BoxLine::default() }));
-            if more > 1 {
-                lines.push(note(if whole { "Show Less".into() } else { lines_of(more, "more") }, CUT));
-            }
-        }
-        let (mut more, mut act, mut side) = (None, None, None);
-        if prints {
-            let dropped = item.j.num("cut").unwrap_or(0.) as u64;
-            // What the program left out comes with a press, too; beyond what
-            // it keeps there is no more.
-            let asks = dropped > 0 && item.str("out").len() <= SENT;
-            let run = item.str("verb") == "run";
-            let (all, left) = self.printed(item, room - 26., run);
-            side = Some(if run { Side::End } else { Side::Beginning });
-            more = match left {
-                0 if dropped == 0 || !run => None,
-                n if n == 0 || run && asks => Some(format!("{} earlier", crate::app::attached::bytes(dropped))),
-                n => Some(lines_of(n, if run { "earlier" } else { "more" })),
-            };
-            act = (left > 0 || asks || all.iter().any(|line| line.sign == BETWEEN)).then(|| Act::Out(item.id.clone()));
-            lines.extend(all);
-            if !item.str("log").is_empty() {
-                lines.push(note(LOG.into(), CUT_SHORT));
-            }
-        } else if silent(item) {
-            lines.push(note("No output.".into(), NOTHING));
-        }
+        let (width, whole) = (room - 26., self.opened.whole.contains(&item.id));
+        let fit = self.opened.out.get(&item.id).copied().unwrap_or(FIT);
+        let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit, ran: ran.is_some(), whole, prints };
+        let Made { lines, more, side, brings } = self.kept(item, 1, of, || made(item, width, ran, whole, fit, prints));
         let height = 20. + Tops::of(&lines, more.is_some(), side).gap + 18. * (lines.len() + usize::from(more.is_some())) as f64;
         self.y += 5.;
-        self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, act);
+        self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, brings.then(|| Act::Out(item.id.clone())));
         self.y += 7.;
     }
 
-    /// The rows of what a step printed that are in sight, and how many of its
-    /// lines are left out before them, or behind those of what was read.
-    fn printed(&self, item: &Item, width: f64, run: bool) -> (Vec<BoxLine>, usize) {
-        let all = printed::lines(said(item));
-        // Each with the line it is of.
-        let rows: Vec<(usize, printed::Row)> = all.iter().enumerate().flat_map(|(k, line)| printed::wrap(line, width, usize::MAX).into_iter().map(move |row| (k, row))).collect();
-        let shown = |rows: &[(usize, printed::Row)]| -> Vec<BoxLine> { rows.iter().map(|(_, look)| BoxLine { text: printed::words(look), look: look.clone(), ..BoxLine::default() }).collect() };
-        let fit = self.opened.out.get(&item.id).copied().unwrap_or(FIT);
-        // The line that says of one that is left out is as high as that.
-        let skipped = Some(rows.len().saturating_sub(fit)).filter(|n| *n > 1).unwrap_or(0);
-        if skipped == 0 {
-            return (shown(&rows), 0);
+    /// The last lines a command that runs has printed so far.
+    pub(super) fn last_printed(&mut self, item: &'a Item, width: f64) -> Rc<[BoxLine]> {
+        let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit: LIVE, ran: false, whole: false, prints: true };
+        let last = || {
+            let rows = rows_of(&printed::lines(item.str("out")), width);
+            Made { lines: shown(&rows[rows.len().saturating_sub(LIVE)..]).into(), more: None, side: None, brings: false }
+        };
+        self.kept(item, 8, of, last).lines
+    }
+
+    /// The box a step had at the last build, or as it is made now where
+    /// anything of it is another.
+    fn kept(&mut self, item: &Item, part: u8, of: Of, make: impl FnOnce() -> Made) -> Made {
+        let key = (item.id.clone(), part);
+        self.used.insert(key.clone());
+        if let Some(Kept(was, made)) = self.cache.boxes.get(&key)
+            && *was == of
+        {
+            return made.clone();
         }
-        if !run {
-            return (shown(&rows[..rows.len() - skipped]), rows[rows.len() - 1].0 + 1 - rows[rows.len() - skipped].0);
-        }
-        let plain = |skipped: usize| (shown(&rows[skipped..]), rows[skipped - 1].0 + 1);
-        if !mended::bad(&item.j) {
-            return plain(skipped);
-        }
-        // Why it failed stands in sight, over its end.
-        let words: Vec<String> = all.iter().map(printed::words).collect();
-        let Some(why) = cause::of(&words) else { return plain(skipped) };
-        let at = |line: usize| rows.partition_point(|(k, _)| *k < line);
-        let (from, to) = (at(why.start), at(why.end).min(at(why.start) + FIT));
-        if from >= skipped {
-            return plain(skipped);
-        }
-        let from = if from == 1 { 0 } else { from };
-        let last = if fit > FIT { skipped } else { rows.len() - LAST };
-        if to + 1 >= last {
-            return (shown(&rows[from..]), rows[from].0);
-        }
-        let mut seen = shown(&rows[from..to]);
-        seen.push(note(lines_of(rows[last - 1].0 + 1 - rows[to].0, "more"), BETWEEN));
-        seen.extend(shown(&rows[last..]));
-        (seen, rows[from].0)
+        let made = make();
+        self.cache.boxes.insert(key, Kept(of, made.clone()));
+        made
     }
 }
 
@@ -218,6 +296,81 @@ mod tests {
         // Nothing is left out for one line alone.
         let (row, lines) = opened(step("make", "done", &numbered(1, 13)), |_| {}).unwrap();
         assert!(lines.len() == 13 && matches!(&row.body, Body::Box { more: None, .. }));
+    }
+
+    /// The end of an output is told by itself. Once all there is of it came,
+    /// what lies before that is only said, and nothing is asked for again.
+    #[test]
+    fn what_no_program_has_any_more_is_not_offered() {
+        let told = step("make", "done", "the end\n").with("exit", 0.).with("cut", 90_000.).with("id", "s").with("kind", "step").with("verb", "run").with("title", "Ran");
+        let mut conv = conversation(&[&J::obj().with("n", 1.).with("set", J::Arr(vec![told.clone()])).text()]);
+        let opened = Opened { steps: ["s".to_owned()].into(), ..Opened::default() };
+        let more = |conv: &Conversation| build(conv, &mut Cache::default(), &opened, 700., 0.).rows.into_iter().find_map(|row| if let Body::Box { more, .. } = row.body { Some((more, row.act)) } else { None }).unwrap();
+        let earlier = Some(format!("{} earlier", crate::app::attached::bytes(90_000)));
+        assert_eq!(more(&conv), (earlier.clone(), Some(Act::Out("s".into()))));
+        conv.whole(&J::obj().with("item", told.clone()));
+        assert!(!lacks(conv.get("s").unwrap()));
+        assert_eq!(more(&conv), (earlier, None));
+        // Told anew by itself it is asked for once more.
+        conv.apply(&J::obj().with("n", 2.).with("set", J::Arr(vec![told])));
+        assert!(lacks(conv.get("s").unwrap()));
+    }
+
+    /// The rows of an output are made once, however often the conversation is
+    /// laid out: anew only as it grows, or as more of it is asked for.
+    #[test]
+    fn the_rows_of_an_output_are_made_once() {
+        let told = |id: &str, state: &str, out: &str| step("make", state, out).with("id", id).with("kind", "step").with("verb", "run").with("title", "Ran");
+        let mut conv = conversation(&[&J::obj().with("n", 1.).with("set", J::Arr(vec![told("a", "done", &numbered(1, 40)), told("b", "doing", &numbered(1, 9))])).text()]);
+        let mut opened = Opened { steps: ["a".to_owned()].into(), ..Opened::default() };
+        let mut cache = Cache::default();
+        let mut boxes = |conv: &Conversation, opened: &Opened, width: f64| -> Vec<Rc<[BoxLine]>> { build(conv, &mut cache, opened, width, 0.).rows.into_iter().filter_map(|row| if let Body::Box { lines, .. } = row.body { Some(lines) } else { None }).collect() };
+        let first = boxes(&conv, &opened, 700.);
+        assert_eq!((first.len(), first[0].len(), first[1].len()), (2, FIT, LIVE));
+        let same = |one: &[Rc<[BoxLine]>], other: &[Rc<[BoxLine]>]| one.iter().zip(other).map(|(one, other)| Rc::ptr_eq(one, other)).collect::<Vec<_>>();
+        conv.apply(&J::parse(r#"{"n":2,"set":[{"id":"x","kind":"text","at":9,"text":"So."}]}"#).unwrap());
+        assert_eq!(same(&boxes(&conv, &opened, 700.), &first), [true, true]);
+        // One prints more, more is asked for of the other, the column is
+        // another.
+        conv.apply(&J::obj().with("n", 3.).with("set", J::Arr(vec![told("b", "doing", &numbered(1, 10))])));
+        let grown = boxes(&conv, &opened, 700.);
+        assert_eq!((same(&grown, &first), grown[1][LIVE - 1].text.as_str()), (vec![true, false], "test 10 ... ok"));
+        opened.out.insert("a".into(), FIT + FIT_MORE);
+        assert_eq!(boxes(&conv, &opened, 700.)[0].len(), 40);
+        assert_eq!(same(&boxes(&conv, &opened, 500.), &grown), [false, false]);
+        // Shut, nothing of it is kept.
+        opened.steps.clear();
+        boxes(&conv, &opened, 500.);
+        assert_eq!(cache.boxes.len(), 1);
+    }
+
+    /// One press copies all of it, however little that is and however long it
+    /// takes to come.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn copy_asks_once_for_all_of_an_output_or_a_change_and_copies_what_comes() {
+        use super::super::super::asking::tests::heard::{chat, hears};
+        use super::super::super::view::{Hit, Want};
+        let ran = J::obj().with("id", "a").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", "make").with("state", "done").with("out", "the end").with("cut", 90_000.);
+        // As Pi's was told before, with less of it than it says it has.
+        let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1,2 @@\n+one\n+two\n";
+        let edited = J::obj().with("id", "b").with("kind", "step").with("verb", "edit").with("title", "Edited").with("what", "a.txt").with("state", "done").with("diff", patch).with("add", 900.).with("del", 0.);
+        let mut talk = chat();
+        hears(&mut talk, &[J::obj().with("n", 2.).with("set", J::Arr(vec![ran.clone(), edited.clone()])).text()]);
+        let asks = |talk: &super::super::super::view::Talk| talk.asked.iter().filter(|(_, request)| request.str("do") == Some("item")).cloned().collect::<Vec<_>>();
+        let copied = |talk: &super::super::super::view::Talk| talk.wants.iter().filter_map(|want| if let Want::Clipboard(words) = want { Some(words.clone()) } else { None }).collect::<Vec<_>>();
+        for (n, item, words) in [(1, &ran, "the end"), (2, &edited, patch)] {
+            let press = Hit::Act(Act::CopyOut(item.str("id").unwrap().into()));
+            talk.press(&press);
+            talk.press(&press);
+            let asked = asks(&talk);
+            assert_eq!((asked.len(), copied(&talk).len()), (1, n - 1));
+            hears(&mut talk, &[J::obj().with("re", asked[0].0.as_str()).with("ok", true).with("item", item.clone()).text()]);
+            assert_eq!((asks(&talk).len(), copied(&talk).last().map(String::as_str), copied(&talk).len()), (0, Some(words), n));
+        }
+        // All of it is here now: nothing more is asked for.
+        talk.press(&Hit::Act(Act::CopyOut("a".into())));
+        assert_eq!((asks(&talk).len(), copied(&talk).len()), (0, 3));
     }
 
     #[test]

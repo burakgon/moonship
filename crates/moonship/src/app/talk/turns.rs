@@ -2,7 +2,7 @@
 //! once the person opens it, goes to a step of it or looks for something in
 //! the conversation. Until all of it is here the turn stands as it did.
 
-use super::feed::{Act, together};
+use super::feed::{Act, Body, Row, together};
 use super::view::{Frame, Talk};
 use crate::chat::js::J;
 use std::collections::HashSet;
@@ -49,6 +49,15 @@ impl Talk {
                 let lacking = self.conv.lacking();
                 self.missing.wanted.extend(together(&self.conv, turn).into_iter().filter(|turn| lacking.contains(turn.as_str())));
             }
+            // Edits of a file that were opened one by one, each as it stood
+            // alone, shut with the one row they are by now.
+            if let Act::Step(step) = act
+                && self.opened.steps.contains(step)
+            {
+                for edit in self.changes_under(step) {
+                    self.opened.steps.remove(&edit);
+                }
+            }
             return self.opened.toggle(act);
         };
         let all = together(&self.conv, turn);
@@ -60,6 +69,15 @@ impl Talk {
             self.open_turn(turn);
         }
         true
+    }
+
+    /// The other edits whose changes stand under the row that step `step`
+    /// opened.
+    fn changes_under(&self, step: &str) -> Vec<String> {
+        let rows = self.built.as_ref().map_or(&[][..], |(_, built)| &built.rows);
+        let row = |row: &Row| row.part == 0 && matches!(&row.act, Some(Act::Step(of)) if of == step);
+        let Some(at) = rows.iter().position(row) else { return vec![] };
+        rows[at + 1..].iter().take_while(|row| matches!(row.body, Body::Change { .. })).map(|row| row.id.clone()).filter(|edit| edit != step).collect()
     }
 
     /// Has the turn that is awaited say that it is coming, once that takes

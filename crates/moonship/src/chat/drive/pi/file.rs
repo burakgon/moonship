@@ -20,8 +20,9 @@ use std::path::{Path, PathBuf};
 const KEPT: u64 = 16 << 20;
 /// The most read of the file at once.
 const CHUNK: usize = 4 << 20;
-/// The end of a step's output that an item keeps.
-const OUT: usize = 4096;
+/// How much a command of the person's keeps of its output as it runs: at its
+/// end Pi tells that anew.
+const RUNS: usize = 64 << 10;
 
 /// A step that has not ended yet: its item, its tool and what it was given.
 #[derive(Debug, Clone)]
@@ -553,19 +554,18 @@ fn headed(patch: &str, shown: &str) -> String {
     format!("--- a/{shown}\n+++ b/{shown}\n{body}")
 }
 
-/// The end of an output, at most `OUT` bytes cut at a character's edge.
+/// An output, whole: what is kept of a long one the chat's program says.
 pub fn output(item: &mut J, out: &str) {
-    if out.is_empty() {
-        return;
+    if !out.is_empty() {
+        super::super::printed(item, out, crate::chat::talk::OUT_KEPT, 0.0);
     }
-    let mut from = out.len().saturating_sub(OUT);
-    while !out.is_char_boundary(from) {
-        from += 1;
-    }
-    item.set("out", out.get(from..).unwrap_or_default());
-    if from > 0 {
-        item.set("cut", from);
-    }
+}
+
+/// More of what a command prints as it runs.
+pub fn prints(item: &mut J, more: &str) {
+    let all = item.str("out").unwrap_or_default().to_owned() + more;
+    let left = item.num("cut").unwrap_or(0.0);
+    super::super::printed(item, &all, RUNS, left);
 }
 
 /// A diff on a step, and the lines it adds and takes away.
@@ -573,7 +573,7 @@ pub fn counted(item: &mut J, diff: &str) {
     let (add, del) = crate::chat::diff::counts(diff);
     item.set("add", add);
     item.set("del", del);
-    item.set("diff", diff.get(..64 << 10).unwrap_or(diff));
+    item.set("diff", diff);
 }
 
 /// The verb, the titles while it runs and once done, and what it works on.
@@ -1143,5 +1143,27 @@ mod tests {
         let mut item = J::obj();
         counted(&mut item, &change("edit", &args, "/tmp/orbit", Some("-- so\n")).unwrap());
         assert_eq!((item.num("add"), item.num("del")), (Some(1.0), Some(1.0)));
+    }
+
+    /// A long file it wrote, and all that a tool printed: a client is told a
+    /// part of them, and has the rest once it asks.
+    #[test]
+    fn a_step_keeps_all_that_was_changed_and_printed() {
+        let text = (1..=9000).map(|n| format!("line {n}\n")).collect::<String>();
+        let args = J::obj().with("path", "/tmp/orbit/a.txt").with("content", text.as_str());
+        let diff = change("write", &args, "/tmp/orbit", None).unwrap();
+        let mut item = J::obj().with("kind", "step").with("id", "s");
+        counted(&mut item, &diff);
+        assert_eq!((item.num("add"), item.str("diff")), (Some(9000.0), Some(diff.as_str())));
+        assert!(crate::chat::talk::wire(&item).str("diff").unwrap().len() <= crate::chat::talk::DIFF_SHOWN);
+        output(&mut item, &text);
+        assert_eq!((item.str("out"), item.num("cut")), (Some(text.as_str()), None));
+        // One that runs keeps its last part, and says how much came before.
+        let mut runs = J::obj();
+        for _ in 0..9000 {
+            prints(&mut runs, "şimdi bir satır daha\n");
+        }
+        let (out, cut) = (runs.str("out").unwrap(), runs.num("cut").unwrap());
+        assert!(out.len() <= RUNS && out.len() + 4 > RUNS && out.len() as f64 + cut == "şimdi bir satır daha\n".len() as f64 * 9000.0);
     }
 }

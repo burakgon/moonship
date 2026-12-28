@@ -175,13 +175,19 @@ fn only_looked(item: &Item) -> bool {
 fn rows<'b>(steps: &[&'b Item], now: &HashSet<&str>) -> Vec<Vec<&'b Item>> {
     let is_now = |step: &Item| now.contains(step.id.as_str());
     let mut rows: Vec<Vec<&Item>> = Vec::with_capacity(steps.len());
+    // The first row after the last that did other work.
+    let mut near = 0;
     for &step in steps {
-        let near = rows.iter().rposition(|row| !only_looked(row[0])).map_or(0, |at| at + 1);
         let same = |row: &Vec<&Item>, file| edited(row[0]) == Some(file) && is_now(row[0]) == is_now(step);
         let before = edited(step).and_then(|file| rows[near..].iter().position(|row| same(row, file)));
         match before {
             Some(at) => rows[near + at].push(step),
-            None => rows.push(vec![step]),
+            None => {
+                rows.push(vec![step]);
+                if !only_looked(step) {
+                    near = rows.len();
+                }
+            }
         }
     }
     rows
@@ -257,24 +263,31 @@ impl<'a> Builder<'a> {
         let from = if live && self.opened.shows == Steps::Everything { self.latest(steps) } else { steps.len() };
         let now: HashSet<&str> = steps.iter().enumerate().filter(|(k, step)| *k >= from || doing(step)).map(|(_, step)| step.id.as_str()).collect();
         let rows = rows(steps, &now);
-        // What the person opened stays where they read it.
-        let opened = |step: &&Item| self.opened.steps.contains(&step.id) || self.opened.thoughts.contains(&step.id);
         let is_now = |row: &[&Item]| now.contains(row[0].id.as_str());
-        let mut many = rows.iter().filter(|row| is_now(row)).count();
+        // What the person allowed stands as long as what it was asked for
+        // does, and is not counted with that.
+        let is_work = |row: &[&Item]| row[0].kind != "ask";
+        let opened = |step: &&Item| self.opened.steps.contains(&step.id) || self.opened.thoughts.contains(&step.id);
+        // The line goes by the first step of them all, whether that stands or
+        // is folded: it stays that as one is opened or ends, and as what was
+        // thought before it goes.
+        let first = steps.iter().copied().find(|step| step.kind == "step").unwrap_or(steps[0]);
+        let open = self.opened.runs.contains(&first.id);
+        let mut many = rows.iter().filter(|row| is_now(row) && is_work(row)).count();
         let stands: Vec<bool> = rows.iter().map(|row| {
             let stands = is_now(row) && (many <= TOGETHER || row.iter().any(|step| doing(step)));
-            many -= usize::from(is_now(row) && !stands);
-            stands || row.iter().any(opened)
+            many -= usize::from(is_now(row) && is_work(row) && !stands);
+            // What the person opened stays where they read it; under an open
+            // line it is among the others.
+            stands || !open && row.iter().any(opened)
         }).collect();
-        // One row alone says more than a line in its place.
-        if !only && stands.iter().filter(|stands| !**stands).count() > 1 {
-            let mut over: Vec<&'a Item> = rows.iter().zip(&stands).filter(|(_, stands)| !**stands).flat_map(|(row, _)| row.iter().copied()).collect();
+        // One row alone says more than a line in its place, and of what was
+        // allowed alone no line tells.
+        let folds = || rows.iter().zip(&stands).filter(|(_, stands)| !**stands).map(|(row, _)| row);
+        if !only && folds().count() > 1 && folds().any(|row| is_work(row)) {
+            let mut over: Vec<&'a Item> = folds().flatten().copied().collect();
             over.sort_by(|a, b| a.at.total_cmp(&b.at));
-            // By its first step, which stays that as what was thought before
-            // it goes.
-            let first = over.iter().copied().find(|step| step.kind == "step").unwrap_or(over[0]);
             let act = Act::Run(first.id.clone());
-            let open = self.opened.runs.contains(&first.id);
             let label = self.summed(&first.id, &over, live);
             self.push(first, 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(act.clone()));
             if !open {
@@ -304,10 +317,12 @@ impl<'a> Builder<'a> {
         let verb = title.unwrap_or("Edited").to_owned();
         fit(self.width, &verb, &mut right, false);
         let opens = row.iter().any(|edit| !edit.str("diff").is_empty());
-        let open = opens && self.opened.steps.contains(&first.id);
+        // One that was opened as it stood alone stays open among them.
+        let known = row.iter().find(|edit| self.opened.steps.contains(&edit.id));
+        let open = opens && known.is_some();
         let what = first.str("what").to_owned();
         let body = Body::Step { icon: Icon::Pencil, ink: Ink::Tertiary, verb, told: false, what, letters: letters("edit"), right, depth: 0, opens, open, spins: false, stop: false };
-        self.push(first, 0, Kind::Step, 28., 0., self.width, body, opens.then(|| Act::Step(first.id.clone())));
+        self.push(first, 0, Kind::Step, 28., 0., self.width, body, opens.then(|| Act::Step(known.unwrap_or(first).id.clone())));
         for edit in row.iter().filter(|edit| open && !edit.str("diff").is_empty()) {
             self.change(edit, 0.);
         }
@@ -510,6 +525,74 @@ mod tests {
         opened.steps.insert("s0".into());
         let items = [ran("ls", r#","out":"a.rs""#), read("a.rs"), read("b.rs"), says("Found it."), step("read", "Reading", "c.rs", "doing")];
         assert_eq!(shown(&items, &opened, &mut Cache::default()), ["Read 2 files", "Ran ls", "a.rs", "Found it.", "Reading c.rs"]);
+    }
+
+    /// The line goes by the first step of all it is over, whatever becomes of
+    /// that: a press on it, or its end, shuts nothing.
+    #[test]
+    fn an_opened_line_stays_open_as_a_step_under_it_is_opened_or_ends() {
+        let items = [ran("ls", r#","out":"a.rs""#), read("a.rs"), ran("make", r#","out":"ok""#), says("Found it."), step("read", "Reading", "c.rs", "doing")];
+        let of = |items: &[String], opened: &Opened| build(&set(items, ""), &mut Cache::default(), opened, 600., 0.);
+        let line = |built: &Built| built.rows.iter().find(|row| row.part == 3).map(|row| (words(row), row.act.clone().unwrap())).unwrap();
+        let mut opened = Opened::default();
+        opened.toggle(&line(&of(&items, &opened)).1);
+        let under = |opened: &Opened| of(&items, opened).rows.iter().map(words).collect::<Vec<_>>();
+        assert_eq!(under(&opened)[..4], ["Ran 2 commands, read a.rs", "Ran ls", "Read a.rs", "Ran make"]);
+        for step in ["s0", "s2"] {
+            opened.toggle(&Act::Step(step.into()));
+        }
+        assert_eq!(under(&opened)[..6], ["Ran 2 commands, read a.rs", "Ran ls", "a.rs", "Read a.rs", "Ran make", "ok"]);
+        // A server stands by itself until it ends, and is the first of them
+        // then.
+        let serves = |state: &str| step("run", "Running", "npm run dev", state) + r#","background":true"#;
+        let mut items = [serves("doing"), read("a.rs"), read("b.rs"), says("It runs."), step("read", "Reading", "c.rs", "doing")];
+        let mut opened = Opened::default();
+        opened.toggle(&line(&of(&items, &opened)).1);
+        assert_eq!(of(&items, &opened).rows.iter().map(words).collect::<Vec<_>>()[..4], ["Read 2 files", "Running npm run dev", "Read a.rs", "Read b.rs"]);
+        items[0] = serves("done");
+        assert_eq!(of(&items, &opened).rows.iter().map(words).collect::<Vec<_>>()[..4], ["Ran 1 command, read 2 files", "Running npm run dev", "Read a.rs", "Read b.rs"]);
+    }
+
+    /// Its agent edits a file again and again. The newest stands for itself,
+    /// and is one of all those edits once another step begins.
+    #[test]
+    fn a_change_that_is_read_stays_open_as_its_edit_joins_those_before_it() {
+        let mut items = vec![edit("a.rs", "done"), edit("a.rs", "done"), step("read", "Reading", "b.rs", "doing"), edit("a.rs", "done")];
+        let mut cache = Cache::default();
+        let mut opened = Opened::default();
+        let mut rows = |items: &[String], opened: &Opened| build(&set(items, ""), &mut cache, opened, 600., 0.).rows;
+        let of = |rows: &[Row]| rows.iter().filter(|row| row.part < 2).map(|row| (row.id.clone(), words(row).lines().next().unwrap_or_default().to_owned())).collect::<Vec<_>>();
+        opened.toggle(&Act::Step("s3".into()));
+        let line = |id: &str, words: &str| (id.to_owned(), words.to_owned());
+        assert_eq!(of(&rows(&items, &opened)), [line("s0", "Edited a.rs 2 times +4 −2"), line("s2", "Reading b.rs"), line("s3", "Edited a.rs +2 −1"), line("s3", "1 − one")]);
+        items[2] = read("b.rs");
+        items.push(step("run", "Running", "make", "doing"));
+        let now = rows(&items, &opened);
+        assert_eq!(of(&now), [line("s0", "Edited a.rs 3 times +6 −3"), line("s0", "1 − one"), line("s1", "1 − one"), line("s3", "1 − one"), line("s2", "Read b.rs"), line("s4", "Running make")]);
+        // The press on it is for the one that was opened: it shuts.
+        opened.toggle(now[0].act.as_ref().unwrap());
+        assert_eq!(rows(&items, &opened).iter().map(words).collect::<Vec<_>>(), ["Edited a.rs, read b.rs", "Running make"]);
+    }
+
+    /// Three commands at once, each allowed by the person: what they allowed
+    /// is no thought, and stands as long as what it is of.
+    #[test]
+    fn what_was_allowed_is_told_with_what_it_was_asked_for_and_never_alone() {
+        let allowed = |command: &str| format!(r#""kind":"ask","of":"allow","state":"answered","title":"Run this?","code":"{command}","choices":[{{"id":"yes","name":"Allow"}},{{"id":"no","name":"Don’t Allow","no":true}}],"answer":{{"choice":"yes"}}"#);
+        let runs = |command: &str, state: &str| step("run", if state == "doing" { "Running" } else { "Ran" }, command, state);
+        let of = |states: [&str; 3]| -> Vec<String> { ["make", "make lint", "make test"].iter().zip(states).map(|(command, state)| runs(command, state)).chain(["make", "make lint", "make test"].map(allowed)).collect() };
+        let (opened, mut cache) = (Opened::default(), Cache::default());
+        let mut now = |items: &[String]| -> Vec<String> { shown(items, &opened, &mut cache).iter().map(|row| row.trim_end_matches([' ', '·']).to_owned()).collect() };
+        let cards = ["Allowed make", "Allowed make lint", "Allowed make test"];
+        assert_eq!(now(&of(["doing"; 3])), [&["Running make", "Running make lint", "Running make test"][..], &cards].concat());
+        assert_eq!(now(&of(["done", "doing", "doing"])), [&["Ran make", "Running make lint", "Running make test"][..], &cards].concat());
+        let mut items = of(["done"; 3]);
+        assert_eq!(now(&items), [&["Ran make", "Ran make lint", "Ran make test"][..], &cards].concat());
+        items.push(step("read", "Reading", "a.rs", "doing"));
+        assert_eq!(now(&items), ["Ran 3 commands", "Reading a.rs"]);
+        // Asked before the steps are told.
+        let items: Vec<String> = ["make", "make lint"].map(allowed).into_iter().chain([runs("make", "doing"), runs("make lint", "doing")]).collect();
+        assert_eq!(shown(&items, &opened, &mut Cache::default()).iter().map(|row| row.trim_end_matches([' ', '·'])).collect::<Vec<_>>(), [&cards[..2], &["Running make", "Running make lint"]].concat());
     }
 
     #[test]

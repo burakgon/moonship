@@ -381,8 +381,8 @@ pub struct Talk {
     /// The approval asked for whole, having come cut, and the one whose
     /// whole came: what it still lacks past 4 MB is not to be had.
     whole_asked: Option<String>,
-    /// The step whose output is copied once all of it is here.
-    copies: Option<String>,
+    /// The step whose output is copied once all of it is here, and since when.
+    copies: Option<(String, Instant)>,
     pub(super) whole_got: Option<String>,
     page: Option<String>,
     /// What is on its way of turns that were told folded.
@@ -925,8 +925,10 @@ impl Talk {
                                 self.hold_opening(&Act::Step(id.clone()));
                             }
                             changed.items |= self.conv.whole(&value).items;
-                            if self.copies.take_if(|waits| *waits == id).is_some() {
-                                self.copy_out(&id);
+                            // As it is now: asked for once more it is the
+                            // same. After a while something else was copied.
+                            if self.copies.take_if(|(waits, _)| *waits == id).is_some_and(|(_, since)| since.elapsed() < COPIES) {
+                                self.copy_here(&id);
                             }
                         }
                     } else {
@@ -1421,11 +1423,17 @@ impl Talk {
     /// What a step printed into the clipboard: all of it, once it is here.
     pub(super) fn copy_out(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
-        if (lacks(item) || super::change::cut(item)) && self.copies.is_none() {
-            self.copies = Some(id.to_owned());
-            self.ask(J::obj().with("do", "item").with("id", id));
-            return;
+        if feed::lacks(item) || super::change::cut(item) {
+            self.copies = Some((id.to_owned(), Instant::now()));
+            self.ask_whole(id);
+        } else {
+            self.copy_here(id);
         }
+    }
+
+    /// The same as it is here now.
+    fn copy_here(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
         // What an edit changed, as a patch.
         let out = match item.str("diff") {
             "" => crate::chat::printed::words(feed::said(item)),
@@ -1434,13 +1442,20 @@ impl Talk {
         self.copy(format!("{id}/out"), out);
     }
 
+    /// Asks for all of an item, unless that is on its way.
+    fn ask_whole(&mut self, id: &str) {
+        if !self.asked.iter().any(|(_, request)| request.str("do") == Some("item") && request.str("id") == Some(id)) {
+            self.ask(J::obj().with("do", "item").with("id", id));
+        }
+    }
+
     /// What a step printed comes whole as that is opened, where it is read from
     /// its beginning, or where its command failed: of a long one only the end
     /// is held, and why it failed is told before that.
     fn wants_whole(&mut self, id: &str) {
-        let wants = |item: &super::model::Item| lacks(item) && (item.str("verb") != "run" || crate::chat::mended::bad(&item.j));
+        let wants = |item: &super::model::Item| feed::lacks(item) && (item.str("verb") != "run" || crate::chat::mended::bad(&item.j));
         if self.opened.steps.contains(id) && self.conv.get(id).is_some_and(wants) {
-            self.ask(J::obj().with("do", "item").with("id", id));
+            self.ask_whole(id);
         }
     }
 
@@ -1451,7 +1466,7 @@ impl Talk {
         self.opened.rev += 1;
         self.hold_pressed(&Act::Whole(id.to_owned()));
         if self.conv.get(id).is_some_and(super::change::cut) {
-            self.ask(J::obj().with("do", "item").with("id", id));
+            self.ask_whole(id);
         }
     }
 
@@ -1459,7 +1474,7 @@ impl Talk {
     /// stay where they are, or under them.
     fn more_out(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
-        let (asks, run) = (lacks(item), item.str("verb") == "run");
+        let (asks, run) = (feed::lacks(item), item.str("verb") == "run");
         *self.opened.out.entry(id.to_owned()).or_insert(feed::FIT) += feed::FIT_MORE;
         self.opened.rev += 1;
         if run {
@@ -1468,7 +1483,7 @@ impl Talk {
             self.hold_pressed(&Act::Step(id.to_owned()));
         }
         if asks {
-            self.ask(J::obj().with("do", "item").with("id", id));
+            self.ask_whole(id);
         }
     }
 
@@ -1583,10 +1598,7 @@ impl Talk {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
                     Act::Copy(id) => self.copy_item(id),
-                    Act::CopyOut(id) => {
-                        self.copies = None;
-                        self.copy_out(id);
-                    }
+                    Act::CopyOut(id) => self.copy_out(id),
                     Act::Out(id) => self.more_out(id),
                     Act::CopyLog(id) => {
                         let path = self.conv.get(id).map_or("", |item| item.str("log")).to_owned();
@@ -2420,6 +2432,8 @@ fn note_button(actions: &[(String, String)], x: f64) -> Option<&str> {
 
 /// How long a button says that it copied.
 const COPIED: std::time::Duration = std::time::Duration::from_millis(1600);
+/// How long what was asked for to be copied may take.
+const COPIES: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Where each action on a message stands, in points from its row's corner,
 /// and how wide it is; `feed::FOOT` high. Under an answer from the left,
@@ -2478,12 +2492,6 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
 /// Whether a row is the box under a step, whose button copies what is in it.
 fn is_box(row: &Row) -> bool {
     matches!(row.body, Body::Box { .. } | Body::Change { .. })
-}
-
-/// Whether the chat's program left out some of what a step printed, and has
-/// it still.
-fn lacks(item: &super::model::Item) -> bool {
-    item.j.num("cut").is_some_and(|cut| cut > 0.) && item.str("out").len() <= feed::SENT
 }
 
 /// The files and pictures a row shows, where each is from its left and top.
