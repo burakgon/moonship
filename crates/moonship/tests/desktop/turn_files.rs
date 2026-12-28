@@ -70,7 +70,7 @@ fn a_file_that_a_turn_changed_is_read_where_it_is_named() {
     changes(&mut app);
     app.ask(&format!("click {x} {y} 1"));
     see(&mut app, "\nmenu shown ");
-    assert_eq!(app.menu()[..3], ["Open File", "Copy Path", "Show in Changes"]);
+    assert_eq!(app.menu()[..4], ["Open File", "Open in Files", "Copy Path", "Show in Changes"]);
     app.ask("context-choose Show in Changes");
     changes(&mut app);
 }

@@ -74,6 +74,8 @@ fn a_helper_is_answered_in_the_chat_that_began_it_and_the_message_stays() {
     until(|| written(&mut app, &receipt, "Bl"));
     types(&mut app, "ue");
     until(|| written(&mut app, &receipt, "Blue"));
+    // A card that is not drawn yet takes no answer: nobody saw it.
+    app.still();
     press(&mut app, RETURN, 0, ["\r"; 3]);
     // Its card is there until the answer was taken.
     // What came of it is that one's next turn, in the inbox of the agent here.

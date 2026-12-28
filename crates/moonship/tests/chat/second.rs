@@ -228,6 +228,7 @@ fn a_claude_that_is_too_old_for_a_chat_is_to_be_updated() {
     let exe = ms.dir.join("moonship");
     let id = ms.open(&["sh", "-c", &format!("exec '{}' chat --agent claude --first 'first words'", exe.display())]);
     let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
-    let said = format!("{}\n{}", first.join("\n"), client.told(&first, |l| l.contains("did not start")).join("\n"));
-    assert!(said.contains("It said: error: unknown option '--thinking-display'\\nUpdate Claude Code on this computer, then Send Again."), "{said}");
+    let said = format!("{}\n{}", first.join("\n"), client.told(&first, |l| l.contains("too old for this chat")).join("\n"));
+    assert!(said.contains("This Claude Code is too old for this chat. Update it, then send again.") && said.contains("error: unknown option '--thinking-display'"), "{said}");
+    assert!(said.contains("Update Claude Code\""), "a press away: {said}");
 }

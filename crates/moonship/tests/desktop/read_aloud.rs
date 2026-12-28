@@ -318,6 +318,12 @@ fn what_is_read_elsewhere_has_a_sign_that_pauses_leads_there_and_stops_it() {
     assert_eq!(sign(&mut app), None);
     app.back_to("local.Atlas");
     until(|| sign(&mut app).is_some());
+    // The panel beside it slides in still.
+    until(|| {
+        let scene = app.scene();
+        let (stop, forms) = (rect_of(&scene, "aloud-sign stop "), rect_of(&scene, "forms strip "));
+        stop[0] + stop[2] <= forms[0]
+    });
     let (place, at, named) = sign(&mut app).unwrap();
     let scene = app.scene();
     let (add, forms) = (rect_of(&scene, "button new-tab "), rect_of(&scene, "forms strip "));

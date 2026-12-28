@@ -442,9 +442,9 @@ fn a_file_of_the_card_under_a_chats_name_opens_what_changed_as_its_row_in_change
     until(|| !app.scene().contains("\nship-file 0 "));
     app.click(&format!("tab {chat}"));
     press_in_card(&mut app, &chat, " file draw.rs +1 -1");
-    see(&mut app, "\nfile-tab draw.rs ");
-    see(&mut app, "\nfiles-lines ");
-    assert!(!app.scene().contains("\nreview-tab "), "{}", app.scene());
+    // Over the chat, as any file it names.
+    see(&mut app, "\nover-files-lines ");
+    assert!(!app.scene().contains("\nreview-tab ") && !app.scene().contains("\nfile-tab "), "{}", app.scene());
 }
 
 /// A chat can work in a folder of the project, and names a file from there,
