@@ -93,7 +93,7 @@ internal class DrawnGalleryTest(private val look: Look) {
             "> As told: \\(e^{i\\pi} = -1\\)\n\n| Name | Value |\n|---|---|\n| Mean | \\(\\bar{x} = \\frac{1}{n}\\sum x_i\\) |\n| Spread | \\(\\sigma^2\\) |\n\n" +
             "\$\$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} \\begin{pmatrix} x \\\\ y \\end{pmatrix}\$\$\n\n" + fence("P(A \\mid B) = \\frac{P(B \\mid A)\\,P(A)}{P(B)}", "math"), formulas = 2,
             words = listOf("The sum \\sum_{i=1}^{n} i", "First x^2", "Then \\sqrt{x}", "As told: e^{i\\pi} = -1", "\\sigma^2")),
-        "not" to Shown(fence("flowchart LR\n  App --> --> Core") + "\n\n" + fence("quadrantChart\n  title Reach") + "\n\n\$\$\\frac{a}{\$\$\n\n" + fence(FAILS), not = 4),
+        "not" to Shown(fence("flowchart LR\n  App --> --> Core") + "\n\n" + fence("zenuml\n  title Reach") + "\n\n\$\$\\frac{a}{\$\$\n\n" + fence(FAILS), not = 4),
         "wide" to Shown("\$\$f(x) = ${(1..14).joinToString(" + ") { "a_{$it} x^{$it}" }}\$\$\n\n" + fence("flowchart LR\n" + (1..11).joinToString("\n") { "  Step$it --> Step${it + 1}" }), 1, 1),
     )
 

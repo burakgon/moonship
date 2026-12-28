@@ -838,10 +838,10 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
             }
             Block::Code { lang, text, lines, name, open, closed } => {
                 let fence = code::Fence { lang, name, text, starts: lines, closed: *closed };
-                let code = |beside: f64, y: &mut f64, laid: &mut Laid| code::block(&fence, beside, (room, x, ink), y, laid);
+                let code = |beside: code::Beside<'_>, y: &mut f64, laid: &mut Laid| code::block(&fence, beside, (room, x, ink), y, laid);
                 match laid.drawings.fence(lang, *open) {
                     Some(what) => drawing::fence(what, text, lines, (room, x, ink), y, laid, &code),
-                    None => code(0., y, laid),
+                    None => code(code::Beside::default(), y, laid),
                 }
             }
             Block::Formula { text, written } => drawing::formula(text, written, (room, x, ink), y, laid),
@@ -917,6 +917,18 @@ pub(crate) fn language_name(lang: &str) -> String {
         "html" => "HTML".into(),
         "css" => "CSS".into(),
         "sql" => "SQL".into(),
+        "mermaid" => "Mermaid".into(),
+        "text" | "txt" | "plaintext" => "Text".into(),
+        "jsx" => "JSX".into(),
+        "java" => "Java".into(),
+        "c" => "C".into(),
+        "cpp" | "c++" => "C++".into(),
+        "cs" | "csharp" => "C#".into(),
+        "rb" | "ruby" => "Ruby".into(),
+        "php" => "PHP".into(),
+        "xml" => "XML".into(),
+        "powershell" | "pwsh" => "PowerShell".into(),
+        "dockerfile" => "Dockerfile".into(),
         _ => lang.to_owned(),
     }
 }

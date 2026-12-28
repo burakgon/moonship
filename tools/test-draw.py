@@ -3,7 +3,7 @@
     python3 -I tools/test-draw.py target/release-0.38.0/Moonship.app
     python3 -I tools/test-draw.py path/to/moonship-draw          (Linux)
 
-One run of the program draws them all: each of the nine kinds, the formulas
+One run of the program draws them all: each of the kinds, the formulas
 and what it refuses, with why. The system says of it as it runs that it is
 shut off from files and the network, and it ends when its input does.
 """
@@ -15,7 +15,11 @@ import sys
 import threading
 
 ROOT = Path(__file__).resolve().parent.parent
-KINDS = {"flowchart", "sequence", "class", "state", "er", "gantt", "pie", "gitGraph", "mindmap", "formula"}
+KINDS = {
+    "flowchart", "sequence", "class", "state", "er", "gantt", "pie", "gitGraph", "mindmap",
+    "timeline", "journey", "quadrantChart", "xychart", "requirement", "c4", "sankey", "block", "packet", "kanban", "architecture", "radar", "treemap",
+    "formula",
+}
 
 
 def samples():
@@ -68,7 +72,7 @@ def main():
     assert set(drawn) == KINDS, drawn
     assert refused == ["flow-19-long"] + [f"formula-x{n}" for n in ("1-bad", "2-unknown", "3-empty", "5-incl", "6-input", "7-def")], refused
     assert ask("diagram", "flowchart LR\n" + "a-->b\n" * 11_000)["no"] == "large"
-    assert ask("diagram", "quadrantChart\n  title Reach")["no"] == "kind"
+    assert ask("diagram", "zenuml\n  title Reach")["no"] == "kind"
     assert shut_off(proc.pid), "the helper is not shut off"
     proc.stdin.close()
     assert proc.wait(timeout=20) == 0, proc.stderr.read().decode()[-2000:]

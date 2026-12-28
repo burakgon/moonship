@@ -4,6 +4,7 @@
 //! paints what it said, never in a frame. Until a picture is there, and
 //! where there is none, the text stands as it was written.
 
+use super::code::Beside;
 use super::drawn::{Letters, List};
 use super::feed::Row;
 use super::looking::Which;
@@ -55,6 +56,9 @@ const PAINTED_EVER: usize = 256 << 20;
 /// is at most among the words of a chat, both in points.
 const POINTS: f64 = 14.;
 const HIGHEST: f64 = 2400.;
+/// The longest that is told of what is wrong in a text, in letters: a line
+/// and the sign that it goes on.
+const TOLD: usize = 201;
 /// The head of a diagram's box, as a block of code has it, the room over
 /// and under its picture, and that between the words of its head.
 const HEAD: f64 = 30.;
@@ -103,12 +107,15 @@ impl Colors {
 }
 
 /// Why one is not drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// It could not be read, at this line where that is known.
-    Line(Option<usize>),
+    /// It could not be read: at this line, and what is wrong there, where
+    /// that is known.
+    Line(Option<usize>, String),
     Kind,
     Large,
+    /// It took longer than it may: another time it may not.
+    Slow,
     Formula,
     /// The helper is not there, or ended.
     Gone,
@@ -117,20 +124,30 @@ pub enum Why {
 impl Why {
     fn read(said: &J) -> Why {
         match said.str("no") {
-            Some("line") => Why::Line(said.num("line").map(|line| line as usize).filter(|line| *line > 0)),
+            Some("line") => {
+                let wrong = said.str("said").unwrap_or_default().chars().filter(|c| !c.is_control()).take(TOLD).collect();
+                Why::Line(said.num("line").map(|line| line as usize).filter(|line| *line > 0), wrong)
+            }
             Some("kind") => Why::Kind,
             Some("large") => Why::Large,
+            Some("slow") => Why::Slow,
             Some("formula") => Why::Formula,
             _ => Why::Gone,
         }
     }
 
-    pub fn words(self) -> String {
+    pub fn words(&self) -> String {
         match self {
-            Why::Line(Some(line)) => format!("Not drawn: line {line} could not be read."),
-            Why::Line(None) => "Not drawn: this diagram could not be read.".into(),
+            Why::Line(line, wrong) => {
+                let what = line.map_or_else(|| "this diagram".to_owned(), |line| format!("line {line}"));
+                let wrong = wrong.trim_end_matches('.');
+                let more = if wrong.is_empty() { String::new() } else { format!(": {wrong}") };
+                let end = if more.ends_with(['…', '!', '?']) { "" } else { "." };
+                format!("Not drawn: {what} could not be read{more}{end}")
+            }
             Why::Kind => "Not drawn: Moonship cannot draw this kind yet.".into(),
             Why::Large => "Not drawn: it is too large.".into(),
+            Why::Slow => "Not drawn: it took too long.".into(),
             Why::Formula => "Not drawn: this formula could not be read.".into(),
             Why::Gone => "Not drawn.".into(),
         }
@@ -383,15 +400,21 @@ pub fn name(list: &List) -> &'static str {
         "pie" => "Pie chart",
         "gitGraph" => "Git graph",
         "mindmap" => "Mindmap",
+        "timeline" => "Timeline",
+        "journey" => "User journey",
+        "quadrantChart" => "Quadrant chart",
+        "xychart" => "XY chart",
+        "requirement" => "Requirement diagram",
+        "c4" => "C4 diagram",
+        "sankey" => "Sankey diagram",
+        "block" => "Block diagram",
+        "packet" => "Packet diagram",
+        "kanban" => "Kanban board",
+        "architecture" => "Architecture diagram",
+        "radar" => "Radar chart",
+        "treemap" => "Treemap",
         _ => "Diagram",
     }
-}
-
-/// The same as it stands over one, small as the language over code is.
-fn small_name(list: &List) -> String {
-    let name = name(list);
-    // What is somebody's name keeps its capital.
-    if matches!(list.kind.as_str(), "gantt" | "gitGraph") { name.to_owned() } else { name.to_lowercase() }
 }
 
 /// What the thread is asked for.
@@ -563,9 +586,15 @@ impl Desk {
     }
 
     /// Has all drawn again that was not for the helper's fault: a formula
-    /// among words has no Try Again of its own.
-    fn try_again(&mut self) {
-        for one in self.ones.values().filter(|one| matches!(&*one.state.borrow(), State::Not(Why::Gone))) {
+    /// among words has no Try Again of its own. Of those that took too long
+    /// it is only the one that was pressed, since the others wait for it.
+    fn try_again(&mut self, pressed: u64) {
+        let left = |one: &&Rc<One>| match &*one.state.borrow() {
+            State::Not(Why::Gone) => true,
+            State::Not(Why::Slow) => one.id == pressed,
+            _ => false,
+        };
+        for one in self.ones.values().filter(left) {
             one.state.replace(State::New);
             one.turn.set(one.turn.get() + 1);
         }
@@ -862,9 +891,9 @@ fn alone(drawn: Drawn, text: String, src: usize, ink: Ink, (room, x): (f64, f64)
 }
 
 /// A fence that is drawn: a diagram in the box a block of code has, a
-/// formula without one. `code` lays out its text, with so much room left
-/// beside its Copy.
-pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid, code: &dyn Fn(f64, &mut f64, &mut Laid)) {
+/// formula without one. `code` lays out its text, with what else its block
+/// has.
+pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid, code: &dyn Fn(Beside<'_>, &mut f64, &mut Laid)) {
     let at = starts.first().copied().unwrap_or(0);
     let end = text.rsplit('\n').next().map_or(at, |last| starts.last().map_or(at, |start| start + last.len()));
     let points = Style::Body.font().0;
@@ -874,10 +903,14 @@ pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64
     let words = || text.replace('\t', "    ");
     let state = one.state.borrow().clone();
     match state {
-        State::New => code(0., y, laid),
+        State::New => code(Beside::default(), y, laid),
+        // Over its text, which may be long.
         State::Not(why) => {
-            code(0., y, laid);
-            refused(why, &one, at, (room - 28., x + 14.), y, laid);
+            let says = |y: &mut f64, laid: &mut Laid| {
+                refused(&why, &one, at, (room - 28., x + 14.), y, laid);
+                *y += 6.;
+            };
+            code(Beside { says: Some(&says), ..Beside::default() }, y, laid);
         }
         State::Drawn(list) if what == What::Block => own_lines(&one, &list, (text, words(), at, end), (room, x, ink), y, laid),
         State::Drawn(_) if laid.drawings.parts.as_ref().is_some_and(|parts| parts.texts.contains(&at)) => {
@@ -885,7 +918,7 @@ pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64
             let named = 22. + wide(Style::Note, Does::ShowDiagram.word());
             let press = Press::new(Does::ShowDiagram, &one, at, named + 180. <= room);
             let width = if press.named { named } else { ALONE };
-            code(width + APART, y, laid);
+            code(Beside { width: width + APART, says: None }, y, laid);
             laid.decos.push(Deco::Does { x: x + room - 70. - APART - width, y: top, width, height: HEAD, press });
             // It is of the block's head, which stays in sight.
             if let Some(head) = laid.heads.last_mut() {
@@ -896,7 +929,7 @@ pub fn fence(what: What, text: &str, starts: &[usize], (room, x, ink): (f64, f64
             let top = *y;
             // Its kind at the left; at the right what may be done, by name
             // where there is room.
-            let kind = small_name(&list);
+            let kind = name(&list).to_owned();
             let names = ["Copy", Does::ShowText.word(), Does::OpenLarge.word()].map(|word| 22. + wide(Style::Note, word));
             let named = 14. + wide(Style::Note, &kind) + APART + names.iter().sum::<f64>() + 2. * APART + 25. <= room;
             let [copy, show, large] = if named { names } else { [ALONE; 3] };
@@ -935,7 +968,8 @@ pub fn formula(text: &str, written: &[Span], (room, x, ink): (f64, f64, Ink), y:
         (state, one) => {
             *y += text::paragraph(written, look, room, x, *y, &mut laid.lines);
             if let (State::Not(why), Some(one)) = (state, one) {
-                refused(why, &one, at, (room, x), y, laid);
+                *y += 6.;
+                refused(&why, &one, at, (room, x), y, laid);
             }
         }
     }
@@ -955,19 +989,21 @@ fn own_lines(one: &Rc<One>, list: &List, (text, words, at, end): (&str, String, 
     laid.lines.push(line);
 }
 
-/// Why it is not drawn, under its text; and where that was the helper's
-/// fault, Try Again.
-fn refused(why: Why, one: &Rc<One>, at: usize, (room, x): (f64, f64), y: &mut f64, laid: &mut Laid) {
+/// Why it is not drawn; and where another time it may be, Try Again behind
+/// that.
+fn refused(why: &Why, one: &Rc<One>, at: usize, (room, x): (f64, f64), y: &mut f64, laid: &mut Laid) {
     const HIGH: f64 = 18.;
-    let words = why.words();
-    *y += 6.;
-    if why == Why::Gone {
-        let press = Press::new(Does::TryAgain, one, at, true);
-        laid.decos.push(Deco::Does { x: x + wide(Style::Note, &words) + 10., y: *y, width: wide(Style::Section, press.does.word()) + 2., height: HIGH, press });
-    }
-    for text in text::wrap_words(&words, Style::Note, room) {
+    let mut end = 0.;
+    for text in text::wrap_words(&why.words(), Style::Note, room) {
+        end = wide(Style::Note, &text);
         laid.decos.push(Deco::Word { x, y: *y, width: room, height: HIGH, text, style: Style::Note, ink: Ink::Secondary, align: Align::Start });
         *y += HIGH;
+    }
+    if matches!(why, Why::Gone | Why::Slow) {
+        let press = Press::new(Does::TryAgain, one, at, true);
+        let width = wide(Style::Section, press.does.word()) + 2.;
+        let (x, y) = if end + 10. + width <= room { (x + end + 10., *y - HIGH) } else { *y += HIGH; (x, *y - HIGH) };
+        laid.decos.push(Deco::Does { x, y, width, height: HIGH, press });
     }
 }
 
@@ -1005,7 +1041,7 @@ impl Talk {
                 self.opened.rev += 1;
             }
             Does::OpenLarge => return self.show_large(Which::Drawing(id.to_owned(), press.one.clone())),
-            Does::TryAgain => desk(Desk::try_again),
+            Does::TryAgain => desk(|desk| desk.try_again(press.one.id)),
         }
         turn();
     }
@@ -1138,7 +1174,7 @@ impl Helper {
             }
             // It gives up sooner by itself, and says so: one that never said
             // anything is slow to start, whatever it was asked.
-            Err(RecvTimeoutError::Timeout) => Err(if self.proven { Why::Large } else { Why::Gone }),
+            Err(RecvTimeoutError::Timeout) => Err(if self.proven { Why::Slow } else { Why::Gone }),
             Err(RecvTimeoutError::Disconnected) => Err(Why::Gone),
         }
     }
@@ -1334,7 +1370,7 @@ pub(super) mod tests {
         let copy = format!("Copy {text:?}");
         // As it is written nothing is asked for.
         let written = laid(&source[..source.find("\n```\n\n").unwrap()], true, 600., &[]);
-        assert!(written.drawings.ones.is_empty() && beside(&written) == [copy.as_str(), "mermaid"], "{:?}", beside(&written));
+        assert!(written.drawings.ones.is_empty() && beside(&written) == [copy.as_str(), "Mermaid"], "{:?}", beside(&written));
         let whole = laid(source, false, 600., &[]);
         assert!(whole.drawings.ones.len() == 1 && drawn(&whole) == 0 && beside(&whole) == beside(&written));
         said(What::Diagram, text, Ok((300., 120.)));
@@ -1344,25 +1380,35 @@ pub(super) mod tests {
         assert_eq!(beside(&picture), [copy.as_str(), "Gantt chart", "Open Large", "Show Text"]);
         assert_eq!((drawn(&picture), picture.lines.len()), (1, 3));
         let shown = laid(source, false, 600., &[at]);
-        assert_eq!((drawn(&shown), beside(&shown)), (0, vec![copy, "Show Diagram".into(), "mermaid".into()]));
+        assert_eq!((drawn(&shown), beside(&shown)), (0, vec![copy, "Mermaid".into(), "Show Diagram".into()]));
         assert_eq!(shown.height, whole.height);
     }
 
     #[test]
-    fn what_is_not_drawn_keeps_its_text_and_says_why_under_it() {
+    fn what_is_not_drawn_keeps_its_text_and_says_why_over_it() {
         let source = "```mermaid\ngantt\n```\n\n$$x$$\n\nand $y$";
+        let line = |line, wrong: &str| Why::Line(line, wrong.to_owned());
         for (why, words) in [
-            (Why::Line(Some(3)), "Not drawn: line 3 could not be read."),
-            (Why::Line(None), "Not drawn: this diagram could not be read."),
+            (line(Some(3), ""), "Not drawn: line 3 could not be read."),
+            (line(Some(3), "unexpected `]`"), "Not drawn: line 3 could not be read: unexpected `]`."),
+            (line(None, ""), "Not drawn: this diagram could not be read."),
+            (line(None, "nothing in it."), "Not drawn: this diagram could not be read: nothing in it."),
             (Why::Kind, "Not drawn: Moonship cannot draw this kind yet."),
             (Why::Large, "Not drawn: it is too large."),
         ] {
             said(What::Diagram, "gantt", Err(why));
             let laid = laid(source, false, 600., &[]);
-            assert!(drawn(&laid) == 0 && beside(&laid) == ["Copy \"gantt\"", words, "mermaid"], "{:?}", beside(&laid));
+            assert!(drawn(&laid) == 0 && beside(&laid) == ["Copy \"gantt\"", "Mermaid", words], "{:?}", beside(&laid));
+            // Between the head of its block and its first line.
+            let ends = |of: &str| laid.decos.iter().find_map(|deco| if let Deco::Word { y, height, text, .. } = deco { (text == of).then_some(y + height) } else { None }).unwrap();
+            assert!(ends("Mermaid") < ends(words) && ends(words) < laid.lines[0].y, "{words}");
         }
-        // A formula says it on lines of its own, and is left as it was
-        // written among words.
+        // One line is all that is told of what is wrong, however much that is.
+        let long = format!("{{\"no\":\"line\",\"line\":2,\"said\":\"{}\"}}", "a [".repeat(400));
+        let long = Why::read(&J::parse(&long).unwrap());
+        assert!(long.words().chars().count() < TOLD + 60);
+        // A formula says it under its lines, and is left as it was written
+        // among words.
         said(What::Block, "x", Err(Why::Formula));
         said(What::Line, "y", Err(Why::Formula));
         let formulas = laid(source, false, 600., &[]);
@@ -1381,11 +1427,30 @@ pub(super) mod tests {
         said(What::Diagram, "pie", Err(Why::Kind));
         let left = laid(source, false, 600., &[]);
         assert_eq!(beside(&left).iter().filter(|word| *word == "Try Again").count(), 1);
-        desk(Desk::try_again);
+        let pressed = |laid: &Laid| laid.decos.iter().find_map(|deco| if let Deco::Does { press, .. } = deco { (press.does == Does::TryAgain).then_some(press.one.id) } else { None }).unwrap();
+        let of = pressed(&left);
+        desk(|desk| desk.try_again(of));
         let again = laid(source, false, 600., &[]);
-        let new = |used: &&Used| matches!(&*used.one.state.borrow(), State::New);
-        assert_eq!(again.drawings.ones.iter().filter(new).map(|used| used.one.text.as_str()).collect::<Vec<_>>(), ["gantt", "y"]);
+        let new = |laid: &Laid| laid.drawings.ones.iter().filter(|used| matches!(&*used.one.state.borrow(), State::New)).map(|used| used.one.text.clone()).collect::<Vec<_>>();
+        assert_eq!(new(&again), ["gantt", "y"]);
         assert!(!beside(&again).contains(&"Try Again".to_owned()) && !left.drawings.stands(&Parts::default()));
+        // Of those that took too long only the one that is pressed.
+        said(What::Diagram, "gantt", Err(Why::Slow));
+        said(What::Diagram, "pie", Err(Why::Slow));
+        said(What::Line, "y", Err(Why::Formula));
+        let slow = laid(source, false, 600., &[]);
+        assert_eq!(beside(&slow).iter().filter(|word| *word == "Try Again" || *word == "Not drawn: it took too long.").count(), 4);
+        let of = pressed(&slow);
+        desk(|desk| desk.try_again(of));
+        assert_eq!(new(&laid(source, false, 600., &[])), ["gantt"]);
+        // Where there is no room behind the words it stands under them.
+        for room in [140., 200., 600.] {
+            let narrow = laid(source, false, room, &[]);
+            for deco in &narrow.decos {
+                let Deco::Does { x, y, width, height, press } = deco else { continue };
+                assert!(press.does != Does::TryAgain || x + width <= room && narrow.decos.iter().all(|other| !matches!(other, Deco::Word { x: left, y: top, text, style, .. } if (top - y).abs() < height - 1. && left + wide(*style, text) > *x)), "{room}");
+            }
+        }
     }
 
     /// A drawing is one for all windows: each that has one in its chats is

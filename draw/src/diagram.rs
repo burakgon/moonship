@@ -32,6 +32,10 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod edges;
+mod more;
+mod pie;
+
 /// The size its words have, in points: a client shows the picture larger
 /// or smaller as a whole.
 pub const SIZE: f64 = 14.0;
@@ -69,6 +73,8 @@ struct Fitted {
     title: Option<String>,
     /// How wide a flowchart's boxes may grow.
     wrap: Option<f64>,
+    /// Whether it is a plan over which no title stands.
+    bare: bool,
     lines: Vec<Line>,
     /// The ends of a sequence's messages, one for each.
     messages: Vec<SequenceMessageMarker>,
@@ -88,7 +94,7 @@ pub fn draw(text: &str, now: Option<i64>, theme: &Theme, widths: Arc<Widths>, wi
     let context = clock.begin_operation().map_err(|_| Why::Broken)?;
     let read = engine
         .parse_detected_render_model_in_context_sync(text, ParseOptions::default(), &control, &context)
-        .map_err(|_| Why::Large)?
+        .map_err(|_| Why::Slow)?
         .map_err(|e| unread(&e, text))?
         .ok_or_else(|| unknown(text))?;
     let (mut metadata, mut model, facts) = read.into_presentation().into_parts();
@@ -106,7 +112,10 @@ pub fn draw(text: &str, now: Option<i64>, theme: &Theme, widths: Arc<Widths>, wi
         }
         RenderSemanticModel::State(m) => state(m),
         RenderSemanticModel::Er(m) => entities(m),
-        RenderSemanticModel::Gantt(m) => gantt(&mut m.model),
+        RenderSemanticModel::Gantt(m) => {
+            gantt(&mut m.model);
+            fitted.bare = m.model.title.as_deref().unwrap_or_default().trim().is_empty();
+        }
         RenderSemanticModel::Pie(m) => {
             m.title.iter_mut().chain(m.sections.iter_mut().map(|s| &mut s.label)).for_each(relabel_line);
         }
@@ -125,13 +134,17 @@ pub fn draw(text: &str, now: Option<i64>, theme: &Theme, widths: Arc<Widths>, wi
                 }
             }
         }
-        _ => return Err(Why::Kind),
+        model => {
+            if !more::fitted(model) {
+                return Err(Why::Kind);
+            }
+        }
     }
-    metadata.effective_config = config(&metadata.effective_config, &metadata.diagram_type, family, fitted.wrap, &control)?;
+    metadata.effective_config = config(&metadata.effective_config, &metadata.diagram_type, family, &fitted, &control)?;
     let open = InputResourcePolicy::for_profile(ResourceProfile::Interactive);
     let facts = if matches!(model, RenderSemanticModel::Flowchart(_)) { merman_model::presentation::PresentationContext::None } else { facts };
     let diagram = PresentationDiagram::try_from_frozen(metadata, model, facts, &open, &control)
-        .map_err(|_| Why::Large)?
+        .map_err(|_| Why::Slow)?
         .map_err(|_| Why::Kind)?;
     let native = ThemeCompiler::new().compile_json(theme.document().to_string().as_bytes(), None).map_err(|_| Why::Broken)?;
     let measures = widths.clone();
@@ -153,26 +166,34 @@ fn heavy(weight: &str) -> bool {
     weight == "bold" || weight == "bolder" || weight.parse::<u16>().is_ok_and(|w| w >= 600)
 }
 
-/// Why it was not read: at which line, where merman says so.
+/// The longest that is told of what is wrong in a text, in letters.
+const TOLD: usize = 200;
+
+/// Why it was not read: at which line and what is wrong there, where merman
+/// says so.
 fn unread(error: &ReadError, text: &str) -> Why {
-    let span = match error {
-        ReadError::OperationCancelled(_) | ReadError::OperationResourceTerminal(_) => return Why::Large,
+    let (span, said) = match error {
+        ReadError::OperationCancelled(_) => return Why::Slow,
+        ReadError::OperationResourceTerminal(_) => return Why::Large,
         ReadError::UnsupportedDiagram { .. } | ReadError::UnsupportedCapability { .. } => return Why::Kind,
         ReadError::DetectType(_) => return unknown(text),
-        ReadError::DiagramParse { diagnostic, .. } | ReadError::SourceConfig { diagnostic } => diagnostic.span(),
-        ReadError::MalformedFrontMatter { span } | ReadError::InvalidFrontMatterYaml { span, .. } => *span,
-        _ => None,
+        ReadError::DiagramParse { diagnostic, .. } | ReadError::SourceConfig { diagnostic } => (diagnostic.span(), diagnostic.message()),
+        ReadError::MalformedFrontMatter { span } | ReadError::InvalidFrontMatterYaml { span, .. } => (*span, ""),
+        _ => (None, ""),
     };
-    Why::Line(span.map(|s| 1 + text.as_bytes()[..s.start.min(text.len())].iter().filter(|b| **b == b'\n').count()))
+    let line = span.map(|s| 1 + text.as_bytes()[..s.start.min(text.len())].iter().filter(|b| **b == b'\n').count());
+    let said = said.lines().next().unwrap_or_default().trim();
+    let mut told: String = said.chars().filter(|c| !c.is_control()).take(TOLD).collect();
+    if said.chars().count() > TOLD {
+        told.push('…');
+    }
+    Why::Line(line, told)
 }
 
-/// Mermaid's other kinds by their first word; anything else is no diagram.
+/// Mermaid's kinds that are not drawn, by their first word; anything else is
+/// no diagram.
 fn unknown(text: &str) -> Why {
-    const OTHERS: [&str; 24] = [
-        "journey", "timeline", "quadrantchart", "xychart", "sankey", "requirement", "c4", "block", "packet", "architecture", "kanban",
-        "radar", "treemap", "zenuml", "swimlane", "usecase", "venn", "wardley", "ishikawa", "cynefin", "treeview", "eventmodeling",
-        "railroad", "info",
-    ];
+    const OTHERS: [&str; 11] = ["zenuml", "swimlane", "usecase", "venn", "wardley", "ishikawa", "cynefin", "treeview", "eventmodeling", "railroad", "info"];
     let mut front = false;
     let first = text.lines().map(str::trim).enumerate().find(|(n, line)| {
         if *line == "---" && (*n == 0 || front) {
@@ -182,20 +203,38 @@ fn unknown(text: &str) -> Why {
         !front && !line.is_empty() && !line.starts_with("%%")
     });
     let word = first.map(|(_, line)| line.to_ascii_lowercase()).unwrap_or_default();
-    if OTHERS.iter().any(|kind| word.starts_with(kind)) { Why::Kind } else { Why::Line(first.map(|(n, _)| n + 1)) }
+    if OTHERS.iter().any(|kind| word.starts_with(kind)) { Why::Kind } else { Why::Line(first.map(|(n, _)| n + 1), String::new()) }
 }
 
 fn undrawn(error: &merman_render::Error) -> Why {
     use merman_render::Error as E;
     match error {
-        E::Cancelled(_) | E::ResourceLimitExceeded(_) | E::OperationResourceTerminal(_) | E::LayoutAllocationFailed { .. } => Why::Large,
+        E::Cancelled(_) => Why::Slow,
+        E::ResourceLimitExceeded(_) | E::OperationResourceTerminal(_) | E::LayoutAllocationFailed { .. } => Why::Large,
         _ => Why::Kind,
     }
 }
 
+/// How large a kind is that takes the room it is given whatever is in it: as
+/// wide as a chat has room for, its words as large as those of the others,
+/// and all of it to be seen at once. A diagram may say otherwise.
+const SIZES: [(&str, u32); 11] = [
+    ("quadrantChart.chartWidth", 420),
+    ("quadrantChart.chartHeight", 420),
+    ("xyChart.width", 640),
+    ("xyChart.height", 380),
+    ("sankey.width", 640),
+    ("sankey.height", 380),
+    ("radar.width", 340),
+    ("radar.height", 340),
+    ("treemap.nodeWidth", 64),
+    ("treemap.nodeHeight", 36),
+    ("packet.bitWidth", 19),
+];
+
 /// The settings its layout and its lines need, over those the diagram asks
 /// for; its colours are the theme's in any case.
-fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, wrap: Option<f64>, control: &OperationControl) -> Result<PresentationConfig, Why> {
+fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, fitted: &Fitted, control: &OperationControl) -> Result<PresentationConfig, Why> {
     let mut values = asked.as_config().clone();
     let owns = |path: &str| asked.explicit_config_owns_path(path);
     if !owns("look") {
@@ -205,8 +244,19 @@ fn config(asked: &PresentationConfig, kind: &str, family: DiagramFamilyId, wrap:
     values.set_value("htmlLabels", false.into());
     values.set_value("flowchart.htmlLabels", false.into());
     values.set_value("flowchart.curve", "basis".into());
-    if let Some(wrap) = wrap {
+    if let Some(wrap) = fitted.wrap {
         values.set_value("flowchart.wrappingWidth", wrap.into());
+    }
+    // Its links fade from one color into the other, which a list has not.
+    if values.get_str("sankey.linkColor").is_none_or(|color| color == "gradient") {
+        values.set_value("sankey.linkColor", "source".into());
+    }
+    for (path, size) in SIZES.into_iter().filter(|(path, _)| !owns(path)) {
+        values.set_value(path, size.into());
+    }
+    // Its lines begin where a title would end; without one, with its bars.
+    if fitted.bare && !owns("gantt.gridLineStartPadding") {
+        values.set_value("gantt.gridLineStartPadding", 44.into());
     }
     if !owns("layout") {
         if family == DiagramFamilyId::MINDMAP {
@@ -822,6 +872,10 @@ fn listed(made: &DrawList, family: DiagramFamilyId, fitted: &Fitted, theme: &The
     shifted(&mut list.items, -view.x, above - view.y);
     list.items.retain(|item| seen(item, list.width, list.height));
     legible(&mut list.items, theme.paper);
+    if family == DiagramFamilyId::PIE {
+        pie::smaller(&mut list, widths);
+    }
+    edges::cropped(&mut list, theme.paper, widths);
     if let Some(title) = &fitted.title {
         let (room, size) = (SIZE * 2.4, SIZE * 1.15);
         // A narrow picture is made as wide as its title.

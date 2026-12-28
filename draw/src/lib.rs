@@ -30,14 +30,17 @@ const HEAVIEST: usize = 8 << 20;
 pub const STACK: usize = 16 << 20;
 
 /// Why there is no picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
-    /// It could not be read, at this line where it is known.
-    Line(Option<usize>),
+    /// It could not be read: at this line, where it is known, and what is
+    /// wrong there, as far as its reader says it.
+    Line(Option<usize>, String),
     /// A kind of diagram, or something in it, that is not drawn here.
     Kind,
-    /// It is too large, or took too long.
+    /// It is too large.
     Large,
+    /// It took too long: another time it may not.
+    Slow,
     /// The formula could not be read.
     Formula,
     /// The library failed.
@@ -240,10 +243,19 @@ pub fn answer(line: &str) -> String {
 
 fn refused(why: Why) -> Value {
     match why {
-        Why::Line(Some(line)) => json!({ "no": "line", "line": line }),
-        Why::Line(None) => json!({ "no": "line" }),
+        Why::Line(line, said) => {
+            let mut no = json!({ "no": "line" });
+            if let Some(line) = line {
+                no["line"] = line.into();
+            }
+            if !said.is_empty() {
+                no["said"] = said.into();
+            }
+            no
+        }
         Why::Kind => json!({ "no": "kind" }),
         Why::Large => json!({ "no": "large" }),
+        Why::Slow => json!({ "no": "slow" }),
         Why::Formula => json!({ "no": "formula" }),
         Why::Broken => json!({ "no": "broken" }),
     }

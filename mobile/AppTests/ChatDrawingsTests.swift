@@ -60,8 +60,8 @@ import UIKit
         let long = "flowchart LR\n" + (0..<9000).map { "  n\($0) --> n\($0 + 1)" }.joined(separator: "\n")
         for (what, text, why) in [
             (ChatDrawing.What.diagram, "flowchart LR\n  App --> Core\n  Core --> --> Keeper", ChatDrawing.Why.line(3)),
-            (.diagram, "quadrantChart\n  title Reach", .kind),
-            (.diagram, "%%{init: {}}%%\nsankey-beta\n  a,b,1", .kind),
+            (.diagram, "zenuml\n  title Reach", .kind),
+            (.diagram, "%%{init: {}}%%\nvenn-beta\n  set a", .kind),
             (.diagram, long, .large), (.block, "\\frac{a}{", .formula), (.line, "\\nosuchthing{", .formula),
             (.block, String(repeating: "x+", count: 5000), .large),
         ] {

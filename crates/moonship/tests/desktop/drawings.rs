@@ -19,7 +19,7 @@ const HELPER: &str = r#"while read -r line; do
     *hangs*) exec /bin/sleep 600;;
     *ends*) exit 1;;
     *odd*) echo 'nothing it should say';;
-    *third*) echo "{\"id\":$id,\"no\":\"line\",\"line\":3}";;
+    *third*) echo "{\"id\":$id,\"no\":\"line\",\"line\":3,\"said\":\"unexpected newline\"}";;
     *quadrant*) echo "{\"id\":$id,\"no\":\"kind\"}";;
     *wrong*) echo "{\"id\":$id,\"no\":\"formula\"}";;
     *tired*) echo "{\"id\":$id,\"no\":\"tired\",\"until\":5}";;
@@ -55,7 +55,7 @@ fn answers(texts: &[&str]) -> String {
 }
 
 /// Whether the diagram of `id` waits for the helper still, or is drawn.
-/// Moonship gives it two seconds and says so under the text: where a busy
+/// Moonship gives it two seconds and says so over the text: where a busy
 /// computer had it held for longer, it is tried again, as is offered there.
 fn on_its_way(app: &mut App, id: &str) -> bool {
     let over = app.scene().contains(&format!("\ntalk-drawing-button {id}/try-again "));
@@ -340,16 +340,16 @@ fn what_is_not_drawn_says_why_and_a_helper_that_hangs_or_ends_takes_nothing_with
     });
     let said: Vec<String> = lines(&mut app, "talk-drawing-not x0 ").iter().map(|line| line.splitn(7, ' ').last().unwrap().to_owned()).collect();
     assert_eq!(said, [
-        "Not drawn: line 3 could not be read.",
+        "Not drawn: line 3 could not be read: unexpected newline.",
         "Not drawn: Moonship cannot draw this kind yet.",
-        "Not drawn: it is too large.",
+        "Not drawn: it took too long.",
         "Not drawn.",
         "Not drawn.",
         "Not drawn: this formula could not be read.",
     ]);
     see(&mut app, " flowchart painted Core");
     let scene = app.scene();
-    assert!(scene.contains("$$wrong$$") && scene.contains("and $wrong$ here") && scene.matches("/try-again ").count() == 2, "{scene}");
+    assert!(scene.contains("$$wrong$$") && scene.contains("and $wrong$ here") && scene.matches("/try-again ").count() == 3, "{scene}");
     // The two seconds of the one that hung were the helper's alone.
     assert!(slowest < Duration::from_millis(1800), "the window waited {slowest:?}");
 }
@@ -369,7 +369,7 @@ fn a_newer_helper_may_say_what_the_window_does_not_know() {
     assert_eq!(asked(&host).len(), 3);
 }
 
-/// Without a helper the text stays, with Try Again under it, which draws all
+/// Without a helper the text stays, with Try Again over it, which draws all
 /// that was left once there is one.
 #[test]
 fn try_again_draws_what_was_left_while_the_helper_was_away() {

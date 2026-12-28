@@ -291,7 +291,7 @@ What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edit
 _Avoid_: permission mode, sandbox, YOLO
 
 **Drawing** (in a chat):
-A diagram an Agent wrote in Mermaid, or a formula it wrote in TeX, shown as a picture in the colours of the **Chat** in place of its text. Show Text brings the text back, Open Large shows the picture over the chat. What cannot be drawn stays text, with why under it (ADR-0054).
+A diagram an Agent wrote in Mermaid, or a formula it wrote in TeX, shown as a picture in the colours of the **Chat** in place of its text. Show Text brings the text back, Open Large shows the picture over the chat. What cannot be drawn stays text, with why beside it (ADR-0054).
 _Avoid_: render, preview, chart
 
 **Remark** (in a chat):

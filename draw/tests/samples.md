@@ -716,6 +716,230 @@ mindmap
       Code
 ```
 
+## time-01-plain
+
+```mermaid
+timeline
+    title Releases of Orbit
+    section 2025
+        March : First window : Terminals
+        June : Tabs and panes
+    section 2026
+        January : Chats
+                : The phone app
+        May : Working copies
+```
+
+## time-02-days
+
+```mermaid
+timeline
+    Pazartesi : Yedekleri<br>denetle : İğne & iplik
+    Salı : Uzun bir öğleden sonra süren toplantılar ve notları
+    Çarşamba : Sürümü çıkar
+```
+
+## journey-01-plain
+
+```mermaid
+journey
+    title A morning with the window
+    section Start
+      Open the window: 5: Ada
+      Read what came: 3: Ada, Can
+    section Work
+      Write a message: 4: Ada
+      Wait for the tests: 1: Can
+```
+
+## quadrant-01-plain
+
+```mermaid
+quadrantChart
+    title Reach and engagement
+    x-axis Low reach --> High reach
+    y-axis Low engagement --> High engagement
+    quadrant-1 Expand
+    quadrant-2 Promote
+    quadrant-3 Look again
+    quadrant-4 Improve
+    Campaign A: [0.3, 0.6]
+    Campaign B: [0.45, 0.23]
+    Campaign C: [0.57, 0.69]
+    Campaign D: [0.78, 0.34]
+    Kampanya Ğ: [0.92, 0.94]
+```
+
+## xy-01-plain
+
+```mermaid
+xychart-beta
+    title "Open tasks"
+    x-axis [Jan, Feb, Mar, Apr, May, Jun]
+    y-axis "Tasks" 0 --> 120
+    bar [50, 60, 75, 98, 110, 84]
+    line [40, 52, 70, 90, 101, 80]
+```
+
+## xy-02-across
+
+```mermaid
+xychart-beta horizontal
+    x-axis [Yazılım, Tasarım, Destek]
+    y-axis 0 --> 40
+    bar [32, 14, 21]
+```
+
+## requirement-01-plain
+
+```mermaid
+requirementDiagram
+    requirement login {
+      id: 1
+      text: A person signs in once.
+      risk: high
+      verifymethod: test
+    }
+    functionalRequirement stays {
+      id: 1.1
+      text: The session stays for 30 days.
+      risk: low
+      verifymethod: inspection
+    }
+    element window {
+      type: program
+      docref: docs/window
+    }
+    window - satisfies -> login
+    login - contains -> stays
+```
+
+## c4-01-context
+
+```mermaid
+C4Context
+    title Orbit and what is around it
+    Person(ada, "Ada", "Writes and reads")
+    System(orbit, "Orbit", "Keeps the terminals")
+    System_Ext(mail, "Mail", "Sends what was asked for")
+    Rel(ada, orbit, "Uses", "HTTPS")
+    Rel(orbit, mail, "Sends through", "SMTP")
+```
+
+## c4-02-containers
+
+```mermaid
+C4Container
+    Person(ada, "Ada")
+    System_Boundary(orbit, "Orbit") {
+        Container(window, "Window", "Rust", "Draws what the Core tells")
+        Container(core, "Core", "Rust", "Runs the terminals")
+        ContainerDb(journal, "Journal", "Files", "What was said")
+    }
+    Rel(ada, window, "Types")
+    Rel(window, core, "Asks", "Unix socket")
+    Rel(core, journal, "Writes")
+```
+
+## sankey-01-plain
+
+```mermaid
+sankey-beta
+
+Coal,Electricity,60
+Gas,Electricity,40
+Electricity,Homes,55
+Electricity,Industry,35
+Electricity,Losses,10
+```
+
+## block-01-plain
+
+```mermaid
+block-beta
+    columns 3
+    a["Window"] b["Core"] c["Keeper"]
+    d["Terminals"]:3
+    a --> d
+```
+
+## block-02-shapes
+
+```mermaid
+block-beta
+    columns 5
+    ask(("Ask")) space two{"Is it there?"} space yes["Show it"]
+    ask --> two
+    two -- "yes" --> yes
+```
+
+## packet-01-plain
+
+```mermaid
+packet-beta
+    title UDP packet
+    0-15: "Source port"
+    16-31: "Destination port"
+    32-47: "Length"
+    48-63: "Checksum"
+    64-95: "Data (variable length)"
+```
+
+## kanban-01-plain
+
+```mermaid
+kanban
+  Todo
+    [Write the notes]
+    id2[Try it on Linux]@{ ticket: OR-12, assigned: 'Ada', priority: 'High' }
+  [In progress]
+    id3[Mend the search of every folder that has more than a thousand files]
+  id4[Done]
+    id5[Ship it]
+```
+
+## architecture-01-plain
+
+```mermaid
+architecture-beta
+    group api(cloud)[API]
+
+    service db(database)[Database] in api
+    service disk1(disk)[Storage] in api
+    service disk2(disk)[Storage] in api
+    service server(server)[Server] in api
+
+    db:L -- R:server
+    disk1:T -- B:server
+    disk2:T -- B:db
+```
+
+## radar-01-plain
+
+```mermaid
+radar-beta
+    title Grades
+    axis m["Math"], s["Science"], e["English"]
+    axis h["History"], g["Geography"], a["Art"]
+    curve ada["Ada"]{85, 90, 80, 70, 75, 90}
+    curve can["Can"]{70, 75, 85, 80, 90, 85}
+    max 100
+    min 0
+```
+
+## treemap-01-plain
+
+```mermaid
+treemap-beta
+"Crates"
+    "vt": 22
+    "desktop": 38
+    "moonship": 240
+"Apps"
+    "iPhone": 90
+    "Android": 110
+```
+
 ## formula-01-min
 
 ```math

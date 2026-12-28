@@ -139,10 +139,17 @@ pub struct Fence<'a> {
     pub closed: bool,
 }
 
-/// Lays a block out: its language and Copy over its lines. `beside` is what
-/// else its head has before its Copy. Where the text is one whose parts are
-/// pressed, there is more in the head.
-pub fn block(fence: &Fence<'_>, beside: f64, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
+/// What else a block has than its own: room in its head before its Copy, and
+/// what is said between its head and its lines.
+#[derive(Default, Clone, Copy)]
+pub struct Beside<'a> {
+    pub width: f64,
+    pub says: Option<&'a dyn Fn(&mut f64, &mut Laid)>,
+}
+
+/// Lays a block out: its language and Copy over its lines. Where the text is
+/// one whose parts are pressed, there is more in the head.
+pub fn block(fence: &Fence<'_>, beside: Beside<'_>, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
     let Fence { lang, name, text, starts, closed } = *fence;
     let top = *y;
     let inner = room - 2. * SIDE;
@@ -170,7 +177,7 @@ pub fn block(fence: &Fence<'_>, beside: f64, (room, x, ink): (f64, f64, Ink), y:
     }
     // From its Copy to the left.
     let copy = x + room - 70.;
-    let mut right = copy - beside;
+    let mut right = copy - beside.width;
     for press in presses.into_iter().rev() {
         right -= APART + PRESS;
         laid.decos.push(Deco::Part { x: right, y: top, width: PRESS, height: HEAD, press });
@@ -191,6 +198,9 @@ pub fn block(fence: &Fence<'_>, beside: f64, (room, x, ink): (f64, f64, Ink), y:
     let head = Head { x, width: room, top, bottom: 0., decos: first..laid.decos.len() };
     let within = laid.heads.len();
     *y += HEAD;
+    if let Some(says) = beside.says {
+        says(y, laid);
+    }
     if read {
         *y += 2.;
         text::put(&markdown::within(text, starts), inner, left, y, ink, laid);

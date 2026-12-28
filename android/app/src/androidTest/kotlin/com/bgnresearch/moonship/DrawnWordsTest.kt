@@ -306,8 +306,8 @@ internal class DrawnWordsTest {
         val long = "flowchart LR\n" + (0 until 9000).joinToString("\n") { "  n$it --> n${it + 1}" }
         for ((what, text, why) in listOf(
             Triple(ChatDrawing.What.Diagram, "flowchart LR\n  App --> Core\n  Core --> --> Keeper", NotDrawn.Line(3)),
-            Triple(ChatDrawing.What.Diagram, "quadrantChart\n  title Reach", NotDrawn.Kind),
-            Triple(ChatDrawing.What.Diagram, "%%{init: {}}%%\nsankey-beta\n  a,b,1", NotDrawn.Kind),
+            Triple(ChatDrawing.What.Diagram, "zenuml\n  title Reach", NotDrawn.Kind),
+            Triple(ChatDrawing.What.Diagram, "%%{init: {}}%%\nvenn-beta\n  set a", NotDrawn.Kind),
             Triple(ChatDrawing.What.Diagram, long, NotDrawn.Large), Triple(ChatDrawing.What.Block, "\\frac{a}{", NotDrawn.Formula),
             Triple(ChatDrawing.What.Line, "\\nosuchthing{", NotDrawn.Formula), Triple(ChatDrawing.What.Block, "x+".repeat(5000), NotDrawn.Large),
         )) {

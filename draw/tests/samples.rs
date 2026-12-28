@@ -49,7 +49,7 @@ fn told(dark: &Value, light: &Value) -> String {
     let mut out = String::new();
     if let Some(why) = dark["no"].as_str() {
         assert_eq!(dark, light);
-        return format!("no {why} {}\n", dark["line"]).replace(" null", "");
+        return format!("no {why} {} {}\n", dark["line"], dark["said"].as_str().unwrap_or_default()).replace(" null", "").replace(" \n", "\n");
     }
     let number = |j: &Value, name: &str| j[name].as_f64().unwrap_or(0.0).round() + 0.0;
     let _ = writeln!(out, "{} {} {} {}", dark["kind"].as_str().unwrap(), number(dark, "w"), number(dark, "h"), number(dark, "base"));
@@ -123,6 +123,22 @@ fn the_words_of_a_label_are_drawn_as_they_are_meant() {
         ("slice", "pie\n  \"@\" : 40\n  \"Rest\" : 60"),
         ("tag", "gitGraph\n  commit tag: \"@\""),
         ("idea", "mindmap\n  root((Root))\n    [\"@\"]"),
+        ("event", "timeline\n  Monday : @"),
+        ("stage", "journey\n  section One\n    @: 5: Ada"),
+        ("corner", "quadrantChart\n  quadrant-1 \"@\"\n  A: [0.3, 0.6]"),
+        ("point", "quadrantChart\n  \"@\": [0.3, 0.6]"),
+        ("axis", "xychart-beta\n  x-axis \"@\" [a, b]\n  bar [1, 2]"),
+        ("bar", "xychart-beta\n  x-axis [\"@\", b]\n  bar [1, 2]"),
+        ("requirement", "requirementDiagram\n  requirement one {\n    id: 1\n    text: \"@\"\n    risk: low\n    verifymethod: test\n  }"),
+        ("person", "C4Context\n  Person(a, \"@\")"),
+        ("use", "C4Context\n  Person(a, \"A\")\n  System(b, \"B\")\n  Rel(a, b, \"@\")"),
+        ("flow", "sankey-beta\n\n\"@\",Rest,10"),
+        ("block", "block-beta\n  a[\"@\"]"),
+        ("bits", "packet-beta\n  0-31: \"@\""),
+        ("card", "kanban\n  Todo\n    a[\"@\"]"),
+        ("service", "architecture-beta\n  service a(server)[\"@\"]"),
+        ("curve", "radar-beta\n  axis a, b, c\n  curve x[\"@\"]{1, 2, 3}"),
+        ("leaf", "treemap-beta\n  \"@\": 10\n  \"Rest\": 12"),
     ];
     let labels = [
         ("a && b", "a && b"),
