@@ -45,6 +45,8 @@ struct NetLine: View {
         case terminal
         /// Its agent was put to sleep, or is being woken.
         case asleep, waking
+        /// It goes on, but weighs on its computer.
+        case heavy
     }
 
     let state: State
@@ -134,6 +136,9 @@ struct NetLine: View {
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         case .dialing:
             ProgressView().controlSize(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        case .heavy:
+            Image(systemName: "exclamationmark.triangle").font(.footnote.weight(.semibold))
+                .foregroundStyle(Ink.waitingText).dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         case .needsYou:
             StatusGlyph(state: .question, size: 18 * grown).accessibilityHidden(true)
         case .limited:

@@ -72,6 +72,8 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// others it knows of; on that of a folder in no project what it is, and
     /// what was made in it; on any what came here out of no project.
     private let origin: Loose<String>?
+    /// Several began together with the same task: the same words on each of them, as long as they stand for one (0.53).
+    private let together: Loose<String>?
     private let remotes: Loose<[String]>?
     private let gone, missing, temp, general, saved, named: Loose<Bool>?
     private let madeFolders: Loose<Lossy<MadeFolder>>?
@@ -80,6 +82,7 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case id, root, project, name, folder, branch, deletable, terminals, git, shared, lastStart, color, mark, pinned
         case archived, added, repositories, origin, remotes, gone, missing, temp, general, saved, named
+        case together = "abreast"
         case madeFolders = "made"
         case movedHere = "moved"
     }
@@ -92,6 +95,8 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
 
     /// The repository of its project's folder, on the server that has it.
     public var repository: RepositoryPlace? { origin?.value.flatMap(RepositoryPlace.init(origin:)) }
+    /// What it has alike with the others that were given its task.
+    public var abreast: String? { together?.value.flatMap { $0.isEmpty || $0.utf8.count > 128 ? nil : $0 } }
     /// The others that folder has as remotes: where it is a fork, what it is
     /// one of.
     public var upstreams: [String] { Array((remotes?.value ?? []).prefix(64)) }
@@ -455,7 +460,7 @@ public struct ProjectRequest: Sendable {
         switch args.first {
         case "list", "ship", "bases", "files", "conversations", "pulls", "pull-page", "pull-log": true
         case "places", "look", "check", "left", "left-file", "coming", "turn-look", "locate", "carry-look": true
-        case "actions", "ports": args.count == 2
+        case "actions", "ports", "abreast": args.count == 2
         // Of a person's own on GitHub; those of a project by its folder.
         case "repositories": args.dropFirst().first?.hasPrefix("--") == true
         default: false
@@ -716,7 +721,7 @@ extension ProjectWorkspace {
         return ProjectWorkspace(
             id: repo.id, root: repo.source, project: project, name: name, folder: repo.folder, branch: repo.branch,
             deletable: deletable, terminals: terminals, git: true, shared: shared, lastStart: nil, color: color, mark: mark,
-            pinned: pinned, archived: archived, added: added, repositories: nil, origin: nil, remotes: nil, gone: nil,
+            pinned: pinned, archived: archived, added: added, repositories: nil, origin: nil, together: nil, remotes: nil, gone: nil,
             missing: nil, temp: nil, general: nil, saved: nil, named: named, madeFolders: nil, movedHere: nil)
     }
 

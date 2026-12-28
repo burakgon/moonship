@@ -73,6 +73,47 @@ struct ChatCompacted: View {
     }
 }
 
+/// Stops all of the sub-agents that began together and can be stopped now, the conversation going on (0.53).
+struct ChatStopGroup: View {
+    let id: String
+    let agents: [ChatItem]
+    let feed: ChatFeed
+    @State private var asked = Set<String>()
+
+    var body: some View {
+        let all = ChatFeed.stoppable(agents)
+        Button {
+            for one in all where asked.insert(one.id).inserted {
+                Task {
+                    do {
+                        try await feed.session.request(["do": "act", "id": one.id, "action": "stop"], again: false)
+                    } catch {
+                        if case ChatFailure.refused(let words) = error { feed.problemWithSend = words }
+                        asked.remove(one.id)
+                    }
+                }
+            }
+        } label: {
+            ChatStopRound()
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.vertical, -8).padding(.trailing, -8)
+        .accessibilityLabel(Text("Stop All"))
+        .disabled(!feed.ready || all.allSatisfy { asked.contains($0.id) })
+        .accessibilityIdentifier("chat-stop-group-" + id)
+    }
+}
+
+/// The round of a Stop at the end of a line.
+private struct ChatStopRound: View {
+    var body: some View {
+        Image(systemName: "stop.fill").font(.caption2)
+            .frame(width: 28, height: 28).background(Plane.field, in: .circle)
+            .frame(width: 44, height: 44).contentShape(.rect)
+    }
+}
+
 /// Stops one step that goes on by itself, the conversation going on. Why it
 /// did not is said by the row it stands in, where that takes it, else over
 /// the field.
@@ -88,9 +129,7 @@ struct ChatStopStep: View {
         Button {
             if item["workflow"] == nil { stop() } else { asks = true }
         } label: {
-            Image(systemName: "stop.fill").font(.caption2)
-                .frame(width: 28, height: 28).background(Plane.field, in: .circle)
-                .frame(width: 44, height: 44).contentShape(.rect)
+            ChatStopRound()
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -141,6 +180,11 @@ extension ChatFeed {
     /// Those that can be stopped.
     var stoppable: [ChatItem] { running.filter { $0["stop"]?.bool == true } }
     func stopAll() { for step in stoppable { ask(["do": "act", "id": step.id, "action": "stop"]) } }
+
+    /// Those of a group of sub-agents that can be stopped now.
+    static func stoppable(_ group: [ChatItem]) -> [ChatItem] {
+        group.filter { $0.state == "doing" && $0["stop"]?.bool == true }
+    }
 
     /// The sub-agents at work.
     var helpers: [ChatItem] { running.filter(\.helper) }

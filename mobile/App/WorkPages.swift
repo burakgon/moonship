@@ -39,6 +39,8 @@ enum WorkPage: Hashable {
     case helper(ChatWithin)
     /// A conversation in no project goes on in one.
     case project
+    /// Those that were given the same task as the agent of this Terminal, beside each other.
+    case abreast
     /// A page that an agent drew into its answer, large.
     case visual(DrawnPage)
 
@@ -283,6 +285,7 @@ struct WorkPageView: View {
                 case .helper(let place):
                     ChatHelperPage(host: host, terminal: terminal, chat: terminal.chatFeed(), place: place).id(place)
                 case .project: TurnIntoProject(host: host, terminal: terminal)
+                case .abreast: AbreastPage(host: host, terminal: terminal)
                 case .visual(let page): ChatVisualPage(host: host, terminal: terminal, page: page)
                 }
             } else {

@@ -208,6 +208,14 @@ struct ChatView: View {
             }
             if feed.finding == nil {
                 ChatAroundLines(host: host, terminal: terminal, feed: feed, folded: composing) { composing = false }
+                if host.online {
+                    ChatMemoryLine(host: host, terminal: terminal, feed: feed)
+                    ChatAbreastLine(host: host, terminal: terminal)
+                    // The least of all: where nothing else stands there.
+                    if layer == nil, notice == nil, feed.elsewhere.isEmpty, ChatStatusLine.shows(feed) {
+                        ChatStatusLine(feed: feed)
+                    }
+                }
             }
             if let finding = feed.finding {
                 // Nothing but what stops the chat, or asks, stands over it: a list is no matter now.
@@ -487,15 +495,18 @@ struct ChatRowView: View {
             }
         case .agents(let id, let group, let shown, let open):
             VStack(alignment: .leading, spacing: 0) {
-                Button {
-                    toggle(ChatFeed.Row.agents(id, works: ChatWork.works(group)))
-                } label: {
-                    ChatAgentsLine(agents: group, open: open, feed: feed)
+                HStack(spacing: ChatType.gap) {
+                    Button {
+                        toggle(ChatFeed.Row.agents(id, works: ChatWork.works(group)))
+                    } label: {
+                        ChatAgentsLine(agents: group, open: open, feed: feed)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+                    .accessibilityIdentifier("chat-agents-" + id)
+                    if ChatFeed.stoppable(group).count > 1 { ChatStopGroup(id: id, agents: group, feed: feed) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
-                .accessibilityIdentifier("chat-agents-" + id)
                 lines(shown, under: nil, among: true)
                 let away = open ? group.count { one in !shown.contains { $0.id == one.id } } : 0
                 if away > 0 {
