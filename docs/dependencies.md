@@ -31,15 +31,16 @@ its own](../draw/Cargo.lock), and these crates:
 - **Why we do not write it ourselves:** nine grammars, the layout of a graph, and the tables by which mathematics is set. Each is years of small cases that others have met.
 - **A new version** is looked at again: 57 diagrams and 42 formulas in `draw/tests` are held to what they were.
 
-### Rules and test cases of T3 Code
+### Rules and test cases of T3 Code and Orca
 
 Some of how a chat reads what an agent writes, and is written in, is as [T3 Code](https://github.com/pingdotgg/t3code)
-does it, written anew in Rust and Swift, with the cases its tests have: how
-the output of a command is shown, and what lists and blocks of code do as one
-writes them in a field. No code of theirs is in the build but those
-rules and tables, and nothing is fetched. They are under the MIT License:
-[LICENSE-T3CODE](../LICENSE-T3CODE), which names the files, goes with every
-package.
+or [Orca](https://github.com/stablyai/orca) does it, written anew in Rust,
+Swift and Kotlin, with the cases their tests have: how the output of a command
+is shown, what lists and blocks of code do as one writes them in a field, what
+is left out of dictated words, how a page is drawn into an answer. No code of
+theirs is in the build but those rules and tables, and nothing is fetched. Both
+are under the MIT License: [LICENSE-T3CODE](../LICENSE-T3CODE) and
+[LICENSE-ORCA](../LICENSE-ORCA), which name the files, go with every package.
 
 ### The iPhone and iPad app
 

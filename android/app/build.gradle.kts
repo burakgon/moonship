@@ -96,7 +96,7 @@ abstract class AppLicenses : DefaultTask() {
 }
 
 val appLicenses = tasks.register<AppLicenses>("appLicenses") {
-    files.from(rootDir.resolve("../LICENSE"), rootDir.resolve("../LICENSE-UNICODE"), rootDir.resolve("../draw/NOTICES.txt"))
+    files.from(listOf("LICENSE", "LICENSE-UNICODE", "LICENSE-T3CODE", "LICENSE-ORCA", "draw/NOTICES.txt").map { rootDir.resolve("../$it") })
     assets.set(layout.buildDirectory.dir("generated/appLicenses"))
 }
 androidComponents.onVariants { variant ->

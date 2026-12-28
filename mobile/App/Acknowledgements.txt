@@ -1451,15 +1451,78 @@ authorization of the copyright holder.
 
 ————————————————
 
-What Moonship reads as T3 Code does, and the cases its tests hold it to, is
-taken from T3 Code, https://github.com/pingdotgg/t3code: the output of a
-command (crates/moonship/src/chat/printed.rs, and in the app for iPhone and
-iPad mobile/Bridge/Sources/MoonshipBridge/Printed.swift), and lists and blocks
-of code in a field one writes in (crates/moonship/src/app/multiline).
+Some of what Moonship does is made after T3 Code, https://github.com/pingdotgg/t3code:
+its rules, its tables and the cases of its tests, written anew in Rust, Swift
+and Kotlin. That is in
+
+  the output of a command, with its colours
+      crates/moonship/src/chat/printed.rs
+      mobile/Bridge/Sources/MoonshipBridge/Printed.swift
+  what a line over several steps names, and a script inside a command
+      crates/moonship/src/app/talk/feed/stretch.rs
+      crates/moonship/src/app/talk/embedded.rs
+  lists and blocks of code in a field one writes in
+      crates/moonship/src/app/multiline/
+      android/app/src/main/kotlin/com/bgnresearch/moonship/FieldLists.kt
+  words that are no words, in what was dictated
+      crates/moonship/src/app/voice/words.rs
+      mobile/Bridge/Sources/MoonshipBridge/SpokenWords.swift
+      android/app/src/main/kotlin/com/bgnresearch/moonship/TalkWords.kt
+
+and in the tests that lie beside these.
 
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+————————————————
+
+Some of what Moonship does is made after Orca, https://github.com/stablyai/orca:
+its rules, its tables and the cases of its tests, written anew in Rust, Swift,
+Kotlin and JavaScript. That is in
+
+  a page drawn into an answer: what a line that names one looks like, what the
+  page may reach, and how an agent is told to draw one
+      crates/moonship/src/chat/visuals/
+      crates/moonship/tests/markdown/pages.json
+      crates/moonship/extensions/claude/hooks/visuals.js
+      crates/moonship/extensions/claude/skills/visuals/SKILL.md
+  what is left out of dictated words, and where a space belongs between them
+      crates/moonship/src/app/voice/words.rs
+      mobile/Bridge/Sources/MoonshipBridge/SpokenWords.swift
+      android/app/src/main/kotlin/com/bgnresearch/moonship/TalkWords.kt
+  where the question of an agent ends and its explanation begins
+      mobile/App/ChatQuestionLead.swift
+  what an agent that speaks ACP means by its own words
+      crates/moonship/src/chat/drive/dialect.rs
+  when a task with a plan of its own runs next
+      crates/moonship/src/tasks/schedule.rs
+  which folders a new branch shares with the one it began on
+      crates/moonship/src/projects/bring.rs
+
+and in the tests that lie beside these.
+
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

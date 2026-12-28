@@ -40,7 +40,7 @@ else
     echo 'no target/draw/linux-x86_64/moonship-draw: this package draws no diagram and no formula' >&2
 fi
 printf '%s\n' "$version" > "$root/VERSION"
-cp LICENSE LICENSE-UNICODE LICENSE-T3CODE CHANGELOG.md "$root/"
+cp LICENSE LICENSE-UNICODE LICENSE-T3CODE LICENSE-ORCA CHANGELOG.md "$root/"
 mkdir -p "$root/docs/adr" "$root/tools"
 cp docs/linux.md docs/bridges.md docs/projects.md docs/shipping.md docs/agents.md docs/agent-tools.md "$root/docs/"
 cp docs/adr/0009-linux-desktop.md "$root/docs/adr/"

@@ -1,8 +1,22 @@
-What Moonship reads as T3 Code does, and the cases its tests hold it to, is
-taken from T3 Code, https://github.com/pingdotgg/t3code: the output of a
-command (crates/moonship/src/chat/printed.rs, and in the app for iPhone and
-iPad mobile/Bridge/Sources/MoonshipBridge/Printed.swift), and lists and blocks
-of code in a field one writes in (crates/moonship/src/app/multiline).
+Some of what Moonship does is made after T3 Code, https://github.com/pingdotgg/t3code:
+its rules, its tables and the cases of its tests, written anew in Rust, Swift
+and Kotlin. That is in
+
+  the output of a command, with its colours
+      crates/moonship/src/chat/printed.rs
+      mobile/Bridge/Sources/MoonshipBridge/Printed.swift
+  what a line over several steps names, and a script inside a command
+      crates/moonship/src/app/talk/feed/stretch.rs
+      crates/moonship/src/app/talk/embedded.rs
+  lists and blocks of code in a field one writes in
+      crates/moonship/src/app/multiline/
+      android/app/src/main/kotlin/com/bgnresearch/moonship/FieldLists.kt
+  words that are no words, in what was dictated
+      crates/moonship/src/app/voice/words.rs
+      mobile/Bridge/Sources/MoonshipBridge/SpokenWords.swift
+      android/app/src/main/kotlin/com/bgnresearch/moonship/TalkWords.kt
+
+and in the tests that lie beside these.
 
 MIT License
 

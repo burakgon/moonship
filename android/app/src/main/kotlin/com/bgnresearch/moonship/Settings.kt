@@ -113,6 +113,7 @@ internal fun Terms(fleet: Fleet) {
     var selected by remember { mutableStateOf<String?>(null) }
     val notices = listOf(
         "Moonship" to "LICENSE", "Unicode" to "LICENSE-UNICODE",
+        "T3 Code" to "LICENSE-T3CODE", "Orca" to "LICENSE-ORCA",
         "Go · QUIC · SSH · LZ4" to "Transport.txt",
         "Tailscale · WireGuard · gVisor" to "Tailscale.txt",
         "AndroidX · Kotlin · ZXing" to "Apache.txt",

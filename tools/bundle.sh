@@ -144,6 +144,7 @@ else
 fi
 mv "$whole/Moonship.app/Contents/Helpers"/LICENSE-*.txt "$whole/Moonship.app/Contents/Resources/"
 cp "$(dirname "$0")/../LICENSE-T3CODE" "$whole/Moonship.app/Contents/Resources/LICENSE-T3Code.txt"
+cp "$(dirname "$0")/../LICENSE-ORCA" "$whole/Moonship.app/Contents/Resources/LICENSE-Orca.txt"
 for helper in moonship-hear moonship-draw; do
 	if [ "${3:--}" = - ]; then
 		codesign --force --sign - "$whole/Moonship.app/Contents/Helpers/$helper"
