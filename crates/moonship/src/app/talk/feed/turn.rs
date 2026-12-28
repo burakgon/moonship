@@ -225,7 +225,8 @@ impl<'a> Builder<'a> {
         let [first, ..] = parts else { return };
         let known = self.opened;
         let (turn, last) = (first.turn, &parts[parts.len() - 1]);
-        let own: Vec<&'a Item> = parts.iter().flat_map(|part| part.before.iter().chain(&part.inside)).copied().filter(|item| item.inside.is_none()).collect();
+        // Of what is inside a sub-agent only what its person did not allow.
+        let own: Vec<&'a Item> = parts.iter().flat_map(|part| part.before.iter().chain(&part.inside)).copied().filter(|item| item.inside.is_none() || refused(item)).collect();
         let opened = parts.iter().any(|part| known.turns.contains(&part.turn.id));
         let lacks = parts.iter().any(|part| self.c.lacks(part.turn));
         // What all come to, where the program says it.
@@ -277,7 +278,7 @@ impl<'a> Builder<'a> {
         let went_wrong = |item: &Item| went_wrong(item) && !right.contains(item.id.as_str());
         let shown = |k: usize, item: &Item| match item.kind.as_str() {
             "user" => true,
-            "ask" => decided(item),
+            "ask" => decided(item) || refused(item),
             "text" => idle || keeps.contains(item.id.as_str()) || known.waits(&item.id),
             "note" if is_why(item) => false,
             "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > words || matches!(item.str("of"), "cut" | "again") || idle && item.str("of") == "compact" || item.turn.is_none(),

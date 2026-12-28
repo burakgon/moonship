@@ -1103,7 +1103,7 @@ impl<'a> Builder<'a> {
         }
         let by = self.signed(told.str("by").unwrap_or_default());
         match said {
-            "always" => ran::Answer { said: line, code: String::new(), by, yes: true },
+            "always" => ran::Answer { said: super::standing::given(&line), code: String::new(), by, yes: true },
             "yes" => ran::Answer { said: "Allowed".into(), code: line, by, yes: true },
             "no" => ran::Answer { said: "Not allowed:".into(), code: line, by, yes: false },
             _ => ran::Answer { said: "Answered".into(), code: line, by, yes: false },
@@ -1136,6 +1136,7 @@ impl<'a> Builder<'a> {
                 Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
                 Some(name) if !yes && name.starts_with("Don’t Allow") => if item.str("code").is_empty() { "Not allowed" } else { "Not allowed:" }.into(),
                 Some(name) if !yes && !item.str("code").is_empty() => format!("{name}:"),
+                Some(name) if yes => super::standing::given(name),
                 Some(name) => name.to_owned(),
                 None => "Answered".into(),
             }
@@ -1152,9 +1153,15 @@ impl<'a> Builder<'a> {
             None if of_trust(item) => one.as_str(),
             None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
         };
-        let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
-        let code = if item.j.flag("drawn") { code.trim_end_matches('␊').to_owned() } else { code };
-        ran::Answer { said, code, by: self.signed(answer.str("by").unwrap_or_default()), yes }
+        // Of several lines the first: all of it opens with a press.
+        let line = text::as_is(line);
+        let mut lines = line.lines();
+        let first = lines.next().unwrap_or_default().trim_end_matches('␊').trim_end();
+        let code = if lines.any(|more| !more.trim().is_empty()) { format!("{first} …") } else { first.to_owned() };
+        // Whose it was, where a sub-agent asked.
+        let whose = item.inside.as_ref().and_then(|step| self.c.get(step)).filter(|step| is_agent(step)).map(|step| text::as_is(step.str("what"))).filter(|whose| !whose.is_empty());
+        let by = [whose, Some(self.signed(answer.str("by").unwrap_or_default())).filter(|by| !by.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        ran::Answer { said, code, by, yes }
     }
 
     /// The items of a turn that runs, or of one opened: what was said and asked
@@ -1165,14 +1172,15 @@ impl<'a> Builder<'a> {
         // Only what was said: no step, no thought, no plan; but a step the
         // person opened, from the strip of what goes on by itself.
         if opened.shows == Steps::Messages {
-            let shown = inside.iter().copied().filter(|i| i.inside.is_none() && (!is_step(i) && i.kind != "plan" || i.kind == "step" && opened.steps.contains(&i.id)));
+            let shown = inside.iter().copied().filter(|i| refused(i) || i.inside.is_none() && (!is_step(i) && i.kind != "plan" || i.kind == "step" && opened.steps.contains(&i.id)));
             for item in shown.collect::<Vec<&'a Item>>() {
                 self.item(item, 0);
             }
             return;
         }
         let drawn = |item: &&'a Item| match item.kind.as_str() {
-            _ if item.inside.is_some() => false,
+            // What was not allowed was the person's, whoever asked for it.
+            _ if item.inside.is_some() => refused(item),
             // While it runs, its list is over the field.
             "plan" => !live,
             // A finished thought of under five seconds is no line of its own
@@ -1185,14 +1193,15 @@ impl<'a> Builder<'a> {
             "user" => item.str("state") != "waiting",
             _ => true,
         };
-        let own: Vec<&'a Item> = inside.iter().copied().filter(drawn).collect();
+        let own = self.under_its_line(inside.iter().copied().filter(drawn));
+        let last = own.iter().rposition(|item| item.inside.is_none()).map_or(0, |k| k + 1);
         let goes_on: Vec<bool> = own.iter().map(|item| self.goes_on(item)).collect();
         let stretches = (0..own.len()).filter(|&k| goes_on[k] && (k == 0 || !goes_on[k - 1])).count();
         let mut k = 0;
         while k < own.len() {
             let end = k + goes_on[k..].iter().take_while(|goes_on| **goes_on).count();
             if end > k {
-                self.stretch(&own[k..end], live && end == own.len(), !live && stretches == 1);
+                self.stretch(&own[k..end], live && end == last, !live && stretches == 1);
                 k = end;
                 continue;
             }
@@ -1205,6 +1214,27 @@ impl<'a> Builder<'a> {
             self.item(own[k], 0);
             k += 1;
         }
+    }
+
+    /// The rows of a turn in their order, but what the person did not allow a
+    /// sub-agent stands under what that is a line of, whose other steps are
+    /// inside it, and parts no steps or sub-agents that stand together.
+    fn under_its_line(&self, rows: impl Iterator<Item = &'a Item>) -> Vec<&'a Item> {
+        let mut own: Vec<&'a Item> = Vec::new();
+        let mut theirs: Vec<&'a Item> = Vec::new();
+        for item in rows {
+            if item.inside.is_some() {
+                theirs.push(item);
+                continue;
+            }
+            let together = |was: &&'a Item| is_agent(was) && is_agent(item) || self.goes_on(was) && self.goes_on(item);
+            if !own.last().is_some_and(together) {
+                own.append(&mut theirs);
+            }
+            own.push(item);
+        }
+        own.append(&mut theirs);
+        own
     }
 
     fn item(&mut self, item: &'a Item, depth: usize) {
@@ -1809,6 +1839,14 @@ fn decided(item: &Item) -> bool {
     item.kind == "ask" && item.str("of") == "choose" && item.str("state") == "answered" && item.j.get("answer").is_some_and(|a| a.get("answers").is_some())
 }
 
+/// What the person did not allow: it stays in sight as well, also what a
+/// sub-agent asked for. A no to a plan, or to trust in a folder, is said by
+/// what comes of it.
+fn refused(item: &Item) -> bool {
+    let no = |chosen: &str| item.j.arr("choices").iter().any(|choice| choice.str("id") == Some(chosen) && choice.flag("no"));
+    item.kind == "ask" && item.str("of") == "allow" && item.str("state") == "answered" && item.str("plan").is_empty() && !of_trust(item) && item.j.get("answer").and_then(|answer| answer.str("choice")).is_some_and(no)
+}
+
 /// What was answered to one question of a card, in words: the marks in a
 /// choice's name are read, that its agent recommended it is left out, and a
 /// person's own words stand as they are.
@@ -2259,7 +2297,7 @@ mod tests {
             [
                 "[allowed] Allowed git push · you, here",
                 "[refused] Not allowed: rm -rf target · you, on Ada’s iPhone",
-                "[allowed] Always Allow npm test in This Chat · you, on Ada’s iPhone",
+                "[allowed] Allowed npm test in this chat · you, on Ada’s iPhone",
                 "[allowed] Allowed Preview",
                 "[refused] Not allowed: git fetch · you, on Ada’s iPhone",
                 "Ran with Full Access.",
@@ -2375,6 +2413,31 @@ mod tests {
             assert_eq!(said("", name), ["Not allowed · you, on Ada"]);
         }
         assert_eq!(said(command, "Keep It"), ["Keep It: rm -rf target · you, on Ada"]);
+    }
+
+    /// What the person did not allow stays in sight, whatever is shown of the
+    /// steps, while the turn runs as once it is folded: also what a sub-agent
+    /// asked for, whose other steps are inside it, right under its line.
+    #[test]
+    fn what_was_not_allowed_stays_in_sight() {
+        let step = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t",{more}}}"#);
+        let ask = |id: &str, at: usize, of: &str, choice: &str| format!(r#"{{"id":"{id}","kind":"ask","turn":"t","at":{at},{of}"of":"allow","state":"answered","title":"Run this command?","code":"make {id}","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"Don’t Allow","no":true}}]}}"#);
+        let told = |ends: &str| {
+            let agents = ["s1", "s2", "s3"].map(|id| step(id, &format!(r#""at":3,"verb":"agent","title":"Asked a sub-agent","what":"Look at {id}","state":"done""#))).join(",");
+            let asks = [ask("a1", 4, r#""in":"s1","#, "no"), ask("a2", 5, r#""in":"s2","#, "yes"), ask("a3", 7, "", "no"), ask("a4", 8, "", "yes")].join(",");
+            let run = step("r1", r#""at":6,"verb":"run","title":"Ran","what":"ls","state":"done""#);
+            format!(r#"{{"n":1,"set":[{{"id":"u","kind":"user","at":1,"text":"Go","state":"sent"}},{{"id":"t","kind":"turn","at":2,"began":0{ends}}},{agents},{asks},{run},{{"id":"x","kind":"text","turn":"t","at":9,"text":"Done."}}]}}"#)
+        };
+        for shows in [Steps::Everything, Steps::HideWorked, Steps::Messages] {
+            for ends in ["", r#","ms":9000,"end":"done""#] {
+                let opened = Opened { shows, ..Opened::default() };
+                let built = build(&conversation(&[&told(ends)]), &mut Cache::default(), &opened, 700., 0.);
+                let said: Vec<String> = built.rows.iter().filter(|row| matches!(row.body, Body::Answered { .. })).map(words).collect();
+                let stays = ["Not allowed: make a1 · Look at s1 · you, on Ada", "Not allowed: make a3 · you, on Ada"];
+                assert_eq!(said.iter().filter(|said| said.starts_with("Not")).collect::<Vec<_>>(), stays, "{shows:?} {ends}");
+                assert!(!said.iter().any(|said| said.contains("make a2")), "{said:?}");
+            }
+        }
     }
 
     #[test]

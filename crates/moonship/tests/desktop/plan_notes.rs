@@ -68,7 +68,7 @@ fn notes_on_the_lines_of_a_plan_go_with_keep_planning() {
     let host = Client::new();
     let (id, mut app) = asked(&host);
     // Without notes the card is as it always was.
-    assert_eq!(choices(&mut app), ["Yes, Go Ahead (main)", "Keep Planning…"]);
+    assert_eq!(choices(&mut app), ["Yes, Go Ahead (main)", "Keep Planning"]);
     // Each line has the gutter beside it, of a list, of code and of a table;
     // a blank one, a fence and a table's rule have none.
     let lines: Vec<String> = app.scene().lines().filter_map(|l| l.strip_prefix("talk-plan-line ")).map(|l| l.split(' ').next().unwrap().to_owned()).collect();

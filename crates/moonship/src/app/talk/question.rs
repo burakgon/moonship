@@ -16,7 +16,7 @@ use super::markdown::{self, Span};
 use super::model::Item;
 use super::preview::{Moved, Preview, Shows};
 use super::text::Ink;
-use super::{lead, preview, sending, text};
+use super::{lead, preview, sending, text, whose};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -141,6 +141,9 @@ const WAITS_HERE: &str = "Your message waits its turn: it goes once this questio
 /// its choices, and the box that shows them, where something does.
 pub struct Laid {
     title: Vec<(f64, text::Laid)>,
+    /// How far down the line begins that says whose it is, where a sub-agent
+    /// asks: right under the first part.
+    whose: Option<f64>,
     choices: Vec<Choice>,
     shows: Option<Shows>,
 }
@@ -287,9 +290,13 @@ fn beside_title(aside: Option<&str>) -> f64 {
 }
 
 impl Laid {
-    /// `aside` says which of several it is.
-    pub fn of(q: &J, aside: Option<&str>, width: f64) -> Laid {
-        let title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
+    /// `aside` says which of several it is, `whose` that it is a sub-agent's.
+    pub fn of(q: &J, aside: Option<&str>, whose: bool, width: f64) -> Laid {
+        let mut title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
+        let whose = whose.then(|| {
+            title.iter_mut().skip(1).for_each(|(y, _)| *y += whose::HIGH);
+            title.first().map_or(0., |(y, part)| y + part.height)
+        });
         let shows = Shows::of(q, width - 32.);
         let room = shows.map_or(width - 32., |shows| shows.rows(width - 32.)) + 32. - BESIDE;
         let choices = q
@@ -318,12 +325,13 @@ impl Laid {
                 Choice { name, about, beside, mark, named: high }
             })
             .collect();
-        Laid { title, choices, shows }
+        Laid { title, whose, choices, shows }
     }
 
     /// How high what is asked is.
     fn high(&self) -> f64 {
-        self.title.last().map_or(0., |(y, part)| y + part.height).max(20.)
+        let asked = self.title.last().map_or(0., |(y, part)| y + part.height);
+        asked.max(self.whose.map_or(0., |y| y + whose::HIGH)).max(20.)
     }
 
     /// How high choice `n`'s row is.
@@ -939,7 +947,8 @@ impl Talk {
         let Some(asking) = &self.asking else { return };
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
         let aside = aside_of(ask, asking.question, width, false);
-        let laid = Laid::of(q, aside.as_deref(), width);
+        let whose = whose::of(ask);
+        let laid = Laid::of(q, aside.as_deref(), whose.is_some(), width);
         let choices = q.arr("choices");
         let shown = Shows::shown(choices, asking.looked);
         let mut moved = asking.moved.to((asking.question, shown));
@@ -1002,6 +1011,13 @@ impl Talk {
             for (line, run) in part.lines.iter().flat_map(|line| line.runs.iter().map(move |run| (line, run))) {
                 let Some(to) = run.link.as_ref().filter(|to| !to.is_empty()) else { continue };
                 press(Pick::Link(to.clone()), run.x, line.y, run.width, line.height);
+            }
+        }
+        if let Some((y, whose)) = laid.whose.zip(whose.as_ref()) {
+            let row = Rect { x: inner.x + px(26.), y: title_y + px(y), width: inner.width - px(26.), height: px(whose::HIGH) };
+            let pressed = meet(whose::paint(p, t, row, whose, hover == Some(Pick::Whose)), if moves { inside } else { card });
+            if whose.1 && pressed.height > 0 {
+                hits.push((Pick::Whose, pressed));
             }
         }
         if cut.is_some() && !moves {
@@ -1154,7 +1170,7 @@ mod tests {
         assert_eq!(aside_of(&ask(r#","number":2,"count":3,"cards":2"#), 0, 700., false).as_deref(), Some("Layout · 2 of 3"));
         assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400., false).as_deref(), Some("1 of 2"));
         let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
-        let laid = Laid::of(&q, None, 700.);
+        let laid = Laid::of(&q, None, false, 700.);
         assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");
         assert!(laid.title[0].1.lines[0].runs.iter().any(|run| run.code && run.text == "draw.rs"));
         assert!(laid.title.len() == 2 && words(&laid.title[1].1).contains("in two") && laid.high() > 40.);

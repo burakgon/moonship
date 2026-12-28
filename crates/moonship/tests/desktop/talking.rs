@@ -4216,6 +4216,55 @@ fn a_command_is_shown_as_it_is_whole_and_wrapped_and_a_no_needs_no_reading() {
     until(|| answer_of(&host, &id, "i3").is_some_and(|a| a.contains(r#""choice":"deny""#)));
 }
 
+/// A permission in few words of its own: what will be run, for what, and for
+/// which sub-agent, whose step a press on that line opens; a yes for this
+/// once, one that allows more by what it allows, all that the agent says of
+/// it beside, and a no that promises no further step. Refused, it stays in
+/// sight, also once the turn is over and folded, and nothing waits any more.
+#[test]
+fn a_permission_says_what_for_and_whose_it_is_and_a_no_stays_in_sight() {
+    let host = Client::new();
+    let whole = "Yes, and don't ask again for rm -rf dist and ./build.sh --production commands in /w/somewhere/far/hava-durumu";
+    let ask = format!(
+        r#"{{"id":"a1","kind":"ask","turn":"t1","in":"s1","of":"allow","title":"Run this command?","code":"rm -rf dist\n./build.sh --production","why":"For a sub-agent: Check the build\nRemove what was built\nRuns outside the sandbox.","choices":[{{"id":"1","name":"Allow","main":true}},{{"id":"2","name":"{whole}","standing":true}},{{"id":"3","name":"Don’t Allow","no":true}}],"state":"open"}}"#
+    );
+    let script = format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue","steer"],"form":"chat"}}}}
+{{"after":0,"set":[{{"id":"u0","kind":"user","text":"Begin","files":[],"state":"sent"}},{{"id":"t0","kind":"turn","end":"done","ms":2000}},{{"id":"x0","kind":"text","turn":"t0","text":"I begin."}},{{"id":"u1","kind":"user","text":"Build it anew","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":0}},{{"id":"s1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Check the build","state":"doing"}},{{"id":"s2","kind":"step","turn":"t1","in":"s1","verb":"read","title":"Read","what":"build.sh","state":"done"}}]}}
+{{"after":0,"hold":true,"set":[{ask}]}}
+{{"after":0,"set":[{{"id":"s1","kind":"step","turn":"t1","verb":"agent","title":"Asked a sub-agent","what":"Check the build","state":"done","ms":3000}},{{"id":"x1","kind":"text","turn":"t1","text":"Then it stays as it is."}},{{"id":"t1","kind":"turn","end":"done","ms":5000}}]}}
+"#
+    );
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-whose a1 0 0 0 0 For a sub-agent: Check the build (leads there)\n");
+    // What it says is told before it was drawn.
+    see(&mut app, "\ntalk-card choice-1 ");
+    let scene = app.scene();
+    let said: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-choice")).collect();
+    let told = format!("talk-choice-whole 2 0 0 0 0 {whole}");
+    assert_eq!((said.len(), said[0], said[2], said[3]), (4, "talk-choice 1 0 0 0 0 Allow Once (main)", told.as_str(), "talk-choice 3 0 0 0 0 Don’t Allow"));
+    // How many of its commands it names goes by how wide the letters are.
+    let named = said[1].strip_prefix("talk-choice 2 0 0 0 0 Always for rm -rf dist and ").unwrap_or_default();
+    assert!(matches!(named, "./build.sh --production" | "more"), "{}", said[1]);
+    let row = ["1", "2", "3"].map(|choice| rect_of(&scene, &format!("talk-card choice-{choice} "))[1]);
+    assert!(row[0] == row[1] && row[1] == row[2], "{scene}");
+    let mark = |scene: &str| scene.lines().find(|line| line.starts_with("talk-mark u1/")).unwrap_or_default().ends_with(" asked");
+    assert!(mark(&scene) && !scene.contains("\ntalk-step s2 "), "{scene}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    app.click("talk-card whose");
+    see(&mut app, "\ntalk-step s2 ");
+    assert_eq!(answer_of(&host, &id, "a1"), None);
+    app.click("talk-card choice-3");
+    see(&mut app, "\ntalk-text x1 ");
+    see(&mut app, "Not allowed: rm -rf dist … · Check the build · you, here");
+    until(|| app.scene().contains(" Worked for 5 s"));
+    let scene = app.scene();
+    assert!(scene.contains("\ntalk-answered a1 ") && !scene.contains("\ntalk-step s1 ") && !mark(&scene), "{scene}");
+}
+
 #[test]
 fn find_looks_in_the_whole_chat_and_opens_what_folds_the_match() {
     let host = Client::new();

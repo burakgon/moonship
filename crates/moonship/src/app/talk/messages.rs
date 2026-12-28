@@ -39,7 +39,7 @@ const NOTCH: f64 = 24.;
 const ASKS: u8 = 30;
 
 /// A message that is held: where its row is in the feed, and whether the
-/// agent asked something in the turn it began.
+/// agent waits for an answer in the turn it began.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Said {
     pub id: String,
@@ -102,13 +102,14 @@ impl Messages {
 
 /// The person's messages in the feed, where their rows are.
 pub fn held(conv: &Conversation, built: &Built) -> Vec<Said> {
-    // A turn with a question in it: the message that began it is marked.
+    // A turn with a question that waits for an answer: the message that
+    // began it is marked. Once it has one there is nothing to look for.
     let mut asked = HashSet::new();
     let mut last: Option<&str> = None;
     for item in &conv.items {
         match item.kind.as_str() {
             "user" => last = Some(item.id.as_str()),
-            "ask" => {
+            "ask" if item.str("state") == "open" => {
                 if let Some(id) = last {
                     asked.insert(id);
                 }
@@ -431,6 +432,20 @@ mod tests {
     #[test]
     fn the_card_shows_as_many_either_way_and_at_an_end_more_of_the_other_side() {
         assert_eq!([shown(20, 40), shown(0, 40), shown(39, 40), shown(1, 3)], [17..24, 0..7, 33..40, 0..3]);
+    }
+
+    /// The mark of a message is that of one that waits for its person only
+    /// while something of what it began does.
+    #[test]
+    fn a_message_is_marked_while_what_it_began_waits_for_an_answer() {
+        let marks = |state: &str| {
+            let mut conv = Conversation::default();
+            conv.apply(&J::parse(r#"{"hello":1,"epoch":"e"}"#).unwrap());
+            conv.apply(&J::parse(&format!(r#"{{"n":1,"set":[{{"id":"u1","kind":"user","at":1,"text":"Go","state":"sent"}},{{"id":"t1","kind":"turn","at":2,"began":1}},{{"id":"a1","kind":"ask","turn":"t1","at":3,"of":"allow","state":"{state}","title":"Run this command?"}},{{"id":"u2","kind":"user","at":4,"text":"On","state":"sent"}}]}}"#)).unwrap());
+            let built = super::super::feed::build(&conv, &mut Default::default(), &Default::default(), 700., 0.);
+            held(&conv, &built).iter().map(|said| said.asked).collect::<Vec<_>>()
+        };
+        assert_eq!([marks("open"), marks("answered"), marks("gone")], [[true, false], [false, false], [false, false]]);
     }
 
     #[test]

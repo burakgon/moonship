@@ -8,7 +8,7 @@ use super::answers::{AGAIN, LINGERS};
 use super::in_turn::InTurn;
 use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
-use super::{sending, text};
+use super::{sending, standing, text};
 use super::model::{Conversation, Host, Item};
 use super::view::{COPY_AGAIN, TERMINAL, Talk, Want};
 use crate::app::{
@@ -78,6 +78,8 @@ pub enum Pick {
     Copy(String),
     /// The agent's own program, to sign in in.
     SignIn,
+    /// To the step of the sub-agent that asks.
+    Whose,
     /// A file that stayed behind on another computer, to be copied after a
     /// yes, by its place; and the list of them, opened or shut (0.50).
     Tick(usize),
@@ -230,9 +232,16 @@ pub struct Approval {
     beside: String,
     under: Vec<String>,
     folders: Vec<String>,
+    /// Whose it is, where a sub-agent asks, and whether that leads to its
+    /// step; and its reason, where that is short.
+    whose: Option<(String, bool)>,
+    says: Vec<String>,
     /// How many notes on its plan go with any answer, in words.
     goes: Vec<String>,
     pub code: Vec<String>,
+    /// A command's rows in the colours of a shell script, each as `code` has
+    /// it.
+    tones: Vec<text::Pieces>,
     /// It came cut, and the rest is on its way; what the agent says of
     /// having given only part.
     pub cut: bool,
@@ -240,7 +249,10 @@ pub struct Approval {
     /// An edit's rows, as an opened step's diff: a line's number and sign
     /// on its first row, and its words in the file's colours.
     diff: Vec<(String, i8, text::Pieces)>,
+    /// What else it says, or a long reason: under the command.
     why: Vec<String>,
+    /// What each answer's button says, with the key it names.
+    names: Vec<(String, &'static str)>,
     rows: Vec<Vec<usize>>,
     /// How high each row is: a long answer has more lines.
     tall: Vec<f64>,
@@ -263,6 +275,30 @@ fn edit_of(ask: &super::model::Item) -> Option<(&str, bool)> {
     edit.then_some((code, false))
 }
 
+/// The most lines of a reason under what is asked: a longer one stands under
+/// the command; how high the first is with the room over it, and each more.
+const SAYS_MOST: usize = 3;
+const SAYS: (f64, f64) = (21., 18.);
+
+/// The reason of a card in the lines that stand right under what it asks,
+/// `room` points wide, and in those under its command, `inner` points wide:
+/// what it is for is read first, and what else is said, as that it runs
+/// outside the sandbox, right before the answer. With no command between
+/// them all of it is one.
+fn reason(ask: &super::model::Item, room: f64, inner: f64) -> (Vec<String>, Vec<String>) {
+    let why = prose(ask.str("why"));
+    if why.trim().is_empty() {
+        return (vec![], vec![]);
+    }
+    let none = ask.str("code").is_empty() && ask.str("diff").is_empty();
+    let (first, rest) = if none { (&why[..], "") } else { why.split_once('\n').unwrap_or((&why, "")) };
+    let says = text::wrap_words(first, Style::Entry, room);
+    if says.len() > SAYS_MOST && !none {
+        return (vec![], text::wrap_words(&why, Style::Entry, inner));
+    }
+    (says, if rest.trim().is_empty() { vec![] } else { text::wrap_words(rest, Style::Entry, inner) })
+}
+
 /// Prose an agent wrote, as it is, its line breaks kept.
 pub(super) fn prose(text: &str) -> String {
     text::as_is(text).replace("␊\n", "\n")
@@ -278,7 +314,9 @@ impl Approval {
         let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room - counted);
         let one = |place: &str| text::as_is(place).replace("␊\n", "␊");
         let folders = folders_of(ask).map(one).collect::<Vec<_>>();
-        let place = if folders.is_empty() { one(ask.str("what")) } else { String::new() };
+        // The file of an edit; of a command the folder it runs in.
+        let place = [ask.str("what"), ask.str("stands")].into_iter().find(|place| !place.is_empty()).unwrap_or_default();
+        let place = if folders.is_empty() { one(place) } else { String::new() };
         let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) + counted <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
         let on = ask.str("on").to_owned();
@@ -294,6 +332,7 @@ impl Approval {
             under.extend(text::wrap_code(&of, Style::Message, room));
         }
         let mut changed = vec![];
+        let mut tones = vec![];
         let code = if let Some((source, numbered)) = edit_of(ask) {
             let mut path = ask.str("what");
             // The one file it changes stands over it, where that is what the
@@ -329,18 +368,16 @@ impl Approval {
         } else if ask.str("code").is_empty() {
             vec![]
         } else {
-            // Where the breaks are only the screen's that showed it, no sign
-            // says that they belong to the command.
-            let code = text::as_is(ask.str("code"));
-            text::wrap_code(&if ask.j.flag("drawn") { code.replace("␊\n", "\n") } else { code }, Style::Diff, inner - 24.)
+            tones = super::asked::rows(&ask.j, inner - 24.);
+            tones.iter().map(|row| row.iter().map(|(words, _)| words.as_str()).collect()).collect()
         };
-        let why = if ask.str("why").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("why")), Style::Entry, inner) };
+        let (says, why) = reason(ask, room, inner);
         let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
         let goes = ask.j.num("notes").map(|notes| if notes == 1. { "1 note goes with your answer".to_owned() } else { format!("{notes} notes go with your answer") });
         let goes = goes.map_or_else(Vec::new, |goes| text::wrap_words(&goes, Style::Message, inner - GOES_IN));
-        let rows = allow_rows(ask, inner);
-        let names = choices_of(ask);
-        let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
+        let names = names(ask, inner);
+        let rows = allow_rows(&choices_of(ask), &names, inner);
+        let lines = |n: &usize| names.get(*n).map_or(1, |(name, _)| name_lines(name, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
         let ticks = ask.j.arr("ticks").iter().map(|tick| {
             let pick = tick.num("n").map_or(Pick::Ticks, |n| Pick::Tick(n as usize));
@@ -356,7 +393,7 @@ impl Approval {
             (pick, format!("{before}{path}{between}{folder}{after}"), tick.flag("on"))
         });
         let ticks = ticks.collect();
-        Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall, ticks }
+        Approval { title, beside, under, folders, whose: super::whose::of(ask), says, goes, code, tones, cut: ask.j.flag("cut"), partial, diff: changed, why, names, rows, tall, ticks }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -368,7 +405,10 @@ impl Approval {
     /// How far down the card its command's box begins, in points.
     fn code_at(&self) -> f64 {
         let goes = if self.goes.is_empty() { 0. } else { GOES.0 + GOES.1 + GOES.2 * (self.goes.len() - 1) as f64 };
-        15. + 20. * self.title.len() as f64 + if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 } + goes + 11.
+        let under = if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 };
+        let whose = if self.whose.is_some() { super::whose::HIGH } else { 0. };
+        let says = if self.says.is_empty() { 0. } else { SAYS.0 + SAYS.1 * (self.says.len() - 1) as f64 };
+        15. + 20. * self.title.len() as f64 + under + whose + says + goes + 11.
     }
 
     /// How high it is with `shown` rows of its command in sight, in points.
@@ -557,6 +597,11 @@ impl Talk {
         };
         if of_trust(ask) {
             self.told_of_trust(&mut shown.to_mut().j);
+        }
+        self.tell_whose(&mut shown);
+        // Where a command runs, as its program tells it.
+        if let Some(folder) = ask.j.str("where").filter(|folder| !folder.is_empty() && ask.str("what").is_empty()) {
+            shown.to_mut().j.set("stands", self.conv.host.short(folder));
         }
         // The others that wait behind it.
         let cards = self.conv.state.arr("asks").len();
@@ -749,6 +794,23 @@ impl Talk {
         self.ask_shown().map(|ask| choices_of(&ask)).unwrap_or_default()
     }
 
+    /// What the button of an answer leaves out, for its tip: all that the
+    /// agent says of it, and the rules it adds, as the agent has them.
+    pub(super) fn choice_tip(&self, id: &str) -> Option<String> {
+        let ask = self.ask_shown()?;
+        let choice = ask.j.arr("choices").iter().find(|choice| choice.str("id") == Some(id))?;
+        let at = choices_of(&ask).iter().position(|choice| choice.0 == id)?;
+        let whole = prose(choice.str("name")?);
+        let shown = names(&ask, self.card_width.get() - 32.).get(at)?.0.clone();
+        let about = choice.str("about").map(prose).filter(|about| !about.trim().is_empty() && !whole.contains(about.as_str()));
+        let same = |words: &str| words.trim_end_matches('…').eq_ignore_ascii_case(&shown);
+        match about {
+            Some(about) if same(&whole) => Some(about),
+            Some(about) => Some(format!("{whole}\n{about}")),
+            None => Some(whole).filter(|whole| !same(whole) && shown != "Allow Once"),
+        }
+    }
+
     /// Whether the card has a "no" that words can go with: what only its
     /// Terminal answers has none, and words wait for the turn's end.
     pub fn refusable(&self) -> bool {
@@ -789,7 +851,7 @@ impl Talk {
     /// Whether a press on `pick` now is for the card as it is: not for the
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
-        let elsewhere = matches!(pick, Pick::SignIn | Pick::Link(_) | Pick::Copy(_)) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
+        let elsewhere = matches!(pick, Pick::SignIn | Pick::Link(_) | Pick::Copy(_) | Pick::Whose) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
         // Back twice goes back by two, and a step is where it was.
         elsewhere || !self.on_its_way() && !self.under_the_press() && (matches!(pick, Pick::Back | Pick::Step(_)) || !self.just_came())
     }
@@ -827,6 +889,7 @@ impl Talk {
             Pick::SignIn => {
                 self.ask(J::obj().with("do", "form").with("form", "terminal"));
             }
+            Pick::Whose => self.go_to_whose(),
             Pick::Ticks => {
                 if let Some(a) = &mut self.asking {
                     a.listed = !a.listed;
@@ -1025,6 +1088,19 @@ impl Talk {
                     }
                     at += px(18. * a.under.len() as f64);
                 }
+                if let Some(whose) = &a.whose {
+                    let pressed = super::whose::paint(p, t, Rect { y: at, height: px(super::whose::HIGH), ..line(0, 20.) }, whose, hover == Some(Pick::Whose));
+                    if whose.1 && seen(pressed).height > 0 {
+                        hits.push((Pick::Whose, seen(pressed)));
+                    }
+                    at += px(super::whose::HIGH);
+                }
+                if !a.says.is_empty() {
+                    for (k, words) in a.says.iter().enumerate() {
+                        p.text(Rect { y: at + px(SAYS.0 - SAYS.1 + SAYS.1 * k as f64), ..line(0, 18.) }, words, Style::Entry, Align::Start, c.secondary);
+                    }
+                    at += px(SAYS.0 + SAYS.1 * (a.says.len() - 1) as f64);
+                }
                 if !a.goes.is_empty() {
                     let row = Rect { x: inner.x + px(1.), y: at + px(GOES.0), width: px(12.), height: px(GOES.1) };
                     p.sized(row, Icon::Chat, 12., c.secondary);
@@ -1060,7 +1136,7 @@ impl Talk {
                                 p.text(Rect { x: r.x + px(40.), width: px(12.), ..r }, mark, Style::Diff, Align::Start, c.secondary);
                                 text::paint_pieces(p, t, pieces, Style::Diff, Rect { x: r.x + px(DIFF_TEXT), width: r.width - px(DIFF_TEXT), ..r });
                             }
-                            None => text::paint_pieces(p, t, &text::named_pieces(&a.code[k]), Style::Diff, r),
+                            None => a.tones.get(k).into_iter().for_each(|row| text::paint_pieces(p, t, row, Style::Diff, r)),
                         }
                     }
                     p.marks.push(Mark::Clip(cut_to));
@@ -1114,28 +1190,35 @@ impl Talk {
                     }
                 }
                 // The buttons at the foot, side by side: the main one first,
-                // the no last; when they do not go on one row, the main one
-                // and the no, and the others under them.
+                // the no last, and the way to the Terminal, which is no
+                // answer, at the far end; when they do not go on one row, the
+                // main one and the no, and the others under them.
                 let choices = choices_of(&ask);
                 let mut top = f64::from(card.height) / scale - 14. - a.buttons();
                 let wrapped = a.rows.len() > 1;
-                let no = |n: &usize| choices.get(*n).is_some_and(|c| c.3 && !c.2);
+                let place = |n: &usize| choices.get(*n).map_or(0, |c| if c.0 == TERMINAL && !c.2 { 2 } else { usize::from(c.3 && !c.2) });
                 for (ns, tall) in a.rows.iter().zip(&a.tall) {
                     let row = Rect { x: inner.x, y: card.y + px(top), width: inner.width, height: px(*tall) };
                     top += tall + 8.;
                     let mut x = row.x;
-                    let order: Vec<usize> = if wrapped { ns.clone() } else { ns.iter().filter(|n| !no(n)).chain(ns.iter().filter(|n| no(n))).copied().collect() };
+                    let mut order = ns.clone();
+                    if !wrapped {
+                        order.sort_by_key(place);
+                    }
                     for n in order {
                         let Some(choice) = choices.get(n) else { continue };
-                        let ((name, key), id, main) = (said_on(&ask, choice), choice.0.clone(), choice.2);
-                        let w = px(button_width(&name, key, main)).min(row.width);
-                        let b = Rect { x, width: w, ..row };
+                        let ((name, key), id, main) = (&a.names[n], choice.0.clone(), choice.2);
+                        let w = px(button_width(name, key, main)).min(row.width);
+                        let apart = !wrapped && !main && id == TERMINAL;
+                        let b = Rect { x: if apart { x.max(row.x + row.width - w) } else { x }, width: w, ..row };
                         // It has no key while that sends what is written, or
                         // keeps a note: the button keeps its place, and says
                         // nothing untrue. Nor where there is no room for more
                         // than its name.
-                        let key = if self.allow_key_sends() || self.writes_note() || button_width(&name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
-                        button(p, t, b, &name, key, if main { Kind::Main } else { Kind::Plain }, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
+                        let key = if self.allow_key_sends() || self.writes_note() || button_width(name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
+                        // The way to the Terminal is no answer.
+                        let kind = if main { Kind::Main } else if id == TERMINAL { Kind::Quiet } else { Kind::Plain };
+                        button(p, t, b, name, key, kind, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
                         let pressed = seen(b);
                         if pressed.height > 0 {
                             hits.push((Pick::Choice(id), pressed));
@@ -1167,6 +1250,9 @@ impl Talk {
             let _ = writeln!(out, "talk-ask {} 0 0 0 0 {} {} question {} at {} chosen {} guarded {}", ask.id, ask.str("of"), ask.str("title"), question + 1, at, chosen, self.held_back());
             if self.folded() {
                 let _ = writeln!(out, "talk-folded {} 0 0 0 0", ask.id);
+            }
+            if let Some((whose, leads)) = self.ask_shown().as_deref().and_then(super::whose::of) {
+                let _ = writeln!(out, "talk-whose {} 0 0 0 0 {whose}{}", ask.id, if leads { " (leads there)" } else { "" });
             }
             if ask.str("of") == "choose" {
                 if let Some(aside) = aside_of(ask, question, self.card_width.get(), self.folded()) {
@@ -1208,8 +1294,12 @@ impl Talk {
             for (pick, words, on) in self.approval().into_iter().flat_map(|approval| approval.ticks) {
                 let _ = writeln!(out, "talk-tick {} 0 0 0 0 {} {words}", if let Pick::Tick(n) = pick { (n + 1).to_string() } else { "all".to_owned() }, if on { "on" } else { "off" });
             }
-            for choice in choices_of(&ask) {
-                let _ = writeln!(out, "talk-choice {} 0 0 0 0 {}{}", choice.0, said_on(&ask, &choice).0, if choice.2 { " (main)" } else { "" });
+            let names = names(&ask, self.card_width.get() - 32.);
+            for (choice, (name, _)) in choices_of(&ask).iter().zip(names) {
+                let _ = writeln!(out, "talk-choice {} 0 0 0 0 {name}{}", choice.0, if choice.2 { " (main)" } else { "" });
+                if let Some(whole) = self.choice_tip(&choice.0) {
+                    let _ = writeln!(out, "talk-choice-whole {} 0 0 0 0 {}", choice.0, whole.replace('\n', "⏎"));
+                }
             }
         }
         if let Some(r) = self.card_rect {
@@ -1235,6 +1325,7 @@ impl Talk {
                 Pick::Link(to) => format!("link {to}"),
                 Pick::Copy(_) => "copy".into(),
                 Pick::SignIn => "sign-in".into(),
+                Pick::Whose => "whose".into(),
                 Pick::Tick(n) => format!("tick-{}", n + 1),
                 Pick::Ticks => "ticks".into(),
             };
@@ -1260,16 +1351,32 @@ pub fn of_trust(ask: &super::model::Item) -> bool {
     ask.j.flag("trust")
 }
 
-/// A no that can have words with it says so by its ellipsis.
-fn no_name(ask: &super::model::Item, name: &str) -> String {
-    let name = name.trim_end_matches('…');
-    if of_trust(ask) { name.to_owned() } else { format!("{name}…") }
+/// What the button of each of its answers says, in a card with `width` points
+/// for them, and the key it names: short words, for an agent names what allows
+/// more than this once in a sentence. Where they stand beside each other so,
+/// all that such an answer allows is named, else the first of it.
+fn names(ask: &super::model::Item, width: f64) -> Vec<(String, &'static str)> {
+    let choices = choices_of(ask);
+    let of_plan = !ask.str("plan").is_empty() || ask.str("title") == "Start on this plan?";
+    let more = choices.iter().any(|(id, _, main, no)| !main && !no && id != TERMINAL);
+    let said = |most: usize| {
+        let name = |(_, name, main, no): &(String, String, bool, bool)| match (*main, *no) {
+            // The one beside it allows more.
+            (true, _) if more && name == "Allow" => "Allow Once".to_owned(),
+            // It asks for nothing before it is given.
+            (_, true) => name.trim_end_matches('…').to_owned(),
+            _ if of_plan => standing::of_plan(name),
+            _ => standing::short(name, most),
+        };
+        choices.iter().map(|choice| (name(choice), if choice.2 { ALLOW_KEY } else { "" })).collect::<Vec<_>>()
+    };
+    let long = said(standing::LONG);
+    if beside(&long) <= width { long } else { said(standing::SHORT) }
 }
 
-/// What the button of one of its answers says, and the key it names. A no
-/// that is the main one, with notes on a plan, has its words already.
-fn said_on(ask: &super::model::Item, (_, name, main, no): &(String, String, bool, bool)) -> (String, &'static str) {
-    if *no && !main { (no_name(ask, name), "") } else { (name.clone(), if *main { ALLOW_KEY } else { "" }) }
+/// How wide buttons are beside each other.
+fn beside(names: &[(String, &'static str)]) -> f64 {
+    names.iter().map(|(name, key)| button_width(name, key, false)).sum::<f64>() + 7. * names.len().saturating_sub(1) as f64
 }
 
 /// How high a card is for a column `width` points wide, with room for
@@ -1287,7 +1394,7 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     let at = asking.map_or(0, |a| a.question);
     let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
     let foot = asking.and_then(|a| InTurn::of(ask, a, width)).map_or(0., |in_turn| in_turn.high());
-    Laid::of(&question, aside_of(ask, at, width, false).as_deref(), width).height(said_lines(asking, width).len(), foot)
+    Laid::of(&question, aside_of(ask, at, width, false).as_deref(), super::whose::of(ask).is_some(), width).height(said_lines(asking, width).len(), foot)
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main
@@ -1305,16 +1412,11 @@ pub(super) fn choices_of(ask: &super::model::Item) -> Vec<(String, String, bool,
 /// An approval's buttons in rows, `width` points wide: on one row while
 /// they go on it; else the main one and the "no" first, each on a row of
 /// its own where they do not go on one, and the others on rows under them.
-fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
-    let choices = choices_of(ask);
-    let wide = |n: usize| {
-        let (name, key) = said_on(ask, &choices[n]);
-        button_width(&name, key, choices[n].2)
-    };
+fn allow_rows(choices: &[(String, String, bool, bool)], names: &[(String, &'static str)], width: f64) -> Vec<Vec<usize>> {
+    let wide = |n: usize| button_width(&names[n].0, names[n].1, choices[n].2);
     let ends: Vec<usize> = (0..choices.len()).filter(|n| choices[*n].2 || choices[*n].3).collect();
     let others: Vec<usize> = (0..choices.len()).filter(|n| !ends.contains(n)).collect();
-    let all: f64 = (0..choices.len()).map(wide).sum::<f64>() + 7. * choices.len().saturating_sub(1) as f64;
-    if all <= width {
+    if beside(names) <= width {
         return vec![(0..choices.len()).collect()];
     }
     let both = ends.iter().map(|n| wide(*n)).sum::<f64>() + 7. * ends.len().saturating_sub(1) as f64;
@@ -1417,18 +1519,20 @@ pub(super) mod tests {
     #[test]
     fn a_long_answer_goes_on_in_its_button_and_what_only_the_screen_broke_has_no_sign() {
         let ask = |more: &str| {
-            let long = "Yes, and always allow access to /private/tmp/somewhere/quite/far/down/Developer/orbit from this project";
+            let long = "Yes, and let it write wherever it likes in the folders of this project until the end of the day";
             let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","state":"open","title":"Run this command?","code":"mkdir -p notes &&\n ls"{more},"choices":[{{"id":"1","name":"Allow","main":true}},{{"id":"2","name":"{long}","standing":true}},{{"id":"3","name":"Don’t Allow","no":true}}]}}"#)).unwrap();
             super::super::model::Item::of(j, 1).unwrap()
         };
         let wide = Approval::of(&ask(""), 1200.);
         assert_eq!((wide.rows.len(), &wide.tall[..]), (1, &[32.][..]));
         let narrow = Approval::of(&ask(""), 420.);
-        assert_eq!((narrow.rows.len(), &narrow.tall[..]), (2, &[32., 66.][..]));
+        let more = 17. * (name_lines(&narrow.names[1].0, 388.).len() - 1) as f64;
+        assert!(more > 0.);
+        assert_eq!((narrow.rows.len(), &narrow.tall[..]), (2, &[32., 32. + more][..]));
         assert!(narrow.code[0].ends_with('␊'), "{:?}", narrow.code);
-        // All that is drawn has its place: two lines of seventeen points more.
+        // All that is drawn has its place: each line is seventeen points more.
         let one = Approval { tall: vec![32., 32.], ..Approval::of(&ask(""), 420.) };
-        assert_eq!(narrow.height(2) - one.height(2), 34.);
+        assert_eq!(narrow.height(2) - one.height(2), more);
         let drawn = Approval::of(&ask(r#","drawn":true"#), 420.);
         assert_eq!(drawn.code, ["mkdir -p notes &&", " ls"]);
         // In a column too narrow for them side by side the yes and the no
@@ -1436,13 +1540,58 @@ pub(super) mod tests {
         assert_eq!(Approval::of(&ask(""), 191.).rows, [[0], [2], [1]]);
         for width in (120..700).step_by(7).map(f64::from) {
             let card = Approval::of(&ask(""), width);
-            let named = ["Allow", "", "Don’t Allow…"];
+            let named = ["Allow Once", "", "Don’t Allow"];
             for row in card.rows.iter().filter(|row| row.len() > 1) {
                 let used: f64 = row.iter().filter(|n| **n != 1).map(|n| button_width(named[*n], if *n == 0 { ALLOW_KEY } else { "" }, *n == 0) + 7.).sum();
                 assert!(used - 7. <= width - 32., "{width}: {row:?}");
             }
             assert_eq!(card.rows.iter().flatten().count(), 3, "{width}");
         }
+    }
+
+    /// What it is for is read right under what is asked, and what else is
+    /// said of it right before the answer; a long reason stays whole under
+    /// the command. The folder it runs in is beside what is asked.
+    #[test]
+    fn a_reason_is_read_before_the_command_and_what_else_is_said_before_the_answer() {
+        let card = |more: &str, width: f64| {
+            let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","state":"open","title":"Run this command?"{more},"choices":[{{"id":"1","name":"Allow","main":true}},{{"id":"3","name":"Don’t Allow","no":true}}]}}"#)).unwrap();
+            Approval::of(&super::super::model::Item::of(j, 1).unwrap(), width)
+        };
+        let two = card(r#","code":"rm -rf dist","why":"Remove what was built\nRuns outside the sandbox.""#, 700.);
+        assert_eq!((two.says.join("|"), two.why.join("|")), ("Remove what was built".to_owned(), "Runs outside the sandbox.".to_owned()));
+        let long = format!(r#","code":"rm -rf dist","why":"{}""#, "It is told at length. ".repeat(20));
+        assert_eq!((card(&long, 420.).says.len(), card(&long, 420.).why.len() > SAYS_MOST), (0, true));
+        // With nothing between them it is one.
+        let bare = card(r#","why":"It may then write in /srv.\nIt may then read /etc.""#, 700.);
+        assert_eq!((bare.says.len(), bare.why.len()), (2, 0));
+        let whose = card(r#","code":"ls","whose":"For a sub-agent: Survey","leads":true,"stands":"~/Developer/orbit""#, 700.);
+        assert_eq!((whose.whose, whose.beside.as_str(), whose.says.len()), (Some(("For a sub-agent: Survey".to_owned(), true)), "~/Developer/orbit", 0));
+        // Each line of it has its height.
+        let (none, some) = (card(r#","code":"ls""#, 700.), card(r#","code":"ls","whose":"For a sub-agent","why":"To see\nMore""#, 700.));
+        assert_eq!(some.height(1) - none.height(1), super::super::whose::HIGH + SAYS.0 + 8. + 18.);
+    }
+
+    /// Its answers are said in few words: the yes is for this once where
+    /// another allows more, what that allows is named, whole while all stand
+    /// beside each other, and none promises a step that does not come.
+    #[test]
+    fn the_answers_are_short_and_say_for_what() {
+        let several = "Yes, and don't ask again for rm -rf dist and ./build.sh --production commands in /private/tmp/labs/3/home/hava-durumu";
+        let ask = |choices: &str, more: &str| {
+            let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","state":"open","title":"Run this command?"{more},"choices":[{choices}]}}"#)).unwrap();
+            super::super::model::Item::of(j, 1).unwrap()
+        };
+        let said = |ask: &super::super::model::Item, width: f64| names(ask, width).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let (yes, no) = (r#"{"id":"1","name":"Allow","main":true}"#, r#"{"id":"3","name":"Don’t Allow","no":true}"#);
+        let three = ask(&format!(r#"{yes},{{"id":"2","name":"{several}","standing":true}},{no}"#), "");
+        assert_eq!(said(&three, 700.), ["Allow Once", "Always for rm -rf dist and ./build.sh --production", "Don’t Allow"]);
+        assert_eq!(said(&three, 420.), ["Allow Once", "Always for rm -rf dist and more", "Don’t Allow"]);
+        assert_eq!(said(&ask(&format!("{yes},{no}"), ""), 700.), ["Allow", "Don’t Allow"]);
+        let terminal = ask(&format!("{yes},{no}"), r#","action":{"id":"terminal","name":"Show Terminal"}"#);
+        assert_eq!(said(&terminal, 700.), ["Allow", "Don’t Allow", "Show Terminal"]);
+        let plan = ask(r#"{"id":"1","name":"Yes, and use auto mode","main":true},{"id":"2","name":"Yes, manually approve edits","standing":true},{"id":"3","name":"Keep Planning","no":true}"#, r#","plan":"p1""#);
+        assert_eq!(said(&plan, 700.), ["Yes, in Auto", "Yes, Ask Before Edits", "Keep Planning"]);
     }
 
     /// Several folders stand under the title, a line each: one too long for
@@ -1600,6 +1749,38 @@ pub(super) mod tests {
                 private.join(",")
             );
             tells(id, &card, "open")
+        }
+
+        /// What an answer's button leaves out is in its tip: all that the
+        /// agent says of it, and the rules it adds.
+        #[test]
+        fn what_a_button_leaves_out_is_in_its_tip() {
+            let mut talk = chat();
+            let whole = "Yes, and don't ask again for npm test commands in /w/orbit";
+            let choices = format!(r#"{{"id":"1","name":"Allow","main":true}},{{"id":"2","name":"{whole}","standing":true}},{{"id":"4","name":"Always allow cargo bench in this chat","about":"Bash(cargo bench:*)","standing":true}},{{"id":"3","name":"Don’t Allow","no":true}}"#);
+            hears(&mut talk, &tells("a1", &format!(r#""of":"allow","title":"Run this command?","code":"npm test","choices":[{choices}]"#), "open"));
+            talk.follow_ask();
+            talk.card_width.set(900.);
+            assert_eq!(["1", "2", "3", "4"].map(|id| talk.choice_tip(id)), [None, Some(whole.to_owned()), None, Some("Always allow cargo bench in this chat\nBash(cargo bench:*)".to_owned())]);
+        }
+
+        /// A sub-agent's question says whose it is on a line of its own, that
+        /// leads to its step where it is there, and not once more below.
+        #[test]
+        fn whose_a_card_is_leads_to_its_step() {
+            let mut talk = chat();
+            let step = r#"{"set":[{"id":"t1","kind":"turn","began":1},{"id":"s1","kind":"step","turn":"t1","verb":"agent","title":"Asking a sub-agent","what":"Survey the parser","state":"running"}]}"#;
+            hears(&mut talk, &[step.to_owned()]);
+            let card = |why: &str, of: &str| format!(r#""of":"allow","title":"Run this command?","code":"npm test","why":"{why}","in":"{of}","choices":[]"#);
+            for (why, of, says, leads) in [("For a sub-agent: Survey the parser\\nTo see", "s1", "To see", true), ("To see", "s1", "To see", true), ("For a sub-agent: Survey the parser\\nTo see", "gone", "To see", false)] {
+                hears(&mut talk, &tells("a1", &card(why, of), "open"));
+                talk.follow_ask();
+                let shown = talk.approval().unwrap();
+                assert_eq!((shown.whose, shown.says.join("|"), shown.why.len()), (Some(("For a sub-agent: Survey the parser".to_owned(), leads)), says.to_owned(), 0), "{why} {of}");
+            }
+            hears(&mut talk, &tells("a1", &card("To see", "s1"), "open"));
+            talk.card_press(&Pick::Whose);
+            assert!(talk.opened.steps.contains("s1") && talk.reading.bring.as_deref() == Some("s1"));
         }
 
         fn near(called: &str) -> super::super::super::model::Host {

@@ -475,6 +475,8 @@ impl Talk {
             Some(super::asking::Pick::Fold) => return Some("Fold the question to a line (Esc)".to_owned()),
             Some(super::asking::Pick::Back) => return Some("The question before (←)".to_owned()),
             Some(super::asking::Pick::Step(n)) => return self.step_tip(n),
+            Some(super::asking::Pick::Choice(id)) => return self.choice_tip(&id),
+            Some(super::asking::Pick::Whose) => return Some("Show its step".to_owned()),
             Some(super::asking::Pick::Link(to)) => return Some(to),
             _ => {}
         }

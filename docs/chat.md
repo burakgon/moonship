@@ -910,14 +910,15 @@ program's clock. One read back from a record that does not say has none.
             under it, "setup-note", "setup-note-2" and so on ("Setup of server ended with 1."), with two actions: `again`
             ("Run Again") runs that one alone, and `start` leaves it as it is, "Start Anyway" for the last and "Go On"
             while others wait, which then run.
-    ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
+    ask     {"of":"allow|choose|form|link","title":"Run this command?","code"?,"what"?,"where"?,"why"?,"cut"?,"partial"?,"step"?,"diff"?,"short"?,"trust"?,"folders"?,"plan"?,
              "questions":[{"id","title","header"?,"many"?,"own"?,"choices":[{"id","name","about"?,"preview"?}]}], for choose
              "choices":[{"id","name","main"?,"no"?,"standing"?}],                                for allow: the agent's own answers
              "number"?,"count"?,"skip"?:"stop","notes"?:true,"action"?:{"id","name"},
              "answer"?:{"by":"Ada's iPhone","choice"|"answers","words"?,"notes"?,"files"?}, "state":"open|answered|gone"}
             `code` (a command, a change, what a tool is given), `what` (a path, an address) go whole; past 64 KB `code`
             is its beginning with `"cut":true`, and {"do":"item"} gives it whole. `partial` is said where the agent itself
-            gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
+            gave only part: "The agent does not say more." `where` (0.51) is the folder a command runs in, told only where
+            the agent says so and it is another than the chat's: never a guess. `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only. A question's `title`, and the `name` and `about` of its choices, are Markdown; a
             name's are the marks within a line alone, and "(Recommended)" at its end, or that word in the language it asks in,
