@@ -13,6 +13,7 @@ mod nears;
 mod parity;
 mod prints;
 pub(super) mod questions;
+pub(super) mod says;
 mod servers;
 mod steered;
 pub mod switches;
@@ -187,6 +188,10 @@ pub struct Claude {
     fresh: bool,
     /// Its plan's limit, while Claude says it is reached.
     limited: Option<Limit>,
+    /// Which model answered last, and at which try it stands of those it makes
+    /// after a failure.
+    answers: says::Answers,
+    tried: u32,
     /// The agent of the Terminal this chat took over from, to be gone first.
     after: Option<crate::sys::Pid>,
     /// Since when a message waited for it.
@@ -305,6 +310,8 @@ impl Claude {
             begun: false,
             fresh: false,
             limited: None,
+            answers: Default::default(),
+            tried: 0,
             told_why: false,
             retries: false,
             after: None,
@@ -779,9 +786,11 @@ impl Claude {
                 }
             }
             "notification" => self.told_of_speed(frame),
+            "informational" | "model_refusal_fallback" => self.events.extend(says::informs(frame, true).map(Event::Set)),
             "elicitation_complete" => self.page_over(frame),
             "api_retry" => {
                 self.retries = true;
+                self.tried = frame.num("attempt").map_or(self.tried + 1, |attempt| attempt.max(0.0) as u32);
                 let until = frame.num("retry_delay_ms").map_or(J::Null, |delay| J::from(js::now_ms() + delay));
                 self.events.push(Event::State(J::obj().with("doing", retries(frame)).with("until", until)));
             }
@@ -892,6 +901,12 @@ impl Claude {
             return;
         }
         let message = frame.get("message").cloned().unwrap_or_default();
+        // A hook of the person's held its answer back: the turn goes on.
+        let words = message.str("content").or_else(|| message.arr("content").first().and_then(|block| block.str("text")));
+        if let Some(said) = words.and_then(says::feedback).filter(|_| frame.str("parent_tool_use_id").is_none()) {
+            self.events.push(Event::Set(says::sent_back(format!("hook-{}", frame.str("uuid").map_or_else(crate::chat::journal_id, str::to_owned)), &said)));
+            return;
+        }
         for block in message.arr("content") {
             if block.str("type") != Some("tool_result") {
                 continue;
@@ -1158,6 +1173,7 @@ impl Claude {
                 self.own_work();
                 self.tries_no_more();
                 let message = event.get("message").cloned().unwrap_or_default();
+                self.who_answers(&message);
                 self.message = message.str("id").unwrap_or_default().to_owned();
                 self.streams(message.str("id"));
                 self.keeps(message.get("usage"));
@@ -1216,6 +1232,21 @@ impl Claude {
         if std::mem::take(&mut self.retries) {
             self.events.push(Event::State(J::obj().with("doing", J::Null).with("until", J::Null)));
         }
+        if let Some(note) = says::recovered(format!("tries-{}", crate::chat::journal_id()), std::mem::take(&mut self.tried)) {
+            self.events.push(Event::Set(note));
+        }
+    }
+
+    /// Another model than before answers from here, or the same at another
+    /// effort. Which that was is read from its record as the chat is taken up.
+    fn who_answers(&mut self, message: &J) {
+        let Some(model) = message.str("model").filter(|model| !model.is_empty() && !model.starts_with('<')) else { return };
+        if self.answers.nobody() && self.begun {
+            let [model, effort] = transcript(&self.session).map(|record| answered_in(&record)).unwrap_or_default();
+            self.answers.before(model.as_deref(), effort.as_deref());
+        }
+        let id = format!("model-{}", message.str("id").unwrap_or_default());
+        self.events.extend(self.answers.now(id, model, self.effort.as_deref()).map(Event::Set));
     }
 
     /// Adds what a result says was used, and tells it: the tokens read
@@ -1287,6 +1318,7 @@ impl Claude {
         if inside.is_none() {
             self.tries_no_more();
             self.answered_fast(&message);
+            self.who_answers(&message);
         }
         if let Some(model) = message.str("model").filter(|model| !model.is_empty() && !model.starts_with('<')) {
             self.learns(inside.as_deref(), J::obj().with("model", model_name(model)));
@@ -1346,6 +1378,16 @@ impl Claude {
             "AskUserQuestion" => return,
             "ExitPlanMode" => {
                 self.planned(&id, &input);
+                return;
+            }
+            // Words to the person, by a tool of its own.
+            says::TO_PERSON => {
+                if let Some(said) = says::to_person(&id, &input) {
+                    self.events.push(Event::Set(match inside {
+                        Some(inside) => said.with("in", inside),
+                        None => said,
+                    }));
+                }
                 return;
             }
             // The list of a sub-agent is its own.
@@ -1488,7 +1530,10 @@ impl Claude {
         if self.own && notice && frame.num("num_turns") == Some(0.0) && frame.arr("begun_message_ids").is_empty() {
             return;
         }
-        let ok = frame.str("subtype") == Some("success") && !frame.flag("is_error");
+        // The answer is whole where only some of what was to be done could not
+        // be checked.
+        let left_out = says::left_out(frame);
+        let ok = frame.str("subtype") == Some("success") && (!frame.flag("is_error") || left_out);
         let aborted = frame.str("terminal_reason") == Some("aborted_streaming");
         // A message sent into the turn that this result does not answer is
         // taken up as a turn of its own: the part before it ends here.
@@ -1505,6 +1550,12 @@ impl Claude {
         if ok {
             if !self.own {
                 self.was_it_fast(frame);
+            }
+            if left_out && !told {
+                self.note("warn", says::LEFT_OUT, None);
+                if let Some(Event::Set(note)) = self.events.last_mut() {
+                    note.set("of", "unchecked");
+                }
             }
             return self.end("done");
         }
@@ -2823,6 +2874,15 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
 /// its form keeps.
 pub fn as_it_was(session: &str) -> [Option<String>; 3] {
     transcript(session).map(|record| as_it_was_in(&record)).unwrap_or_default()
+}
+
+/// The model that answered last in `record`, and at which effort.
+fn answered_in(record: &std::path::Path) -> [Option<String>; 2] {
+    let last = crate::chat::given::tail(record, 4 << 20).lines().rev().filter_map(J::parse_agent).find_map(|entry| {
+        let model = entry.get("message")?.str("model").filter(|model| !model.is_empty() && !model.starts_with('<'))?.to_owned();
+        (entry.str("type") == Some("assistant") && !entry.flag("isSidechain")).then(|| [Some(model), entry.str("effort").map(str::to_owned)])
+    });
+    last.unwrap_or_default()
 }
 
 /// The same of the conversation in `record`.

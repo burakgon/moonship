@@ -3,6 +3,8 @@
 //! so the line over its prompt is read, where a turn runs and nothing has
 //! come for a while. A chat of Moonship's own is told it (`claude::retries`),
 //! and says it in the same words.
+use super::super::Event;
+use super::super::claude::says::recovered;
 use super::super::claude::tries;
 use super::super::prompt;
 use super::{Follow, now_ms};
@@ -19,8 +21,9 @@ pub(super) struct Retried {
     read: u64,
     stirred: Option<Instant>,
     looked: Option<Instant>,
-    /// What is said of it: which try in words, and when that is.
+    /// What is said of it: which try in words, and when that is; and which.
     said: Option<(String, f64)>,
+    tried: u32,
 }
 
 impl Follow {
@@ -28,6 +31,13 @@ impl Follow {
     pub(super) fn stirs(&mut self) {
         self.retried.stirred = Some(Instant::now());
         self.retried.said = None;
+    }
+
+    /// What came is an answer after some tries: it says so in its turn.
+    fn answered_after_all(&mut self) {
+        let tried = std::mem::take(&mut self.retried.tried);
+        let note = recovered(format!("tries-{}", self.read), tried);
+        self.events.extend(note.zip(self.reader.answers_in()).map(|(note, turn)| Event::Set(note.with("turn", turn))));
     }
 
     fn may_retry(&self) -> bool {
@@ -43,6 +53,7 @@ impl Follow {
         if self.retried.read != self.read || self.retried.stirred.is_none() {
             self.retried.read = self.read;
             self.stirs();
+            self.answered_after_all();
         }
         if !self.may_retry() {
             if self.retried.said.take().is_some() {
@@ -57,6 +68,7 @@ impl Follow {
         let Some(screen) = self.screen().ok().filter(|screen| !screen.modes().synchronized) else { return };
         let said = prompt::retries(&screen).map(|(why, tried, of, seconds)| {
             let words = tries(why, Some((tried, of)));
+            self.retried.tried = tried;
             // The same try, counted down a second less each second: it is at
             // the time that was told first.
             match self.retried.said.take().filter(|(before, _)| *before == words) {

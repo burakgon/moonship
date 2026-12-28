@@ -4,7 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
-use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mode, tools};
+use super::claude::{answered_card, filler, iso_ms, output_of, says, step_end, told_mode, tools};
 use super::live::Runs;
 use crate::chat::given::GIVEN;
 use crate::chat::js::J;
@@ -127,6 +127,10 @@ pub struct Transcript {
     /// This is the record of a sub-agent, which nobody typed anything into: all
     /// lines of it are its own.
     pub side: bool,
+    /// Which model answered last.
+    answers: says::Answers,
+    /// Its last line said that it failed.
+    broke: bool,
     /// The last line could not be read.
     torn: bool,
     /// The tasks Claude keeps a list of, and the calls about them that wait
@@ -885,9 +889,11 @@ impl Transcript {
             return;
         }
         // A hook of the person's held its answer back.
-        if record.flag("isMeta") && words.starts_with("Stop hook feedback:") {
+        if record.flag("isMeta")
+            && let Some(said) = says::feedback(&words)
+        {
             self.next(record);
-            self.goes_on(&uuid, HOOK, None, when);
+            self.sent_back(&uuid, &said, when);
             return;
         }
         if words.starts_with("<bash-") {
@@ -991,10 +997,12 @@ impl Transcript {
         self.with_more = false;
         let uuid = record.str("uuid").unwrap_or_default().to_owned();
         let id = message.str("id").unwrap_or_default().to_owned();
+        let mut answers = None;
         if let Some(model) = message.str("model").filter(|m| !m.starts_with('<')) {
             self.takes(model);
             self.requested = record.str("requestedModel").map(str::to_owned);
             self.effort = record.str("effort").map(str::to_owned).or(self.effort.take());
+            answers = (!self.side).then(|| self.answers.now(format!("model-{uuid}"), model, record.str("effort"))).flatten();
         }
         if let Some(used) = message.get("usage").map(super::claude::held).filter(|used| *used > 0.0) {
             self.used = Some(used);
@@ -1009,8 +1017,12 @@ impl Transcript {
                 format!("t-{uuid}")
             }
         };
+        if let Some(note) = answers {
+            self.set(note.with("turn", turn.as_str()));
+        }
         let blocks = message.arr("content").to_vec();
-        if record.flag("isApiErrorMessage") {
+        self.broke = record.flag("isApiErrorMessage");
+        if self.broke {
             let text = blocks.iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
             self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "bad").with("text", text).with("turn", turn.as_str()));
             self.end("failed", when, None);
@@ -1064,6 +1076,13 @@ impl Transcript {
                     let item = self.plan_of(plan, 0);
                     self.plans.extend(item.str("id").map(str::to_owned));
                     self.set(item);
+                }
+                return;
+            }
+            // Words to the person, by a tool of its own.
+            says::TO_PERSON => {
+                if let Some(said) = says::to_person(&id, &input) {
+                    self.set(said.with("turn", turn));
                 }
                 return;
             }
@@ -1164,6 +1183,9 @@ impl Transcript {
                 item.set(PART, true);
             }
             item.remove("diff");
+            if item.get(GIVEN).is_some() {
+                item.set(GIVEN, true);
+            }
         }
         let app = (how.is_none() && !block.flag("is_error") && !self.lean && !self.side).then(|| Call::of_claude(&open.name, &open.input, block.get("content"), record.get("mcpMeta"))).flatten();
         self.set(item.with(ENDED, when));
@@ -1183,9 +1205,6 @@ impl Transcript {
         for (key, value) in tools::asked(input).members().iter().chain(tools::told_of(result).members()) {
             more.set(key, value.clone());
         }
-            if item.get(GIVEN).is_some() {
-                item.set(GIVEN, true);
-            }
         tools::learns(item, more);
         let agent = item.get(tools::AGENT).cloned().unwrap_or_default();
         *known = ["type", "model", "effort"].iter().filter_map(|key| Some((*key, agent.get(key)?))).fold(J::obj(), |known, (key, value)| known.with(key, value.clone()));
@@ -1214,11 +1233,24 @@ impl Transcript {
             let note = J::obj().with("id", format!("w-{uuid}")).with("kind", "note").with("tone", "plain").with("text", why).with("of", "why");
             self.set(match step {
                 Some(step) => note.with("step", step),
-                None if why == HOOK => note.with("by", "hook"),
                 None => note,
             });
             self.begin(format!("t-{uuid}"), when);
         }
+    }
+
+    /// A hook of the person's held its answer back, with what it said.
+    fn sent_back(&mut self, uuid: &str, said: &str, when: f64) {
+        if self.turn.is_none() {
+            let note = J::obj().with("id", format!("w-{uuid}")).with("kind", "note").with("tone", "plain").with("text", says::HOOK).with("of", "why").with("by", "hook");
+            self.set(if said.is_empty() { note } else { note.with("more", said) });
+            self.begin(format!("t-{uuid}"), when);
+        }
+    }
+
+    /// The turn the last answer stands in, where that was no failure.
+    pub fn answers_in(&self) -> Option<String> {
+        if self.broke { None } else { self.turn_id().or_else(|| self.ended.as_ref().map(|(_, turn)| turn.clone())) }
     }
 
     /// The step whose work a notice of Claude's says to be over.
@@ -1476,14 +1508,8 @@ impl Transcript {
             // it says of Moonship's mod was asked for in the chat, which shows
             // what came of it.
             Some("informational") => {
-                let words = record.str("content").unwrap_or_default().trim();
-                if !words.is_empty() && !words.starts_with(OUR_MOD) {
-                    let tone = match record.str("level") {
-                        Some("warning") => "warn",
-                        Some("error") => "bad",
-                        _ => "plain",
-                    };
-                    let mut note = J::obj().with("id", format!("r-{}", record.str("uuid").unwrap_or_default())).with("kind", "note").with("tone", tone).with("text", words);
+                let ours = record.str("content").is_some_and(|words| words.trim_start().starts_with(OUR_MOD));
+                if let Some(mut note) = says::informs(record, false).filter(|_| !ours) {
                     if let Some(turn) = self.turn_id() {
                         note.set("turn", turn);
                     }
@@ -1651,8 +1677,6 @@ impl Transcript {
 }
 
 const WHEN: &str = "when";
-/// Why Claude goes on where a hook of the person's held its answer back.
-const HOOK: &str = "A hook asked it to go on.";
 
 /// What a reader tells of many lines, brought together: each item once, as
 /// it ended up, in the order they began.
