@@ -107,6 +107,22 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// What a sub-agent came back with, under its line: an answer, which reads
+    /// as any other, and a long one from its beginning.
+    pub(super) fn report(&mut self, item: &'a Item, indent: f64) {
+        let (left, room) = (indent + 25., self.width - indent - 25.);
+        let laid = self.laid(item, 1, Lay::Report(room));
+        let (long, whole) = (laid.folds(LONG_TEXT, FOLDED_TEXT), self.opened.whole.contains(&item.id));
+        let height = if long && !whole { FOLDED_TEXT } else { laid.height + 8. };
+        self.y += 2.;
+        self.push(item, 1, Kind::Box, height, left, room, Body::Text { laid }, None);
+        self.laid_by(Lay::Report(room));
+        if long {
+            let label = if whole { "Show Less" } else { "Show All" }.to_owned();
+            self.push(item, 7, Kind::Fold, 28., left, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
+        }
+    }
+
     /// What the row of a sub-agent says: its sign, what it was given, and what
     /// it does now or what came of it. One that stands `alone` says what it is.
     pub(super) fn of_agent(&self, item: &Item, alone: bool) -> (Icon, Ink, String, String) {
@@ -166,6 +182,31 @@ mod tests {
         // What went wrong is said.
         let failed = [two.clone(), two, agent("Look at the phone", "failed", r#","ms":3000"#)];
         assert_eq!(rows(&failed, "", &opened)[1], "3 sub-agents 2 done, 1 failed 30 s");
+    }
+
+    #[test]
+    fn what_a_sub_agent_came_back_with_reads_as_an_answer_does() {
+        let laid = |out: &str, opened: &Opened| {
+            let step = agent("Look at the cache", "done", &format!(r#","ms":30000,"came":"It is keyed by its place.","out":"{out}""#));
+            let set = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1}},{{"id":"s","kind":"step","turn":"t","at":2,{step}}}]}}"#);
+            build(&conversation(&[&set]), &mut Cache::default(), opened, 600., 2e12).rows
+        };
+        let mut opened = Opened { steps: ["s".to_owned()].into(), ..Opened::default() };
+        // Its own words, without the signs they were written with, and in no box.
+        let rows = laid(r"**It is keyed by its place.** See `src/cache.ts:6`.\n\n- The web\n- The phone", &opened);
+        let report = rows.iter().find(|row| row.reports()).unwrap();
+        assert!(matches!(report.body, Body::Text { .. }) && report.x == 25. && rows.iter().all(|row| !matches!(row.body, Body::Box { .. })), "{rows:?}");
+        let said = words(report);
+        assert!(said.starts_with("It is keyed by its place. See src/cache.ts:6.") && said.contains("The phone") && !said.contains(['*', '`']), "{said}");
+        // Of a long one the beginning, and a press shows all of it.
+        let long = (0..90).map(|n| format!("Part {n} of what was found.")).collect::<Vec<_>>().join(r"\n\n");
+        let folded = laid(&long, &opened);
+        let [.., report, more] = folded.as_slice() else { panic!() };
+        assert_eq!((report.height, words(more), more.act.clone()), (FOLDED_TEXT, "Show All".to_owned(), Some(Act::Whole("s".into()))));
+        opened.toggle(more.act.as_ref().unwrap());
+        let whole = laid(&long, &opened);
+        let [.., report, less] = whole.as_slice() else { panic!() };
+        assert!(report.height > LONG_TEXT && words(less) == "Show Less", "{}", report.height);
     }
 
     #[test]

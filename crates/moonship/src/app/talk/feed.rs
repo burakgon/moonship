@@ -277,6 +277,12 @@ pub fn copied(item: &Item) -> &str {
     }
 }
 
+/// What the words of a row were written as: what was said, or what a sub-agent
+/// came back with, which its step has as a command has what that printed.
+pub fn written(item: &Item) -> &str {
+    if item.kind == "step" { said(item) } else { item.str("text") }
+}
+
 /// What the agent says a step is for, in its own words.
 pub fn about(item: &Item) -> Option<&str> {
     item.j.str("about").map(str::trim).filter(|about| !about.is_empty())
@@ -516,6 +522,8 @@ pub enum Lay {
     Quotes(f64),
     /// What an edit changed: as much as is read at once, or all of it.
     Change(f64, bool),
+    /// What a sub-agent came back with.
+    Report(f64),
 }
 
 /// An item's words laid out as a row shows them, their parts seen as `parts`
@@ -528,8 +536,8 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             let own = quoted(words).map_or(0, |(_, at)| at);
             drawing::said(&markdown::typed(words, own), most, parts)
         }
-        Lay::Markdown(room) => {
-            let mut blocks = markdown::parse(item.str("text"), item.open());
+        Lay::Markdown(room) | Lay::Report(room) => {
+            let mut blocks = markdown::parse(written(item), item.open());
             super::paths::link(&mut blocks, item);
             Laid { told: super::paths::told(item), ..drawing::laid(&blocks, room, Ink::Label, parts) }
         }
@@ -629,6 +637,13 @@ pub struct Row {
     pub act: Option<Act>,
     /// How its words are laid out, where it has words.
     pub lay: Option<Lay>,
+}
+
+impl Row {
+    /// Whether it is what a sub-agent came back with.
+    pub fn reports(&self) -> bool {
+        matches!(self.lay, Some(Lay::Report(_)))
+    }
 }
 
 /// What the person opened or closed: turns, runs of steps, steps,
@@ -864,7 +879,7 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size, bool) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w)) = how;
     ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true)))
 }
 
@@ -895,6 +910,9 @@ pub struct Built {
     pub height: f64,
     /// The agent's newest words in them.
     pub newest: Option<String>,
+    /// Whether something in them says for how long it has gone on, also after
+    /// the turn that began it.
+    pub ticks: bool,
     /// The room between what is said of how the folder came to be and the
     /// rest of a short conversation (`arriving`), a part of the height.
     pub gap: f64,
@@ -997,7 +1015,8 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
         cache.calm.clear();
         cache.latest.clear();
     }
-    Built { rows, height, newest: newest.map(str::to_owned), gap: 0. }
+    let ticks = rows.iter().any(|row| matches!(row.body, Body::Step { spins: true, .. }));
+    Built { rows, height, newest: newest.map(str::to_owned), ticks, gap: 0. }
 }
 
 impl<'a> Builder<'a> {
@@ -1642,6 +1661,8 @@ impl<'a> Builder<'a> {
             let room = width - indent - 25.;
             if has("diff") {
                 self.change(item, indent);
+            } else if verb == "agent" && prints {
+                self.report(item, indent);
             } else if cut || prints || output::silent(item) {
                 self.output(item, indent, cut.then_some(whole), prints);
             }

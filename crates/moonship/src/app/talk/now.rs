@@ -55,7 +55,7 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, 
         let of = conv.get(&row.id).and_then(|item| item.inside.as_deref()).unwrap_or(&row.id);
         told.str("item") == Some(of) && matches!(row.body, Body::Step { .. } | Body::Box { .. } | Body::Now { .. } | Body::Thought { .. })
     };
-    let since_said = built.rows.iter().rev().take_while(|row| !matches!(row.body, Body::Text { .. } | Body::Bubble { .. }));
+    let since_said = built.rows.iter().rev().take_while(|row| !matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || row.reports());
     let spins = |row: &Row| matches!(row.body, Body::Step { spins: true, .. });
     if let Some(row) = since_said.clone().find(says) {
         // Under a step the place of the line stays, so that nothing moves as

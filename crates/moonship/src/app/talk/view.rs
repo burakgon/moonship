@@ -1008,7 +1008,9 @@ impl Talk {
         let _size = super::size::held();
         self.lay_notes(width);
         let now = self.conv.now();
-        let ticking = self.conv.running().is_some() || ["now", "compacting"].iter().any(|told| self.conv.state.get(told).is_some());
+        let told = || ["now", "compacting"].iter().any(|told| self.conv.state.get(told).is_some());
+        // What a turn left going counts on as well: over it, and in its row.
+        let ticking = self.conv.running().is_some() || told() || self.conv.turn_waits() || self.built.as_ref().is_some_and(|(_, built)| built.ticks);
         let tick = if ticking { (now / 1000.) as u64 } else { 0 };
         let key = (self.conv.version(), self.opened.rev, (width * 4.).round() as i64, Size::now(), tick, super::drawing::turned());
         if self.built.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -1491,7 +1493,11 @@ impl Talk {
     pub fn tip_of(&self, act: &Act) -> Option<String> {
         match act {
             Act::Copy(_) => Some("Copy".to_owned()),
-            Act::CopyOut(id) => Some(if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) { "Copy Patch" } else { "Copy Output" }.to_owned()),
+            Act::CopyOut(id) => {
+                let item = self.conv.get(id);
+                let changed = item.is_some_and(|item| !item.str("diff").is_empty());
+                Some(if changed { "Copy Patch" } else if item.is_some_and(|item| item.str("verb") == "agent") { "Copy" } else { "Copy Output" }.to_owned())
+            }
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
             Act::Under(item, id) => {
@@ -1564,7 +1570,7 @@ impl Talk {
         let at = y / frame.scale - self.origin(frame, height);
         let rows = &self.built.as_ref()?.1.rows;
         let row = rows.get(rows.partition_point(|r| r.y + r.height < at)).filter(|r| r.y <= at)?;
-        matches!(row.body, Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Note { .. }).then(|| row.id.clone())
+        (matches!(row.body, Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Note { .. }) && !row.reports()).then(|| row.id.clone())
     }
 
     /// Does what a press on `hit` does.
@@ -1790,7 +1796,7 @@ impl Talk {
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
             let written = |i: &&super::model::Item| matches!(row.body, Body::Text { .. } | Body::Bubble { .. }) || matches!(row.body, Body::Thought { .. }) && i.kind == "thought";
-            let source = item.filter(written).map(|i| i.str("text"));
+            let source = item.filter(written).map(feed::written);
             match (laid_of(row), source) {
                 (Some(laid), _) if matches!(row.body, Body::Change { .. }) => {
                     let diff = item.map_or("", |item| item.str("diff"));
@@ -1911,7 +1917,7 @@ impl Talk {
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
         // The last answer can be copied at a glance, those before it once the
         // pointer is over them.
-        let newest = built.rows.iter().rposition(|r| matches!(r.body, Body::Foot { .. } | Body::Bubble { .. })).filter(|&k| matches!(built.rows[k].body, Body::Foot { .. }));
+        let newest = at_the_end(&built.rows, self.conv.running().is_some());
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
         let first = built.rows.partition_point(|r| r.y + r.height < top);
@@ -2478,7 +2484,7 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
         // A line that stands for several has no command.
         Body::Step { .. } if matches!(row.act, Some(Act::Run(_))) => None,
-        Body::Box { out: Some(_), .. } | Body::Change { .. } => Some((row.width - feed::FOOT - 5., ((row.height - feed::FOOT) / 2.).min(5.))),
+        _ if copies_out(row) => Some((row.width - feed::FOOT - 5., ((row.height - feed::FOOT) / 2.).min(5.))),
         Body::Step { verb, told, what, letters, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
             let (at, wide) = if *told { (feed::TOLD, text::wide(Style::Entry, verb)) } else { (at, text::wide(*letters, what)) };
@@ -2489,9 +2495,17 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
     }
 }
 
-/// Whether a row is the box under a step, whose button copies what is in it.
-fn is_box(row: &Row) -> bool {
-    matches!(row.body, Body::Box { .. } | Body::Change { .. })
+/// Whether a row is what stands under a step, whose button copies that: what
+/// was printed or changed, or what a sub-agent came back with.
+fn copies_out(row: &Row) -> bool {
+    matches!(row.body, Body::Box { out: Some(_), .. } | Body::Change { .. }) || row.reports()
+}
+
+/// The buttons under an answer that are in sight wherever the pointer is:
+/// those of what the agent came to, once it has. While it goes on what stands
+/// over that is no end.
+fn at_the_end(rows: &[Row], goes_on: bool) -> Option<usize> {
+    rows.iter().rposition(|r| matches!(r.body, Body::Foot { .. } | Body::Bubble { .. })).filter(|&k| !goes_on && matches!(rows[k].body, Body::Foot { .. }))
 }
 
 /// The files and pictures a row shows, where each is from its left and top.
@@ -2518,7 +2532,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         && (left..=left + feed::FOOT).contains(&x)
         && (top..=top + feed::FOOT).contains(&y)
     {
-        return Some(Hit::Act(if is_box(row) { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
+        return Some(Hit::Act(if copies_out(row) { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
     }
     if let Body::Step { stop: true, .. } = &row.body
         && x >= row.width - feed::STOP
@@ -2678,7 +2692,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     let copies = |p: &mut Paint<'_, '_>| {
         let Some((left, top)) = copy_place(row).filter(|_| near.over) else { return };
         let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
-        let out = is_box(row);
+        let out = copies_out(row);
         let pressed = matches!(hovered, Some(Act::Copy(id) | Act::CopyOut(id)) if *id == row.id);
         if out {
             // Over the lines, on the ground of their box.
@@ -2695,7 +2709,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
         }
     };
-    if !is_box(row) {
+    if !copies_out(row) {
         copies(p);
     }
     if near.over {
@@ -2780,6 +2794,9 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             p.marks.push(Mark::Clip(Some(clip)));
             fade(p, Rect { x: x - px(4.), y: y + h - px(72.), width: w + px(8.), height: px(72.) }, t.background, 0.);
+            if copies_out(row) {
+                copies(p);
+            }
         }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
@@ -2787,6 +2804,9 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             text::paint(laid, p, t, x, y, clip, hover, pans);
             if near.over {
                 laid.drawings.paint_copies(p, t, x, y, hover);
+            }
+            if copies_out(row) {
+                copies(p);
             }
         }
         Body::Fold { label, open, warn } => {
@@ -3243,6 +3263,61 @@ mod tests {
             _ => None,
         };
         assert_eq!((press(3), press(4), press(5)), (None, Some(Act::Whole("s".into())), None));
+    }
+
+    /// The buttons of the newest answer are in sight, but not while its agent
+    /// goes on under them, nor under what a sub-agent came back with.
+    #[test]
+    fn the_buttons_under_an_answer_stay_in_sight_only_at_the_end() {
+        let mut conv = Conversation::default();
+        let set = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":1,"ms":9000,"end":"done"},{"id":"a","kind":"step","turn":"t","at":2,"verb":"agent","what":"Look","state":"done","ms":3000,"out":"**Found.**"},{"id":"x","kind":"text","turn":"t","at":3,"text":"It is mended."}]}"#;
+        conv.apply(&J::parse(set).unwrap());
+        let opened = feed::Opened { steps: ["a".to_owned()].into(), turns: ["t".to_owned()].into(), ..Default::default() };
+        let rows = feed::build(&conv, &mut feed::Cache::default(), &opened, 700., 0.).rows;
+        let foot = rows.iter().position(|row| matches!(row.body, Body::Foot { .. }));
+        assert!(foot.is_some() && at_the_end(&rows, false) == foot && at_the_end(&rows, true).is_none(), "{rows:?}");
+        // The report's own button copies it, as that of a box does.
+        let report = rows.iter().find(|row| row.reports()).unwrap();
+        assert!(matches!(inside(report, 0, report.width - 12., 8., &[]), Some(Hit::Act(Act::CopyOut(id))) if id == "a"));
+        assert!(!matches!(inside(report, 0, 12., 8., &[]), Some(Hit::Act(_))));
+    }
+
+    /// A turn is over, and its person waits for the tests it left running: the
+    /// line over it counts on, and so does their row; that of a server, too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_turn_left_going_counts_on() {
+        use super::super::asking::tests::heard::{chat, hears};
+        for waits in [r#","waits":{"commands":1,"since":1}"#, ""] {
+            let mut talk = chat();
+            let began = crate::chat::js::now_ms() - 90_000.;
+            let set = format!(
+                r#"{{"id":"t","kind":"turn","at":1,"began":{began},"ms":9000,"end":"done"{waits}}},{{"id":"s","kind":"step","turn":"t","at":2,"verb":"run","title":"Running","what":"cargo test","began":{began},"state":"doing"}},{{"id":"x","kind":"text","turn":"t","at":3,"text":"I wait."}}"#
+            );
+            hears(&mut talk, &[format!(r#"{{"n":2,"set":[{set}]}}"#)]);
+            let said = |talk: &mut Talk| talk.rows(700.).rows.iter().map(feed::words).collect::<Vec<_>>();
+            let before = said(&mut talk);
+            talk.conv.ahead += 60_000.;
+            let after = said(&mut talk);
+            assert_ne!(before.iter().find(|said| said.contains("cargo test")), after.iter().find(|said| said.contains("cargo test")));
+            assert_eq!(before[0] != after[0], !waits.is_empty(), "{before:?} {after:?}");
+        }
+    }
+
+    /// What is chosen of a sub-agent's report is copied as it was written.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_sub_agents_report_is_copied_as_it_was_written() {
+        use super::super::asking::tests::heard::{chat, hears};
+        let mut talk = chat();
+        let step = r#"{"id":"a","kind":"step","at":2,"verb":"agent","what":"Look at the cache","state":"done","ms":3000,"out":"**Found.** It is in `src/cache.ts:6`."}"#;
+        hears(&mut talk, &[format!(r#"{{"n":2,"set":[{step}]}}"#)]);
+        talk.press(&Hit::Act(Act::Step("a".into())));
+        let row = talk.rows(700.).rows.iter().position(|row| row.reports()).unwrap();
+        talk.selection = Some((Point { row, line: 0, char: 7 }, Point { row, line: 0, char: 31 }));
+        assert_eq!(talk.copied().as_deref(), Some("It is in `src/cache.ts:6`."));
+        talk.press(&Hit::Act(Act::CopyOut("a".into())));
+        assert!(talk.wants.iter().any(|want| matches!(want, Want::Clipboard(all) if all == "**Found.** It is in `src/cache.ts:6`.")));
     }
 
     /// Of a long output only the end is here, and why its command failed stands

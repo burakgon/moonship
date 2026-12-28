@@ -47,7 +47,8 @@ impl Talk {
         let Some((_, built)) = &self.built else { return };
         let near = built.rows.iter().filter(|row| matches!(row.body, Body::Text { .. }) && row.y + row.height >= from && row.y <= to);
         let mut of = Vec::new();
-        for item in near.filter_map(|row| self.conv.get(&row.id)).filter(|item| item.kind == "text" && !item.open()) {
+        // What a sub-agent came back with names files as an answer does.
+        for item in near.filter_map(|row| self.conv.get(&row.id).filter(|item| (item.kind == "text" || row.reports()) && !item.open())) {
             let now = (item.rev, self.told_out(item));
             if of.len() == ANSWERS || self.paths.asked.get(&item.id) == Some(&now) {
                 continue;
@@ -67,7 +68,7 @@ impl Talk {
         for (id, files) in answer.get("paths").map(J::members).unwrap_or_default() {
             let mut files: Vec<J> = files.as_arr().iter().filter_map(|file| opened(file, |path| place.opens(path))).collect();
             // It is said only where some code may have been taken for a file.
-            if answer.flag("names") && self.conv.get(id).is_some_and(|item| item.str("text").contains('`')) {
+            if answer.flag("names") && self.conv.get(id).is_some_and(|item| super::feed::written(item).contains('`')) {
                 files.push(J::obj().with("all", true));
             }
             if let Some(rev) = self.conv.keep(id, NAMED, J::Arr(files))

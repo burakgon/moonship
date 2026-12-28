@@ -339,10 +339,19 @@ impl<'a> Builder<'a> {
             }
             from = to;
         }
+        let answer = own.iter().copied().rfind(|item| says(item));
+        // While it goes on that is no end: what it comes to stands under all
+        // of it, but what is read of it already stays.
+        let goes_on = runs && !parts.iter().any(|part| known.ran.contains(&part.turn.id));
+        if let Some(answer) = answer.filter(|answer| goes_on && self.rows.last().is_some_and(|row| row.id == answer.id)) {
+            self.foot(answer, &under::actions(self.c, answer, Under::Answer));
+        }
         self.each(&left);
         // A turn that failed or was lost is told once: by the program's note,
         // else by its fold.
-        self.came_to(parts, own.iter().copied().rfind(|item| says(item)), cut);
+        if !goes_on {
+            self.came_to(parts, answer, cut);
+        }
     }
 
     /// What stays in sight of turns that are folded: those of their items
@@ -584,6 +593,25 @@ mod tests {
         // Where only messages show there is no line.
         let messages = Opened { shows: Steps::Messages, ..Opened::default() };
         assert_eq!(said(&runs[..2], &messages), ["Mend the search", "The same as mine."]);
+    }
+
+    #[test]
+    fn what_it_comes_to_stands_at_its_end_and_never_in_the_middle_of_it() {
+        let ran = r#","files":2,"add":3,"del":1,"ran":{"line":"passed","about":"tests","n":41}"#;
+        let shown = |items: &[String], opened: &Opened| kinds(&build(&told(items, r#"{"phase":"working"}"#), &mut Cache::default(), opened, 700., 61_000.));
+        let end = ["summary 2", "ran 41 tests passed", "foot"].map(str::to_owned);
+        // It waits for what it left going: that is the end so far.
+        let first = asked(&(ran.to_owned() + r#","waits":{"agents":1,"since":17000}"#), "I wait for the reports.");
+        assert!(shown(std::slice::from_ref(&first), &Opened::default()).ends_with(&end));
+        // It goes on: only its words can be copied there, under the pointer.
+        let mut both = vec![first, woke(2, r#","joins":"t1""#, "Now the phone.")];
+        assert_eq!(shown(&both, &Opened::default())[2..5], ["text", "foot", "Note"]);
+        assert!(!shown(&both, &Opened::default()).iter().any(|row| end[..2].contains(row)));
+        // What one reads of it is not taken away.
+        let reads = Opened { ran: ["t1".to_owned()].into(), ..Opened::default() };
+        assert!(shown(&both, &reads).contains(&end[1]));
+        both[1] = woke(2, JOINS, LONG);
+        assert!(shown(&both, &Opened::default()).ends_with(&end));
     }
 
     #[test]

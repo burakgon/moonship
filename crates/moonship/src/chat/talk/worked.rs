@@ -7,14 +7,20 @@ use crate::chat::paths::{Answer, Around, Did, STEPS, Step};
 use std::sync::Arc;
 
 impl Talk {
-    /// Answer `id` with all that tells which files its words are of. A step
+    /// Answer `id` with all that tells which files its words are of: the
+    /// agent's, or what a sub-agent came back with (0.51), by its step. A step
     /// that several answers have around them is taken in once, in `made`.
     pub(super) fn named_in(&self, id: &str, made: &mut HashMap<usize, Arc<Did>>) -> Option<Answer> {
-        let item = self.item(id).filter(|item| item.str("kind") == Some("text"))?;
+        let item = self.item(id)?;
+        let (text, of) = match item.str("kind") {
+            Some("text") => (item.str("text")?, item.str("in")),
+            Some("step") if item.str("verb") == Some("agent") => (item.str("out")?, Some(id)),
+            _ => return None,
+        };
         // What a sub-agent says is from the folder it was sent to.
-        let sent = item.str("in").and_then(|step| self.ran.here(step)).filter(|here| here.starts_with('/'));
+        let sent = of.and_then(|step| self.ran.here(step)).filter(|here| here.starts_with('/'));
         let folder = sent.or_else(|| self.stood_as(id)).unwrap_or(self.folder()).to_owned();
-        Some(Answer { id: id.to_owned(), text: item.str("text")?.to_owned(), around: self.done_around(id, made), repositories: Box::new(several::reader(folder.as_ref())), folder })
+        Some(Answer { id: id.to_owned(), text: text.to_owned(), around: self.done_around(id, made), repositories: Box::new(several::reader(folder.as_ref())), folder })
     }
 
     fn done_around(&self, id: &str, made: &mut HashMap<usize, Arc<Did>>) -> Around {
@@ -71,6 +77,7 @@ mod tests {
             r#"{"id":"n2","kind":"text","text":"So is mod.rs."}"#,
             &format!(r#"{{"id":"g1","kind":"step","verb":"agent","what":"Look","state":"doing","here":"{}"}}"#, lab.join("copy").display()),
             r#"{"id":"n3","kind":"text","in":"g1","text":"I changed mod.rs."}"#,
+            &format!(r#"{{"id":"g1","kind":"step","verb":"agent","what":"Look","state":"done","out":"mod.rs is mended.","here":"{}"}}"#, lab.join("copy").display()),
             r#"{"id":"t2","kind":"turn","began":2000,"end":"done"}"#,
             r#"{"id":"t3","kind":"turn","began":3000}"#,
         ] {
@@ -78,7 +85,7 @@ mod tests {
         }
         // The first turn's are on the disk alone by now.
         assert!(t.memory("s1").is_none() && t.memory("n1").is_none());
-        assert_eq!(t.request(&person(), &request(r#"{"key":"k1","do":"paths","of":["n1","n2","n3","s1","gone"]}"#), &mut Taker::default()), "");
+        assert_eq!(t.request(&person(), &request(r#"{"key":"k1","do":"paths","of":["n1","n2","n3","g1","s1","gone"]}"#), &mut Taker::default()), "");
         let until = crate::patience::patience();
         let line = loop {
             t.tick(Instant::now());
@@ -98,7 +105,9 @@ mod tests {
         assert_eq!(told("n1"), ["orbit/a/mod.rs orbit/b/mod.rs"]);
         assert_eq!(told("n2"), ["orbit/a/mod.rs orbit/b/mod.rs orbit/c/mod.rs"]);
         assert_eq!(told("n3"), ["copy/a/mod.rs"]);
-        assert_eq!(line.get("paths").map(|paths| paths.members().len()), Some(3));
+        // What it came back with, too.
+        assert_eq!(told("g1"), ["copy/a/mod.rs"]);
+        assert_eq!(line.get("paths").map(|paths| paths.members().len()), Some(4));
         // The names of the project are let go of after a while.
         let until = t.names.wake().unwrap();
         assert!(t.wake().is_some_and(|at| at <= until));

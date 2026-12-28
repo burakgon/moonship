@@ -1659,8 +1659,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      may differ from the item's. "The picture is no longer
                                                                      there." once its file is gone
     {"key","do":"paths","of":["i31","i32"]}                          (0.48, where `hello` has "paths") which files these
-                                                                     answers (`text` items, at most 40) name in plain
-                                                                     words → {"re","paths":{"i31":[{"words":
+                                                                     answers (`text` items, and from 0.51 on a
+                                                                     sub-agent's step for its report in `out`; at most
+                                                                     40) name in plain words → {"re","paths":{"i31":[{"words":
                                                                      "src/feed.rs:120","path":"/w/orbit/src/feed.rs",
                                                                      "line"?:120}],"i32":[]},"names"?:true}. `words`
                                                                      stand so in the text, `path` is whole, and the file

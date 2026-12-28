@@ -133,7 +133,7 @@ pub struct Conversation {
     pub stale: Vec<String>,
     /// How far the clock of the program's computer is ahead of this one's,
     /// in milliseconds.
-    ahead: f64,
+    pub(super) ahead: f64,
     /// When this window first saw each step that runs, by that clock: a step
     /// says no time of its own until it ends.
     pub doing_since: HashMap<String, f64>,
@@ -529,6 +529,14 @@ impl Conversation {
     /// The running turn, if one runs.
     pub fn running(&self) -> Option<&Item> {
         self.items.iter().rev().find(|i| i.kind == "turn").filter(|t| t.j.get("end").is_none())
+    }
+
+    /// Whether what the last turn left going is waited for: the turn is over
+    /// for its agent alone, or for the first of those it goes on with.
+    pub fn turn_waits(&self) -> bool {
+        let last = self.items.iter().rev().find(|item| item.kind == "turn");
+        let first = last.and_then(|turn| self.get(turn.j.str("joins")?)).or(last);
+        first.is_some_and(|turn| turn.j.get("waits").is_some())
     }
 
     /// Whether its agent is at work, or waits for the person in it.
