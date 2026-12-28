@@ -337,8 +337,8 @@ internal fun CardTitle(name: String, modifier: Modifier = Modifier) = Text(name,
 
 /** What a card in an answer has, and what can be done with it: in words where all of them have room beside its [title], else by their signs. */
 @Composable
-internal fun CardHead(title: @Composable () -> Unit, buttons: @Composable () -> Unit) =
-    Layout(listOf(title, buttons), Modifier.fillMaxWidth().padding(start = 14.dp)) { (names, buttons), constraints ->
+internal fun CardHead(title: @Composable () -> Unit, modifier: Modifier = Modifier, buttons: @Composable () -> Unit) =
+    Layout(listOf(title, buttons), modifier.fillMaxWidth().padding(start = 14.dp)) { (names, buttons), constraints ->
         val wide = constraints.maxWidth
         val title = names.first()
         val worded = title.maxIntrinsicWidth(Constraints.Infinity) + buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= wide

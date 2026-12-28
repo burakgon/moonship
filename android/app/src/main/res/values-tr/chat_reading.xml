@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How the words of a chat stand on this phone: their size, by two fingers too, that of code, the lines and the typeface. -->
+    <string name="reading_percent">%%%1$d</string>
+    <string name="reading_size">Yazı Boyutu</string>
+    <string name="reading_size_less">Yazıyı Küçült</string>
+    <string name="reading_size_more">Yazıyı Büyüt</string>
+    <string name="reading_code">Kod Boyutu</string>
+    <string name="reading_smaller">Daha Küçük</string>
+    <string name="reading_as_words">Yazı Kadar</string>
+    <string name="reading_larger">Daha Büyük</string>
+    <string name="reading_lines">Satır Aralığı</string>
+    <string name="reading_tight">Dar</string>
+    <string name="reading_usual">Olağan</string>
+    <string name="reading_wide">Geniş</string>
+    <string name="reading_face">Yazı Tipi</string>
+    <string name="reading_system">Sistemin</string>
+    <string name="reading_serif">Tırnaklı</string>
+    <string name="reading_wrap">Kodu Kaydır</string>
+    <string name="code_wrap">Satırları Kaydır</string>
+    <string name="code_no_wrap">Satırları Kaydırma</string>
+</resources>

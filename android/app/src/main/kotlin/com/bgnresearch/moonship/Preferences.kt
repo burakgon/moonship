@@ -58,6 +58,9 @@ class Preferences(context: Context) {
     /** Where a chat opens that nobody read in shortly before: at its end, or at what was said last ("said"), with the answer to that under it. */
     internal var chatOpens by mutableStateOf(file.getString("chatOpens", null).takeIf { it in CHAT_OPENS } ?: "end")
         private set
+    /** How the words of a chat stand: their size, the lines, code. One choice for every chat on this phone. */
+    internal var chatReading by mutableStateOf(ChatReading.of(file.getString("chatReading", null)))
+        private set
     /** The corner in which the page of an agent's browser stands small over a chat. */
     internal var littleCorner by mutableStateOf(LittleCorner.of(file.getString("littleCorner", null)))
         private set
@@ -91,6 +94,11 @@ class Preferences(context: Context) {
     internal fun aloudRate(value: Float) {
         aloudRate = value
         file.edit { putFloat("aloudRate", value) }
+    }
+
+    internal fun chatReading(value: ChatReading) {
+        chatReading = value
+        file.edit { putString("chatReading", value.json()) }
     }
 
     internal fun chatOpens(value: String) {

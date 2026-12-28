@@ -400,12 +400,16 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             else -> state.fleet.press(target, host, context) { pressed = it }
         }
     }
+    // A quote leads to the file whose lines it has.
+    LaunchedEffect(room.leadsTo) { room.leadsTo?.let { room.leadsTo = null; link(it) } }
     val pages = chatPages(room, state.fleet, list, hold, link)
     // The page its agent works with in the browser stands small in a corner. Over a card, and where the chat has little room, it is not.
     val works = remember(room.items) { LittlePage.of(room.items) }
     var feed by remember { mutableStateOf(IntSize.Zero) }
     var around by remember { mutableStateOf(IntSize.Zero) }
-    val corner = prefs.littleCorner
+    val settings = prefs
+    val corner = settings.littleCorner
+    val pinching = remember { Pinching() }
     val wanted = works?.takeIf { working && !room.kept.shows && room.finding == null && it.turn != room.littleGone }
     var stands by remember { mutableStateOf(false) }
     val little = wanted?.takeIf {
@@ -424,8 +428,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             } }
         },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes) {
-            Box(Modifier.fillMaxSize().onSizeChanged { feed = it }.then(hand.touch).lowersKeyboard(up)) {
-                LazyColumn(
+            Box(Modifier.fillMaxSize().onSizeChanged { feed = it }.pinches(pinching, { settings.chatReading.size }) { settings.chatReading(settings.chatReading.copy(size = it)) }.then(hand.touch).lowersKeyboard(up)) {
+                CompositionLocalProvider(LocalDensity provides density.reads(settings.chatReading)) { LazyColumn(
                     Modifier.fillMaxSize().then(marking.touch).onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS)
                         .then(if (strength < 1f) Modifier.graphicsLayer { alpha = strength; compositingStrategy = CompositingStrategy.ModulateAlpha } else Modifier).testTag("chat-list"),
                     state = list, reverseLayout = true,
@@ -447,7 +451,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     }
                     if (cloning != null) item(CLONE, CLONE) { CloneLine(state.fleet, room, cloning) }
                     if (room.loadingOlder) item("older") { Older() }
-                }
+                } }
+                PinchSays(pinching, Modifier.align(Alignment.Center))
                 if (room.items.all { it.tellsPlace } && waits.isEmpty() && cloning == null) NothingSaid(room, session, list)
                 // Not over the one line a phone held sideways keeps while one writes.
                 if (!stand.follows && !atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting())
@@ -610,7 +615,7 @@ internal fun ChatRowView(
 ) {
     val spot = marks?.let { ChatSpot(it, row.key) }
     when (row) {
-        is ChatRow.Said -> partOf(row.item)?.let { part -> Given(room, row.item, part, spot, link) }
+        is ChatRow.Said -> if (row.item.scheduled != null) ScheduledRow(room, state.fleet, row.item, link) else partOf(row.item)?.let { part -> Given(room, row.item, part, spot, link) }
             ?: Said(room, row.item, spot?.plus(0), link) { state.fleet.repeatAsTask(room, row.item.text) }
         is ChatRow.Words -> Words(room, state.fleet, row, spot, link)
         is ChatRow.Fold -> TurnRow(room, row)
@@ -655,7 +660,7 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
             Column(horizontalAlignment = Alignment.End) {
                 if (quotes != null) {
                     val open = room.opened["quotes-${item.id}"] == true
-                    QuotedLine(quotes.all, item.id, open, most, link) { room.opens("quotes-${item.id}", !open, "u" + item.id) }
+                    QuotedLine(quotes.all, item.id, open, most, link, { room.leadsBack(it, item.id) }) { room.opens("quotes-${item.id}", !open, "u" + item.id) }
                 }
                 Box {
                     // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
@@ -889,6 +894,8 @@ internal fun noteWords(item: ChatItem, words: EngineWords?): List<String> {
 @Composable
 private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
     if (compacted(item)) return CompactRow(item)
+    // The message of a task says itself whose it is.
+    if (item.id.endsWith("-task") && room.items.any { it.id == item.id.removeSuffix("-task") && it.scheduled != null }) return
     item.cloned?.let { return ClonedLine(room, it) }
     ChatFailure.of(item)?.let { return FailureRow(room, item, it, spot) }
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }

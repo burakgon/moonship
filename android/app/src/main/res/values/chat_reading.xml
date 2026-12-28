@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- How the words of a chat stand on this phone: their size, by two fingers too, that of code, the lines and the typeface. -->
+    <string name="reading_percent">%1$d%%</string>
+    <string name="reading_size">Text Size</string>
+    <string name="reading_size_less">Smaller Text</string>
+    <string name="reading_size_more">Larger Text</string>
+    <string name="reading_code">Code Size</string>
+    <string name="reading_smaller">Smaller</string>
+    <string name="reading_as_words">As the Words</string>
+    <string name="reading_larger">Larger</string>
+    <string name="reading_lines">Line Spacing</string>
+    <string name="reading_tight">Tight</string>
+    <string name="reading_usual">Usual</string>
+    <string name="reading_wide">Wide</string>
+    <string name="reading_face">Typeface</string>
+    <string name="reading_system">The System’s</string>
+    <string name="reading_serif">Serif</string>
+    <string name="reading_wrap">Wrap Code</string>
+    <string name="code_wrap">Wrap Lines</string>
+    <string name="code_no_wrap">Do Not Wrap Lines</string>
+</resources>

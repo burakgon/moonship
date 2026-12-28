@@ -84,7 +84,7 @@ internal fun FoldedBlock(block: MdBlock.Folded, spot: ChatSpot?, title: @Composa
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pressed = !open }.semantics { stateDescription = says }.testTag("chat-folded").heightIn(min = 36.dp).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Glyph(G.ChevronRight, Modifier.rotate(turned), tint = ink.muted, size = 14.dp)
-            if (block.title.isEmpty()) Text(t(R.string.fold_details), color = ink.text, style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line, fontWeight = FontWeight.SemiBold))
+            if (block.title.isEmpty()) Text(t(R.string.fold_details), color = ink.text, style = ChatSizes.words(weight = FontWeight.SemiBold))
             else title(Modifier.weight(1f))
         }
         if (open) Box(Modifier.padding(start = 22.dp)) { inside() }
