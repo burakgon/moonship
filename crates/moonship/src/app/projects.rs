@@ -192,7 +192,10 @@ pub(super) fn project_name(name: &str, shared: usize, room: usize) -> Cow<'_, st
         // Include context if only one or two characters differ or one
         // checkout's name is a prefix of the other.
         let skip = vt::graphemes(name).count().saturating_sub(room / 3);
-        vt::graphemes(name).take(skip).map(str::len).sum()
+        let at = vt::graphemes(name).take(skip).map(str::len).sum();
+        // From the beginning of its word on, where there is room for that.
+        let word = name[..at].rfind(['-', '_', '/', '.', ' ']).map_or(0, |before| before + 1);
+        if cells(&name[word..]) <= room / 2 { word } else { at }
     } else {
         shared
     };

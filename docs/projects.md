@@ -604,13 +604,18 @@ command you give a shell, and what you begin. What you write in is on top at
 once. What an agent does moves nothing, nor does a scheduled task, nor a look:
 going to a project leaves it where it is.
 
+It goes by what is in it now. What you close, mark as done or put away in any
+other way counts no more, so that a project never stands on top for something
+you do not see there: it stands by the newest that is left, and with nothing left
+by when you last wrote in it.
+
 There is nothing to arrange. Each computer keeps when you last wrote in its
 projects, and every window and phone goes by that. **Pin to Top** in a project’s
 menu holds it above the others. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
 
 A project you did not write in for twelve hours shuts into one line by itself: its
-name, how many rows it has, and when you last wrote there. It stands open for as
+name, how many rows it has, and the time it stands by. It stands open for as
 long as something in it works, asks you, failed or has an answer you have not
 read. In an open one, two or more rows that are as old as that are under one line
 at its foot, such as **6 more**. A press on it shows them.
@@ -626,13 +631,14 @@ ago you wrote there. A second line stands under it only for a question, an answe
 you have not read, and a failure. What an agent does just now is in the row’s tip,
 with its branch and its issue.
 
-What stands before a name says what it is:
+All that is in a project stands one step in under its name. What stands before a
+name says what it is:
 
 - **The mark of an agent**: a conversation with it. Those in the project’s own
   folder stand beside each other, however they were opened. A small branch after
   the name says that the conversation works on a branch of its own.
 - **A branch**: a branch with several conversations, or with none yet. They stand
-  one step in under it.
+  a step further in, under it.
 - **A prompt**: terminals without an agent, in a folder of their own.
 
 With several computers each project says which one it is on, this one too. The

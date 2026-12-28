@@ -233,7 +233,7 @@ fn write(all: &[Told], dated: bool) -> String {
         for entry in &group.rows {
             let line = Line::new("row").text(&entry.workspace).text(&entry.root).text(&entry.project).text(&entry.name).text(&entry.aside).text(&entry.folder).text(&entry.issue).text(&entry.letters);
             let line = line.number(entry.hue).number(entry.shared).maybe(entry.terminal).maybe(entry.last).times(entry.times).times(entry.whole).put(entry.put);
-            line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).end(&mut out);
+            line.flags(&[entry.own, entry.temp, entry.apart, entry.archived, entry.pinned, entry.lifted, entry.muted]).number(entry.shells).end(&mut out);
             for agent in &entry.agents {
                 let line = Line::new("agent").number(agent.terminal).text(&agent.who).text(&agent.name).number(agent.shared).maybe(agent.hue).times(agent.times).put(agent.put);
                 // The first was whether its mark is told (0.50.0): it always is.
@@ -299,6 +299,8 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
     let (terminal, last) = (fields.maybe()?, fields.maybe()?);
     let (times, whole, put) = (fields.times()?, fields.times()?, fields.put()?);
     let [own, temp, apart, archived, pinned, lifted, muted] = fields.flags()?;
+    // Told since 0.50.2.
+    let shells = fields.number().unwrap_or(0);
     Some(Entry {
         workspace,
         root,
@@ -320,7 +322,7 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
         times,
         ago: String::new(),
         whole,
-        whole_ago: String::new(),
+        shells,
         last,
         own,
         archived,

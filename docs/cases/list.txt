@@ -55,8 +55,9 @@
 #            of the line of the older ones: nothing, not even how it goes;
 #            of all else: its line, its mark, pull request
 #
-# How deep: a project, the work in it and every agent in its own folder are 0.
-# What belongs to a row is one step in under it: the agents of a branch that
+# How deep: a project is 0, and all that is in it stands one step in under its
+# name: the work in it, every agent in its own folder, and the line of the older
+# ones. What belongs to a row is a step further in: the agents of a branch that
 # has several, another program there that wants the person, and a Helper under
 # the agent that opened it. Agents that work in the project's own folder belong
 # to none of each other, however many were opened as one piece of work: they
@@ -94,8 +95,10 @@
 #
 # How long ago: with a sign, since when it goes so; without one, when a person
 # last wrote there, and nothing where they never did. That they looked at it is
-# never told. A project says it only while its drawer is not open and it has no
-# sign, and the row of a branch whose agents have rows of their own never.
+# never told. A project says that by which it stands (order.txt), only while it
+# has no sign, and where it is open only if no row in it was written in as late:
+# they gave a command to a shell since, which has none. The row of a branch
+# whose agents have rows of their own never says it.
 #
 # The line of a row stands where something is said to the person: a question,
 # an answer nobody read, a failure, how a plan goes on, or how far a project on
@@ -148,9 +151,9 @@ wrote	3	300	300
 wrote	4	7800	60
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?	codex	-
-row	0	agent	Fix the list	working	now	-	claude-code	-
-row	0	agent	Why frames drop	quiet	2h	-	antigravity	-
+row	1	agent	Review of render.rs	waiting	4m	Allow edit to render.rs?	codex	-
+row	1	agent	Fix the list	working	now	-	claude-code	-
+row	1	agent	Why frames drop	quiet	2h	-	antigravity	-
 press	project	orbit	tab	3
 press	arrow	orbit	shut	orbit
 press	+	orbit	page	orbit
@@ -169,9 +172,9 @@ wrote	2	3700	20
 wrote	3	70	70
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Codex	quiet	now	-	codex	-
-row	0	agent	Chat	quiet	1m	-	moonship	-
-row	0	agent	Old work	quiet	1h	-	claude-code	-
+row	1	agent	Codex	quiet	now	-	codex	-
+row	1	agent	Chat	quiet	1m	-	moonship	-
+row	1	agent	Old work	quiet	1h	-	claude-code	-
 
 case	an agent typed to a shell has a row before it says a word, and is not called by the shell's title
 workspace	w1	orbit	orbit	main	1,2
@@ -181,8 +184,8 @@ wrote	1	60	60
 wrote	2	120	120
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Codex	quiet	1m	-	codex	-
-row	0	agent	Claude Code	quiet	2m	-	claude-code	-
+row	1	agent	Codex	quiet	1m	-	codex	-
+row	1	agent	Claude Code	quiet	2m	-	claude-code	-
 
 case	any program that wants the user has a row while it does
 workspace	w1	orbit	orbit	main	1,2
@@ -192,7 +195,7 @@ terminal	2	zsh	-	-	-	-	-
 wrote	orbit	-	60
 front	2
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	make all	waiting	-	Wants your attention	shell	-
+row	1	agent	make all	waiting	-	Wants your attention	shell	-
 press	project	orbit	tab	2
 press	agent	1	tab	1
 
@@ -222,12 +225,12 @@ wrote	w6	2400	30
 wrote	w7	3000	3000
 front	5
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	task	Read the log and tell me what	working	now	-	claude-code+branch	-
-row	0	task	Fix the flaky bridge test	done	now	All 14 tests pass	claude-code+branch	-
-row	0	task	Second try	quiet	20m	-	claude-code+branch	-
-row	0	task	Notes for the release	quiet	30m	-	claude-code+branch	-
-row	0	task	Plain	quiet	40m	-	branch	-
-row	0	task	Put away	quiet	50m	-	branch	-
+row	1	task	Read the log and tell me what	working	now	-	claude-code+branch	-
+row	1	task	Fix the flaky bridge test	done	now	All 14 tests pass	claude-code+branch	-
+row	1	task	Second try	quiet	20m	-	claude-code+branch	-
+row	1	task	Notes for the release	quiet	30m	-	claude-code+branch	-
+row	1	task	Plain	quiet	40m	-	branch	-
+row	1	task	Put away	quiet	50m	-	branch	-
 press	project	orbit	tab	3
 press	task	w2	tab	1
 press	task	w6	tab	5
@@ -245,8 +248,8 @@ wrote	w1	60	0
 wrote	w2	120	120
 front	2
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	task	Fix the flaky bridge test	quiet	1m	-	claude-code+branch	-
-row	0	task	Read the log	waiting	1m	Which port?	claude-code+branch	-
+row	1	task	Fix the flaky bridge test	quiet	1m	-	claude-code+branch	-
+row	1	task	Read the log	waiting	1m	Which port?	claude-code+branch	-
 press	task	w1	tab	2
 press	task	w2	tab	3
 press	project	orbit	tab	1
@@ -265,9 +268,9 @@ wrote	1	600	600
 wrote	2	1200	1200
 wrote	3	60	60
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Make it a PDF	working	1m	-	claude-code	-
-row	0	agent	Fix the list	quiet	10m	-	claude-code	-
-row	0	agent	Look at the report	quiet	20m	-	claude-code	-
+row	1	agent	Make it a PDF	working	1m	-	claude-code	-
+row	1	agent	Fix the list	quiet	10m	-	claude-code	-
+row	1	agent	Look at the report	quiet	20m	-	claude-code	-
 press	agent	3	tab	3
 
 case	a look is no use: neither where something stands nor how long ago it was goes by it
@@ -284,7 +287,7 @@ wrote	2	259200	5
 wrote	3	345600	2
 front	3
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	quiet	2h	-	claude-code	-
+row	1	agent	Fix the list	quiet	2h	-	claude-code	-
 row	0	project	atlas	-	3d	shut	-	-	-	-
 row	0	project	notes	-	4d	-	-	-	-	-
 
@@ -309,13 +312,13 @@ wrote	4	7200	7200
 wrote	6	7200	7200
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	task	ms/can-you-look	quiet	-	-	branch	-
-row	1	agent	Fix the flaky bridge test	working	1m	-	claude-code	-
-row	2	helper	Second opinion	working	-	-	codex	-
-row	1	agent	Second look	quiet	1m	-	codex	-
-row	1	agent	Try it out	waiting	2m	Which port?	pi	-
-row	0	task	Second try	quiet	2h	-	claude-code+branch	-
-row	1	agent	make all	waiting	-	Wants your attention	shell	-
+row	1	task	ms/can-you-look	quiet	-	-	branch	-
+row	2	agent	Fix the flaky bridge test	working	1m	-	claude-code	-
+row	3	helper	Second opinion	working	-	-	codex	-
+row	2	agent	Second look	quiet	1m	-	codex	-
+row	2	agent	Try it out	waiting	2m	Which port?	pi	-
+row	1	task	Second try	quiet	2h	-	claude-code+branch	-
+row	2	agent	make all	waiting	-	Wants your attention	shell	-
 press	project	orbit	tab	2
 press	task	w2	tab	1
 press	agent	2	tab	2
@@ -332,8 +335,8 @@ helper	3	1
 wrote	1	60	60
 front	1
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	working	-	-	claude-code	-
-row	1	helper	Try it out	waiting	-	Which port?	codex	-
+row	1	agent	Fix the list	working	-	-	claude-code	-
+row	2	helper	Try it out	waiting	-	Which port?	codex	-
 
 case	a shut drawer says how many are in it where that is more than one, and when the person last wrote there
 workspace	w1	orbit	orbit	main	1,2
@@ -357,7 +360,7 @@ wrote	lumen	900000	900000
 wrote	6	600	600
 front	6
 row	0	project	paper	-	-	open	-	-	-	-
-row	0	agent	Draw the figures	quiet	10m	-	claude-code	-
+row	1	agent	Draw the figures	quiet	10m	-	claude-code	-
 row	0	project	orbit	-	13h	shut	3	-	-	-
 row	0	project	notes	-	1d	shut	-	flight-colour	-	-
 row	0	project	atlas	-	4d	-	-	-	-	-
@@ -370,6 +373,37 @@ press	project	atlas	tab	5
 press	arrow	atlas	none	-
 press	project	lumen	page	lumen
 press	arrow	lumen	none	-
+
+case	a project stands by what is there, and says so: neither what was closed since nor what was put away counts, and a shell that is there does
+workspace	w1	orbit	orbit	main	1
+workspace	w2	notes	notes	main	2,3
+workspace	w3	atlas	atlas	main	4
+workspace	w4	lumen	lumen	main	5
+temp	t1	/home/me	~	6
+terminal	1	claude	claude-code	idle	Ready	Fix the list	-
+terminal	2	claude	claude-code	idle	Ready	Write the notes	-
+terminal	3	zsh	-	-	-	-	-
+terminal	4	claude	claude-code	idle	Ready	Draw the maps	-
+terminal	5	claude	claude-code	idle	Ready	Read the papers	-
+terminal	6	claude	claude-code	idle	Ready	Sort the pictures	-
+wrote	orbit	60	60
+wrote	1	180000	60
+wrote	notes	600	600
+wrote	2	90000	90000
+wrote	3	600	600
+wrote	4	7200	7200
+wrote	5	10800	10800
+wrote	t1	30	30
+wrote	6	200000	30
+front	4
+row	0	project	notes	-	10m	open	-	-	-	-
+row	1	agent	Write the notes	quiet	1d	-	claude-code	-
+row	0	project	atlas	-	-	open	-	-	-	-
+row	1	agent	Draw the maps	quiet	2h	-	claude-code	-
+row	0	project	lumen	-	-	open	-	-	-	-
+row	1	agent	Read the papers	quiet	3h	-	claude-code	-
+row	0	project	orbit	-	2d	shut	-	-	-	-
+row	0	project	No Project	-	2d	shut	-	-	-	-
 
 case	one that was shut by hand tells by its sign what asks most of all in it, and that leads there where it wants the person
 workspace	w1	orbit	orbit	main	1,2
@@ -426,9 +460,9 @@ wrote	4	270000	270000
 wrote	w2	360000	360000
 front	3
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	quiet	10m	-	claude-code	-
-row	0	agent	Why frames drop	quiet	2d	-	claude-code	-
-row	0	older	3 more
+row	1	agent	Fix the list	quiet	10m	-	claude-code	-
+row	1	agent	Why frames drop	quiet	2d	-	claude-code	-
+row	1	older	3 more
 press	older	orbit	more	orbit
 press	project	orbit	tab	1
 
@@ -451,11 +485,11 @@ wrote	4	7800	7800
 wrote	5	7900	7900
 front	5
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	asleep	2h	-	claude-code	-
-row	0	agent	Review	asleep	2h	-	codex	-
-row	0	agent	Read the log	waking	-	-	pi	-
-row	0	agent	Write the notes	failed	-	It did not wake: Its conversation is gone.	claude-code	-
-row	0	agent	Why frames drop	quiet	2h	-	claude-code	-
+row	1	agent	Fix the list	asleep	2h	-	claude-code	-
+row	1	agent	Review	asleep	2h	-	codex	-
+row	1	agent	Read the log	waking	-	-	pi	-
+row	1	agent	Write the notes	failed	-	It did not wake: Its conversation is gone.	claude-code	-
+row	1	agent	Why frames drop	quiet	2h	-	claude-code	-
 press	agent	1	tab	1
 
 case	what an agent asleep came to keeps its sign until somebody looked at it
@@ -469,8 +503,8 @@ unseen	2
 wrote	1	90000	90000
 wrote	2	90060	90060
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	done	-	Asleep · All 14 tests pass	claude-code	-
-row	0	agent	Review	failed	-	Asleep · The stream was cut off	codex	-
+row	1	agent	Fix the list	done	-	Asleep · All 14 tests pass	claude-code	-
+row	1	agent	Review	failed	-	Asleep · The stream was cut off	codex	-
 
 case	the heading is that of the project's own folder, whenever that was added, and stands without it where only other work is there
 workspace	w2	orbit	Can you look into the flaky bridge	ms/can-you-look	1
@@ -485,10 +519,10 @@ wrote	2	120	120
 wrote	w3	180	180
 front	1
 row	0	project	orbit	-	-	open	-	flight-colour	-	-
-row	0	task	Fix the flaky bridge test	working	-	-	claude-code+branch	-
-row	0	agent	Fix the list	quiet	2m	-	claude-code	-
+row	1	task	Fix the flaky bridge test	working	-	-	claude-code+branch	-
+row	1	agent	Fix the list	quiet	2m	-	claude-code	-
 row	0	project	atlas	-	-	open	-	-	-	-
-row	0	task	Other	quiet	3m	-	pi+branch	-
+row	1	task	Other	quiet	3m	-	pi+branch	-
 press	project	atlas	tab	3
 press	+	atlas	page	atlas
 
@@ -512,9 +546,9 @@ wrote	w3	180	180
 wrote	4	90000	90000
 front	1
 row	0	project	orbit	-	-	open	-	paid-plan	9	-
-row	0	agent	Fix the list	quiet	1m	-	claude-code	-
-row	0	task	Fix the flaky bridge test	quiet	2m	-	claude-code+branch	12
-row	0	task	Write the release notes	quiet	3m	-	claude-code	-
+row	1	agent	Fix the list	quiet	1m	-	claude-code	-
+row	1	task	Fix the flaky bridge test	quiet	2m	-	claude-code+branch	12
+row	1	task	Write the release notes	quiet	3m	-	claude-code	-
 row	0	project	atlas	-	1d	shut	-	paid-plan	-	-
 
 case	one list of all computers, each project with the name of its own, the one here too
@@ -535,11 +569,11 @@ since	3	60
 wrote	3	3600	3600
 wrote	lumen	90000	90000
 row	0	project	notes	-	-	open	-	-	-	here
-row	0	agent	Write the notes	working	10m	-	claude-code	-
+row	1	agent	Write the notes	working	10m	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	workbench
-row	0	agent	Try it out	waiting	1m	Which port?	claude-code	-
+row	1	agent	Try it out	waiting	1m	Which port?	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	here
-row	0	agent	Fix the list	quiet	2h	-	claude-code	-
+row	1	agent	Fix the list	quiet	2h	-	claude-code	-
 row	0	project	lumen	-	1d	-	-	-	-	workbench
 press	project	orbit	tab	1
 press	project	orbit@workbench	tab	3
@@ -568,10 +602,10 @@ workspace	w4	orbit	orbit	main	5
 terminal	5	claude	claude-code	working	Reading	Draw the figures	-
 wrote	5	60	60
 row	0	project	notes	lost	-	open	-	flight-colour	-	workbench
-row	0	agent	Write the notes	lost	10m	-	claude-code	-
-row	0	agent	Try it out	lost	20m	-	claude-code	-
+row	1	agent	Write the notes	lost	10m	-	claude-code	-
+row	1	agent	Try it out	lost	20m	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	here
-row	0	agent	Fix the list	quiet	1h	-	claude-code	-
+row	1	agent	Fix the list	quiet	1h	-	claude-code	-
 row	0	project	atlas	lost	1d	shut	-	-	-	workbench
 press	project	notes@workbench	later	2
 press	agent	3	later	3
@@ -596,10 +630,10 @@ since	4	60
 touched	2	600
 touched	w3	90000
 row	0	project	notes	-	-	open	-	-	-	workbench
-row	0	agent	Write the notes	quiet	10m	-	claude-code	-
-row	0	agent	Try it out	quiet	2h	-	claude-code	-
+row	1	agent	Write the notes	quiet	10m	-	claude-code	-
+row	1	agent	Try it out	quiet	2h	-	claude-code	-
 row	0	project	orbit	-	-	open	-	-	-	here
-row	0	agent	Fix the list	quiet	1h	-	claude-code	-
+row	1	agent	Fix the list	quiet	1h	-	claude-code	-
 row	0	project	atlas	-	1d	shut	-	-	-	workbench
 press	project	notes@workbench	tab	2
 
@@ -626,11 +660,11 @@ temp	t4	/home/guest	Home	7
 terminal	7	claude	claude-code	idle	Ready	Clean up the disk	-
 wrote	7	90000	90000
 row	0	project	No Project	-	-	open	-	-	-	here
-row	0	agent	Name the pictures	working	1m	-	claude-code	-
-row	0	folder	Downloads	quiet	20m	-	shell	-
-row	0	agent	Read the log	quiet	2h	-	codex	-
+row	1	agent	Name the pictures	working	1m	-	claude-code	-
+row	1	folder	Downloads	quiet	20m	-	shell	-
+row	1	agent	Read the log	quiet	2h	-	codex	-
 row	0	project	orbit	-	-	open	-	-	-	here
-row	0	agent	Fix the list	quiet	1h	-	claude-code	-
+row	1	agent	Fix the list	quiet	1h	-	claude-code	-
 row	0	project	No Project	-	1d	shut	-	-	-	workbench
 press	project	No Project	tab	2
 press	+	No Project	page	No Project
@@ -653,10 +687,10 @@ since	c2	10
 since	c3	600
 row	0	coming	gum	working	-	-	-
 row	0	coming	lipgloss	-	-	-	-
-row	0	agent	Explain the layout to me	working	now	Cloning…	claude-code	-
+row	1	agent	Explain the layout to me	working	now	Cloning…	claude-code	-
 row	0	coming	bubbletea	failed	-	github.com did not answer.	-
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	agent	Fix the list	quiet	1h	-	claude-code	-
+row	1	agent	Fix the list	quiet	1h	-	claude-code	-
 press	coming	gum	page	gum
 press	coming	lipgloss	tab	2
 press	agent	2	tab	2
@@ -683,8 +717,8 @@ wrote	2	120	120
 wrote	3	600	600
 wrote	4	300	300
 row	0	project	orbit	-	-	open	-	-	-	-
-row	0	task	Release	quiet	-	-	branch	-
-row	1	agent	Write the notes	quiet	1m	-	claude-code	-
-row	1	agent	Read them again	quiet	2m	-	codex	-
-row	0	agent	Make it a PDF	quiet	5m	-	claude-code	-
-row	0	agent	Report	quiet	10m	-	claude-code	-
+row	1	task	Release	quiet	-	-	branch	-
+row	2	agent	Write the notes	quiet	1m	-	claude-code	-
+row	2	agent	Read them again	quiet	2m	-	codex	-
+row	1	agent	Make it a PDF	quiet	5m	-	claude-code	-
+row	1	agent	Report	quiet	10m	-	claude-code	-

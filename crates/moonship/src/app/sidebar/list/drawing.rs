@@ -26,7 +26,8 @@ pub(super) struct Head<'a> {
     /// How it goes there, where that has a sign: while its drawer is open each
     /// row says so itself.
     pub sign: Option<(State, bool)>,
-    /// How long ago the person last wrote there, of a shut one without a sign.
+    /// How long ago the person last wrote there: of a shut one without a sign,
+    /// and of one that no row of its own says it for.
     pub age: &'a str,
     /// How many are in it, where it is shut and that is more than one.
     pub count: Option<usize>,
@@ -315,8 +316,11 @@ impl Bar {
             None => (sum.state, sum.inferred),
         };
         let sign = Some(sign).filter(|(state, _)| state.signed());
+        // What is in an open one says itself how long ago it was, but for a
+        // shell.
+        let drawer = self.list.drawer(at, first).filter(|drawer| !open || drawer.untold);
         Head {
-            age: if open || sign.is_some() || entry.coming.is_some() { "" } else { &entry.whole_ago },
+            age: drawer.filter(|_| sign.is_none() && entry.coming.is_none()).map_or("", |drawer| &drawer.ago),
             sign,
             count: Some(self.count_in(at, first)).filter(|&count| count > 1 && !open),
             computer: self.computer_of(at),

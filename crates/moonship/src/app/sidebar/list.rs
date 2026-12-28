@@ -213,11 +213,12 @@ pub struct Entry {
     pub state: State,
     inferred: bool,
     /// When the person last wrote there, and how long ago that is; and the
-    /// same of all of its project.
+    /// same of all of its project, also of what was closed there since.
     times: Times,
     ago: String,
     whole: Times,
-    whole_ago: String,
+    /// When they last gave a command to a shell that is open there.
+    shells: u64,
     /// The Terminal the user was in last.
     last: Option<u32>,
     /// It is the project's own folder, which the project's heading stands
@@ -1172,7 +1173,7 @@ impl Bar {
             times: Times { wrote: begun, looked: begun },
             ago: String::new(),
             whole: Times::default(),
-            whole_ago: String::new(),
+            shells: 0,
             last: None,
             own: false,
             archived: false,
@@ -1238,7 +1239,7 @@ impl Bar {
             times,
             ago: String::new(),
             whole: times,
-            whole_ago: String::new(),
+            shells: 0,
             last: terminal,
             own: true,
             archived: false,
@@ -1353,6 +1354,8 @@ impl Bar {
         let asks = |state: State| usize::from(state >= State::PlanNeedsYou);
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
+        let bare = tabs.iter().filter(|&&id| !agents.iter().any(|agent| agent.terminal == id));
+        let shells = bare.map(|&id| self.agent_times(id).wrote).max().unwrap_or(0);
         let main = !ws.temp && (own || list::own(ws));
         let called = self.called(&ws.root, &ws.project);
         // The issue it works on, as its branch or name tells it (0.31).
@@ -1393,7 +1396,7 @@ impl Bar {
             times: self.workspace_times(ws),
             ago: String::new(),
             whole: Times::default(),
-            whole_ago: String::new(),
+            shells,
             last,
             // Without a project each agent has a row, as in a project's folder.
             own: own || ws.temp,
@@ -1651,7 +1654,9 @@ impl Bar {
         if !self.owns(x) || y < f64::from(self.list_top()) || y >= f64::from(self.list_bottom()) {
             return None;
         }
-        self.list.places.iter().rev().find(|place| place.rect.contains(x, y))
+        // What stands a step in has the room at its left too.
+        let row = |kind| matches!(kind, Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Task(..) | Kind::Older(..) | Kind::Shelf(..));
+        self.list.places.iter().rev().find(|place| place.rect.contains(if row(place.kind) { x.max(f64::from(place.rect.x)) } else { x }, y))
     }
 
     pub fn list_action_at(&self, x: f64, y: f64) -> Option<Action> {
@@ -1989,7 +1994,7 @@ impl Bar {
                     _ => of("project")?,
                 };
                 let how = if group.lost() { "lost" } else if self.list.opened.contains(&(at, first)) { "open" } else { "shut" };
-                let said = if entry.whole_ago.is_empty() { "-" } else { &entry.whole_ago };
+                let said = self.list.drawer(at, first).map(|drawer| drawer.ago.as_str()).filter(|ago| !ago.is_empty()).unwrap_or("-");
                 Some(format!("{line}\n{} {how} {said} {}", of("heading")?, self.computer_of(at).map_or_else(|| "-".to_owned(), word)))
             }),
             Kind::Entry(..) => self.list.entry(place.kind).map(|(group, entry)| match entry.start {
@@ -2249,9 +2254,10 @@ mod tests {
         wrote(&mut bar, &[(1, 600), (3, 60), (4, 1200), (5, 300), (6, 30_000)]);
         let rows = shown(&mut bar);
         let placed: Vec<_> = rows.iter().map(|(name, x, height, _)| (name.as_str(), *x, *height)).collect();
-        // The project's own folder is its heading, and what is in it stands in
-        // one column with it. A second line is for what is said to the person.
-        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 10, 28), ("workspace Flaky_test", 10, 42), ("agent 1", 10, 28), ("agent 4", 10, 28), ("agent 6", 10, 28)]);
+        // The project's own folder is its heading, and what is in it stands a
+        // step in, in one column. A second line is for what is said to the
+        // person.
+        assert_eq!(placed, [("workspace orbit", 10, 30), ("agent 3", 36, 28), ("workspace Flaky_test", 36, 42), ("agent 1", 36, 28), ("agent 4", 36, 28), ("agent 6", 36, 28)]);
         assert_eq!(rows[3].3, "quiet front - Claude Code | Looks right");
         assert_eq!(rows[4].3, "quiet back - Codex | ");
         assert_eq!(rows[5].3, "quiet back - Claude Code | Ended");
@@ -2579,18 +2585,21 @@ mod tests {
         agent(&mut bar, 3, "working", "Second opinion");
         let rows = |bar: &mut Bar| shown(bar).into_iter().map(|(name, x, height, _)| (name, x, height)).collect::<Vec<_>>();
         let row = |name: &str, x, height| (name.to_owned(), x, height);
-        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 10, 28), row("helper 3", 36, 28)]);
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace Flaky_test", 36, 28), row("helper 3", 62, 28)]);
         // With two of them the branch has a row for itself, by its own name,
         // which says nothing to the person. They stand under it, and a Helper
         // under the one that opened it.
         agent(&mut bar, 2, "blocked", "Which port?");
-        let under = [row("workspace ms/flaky-test", 10, 28), row("agent 1", 36, 28), row("helper 3", 62, 28), row("agent 2", 36, 42), row("workspace Plain", 10, 28)];
+        let under = [row("workspace ms/flaky-test", 36, 28), row("agent 1", 62, 28), row("helper 3", 88, 28), row("agent 2", 62, 42), row("workspace Plain", 36, 28)];
         assert_eq!(rows(&mut bar)[1..], under);
         // A press on each leads to its own, and one on the branch to the one
         // they were in last.
         assert_eq!((press(&bar, "workspace local.ms/flaky-test"), press(&bar, "agent local.1"), press(&bar, "agent local.2")), (open("Flaky test", Some(1)), goes_to(1), goes_to(2)));
         agent(&mut bar, 1, "blocked", "Allow edit?");
-        assert_eq!(rows(&mut bar)[1..3], [row("workspace ms/flaky-test", 10, 28), row("agent 1", 36, 42)]);
+        assert_eq!(rows(&mut bar)[1..3], [row("workspace ms/flaky-test", 36, 28), row("agent 1", 62, 42)]);
+        // The room at the left of a row is the row's.
+        let agent = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Agent(..))).unwrap().rect;
+        assert_eq!(bar.list_action_at(12., f64::from(agent.y + agent.height / 2)), goes_to(1));
     }
 
     #[test]

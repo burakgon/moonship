@@ -7,6 +7,8 @@
 # project   name, how long ago the person last wrote in it, what is so of it
 # row       its project, name, how long ago they last wrote in it, what is so
 #           of it
+# shell     its project, how long ago they last gave a command to a shell that
+#           is open in its own folder, which has no row; - where none is
 #
 # A time is 5m, 3h or 2d ago, or - where they never wrote or nobody knows. What
 # is so, with commas between: a project is "pin" (pinned); a row "works",
@@ -34,10 +36,13 @@
 #
 # The rules.
 #
-# - A project stands by when the person last wrote in it, the last on top, at
-#   every moment; so do the rows in it. What they write in is on top at once.
-#   Two of the same second stand as their computers list them, and one nobody
-#   ever wrote in stands last.
+# - A project stands by when the person last wrote in what is there, in its
+#   rows or in a shell, the last on top, at every moment; so do the rows in it.
+#   What they write in is on top at once. What was closed or put away holds its
+#   project up no more: nothing one sees there would say why it is on top.
+#   Where no row is left it stands by when they last wrote in it at all, and
+#   its heading says that. Two of the same second stand as their computers list
+#   them, and one nobody ever wrote in stands last.
 # - Nothing else moves anything: neither what an agent does, nor a look, nor
 #   what is opened or shut.
 # - A drawer is open for twelve hours after they last wrote there, and while
@@ -288,6 +293,47 @@ row	a	a1	2h	-
 project	b	1h	-
 project	c	3d	-
 list	b=	a=a1	c=-
+
+case	what was closed holds its project up no more: that stands by what is there
+project	a	5m	-
+row	a	a1	5m	-
+row	a	a2	2d	-
+project	b	3h	-
+row	b	b1	3h	-
+project	c	3d	-
+row	c	c1	3d	-
+list	a=a1,a2	b=b1	c=-
+touch
+gone	a	a1
+list	b=b1	a=a2	c=-
+wait	1h
+list	b=b1	a=-	c=-
+write	a	a2
+list	a=a2	b=b1	c=-
+
+case	with no row left a project stands by when they last wrote in it at all
+project	a	5m	-
+row	a	a1	5m	-
+shell	a	3d
+project	b	3h	-
+row	b	b1	3h	-
+gone	a	a1
+list	a=	b=b1
+
+case	a command in a shell counts as a word to an agent does, for as long as the shell is there
+project	a	2d	-
+row	a	a1	2d	-
+shell	a	10m
+project	b	3h	-
+row	b	b1	3h	-
+touch
+list	a=a1	b=b1
+shell	b	0m
+list	b=b1	a=a1
+shell	a	-
+list	b=b1	a=a1
+shell	b	-
+list	b=b1	a=a1
 
 case	one nobody ever wrote in stands last, and those as their computers list them
 project	a	-	-

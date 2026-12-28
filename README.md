@@ -102,7 +102,7 @@ Press **+** beside the tabs. One card has a terminal, your conversations to resu
 
 One list has the projects of all your computers, the one you last wrote in on top. Under each every agent has a row: the one in each tab, the ones you typed into a shell, and the helpers they opened. A row says what the conversation is called and how it goes. A blue ring means it is at work, a green check that it is done, and amber that it waits for you, with what it asks under it. Press a project’s name, and you are back in the conversation you left there. **⌘J** goes to the next one that waits, on whichever computer that is.
 
-The list keeps itself in order. A project you haven’t written in since yesterday shuts into one line that says how long ago that was, and a sign on it tells when something in it needs you. Nothing moves while you work, and every window and phone keeps it the same way. [How the list stands](docs/projects.md#the-order-of-the-list).
+The list keeps itself in order. A project you haven’t written in since yesterday shuts into one line that says how long ago that was, and a sign on it tells when something in it needs you. Only what you write in moves, to the top, and every window and phone keeps it the same way. [How the list stands](docs/projects.md#the-order-of-the-list).
 
 Agents tell Moonship what they do themselves. One question is read from the screen: whether you trust a new folder, which an agent asks before it can tell anything.
 

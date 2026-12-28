@@ -183,11 +183,11 @@ fn projects_of_one_name_show_only_the_parents_that_tell_them_apart() {
 #[test]
 fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     let host = Client::new();
-    terminal_in(&host, "Atlas", "Notes");
     github_fixture(&host);
     let other = terminal_in(&host, "Orbit", "Server");
     a_second_later();
-    host.ok(&["focus", "1"]);
+    let notes = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", &notes]);
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.row("local.Orbit").is_some_and(|row| row.aside == "main"));
     let items = app.menu_of("workspace local.Orbit");
@@ -197,7 +197,7 @@ fn the_menu_of_a_row_opens_a_tab_there_pins_it_and_shows_its_folder() {
     // Without going there first.
     app.choose("New Tab");
     see(&mut app, "\npane 4 ");
-    assert!(app.scene().contains(&format!("\ntab {other} ")) && !app.scene().contains("\ntab 1 "), "{}", app.scene());
+    assert!(app.scene().contains(&format!("\ntab {other} ")) && !app.scene().contains(&format!("\ntab {notes} ")), "{}", app.scene());
     assert_terminal_folder(&host, "4", "Orbit");
     app.menu_of("workspace local.Orbit");
     app.choose(FOLDER_WINDOW);
@@ -434,12 +434,12 @@ fn fold(app: &mut App, name: &str) -> String {
 #[test]
 fn a_drawer_shut_by_hand_tells_of_a_question_and_is_shut_in_the_next_window_too() {
     let host = Client::new();
-    terminal_in(&host, "Atlas", "Notes");
     let busy = agent_in(&host, "Orbit", &[("working", "Reading", "Fix the list")]);
     // It asks by itself, and nobody wrote to it: that opens a drawer.
     let asks = agent_after(&host, "Orbit", &[("working", "Reading", "Second look"), ("blocked:kind=question", "Which port?", "Second look")], r#"until [ -e "$HOME/asks" ]; do sleep .1; done"#);
     a_second_later();
-    host.ok(&["focus", "1"]);
+    let notes = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", &notes]);
     let mut app = window(&host, "1280 800");
     until(|| agent_row(&mut app, &format!("local.{asks}")).is_some() && fold(&mut app, "local.Orbit") == "open 2 working");
     assert_eq!(rows(&mut app), ["Atlas", "Orbit"]);
@@ -706,10 +706,10 @@ fn archive_on_an_agent_in_the_projects_own_folder_says_what_can_be_archived() {
 #[test]
 fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     let host = Client::new();
-    terminal_in(&host, "Atlas", "Notes");
     github_fixture(&host);
     a_second_later();
-    host.ok(&["focus", "1"]);
+    let notes = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", &notes]);
     let mut app = window(&host, "1280 800");
     until(|| rows(&mut app) == ["Atlas", "Orbit"] && app.scene().lines().any(|line| line == "projects-ready"));
     let items = app.menu_of("workspace local.Orbit");

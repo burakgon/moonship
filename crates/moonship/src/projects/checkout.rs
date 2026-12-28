@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn a_branch_is_news_whenever_its_head_was_replaced_since_the_list_was_told() {
-        let at = std::env::temp_dir().join(format!("moonship-heads-{}", std::process::id()));
+        let at = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-heads-{}", std::process::id()));
         let git = at.join(".git");
         std::fs::create_dir_all(&git).unwrap();
         let switch = |branch: &str| {

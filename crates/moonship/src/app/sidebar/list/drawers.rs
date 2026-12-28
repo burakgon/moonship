@@ -53,6 +53,18 @@ pub(in crate::app::sidebar) struct Drawer {
     /// under one line.
     pub(super) rows: Vec<Kind>,
     pub(super) older: usize,
+    /// By what it stands, and how long ago that is. Its heading says it, also
+    /// while it is open where none of its rows does.
+    wrote: u64,
+    pub(super) ago: String,
+    pub(super) untold: bool,
+}
+
+impl Drawer {
+    /// What it shows, whenever that was.
+    fn shape(&self) -> (&str, usize, usize, bool, &[Kind], usize) {
+        (&self.key, self.group, self.first, self.open, &self.rows, self.older)
+    }
 }
 
 /// What a project goes by for good, among those of all computers.
@@ -90,7 +102,6 @@ impl Group {
         }
         for entry in &mut self.rows {
             entry.ago = ago(now, entry.times.wrote);
-            entry.whole_ago = ago(now, entry.whole.wrote);
             let helpers = entry.helpers.iter_mut().map(|helper| &mut helper.agent);
             for agent in entry.agents.iter_mut().chain(helpers) {
                 agent.ago = ago(now, agent.times.wrote);
@@ -134,7 +145,8 @@ impl Bar {
         self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(own, Times::guessed)
     }
 
-    /// Tells each row when a person last wrote anywhere in its project.
+    /// Tells each row when a person last wrote anywhere in its project, also
+    /// in what was closed there since.
     pub(super) fn tell_whole(&self, rows: &mut [Entry]) {
         let mut from = 0;
         while from < rows.len() {
@@ -208,6 +220,7 @@ impl Bar {
                     key: key.clone(),
                     pinned: entry.pinned,
                     wrote: entry.whole.wrote,
+                    shells: group.block(first).iter().filter(|entry| entry.put.is_none()).map(|entry| entry.shells).max().unwrap_or(0),
                     rows: lines.into_iter().map(|(_, line)| line).collect(),
                 });
                 found.insert(key, (at, first, kinds));
@@ -217,10 +230,10 @@ impl Bar {
         let drawer = |one: order::Shown| {
             let (group, first, kinds) = found.get(&one.key)?;
             let rows = one.rows.iter().filter_map(|key| kinds.get(key).copied()).collect();
-            Some(Drawer { key: one.key, group: *group, first: *first, open: one.open, rows, older: one.older })
+            Some(Drawer { key: one.key, group: *group, first: *first, open: one.open, rows, older: one.older, wrote: one.wrote, ago: ago(now, one.wrote), untold: one.untold })
         };
         let drawers: Vec<Drawer> = shown.into_iter().filter_map(drawer).collect();
-        self.list.reveal |= self.front_moves(&drawers) || self.list.order.free(now) && drawers != self.list.drawers;
+        self.list.reveal |= self.front_moves(&drawers) || self.list.order.free(now) && !drawers.iter().map(Drawer::shape).eq(self.list.drawers.iter().map(Drawer::shape));
         self.list.drawers = drawers;
         self.list.taken = now;
         self.keep_hands();
@@ -429,6 +442,25 @@ mod tests {
         assert_eq!(open(&bar), [(atlas, true), (orbit, true)]);
         // From then on they hold again.
         assert!(!bar.touch(false));
+    }
+
+    /// What was put away counts no more than what was closed, and comes back
+    /// with its time: the project goes by what one sees in it.
+    #[test]
+    fn a_project_falls_to_what_is_left_in_it_as_the_newest_is_put_away() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("atlas", "", "atlas", "main", &[3])]);
+        for id in 1..=3 {
+            agent(&mut bar, id, "idle", "Ready");
+        }
+        wrote(&mut bar, &[(1, 60), (2, 36_000), (3, 7200)]);
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "agent 2", "workspace atlas", "agent 3"]);
+        let done = Placed { put: Put::Done, at: 100, why: crate::rows::Why::Person };
+        bar.sidebar.list.marks = vec![(Row::Terminal(1), done)];
+        let left = names(&mut bar);
+        assert_eq!(left[..3], ["workspace atlas", "agent 3", "workspace orbit"].map(str::to_owned), "{left:?}");
+        assert!(left.contains(&"agent 2".to_owned()), "{left:?}");
+        bar.sidebar.list.marks.clear();
+        assert_eq!(names(&mut bar), ["workspace orbit", "agent 1", "agent 2", "workspace atlas", "agent 3"]);
     }
 
     #[test]

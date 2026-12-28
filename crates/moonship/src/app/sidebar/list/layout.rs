@@ -6,12 +6,12 @@ use super::*;
 /// Where the list begins, from the window's edge.
 pub(super) const LEFT: f64 = 10.;
 /// From the left edge of a heading or a row to the middle of what stands at
-/// its head, a project's tile or an agent's mark, and to its name: the names of
-/// a project and of what is in it stand under each other.
+/// its head, a project's tile or an agent's mark, and to its name.
 pub(in crate::app::sidebar) const MIDDLE: f64 = 18.;
 pub(in crate::app::sidebar) const WORDS: f64 = 36.;
-/// How much further in a row stands that belongs to the one above it: its
-/// head is under that one's name.
+/// How much further in stands what belongs to what is above it: its head is
+/// under that one's name. So stands all that is in a project, that nobody
+/// takes a conversation for one, and a step more what belongs to a row.
 pub(super) const STEP: f64 = 26.;
 /// How high a heading is while its drawer is open and while it is shut; a
 /// row, and one that says something to the person under its name.
@@ -156,7 +156,7 @@ impl Bar {
         let place = |y: i32, left: f64, height: f64, kind| Place { rect: Rect { x: px(left), y, width: side - px(left + 10.), height: px(height) }, kind };
         // Rows stand a point apart, so that two of them lit are two.
         let row = |places: &mut Vec<Place>, y: &mut i32, deep: usize, height: f64, kind| {
-            places.push(place(*y, LEFT + STEP * deep as f64, height, kind));
+            places.push(place(*y, LEFT + STEP * (deep + 1) as f64, height, kind));
             *y += px(height) + px(1.);
         };
         let all = self.list.seeing.filter == tidy::Filter::All;

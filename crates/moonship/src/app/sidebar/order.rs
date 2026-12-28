@@ -19,10 +19,24 @@ pub struct Told {
     /// Its computer and its folder: one name for good.
     pub key: String,
     pub pinned: bool,
-    /// When the person last wrote in it, by this computer's clock: 0 where
-    /// they never did, or nobody knows.
+    /// When the person last wrote in it at all, by this computer's clock: 0
+    /// where they never did, or nobody knows.
     pub wrote: u64,
+    /// The same of what is open there and has no row: the shells in its own
+    /// folder.
+    pub shells: u64,
     pub rows: Vec<Line>,
+}
+
+impl Told {
+    /// By what it stands: by the last they wrote in what is there. What was
+    /// closed, or put away, holds it up no more, as nothing one sees there
+    /// would say why. Where it has no row, or nobody knows of any, it is by
+    /// when they last wrote in it at all.
+    fn stands(&self) -> u64 {
+        let rows = self.rows.iter().map(|row| row.wrote).max().unwrap_or(0);
+        if rows > 0 { rows.max(self.shells) } else { self.wrote }
+    }
 }
 
 /// A piece of work or an agent in it.
@@ -45,6 +59,10 @@ pub struct Shown {
     pub rows: Vec<String>,
     /// So many of them, at the end, are under one line.
     pub older: usize,
+    /// By what it stands, and whether none of its rows says so: they gave a
+    /// command to a shell since.
+    pub wrote: u64,
+    pub untold: bool,
 }
 
 /// What a hand did to a drawer last.
@@ -143,7 +161,7 @@ impl Order {
         let mut before = std::mem::take(&mut self.drawers);
         let mut places: Vec<&Told> = told.iter().collect();
         // Pinned ones as their computer lists them.
-        places.sort_by_key(|one| (!one.pinned, Reverse(if one.pinned { 0 } else { one.wrote })));
+        places.sort_by_key(|one| (!one.pinned, Reverse(if one.pinned { 0 } else { one.stands() })));
         let show = |one: &Told| {
             let rows = sorted(&one.rows);
             let drawer = match before.remove(&one.key).filter(|_| !free) {
@@ -151,7 +169,9 @@ impl Order {
                 None => self.begin(now, one, &rows),
             };
             let (rows, older) = drawer.shown(&rows);
-            let shown = Shown { key: one.key.clone(), open: drawer.open, rows, older };
+            let wrote = one.stands();
+            let untold = one.rows.iter().all(|row| row.wrote < wrote);
+            let shown = Shown { key: one.key.clone(), open: drawer.open, rows, older, wrote, untold };
             self.drawers.insert(one.key.clone(), drawer);
             shown
         };
@@ -166,7 +186,7 @@ impl Order {
             Some(Hand::Opened(at)) if since(*at, now) => true,
             _ => {
                 self.hands.remove(&told.key);
-                since(told.wrote, now) || rows.iter().any(|row| row.alive || row.front)
+                since(told.stands(), now) || rows.iter().any(|row| row.alive || row.front)
             }
         };
         // Never all of them: the last written stays.
@@ -253,12 +273,12 @@ mod tests {
             let words: Vec<&str> = text.split('\t').collect();
             let find = |told: &mut Vec<Told>, key: &str| told.iter().position(|one| one.key == key).unwrap_or_else(|| panic!("line {}: {key}", at + 1));
             // What stands before the first thing that happens is one telling.
-            if !matches!(words[0], "case" | "project" | "row" | "new") {
+            if !matches!(words[0], "case" | "project" | "row" | "shell" | "new") {
                 order.take(now, &told);
             }
             match words[..] {
                 ["case", name] => (order, told, now, case, cases) = (Order::default(), vec![], START, name, cases + 1),
-                ["project", key, wrote, what] => told.push(Told { key: key.into(), wrote: ago(wrote, now), pinned: what == "pin", rows: vec![] }),
+                ["project", key, wrote, what] => told.push(Told { key: key.into(), wrote: ago(wrote, now), pinned: what == "pin", ..Told::default() }),
                 ["row", project, key, wrote, what] => {
                     let mut row = Line { key: key.into(), wrote: ago(wrote, now), ..Line::default() };
                     set(&mut row, what);
@@ -271,6 +291,11 @@ mod tests {
                     let at = ago(wrote, now);
                     told[one].rows.iter_mut().find(|row| row.key == key).unwrap().wrote = at;
                     told[one].wrote = told[one].wrote.max(at);
+                }
+                ["shell", project, wrote] => {
+                    let one = find(&mut told, project);
+                    told[one].shells = ago(wrote, now);
+                    told[one].wrote = told[one].wrote.max(told[one].shells);
                 }
                 ["new"] => {}
                 ["wait", time] => now += now - ago(time, now),
