@@ -180,8 +180,8 @@ internal class Agent(
     val talks: Boolean = true,
     /** When a person last wrote to it and last looked at it. */
     val time: Wrote = NEVER,
-    /** Its agent by its computer's name for it, where new work there starts with another one. */
-    val unusual: String? = null,
+    /** What says at the head of its row what it is. */
+    val mark: RowMark = RowMark.Talk(maker?.chatName),
 ) {
     /** How much of its name it shares from the start with another one's in the same project. */
     var shared = 0
@@ -189,7 +189,18 @@ internal class Agent(
 
 /** A Helper at work, under the agent that opened it. */
 internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal,
-    val made: String? = maker?.label, val tells: Said = Said(), val since: Long? = null, val unusual: String? = null)
+    val made: String? = maker?.label, val tells: Said = Said(), val since: Long? = null, val mark: RowMark = RowMark.Talk(maker?.chatName))
+
+/** What stands at the head of a row and says what it is. */
+internal sealed interface RowMark {
+    /** A conversation: its agent by its computer's name for it, null where a chat has not told that; and the colour of its account, by its place among those a profile can have,
+     * where new work there starts with another one. */
+    data class Talk(val agent: String?, val hue: Int? = null) : RowMark
+    /** A branch of its own that several conversations are on, or none. */
+    data object Branch : RowMark
+    /** Shells alone, or a program that is no agent and wants the person. */
+    data object Shell : RowMark
+}
 
 /** It is not known when. */
 internal val NEVER = Wrote(0, 0)
@@ -197,7 +208,7 @@ internal val NEVER = Wrote(0, 0)
 /** A workspace as the list shows it, or a folder that work without a project is in. */
 internal class Entry(
     val workspace: WorkspaceInfo,
-    /** Its agents have a row each: it is the project's own folder, which the project's heading stands for, or in no project. */
+    /** It has no row itself: it is the project's own folder, which the project's heading stands for, or in no project. */
     val own: Boolean,
     /** In the order of their tabs, and after them the other programs that want the person. */
     val agents: List<Agent> = emptyList(),
@@ -209,10 +220,16 @@ internal class Entry(
     /** The Terminal used last in it; none where nothing is open there. */
     val last: Int? = null,
 ) {
-    /** The one its row is of, where it is a piece of work: the others stand under that. */
-    val first get() = agents.firstOrNull()?.takeIf { !own }
-    /** What its row is called: as its first agent, and without one by its own name. */
-    val name get() = first?.name ?: workspace.name
+    /** Several conversations are in it. A program that is no agent and wants the person is none. */
+    private val several get() = agents.count { it.talks } > 1
+    /** Its row is that of its branch, and each of its conversations has one a step in under that: on a branch of its own, where there are several. */
+    val branches get() = !own && workspace.apart && several
+    /** Its agents have a row each and stand beside each other, none of another: in the project's own folder, also where several were opened there as one piece of work. */
+    val each get() = own || !workspace.apart && several
+    /** The one its row is of, where it is a piece of work. */
+    val first get() = agents.firstOrNull()?.takeIf { !each && !branches }
+    /** What its row is called: as its one conversation. That of a branch with several has the name a person gave that work, or the branch's; and without one it goes by its own. */
+    val name get() = first?.takeIf { it.talks }?.name ?: workspace.on.takeIf { branches && !workspace.named && it.isNotEmpty() } ?: workspace.name
 
     /** Whether a Terminal of it has a row to itself. */
     fun hasRow(id: Int) = helpers.any { it.terminal == id } || agents.any { it.terminal == id && it !== first }
@@ -274,8 +291,9 @@ internal sealed class Row(
     val depth: Int = 0,
 ) {
     val id get() = "$computer/$key"
-    /** Where it was put away, as the list shows it now ([listRows] says it). */
+    /** Where it was put away, as the list shows it now ([listRows] says it), and whether that was all of the work it is in. */
     var put: ListMark.Put? = null
+    var whole = false
 }
 
 /** A project's heading. */
@@ -302,22 +320,23 @@ internal class ProjectRow(
 /** A project on its way: how it goes and what it says of that. With a chat of its own that says it. */
 internal class ComingRow(val block: Block, val coming: Coming, val signal: Signal, val line: Said, val on: ProjectRow.On?) : Row(block.stock.id, "p/" + block.root)
 
-/** A piece of work in a project: one row for all of it, by the first agent there. */
+/** A piece of work in a project: one row for all of it, by the one agent there, or that of a branch which has a row for each of several under it. */
 internal class TaskRow(computer: String, val entry: Entry) : Row(computer, "w/" + entry.workspace.id.ifEmpty { "folder:" + entry.workspace.folder }) {
     val agent get() = entry.first
     val signal get() = agent?.signal ?: Signal.None
-    /** Since when it goes so, and without a sign when the person last wrote there. */
+    /** Since when it goes so, and without a sign when the person last wrote there. A branch says it in the rows of its agents alone. */
     val since: Long? get() {
-        val one = agent ?: return entry.time.ago
+        val one = agent ?: return entry.time.ago.takeUnless { entry.branches }
         return if (!one.signal.rests) one.since else (if (entry.agents.size > 1 && one.time != NEVER) one.time else entry.time).ago
     }
+    /** It is a conversation on a branch of its own: the branch's mark stands after its name. */
+    val apart get() = entry.workspace.apart && agent?.talks == true
 
-    /** With one agent back to the tab used last there, or to the agent, once that wants the person; with several, each row leads to its own. Without a tab it is the project's page,
-     * to begin there. */
-    val leads: Leads get() = when {
-        entry.last == null -> Leads.Page(entry.workspace, folder = true)
-        entry.agents.size > 1 || agent?.signal?.wants == true -> Leads.Tab(agent!!.terminal)
-        else -> Leads.Tab(entry.last)
+    /** With one agent back to the tab used last there, or to the agent, once that wants the person; where others have rows of their own, each leads to its own. Without a tab it is
+     * the project's page, to begin there. */
+    val leads: Leads get() {
+        val one = agent?.takeIf { entry.agents.size > 1 || it.signal.wants }
+        return if (entry.last == null) Leads.Page(entry.workspace, folder = true) else Leads.Tab(one?.terminal ?: entry.last)
     }
 }
 
@@ -329,7 +348,7 @@ internal class HelperRow(computer: String, depth: Int, val entry: Entry, val hel
 
 /** A folder without a project that has shells alone, or none now and a conversation that is kept for it. */
 internal class FolderRow(computer: String, val entry: Entry) : Row(computer, "f/" + entry.workspace.id.ifEmpty { entry.workspace.folder }) {
-    val since: Long? get() = maxOf(entry.time.wrote, entry.time.looked).takeIf { it > 0 }
+    val since: Long? get() = entry.time.ago
     val leads: Leads get() = entry.last?.let(Leads::Tab) ?: Leads.Page(entry.workspace, folder = true)
 }
 
@@ -353,6 +372,16 @@ internal val Row.signal: Signal get() = when (this) {
     else -> Signal.None
 }
 
+/** What stands at its head; none where nothing is open there. */
+internal val Row.mark: RowMark? get() = when (this) {
+    is TaskRow -> agent?.mark ?: if (entry.workspace.apart) RowMark.Branch else entry.last?.let { RowMark.Shell }
+    is AgentRow -> agent.mark
+    is HelperRow -> helper.mark
+    is FolderRow -> entry.last?.let { RowMark.Shell }
+    is ShellRow -> RowMark.Shell
+    else -> null
+}
+
 /** The Terminal or the start that a row is of. */
 internal val Row.itself: Leads? get() = when (this) {
     is TaskRow -> agent?.let { Leads.Tab(it.terminal) }
@@ -372,8 +401,8 @@ internal val Row.called get() = when (this) {
     else -> ""
 }
 
-/** When the person last wrote there, or where they never did, last looked at it. */
-private val Wrote.ago: Long? get() = (if (wrote > 0) wrote else looked).takeIf { it > 0 }
+/** When the person last wrote there. That they looked at it is told nowhere. */
+private val Wrote.ago: Long? get() = wrote.takeIf { it > 0 }
 
 /** A copy of its own and not work in the project's folder, by the two folders as the computer tells them. */
 internal val WorkspaceInfo.apart get() = folder != root

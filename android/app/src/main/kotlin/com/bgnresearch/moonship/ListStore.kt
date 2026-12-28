@@ -9,8 +9,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
-import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.Sidebar
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ internal class ListStore(private val fleet: Fleet) {
     /** The list is on the screen, where it takes in by itself what is told. */
     private var seen = 0
     private var renewals = 0
-    /** The order was made anew since the list was last on the screen, or while it is, for a person who had used it before: they see it from its top. */
+    /** The drawers were looked at anew since the list was last on the screen, or while it is, for a person who had used it before: they see it from its top. */
     val anew get() = order.renewals != renewals
     /** The lines at the foot of a project and of the list that were opened, by their rows. */
     val feet = mutableStateMapOf<String, Boolean>()
@@ -47,14 +48,14 @@ internal class ListStore(private val fleet: Fleet) {
 
     fun seen(on: Boolean) { seen += if (on) 1 else -1 }
 
-    /** A finger or a key: from now on the order holds. What it was made of may be long ago, where the person is not at the list. */
+    /** A finger or a key: from now on no drawer shuts under it. How they stand may be of long ago, where the person is not at the list. */
     fun touch() {
         val now = seconds()
         if (seen == 0 && order.free(now)) again(now)
         order.touch(now)
     }
 
-    /** The app is in front again: after a while without it the order is made anew before it is seen. */
+    /** The app is in front again: after a while without it the drawers are looked at anew before they are seen. */
     fun front() {
         val now = seconds()
         if (order.free(now)) again(now)
@@ -198,19 +199,33 @@ internal fun Computer.stock(fleet: Fleet, say: (String) -> String, here: Boolean
     // What is with a project that is on its way is in no other place meanwhile, and of what is in none of its lists the computer has yet to tell.
     val ways = listing.coming.mapNotNull { it.terminal }
     val temps = listing.temps.map { work -> if (work.terminals.none(ways::contains)) work else work.copy(terminals = work.terminals - ways.toSet()) }
-    return Stock(listing.workspaces.filterNot { it.temp || it.id.isEmpty() && listing.tellsTemps }, sidebar, tabs(say), id, visibleText(profile.name), here, lost,
+    val tabs = tabs(say)
+    return Stock(listing.workspaces.filterNot { it.temp || it.id.isEmpty() && listing.tellsTemps }, sidebar, tabs, id, visibleText(profile.name), here, lost,
         temps = temps + listing.workspaces.filter { it.temp }, alone = app.getString(R.string.list_no_project), bare = !profile.isBridge,
         coming = listing.coming.map { it.copy(since = it.since?.let { at -> at - clockAhead }) },
         front = selected.takeIf { fleet.selected === this },
         last = buildMap { for (ws in listing.workspaces + listing.temps) projects.destination(ws)?.let { put(ws.id, it.id) } },
-        starts = starts(fleet, listing), titles = profileTitles(sidebar.profiles, listing.profiles), usual = listing.usual, keeper = profile.keeper) { ws, words ->
+        starts = starts(fleet, listing), titles = profileTitles(sidebar.profiles, listing.profiles), accounts = accounts(listing, sidebar, tabs), keeper = profile.keeper) { ws, words ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(words, true) } == true }
     }
 }
 
-/** The agent new work starts with, by its name among the chats: what the last one was started with, and until there was one Claude. */
-internal val ProjectListing.usual: String get() {
-    val profile = LastStarted.of(this, null).profile.orEmpty()
-    val agent = profiles?.firstOrNull { it.id == profile }?.agent ?: return AgentProgram.Claude.chatName
-    return AgentProgram.named(agent)?.chatName ?: agent
+/** The colour of the account that the agent in each of these [tabs] runs in, where that is another than the one new work in its project starts with: by its place among those a
+ * profile can have. */
+internal fun accounts(listing: ProjectListing, sidebar: Sidebar, tabs: Map<Int, Tab>): Map<Int, Int> {
+    val profiles = listing.profiles.orEmpty().associateBy { it.id }
+    if (profiles.values.none { it.colour.isNotEmpty() }) return emptyMap()
+    val roots = buildMap { for (ws in listing.workspaces) for (id in ws.terminals) put(id, ws.root) }
+    val starts = HashMap<String, String>()
+    return buildMap {
+        for (tab in tabs.values) {
+            // The one it was started in, else its agent's own.
+            val profile = profiles[sidebar.profiles[tab.id] ?: tab.maker?.command] ?: continue
+            // A Helper is where its opener is.
+            val root = generateSequence(tab.id) { sidebar.parents[it] }.firstNotNullOfOrNull(roots::get)
+            val usual = starts.getOrPut(root.orEmpty()) { LastStarted.of(listing, root).profile ?: profiles.values.firstOrNull { !it.hidden }?.id.orEmpty() }
+            val hue = AgentProfile.COLOURS.indexOf(profile.colour)
+            if (hue >= 0 && profile.id != usual) put(tab.id, hue)
+        }
+    }
 }

@@ -137,7 +137,7 @@ internal class ToldComputer(val host: Computer) {
                 all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap(),
                 wrote = WroteTimes(all.associate { it.info.id to it.time() }, tabs.associate { it.id to it.time() },
                     projects.groupBy { it.info.root }.mapValues { (_, those) -> those.map { it.time() }.last() } + ("" to temps.map { it.time() }.last())))))
-        if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
+        if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, workspaceTasks = true, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
     }
 
     private fun now() = System.currentTimeMillis() / 1000

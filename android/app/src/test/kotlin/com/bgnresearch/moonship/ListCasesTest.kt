@@ -1,6 +1,5 @@
 package com.bgnresearch.moonship
 
-import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.ListMarks
@@ -56,7 +55,6 @@ class ListCasesTest {
         val pulls = mutableMapOf<String, String>()
         val wrote = mutableMapOf<String, Wrote>()
         val touched = mutableMapOf<String, Long>()
-        var usual = AgentProgram.Claude.chatName
         var front: Int? = null
 
         fun works(at: Int, change: WorkspaceInfo.() -> WorkspaceInfo) { workspaces[at] = workspaces[at].change() }
@@ -72,7 +70,7 @@ class ListCasesTest {
                 Tab.told(it, signal(it, null, id in unseen), it.called(it.programTitle, firsts[id]), say = null, ended = false, id in unseen, plan = null)
             }
             return Stock(workspaces, sidebar, told, name, name, here, how == "lost", temps, "No Project", coming = coming.map { it.copy(since = since[it.id]) }, front = front,
-                last = (workspaces + temps).mapNotNull { work -> front?.takeIf(work.terminals::contains)?.let { work.id to it } }.toMap(), usual = usual)
+                last = (workspaces + temps).mapNotNull { work -> front?.takeIf(work.terminals::contains)?.let { work.id to it } }.toMap())
         }
 
         /** As a computer tells it: a workspace, and so a project, was written in when the last of its own was, where the case does not say it. */
@@ -108,7 +106,6 @@ class ListCasesTest {
             fun at() = workspaces.indexOfFirst { it.id == words[0] }
             when (kind) {
                 "computer" -> {}
-                "usual" -> usual = AgentProgram.running(words[0], "")!!
                 "workspace" -> {
                     val (key, project, name, branch, ids) = words
                     val root = "/code/$project"
@@ -155,7 +152,13 @@ class ListCasesTest {
             val computer = computers.first { it.name == row.computer }
             fun how(signal: Signal, rests: String) = if (computer.how == "lost") "lost" else if (signal == Signal.None) rests else signal.word
             fun pull() = row.pulls?.let { computer.pulls[it.id] }.orEmpty()
-            fun mark(terminal: Int?, unusual: String?) = unusual?.let { computer.facts.getValue(terminal!!).app.ifEmpty { it } }.orEmpty()
+            fun mark(terminal: Int? = null) = when (val mark = row.mark) {
+                // Its agent's word for itself, where it has one; a chat that has not told whose it is is Moonship's.
+                is RowMark.Talk -> computer.facts.getValue(terminal!!).app.ifEmpty { mark.agent ?: "moonship" } + if ((row as? TaskRow)?.apart == true) "+branch" else ""
+                RowMark.Branch -> "branch"
+                RowMark.Shell -> "shell"
+                null -> ""
+            }
             fun on(on: ProjectRow.On?) = when (on) {
                 ProjectRow.On.Here -> "here"
                 ProjectRow.On.There -> computer.name
@@ -165,10 +168,10 @@ class ListCasesTest {
                 is ProjectRow -> listOf("project", row.block.name, how(row.sum?.signal ?: Signal.None, ""), age(row.since), when (row.open) { true -> "open"; false -> "shut"; null -> "" },
                     row.sum?.count?.takeIf { it > 1 }?.toString().orEmpty(), row.branch, pull(), on(row.on))
                 is ComingRow -> listOf("coming", row.coming.title, how(row.signal, ""), "", text(row.line), on(row.on))
-                is TaskRow -> listOf("task", row.entry.name, how(row.signal, "quiet"), age(row.since), text(row.agent?.tells ?: Said()), mark(row.agent?.terminal, row.agent?.unusual), pull())
-                is AgentRow -> listOf("agent", row.agent.name, how(row.agent.signal, "quiet"), age(row.since), text(row.agent.tells), mark(row.agent.terminal, row.agent.unusual), pull())
-                is HelperRow -> listOf("helper", row.helper.name, how(row.helper.signal, "quiet"), age(row.helper.since), text(row.helper.tells), mark(row.helper.terminal, row.helper.unusual), pull())
-                is FolderRow -> listOf("folder", row.entry.workspace.name, how(Signal.None, "quiet"), age(row.since), "", "", pull())
+                is TaskRow -> listOf("task", row.entry.name, how(row.signal, "quiet"), age(row.since), text(row.agent?.tells ?: Said()), mark(row.agent?.terminal), pull())
+                is AgentRow -> listOf("agent", row.agent.name, how(row.agent.signal, "quiet"), age(row.since), text(row.agent.tells), mark(row.agent.terminal), pull())
+                is HelperRow -> listOf("helper", row.helper.name, how(row.helper.signal, "quiet"), age(row.helper.since), text(row.helper.tells), mark(row.helper.terminal), pull())
+                is FolderRow -> listOf("folder", row.entry.workspace.name, how(Signal.None, "quiet"), age(row.since), "", mark(), pull())
                 is OlderRow -> listOf("older", "${row.count} more")
                 is StartRow, is AwayRow, is ShellRow -> throw AssertionError(row.id)
             }

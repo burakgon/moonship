@@ -163,23 +163,29 @@ internal sealed class RowQuestion(val spot: Fleet.Spot, val host: Computer)
 
 internal class Snoozing(spot: Fleet.Spot, host: Computer, val row: ListRow) : RowQuestion(spot, host)
 
-/** A workspace or a tab that is given another name. */
-internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null) : RowQuestion(spot, host)
+/** A workspace or a tab that is given another name in place of [name]. */
+internal class Renaming(spot: Fleet.Spot, host: Computer, val workspace: WorkspaceInfo? = null, val tab: Target? = null, val name: String = workspace?.name.orEmpty()) : RowQuestion(spot, host)
 
 /** A tab that is to be closed. */
 internal class RowClosing(spot: Fleet.Spot, host: Computer, val intent: CloseIntent) : RowQuestion(spot, host)
 
-/** The mark of a row of the list: a piece of work by its id, with all that stands under it; an agent in a project's own folder or without a project by its Terminal, and a Helper
- * by that of its agent; none for a heading or one on its way. */
-internal fun Row.listRow(): ListRow? {
-    val entry = entry ?: return null
-    if (!entry.own) return entry.workspace.id.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
+/** What is put away, snoozed and muted with a row of the list, by what its computer keeps of that: a piece of work by its id, with all that stands under it; an agent in a project's
+ * own folder or without a project by its Terminal, and a Helper by that of its agent; none for a heading or one on its way. [whole]: all of the work that such an agent was opened
+ * with was, before each of them had a row, and comes back so. */
+internal fun Row.listRow(whole: Boolean = this.whole): ListRow? {
+    if (whole || entry?.each == false) return work
     return when (this) {
         is AgentRow -> ListRow(terminal = agent.terminal)
         is HelperRow -> helper.under?.let { ListRow(terminal = it) }
         else -> null
     }
 }
+
+/** All of the work that a row is in or of; none for a project's own folder, and without a project. */
+private val Row.work: ListRow? get() = entry?.takeIf { !it.own }?.workspace?.id?.takeIf { it.isNotEmpty() }?.let { ListRow(workspace = it) }
+
+/** By what a row is muted: by itself, but where all of the work it is in was. */
+internal fun Row.muting(muted: (ListRow) -> Boolean): ListRow? = work?.takeIf(muted) ?: listRow(whole = false)
 
 internal val Row.entry: Entry?
     get() = when (this) {
@@ -225,14 +231,23 @@ internal data class ListChoice(
     val whole get() = filter == "all" && query.isEmpty()
 }
 
-private fun Block.put(piece: Piece, now: Long) = piece.mark?.let { stock.sidebar.list?.put(it, now) }
+/** Where a piece was put away, with all of its work or by itself, and says so to its rows. */
+private fun Block.put(piece: Piece, now: Long): ListMark.Put? {
+    val first = piece.rows.first()
+    fun put(row: ListRow?) = row?.let { stock.sidebar.list?.put(it, now) }
+    val all = put(first.listRow(whole = true))
+    for (row in piece.rows) {
+        row.whole = all != null
+        row.put = all ?: put(first.listRow(whole = false))
+    }
+    return first.put
+}
 
 /** The pieces that have a place in the list: not what was put away, nor what the person has it leave out. */
 private fun Block.placed(now: Long, hideEmpty: Boolean) = pieces.filter { put(it, now) == null && !(hideEmpty && it.empty) }
 
-/** The projects as [Order] is told of them. Of several that were written in while nothing told of it the last one stands first: they come in the order of that. */
+/** The projects as [Order] is told of them. */
 internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): List<Order.Told> = blocks.filterNot { it.archived }.map { it.told(it.placed(now, hideEmpty)) }
-    .sortedWith(compareBy({ !it.pinned }, { if (it.pinned) 0 else it.time }))
 
 /** The list of all computers from the top down, as [shown] has its order and its drawers: each project, and under one that is open what goes on in it, the line of its older rows,
  * and folded at its foot what is snoozed or Done, where [open] opens that. What is archived is out; a project that is so waits with the others under one line at the end.
@@ -240,32 +255,26 @@ internal fun told(blocks: List<Block>, now: Long, hideEmpty: Boolean = false): L
  * A filter shows what it names and nothing that was put away, under its project, whatever drawer is shut: what needs the person (it asks, it failed; a question that sleeps too),
  * what works, what was looked at since [startOfDay], or what is archived. So does a search: of a project that is found, by the name of its computer too, all there is.
  *
- * With [several] computers a project of another one says whose it is, and one of the computer here only where another has one of the same name, or while that does not answer. */
+ * With [several] computers every project says which one it is on, that of the one here too. */
 internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, choice: ListChoice = ListChoice(), several: Boolean = false, startOfDay: Long = 0,
     open: (String) -> Boolean = { false }): List<Row> {
-    val names = blocks.filterNot { it.archived }.groupBy({ it.root.isEmpty() to it.name }, { it.stock.id }).filterValues { it.distinct().size > 1 }.keys
-    fun on(block: Block) = when {
-        !several || choice.only != null -> null
-        !block.stock.here -> ProjectRow.On.There
-        block.stock.lost || block.root.isEmpty() to block.name in names -> ProjectRow.On.Here
-        else -> null
-    }
+    fun on(block: Block) = if (!several || choice.only != null) null else if (block.stock.here) ProjectRow.On.Here else ProjectRow.On.There
     fun heading(block: Block, open: Boolean?, pieces: List<Piece>): Row {
         val lost = block.stock.lost
         if (block.coming != null) return ComingRow(block, block.coming, if (lost) Signal.None else block.coming.signal, if (lost) Said() else block.coming.line, on(block))
         val sum = if (open == false) block.sum(pieces) else null
-        val time = block.told(pieces).time.takeIf { it > 0 && open != true && (sum == null || sum.signal == Signal.None) }
+        val time = block.time.wrote.takeIf { it > 0 && open != true && (sum == null || sum.signal == Signal.None) }
         return ProjectRow(block, open, sum, block.leads(pieces), time, on(block))
     }
     val out = ArrayList<Row>()
     val by = blocks.filter { choice.only == null || it.stock.id == choice.only }.associateBy { it.key }
-    for (block in by.values) for (piece in block.pieces) block.put(piece, now).let { put -> for (row in piece.rows) row.put = put }
+    for (block in by.values) for (piece in block.pieces) block.put(piece, now)
     val listed = shown.mapNotNull { one -> by[one.key]?.let { it to one } }
     val archived = by.values.filter { it.archived }
     if (!choice.whole) {
         for ((block, one) in listed + archived.map { it to null }) {
             val place = one?.rows.orEmpty().withIndex().associate { (at, key) -> key to at }
-            val pieces = block.pieces.sortedWith(compareBy({ place[it.key] ?: Int.MAX_VALUE }, { if (it.key in place) 0 else -maxOf(it.time.wrote, it.time.looked) }))
+            val pieces = block.pieces.sortedWith(compareBy({ place[it.key] ?: Int.MAX_VALUE }, { if (it.key in place) 0 else -it.time.wrote }))
             val rows = if (choice.query.isNotEmpty()) block.found(choice.query, pieces) else {
                 val named = choice.names(block)
                 pieces.flatMap { piece -> piece.kept { choice.shows(block, piece, it, startOfDay) } }.takeIf { it.isNotEmpty() || named }
@@ -281,7 +290,7 @@ internal fun listRows(blocks: List<Block>, shown: List<Order.Shown>, now: Long, 
         val there = one.rows.mapNotNull(pieces::get)
         val away = listOf(ListMark.Put.Snoozed to "snoozed", ListMark.Put.Done to "done").mapNotNull { (put, kind) ->
             val those = block.pieces.filter { it.rows.first().put == put && !(choice.hideEmpty && it.empty) }
-            if (those.isEmpty() || put == ListMark.Put.Done && choice.hideDone) null else kind to those.sortedByDescending { maxOf(it.time.wrote, it.time.looked) }
+            if (those.isEmpty() || put == ListMark.Put.Done && choice.hideDone) null else kind to those.sortedByDescending { it.time.wrote }
         }
         // The shells of a computer that stands alone without Moonship are all there is, and nothing to be folded.
         val bare = block.stock.bare && !several

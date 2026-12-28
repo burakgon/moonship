@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRow
@@ -21,10 +22,10 @@ internal object StockKeeping {
         val marks = stock.sidebar.list
         fun away(row: ListRow) = marks?.put(row, now) != null
         fun Collection<WorkspaceInfo>.kept() = JSONArray(filterNot { away(ListRow(workspace = it.id)) }.map { ws -> workspace(ws, ws.terminals.filterNot { away(ListRow(terminal = it)) }) })
-        return JSONObject().put("version", VERSION).put("keeper", stock.keeper).put("usual", stock.usual).put("workspaces", stock.workspaces.kept()).put("temps", stock.temps.kept())
+        return JSONObject().put("version", VERSION).put("keeper", stock.keeper).put("workspaces", stock.workspaces.kept()).put("temps", stock.temps.kept())
             .put("tabs", JSONArray(stock.sidebar.ordered.mapNotNull(stock.tabs::get).map { tab ->
                 JSONObject().put("id", tab.id).put("name", tab.name).put("program", tab.facts.program).put("app", tab.facts.app).put("chat", tab.facts.conversation).put("agent", tab.isAgent)
-                    .put("folder", tab.facts.folder).put("title", stock.titles[tab.id]).put("parent", stock.sidebar.parents[tab.id])
+                    .put("folder", tab.facts.folder).put("title", stock.titles[tab.id]).put("account", stock.accounts[tab.id]).put("parent", stock.sidebar.parents[tab.id])
             })).put("pins", JSONArray(stock.sidebar.pins.toList())).put("last", JSONObject(stock.last))
             .put("wrote", marks?.wrote?.let { told -> JSONObject().put("workspaces", times(told.workspaces)).put("terminals", times(told.terminals)).put("projects", times(told.projects)) })
             .put("touched", JSONObject(marks?.touched.orEmpty().mapKeys { it.key.word })).toString()
@@ -51,7 +52,7 @@ internal object StockKeeping {
         val last = json.optJSONObject("last").let { all -> all?.keys()?.asSequence().orEmpty().associateWith { all!!.getInt(it) } }
         return Stock(workspaces("workspaces"), Sidebar(ids.filter { it !in parents }.map { Pane.Terminal(it) }, pins, parents = parents, list = ListMarks(touched = touched, wrote = wrote)),
             tabs.associate { it.first.id to it.first }, id, temps = workspaces("temps"), last = last, titles = tabs.mapNotNull { (tab, it) -> it.string("title")?.let { tab.id to it } }.toMap(),
-            usual = json.string("usual"), keeper = json.string("keeper"))
+            accounts = tabs.mapNotNull { (tab, it) -> (it.opt("account") as? Int)?.takeIf(AgentProfile.COLOURS.indices::contains)?.let { hue -> tab.id to hue } }.toMap(), keeper = json.string("keeper"))
     }
 
     private fun workspace(ws: WorkspaceInfo, terminals: List<Int>) = JSONObject().put("id", ws.id).put("project", ws.project).put("root", ws.root).put("name", ws.name).put("folder", ws.folder)

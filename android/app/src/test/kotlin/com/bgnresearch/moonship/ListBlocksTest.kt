@@ -1,8 +1,10 @@
 package com.bgnresearch.moonship
 
 import android.content.SharedPreferences
+import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.ListRow
@@ -15,6 +17,7 @@ import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.Wrote
 import com.bgnresearch.moonship.bridge.WroteTimes
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -138,10 +141,51 @@ class ListBlocksTest {
         assertEquals("/code/notes", typed.called("/code/notes"))
         // A program that is no agent is what it says of itself.
         assertEquals("make all", Facts(2, program = "make", title = "make all").called("make all"))
-        // In a piece of work with several it is the first agent, whatever else is open there; in the project's own folder none is.
+        // In a piece of work it is the first agent, whatever else is open there; in the project's own folder none is.
         val all = listOf(work.copy(terminals = listOf(1, 2, 3)), WorkspaceInfo("w2", "orbit", "/code/orbit", "orbit", "/code/orbit", "main", listOf(4)))
         assertEquals(mapOf(2 to "w1"), firsts(all, listOf(home.copy(terminals = listOf(5))), (1..5).toList(), emptyMap()) { it != 1 }.mapValues { it.value.id })
         assertEquals(setOf(3), firsts(all.take(1), emptyList(), listOf(3, 2), mapOf(2 to 3)) { it != 1 }.keys)
+        // The name a person gave a branch with several is that of its own row.
+        fun named(work: WorkspaceInfo, vararg ids: Int) = firsts(listOf(work.copy(terminals = ids.toList(), named = true)), emptyList(), ids.toList(), emptyMap()) { true }.keys
+        assertEquals(listOf(setOf(2), emptySet<Int>()), listOf(named(work, 2), named(work, 2, 3)))
+    }
+
+    /** A name given to a branch with several conversations is that of its row and of none of them, and one given to a conversation there is that one's alone. With one conversation
+     * there both are one. */
+    @Test fun aBranchWithSeveralConversationsHasAnotherNameThanAnyOfThem() {
+        fun shown(ids: List<Int>, named: Boolean = false, own: String = ""): List<String> {
+            val work = WorkspaceInfo("w2", "orbit", "/code/orbit", "Scrolling", "/ws/w2", "ms/fix-the-scroll", ids, named = named)
+            val first = firsts(listOf(work), emptyList(), ids, emptyMap()) { true }
+            val tabs = listOf(Facts(1, title = "The list keeps its place", name = own), Facts(2, title = "Read the notes")).map { it.copy(program = "claude", app = "claude-code", conversation = true) }
+            return listOf(Stock(listOf(work), Sidebar(ids.map { Pane.Terminal(it) }), tabs.filter { it.id in ids }.associate { it.id to Tab(it, Signal.None, it.called(it.title, first[it.id])) })).words().drop(1)
+        }
+        assertEquals(listOf("task The list keeps its place"), shown(listOf(1)))
+        assertEquals(listOf("task Scrolling"), shown(listOf(1), named = true))
+        assertEquals(listOf("task Mine"), shown(listOf(1), own = "Mine"))
+        val both = listOf(1, 2)
+        assertEquals(listOf("task ms/fix-the-scroll", "1 agent The list keeps its place", "1 agent Read the notes"), shown(both))
+        assertEquals(listOf("task Scrolling", "1 agent The list keeps its place", "1 agent Read the notes"), shown(both, named = true))
+        assertEquals(listOf("task ms/fix-the-scroll", "1 agent Mine", "1 agent Read the notes"), shown(both, own = "Mine"))
+    }
+
+    /** The mark of an agent has the colour of its account where new work in that project starts with another one. */
+    @Test fun anAgentInAnotherAccountThanTheUsualOneHasTheColourOfThat() {
+        val profiles = listOf(AgentProfile("claude", "claude", colour = "orange"), AgentProfile("claude@work", "claude", colour = "teal"), AgentProfile("codex", "codex"))
+        val listing = ProjectListing(listOf(WorkspaceInfo("w1", "orbit", "/code/orbit", "orbit", "/code/orbit", "main", listOf(1, 2, 3)),
+            WorkspaceInfo("w2", "atlas", "/code/atlas", "atlas", "/code/atlas", "main", listOf(4, 5))), profiles = profiles)
+        val tabs = (1..6).associateWith { Tab.of(Facts(it, program = if (it == 3) "codex" else "claude", app = if (it == 3) "codex" else "claude-code")) }
+        // 6 is a Helper of 4, and is where that is.
+        val sidebar = Sidebar((1..5).map { Pane.Terminal(it) }, parents = mapOf(6 to 4), profiles = mapOf(2 to "claude@work", 4 to "claude@work", 6 to "claude@work"))
+        val (orange, teal) = listOf("orange", "teal").map(AgentProfile.COLOURS::indexOf)
+        // Nothing was started yet: the first of them is what new work starts with.
+        assertEquals(mapOf(2 to teal, 4 to teal, 6 to teal), accounts(listing, sidebar, tabs))
+        // In Atlas the other one was used last.
+        val used = listing.workspaces.map { if (it.project == "atlas") it.copy(lastStart = LastStart("claude@work")) else it }
+        assertEquals(mapOf(2 to teal, 5 to orange), accounts(ProjectListing(used, profiles = profiles), sidebar, tabs))
+        assertEquals(emptyMap<Int, Int>(), accounts(ProjectListing(used, profiles = profiles.map { it.copy(colour = "") }), sidebar, tabs))
+        // Its row says it, with whose it is.
+        val rows = listOf(Stock(listing.workspaces, sidebar, tabs, accounts = accounts(listing, sidebar, tabs))).filterIsInstance<AgentRow>().associate { it.agent.terminal to it.mark }
+        assertEquals(listOf(RowMark.Talk("claude"), RowMark.Talk("claude", teal), RowMark.Talk("codex")), (1..3).map(rows::get))
     }
 
     private fun starting(source: WorkspaceInfo, words: String): Starting {
@@ -195,7 +239,8 @@ class ListBlocksTest {
         val there = stock(listOf(row("atlas", null, listOf(1))), wrote = mapOf(1 to 600), id = "b", name = "workbench", here = false)
         fun shown(choice: ListChoice = ListChoice()) = listOf(here, there, now = now, choice = choice)
         assertEquals("orbit a1 atlas a1 notes a2", shown().stand())
-        assertEquals(listOf(null, ProjectRow.On.There, null), shown().filterIsInstance<ProjectRow>().map { it.on })
+        // Each says whose it is, that of the one here too.
+        assertEquals(listOf(ProjectRow.On.Here, ProjectRow.On.There, ProjectRow.On.Here), shown().filterIsInstance<ProjectRow>().map { it.on })
         // A project is found by its computer as well.
         assertEquals("atlas a1", shown(ListChoice(query = "bench")).stand())
         // Of one alone it is said nowhere.
@@ -203,12 +248,11 @@ class ListBlocksTest {
         assertEquals("atlas a1" to null, one.stand() to (one.first() as ProjectRow).on)
     }
 
-    @Test fun theComputerHereIsNamedAmongOthersWhileItDoesNotAnswer() {
+    @Test fun theComputerHereIsNamedAmongOthersWhetherOrNotItAnswers() {
         fun here(lost: Boolean) = stock(listOf(row("orbit", null, listOf(1))), wrote = mapOf(1 to 60), id = "a", name = "Studio", lost = lost)
         val there = stock(listOf(row("atlas", null, listOf(1))), wrote = mapOf(1 to 600), id = "b", name = "workbench", here = false)
         fun List<Row>.on() = filterIsInstance<ProjectRow>().map { it.on }
-        assertEquals(listOf(ProjectRow.On.Here, ProjectRow.On.There), listOf(here(lost = true), there, now = now).on())
-        assertEquals(listOf(null, ProjectRow.On.There), listOf(here(lost = false), there, now = now).on())
+        for (lost in listOf(true, false)) assertEquals(listOf(ProjectRow.On.Here, ProjectRow.On.There), listOf(here(lost), there, now = now).on())
         // The only one there is has its name over the list.
         assertEquals(listOf(null), listOf(here(lost = true), now = now).on())
     }
@@ -265,6 +309,9 @@ class ListBlocksTest {
         val anew = shown(asked("k2", lost = false))
         assertEquals("orbit w notes lumen", anew.stand())
         assertTrue(anew.filterIsInstance<ProjectRow>().none { it.leads is Leads.Tab })
+        // In what a version before this one kept there is the agent that was the usual one, and no account.
+        val older = JSONObject(StockKeeping.write(told, now)).put("usual", "claude").toString()
+        assertEquals(after.words(), shown(StockKeeping.read(older, "a")!!.now("k1", "Studio", "No Project", here = false, lost = true, emptyList(), front = null)).words())
         // What another version of the app kept is as if it had kept nothing.
         assertNull(StockKeeping.read("""{"version":2}""", "a"))
     }

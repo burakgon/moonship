@@ -38,8 +38,8 @@ internal class Stock(
     val hues: Map<String, Int> = hues(workspaces),
     /** The title of the profile each Terminal was started through, where the Sidebar names one (0.25). */
     val titles: Map<Int, String> = emptyMap(),
-    /** The agent new work starts with there, by its name among the chats. */
-    val usual: String? = AgentProgram.Claude.chatName,
+    /** The colour of the account each Terminal's agent runs in, where new work in its project starts with another one ([accounts]). */
+    val accounts: Map<Int, Int> = emptyMap(),
     /** Which start of its Moonship the Terminals are of, where it was kept on this phone. */
     val keeper: String? = null,
     /** What else a workspace is found by: a file that is open there. */
@@ -50,7 +50,7 @@ internal class Stock(
     fun now(keeper: String?, name: String, alone: String, here: Boolean, lost: Boolean, starts: List<Starting>, front: Int?): Stock {
         val same = keeper == this.keeper
         val tabs = if (same) tabs.mapValues { (_, tab) -> Tab(tab.facts, Signal.None, tab.name, "") } else emptyMap()
-        return Stock(workspaces, if (same) sidebar else Sidebar(list = sidebar.list), tabs, id, name, here, lost, temps, alone, bare, emptyList(), front, last, starts, hues, titles, usual,
+        return Stock(workspaces, if (same) sidebar else Sidebar(list = sidebar.list), tabs, id, name, here, lost, temps, alone, bare, emptyList(), front, last, starts, hues, titles, accounts,
             this.keeper)
     }
 }
@@ -62,7 +62,7 @@ internal class Piece(val rows: List<Row>, val time: Wrote, val pinned: Boolean =
     val mark get() = rows.first().listRow()
     /** A piece of work without an agent. */
     val empty get() = (rows.first() as? TaskRow)?.entry?.agents?.isEmpty() == true
-    fun line() = Order.Line(key, time.wrote, time.looked, alive = rows.any { !it.signal.rests }, front, pinned)
+    fun line() = Order.Line(key, time.wrote, alive = rows.any { !it.signal.rests }, front, pinned)
 }
 
 /** A project of one computer: what is in it, and what is on its way to it. */
@@ -89,23 +89,25 @@ internal class Block(
     val pinned = entries.any { it.workspace.pinned || it.pinned }
     /** It was taken out of the list with all that is in it. */
     val archived = entries.any { it.workspace.archived }
-    /** Something is open there, and no agent. */
-    val shells = stock.bare || entries.any { it.last != null } && entries.none { one -> one.agents.any { it.talks } }
 
-    fun told(pieces: List<Piece>) = Order.Told(key, time.wrote, time.looked, pieces.map { it.line() }, pinned, shells)
+    fun told(pieces: List<Piece>) = Order.Told(key, time.wrote, pieces.map { it.line() }, pinned)
 
     /** Where its name leads: to the conversation the person last wrote in, or where there is none, to the Terminal they last looked at. With nothing open there it is the page where new
      * work is written. [pieces] are those the list shows: what was put away is led to only where nothing else is there. */
     fun leads(pieces: List<Piece> = this.pieces): Leads? {
         if (coming != null) return coming.terminal?.takeIf { coming.state != Coming.State.Failed }?.let(Leads::Tab) ?: Leads.Way(coming)
-        fun written(those: List<Piece>): Leads? = those.flatMap { it.rows }.mapNotNull { row ->
-            when (row) {
-                is TaskRow -> row.agent?.takeIf { it.talks }?.let { Leads.Tab(it.terminal) to it.time }
-                is AgentRow -> row.agent.takeIf { it.talks }?.let { Leads.Tab(it.terminal) to it.time }
-                is StartRow -> Leads.Work(row.start) to Wrote(row.start.began / 1000, 0)
-                else -> null
+        // A piece of work is as late as its row says; of several agents in it each has its own time beside that.
+        class Way(val to: Leads, val row: Wrote, val own: Wrote, val terminal: Int)
+        fun written(those: List<Piece>): Leads? = those.flatMap { piece ->
+            piece.rows.mapNotNull { row ->
+                when (row) {
+                    is TaskRow -> row.agent
+                    is AgentRow -> row.agent
+                    is StartRow -> return@mapNotNull Way(Leads.Work(row.start), piece.time, piece.time, 0)
+                    else -> null
+                }?.takeIf { it.talks }?.let { Way(Leads.Tab(it.terminal), last(listOf(piece.time, it.time)), it.time, it.terminal) }
             }
-        }.maxWithOrNull(compareBy({ it.second.wrote }, { it.second.looked }))?.first
+        }.maxWithOrNull(compareBy({ it.row.wrote }, { it.row.looked }, { it.own.wrote }, { it.own.looked }, { -it.terminal }))?.to
         return written(pieces) ?: written(this.pieces) ?: entries.filter { it.last != null }.maxByOrNull { it.time.looked }?.last?.let(Leads::Tab)
             ?: this.pieces.filter { it.rows.first() is ShellRow }.maxByOrNull { it.time.looked }?.rows?.first()?.itself ?: begins
     }
@@ -121,7 +123,8 @@ internal class Block(
     fun sum(pieces: List<Piece>): Sum {
         val rows = pieces.flatMap { it.rows }
         val most = rows.maxByOrNull { it.signal }?.takeUnless { it.signal.rests }
-        return Sum(rows.count { it !is HelperRow }, most?.signal ?: Signal.None, most?.takeIf { it.signal.wants }?.itself, most?.called.orEmpty())
+        // A branch counts by its conversations.
+        return Sum(rows.count { it !is HelperRow && (it as? TaskRow)?.entry?.branches != true }, most?.signal ?: Signal.None, most?.takeIf { it.signal.wants }?.itself, most?.called.orEmpty())
     }
 
     companion object {
@@ -144,7 +147,7 @@ internal fun Stock.blocks(): List<Block> {
         val pieces = entries.flatMap(making::pieces) + starts.map { Piece(listOf(StartRow(id, it)), Wrote(it.began / 1000, 0)) }
         distinguish(pieces)
         val time = if (way != null) Wrote(way.since ?: 0, 0)
-            else sidebar.list?.wrote?.projects?.get(root) ?: last(entries.flatMap { one -> one.agents.map { it.time } + one.time } + pieces.map { it.time })
+            else last(listOfNotNull(sidebar.list?.wrote?.projects?.get(root)) + entries.map { it.time } + starts.map { Wrote(it.began / 1000, 0) })
         return Block(this, root, name, entries, pieces, time, way)
     }
     val sent = starts.groupBy { if (it.order.source.temp) "" else it.order.source.root }
@@ -166,9 +169,11 @@ internal fun Stock.blocks(): List<Block> {
     }
 }
 
-/** The shells of a computer without Moonship, each a row by its name. */
+/** The shells of a computer without Moonship, each a row by its name: nobody there tells when a person wrote, and this phone knows when they were last at one. */
 private fun Stock.shells(): List<Block> {
-    val rows = sidebar.ordered.mapNotNull(tabs::get).map { tab -> Piece(listOf(ShellRow(id, tab.id, tab.name, if (lost) Signal.None else tab.signal)), Wrote(0, tab.used), front = tab.id == front) }
+    val rows = sidebar.ordered.mapNotNull(tabs::get).map { tab ->
+        Piece(listOf(ShellRow(id, tab.id, tab.name, if (lost) Signal.None else tab.signal)), Wrote(tab.used, tab.used), front = tab.id == front)
+    }
     return if (rows.isEmpty()) emptyList() else listOf(Block(this, "", alone, emptyList(), rows, last(rows.map { it.time })))
 }
 
@@ -181,11 +186,15 @@ private fun heads(workspaces: List<WorkspaceInfo>): Set<WorkspaceInfo> {
     }
 }
 
-/** Which workspace each of these agents is the first of, by the order of the tabs: in a piece of work that is the one all of it is called by. */
+/** Which workspace each of these agents is the first of, by the order of the tabs, and is called by. The name a person gave a branch with several is that of its own row, and none of
+ * theirs. */
 internal fun firsts(workspaces: List<WorkspaceInfo>, temps: List<WorkspaceInfo>, ordered: List<Int>, parents: Map<Int, Int>, agent: (Int) -> Boolean): Map<Int, WorkspaceInfo> = buildMap {
     val heads = heads(workspaces)
     fun opened(id: Int, ws: WorkspaceInfo) = generateSequence(parents[id]) { parents[it] }.any { it in ws.terminals }
-    for (ws in workspaces.filter { it !in heads } + temps.filter { it.named }) ordered.firstOrNull { it in ws.terminals && agent(it) && !opened(it, ws) }?.let { put(it, ws) }
+    for (ws in workspaces.filter { it !in heads } + temps.filter { it.named }) {
+        val talks = ordered.filter { it in ws.terminals && agent(it) && !opened(it, ws) }
+        if (talks.size == 1 || !ws.named || !ws.apart) talks.firstOrNull()?.let { put(it, ws) }
+    }
 }
 
 /** The last of all these. */
@@ -198,27 +207,28 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
     private val told = sidebar.list?.wrote
     private val touched = sidebar.list?.touched.orEmpty()
 
-    /** When a person last wrote to what is in a Terminal, the [first] agent of that workspace. A computer that does not tell it says when they last looked at it, or since when it is as
-     * it is. */
-    private fun time(terminal: Int, first: WorkspaceInfo? = null): Wrote =
-        if (told != null) told.terminals[terminal] ?: first?.let { told.workspaces[it.id] } ?: NEVER
-        else Wrote(0, touched[ListRow(terminal = terminal)] ?: first?.let { touched[ListRow(workspace = it.id)] } ?: sidebar.since[terminal] ?: 0)
+    /** When a person last wrote to what is in a Terminal. A computer that does not tell it knows when they were last at it, or since when it is as it is: that is taken for it. */
+    private fun time(terminal: Int): Wrote =
+        if (told != null) told.terminals[terminal] ?: NEVER
+        else (touched[ListRow(terminal = terminal)] ?: sidebar.since[terminal] ?: 0).let { Wrote(it, it) }
 
-    private fun time(ws: WorkspaceInfo, agents: List<Agent>): Wrote {
-        if (told != null) return last(listOfNotNull(told.workspaces[ws.id]) + ws.terminals.mapNotNull { told.terminals[it] })
-        touched[ListRow(workspace = ws.id)]?.let { return Wrote(0, it) }
-        return last(agents.map { it.time } + ws.terminals.mapNotNull { id -> touched[ListRow(terminal = id)]?.let { Wrote(0, it) } })
+    /** The same of a workspace: at the latest when it was the last of its own. */
+    private fun time(ws: WorkspaceInfo): Wrote {
+        val own = ws.terminals.map(::time)
+        if (told != null) return last(listOfNotNull(told.workspaces[ws.id]) + own)
+        return touched[ListRow(workspace = ws.id)]?.let { Wrote(it, it) } ?: last(own)
     }
 
-    /** Its agent, where new work there starts with another one. */
-    private fun unusual(tab: Tab) = AgentProgram.running(tab.facts.app, tab.facts.program)?.takeIf { it != stock.usual }
+    /** By what a row says what is in it. What is neither an agent nor a chat is any program. */
+    private fun mark(tab: Tab) = if (tab.isAgent) RowMark.Talk(AgentProgram.running(tab.facts.app, tab.facts.program), stock.accounts[tab.id]) else RowMark.Shell
 
-    /** Where its maker's name would be, a Terminal started through another profile says that profile's title. */
-    private fun made(tab: Tab) = tab.maker?.let { stock.titles[tab.id] ?: it.label }
+    /** Whose it is, by the name a person knows that agent by, also one that is a chat alone. Where its maker's name would be, a Terminal started through another profile says that
+     * profile's title. */
+    private fun made(tab: Tab) = AgentProgram.running(tab.facts.app, tab.facts.program)?.let { stock.titles[tab.id] ?: AgentProgram.called(it) }
 
     fun entry(ws: WorkspaceInfo, own: Boolean, open: List<Int>, way: Coming?): Entry {
         // What only rings comes after the agents.
-        val agents = open.map(tabs::getValue).filter { it.followed }.sortedBy { !it.isAgent }.mapIndexed { at, tab ->
+        val agents = open.map(tabs::getValue).filter { it.followed }.sortedBy { !it.isAgent }.map { tab ->
             // For as long as its project is on its way its chat works, also before that says so.
             val signal = if (stock.lost) Signal.None else tab.signal.takeUnless { it.rests && way?.goes == true } ?: Signal.Working
             val says = if (tab.ended) Said(word = R.string.space_ended) else tab.says
@@ -231,26 +241,28 @@ private class Making(private val stock: Stock, private val order: Map<Int, Int>)
                     signal.tells && !silent -> says
                     ws.temp && ws.missing -> Said(word = R.string.list_folder_gone)
                     else -> Said()
-                }, talks = tab.isAgent, time = time(tab.id, ws.takeIf { at == 0 && !own }), unusual = unusual(tab))
+                }, talks = tab.isAgent, time = time(tab.id), mark = mark(tab))
         }
         val rows = agents.mapTo(HashSet()) { it.terminal }
         val helpers = open.flatMap(sidebar::helpers).distinct().mapNotNull(tabs::get).filter { it.shows(stock.front) }.map { tab ->
             val signal = if (stock.lost) Signal.None else tab.signal
             val says = tab.says.takeUnless { it.bare && it.text == tab.name } ?: Said()
             Helper(tab.id, tab.maker, generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }, tab.name, says, signal, made(tab),
-                tells = if (signal.tells) says else Said(), since = sidebar.since[tab.id], unusual = unusual(tab))
+                tells = if (signal.tells) says else Said(), since = sidebar.since[tab.id], mark = mark(tab))
         }
         val there = ws.terminals.filter { it in tabs }.sortedBy { order[it] ?: Int.MAX_VALUE }
-        return Entry(ws, own, agents, helpers, time(ws, agents), ws.terminals.any { it in sidebar.pins }, stock.last[ws.id]?.takeIf { it in there } ?: there.firstOrNull())
+        return Entry(ws, own, agents, helpers, time(ws), ws.terminals.any { it in sidebar.pins }, stock.last[ws.id]?.takeIf { it in there } ?: there.firstOrNull())
     }
 
     fun pieces(entry: Entry): List<Piece> {
         val id = stock.id
         fun helpers(depth: Int, under: (Helper) -> Boolean) = entry.helpers.filter(under).map { HelperRow(id, depth, entry, it) }
         fun piece(rows: List<Row>, time: Wrote, pinned: Boolean, terminals: List<Int>) = Piece(rows, time, pinned, front = stock.front != null && stock.front in terminals)
-        if (!entry.own) {
+        if (!entry.each) {
+            // Under a branch stand its agents and what else wants the person there; in the project's own folder that belongs to nobody.
+            val deep = if (entry.workspace.apart) 1 else 0
             val rows = listOf(TaskRow(id, entry)) + helpers(1) { it.under == null || it.under == entry.first?.terminal } +
-                entry.agents.drop(1).flatMap { agent -> listOf(AgentRow(id, 1, entry, agent)) + helpers(2) { it.under == agent.terminal } }
+                entry.agents.filter { it !== entry.first }.flatMap { agent -> listOf(AgentRow(id, deep, entry, agent)) + helpers(deep + 1) { it.under == agent.terminal } }
             return listOf(piece(rows, entry.time, entry.pinned, entry.workspace.terminals + entry.helpers.map { it.terminal }))
         }
         val agents = entry.agents.map { agent ->

@@ -56,11 +56,11 @@ private fun MenuRows.sleepRow(group: MenuGroup, page: ListPage, host: Computer, 
     sleepRow(group, host.sleeping.offer(terminals), host.sleeping::say) { host.sleeping.act(page.fleet, it, ofList = true) }
 
 /** A workspace as a thing of its own: whether it stands first, its name, whether it may ring, whether its agents sleep. Where its [first] agent was given a name in its tab, that is
- * what all of it is called. */
-private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?, first: Session?) = group {
+ * what all of it is called. The row of a branch with several has none: its name, [called], is the work's alone, and each of them keeps its own. */
+private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?, first: Session?, called: String) = group {
     pinRow(this, host, ws, project = null)
     val tab = first?.takeIf { it.facts.name.isNotBlank() }?.let { Target(it) }
-    if (tab == null) renameRow(this, page, host, ws)
+    if (tab == null) renameRow(this, page, host, ws, called)
     else item(t(R.string.home_rename), G.Pencil, "row-rename") { ListFoot.renaming = Renaming(page.fleet.spot, host, tab = tab) }
     if (muting != null) muteRow(this, host, muting)
     sleepRow(this, page, host, ws.terminals)
@@ -97,9 +97,9 @@ private fun MenuRows.pinRow(group: MenuGroup, host: Computer, ws: WorkspaceInfo?
     }
 }
 
-private fun MenuRows.renameRow(group: MenuGroup, page: ListPage, host: Computer, ws: WorkspaceInfo) {
+private fun MenuRows.renameRow(group: MenuGroup, page: ListPage, host: Computer, ws: WorkspaceInfo, called: String = ws.name) {
     if (host.changes(ws) && host.projects.listing.workspaceTasks) group.item(t(R.string.home_rename), G.Pencil, "row-rename") {
-        ListFoot.renaming = Renaming(page.fleet.spot, host, workspace = ws)
+        ListFoot.renaming = Renaming(page.fleet.spot, host, workspace = ws, name = called)
     }
 }
 
@@ -142,7 +142,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     return {
         markRows(page, host, mark, row.put)
         row.agent?.let { turnRows(page.fleet, host, it.terminal) }
-        keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] })
+        keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] }, called = if (row.entry.branches) row.entry.name else ws.name)
         startRows(page, host, ws)
         leaveRows(page, host, ws)
     }
@@ -180,9 +180,9 @@ internal fun folderRows(page: ListPage, host: Computer, row: FolderRow): (MenuRo
     return { group { pinRow(this, host, row.entry.workspace, project = null) } }
 }
 
-/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away and muted by itself. Its tab is the
+/** What the row of one Terminal offers: an agent's, a Helper's or a shell's. [mark] where it is put away by itself, and [muting] by what it is muted then. Its tab is the
  * agent's own: a file that lies over it there stays as it is. */
-internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRow?, put: ListMark.Put?): (MenuRows.() -> Unit)? {
+internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRow?, put: ListMark.Put?, muting: ListRow? = mark): (MenuRows.() -> Unit)? {
     val session = host.sessions[terminal]?.takeIf { host.interactive } ?: return null
     val target = Target(session)
     val fleet = page.fleet
@@ -195,7 +195,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
                 session.copyNumber()
                 ListFoot.say(fleet.app.getString(R.string.copied), undo = null)
             }
-            if (mark != null) muteRow(this, host, mark)
+            if (muting != null) muteRow(this, host, muting)
             sleepRow(this, page, host, listOf(terminal))
         }
         group {

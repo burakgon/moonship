@@ -31,6 +31,7 @@
     <!-- What is in no project, and how many are in a drawer that is shut, for whoever does not see that -->
     <string name="list_no_project">No Project</string>
     <string name="list_on">on %1$s</string>
+    <string name="list_branch">branch %1$s</string>
     <plurals name="list_inside">
         <item quantity="one">%1$d inside</item>
         <item quantity="other">%1$d inside</item>

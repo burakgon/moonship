@@ -498,7 +498,7 @@ internal class HomeListFlowTest : Tour() {
         }
     }
 
-    /** One that never told what it has stands in a line at the end of the list, with the way to it; of the others none says whose it is, but where there is more than one with the same name. */
+    /** One that never told what it has stands in a line at the end of the list, with the way to it; each project says whose it is from then on, that of the one here too. */
     @Test fun aComputerThatIsAwayAndKeepsNothingHereOffersTheWayBack() {
         scene()
         val orbit = heading("orbit")
@@ -510,11 +510,13 @@ internal class HomeListFlowTest : Tour() {
         // Of the one that is there nothing asks to be connected.
         assertFalse(exists("list-away-$here") || exists("connect-$here"))
         see(orbit)
-        assertFalse(called in node(orbit).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
-        // One of the two alone: the list is of that.
+        fun named() = called in node(orbit).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+        assertTrue(named())
+        // One of the two alone: the list is of that, and says nowhere which it is.
         main { fleet.listOnly = here }
         gone("list-away-$away")
         wait(orbit)
+        assertFalse(named())
         main { fleet.listOnly = null }
     }
 

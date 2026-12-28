@@ -195,7 +195,7 @@ internal fun ListQuestions(fleet: Fleet) {
     if (!stands(fleet, ask, done)) return
     if (ask.tab != null) RenameTab(ask.tab, done)
     val workspace = ask.workspace ?: return
-    val name = visibleText(workspace.name)
+    val name = visibleText(ask.name)
     // Left empty it keeps the name it has.
     NameAlert(t(R.string.home_rename_title), name, name, { given -> if (given.isNotEmpty()) ask.host.projects.rename(fleet, workspace, given) }, done, tag = "rename",
         confirm = t(R.string.session_rename_now), problem = { given -> if (given.toByteArray().size > 512) t(R.string.home_name_long) else null })

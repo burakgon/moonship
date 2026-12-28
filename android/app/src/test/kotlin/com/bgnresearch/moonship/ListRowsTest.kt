@@ -41,12 +41,12 @@ class ListRowsTest {
     private val plain = Sidebar((1..6).map { Pane.Terminal(it) })
 
     @Test fun aSearchShowsTheHeadingOverWhatItFindsAndAllOfWhatIsFoundItself() {
-        // An agent by its name, by what it says and by its maker's name.
+        // An agent by its name, by what it says and by its maker's name; one on a branch that has several under the row of that.
         assertEquals(listOf("project orbit", "0 agent Review"), rows(plain, "findings"))
-        assertEquals(listOf("project orbit", "0 agent Review", "task Retry test sleeps", "1 agent Second opinion"), rows(plain, "codex"))
-        assertEquals(listOf("project orbit", "task Retry test sleeps"), rows(plain, "retry"))
+        assertEquals(listOf("project orbit", "0 agent Review", "task ms/flaky", "1 agent Second opinion"), rows(plain, "codex"))
+        assertEquals(listOf("project orbit", "task ms/flaky", "1 agent Retry test sleeps"), rows(plain, "retry"))
         // A workspace that is found shows all in it; a project all of it, open or shut.
-        assertEquals(listOf("project orbit", "task Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
+        assertEquals(listOf("project orbit", "task ms/flaky", "1 agent Retry test sleeps", "1 agent Second opinion"), rows(plain, "flaky"))
         assertEquals(listOf("project atlas", "0 agent Limits"), rows(plain, "atlas", setOf("/code/atlas")))
         assertEquals(emptyList<String>(), rows(plain, "nothing like it"))
     }

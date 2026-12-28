@@ -178,7 +178,7 @@ private fun WorkspaceList(fleet: Fleet, all: List<Computer>, hosts: List<Compute
                 for (host in hosts) refusals[host.id]?.let { note -> item("talks-note/" + host.id, "words") { WhyNot(note.words()) } }
                 items(talks, { (host, talk) -> "talk/" + host.id + "/" + talk.agent + "/" + talk.id }, { "talk" }) { (host, talk) ->
                     val project = remember(host.projects.listing, talk) { Belongs.of(host.projects.listing, null).project(talk.folder) }
-                    TalkLine(page, host, talk, project, on = if (lone != null || host === fleet.here) null else visibleText(host.profile.name)) { refusals[host.id] = it }
+                    TalkLine(page, host, talk, project, on = if (lone != null) null else visibleText(host.profile.name)) { refusals[host.id] = it }
                 }
             }
             if (bare) {
@@ -229,7 +229,7 @@ private fun Reads(fleet: Fleet, query: String) {
 }
 
 /** Where the list stands while its rows change. At its top it stays there, whatever comes in before the row that was the first; a search begins at its first
- * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top, and so does one that was put in order [anew]. */
+ * hit, and once it is over the list is where it was. Another choice of what the list is [of] begins at its top, and so does one whose drawers were looked at [anew]. */
 @Composable
 internal fun Stays(state: LazyListState, query: String, of: String, first: String?, anew: Boolean = false) {
     val top = remember { arrayOf(first) }

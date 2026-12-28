@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -45,10 +46,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
-/** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with a computer that does not answer, with work in no project, with a project on
- * its way, with long names, with one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a wide window. It holds what is true of
- * all of it: what can be pressed is large enough for a finger, the names stand in one column and what is at the end of a row in another, the arrow lies on no word, and no name that has
- * room is cut. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
+/** The one list of all computers, on computers that are told ([ToldList]): on a quiet day and a busy one, with many projects on three of them, with a computer that does not answer, with
+ * work in no project, with a project on its way, with long names, with one computer alone, with none of them having anything; on a narrow phone, an ordinary one and beside the work of a
+ * wide window. It holds what is true of all of it: what can be pressed is large enough for a finger, the names stand in one column, those under a branch or an agent a step in, and what
+ * is at the end of a row in another, the arrow lies on no word, and no name that has room is cut. With `capture=yes` it leaves a picture of each; `looks`, `sizes` and `pages` name the few that are wanted. */
 @RunWith(Parameterized::class)
 internal class ListGalleryTest(private val look: Look) {
     companion object {
@@ -102,6 +103,31 @@ internal class ListGalleryTest(private val look: Look) {
             computer("workbench") {
                 project("hava-durumu", ToldTab(1, "Rüzgârı haritada göster", "working", since = minutes(1), wrote = hours(5)), color = 1)
                 project("atlas", ToldTab(3, "Name the layers", wrote = days(4)), ToldTab(4, "Read the tiles once", wrote = days(5)), color = 3)
+            }
+        },
+        "many" to {
+            computer("Studio") {
+                project("orbit", ToldTab(11, "Keep the list still", "done", "Nothing moves under a finger any more.", since = minutes(5), wrote = minutes(20)),
+                    ToldTab(12, "Say why a build failed", wrote = hours(2), maker = AgentProgram.Codex), mark = "O", color = 2)
+                project("coastal-tide-tables", works = listOf(
+                    ToldWork("w1", ToldTab(13, "Retry the last upload", "working", since = minutes(3), wrote = minutes(48)), branch = "retry-uploads"),
+                    ToldWork("w2", ToldTab(14, "Read the tiles once", wrote = hours(3)), ToldTab(15, "Draw the coast again", "working", since = minutes(8), wrote = hours(4), maker = AgentProgram.Codex),
+                        branch = "northern-coastline")), color = 4)
+                project("hava-durumu-haritası", ToldTab(16, "Rüzgârı haritada göster", "blocked", "Hangi istasyonlar?", since = minutes(9), wrote = hours(5), maker = AgentProgram.Antigravity), color = 1,
+                    branch = "next")
+                project("lumen", ToldTab(17, "zsh", maker = null, wrote = hours(9)), color = 6)
+                for ((n, name) in listOf("notes", "museum-audio-guides", "old-letters-archive", "kite", "receipts-by-the-year", "paper-cut-generator", "atlas", "seed-catalogue-2026").withIndex())
+                    project(name, ToldTab(20 + 2 * n, "Look after $name", wrote = days(n + 1)), ToldTab(21 + 2 * n, "Read it again", wrote = days(n + 2)), color = n % 7)
+            }
+            computer("workbench") {
+                project("station-log-reader", ToldTab(1, "Name the stations", wrote = hours(30)), color = 3)
+                project("orbit", ToldTab(2, "Measure the slow frames", wrote = days(3)), ToldTab(3, "Count the threads", wrote = days(4)), mark = "O", color = 2)
+                project("photo-names", ToldTab(4, "Name them by their day", wrote = days(6)), color = 5)
+            }
+            computer("render-node") {
+                project("atlas", ToldTab(1, "Render the coast", wrote = hours(40)), color = 3)
+                project("glass-plate-scanner", ToldTab(2, "Scan the last box", wrote = days(5)), color = 0)
+                project("tide", ToldTab(3, "Which of the two is right", wrote = days(9)), color = 4)
             }
         },
         "lost" to {
@@ -221,6 +247,12 @@ internal class ListGalleryTest(private val look: Look) {
             }
             hold("$look ${size.width.value.toInt()} $name", name, size)
             shot("$look-${size.width.value.toInt()}-$name")
+            if (name == "many") {
+                ui.onNodeWithTag("workspace-list").performScrollToIndex(ui.onNodeWithTag("workspace-list").fetchSemanticsNode().config[SemanticsProperties.CollectionInfo].rowCount - 1)
+                ui.waitForIdle()
+                hold("$look ${size.width.value.toInt()} $name at its end", name, size)
+                shot("$look-${size.width.value.toInt()}-$name-end")
+            }
         }
         assertEquals("", wrong.joinToString("\n"))
     }
@@ -239,14 +271,16 @@ internal class ListGalleryTest(private val look: Look) {
             if (one.place.left < window.left - 1 || one.place.right > window.right + 1) wrong += "$at: ${one.tag} is not inside, ${one.place}"
         }
         val rows = all.filter { one -> ROWS.any(one.tag::startsWith) }
+        val under = ui.runOnUiThread<Set<String>> { list.fleet.saved.flatMap { host -> host.projects.listing.workspaces.filter { it.apart && it.terminals.size > 1 } }
+            .flatMapTo(HashSet()) { work -> work.terminals.map { "agent-row-$it" } } }
         val start = window.left + ListSize.words.value * dp
         val end = window.right - (ListSize.outside + ListSize.inside).value * dp
         for (row in rows) {
             // The letters of a tile are no word of the row.
             val texts = texts(row.tag).filter { it.second.right > start }
             val first = texts.minByOrNull { it.second.left + it.second.top / 1_000 } ?: continue
-            val step = if (row.tag.startsWith("helper-")) ListSize.step.value * dp else 0f
-            // The names stand in one column.
+            // The names stand in one column, and those under a branch or an agent in the next.
+            val step = if (row.tag.startsWith("helper-") || row.tag in under) ListSize.step.value * dp else 0f
             if (abs(first.second.left - start - step) > 1.5f) wrong += "$at: “${first.first}” begins at ${(first.second.left - window.left) / dp}"
             // Nothing of a row goes over its end, and its words lie on no other.
             for ((words, place) in texts) if (place.right > end + 1.5f) wrong += "$at: “$words” ends at ${(place.right - window.left) / dp}"

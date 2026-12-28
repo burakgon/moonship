@@ -31,6 +31,7 @@
     <!-- What is in no project, and how many are in a drawer that is shut, for whoever does not see that -->
     <string name="list_no_project">Projesiz</string>
     <string name="list_on">%1$s bilgisayarında</string>
+    <string name="list_branch">%1$s dalı</string>
     <plurals name="list_inside">
         <item quantity="one">içinde %1$d iş</item>
         <item quantity="other">içinde %1$d iş</item>

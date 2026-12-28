@@ -15,16 +15,16 @@ class OrderCasesTest {
         assertTrue("$cases cases, $lists lists", cases >= 25 && lists >= 35)
     }
 
-    /** Whoever pins a row is at the app, where the order holds: they see it go to the top of its project at once, also from under the line of the older
-     * ones, and back to its time as they unpin it. The window's test has the same case. */
+    /** Whoever pins a row sees it go to the top of its project at once, also from under the line of the older ones, and back to its time as they unpin it. The
+     * window's test has the same case. */
     @Test fun aRowThatIsPinnedOrUnpinnedMovesAtOnce() {
         val case = """
             case|a pin moves a row at once
-            project|a|10m|10m|-
-            row|a|a1|10m|10m|-
-            row|a|a2|20m|20m|-
-            row|a|a3|2d|2d|-
-            row|a|a4|3d|3d|-
+            project|a|10m|-
+            row|a|a1|10m|-
+            row|a|a2|20m|-
+            row|a|a3|2d|-
+            row|a|a4|3d|-
             touch
             list|a=a1,a2,+2
             is|a|a4|pin
@@ -37,13 +37,13 @@ class OrderCasesTest {
         assertEquals(1 to 4, run(case.lines()))
     }
 
-    /** What they saw of the list before is somewhere else once it is made anew: whoever comes back to it sees it from its top, once. */
+    /** What they saw of the list before may stand somewhere else once its drawers were looked at anew: whoever comes back to it sees it from its top, once. */
     @Test fun whoComesBackAfterAWhileSeesTheListFromItsTop() {
         val order = Order()
         fun take(at: Long) = order.take(at, listOf(Order.Told("a", wrote = start), Order.Told("b", wrote = start - 60))).let { order.renewals }
         assertEquals("nobody used it yet", listOf(0, 0), listOf(take(start), take(start + 2 * Order.PAUSE)))
         order.touch(start + 2 * Order.PAUSE)
-        assertEquals("it holds", 0, take(start + 3 * Order.PAUSE - 1))
+        assertEquals("they use it", 0, take(start + 3 * Order.PAUSE - 1))
         assertEquals(listOf(1, 1), listOf(take(start + 3 * Order.PAUSE), take(start + 9 * Order.PAUSE)))
     }
 
@@ -75,10 +75,15 @@ class OrderCasesTest {
                     case = words[1]
                     cases++
                 }
-                "project" -> told += Order.Told(words[1], ago(words[2]), ago(words[3]), pinned = words[4] == "pin", shells = words[4] == "shells")
+                "project" -> told += Order.Told(words[1], ago(words[2]), pinned = words[3] == "pin")
                 "row" -> find(words[1]).let { one ->
-                    val row = so(Order.Line(words[2], ago(words[3]), ago(words[4])), words[5])
+                    val row = so(Order.Line(words[2], ago(words[3])), words[4])
                     told[one] = told[one].copy(wrote = maxOf(told[one].wrote, row.wrote), rows = told[one].rows + row)
+                }
+                "tells" -> {
+                    val at = ago(words[3])
+                    row(words[1], words[2]) { it.copy(wrote = at) }
+                    find(words[1]).let { told[it] = told[it].copy(wrote = maxOf(told[it].wrote, at)) }
                 }
                 "new" -> {}
                 "wait" -> now += span(words[1])
@@ -86,7 +91,7 @@ class OrderCasesTest {
                 "write" -> {
                     // Two of one second are one after the other.
                     now++
-                    row(words[1], words[2]) { it.copy(wrote = now, looked = now) }
+                    row(words[1], words[2]) { it.copy(wrote = now) }
                     find(words[1]).let { told[it] = told[it].copy(wrote = now) }
                 }
                 "is" -> row(words[1], words[2]) { so(it, words[3]) }
