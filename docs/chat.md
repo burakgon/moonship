@@ -679,10 +679,30 @@ STATE:
                                           does not go on. `missed`: it was to go on, and did not, because what was
                                           said in the Terminal could not be read back, or which conversation the
                                           chat holds could not be told
-     "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29), also in a
+     "goOn":{"at":1797…,"try"?:2,"tries"?:3}?,   it goes on at that time unless someone writes first (0.29), also in a
                                           Terminal, whose chat says so over the field with "Don't Go On", and where its
                                           agent sleeps, which is woken for it once (0.40); `can` has
                                           "go-on" while `usedUp` has an `until` and nothing waits in `queue`
+                                          (0.53) its limit still held as it went on: it tries again 2, 5 and 15
+                                          minutes after that, `try` says which of the `tries` comes at `at`. After
+                                          the last `usedUp` is `passed`. A client says "Still used up. Tries again
+                                          at 14:05 (2 of 3)."
+     "cold":{"tokens":240000,"first"?:true}?,   (0.53) Claude's conversation is long, and nothing of it is kept at hand
+                                          any more: the next message goes with all of it, or, with `first`, once it is
+                                          compacted. `{"do":"shorten","first":true}` or `false` chooses, for this chat
+                                          and those after it; none was chosen: all of it. `can` has "shorten" while a
+                                          client may ask that. The button to send says "Compact and Send" with `first`,
+                                          and beside it stands what a press changes: "Compact 240K", "Keep 240K". A
+                                          message sent so waits in the queue while it compacts, and goes also where that
+                                          failed. `/compact` itself goes as it is
+     "servers":[{"port":5173,"url":"http://localhost:5173","name"?:"vite","by":"agent|left","step"?:ID}]?,   (0.53) the
+                                          servers this conversation started that listen now, at most 20, the newest
+                                          first: `agent`, one that a program of its agent's holds, `step` the command that
+                                          runs it where that is known; `left`, one whose command is over and that goes on
+                                          by itself. {"do":"end-server","port":5173} ends it, by TERM and after five
+                                          seconds for good, and is answered once it is gone, else with why not. Looked
+                                          at while a client is there. A client on another computer opens them as any
+                                          server of that computer
      "background":3?,                     sub-agents still at work in the background; absent when none: Claude Code's
                                           and, since 0.38, Codex's, those of an Antigravity in a Terminal, and those an
                                           agent over ACP names
@@ -965,6 +985,15 @@ program's clock. One read back from a record that does not say has none.
             where its output is not understood. {"do":"item"} gives `"hits":[{"path","line"?,"text"?,"marks"?:[[4,9]]}]`
             besides, at most 500, with how many there are beyond these as the item's `more`; `marks` are where it stands
             in `text`, from and to, in units of UTF-16.
+            `"lines":{"from":120,"count":80,"of"?:612}` (0.53) on one that read a file, as far as its agent tells which: the
+            first line it read, how many, and how many the file had. {"do":"item"} gives `"read":TEXT` besides, those lines as
+            they were then and without their numbers. The chat keeps none of it: it is taken from the agent's own record as
+            it is asked for, and where that has it no more the item says so in `error`. Claude Code's steps have it.
+            `"input":true` (0.53) on a step of verb `tool`: {"do":"item"} gives `"input":JSON`, what the tool was given, name by
+            name, with its longest texts cut ("…") past 64 KB. `out` stays what came back.
+            `"links":[{"title","url"}]` (0.53) on a search of the web: the pages it found, http and https alone, each once, the
+            first 10, and all of them, up to 100, in {"do":"item"}. A client shows them in the place of `out`, which says
+            the same in the agent's words. Claude Code's steps have it.
             `"mended":STEP` (0.51) on one that went wrong, `failed` or with an `exit` other than 0: that later step of its
             turn did the same again and went well: the same command or one for the same (`about`), the same file, the
             same search; of tests and checks one at least as wide in the same folder, whatever words it was begun with.
@@ -1219,6 +1248,19 @@ program's clock. One read back from a record that does not say has none.
             as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
             nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
+            `"of":"model"` (0.53), plain: another model, or the same at another effort, answers from here than the answer
+            before, whoever chose it: "Haiku 5.5 answers from here.", "Opus 5.6 goes on at high effort.", with
+            `"model":{"from","to"}` or `"effort":{"from","to"}`, both where both changed, in the names the options have. It
+            stands right before the first answer of that one. Never of a sub-agent.
+            `"of":"hook"` (0.53), `warn`: a hook of the person's blocked their message, or stopped the agent: "A hook blocked
+            this message: Name the ticket.", "A hook stopped it: The tests fail.", the hook's own words in it. Longer than
+            200 letters, they are in `more` and the `text` has their first line. A note `"of":"why"` that is `"by":"hook"` has
+            `more`, too: what the hook said as it sent the agent back to work.
+            `"of":"tries"` (0.53), plain, in the turn: "Claude answered again after 3 tries.", with `"tries":3`. One try
+            alone is not told.
+            `"of":"unchecked"` (0.53), `warn`, after an answer that stands as it was given: automatic mode could not check some
+            of what the agent was to do, "Some actions did not run: Claude Code could not check whether they are allowed." The
+            turn is `done`.
             `"of":"torn"` (0.52): a part of the agent's record that belongs here is no whole one, as where its disk was full:
             something is missing in this place, however much.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
@@ -2047,6 +2089,23 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      that it goes with what the conversation has by then
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
+    {"key","do":"send",…,"secrets":[{"name":"NPM_TOKEN","value"}]}   (0.53, where `can` has "secrets") keys that go with a
+                                                                     message and stand nowhere in it: `text` has
+                                                                     `⟦NPM_TOKEN⟧` in the place of each. At most 8, a name
+                                                                     as a shell takes it, each once, a value of at most
+                                                                     4,096 bytes on one line; else an error without the
+                                                                     value. The program writes each into a file of its own
+                                                                     that only its account reads, kept for a day and no
+                                                                     longer than the conversation, and the agent gets
+                                                                     where it lies. The message's item keeps the places
+                                                                     and has `"secrets":["NPM_TOKEN"]`: a client draws each
+                                                                     as a chip with its name, and one of before shows the
+                                                                     place. No item, state, log or search has the key or
+                                                                     its path. "change" takes them for a waiting message
+                                                                     alike, and leaves those it has. A `draft` has
+                                                                     `"secrets":[{"name","tail":"1234"}]` and never the
+                                                                     value: on another device the chip says that the key is
+                                                                     to be pasted again, and a send without it is refused
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that
                                                                      runs where `can` has "steer", else as the next turn,
                                                                      past a held queue. "It is not waiting any more." where
