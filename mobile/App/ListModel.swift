@@ -212,12 +212,17 @@ enum WorkspaceState: Int, Comparable {
         return (layout.list?.touched[.terminal(tab)] ?? layout.since[id]).map(Wrote.init(at:)) ?? .never
     }
 
-    /// And in a workspace: at the latest when it was the last of its own.
+    /// And in a workspace: by what is open in it, or where nothing is by itself.
+    /// What was closed there counts for it as little as for its project. What
+    /// was written to a Helper was written to its agent too, and one that nobody
+    /// wrote to was begun by that.
     private func time(of item: ProjectWorkspace?, _ open: [TerminalID]) -> Wrote {
-        let own = open.map(time(of:)).reduce(Wrote.never) { $0.or(later: $1) }
-        guard let row = item.map({ MarkedRow.workspace($0.id.word) }) else { return own }
-        if let told = layout.list?.wrote { return told.rows[row]?.or(later: own) ?? own }
-        return layout.list?.touched[row].map(Wrote.init(at:)) ?? own
+        let last = open.filter { layout.parents[$0] == nil }.map(time(of:)).reduce(Wrote.never) { $0.or(later: $1) }
+        guard let row = item.map({ MarkedRow.workspace($0.id.word) }) else { return last }
+        guard let told = layout.list?.wrote else { return layout.list?.touched[row].map(Wrote.init(at:)) ?? last }
+        let itself = told.rows[row] ?? .never
+        guard last.wrote > 0 else { return itself.or(later: last) }
+        return Wrote(wrote: last.wrote, looked: max(last.looked, itself.looked))
     }
 
     /// What the end of a row says: since when it goes as its sign says, else
@@ -337,6 +342,8 @@ enum WorkspaceState: Int, Comparable {
                 state: start.failure == nil ? .working : .failed)
             entry.said = start.failure == nil ? "" : entry.line
             entry.asked = asked(start.order)
+            // It was written as it began, by its computer's clock.
+            if now != nil { entry.time = Wrote(at: UInt64(max(0, start.began.timeIntervalSince1970 + ahead))) }
             let last = entries.lastIndex { $0.root == source.root }
             (entry.lifted, entry.archived) = last.map { (entries[$0].lifted, entries[$0].archived) } ?? (false, false)
             entries.insert(entry, at: last.map { $0 + 1 } ?? entries.count)
@@ -665,6 +672,11 @@ struct ListEntry: Identifiable {
     /// project's own folder stands there by itself, each by its own time, also
     /// where several were opened as one piece of work.
     var each: Bool { place != .task || !apart && talks > 1 }
+
+    /// It is work in the project's own folder of which nothing is open any more.
+    /// A person who closed it is through with it, and it has no files of its own
+    /// that a row would lead to, as a branch has.
+    var closed: Bool { place == .task && !apart && start == nil && last == nil }
 
     /// The agent whose row is that of the workspace itself: a piece of work
     /// goes by its first one, where its row is not its branch's.

@@ -1195,6 +1195,7 @@
 "Rename Tab…" = "Yeniden Adlandır…";
 "Copy Terminal Number" = "Terminal Numarasını Kopyala";
 "Close Tab" = "Sekmeyi Kapat";
+"Close %lld Tabs" = "%lld Sekmeyi Kapat";
 /* The frame: what a place shows beside its list before a row is chosen. */
 "Choose a task" = "Bir görev seçin";
 "Choose a row" = "Bir satır seçin";

@@ -889,6 +889,46 @@ import Testing
         #expect(host.selected == 7 && again.asked("share").isEmpty)
     }
 
+    /// What starts in a project's own folder has one row from the moment it is
+    /// sent: the start's, for as long as its computer lists the work without the
+    /// Terminal it runs in, which over a slow way takes seconds.
+    @Test func aStartHasItsRowUntilTheListHasItsTerminal() async throws {
+        var terminals = [Int]()
+        let (fleet, computer) = try await scripted([
+            "list": { _ in
+                listed(
+                    row("new", root: "/w/notes", git: false, name: "Draw the ring", shared: true, terminals: terminals))
+            },
+            "share": { _ in #"{"version":1,"terminal":7}"# },
+        ])
+        defer {
+            computer.stop()
+            fleet.shutdown()
+        }
+        let host = computer.host
+        func rows() -> [String] {
+            let drawers = fleet.drawers(of: [host])
+            let page = ListPage(drawers, ListOrder.fresh(drawers))
+            return page.rows.filter(\.kind.isWork).map { page.look($0).name }
+        }
+        fleet.startWorkspace()
+        fleet.startDraft.choose(agent: "codex")
+        fleet.startDraft.words = "Draw the ring"
+        fleet.sendNewWork()
+        try await computer.until { host.projects.starts.first?.made == 7 }
+        let since = ContinuousClock.now
+        while since.duration(to: .now) < .seconds(2.6) {
+            try #require(host.projects.starts.count == 1 && rows() == ["Draw the ring"], "\(since.duration(to: .now))")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        terminals = [7]
+        host.terminals[7] = Terminal(id: 7, host: host)
+        host.layout.rows = [.terminal(1), .terminal(7)]
+        host.projects.refresh(on: host)
+        try await computer.until { host.projects.starts.isEmpty }
+        #expect(rows() == ["Draw the ring"])
+    }
+
     /// Words changed since are the person's: they stay to be sent, though
     /// those before them were started.
     @Test func wordsChangedAfterALostAnswerStay() async throws {

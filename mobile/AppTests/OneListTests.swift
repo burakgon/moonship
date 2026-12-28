@@ -647,11 +647,11 @@ import Testing
         host.layout.rows = [.terminal(1), .terminal(2)]
         host.layout.parents[2] = 1
         fleet.closeTab(host, id: 1)
-        guard case .close(let computer, let id) = fleet.panel else {
+        guard case .close(let computer, let id, let others) = fleet.panel else {
             Issue.record("closing a tab with a Helper did not ask")
             return
         }
-        #expect(computer == host.id && id == 1)
+        #expect(computer == host.id && id == 1 && others.isEmpty)
     }
 
     @Test func aTabOfAPlainSSHComputerAsksFirst() throws {

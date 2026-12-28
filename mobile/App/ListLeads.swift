@@ -87,7 +87,8 @@ extension ListPage {
 extension ListDrawer {
     /// The conversation the person last wrote in, or where there is none the
     /// Terminal they last looked at: what a press on its name leads to. What was
-    /// put away is gone to only where there is nothing else.
+    /// put away is gone to only where there is nothing else, and so is what an
+    /// agent or a scheduled task began, where they wrote nothing.
     var last: TerminalID? {
         if kind == .shells { return front }
         let put = blocks.filter { $0.put != nil }.flatMap(\.rows)
@@ -99,8 +100,9 @@ extension ListDrawer {
         let talks = entries.flatMap { entry in
             entry.agents.filter(\.talks).map { agent in
                 let row = entry.each ? agent.time : entry.time.or(later: agent.time)
+                let theirs = row.wrote <= time.wrote
                 return (
-                    id: agent.id, here: agents.contains(agent.id) ? 0 : 1, wrote: row.wrote,
+                    id: agent.id, here: (agents.contains(agent.id) ? 0 : 2) + (theirs ? 1 : 0), wrote: row.wrote,
                     looked: entry.front && entry.last == agent.id ? .max : row.looked, own: agent.time
                 )
             }

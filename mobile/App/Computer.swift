@@ -38,6 +38,47 @@ struct ConnectionRetry {
     }
 }
 
+/// By how many seconds a computer's clock is ahead of this phone's, as each
+/// Sidebar tells it (0.24). What they differ by is kept while it is a second or
+/// two more or less, which is the way there, not the clock.
+///
+/// One that waited, as while the phone slept, seems to be of a clock that is
+/// less far ahead, by as long as it waited: all in the list would have been
+/// written in just now. So less counts at once only of the first on a link,
+/// which was asked for just then, or of a clock that was set back, and else
+/// once it is told again a while later.
+struct ClockAhead {
+    /// None from a computer that does not tell it.
+    private(set) var seconds: Double?
+    /// What that clock said last, and none on a link that told nothing yet.
+    private var last: UInt64?
+    /// Since when it seems to be ahead by less, and by how much.
+    private var less: (since: Date, by: Double)?
+
+    /// A link begins.
+    mutating func begin() { last = nil }
+
+    mutating func take(_ clock: UInt64, at now: Date) -> Double? {
+        guard clock > 0 else {
+            self = Self()
+            return nil
+        }
+        let ahead = Double(clock) - now.timeIntervalSince1970
+        func near(_ other: Double?) -> Bool { other.map { abs(ahead - $0) <= 2 } ?? false }
+        let asked = last.map { clock < $0 } ?? true
+        let again = near(less?.by) && less.map { now.timeIntervalSince($0.since) > 60 } == true
+        last = clock
+        if near(seconds) {
+            less = nil
+        } else if asked || again || ahead > seconds ?? ahead {
+            (seconds, less) = (ahead, nil)
+        } else if !near(less?.by) {
+            less = (now, ahead)
+        }
+        return seconds
+    }
+}
+
 /// It is reached through another computer: over which, by what name, and what
 /// its Moonship answers on.
 struct Crossing: Sendable {
@@ -111,19 +152,9 @@ final class Computer: Identifiable {
     var address = ""
     var layout = Sidebar()
     /// How many seconds this computer's clock is ahead of this phone's, as
-    /// its last Sidebar told (0.24): none from a computer of before.
+    /// its Sidebars told (0.24): none from a computer of before.
     private(set) var clockOffset: Double?
-
-    /// How far the computer's clock is ahead of this phone's, as a Sidebar
-    /// tells it at `now`: none from a computer before 0.24. The one kept
-    /// stays while they differ by a second or two, which is the way there,
-    /// not the clock.
-    nonisolated static func offset(_ clock: UInt64, at now: Date, kept: Double?) -> Double? {
-        guard clock > 0 else { return nil }
-        let offset = Double(clock) - now.timeIntervalSince1970
-        if let kept, abs(offset - kept) <= 2 { return kept }
-        return offset
-    }
+    @ObservationIgnored private var clockAhead = ClockAhead()
     let projects = Projects()
     let conversations = ComputerConversations()
     @ObservationIgnored private(set) lazy var sleeping = SleepBook(self)
@@ -1506,7 +1537,8 @@ final class Computer: Identifiable {
         // What was in view: a tab that comes into view takes its form then.
         let inView = Set(group?.ids ?? [])
         if layout != update { layout = update }
-        let offset = Self.offset(update.clock, at: .now, kept: clockOffset)
+        if newLink { clockAhead.begin() }
+        let offset = clockAhead.take(update.clock, at: .now)
         if offset != clockOffset { clockOffset = offset }
         // Its plans are known now: what waited is alerted, in their words.
         heldAlerts.release()

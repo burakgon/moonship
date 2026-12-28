@@ -350,14 +350,12 @@ enum RowHead: Equatable {
     case branch
     /// Shells alone, or another program that wants the person.
     case shell
-    /// Nothing is open there.
-    case none
 }
 
 /// What a row under a project shows.
 struct RowLook {
     var name: String
-    var head = RowHead.none
+    var head = RowHead.shell
     /// It is a conversation on a branch of its own: that one's mark stands
     /// after its name.
     var apart = false
@@ -397,6 +395,19 @@ struct RowLook {
     }
 }
 
+/// Behind the row of what the work beside the list shows, as a sidebar marks the
+/// one chosen.
+struct LitFace: View {
+    let size: ListMetrics
+    /// How far in the row stands.
+    let deep: Int
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
+            .padding(.leading, size.start(deep) - size.inside).padding(.trailing, size.outside)
+    }
+}
+
 /// A row under a project: at its head what it is, its name, and at its end how
 /// it goes or how long ago the person wrote there. A second line stands under it
 /// only where something is said to the person.
@@ -420,13 +431,7 @@ struct WorkRow: View {
             says
         }
         .padding(.leading, start).padding(.trailing, size.outside + size.inside)
-        .background {
-            // As a sidebar marks the one chosen.
-            if look.lit {
-                RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
-                    .padding(.leading, start - size.inside).padding(.trailing, size.outside)
-            }
-        }
+        .background { if look.lit { LitFace(size: size, deep: look.deep) } }
         .transformEnvironment(\.wordsGround) { if look.lit { $0 = .chosen } }
     }
 
@@ -443,7 +448,6 @@ struct WorkRow: View {
             case .shell:
                 Image(systemName: "apple.terminal").font(.system(size: mark * 0.8)).foregroundStyle(quiet)
                     .frame(width: mark, height: mark).accessibilityHidden(true)
-            case .none: Color.clear.frame(width: mark, height: mark)
             }
         }
     }

@@ -28,7 +28,8 @@ enum Panel: Identifiable {
     case send(UUID, TerminalID)
     /// A name for a tab, a workspace or a project, or for a session.
     case name(NameAsked)
-    case close(UUID, TerminalID)
+    /// A tab, and those that close as one with it.
+    case close(UUID, TerminalID, with: [TerminalID] = [])
     /// The computers, over a window that has no places yet.
     case connections
     /// One computer's page, where it needs its person before it connects.
@@ -83,7 +84,7 @@ enum Panel: Identifiable {
             .connection(let id), .sessions(let id):
             id
         case .delete(let id, _): id
-        case .send(let id, _), .close(let id, _), .copyMode(let id, _): id
+        case .send(let id, _), .close(let id, _, _), .copyMode(let id, _): id
         case .name(let asked): asked.computer
         case .asked(let asked): asked.host
         case .add(_, let id): id

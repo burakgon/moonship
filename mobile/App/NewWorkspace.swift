@@ -1931,8 +1931,10 @@ extension Fleet {
                 } else {
                     draft.done(start)
                 }
-                // Its row stands until the list has the workspace.
-                for _ in 0..<20 where host.projects.row(for: made.terminal) == nil {
+                // Its row stands until the list has the workspace with its
+                // Terminal, without which it would have none there; over a slow
+                // way that takes a while.
+                for _ in 0..<100 where host.projects.row(for: made.terminal) == nil {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 host.projects.starts.removeAll { $0 === start }

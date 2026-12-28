@@ -176,6 +176,34 @@ import Testing
         #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"])
     }
 
+    /// Nor is it a sign that somebody else wrote there: what comes back into a
+    /// project is as late in it as its computer tells, though its time is turned
+    /// into the phone's another time than the project's was.
+    @Test func anotherSecondOfAComputersClockTakesNothingFromThePerson() {
+        let phone = Phone()
+        defer { phone.end() }
+        for ahead in [280.0, 320] {
+            let keeper = phone.keeper()
+            let orbit = phone.project("orbit", 600)
+            var notes = phone.project("notes", 60, ahead: 300)
+            let (last, old) = (notes.blocks[0].line, UInt64(phone.now.timeIntervalSince1970) + 300 - 7200)
+            // The last written was marked as done, and is brought back.
+            notes.blocks = [
+                ListBlock(line: last, rows: [], put: .done),
+                ListBlock(line: .init(key: "a2", wrote: old), rows: [], put: nil),
+            ]
+            #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"])
+            notes.ahead = ahead
+            notes.blocks[0] = ListBlock(line: last, rows: [], put: nil)
+            #expect(names(keeper.take([orbit, notes])) == ["notes", "orbit"], "\(ahead)")
+            // What an agent began a second after they wrote there stays its own.
+            var begun = last
+            begun.wrote += 1
+            notes.blocks[0] = ListBlock(line: begun, rows: [], put: nil)
+            #expect(names(keeper.take([orbit, notes])) == ["orbit", "notes"], "\(ahead)")
+        }
+    }
+
     /// By this phone's own clock a computer whose clock is an hour ahead stands
     /// no higher for it.
     @Test func eachComputersTimesAreByItsOwnClock() {

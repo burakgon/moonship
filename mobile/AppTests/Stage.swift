@@ -187,6 +187,11 @@ import XCTest
         _ = heard { ScriptedChat.name(of: $0) == id }?.accessibilityActivate()
     }
 
+    /// What VoiceOver offers for it, by name.
+    func offers(_ id: String) -> [String] {
+        heard { ScriptedChat.name(of: $0) == id }?.accessibilityCustomActions?.map(\.name) ?? []
+    }
+
     /// Does what VoiceOver offers for it by that name.
     func act(_ id: String, _ words: String, line: UInt = #line) async throws {
         func offered() -> UIAccessibilityCustomAction? {

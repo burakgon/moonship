@@ -5081,7 +5081,7 @@ final class Flows: XCTestCase {
         resting.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["Copy Terminal Number"].exists, app.debugDescription)
-        XCTAssertTrue(app.buttons["Close Tab"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["Close"].exists, app.debugDescription)
         capture("An agent's menu", fold: false)
         // Renamed from there, the row is called so.
         app.buttons["Rename Tab…"].tap()

@@ -24,6 +24,8 @@ private final class ListOrderMarker {}
             case "works", "asks", "failed", "unread": row.alive = true
             case "front": row.front = true
             case "pin": row.pinned = true
+            // Its project does not have its time: nobody wrote there.
+            case "begun": break
             default: Issue.record("Unknown: \(word)")
             }
         }
@@ -59,7 +61,9 @@ private final class ListOrderMarker {}
                 var row = ListOrder.Line(key: words[2], wrote: try ago(words[3], now))
                 set(&row, words[4])
                 let one = try project(words[1])
-                told[one].wrote = max(told[one].wrote, row.wrote)
+                if !words[4].split(separator: ",").contains("begun") {
+                    told[one].wrote = max(told[one].wrote, row.wrote)
+                }
                 told[one].rows.append(row)
             case ("shell", 3):
                 let one = try project(words[1])
@@ -106,7 +110,7 @@ private final class ListOrderMarker {}
     @Test func theListStandsAsTheSharedCasesSay() throws {
         let url = try #require(Bundle(for: ListOrderMarker.self).url(forResource: "order", withExtension: "txt"))
         let (cases, lists) = try Self.run(String(contentsOf: url, encoding: .utf8))
-        #expect(cases >= 28 && lists >= 45, "\(cases) cases, \(lists) lists")
+        #expect(cases >= 35 && lists >= 68, "\(cases) cases, \(lists) lists")
     }
 
     /// Whoever pins a row sees it go to the top of its project at once, also

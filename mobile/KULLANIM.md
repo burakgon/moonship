@@ -81,7 +81,8 @@ ajanlarınızın üstündeki satır sizi soruya geri götürür.
 
 **Ajanlar**, bütün bilgisayarlarınızın tek listesidir. En son yazdığınız proje,
 hangi bilgisayarda olursa olsun, en üsttedir; yazdığınız anda oraya çıkar.
-Ajanların yaptıkları da sizin bir yere yalnızca bakmanız da sırayı değiştirmez.
+Ajanların orada yaptıkları ya da başlattıkları da sizin bir yere yalnızca
+bakmanız da sırayı değiştirmez.
 Kapattığınız ya da listeden kaldırdığınız bir konuşma projesini artık üstte
 tutmaz. Yanındaki yerler: sizi kimin beklediği ve neler olduğuyla
 **Bildirimler**, zamanlanmış işlerle **Görevler** ve pull request’ler,
@@ -107,7 +108,8 @@ hata verdiyse kırmızı bir işaret ya da oraya ne kadar önce yazdığınız. 
 satır yalnızca size bir şey söylendiğinde gelir: bir soru, okumadığınız bir
 yanıt, bir hata. Bir ajanın açtığı Yardımcı onun altında durur.
 
-Projenin kendi klasöründeki konuşmaların hepsi aynı hizada durur. Kendi
+Projenin kendi klasöründeki konuşmaların hepsi aynı hizada durur; kapattığınız
+listeden çıkar. Dal, dosyaları için kalır. Kendi
 dalında tek başına çalışan konuşmanın adından sonra bir dal işareti vardır.
 Birden çok konuşması olan dalın kendi satırı olur: adı sizin o işe verdiğiniz
 ad, yoksa dalın adıdır; konuşmaları onun altında durur. Projenin adının yanında
@@ -131,9 +133,11 @@ sizin tuttuğunuzu söyler: ötekilerin üstünde bir proje ya da projesinin ba�
 bir iş. Arama alanı çalışma alanlarını, sekmeleri,
 açık dosyaları, konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca
 **Bitti**, sola kaydırınca **Ertele** ve **Arşivle** çıkar: projenin
-klasöründeki bir konuşma tek başına, bir dal içindekilerin hepsiyle kalkar.
-Uzun basınca bunların yanında Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni Çalışma
-Alanı… ve Sil…, projenin kendi klasöründe ise Moonship’ten Kaldır… da gelir.
+klasöründeki bir konuşma tek başına, bir dal kendi satırından, içindekilerin
+hepsiyle kalkar. Uzun basınca bunların yanında Yeniden Adlandır…, Uykuya Al,
+Yeni Sekme ve Buradan Yeni Çalışma Alanı… da gelir. En sonda bir konuşma için,
+satırının başka sekmeleri de onunla kapanacaksa önce soran **Kapat**, bir dal
+için **Sil…**, bir proje için **Moonship’ten Kaldır…** vardır.
 
 İşi biten bir ajan, sekmesi açık durdukça belleği tutar. Satırına uzun basınca
 ya da oturumunun **…** menüsünde çıkan **Uykuya Al** programını bitirir;

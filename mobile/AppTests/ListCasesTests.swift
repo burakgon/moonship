@@ -278,7 +278,6 @@ private final class ListCasesMarker {}
         case .agent(let program, _): itself(program ?? "moonship") + (look.apart ? "+branch" : "")
         case .branch: "branch"
         case .shell: "shell"
-        case .none: ""
         }
     }
 
@@ -449,21 +448,49 @@ private final class ListCasesMarker {}
         #expect(try found("") == ["project orbit", "project atlas", "agent Limits for four routes"])
     }
 
-    /// Ages go by the computer's clock: how far it is from the phone's is
-    /// taken when a Sidebar comes, and a computer before 0.24 has none.
-    @Test func agesGoByTheComputersClockAsItCame() {
-        let phone = Date(timeIntervalSince1970: 1_000)
-        #expect(Computer.offset(0, at: phone, kept: nil) == nil)
-        #expect(Computer.offset(0, at: phone, kept: 30) == nil)
-        #expect(Computer.offset(1_030, at: phone, kept: nil) == 30)
-        // A Sidebar a second on its way does not move the clock.
-        #expect(Computer.offset(1_031, at: phone, kept: 30) == 30)
-        #expect(Computer.offset(1_090, at: phone, kept: 30) == 90)
+    /// The clock of a computer is taken as each Sidebar comes, and a computer
+    /// before 0.24 has none. The order of the list and its ages go by it: a time
+    /// that is told twice is the same time, whatever the clocks do meanwhile.
+    @Test func aTimeToldTwiceIsTheSameTimeWhateverTheClocksDo() {
+        /// By the phone's clock a time that its computer told, for each time that
+        /// its clock said so much and the phone's so much.
+        func here(_ ahead: inout ClockAhead, _ wrote: Double, _ told: [(clock: UInt64, now: Double)]) -> [Double?] {
+            told.map { ahead.take($0.clock, at: Date(timeIntervalSince1970: $0.now)).map { wrote - $0 } }
+        }
+        var none = ClockAhead()
+        #expect(here(&none, 4900, [(0, 5000), (5030, 5000), (0, 5010)]) == [nil, 4870, nil])
+        // One clock: what is told takes a moment to come, now more and now less.
+        var one = ClockAhead()
+        #expect(
+            here(&one, 4900, [(5000, 5000), (5010, 5011), (5020, 5020), (5030, 5032)])
+                == Array(repeating: 4900, count: 4))
+        // An hour before the phone's, until it is set meanwhile; and one behind.
+        var ahead = ClockAhead()
+        #expect(here(&ahead, 8500, [(8600, 5000), (8610, 5011), (8620, 5020)]) == [4900, 4900, 4900])
+        #expect(here(&ahead, 4940, [(5040, 5040)]) == [4940])
+        var behind = ClockAhead()
+        #expect(here(&behind, 1300, [(1400, 5000), (1410, 5010)]) == [4900, 4900])
+        // The phone slept for hours over what was told, and hears it as it wakes:
+        // nobody wrote there just now. Nor does it wake for a moment over the
+        // next one, hours later.
+        var slept = ClockAhead()
+        let waited: [(UInt64, Double)] = [
+            (5000, 5000), (5100, 19_580), (5130, 19_600), (9000, 30_000), (30_010, 30_011),
+        ]
+        #expect(here(&slept, 4900, waited) == Array(repeating: 4900, count: 5))
+        // The phone's clock is set an hour on: the next that says so is believed
+        // once some time went by, or the first on a new link at once.
+        #expect(
+            here(&slept, 30_000, [(30_100, 33_700), (30_130, 33_730), (30_200, 33_800)]) == [30_000, 30_000, 33_600])
+        slept.begin()
+        #expect(here(&slept, 30_000, [(30_300, 30_300)]) == [30_000])
+        slept.begin()
+        #expect(here(&slept, 30_000, [(30_400, 37_600)]) == [37_200])
     }
 
     @Test func theListShowsWhatTheCasesSay() throws {
         let cases = try Self.cases()
-        #expect(cases.count > 20)
+        #expect(cases.count >= 27)
         var pressed = 0
         for (name, lines) in cases {
             let made = Self.make(lines)
@@ -480,6 +507,6 @@ private final class ListCasesMarker {}
                     "\(name): \(press.what) \(press.which)")
             }
         }
-        #expect(pressed > 50)
+        #expect(pressed >= 61)
     }
 }

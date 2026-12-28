@@ -68,29 +68,38 @@ struct ListDrawer: Identifiable {
     var holds: Bool { kind == .shells || !blocks.isEmpty }
 
     /// As the order takes it. `here`: a time of its computer by this phone's
-    /// clock, the same for good for what goes by that name.
+    /// clock, the same for good for what goes by that name. Each is turned for
+    /// itself, and a second between two of them would tell one that a program
+    /// began from one the person wrote in: they stay on the side of the
+    /// project's own that their computer told them on.
     func told(_ here: (_ time: UInt64, _ of: String) -> UInt64) -> ListOrder.Told {
-        ListOrder.Told(
-            key: id, pinned: pinned, wrote: here(time.wrote, id), shells: here(shells, id + "\tshells"),
+        let whole = here(time.wrote, id)
+        return ListOrder.Told(
+            key: id, pinned: pinned, wrote: whole, shells: here(shells, id + "\tshells"),
             rows: blocks.filter { $0.put == nil }.map { block in
                 var line = block.line
-                line.wrote = here(line.wrote, id + "\t" + line.key)
+                let wrote = here(line.wrote, id + "\t" + line.key)
+                line.wrote = line.wrote > time.wrote ? max(wrote, whole + 1) : min(wrote, whole)
                 return line
             })
     }
 
-    /// All that goes on in it, told as one.
+    /// All that goes on in it, told as one. What was archived has no row and is
+    /// not among it. Nor is what they marked as done or put away for later,
+    /// unless it asks: they are through with how it ended.
     var sum: ListSum {
         var sum = ListSum()
-        for block in blocks where block.put == nil {
-            sum.count += block.rows.count { row in
-                if case .helper = row.kind { return false }
-                return row.kind != .task || !entries[row.entry].spreads
+        for block in blocks where block.put != .archived {
+            if block.put == nil {
+                sum.count += block.rows.count { row in
+                    if case .helper = row.kind { return false }
+                    return row.kind != .task || !entries[row.entry].spreads
+                }
             }
             for row in block.rows {
                 let entry = entries[row.entry]
                 let state = ListPage.state(of: row, entry)
-                guard state > sum.state else { continue }
+                guard state > sum.state, block.put == nil || state == .waiting else { continue }
                 sum.state = state
                 let one: ListAgent? =
                     switch row.kind {
@@ -282,9 +291,15 @@ extension ListComputer {
         (drawer.age, drawer.untold) = (Self.ago(told.stands, now: now), told.untold)
     }
 
+    /// When the person last wrote anywhere in it, also in what was closed there
+    /// since. What an agent or a scheduled task began there is later than that,
+    /// and only where they never wrote is it by those. What was asked for on
+    /// this device and is on its way no computer tells yet.
     private func time(of drawer: ListDrawer) -> Wrote {
-        let own = drawer.entries.map(\.time).reduce(Wrote.never) { $0.or(later: $1) }
-        return layout.list?.wrote?.projects[drawer.root]?.or(later: own) ?? own
+        let told = layout.list?.wrote?.projects[drawer.root] ?? .never
+        let known = told.wrote > 0
+        return drawer.entries.filter { !known || $0.start != nil }.map(\.time)
+            .reduce(known ? told : .never) { $0.or(later: $1) }
     }
 
     /// Where all that was opened as one piece of work was put away with it.
@@ -294,7 +309,8 @@ extension ListComputer {
 
     /// What an entry has in the list, each piece with where it was put away:
     /// the mark of a piece of work holds for all that is under it, and for
-    /// each that stands by itself.
+    /// each that stands by itself. One that was closed in the project's own
+    /// folder has nothing.
     private func blocks(
         of entry: ListEntry, _ at: Int, in drawer: String, put: (MarkedRow) -> PutAway?
     ) -> [ListBlock] {
@@ -309,6 +325,7 @@ extension ListComputer {
         func alive(_ rows: [ListRow]) -> Bool {
             !lost && rows.contains { !ListPage.state(of: $0, entry).rests }
         }
+        guard !entry.closed else { return [] }
         let shown = Set(entry.agents.map(\.id))
         let orphans = { (helper: ListHelper) in helper.under.map { !shown.contains($0) } ?? true }
         let whole = Self.whole(entry, put)
@@ -348,25 +365,24 @@ extension ListComputer {
             rows += helpers(deep + 1, whole) { $0.under == agent.id }
         }
         rows += helpers(2, whole, orphans)
-        // One that is on its way was written as it began.
-        let began = entry.start.flatMap { start in
-            now.map { UInt64(max(0, Double($0) - Date.now.timeIntervalSince(start.began))) }
-        }
         return [
             ListBlock(
                 line: .init(
-                    key: key, wrote: began ?? entry.time.wrote, alive: alive(rows),
+                    key: key, wrote: entry.time.wrote, alive: alive(rows),
                     front: selected.map(entry.row.terminals.contains) == true, pinned: entry.pinned),
                 rows: rows, put: whole)
         ]
     }
 
-    /// Its tab is pinned, with all that is beside it in a Split.
-    private func isPinned(_ id: TerminalID) -> Bool {
-        layout.pins.contains(id)
-            || layout.rows.contains { $0.ids.contains(id) && $0.ids.contains(where: layout.pins.contains) }
-    }
+    private func isPinned(_ id: TerminalID) -> Bool { !layout.pins(of: id).isEmpty }
+}
 
+extension Sidebar {
+    /// What holds the row of a Terminal on top of its project: its tab is pinned
+    /// with all that is beside it in a Split.
+    func pins(of id: TerminalID) -> [TerminalID] {
+        (rows.first { $0.ids.contains(id) }?.ids ?? [id]).filter(pins.contains)
+    }
 }
 
 extension ComingProject {
@@ -687,7 +703,7 @@ extension ListPage {
         } else if let asked = entry.asked {
             (look.head, look.maker) = (asked.head, asked.maker)
         } else {
-            look.head = entry.apart ? .branch : entry.last == nil ? .none : .shell
+            look.head = entry.apart ? .branch : .shell
         }
         if row.kind == .task, entry.apart, let branch = entry.row.workspace?.on {
             look.branch = ReviewSource.visible(branch)
@@ -712,12 +728,22 @@ enum ListFocus {
 
 extension ListPage {
     /// The one row that is of it: its own, else that of the piece of work it is
-    /// in, else the heading of its drawer.
+    /// in, else the folded line it was put away under, else the heading of its
+    /// drawer.
     func lit(_ focus: ListFocus) -> String? {
-        func first(_ host: UUID, _ of: (ListRow, ListEntry) -> Bool) -> String? {
+        typealias Of = (ListRow, ListEntry) -> Bool
+        func first(_ host: UUID, _ of: Of) -> String? {
             rows.first { row in
                 let drawer = drawers[row.drawer]
                 return drawer.host == host && row.kind.isWork && of(row, drawer.entries[row.entry])
+            }?.id
+        }
+        func line(_ host: UUID, _ of: Of) -> String? {
+            rows.first { row in
+                guard case .away(let put, _) = row.kind, put != .archived else { return false }
+                let drawer = drawers[row.drawer]
+                return drawer.host == host
+                    && drawer.blocks.contains { $0.put == put && $0.rows.contains { of($0, drawer.entries[$0.entry]) } }
             }?.id
         }
         func heading(_ host: UUID, _ of: (ListDrawer) -> Bool) -> String? {
@@ -728,8 +754,9 @@ extension ListPage {
         }
         switch focus {
         case .tab(let host, let id):
-            return first(host) { Self.terminal(of: $0, $1) == id }
-                ?? first(host) { [.task, .folder].contains($0.kind) && $1.row.terminals.contains(id) }
+            let itself: Of = { Self.terminal(of: $0, $1) == id }
+            let around: Of = { [.task, .folder].contains($0.kind) && $1.row.terminals.contains(id) }
+            return first(host, itself) ?? first(host, around) ?? line(host) { itself($0, $1) || around($0, $1) }
                 ?? heading(host) { drawer in
                     drawer.kind == .shells
                         || drawer.entries.contains {
@@ -737,8 +764,9 @@ extension ListPage {
                         }
                 }
         case .page(let host, let root, let work):
-            let row = work.flatMap { work in first(host) { $0.kind == .task && $1.row.workspace?.id == work } }
-            return row ?? heading(host) { $0.kind == .project && $0.root.utf8.elementsEqual(root.utf8) }
+            let its: Of = { $0.kind == .task && work != nil && $1.row.workspace?.id == work }
+            return first(host, its) ?? line(host, its)
+                ?? heading(host) { $0.kind == .project && $0.root.utf8.elementsEqual(root.utf8) }
         case .start(let host, let start):
             let root = start.order.source.root
             return first(host) { $1.start === start } ?? heading(host) { $0.root.utf8.elementsEqual(root.utf8) }

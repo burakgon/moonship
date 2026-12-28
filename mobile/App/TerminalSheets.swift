@@ -1,8 +1,9 @@
 import MoonshipBridge
 import SwiftUI
 
-/// Closing a tab, asked by the system's own question over whatever is in
-/// front: from a tab's menu, the session's "…", a row of the list or ⌘W.
+/// Closing a tab, or all the tabs of one row, asked by the system's own question
+/// over whatever is in front: from a tab's menu, the session's "…", a row of the
+/// list or ⌘W.
 /// `Panel.close` holds what is asked.
 struct CloseQuestion: ViewModifier {
     /// Nothing else is shown over the window: a sheet that was in front is away.
@@ -15,9 +16,7 @@ struct CloseQuestion: ViewModifier {
 
     /// The close asked now, once what it ends is read.
     private var asked: Closing? {
-        guard ready, case .close(let h, let id) = fleet.panel, let closing, closing.host == h, closing.id == id else {
-            return nil
-        }
+        guard ready, let closing, closing.tab == closeAsked else { return nil }
         return closing
     }
 
@@ -32,8 +31,11 @@ struct CloseQuestion: ViewModifier {
                     set: { if !$0 { fleet.cancelCloseConfirmation() } }),
                 presenting: asked
             ) { closing in
-                Button("Close Tab", role: .destructive) { close(closing, helpers: closing.helpers) }
-                    .accessibilityIdentifier("confirm-close")
+                let several = closing.tab.others.count + 1
+                Button(several > 1 ? "Close \(several) Tabs" : "Close Tab", role: .destructive) {
+                    close(closing, helpers: closing.helpers)
+                }
+                .accessibilityIdentifier("confirm-close")
                 if !closing.helpers.isEmpty {
                     Button("Keep Its Helpers") { close(closing, helpers: []) }
                         .accessibilityIdentifier("confirm-close-alone")
@@ -41,28 +43,30 @@ struct CloseQuestion: ViewModifier {
                 Button("Cancel", role: .cancel) { fleet.cancelCloseConfirmation() }
                     .accessibilityIdentifier("cancel-close")
             } message: { closing in
-                Text(verbatim: closing.words)
+                if !closing.words.isEmpty { Text(verbatim: closing.words) }
             }
             .task(id: closeAsked) {
                 guard let closeAsked, let host = host(closeAsked.host) else {
                     closing = nil
                     return
                 }
-                closing = await Closing.read(host, id: closeAsked.id)
+                closing = await Closing.read(host, id: closeAsked.id, with: closeAsked.others)
             }
     }
 
     /// The close the window asks about now, before what it ends is read.
     private var closeAsked: TabAsked? {
-        guard case .close(let h, let id) = fleet.panel else { return nil }
-        return TabAsked(host: h, id: id)
+        guard case .close(let host, let id, let others) = fleet.panel else { return nil }
+        return TabAsked(host: host, id: id, others: others)
     }
 
     private func close(_ closing: Closing, helpers: [TerminalID]) {
-        guard let host = host(closing.host), host.terminals[closing.id] != nil else { return }
+        guard let host = host(closing.tab.host) else { return }
         // One of them may have ended since it was asked.
-        let helpers = helpers.filter { host.terminals[$0] != nil }
-        if !fleet.prepareClose(host, id: closing.id, helpers: helpers) {
+        let there = { (id: TerminalID) in host.terminals[id] != nil }
+        let tabs = ([closing.tab.id] + closing.tab.others).filter(there)
+        guard let first = tabs.first else { return }
+        if !fleet.prepareClose(host, id: first, with: Array(tabs.dropFirst()), helpers: helpers.filter(there)) {
             fleet.unclosed = Unclosed(host: host, name: closing.name)
         }
     }
@@ -72,6 +76,8 @@ struct CloseQuestion: ViewModifier {
 struct TabAsked: Hashable {
     let host: UUID
     let id: TerminalID
+    /// Those that close as one with it.
+    var others = [TerminalID]()
 }
 
 extension Terminal {
@@ -88,39 +94,43 @@ extension Terminal {
 /// its helpers, what was not sent, or only the client where a multiplexer
 /// keeps the session.
 struct Closing {
-    let host: UUID
-    let id: TerminalID
+    let tab: TabAsked
     let name: String
     /// Every helper under it, in the list's order: they close with it unless
     /// the person keeps them.
     let helpers: [TerminalID]
     let words: String
 
-    @MainActor static func read(_ host: Computer, id: TerminalID) async -> Closing {
+    @MainActor static func read(_ host: Computer, id: TerminalID, with others: [TerminalID] = []) async -> Closing {
+        let tabs = [id] + others
         var helpers = [TerminalID]()
-        var program = ""
-        var running = true
         if host.profile.mode == .moonship {
-            var tree: Set<TerminalID> = [id]
-            for child in host.layout.ordered {
+            var tree = Set(tabs)
+            for child in host.layout.ordered where !tabs.contains(child) {
                 if let parent = host.layout.parents[child], tree.contains(parent) {
                     tree.insert(child)
                     helpers.append(child)
                 }
             }
-            if case .foreground(let name, let busy) = try? await host.request(.foreground(id)) {
-                program = name
-                running = busy
-            }
         }
         var lines = [String]()
-        if host.shells.targets[id]?.program != nil {
-            lines.append(String(localized: "This detaches the client. The session stays on the computer."))
-        } else if running {
-            lines.append(
-                program.isEmpty
+        for tab in tabs {
+            var (program, running) = ("", true)
+            if host.profile.mode == .moonship,
+                case .foreground(let name, let busy) = try? await host.request(.foreground(tab))
+            {
+                (program, running) = (name, busy)
+            }
+            var line: String?
+            if host.shells.targets[tab]?.program != nil {
+                line = String(localized: "This detaches the client. The session stays on the computer.")
+            } else if running {
+                line =
+                    program.isEmpty
                     ? String(localized: "Closing this Terminal may end running work.")
-                    : String(localized: "\(AgentName.title(program)) is running."))
+                    : String(localized: "\(AgentName.title(program)) is running.")
+            }
+            if let line, !lines.contains(line) { lines.append(line) }
         }
         if !helpers.isEmpty {
             lines.append(
@@ -128,10 +138,11 @@ struct Closing {
                     ? String(localized: "Its helper closes with it.")
                     : String(localized: "Its \(helpers.count) helpers close with it."))
         }
-        if ([id] + helpers).contains(where: { host.terminals[$0]?.holdsWords == true }) {
+        if (tabs + helpers).contains(where: { host.terminals[$0]?.holdsWords == true }) {
             lines.append(String(localized: "What you wrote there and did not send is lost."))
         }
         return Closing(
-            host: host.id, id: id, name: host.called(id), helpers: helpers, words: lines.joined(separator: "\n"))
+            tab: TabAsked(host: host.id, id: id, others: others), name: host.called(id), helpers: helpers,
+            words: lines.joined(separator: "\n"))
     }
 }

@@ -59,6 +59,8 @@ import Testing
     private(set) var openedIn = [String?]()
     /// It says nothing as a Terminal is to be closed.
     var keepsStill = false
+    /// The Terminals it was asked to pin, each with 1, or with 0 to let go.
+    private(set) var pinned = [[UInt32]]()
     /// The tabs it was asked to move, each by its Terminal and the place it is
     /// to have, and why it moves none: nil, it does.
     private(set) var moved = [[UInt32]]()
@@ -138,6 +140,7 @@ import Testing
             self?.closed.append(terminals)
             return self?.keepsStill == false
         }
+        pipe.pins = { [weak self] id, on in self?.pinned.append([id, on]) }
         pipe.upkeep = { [weak self] words in self?.upkeep.map { (true, $0(words)) } ?? (false, nil) }
         pipe.servers = { [weak self] words in self?.servers?(words) }
         pipe.moves = { [weak self] id, place in
@@ -287,6 +290,7 @@ import Testing
         var moves: (@MainActor (TerminalID, UInt32) -> String?)?
         /// Whether it is answered.
         var closes: (@MainActor ([TerminalID]) -> Bool)?
+        var pins: (@MainActor (TerminalID, UInt32) -> Void)?
         /// Whether it knows of versions and updates, and what it says.
         var upkeep: (@MainActor ([String]) -> (knows: Bool, said: String?))?
         var servers: (@MainActor ([String]) -> Result<String, Refused>?)?
@@ -358,6 +362,11 @@ import Testing
             if all.count == 13, all[4] == 15 {
                 let why = MainActor.assumeIsolated { moves?(number(all.dropFirst(5)), number(all.dropFirst(9))) }
                 return why.map { reply(id, $0) } ?? done(id)
+            }
+            // 16 pins a Terminal, or lets it go.
+            if all.count == 13, all[4] == 16 {
+                MainActor.assumeIsolated { pins?(number(all.dropFirst(5)), number(all.dropFirst(9))) }
+                return done(id)
             }
             // 22 asks what runs in a Terminal.
             if all.count == 9, all[4] == 22 {

@@ -78,8 +78,8 @@ agents leads back to it.
 
 **Agents** is one list of all your computers. The project you wrote in last is
 on top, whichever computer it is on: what you write in is there at once. What
-its agents do moves nothing, and neither does a look at it. A conversation you
-closed or put away no longer holds its project up. Beside it are
+agents do or begin there moves nothing, and neither does a look at it. A
+conversation you closed or put away no longer holds its project up. Beside it are
 **Notifications**, with who waits for you and what happened; **Tasks**, the
 scheduled ones; and **More**, with pull requests, projects, computers, Usage,
 Updates, MCP Servers and Settings.
@@ -103,8 +103,9 @@ unread, red when it failed; or how long ago you wrote there. It has a second
 line only for what is said to you: a question, an answer you have not read, a
 failure. A Helper an agent opened hangs under it.
 
-Conversations in the project's own folder all stand at one level. One on a
-branch of its own has the sign of a branch after its name. A branch with
+Conversations in the project's own folder all stand at one level, and one you
+close leaves the list. A branch stays, for its files. A conversation on a branch
+of its own has the sign of a branch after its name. A branch with
 several has a row, called what you called that work or else what the branch is,
 with its conversations under it. Beside the project's name stands the branch of
 its folder, where that is not main or master.
@@ -123,9 +124,11 @@ at its end, with **Restore**. The computer keeps both for every window and
 phone. A small pin after a name says what you keep on top: a project, or work
 that stands first in its project. The search field finds workspaces, tabs, open
 files, conversations and computers. Swipe a row right for Done, left for Snooze
-or Archive: a conversation in the project's folder goes by itself, a branch with
-all that is on it. A long press also offers Rename Workspace…, Put to Sleep, New Tab, New Workspace from Here…
-and Delete…, or for a project's own folder Remove from Moonship….
+or Archive: a conversation in the project's folder goes by itself, a branch from
+its own row with all that is on it. A long press also offers Rename Workspace…,
+Put to Sleep, New Tab and New Workspace from Here…, and at its end **Close** for
+a conversation, which asks first where other tabs of its row close with it,
+**Delete…** for a branch, or **Remove from Moonship…** for a project.
 
 An agent that is done holds its memory for as long as its tab is open. **Put
 to Sleep**, under a long press of its row or in the **…** of its session, ends

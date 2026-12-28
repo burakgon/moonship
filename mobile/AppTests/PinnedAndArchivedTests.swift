@@ -169,6 +169,151 @@ import Testing
         #expect(last([4: .done, 5: .snoozed]) == 4)
     }
 
+    /// One that works beside others in the project's own folder.
+    private func beside(_ work: String, _ terminals: [TerminalID] = []) -> String {
+        row("lumen", work, terminals, #""shared":true"#).replacingOccurrences(
+            of: "/ws/" + work.replacingOccurrences(of: " ", with: "-"), with: "/code/lumen")
+    }
+
+    private func named(_ work: String) -> MarkedRow { .workspace("id-" + work) }
+
+    /// Work in the project's own folder has a row for as long as something is
+    /// open in it: closed, it is nowhere, also where it was put away before, and
+    /// no list that is kept has it. A branch stays, for its files are there.
+    @Test func whatWasClosedInTheProjectsFolderIsNowhere() throws {
+        /// The names of the rows in their order, with what the line over those
+        /// that are done counts.
+        func shown(
+            _ rows: [String], done: [String] = [], search: String = "", kept: Bool = false
+        ) throws -> [String] {
+            let put = Set(done.map(named))
+            var drawers = try computer(rows).drawers(on: Self.id, called: "Studio") { put.contains($0) ? .done : nil }
+            if kept {
+                let date = Date(timeIntervalSince1970: TimeInterval(Self.clock))
+                drawers = KeptList(drawers).drawers(on: Self.id, called: "Studio", at: date)
+            }
+            let page = ListPage(
+                drawers, ListOrder.fresh(drawers, at: Self.clock), search: CommandSearch(search),
+                opened: ["done-" + ListDrawer.key(Self.id, "/code/lumen")])
+            return page.rows.map { row in
+                if case .away(_, let count) = row.kind { return "\(count) done" }
+                return row.kind.isWork ? page.look(row).name : page.drawers[row.drawer].name
+            }
+        }
+        let own = row("lumen", nil, [4], #""shared":true"#)
+        let closed = [own, beside("Look into it"), row("lumen", "Flaky test")]
+        #expect(try shown(closed) == ["lumen", "Agent 4", "Flaky test"])
+        #expect(try shown(closed, kept: true) == ["lumen", "Agent 4", "Flaky test"])
+        #expect(try shown(closed, done: ["Look into it"]) == ["lumen", "Agent 4", "Flaky test"])
+        #expect(
+            try shown(closed, done: ["Look into it", "Flaky test"]) == ["lumen", "Agent 4", "1 done", "Flaky test"])
+        #expect(try shown(closed, search: "look").isEmpty)
+        #expect(try shown(closed, search: "flaky") == ["lumen", "Flaky test"])
+        // With a tab in it, it is there.
+        let open = [own, beside("Look into it", [5])]
+        #expect(try shown(open) == ["lumen", "Agent 4", "Agent 5"])
+        #expect(try shown(open, done: ["Look into it"]) == ["lumen", "Agent 4", "1 done", "Agent 5"])
+    }
+
+    /// The sign of a project whose drawer is shut leaves out what the person is
+    /// through with, as a failure they marked as done, and the Helpers that went
+    /// with it, unless one asks them something. So many as it says are in it.
+    @Test func theSignOfAShutProjectLeavesOutWhatWasPutAwayUnlessItAsks() throws {
+        func sum(_ states: [TerminalID: String], _ put: [TerminalID: PutAway], helper: Bool = false) throws -> ListSum {
+            var all = try computer(four, states: states)
+            if helper { all.layout.parents[5] = 4 }
+            return try #require(drawers(all, put).first { $0.name == "lumen" }).sum
+        }
+        func wants(_ sum: ListSum) -> TerminalID? { if case .tab(let agent)? = sum.wants { agent.id } else { nil } }
+
+        let failed = try sum([4: "error"], [:])
+        #expect(failed.state == .failed && failed.count == 2 && wants(failed) == 4)
+        for put in [PutAway.done, .snoozed, .archived] {
+            let through = try sum([4: "error"], [4: put])
+            #expect(through.state.rests && through.count == 1 && through.wants == nil, "\(put)")
+            #expect(try sum([4: "working"], [4: put]).state.rests, "\(put)")
+        }
+        let asks = try sum([4: "blocked"], [4: .snoozed])
+        #expect(asks.state == .waiting && asks.count == 1 && wants(asks) == 4)
+        #expect(try sum([4: "blocked"], [4: .archived]).state.rests)
+        // Its Helper went with it.
+        #expect(try sum([5: "error"], [:], helper: true).state == .failed)
+        #expect(try sum([5: "error"], [4: .done], helper: true).state.rests)
+        let helper = try sum([5: "blocked"], [4: .done], helper: true)
+        #expect(helper.state == .waiting && wants(helper) == 5)
+    }
+
+    /// What the work beside the list shows is told by one row: by its own, by
+    /// the folded line it was put away under, or by its project's name, which
+    /// says it of what was archived there and has no row.
+    @Test func whatIsInFrontAndWasPutAwayIsLitByTheLineItIsUnder() throws {
+        let all = try computer([
+            row("lumen", nil, [4, 5]), row("lumen", "Flaky test", [6, 7]), row("lumen", "Skip"), row("kite", nil, [1]),
+        ])
+        func lit(
+            _ focus: ListFocus, _ put: [MarkedRow: PutAway] = [:], opened: Bool = false, shut: Bool = false
+        ) -> String? {
+            let drawers = all.drawers(on: Self.id, called: "Studio") { put[$0] }
+            let key = ListDrawer.key(Self.id, "/code/lumen")
+            var order = ListOrder()
+            _ = order.take(Self.clock, drawers.map { $0.told { time, _ in time } })
+            if shut { order.shut(key) }
+            let page = ListPage(
+                drawers, order.take(Self.clock, drawers.map { $0.told { time, _ in time } }),
+                opened: opened ? ["done-" + key, "snoozed-" + key] : [])
+            guard let row = page.lit(focus).flatMap({ id in page.rows.first { $0.id == id } }) else { return nil }
+            if case .away(let put, let count) = row.kind { return "\(put) \(count)" }
+            return row.kind.isWork ? page.look(row).name : page.drawers[row.drawer].name
+        }
+        func tab(_ id: TerminalID) -> ListFocus { .tab(Self.id, id) }
+        #expect(lit(tab(4)) == "Agent 4")
+        for put in [PutAway.done, .snoozed] {
+            #expect(lit(tab(4), [.terminal(4): put]) == "\(put) 1")
+            #expect(lit(tab(5), [.terminal(4): put]) == "Agent 5")
+            #expect(lit(tab(4), [.terminal(4): put], opened: true) == "Agent 4")
+            #expect(lit(tab(4), [.terminal(4): put], shut: true) == "lumen")
+            // A branch goes with all that is on it, also with its page.
+            #expect(lit(tab(7), [named("Flaky test"): put]) == "\(put) 1")
+        }
+        #expect(lit(tab(4), [.terminal(4): .archived]) == "lumen")
+        let skip = try #require(all.rows.compactMap(\.workspace).first { $0.name == "Skip" }?.id)
+        let page = ListFocus.page(Self.id, root: "/code/lumen", work: skip)
+        #expect(lit(page) == "Skip")
+        #expect(lit(page, [named("Skip"): .done]) == "done 1")
+        #expect(lit(tab(1), [named("Skip"): .done]) == "Agent 1")
+    }
+
+    /// A project stands by when they last wrote in it as its computer tells it.
+    /// Only what they asked for on this phone lifts it before that one knows, and
+    /// by the same time for as long as it is on its way.
+    @Test func whatIsOnItsWayLiftsItsProjectAtOnce() throws {
+        let source = try ProjectCatalog(
+            reading: Data(#"{"version":1,"agents":[],"workspaces":[\#(row("kite", nil, [6]))]}"#.utf8)
+        ).workspaces[0]
+        let start = Starting(
+            StartOrder(computer: Self.id, source: source, ask: StartAsk(), agent: "claude", place: .main, tasks: true))
+        func list(_ starts: [Starting], after: UInt64 = 0) throws -> ListComputer {
+            var all = try computer(four)
+            let rows = try #require(all.layout.list?.wrote?.rows)
+            func wrote(_ id: TerminalID) -> Wrote { rows[.terminal(id)] ?? Wrote(wrote: 0, looked: 0) }
+            // An agent began the first one in Lumen a while after they wrote there.
+            all.layout.list?.wrote?.projects = [
+                "/code/orbit": wrote(1), "/code/atlas": wrote(3), "/code/lumen": wrote(5), "/code/kite": wrote(6),
+            ]
+            (all.starts, all.now) = (starts, Self.clock + after)
+            all.ahead = TimeInterval(Self.clock) - start.began.timeIntervalSince1970
+            return all
+        }
+        #expect(stands(try list([])) == "orbit a1 w:2 atlas a3 lumen a4 a5 kite a6")
+        #expect(stands(try list([start])) == "kite w:0 a6 orbit a1 w:2 atlas a3 lumen a4 a5")
+        let times = try [UInt64(0), 1, 30].map {
+            try drawers(list([start], after: $0), [:]).first { $0.name == "kite" }?.time
+        }
+        #expect(times == Array(repeating: Wrote(wrote: Self.clock, looked: Self.clock), count: 3))
+        let lumen = try #require(drawers(try list([]), [:]).first { $0.name == "lumen" })
+        #expect(lumen.time.wrote == Self.clock - 300 && lumen.last == 5)
+    }
+
     /// What works in the project's own folder is put away and muted each by
     /// itself, also where several were opened as one piece of work, and a branch
     /// with all that is on it. What went as one comes back as one.

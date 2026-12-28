@@ -17,7 +17,8 @@ struct ListOrder: Sendable {
         let key: String
         var pinned = false
         /// When the person last wrote in it at all, by this phone's clock: 0
-        /// where they never did, or nobody knows.
+        /// where they never did, or nobody knows. What an agent or a scheduled
+        /// task began in it is later than that.
         var wrote: UInt64 = 0
         /// The same of what is open there and has no row: its shells.
         var shells: UInt64 = 0
@@ -25,21 +26,30 @@ struct ListOrder: Sendable {
 
         /// By what it stands: by the last they wrote in what is there. What was
         /// closed, or put away, holds it up no more, as nothing one sees there
-        /// would say why. Where it has no row, or nobody knows of any, it is by
-        /// when they last wrote in it at all.
+        /// would say why; nor does what they did not begin and never wrote in.
+        /// Where nothing else is left, or nobody knows of any, it is by when they
+        /// last wrote in it at all.
         var stands: UInt64 {
-            let last = rows.map(\.wrote).max() ?? 0
+            let last = rows.map(\.wrote).filter(theirs).max() ?? 0
             return last > 0 ? max(last, shells) : wrote
         }
 
         /// None of its rows says that: it has none, or they gave a command to a
         /// shell since.
-        var untold: Bool { rows.allSatisfy { $0.wrote < stands } }
+        var untold: Bool {
+            let stands = stands
+            return rows.allSatisfy { $0.wrote != stands }
+        }
+
+        /// Whether a row has its time by what the person did: a program that
+        /// begins one leaves the project's where it was.
+        private func theirs(_ time: UInt64) -> Bool { wrote == 0 || time <= wrote }
     }
 
     /// A piece of work or an agent in it.
     struct Line: Equatable, Sendable {
         let key: String
+        /// When they last wrote in it, or when it was begun, whoever did.
         var wrote: UInt64 = 0
         /// It works, asks, failed, or has an answer nobody read.
         var alive = false
@@ -96,6 +106,14 @@ struct ListOrder: Sendable {
 
     private static func since(_ time: UInt64, _ now: UInt64) -> Bool {
         time > 0 && (now > time ? now - time : 0) < fresh
+    }
+
+    /// Those of its rows that may go under the line, never all of them: the last
+    /// written stays, also under pinned ones.
+    private static func older(_ now: UInt64, _ rows: [Line]) -> [String] {
+        let last = rows.map(\.wrote).max()
+        let stays = rows.firstIndex { $0.wrote == last }
+        return rows.indices.filter { $0 != stays && rows[$0].older(now) }.map { rows[$0].key }
     }
 
     /// The last written on top, under what is pinned. Where two were written in
@@ -167,9 +185,8 @@ struct ListOrder: Sendable {
             hands[told.key] = nil
             open = Self.since(told.stands, now) || rows.contains { $0.alive || $0.front }
         }
-        // Never all of them: the last written stays.
-        let older = rows.dropFirst().filter { $0.older(now) }.map(\.key)
-        return Drawer(open: open, wrote: told.wrote, known: Set(rows.map(\.key)), older: Set(older))
+        return Drawer(
+            open: open, wrote: told.wrote, known: Set(rows.map(\.key)), older: Set(Self.older(now, rows)))
     }
 
     /// The same while they use it: it neither shuts nor opens, and nothing goes
@@ -185,9 +202,9 @@ struct ListOrder: Sendable {
                 (drawer.open, drawer.all) = (true, false)
             }
         }
-        for row in rows where row.older(now) && !drawer.known.contains(row.key) { drawer.older.insert(row.key) }
+        let older = Self.older(now, rows)
+        drawer.older = drawer.older.intersection(older).union(older.filter { !drawer.known.contains($0) })
         drawer.known = Set(rows.map(\.key))
-        drawer.older.formIntersection(rows.dropFirst().filter { $0.older(now) }.map(\.key))
         return drawer
     }
 }

@@ -695,7 +695,7 @@ struct WorkspaceList: View {
             case .project: heading(row, of: page, on: host, lit: lit)
             case .sessions: shellRows(host, search, deep: row.deep)
             case .older(let count): older(count, row, of: page)
-            case .away(let kind, let count): awayLine(kind, count, row)
+            case .away(let kind, let count): awayLine(kind, count, row, lit: lit)
             case .task, .agent, .helper, .folder: work(row, of: page, on: host, lit: lit)
             }
         }
@@ -908,8 +908,8 @@ struct WorkspaceList: View {
     }
 
     /// A project's Done or Snoozed rows, or the archived projects, folded into
-    /// one line with a count.
-    private func awayLine(_ kind: PutAway, _ count: Int, _ row: ListRow) -> some View {
+    /// one line with a count: lit while what is in front is under it.
+    private func awayLine(_ kind: PutAway, _ count: Int, _ row: ListRow, lit: Bool) -> some View {
         let open = openedAway.contains(row.id)
         let (words, id) =
             switch kind {
@@ -923,15 +923,17 @@ struct WorkspaceList: View {
                 if open { openedAway.remove(row.id) } else { openedAway.insert(row.id) }
             }
         } label: {
-            quiet(Text(verbatim: "\(words) \(count)"), open ? "chevron.down" : "chevron.right", deep: row.deep)
-                .overlay(alignment: .leading) {
-                    // Of the whole list, it has a sign where the projects have theirs.
-                    if kind == .archived, !type.isAccessibilitySize {
-                        Image(systemName: "archivebox").font(.system(size: 15 * size.signs))
-                            .foregroundStyle(Ink.tertiary).frame(width: size.column)
-                            .padding(.leading, size.outside + size.inside)
-                    }
+            quiet(
+                Text(verbatim: "\(words) \(count)"), open ? "chevron.down" : "chevron.right", deep: row.deep, lit: lit
+            )
+            .overlay(alignment: .leading) {
+                // Of the whole list, it has a sign where the projects have theirs.
+                if kind == .archived, !type.isAccessibilitySize {
+                    Image(systemName: "archivebox").font(.system(size: 15 * size.signs))
+                        .foregroundStyle(Ink.tertiary).frame(width: size.column)
+                        .padding(.leading, size.outside + size.inside)
                 }
+            }
         }
         .buttonStyle(.plain)
         .padding(.top, kind == .archived ? size.between / 2 : 0)
@@ -940,15 +942,17 @@ struct WorkspaceList: View {
     }
 
     /// A line under the rows, that more of them stand behind.
-    private func quiet(_ words: Text, _ sign: String, deep: Int) -> some View {
+    private func quiet(_ words: Text, _ sign: String, deep: Int, lit: Bool = false) -> some View {
         HStack(spacing: 7) {
             words.font(.system(size: size.line)).monospacedDigit()
             Image(systemName: sign).font(.system(size: 11 * size.signs, weight: .semibold))
             Spacer(minLength: 0)
         }
-        .foregroundStyle(Ink.tertiary)
+        .foregroundStyle(lit ? Ink.bright : Ink.tertiary)
         .padding(.leading, size.words(deep)).padding(.trailing, size.outside + size.inside)
-        .frame(minHeight: size.more).contentShape(.rect)
+        .frame(minHeight: size.more)
+        .background { if lit { LitFace(size: size, deep: deep) } }
+        .contentShape(.rect)
     }
 
     // MARK: Computers reached over SSH
@@ -994,12 +998,7 @@ struct WorkspaceList: View {
             }
             .padding(.leading, size.start(deep)).padding(.trailing, size.outside + size.inside)
             .frame(minHeight: size.single)
-            .background {
-                if lit {
-                    RoundedRectangle(cornerRadius: Measure.corner).fill(Color.primary.opacity(0.12))
-                        .padding(.leading, size.start(deep) - size.inside).padding(.trailing, size.outside)
-                }
-            }
+            .background { if lit { LitFace(size: size, deep: deep) } }
             .transformEnvironment(\.wordsGround) { if lit { $0 = .chosen } }
             .contentShape(.rect)
         }

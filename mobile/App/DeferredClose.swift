@@ -1,9 +1,10 @@
 import MoonshipBridge
 import SwiftUI
 
-/// A tab on its way to be closed. Its programs live until the time for Undo
-/// is over, or the person goes on to something else. Never recreate a shell
-/// or resend the close request on a new connection.
+/// A tab on its way to be closed, or all the tabs of one row of the list. Its
+/// programs live until the time for Undo is over, or the person goes on to
+/// something else. Never recreate a shell or resend the close request on a new
+/// connection.
 @MainActor @Observable
 final class DeferredClose: Identifiable {
     /// For how long Undo is offered.
@@ -17,18 +18,23 @@ final class DeferredClose: Identifiable {
     private var ends: Date?
     private var left: TimeInterval
     @ObservationIgnored private var clock: Task<Void, Never>?
-    /// The tab's Terminal, then the helpers that close with it.
+    /// The Terminals of the tabs, then the helpers that close with them.
     private let targets: [Terminal]
+    /// So many of those are tabs.
+    private let tabs: Int
     private let link: UUID
 
-    init?(_ host: Computer, id: TerminalID, helpers: [TerminalID], duration: TimeInterval) {
-        let ids = [id] + helpers
+    init?(
+        _ host: Computer, id: TerminalID, with others: [TerminalID] = [], helpers: [TerminalID], duration: TimeInterval
+    ) {
+        let ids = [id] + others + helpers
         guard host.canInteract, let terminal = host.terminals[id], Set(ids).count == ids.count else { return nil }
         let targets = ids.compactMap { host.terminals[$0] }
         guard targets.count == ids.count else { return nil }
         self.host = host
         self.terminal = terminal
         self.targets = targets
+        self.tabs = 1 + others.count
         self.link = host.connectionID
         self.duration = duration
         left = duration
@@ -37,12 +43,15 @@ final class DeferredClose: Identifiable {
     var name: String { terminal.called }
     /// It was closed over a connection that is there still.
     var reached: Bool { host.online && host.connectionID == link }
-    /// The tab was closed elsewhere meanwhile, or another took its place.
-    var gone: Bool { host.terminals[terminal.id] !== terminal }
+    /// It was closed elsewhere meanwhile, or another took its place.
+    var gone: Bool { requests.isEmpty }
 
-    /// What closes: a helper that has ended by itself meanwhile does not.
-    var request: Request {
-        .close(terminal.id, targets.dropFirst().filter { host.terminals[$0.id] === $0 }.map(\.id))
+    /// What closes: what has ended by itself meanwhile does not. Each tab is
+    /// asked for with all the helpers, of which its computer closes its own.
+    var requests: [Request] {
+        let there = { (one: Terminal) in self.host.terminals[one.id] === one }
+        let helpers = targets.dropFirst(tabs).filter(there).map(\.id)
+        return targets.prefix(tabs).filter(there).map { .close($0.id, helpers) }
     }
 
     /// How much of the time for Undo is left.
@@ -99,14 +108,17 @@ struct Unclosed {
 
 extension Fleet {
     /// Closes a tab and the helpers named with it, once the time for Undo is
-    /// over. One that is closing already is closed now.
+    /// over, and as one with it `others`. One that is closing already is closed
+    /// now.
     @discardableResult
-    func prepareClose(_ host: Computer, id: TerminalID, helpers: [TerminalID]) -> Bool {
+    func prepareClose(
+        _ host: Computer, id: TerminalID, with others: [TerminalID] = [], helpers: [TerminalID]
+    ) -> Bool {
         guard !suspended, !locked, !finished, computers.contains(where: { $0 === host }) else { return false }
         finishClose()
         guard
             let close = DeferredClose(
-                host, id: id, helpers: helpers,
+                host, id: id, with: others, helpers: helpers,
                 duration: UIAccessibility.isVoiceOverRunning ? 20 : DeferredClose.moment)
         else { return false }
         unclosed = nil
@@ -121,9 +133,10 @@ extension Fleet {
 
     /// Close a tab. Ask first only when a program, its helpers or words that
     /// were not sent would be lost with it; else it goes at once, with Undo on
-    /// the notice. Drafts of files stay on this device. `file`: a file in
-    /// front is the tab that closes; a row of the list means its agent's.
-    func closeTab(_ host: Computer, id: TerminalID, file: Bool = true) {
+    /// the notice. Several tabs of one row (`others`) are asked about as one.
+    /// Drafts of files stay on this device. `file`: a file in front is the tab
+    /// that closes; a row of the list means its agent's.
+    func closeTab(_ host: Computer, id: TerminalID, with others: [TerminalID] = [], file: Bool = true) {
         if file, let document = host.activeDocument, let terminal = host.terminals[id],
             terminal.projectDrafts.contains(where: { $0 === document })
         {
@@ -134,10 +147,11 @@ extension Fleet {
         if let close = pendingClose, close.terminal === host.terminals[id] { return finishClose(close) }
         host.terminals[id]?.keyboard = false
         let quiet =
-            host.profile.mode == .moonship && !host.layout.ordered.contains { host.layout.parents[$0] == id }
+            others.isEmpty && host.profile.mode == .moonship
+            && !host.layout.ordered.contains { host.layout.parents[$0] == id }
             && host.terminals[id]?.holdsWords != true
         guard quiet, host.canInteract else {
-            panel = .close(host.id, id)
+            panel = .close(host.id, id, with: others)
             return
         }
         Task {
@@ -184,14 +198,15 @@ extension Fleet {
         let host = close.host
         guard host.profile.mode == .moonship, let bridge = host.bridge else {
             close.release()
-            return host.perform(close.request)
+            for request in close.requests { host.perform(request) }
+            return
         }
         close.wait()
         let awake = Awake()
         Task {
             defer { awake.end() }
             do {
-                _ = try await bridge.request(close.request)
+                for request in close.requests { _ = try await bridge.request(request) }
                 close.dropFiles()
                 // A helper that got a tab of its own meanwhile stays open: its
                 // computer closes those alone that are under this tab. Its list
