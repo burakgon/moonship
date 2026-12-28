@@ -4,7 +4,9 @@
 //! question. Each is offered only where its program says it can be done
 //! now; what the window does with a press is in `window/takeback.rs`.
 
+use super::feed::{self, changed::File};
 use super::model::{Conversation, Item};
+use super::of_turn::files_of;
 use super::several::{self, CHECKPOINT, Part};
 use super::under::{Action, Under};
 use super::chips::Fill;
@@ -27,8 +29,10 @@ pub enum Ask {
     Edit { terminal: u32, item: String },
     /// A new chat that goes on from answer `item`.
     Fork { terminal: u32, item: String },
-    /// What turn number `n` changed, in each repository.
-    Turn { terminal: u32, parts: Vec<Part>, n: usize },
+    /// What turn number `n` changed, in each repository; at one file of it.
+    Turn { terminal: u32, parts: Vec<Part>, n: usize, at: Option<File> },
+    /// What turn `turn` changed in one file, to be read under it.
+    File { terminal: u32, turn: String, file: File },
     /// An answer of a side question, into the field of the chat it was
     /// asked beside: chat `chat`.
     Add { terminal: u32, chat: String, text: String },
@@ -65,10 +69,10 @@ fn ended_turn<'a>(conv: &'a Conversation, item: &Item) -> Option<&'a Item> {
     conv.get(item.turn.as_deref()?).filter(|turn| turn.j.get("end").is_some())
 }
 
-/// What `turn` changed in each repository whose checkpoints kept both its
-/// ends: those where it changed any file, or, where it changed none, all.
-fn shown_in(turn: &Item) -> Vec<Part> {
-    let mut parts = several::parts(&turn.j);
+/// What `turns` changed in each repository whose checkpoints kept both their
+/// ends: those where they changed any file, or, where they changed none, all.
+fn shown_in<'a>(turns: impl IntoIterator<Item = &'a Item>) -> Vec<Part> {
+    let mut parts = several::over(turns.into_iter().map(|turn| &turn.j));
     parts.retain(|part| part.trees.is_some());
     if parts.iter().any(|part| part.files != Some(0)) {
         parts.retain(|part| part.files != Some(0));
@@ -147,13 +151,36 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
 /// opens on that turn alone where its checkpoints kept both ends. Whether
 /// it did; else Changes opens on the workspace as before.
 pub fn changes(talk: &mut Talk, turn: &str) -> bool {
+    show(talk, turn, None)
+}
+
+/// The same at file `n` of those named under it.
+pub fn changed(talk: &mut Talk, turn: &str, n: usize) {
+    if let Some(file) = files_of(&talk.conv, turn).and_then(|files| files.named.into_iter().nth(n)) {
+        changed_in(talk, turn, file);
+    }
+}
+
+pub fn changed_in(talk: &mut Talk, turn: &str, file: File) {
+    if !show(talk, turn, Some(file)) {
+        talk.wants.push(Want::Changes);
+    }
+}
+
+fn show(talk: &mut Talk, turn: &str, at: Option<File>) -> bool {
     let Some(item) = talk.conv.get(turn).filter(|item| item.kind == "turn") else { return false };
-    let parts = shown_in(item);
+    // Those that are shown as one and name their files have one button.
+    let turns = feed::together(&talk.conv, turn);
+    let turns = turns.iter().filter(|_| files_of(&talk.conv, turn).is_some()).filter_map(|id| talk.conv.get(id));
+    let mut parts = shown_in(turns);
+    if parts.is_empty() {
+        parts = shown_in([item]);
+    }
     if parts.is_empty() {
         return false;
     }
     let n = number(&talk.conv, item);
-    talk.wants.push(Want::Takeback(Ask::Turn { terminal: talk.terminal, parts, n }));
+    talk.wants.push(Want::Takeback(Ask::Turn { terminal: talk.terminal, parts, n, at }));
     true
 }
 
@@ -348,7 +375,7 @@ impl super::Talks {
             .iter()
             .filter(|item| item.kind == "turn" && item.j.get("end").is_some())
             .filter_map(|turn| {
-                let parts = shown_in(turn);
+                let parts = shown_in([turn]);
                 if parts.is_empty() {
                     return None;
                 }

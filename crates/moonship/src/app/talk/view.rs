@@ -275,6 +275,17 @@ pub enum Hit {
     Plan(super::plan_notes::Spot),
 }
 
+impl Hit {
+    /// The same with the key held that opens a link: a file of a turn in
+    /// Changes.
+    pub fn elsewhere(self) -> Hit {
+        match self {
+            Hit::Act(Act::File(turn, n)) => Hit::Act(Act::FileThere(turn, n)),
+            other => other,
+        }
+    }
+}
+
 /// What the rows laid out are of: the conversation as it was, what stood
 /// open in it, the column's width, the text's size, the second while a turn
 /// runs, and how often drawings changed what a text is laid out as.
@@ -413,6 +424,8 @@ pub struct Talk {
     pub(super) page: Option<String>,
     /// What is on its way of turns that were told folded.
     pub(super) missing: super::turns::Missing,
+    /// What turns changed in a file, on its way.
+    pub(super) reads: super::of_turn::Reads,
     pub lost: Option<String>,
     /// When it was, until that is said (`lost_yet`).
     pub(super) lost_at: Option<Instant>,
@@ -719,6 +732,7 @@ impl Talk {
             asked: vec![],
             page: None,
             missing: Default::default(),
+            reads: Default::default(),
             lost: None,
             lost_at: None,
             away: None,
@@ -929,7 +943,7 @@ impl Talk {
         self.ask_find();
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turn_is_slow();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turn_is_slow() | self.files_read();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();
@@ -1562,9 +1576,9 @@ impl Talk {
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
         let built = &self.built.as_ref()?.1;
         let at = built.rows.partition_point(|r| r.y + r.height < py);
-        // Three stand on one line under a finished turn.
-        for (k, row) in built.rows.iter().enumerate().skip(at.saturating_sub(1)).take(4) {
-            if py < row.y || py > row.y + row.height {
+        // Several stand on one line under a finished turn.
+        for (k, row) in built.rows.iter().enumerate().skip(at.saturating_sub(1)).take_while(|(_, row)| row.y <= py) {
+            if py > row.y + row.height {
                 continue;
             }
             let (rx, ry) = (px - row.x, py - row.y);
@@ -1691,6 +1705,7 @@ impl Talk {
             Act::Ran(_) => Some(super::ran::TITLE.to_owned()),
             Act::Becomes(turn) => self.made_in(turn),
             Act::Pull(url, does) => self.tip_of_pull(url, *does),
+            Act::File(turn, n) | Act::FileThere(turn, n) => Some(super::of_turn::files_of(&self.conv, turn)?.named.get(*n)?.told()),
             Act::Under(item, id) => {
                 let rows = &self.built.as_ref()?.1.rows;
                 rows.iter().filter(|r| r.id == *item).find_map(|r| match &r.body {
@@ -1734,8 +1749,8 @@ impl Talk {
             Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
             Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Box { out: Some(_), .. } | Body::Change { .. } => Some(row.id.clone()),
             // The foot beside what it changed and what ran in it.
-            Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. } => {
-                let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }))?;
+            Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. } => {
+                let foot = rows[first..].iter().find(|r| !matches!(r.body, Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. }))?;
                 matches!(foot.body, Body::Foot { .. }).then(|| foot.id.clone())
             }
             _ => None,
@@ -1791,7 +1806,11 @@ impl Talk {
                 }
                 match act {
                     Act::Note(id, action) if self.helps_press(id, action) => {}
+                    Act::File(turn, n) => self.press_changed(turn, *n),
+                    Act::FileThere(turn, n) => super::takeback::changed(self, turn, *n),
                     Act::Changes(turn) if super::takeback::changes(self, turn) => {}
+                    // The rest of what a turn changed in a file.
+                    Act::More(id) if let Some((turn, file)) = feed::changed::turn_of(id).and_then(|turn| Some((turn, self.opened.file.get(turn)?.file.clone()))) => super::takeback::changed_in(self, turn, file),
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) if self.press_news(id, action) => {}
@@ -2332,6 +2351,7 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
+                Body::Named { .. } => "named",
                 Body::Becomes { .. } => "becomes",
                 Body::Ran { open: true, .. } => "ran-open",
                 Body::Ran { .. } => "ran",
@@ -2347,7 +2367,9 @@ impl Talk {
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
-            let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
+            // Which of the files of a turn it is.
+            let of = if let Some(Act::File(_, n) | Act::FileThere(_, n)) = row.act.as_ref().filter(|_| kind == "named") { format!("/{n}") } else { String::new() };
+            let _ = writeln!(out, "talk-{kind} {}{of} {x} {y} {w} {h} {words}", row.id);
             if let Body::Told(told) = &row.body {
                 told.describe(&row.id, (x, y), scale, out);
             }
@@ -2893,7 +2915,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         return feed::in_box(row, y).map(Hit::Act);
     }
     // Others stand on the same line.
-    if matches!(row.body, Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
+    if matches!(row.body, Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. }) && !(0.0..=row.width).contains(&x) {
         return None;
     }
     row.act.clone().map(Hit::Act)
@@ -3251,9 +3273,12 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
         Body::Pulls { lines, left } => super::pulls::paint(p, t, Rect { x, y, width: w, height: h }, (lines, *left), hovered, near.lost, spin),
         Body::Foot { .. } => {}
-        Body::Summary { files, file, place, add, del } => {
+        Body::Summary { files, file, place, add, del, open } => {
             let r = Rect { x, y, width: w, height: h };
-            p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
+            p.fill(r, 9., tint(c.label, if lit || *open == Some(true) { 0x1c } else { 0x0f }));
+            if let Some(open) = open {
+                feed::changed::paint_arrow(p, t, r, *open);
+            }
             let mut at = x + px(11.);
             p.sized(Rect { x: at, width: px(14.), ..r }, Icon::Branch, 14., c.label);
             at += px(14. + 8.);
@@ -3264,6 +3289,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 at += px(ww + 8.);
             }
         }
+        Body::Named { words, place, add, del, open } => feed::changed::paint(p, t, Rect { x, y, width: w, height: h }, (words, place, (*add, *del)), *open, lit),
         Body::Becomes { name } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));

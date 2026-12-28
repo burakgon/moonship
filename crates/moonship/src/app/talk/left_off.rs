@@ -164,7 +164,7 @@ impl Place {
         if first.is_some() && self.grew(item) {
             return first.map(|first| begins + first);
         }
-        let under = |row: &Row| matches!(row.body, Body::Foot { .. } | Body::Summary { .. } | Body::Becomes { .. } | Body::Ran { .. } | Body::WhatRan { .. } | Body::Pulls { .. });
+        let under = |row: &Row| matches!(row.body, Body::Foot { .. } | Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. } | Body::WhatRan { .. } | Body::Pulls { .. });
         let from = match rows.iter().rposition(|row| row.id == item.id) {
             Some(last) => last + 1,
             None => {

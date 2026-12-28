@@ -2802,8 +2802,9 @@ pub(super) fn told(host: &Client, id: &str, status: &str) {
 }
 
 /// What a turn in a Terminal changed stands under it in its chat, as in any
-/// chat, also of one that ran before anybody opened it. A press shows what
-/// that turn changed.
+/// chat, also of one that ran before anybody opened it. A press on the one
+/// file it changed shows what it changed in it right there; with ⌘ held it is
+/// Changes, of that turn alone.
 #[test]
 fn what_a_turn_in_a_terminal_changed_stands_under_it_in_its_chat() {
     let host = Client::new();
@@ -2832,8 +2833,12 @@ fn what_a_turn_in_a_terminal_changed_stands_under_it_in_its_chat() {
             app.ask(&format!("frame {folder}/terminal-files-{theme}.png"));
         }
     }
-    let last = under[1].split(' ').take(2).collect::<Vec<_>>().join(" ");
-    app.click(&last);
+    let turn = under[1].split(' ').nth(1).unwrap();
+    let (button, change) = (format!("talk-changes {turn}"), format!("talk-box {turn}/changed "));
+    app.click(&button);
+    until(|| app.scene().lines().any(|line| line.starts_with(&change) && line.ends_with(" 1 + after")));
+    let (x, y) = app.center_of(&button);
+    app.ask(&format!("click {x} {y} 0 command"));
     see(&mut app, " A new.txt new file +1");
     let shown = app.scene();
     assert!(shown.lines().any(|l| l.starts_with("change source ") && l.ends_with(" Turn 3")) && !shown.contains("change head 1 "), "{shown}");

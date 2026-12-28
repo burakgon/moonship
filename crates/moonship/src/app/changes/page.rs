@@ -99,6 +99,28 @@ fn ask(connection: &Connection, call: Call) -> Result<Answer, &'static str> {
     review::run(connection.stream(false).map_err(|_| super::LOST)?, connection.remote(), call)
 }
 
+/// What is said of a file that is not in what was asked for.
+const UNNAMED: &str = "What changed in this file is no longer kept.";
+
+/// The patch of one file of what `call` is of, by its way in the repository or
+/// in a folder of that, read at once.
+pub fn read_one(connection: &Connection, call: Call, path: &str) -> Result<String, &'static str> {
+    let Answer::Files(list) = ask(connection, call.clone())? else { return Err(super::LOST) };
+    let file = at(list.files.iter().map(|file| file.path.as_str()), path).map(|at| &list.files[at]).ok_or(UNNAMED)?;
+    match ask(connection, call.select(&list, file))? {
+        Answer::Preview(patch) => Ok(patch.text),
+        _ => Err(super::LOST),
+    }
+}
+
+/// Which of `files` is the one at `path`: itself, else the first that ends in
+/// it, as a chat names a file from its own folder and not from the
+/// repository's.
+pub(super) fn at<'l>(files: impl Iterator<Item = &'l str> + Clone, path: &str) -> Option<usize> {
+    let ends = |file: &str| file.strip_suffix(path).is_some_and(|before| before.ends_with('/'));
+    files.clone().position(|file| file == path).or_else(|| files.clone().position(ends))
+}
+
 /// Starts reading a source: its list, where it is not known, then its
 /// files.
 /// The files in `whole` are read whole, as "N unchanged lines" asked.

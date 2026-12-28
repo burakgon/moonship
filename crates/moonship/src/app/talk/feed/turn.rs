@@ -348,16 +348,16 @@ impl<'a> Builder<'a> {
         let answer = own.iter().copied().rfind(|item| says(item));
         // While it goes on that is no end: what it comes to stands under all
         // of it, but what is read of it already stays.
-        let goes_on = runs && !parts.iter().any(|part| known.ran.contains(&part.turn.id));
-        if let Some(answer) = answer.filter(|answer| goes_on && self.rows.last().is_some_and(|row| row.id == answer.id)) {
+        let reads = |id: &String| known.ran.contains(id) || known.file.contains_key(id) || known.named.contains(id);
+        if !runs || parts.iter().any(|part| reads(&part.turn.id)) {
+            // A turn that failed or was lost is told once: by the program's
+            // note, else by its fold.
+            self.came_to(parts, answer, cut);
+        } else if let Some(answer) = answer.filter(|answer| self.rows.last().is_some_and(|row| row.id == answer.id)) {
             self.foot(answer, &under::actions(self.c, answer, Under::Answer));
         }
+        // What goes on yet stands under all that is over.
         self.each(&left);
-        // A turn that failed or was lost is told once: by the program's note,
-        // else by its fold.
-        if !goes_on {
-            self.came_to(parts, answer, cut);
-        }
     }
 
     /// What stays in sight of turns that are folded: those of their items
@@ -429,21 +429,22 @@ impl<'a> Builder<'a> {
     fn came_to(&mut self, parts: &[Part<'a>], last: Option<&'a Item>, cut: bool) {
         // How far the line under the turn goes, and where it is.
         let mut line: Option<(f64, f64)> = None;
-        for Part { turn, inside, .. } in parts {
-            let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) else { continue };
-            let least = 11. + 14. + 8. + 11.;
-            let lines = |add, del| counted(add, del).iter().map(|(words, _)| 8. + text::wide(Style::Entry, words)).sum::<f64>();
-            // In a narrow pane at the largest letters the files stand alone.
-            let room = self.width - least - text::wide(Style::Entry, &of_files(sum.files));
-            let (add, del) = if lines(sum.add, sum.del) <= room { (sum.add, sum.del) } else { (0, 0) };
-            let rest = least + lines(add, del);
-            // Of a long name the end: what ran has its room beside it.
-            let named = |name: String| text::folder(&name, Style::Entry, (self.width - rest).min(NAMED));
-            let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1)).map(named);
-            let wide = |place: &str| rest + text::wide(Style::Entry, &changed(sum.files, file.as_deref(), place));
-            let place = sum.place(|place| wide(place) <= self.width);
-            let width = wide(&place);
-            self.under_turn(turn, &mut line, 2, (width, LINE), Body::Summary { files: sum.files, file, place, add, del }, Act::Changes(turn.id.clone()));
+        let ran = all_ran(parts).and_then(|(turn, ran)| Some((turn, ran::said(&ran)?)));
+        let button = ran.as_ref().map(|(_, (_, words))| ran::button(words, self.width));
+        let turns: Vec<&Item> = parts.iter().map(|part| part.turn).collect();
+        match changed::files(&turns) {
+            Some(files) => {
+                let beside = button.as_ref().filter(|(_, _, height)| *height == LINE).map_or(0., |(_, wide, _)| BESIDE + wide);
+                self.files(&turns, &files, &mut line, beside);
+            }
+            // What they changed is not told by name: each says how much.
+            None => {
+                for Part { turn, inside, .. } in parts {
+                    let Some(sum) = several::sum(&turn.j).filter(|sum| sum.files > 0) else { continue };
+                    let file = sum.file.clone().or_else(|| only_file(inside).filter(|_| sum.files == 1));
+                    self.summed_up(turn, &sum, file, None, Act::Changes(turn.id.clone()), &mut line);
+                }
+            }
         }
         // Not while its agent works: then the folder may not be done.
         let made = parts.iter().rev().find_map(|part| Some((part.turn, part.turn.made()?)));
@@ -453,10 +454,8 @@ impl<'a> Builder<'a> {
             let width = least + text::wide(Style::Tab, &name);
             self.under_turn(turn, &mut line, 3, (width, LINE), Body::Becomes { name }, Act::Becomes(turn.id.clone()));
         }
-        let ran = all_ran(parts).and_then(|(turn, ran)| Some((turn, ran::said(&ran)?)));
         let open = ran.as_ref().is_some_and(|(turn, _)| self.opened.ran.contains(&turn.id));
-        if let Some((turn, (sign, words))) = &ran {
-            let (words, width, height) = ran::button(words, self.width);
+        if let (Some((turn, (sign, _))), Some((words, width, height))) = (&ran, button) {
             self.under_turn(turn, &mut line, 10, (width, height), Body::Ran { sign: *sign, words, open }, Act::Ran(turn.id.clone()));
         }
         // What it came to can be copied: beside those, where there is room,
@@ -470,6 +469,7 @@ impl<'a> Builder<'a> {
                 self.foot(last, &actions);
             }
         }
+        self.pressed_file(turns[0]);
         for Part { turn, inside, .. } in parts.iter().filter(|_| open) {
             let Some(ran) = turn.j.get("ran") else { continue };
             let steps = inside.iter().filter(|i| i.kind == "step");
@@ -498,7 +498,7 @@ impl<'a> Builder<'a> {
 
     /// A button under a finished turn: beside those before it, which end where
     /// `line` says, while there is room for it.
-    fn under_turn(&mut self, turn: &Item, line: &mut Option<(f64, f64)>, part: u8, (width, height): (f64, f64), body: Body, act: Act) {
+    pub(super) fn under_turn(&mut self, turn: &Item, line: &mut Option<(f64, f64)>, part: u8, (width, height): (f64, f64), body: Body, act: Act) {
         match *line {
             Some((y, end)) if height == LINE && end + BESIDE + width <= self.width => {
                 let x = end + BESIDE;

@@ -192,6 +192,8 @@ mod telling;
 mod temp;
 #[path = "text_size.rs"]
 mod text_size;
+#[path = "turn_files.rs"]
+mod turn_files;
 #[path = "turning.rs"]
 mod turning;
 #[cfg(target_os = "linux")]

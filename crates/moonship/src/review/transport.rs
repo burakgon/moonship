@@ -65,6 +65,12 @@ pub fn binary(reason: &str) -> bool {
     reason == UNSUPPORTED || reason == changed::BINARY
 }
 
+/// Whether what was asked for is not in the repository any more: a commit, or
+/// how the files were as a turn began or ended.
+pub fn unkept(reason: &str) -> bool {
+    reason == history::MISSING
+}
+
 /// What a window says for a reason. A computer's own words are fixed, since
 /// older windows know them by heart, and some name what a window had before
 /// 0.17.

@@ -30,6 +30,7 @@ pub use gaps::{Chosen, Filler, Gap, Given, Who};
 #[allow(unused_imports, reason = "the pulls part's Files tab gives these")]
 pub use gaps::Viewed;
 pub use notes::{Notebooks, Origin};
+pub use page::read_one;
 use page::{Came, Load, Section};
 use std::{
     sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}},
@@ -372,7 +373,7 @@ impl From {
 /// moves is read, and how many lines stay in sight above a line gone to.
 const NOTICE: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
-const LOST: &str = "The computer cannot be reached.";
+pub const LOST: &str = "The computer cannot be reached.";
 
 /// Whether a line that is lost gives a reason, also in the middle of an
 /// answer.
@@ -955,6 +956,11 @@ impl Changes {
             Came::List(Ok(list)) => {
                 self.trouble.clear();
                 self.listed(list);
+                if let Some((path, _)) = &mut self.goal
+                    && let Some(at) = page::at(self.sections.iter().map(|section| section.file.path.as_str()), path)
+                {
+                    path.clone_from(&self.sections[at].file.path);
+                }
                 if let Some((path, _)) = &self.goal
                     && let (Some(loader), Some(at)) = (&self.reading, self.sections.iter().position(|section| section.file.path == *path))
                 {
@@ -1179,9 +1185,12 @@ impl Changes {
         !self.dragging && !self.find.open && self.span().is_none_or(there) && writing.is_none_or(there)
     }
 
-    /// Goes to a file, and a line of it: unfolded, near the top.
+    /// Goes to a file, by its way in the repository or in a folder of that,
+    /// and a line of it: unfolded, near the top.
     pub fn go_to(&mut self, view: View, path: &str, line: Option<usize>) {
-        match self.sections.iter().position(|section| section.file.path == path) {
+        let at = page::at(self.sections.iter().map(|section| section.file.path.as_str()), path);
+        let path = &at.map_or_else(|| path.to_owned(), |at| self.sections[at].file.path.clone());
+        match at {
             Some(at) if self.sections[at].diff().is_some() || !matches!(self.sections[at].load, Load::Waiting) => {
                 self.sections[at].open = true;
                 self.dirty = true;

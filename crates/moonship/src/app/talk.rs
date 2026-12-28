@@ -56,6 +56,7 @@ mod named_on;
 mod nearest;
 mod notices;
 mod now;
+mod of_turn;
 mod once_ready;
 pub(crate) mod others;
 mod drafts;
@@ -125,6 +126,7 @@ pub use asking::CLICK;
 pub(crate) use reading::Read;
 pub(crate) use line::signed;
 pub(crate) use view::{Hit, Want};
+pub(crate) use feed::{Act as Does, changed::File};
 pub(crate) use chips::{Fill, Quote};
 pub(crate) use closing::{Written, all_written, forget_field, put_aside, take_back};
 pub(crate) use drafts::let_go_pending;
@@ -1000,7 +1002,7 @@ impl Talks {
                         // link, a file or a picture what can be done with
                         // that first.
                         let item = talk.message_at(&frame, m.x, m.y);
-                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Act(feed::Act::Pull(..))));
+                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
                         }
@@ -1011,7 +1013,7 @@ impl Talks {
                 }
                 if !talk.selecting() && (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
                 } else {
-                    let hit = talk.hit(&frame, m.x, m.y);
+                    let hit = talk.hit(&frame, m.x, m.y).map(|hit| if m.modifiers & super::window::LINK_MODIFIERS != 0 { hit.elsewhere() } else { hit });
                     match m.kind {
                         MouseKind::Down if m.button == 0 => talk.mouse_down(hit, m.modifiers & modifiers::SHIFT != 0, m.clicks),
                         MouseKind::Dragged => {
@@ -1195,6 +1197,19 @@ impl Talks {
             talk.press(hit);
             Self::hand_over(view, talk, &mut self.wants);
         }
+    }
+
+    /// What a turn of the chat of `terminal` changed in a file, read by what
+    /// `call` asks for: none where its repository is no longer there.
+    pub fn read_file(&mut self, route: &Connection, terminal: u32, turn: String, file: File, call: Option<crate::review::Call>) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.read_file(turn, file, call);
+        }
+    }
+
+    /// The way to file `n` of those a turn changed, and whether it is there.
+    pub fn file_of_turn(&self, route: &Connection, terminal: u32, turn: &str, n: usize) -> Option<(String, bool)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.file_of_turn(turn, n)
     }
 
     /// The whole path of a file the agent of `terminal` named, and whether a

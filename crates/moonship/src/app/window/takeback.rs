@@ -11,6 +11,8 @@ use super::confirm::Matter;
 use super::*;
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::Goes;
+use crate::app::changes::{Beside, Home, Shown};
+use crate::app::talk::File;
 use crate::app::talk::several::Part;
 use crate::app::talk::takeback::{Answered, Ask, From};
 use crate::app::talk::{Fill, Quote};
@@ -79,7 +81,11 @@ impl Viewer {
         match ask {
             Ask::Edit { terminal, item } => self.ask_edit(view, terminal, item),
             Ask::Fork { terminal, item } => self.go_on_from(view, terminal, Some(&item), Way::Fork, None),
-            Ask::Turn { terminal, parts, n } => self.show_turn(view, terminal, &parts, n),
+            Ask::Turn { terminal, parts, n, at } => self.show_turn(view, terminal, &parts, n, at.as_ref()),
+            Ask::File { terminal, turn, file } => {
+                let call = self.turn_in(terminal, std::slice::from_ref(&file.part), "").into_iter().next().and_then(|one| self.asks_for(&one));
+                self.talks.read_file(&self.connection, terminal, turn, file, call);
+            }
             Ask::Add { terminal, chat, text } => match self.talks.terminal_of_chat(&self.connection, &chat) {
                 Some(main) => {
                     self.talks.fill(&self.connection, main, Fill::quote(Quote { from: "Side question".into(), text, code: None }));
@@ -184,18 +190,30 @@ impl Viewer {
         self.talks.rewind(route, terminal, item, files);
     }
 
+    /// What its computer is asked for, to read what a turn changed in one
+    /// repository of the workspace in front.
+    fn asks_for(&self, one: &Beside) -> Option<crate::review::Call> {
+        let Some(Shown::Turn(trees)) = one.shown else { return None };
+        let bar = self.bar.as_ref()?;
+        Some(Home::in_front(bar, self.shipping.older())?.of_repository(bar.workspace_in_front()?, &one.of).call.turn(trees))
+    }
+
     /// What turn `n` of the chat of `terminal` changed, in Changes: of
     /// several repositories in the first it changed, with a way on to the
-    /// others.
-    fn show_turn(&mut self, view: View, terminal: u32, parts: &[Part], n: usize) {
+    /// others; or at the file `at`.
+    fn show_turn(&mut self, view: View, terminal: u32, parts: &[Part], n: usize, at: Option<&File>) {
         if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) {
             self.look_at(view, terminal);
         }
         let all = self.turn_in(terminal, parts, &format!("Turn {n} of this chat"));
-        let Some(one) = all.first().cloned() else { return };
+        let of = at.and_then(|file| self.turn_in(terminal, std::slice::from_ref(&file.part), "").into_iter().next()).map(|one| one.of);
+        let Some(one) = all.iter().find(|one| Some(&one.of) == of.as_ref()).or(all.first()).cloned() else { return };
         self.open_review(view, Some(&one.of), one.shown, &one.called);
         if let Some(changes) = &mut self.changes {
             changes.set_beside(all);
+            if let Some(file) = at.filter(|_| Some(&one.of) == of.as_ref()) {
+                changes.go_to(view, &file.path, None);
+            }
         }
     }
 

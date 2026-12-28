@@ -4,6 +4,7 @@
 //! to the column's width, and kept until either changes.
 
 mod agents;
+pub mod changed;
 mod output;
 mod stretch;
 mod turn;
@@ -85,7 +86,19 @@ pub enum Body {
     /// What a finished turn changed, and in which repositories of several:
     /// a button that opens Changes.
     /// One file alone is named.
-    Summary { files: u64, file: Option<String>, place: String, add: u64, del: u64 },
+    Summary {
+        files: u64,
+        file: Option<String>,
+        place: String,
+        add: u64,
+        del: u64,
+        /// Whether what changed in that one stands open under it, where a press
+        /// opens it there.
+        open: Option<bool>,
+    },
+    /// One of the files it changed, by its name, and where that is where it has
+    /// to be said; or the way to those that have no room there.
+    Named { words: String, place: String, add: u64, del: u64, open: bool },
     /// The folder its agent made in it, of a conversation without a project: a
     /// button that turns it into one.
     Becomes { name: String },
@@ -611,6 +624,12 @@ pub enum Act {
     /// What followed a message that was sent into a turn: the turn, by the
     /// first of those it is shown as one with, and the message.
     Part(String, String),
+    /// What changed in a file of a turn, right there or in Changes: the turn,
+    /// by the first of those it is shown as one with, and which file.
+    File(String, usize),
+    FileThere(String, usize),
+    /// All the files of a turn by name, or as many as have room in a line.
+    Named(String),
     Run(String),
     Step(String),
     Thought(String),
@@ -685,6 +704,10 @@ pub struct Opened {
     /// Messages sent into a turn under which it stands otherwise than on top:
     /// open where that is shut, or shut where that is open; each with its turn.
     pub followed: HashMap<String, String>,
+    /// Turns all of whose files are named, and the file of a turn that was
+    /// pressed, by the first of those the turn is shown as one with.
+    pub named: HashSet<String>,
+    pub file: HashMap<String, changed::Shown>,
     pub runs: HashSet<String>,
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
@@ -775,6 +798,7 @@ impl Opened {
             Act::Thought(id) => (&mut self.thoughts, id),
             Act::Whole(id) => (&mut self.whole, id),
             Act::Ran(id) => (&mut self.ran, id),
+            Act::Named(id) => (&mut self.named, id),
             _ => return false,
         };
         if !set.remove(id) {
@@ -1992,7 +2016,8 @@ pub fn words(row: &Row) -> String {
         Body::Now { text, time, .. } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
-        Body::Summary { files, file, place, add, del } => std::iter::once(changed(*files, file.as_deref(), place)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Summary { files, file, place, add, del, .. } => std::iter::once(changed(*files, file.as_deref(), place)).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
+        Body::Named { words, place, add, del, .. } => [words.clone(), place.clone()].into_iter().filter(|part| !part.is_empty()).chain(counted(*add, *del).into_iter().map(|(words, _)| words)).collect::<Vec<_>>().join(" "),
         Body::Becomes { name } => format!("{name} {BECOMES}"),
         Body::Ran { words, .. } => words.join(" "),
         Body::WhatRan { lines } => lines.iter().map(|line| line.told(crate::chat::js::now_ms())).collect::<Vec<_>>().join("\n"),
@@ -2769,7 +2794,7 @@ mod tests {
             )
         };
         let rows = |state: &str| kinds(&build(&conversation(&[&line(state)]), &mut Cache::default(), &Opened::default(), 600., 0.));
-        assert_eq!(rows("doing"), ["fold Worked for 11 s · 2 steps", "text", "step Look around Sub-agent"]);
+        assert_eq!(rows("doing"), ["fold Worked for 11 s · 2 steps", "text", "foot", "step Look around Sub-agent"]);
         assert_eq!(rows("done"), ["fold Worked for 11 s · 2 steps", "text", "foot"]);
         // What the sub-agent says afterwards is never the turn's last word.
         let later = r#"{"n":2,"set":[{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}]}"#;

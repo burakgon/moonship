@@ -6,8 +6,8 @@
 //! from Here where they cannot.
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::talk::{Hit, Want};
-use crate::app::talk::pulls::{self, Does, numbers};
+use crate::app::talk::{Does, Hit, Want};
+use crate::app::talk::pulls::{self, numbers};
 use crate::app::talk::under::{Message, Of};
 
 /// The word of the one that is not the row's.
@@ -48,13 +48,26 @@ impl Viewer {
             }
             Some(hit) if pulls::of(&hit).is_some() => {
                 let url = pulls::of(&hit).unwrap_or_default();
-                menu.add("Open Pull Request", Offer::Said(terminal, pulls::press(url, Does::Open)));
+                menu.add("Open Pull Request", Offer::Said(terminal, pulls::press(url, pulls::Does::Open)));
                 for (words, does) in self.talks.ways_of(&self.connection, terminal, url) {
                     menu.add(words, Offer::Said(terminal, pulls::press(url, does)));
                 }
                 menu.rule();
                 self.link_items(&mut menu, terminal, url.to_owned());
                 self.keeps_item(&mut menu, terminal, url);
+            }
+            // A file under a turn: what a press does, the file as it is now,
+            // and what the turn changed in it where all of that is read.
+            Some(Hit::Act(Does::File(turn, n) | Does::FileThere(turn, n))) => {
+                if let Some((path, there)) = self.talks.file_of_turn(&self.connection, terminal, &turn, n) {
+                    if there && let Some((whole, opens)) = self.talks.file_named(&self.connection, terminal, &path) {
+                        if opens {
+                            menu.add("Open File", Offer::Said(terminal, Hit::File(path, 1)));
+                        }
+                        menu.add("Copy Path", Offer::Copy(whole));
+                    }
+                    menu.add("Show in Changes", Offer::Said(terminal, Hit::Act(Does::FileThere(turn, n))));
+                }
             }
             Some(Hit::Picture(id, n)) => menu.add("Copy Picture", Offer::Pick(terminal, crate::app::talk::looking::copy_of(&id, n))),
             _ => {}

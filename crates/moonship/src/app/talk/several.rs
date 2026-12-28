@@ -30,11 +30,39 @@ fn told(turn: &J) -> impl Iterator<Item = (Option<&J>, &J)> {
     std::iter::once((first, turn)).chain(first.into_iter().flat_map(|first| first.arr("others")).map(|one| (Some(one), one)))
 }
 
+/// The counts of each, in the order of [`parts`].
+pub fn counts(turn: &J) -> impl Iterator<Item = &J> {
+    told(turn).map(|(_, counts)| counts)
+}
+
 /// The name of one of them as a row and a button say it, beside those of the
 /// others.
 pub fn called(turn: &J, name: &str) -> String {
     let names: Vec<String> = told(turn).filter_map(|(place, _)| place?.str("name")).map(visible).collect();
     short(&visible(name), names.iter().map(String::as_str))
+}
+
+impl Part {
+    /// Which repository it is, among those of its project.
+    pub fn place(&self) -> (&str, &str) {
+        (&self.id, &self.folder)
+    }
+}
+
+/// What turns that are shown as one changed in each repository: from where
+/// the first of them that changed any there began to where the last ended.
+pub fn over<'a>(turns: impl IntoIterator<Item = &'a J>) -> Vec<Part> {
+    let mut all: Vec<Part> = vec![];
+    for part in turns.into_iter().flat_map(parts) {
+        match all.iter_mut().find(|one| one.place() == part.place()) {
+            None => all.push(part),
+            Some(_) if part.files == Some(0) || part.trees.is_none() => {}
+            Some(one) if one.files == Some(0) || one.trees.is_none() => *one = part,
+            // How many in both is not known: some may be the same.
+            Some(one) => (one.trees, one.files) = (one.trees.take().zip(part.trees).map(|((from, _), (_, to))| (from, to)), None),
+        }
+    }
+    all
 }
 
 pub fn parts(turn: &J) -> Vec<Part> {

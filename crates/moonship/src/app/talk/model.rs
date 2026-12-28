@@ -214,11 +214,24 @@ pub struct Conversation {
     /// ended: a turn, or a command the person ran with `!` (0.29). Changes
     /// is read again.
     pub ended: bool,
+    /// What this window read itself for a row of its own, by the id that row
+    /// has: no item of the conversation.
+    beside: HashMap<String, Item>,
 }
 
 impl Conversation {
     pub fn get(&self, id: &str) -> Option<&Item> {
-        self.index.get(id).map(|&at| &self.items[at])
+        self.index.get(id).map(|&at| &self.items[at]).or_else(|| self.beside.get(id))
+    }
+
+    /// Keeps what this window read for a row of its own.
+    pub fn keep_beside(&mut self, read: J) {
+        self.rev += 1;
+        self.version += 1;
+        self.news.much = true;
+        if let Some(item) = Item::of(read, self.rev) {
+            self.beside.insert(item.id.clone(), item);
+        }
     }
 
     /// Where an item is among those held.
@@ -405,6 +418,9 @@ impl Conversation {
             if epoch != self.epoch {
                 changed.epoch = !self.epoch.is_empty() || !self.items.is_empty();
                 changed.other = changed.epoch && self.hello.str("chat") != line.str("chat");
+                if changed.other {
+                    self.beside.clear();
+                }
                 self.items.clear();
                 self.reindex();
                 self.stale.clear();

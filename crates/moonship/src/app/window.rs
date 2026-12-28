@@ -1224,7 +1224,8 @@ const ESCAPE: u16 = 0x35;
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 
-const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
+/// The keys that open a link with a press.
+pub(super) const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND | modifiers::CONTROL
 } else {
     modifiers::COMMAND
