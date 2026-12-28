@@ -72,12 +72,22 @@ internal class SentAtTopTest {
     }
     private fun away() { ui.runOnUiThread { drawn = false }; ui.waitForIdle() }
 
-    /** Somebody says it here, and the chat has it a moment later: it waits, or begins a turn. */
-    private fun says(id: String, text: String, waits: Boolean = false) {
-        ui.runOnUiThread { chat.room.writing.say(text, now = true) }
+    /** Somebody says it here: the key it goes with, by which its computer tells it. */
+    private fun press(text: String): String {
+        var key = ""
+        ui.runOnUiThread {
+            chat.room.writing.say(text, now = true)
+            key = chat.room.writing.outbox.last().key
+        }
         ui.waitForIdle()
-        if (waits) tells(said(id, text, "waiting"), more = JSONObject().put("phase", "working").put("queue", org.json.JSONArray(listOf(id))))
-        else tells(said(id, text), turn("t$id"), more = works)
+        return key
+    }
+    /** The chat has it a moment later, or [late] milliseconds after: it waits, or begins a turn. */
+    private fun says(id: String, text: String, waits: Boolean = false, late: Long = 0) {
+        val key = press(text)
+        if (late > 0) Thread.sleep(late)
+        if (waits) tells(said(id, text, "waiting").put("key", key), more = JSONObject().put("phase", "working").put("queue", org.json.JSONArray(listOf(id))))
+        else tells(said(id, text).put("key", key), turn("t$id"), more = works)
     }
     private fun tells(vararg items: JSONObject, more: JSONObject = JSONObject()) { ui.runOnUiThread { chat.tells(*items, more = more) }; ui.waitForIdle() }
     private fun grows(id: String, text: String) { ui.runOnUiThread { chat.grows(id, text) }; ui.waitForIdle() }
@@ -180,8 +190,7 @@ internal class SentAtTopTest {
         says("m1", "And the timer?")
         tells(words("w1", "tm1", lines(1, 60)).put("open", true), more = works)
         says("m2", "And the clock?", waits = true)
-        // Its turn comes a while later.
-        Thread.sleep(ChatTop.COMES + 100)
+        // Its turn comes, and it goes by itself.
         tells(turn("tm1", "done"), said("m2", "And the clock?"), turn("tm2"), words("w2", "tm2", lines(1, 60)).put("open", true), more = works)
         assertTrue("its answer is followed", inSight("Line 60 of the answer.") && !wayToEnd())
         val waits = said("m3", "And the bell?", "waiting")
@@ -193,14 +202,69 @@ internal class SentAtTopTest {
         isAtTop("m3", "sent now")
     }
 
+    /** A photo over a phone's own network, or a connection that comes back first: it is known by its key, however long it took. */
+    @Test fun whatIsLongOnItsWayGoesThereAsItComes() {
+        draw()
+        says("m1", "This is the timer", late = ChatTop.COMES + 200)
+        isAtTop("m1", "it came")
+        tells(words("w1", "tm1", lines(1, 60)).put("open", true), more = works)
+        isAtTop("m1", "its answer is longer than the list")
+        assertTrue("which is read from its beginning", inSight("Line 1 of the answer.") && !inSight("Line 60 of the answer."))
+    }
+
+    /** On a phone on its side, or in large type, a message is soon as high as the list: so much of it goes over the edge that what answers it begins in the upper half. */
+    @Test fun theAnswerToAMessageAsHighAsTheListIsInSight() {
+        high = 380.dp
+        draw()
+        says("m1", (1..12).joinToString("\n") { "$it. The timer stands where it is." })
+        fun foot(what: String) {
+            val list = ui.onNodeWithTag("chat-list").fetchSemanticsNode()
+            val own = ui.onNodeWithTag("said-m1").fetchSemanticsNode()
+            assertTrue("$what: ${own.size.height} of ${list.size.height}: it is a high one", own.size.height > list.size.height * .7f)
+            val foot = own.positionInRoot.y + own.size.height - list.positionInRoot.y
+            assertTrue("$what: its foot is at $foot of ${list.size.height}", foot > list.size.height * .3f && foot < list.size.height * .6f)
+        }
+        foot("said")
+        tells(words("w1", "tm1", lines(1, 2)).put("open", true), more = works)
+        assertTrue("its answer is seen to begin", inSight("Line 1 of the answer."))
+        for (n in 3..30) grows("w1", "\n\nLine $n of the answer.")
+        foot("it is answered")
+        assertTrue("which stays there", inSight("Line 1 of the answer.") && !inSight("Line 30 of the answer."))
+        tells(words("w1", "tm1", lines(1, 2)), turn("tm1", "done"))
+        foot("it is over")
+        assertTrue(inSight("Line 1 of the answer.") && inSight("Line 2 of the answer."))
+        // There is more room, as the keyboard goes: then it stands at the top as any other.
+        ui.runOnUiThread { high = 800.dp }; ui.waitForIdle()
+        isAtTop("m1", "the list is higher")
+    }
+
+    /** As its agent writes its last words, another message comes: it is read once that turn is over, and the next one answers it. */
+    @Test fun oneThatIsReadAfterTheTurnItWasSaidIntoStandsThereUntilTheNextAnswersIt() {
+        draw()
+        val before = at
+        fun turnBefore(end: String? = null) = turn("tm1", end).put("at", before + 2)
+        fun wordsBefore() = words("w1", "tm1", lines(1, 60)).put("at", before + 3)
+        tells(said("m1", "And the timer?").put("at", before + 1), turnBefore(), wordsBefore().put("open", true), more = works)
+        val key = press("And the clock?")
+        tells(said("m2", "And the clock?").put("key", key).put("turn", "tm1").put("unread", true), more = works)
+        isAtTop("m2", "said")
+        // That turn is over, and nothing works for a moment.
+        tells(turnBefore("done"), wordsBefore())
+        isAtTop("m2", "the turn before is over")
+        tells(said("m2", "And the clock?").put("key", key), turn("tm2"), more = works)
+        isAtTop("m2", "it is read")
+        tells(words("w2", "tm2", (1..60).joinToString("\n\n") { "Tick $it of the clock." }).put("open", true), more = works)
+        isAtTop("m2", "it is answered")
+        assertTrue("from its beginning", inSight("Tick 1 of the clock.") && !inSight("Tick 60 of the clock."))
+    }
+
     /** Between the press and the moment the chat has it, somebody goes up to what was said before. */
     @Test fun whoReadsElsewhereByThenIsLeftThere() {
         draw()
-        ui.runOnUiThread { chat.room.writing.say("And the timer?", now = true) }
-        ui.waitForIdle()
+        val key = press("And the timer?")
         finger { down(center); moveBy(Offset(0f, viewConfiguration.touchSlop)); repeat(8) { moveBy(Offset(0f, 60f), 40) }; advanceEventTime(400); up() }
         val there = down("q6")
-        tells(said("m1", "And the timer?"), turn("tm1"), words("w1", "tm1", lines(1, 20)), more = works)
+        tells(said("m1", "And the timer?").put("key", key), turn("tm1"), words("w1", "tm1", lines(1, 20)), more = works)
         assertEquals("it stays", there, down("q6"), 2f)
         assertTrue(wayToEnd())
     }
@@ -238,10 +302,9 @@ internal class SentAtTopTest {
         shell("settings put global animator_duration_scale 1")
         try {
             draw()
-            ui.runOnUiThread { chat.room.writing.say("And the timer?", now = true) }
-            ui.waitForIdle()
+            val key = press("And the timer?")
             ui.mainClock.autoAdvance = false
-            ui.runOnUiThread { chat.tells(said("m1", "And the timer?"), turn("tm1"), more = works) }
+            ui.runOnUiThread { chat.tells(said("m1", "And the timer?").put("key", key), turn("tm1"), more = works) }
             val way = ArrayList<Float>()
             for (n in 0 until 60) {
                 if (n == 14) ui.runOnUiThread { chat.tells(words("w1", "tm1", lines(1, 3)), more = works) }
@@ -263,10 +326,9 @@ internal class SentAtTopTest {
         shell("settings put global animator_duration_scale 1")
         try {
             draw()
-            ui.runOnUiThread { chat.room.writing.say("And the timer?", now = true) }
-            ui.waitForIdle()
+            val key = press("And the timer?")
             ui.mainClock.autoAdvance = false
-            ui.runOnUiThread { chat.tells(said("m1", "And the timer?"), turn("tm1"), more = works) }
+            ui.runOnUiThread { chat.tells(said("m1", "And the timer?").put("key", key), turn("tm1"), more = works) }
             repeat(9) { ui.mainClock.advanceTimeByFrame() }
             ui.onNodeWithTag("chat-list").performTouchInput { down(center) }
             repeat(3) { ui.mainClock.advanceTimeByFrame() }
@@ -294,6 +356,32 @@ internal class SentAtTopTest {
             })
             isAtTop("m1", "opened")
             assertTrue(inSight("Line 1 of the answer.") && wayToEnd())
+        } finally { file.edit(commit = true) { remove("chatOpens") } }
+    }
+
+    /** Nobody but a scheduled task wrote there: it is not read back without an end for a message of one's own, and one that comes much later from another device moves nothing. */
+    @Test fun aConversationWithoutAMessageOfOnesOwnIsNotReadBackWithoutAnEnd() {
+        val file = ui.activity.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        file.edit(commit = true) { putString("chatOpens", "said") }
+        try {
+            fun daily(n: Int, at: Double) = listOf(
+                JSONObject().put("id", "d$n").put("kind", "user").put("at", at).put("text", "Look at the notes").put("state", "sent").put("task", JSONObject().put("id", "t").put("name", "Morning")),
+                JSONObject().put("id", "e$n").put("kind", "turn").put("at", at + .1).put("began", 5).put("ms", 9_000).put("end", "done"),
+                JSONObject().put("id", "f$n").put("kind", "text").put("turn", "e$n").put("at", at + .2).put("text", (1..6).joinToString("\n\n") { "Day $n, line $it." }))
+            draw(turns = 0) {
+                tells(*(1..8).flatMap { daily(it, it.toDouble()) }.toTypedArray())
+                tellsPart(JSONObject().put("from", 1).put("more", true))
+                var before = 0
+                knows["page"] = { before--; JSONObject().put("items", org.json.JSONArray(daily(before, before.toDouble()))).put("more", true) }
+                returns()
+            }
+            ui.waitForIdle()
+            val pages = ui.runOnUiThread { chat.heard("page").size }
+            assertTrue("$pages pages were read for one", pages <= 16)
+            assertTrue("it stands at its end", inSight("Day 8, line 6.") && !wayToEnd())
+            // Typed at the desk.
+            tells(JSONObject().put("id", "m1").put("kind", "user").put("at", 20).put("text", "And the timer?").put("state", "sent"), turn("tm1", "done").put("at", 21), words("w1", "tm1", lines(1, 60)).put("at", 22))
+            assertTrue("whose end is followed", inSight("Line 60 of the answer.") && !wayToEnd())
         } finally { file.edit(commit = true) { remove("chatOpens") } }
     }
 

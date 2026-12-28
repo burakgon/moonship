@@ -216,6 +216,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     fun before() = ahead + top.spaces
     val sayings = room.writing.sayings + room.taken.sends
     val said = remember(room) { intArrayOf(if (rows.lastSaid() == null) 0 else sayings) }
+    val sent = remember(room) { intArrayOf(if (rows.lastSaid() == null) 0 else room.writing.sayings) }
     val opensAtSaid = prefs.chatOpens == "said"
     // What is in it is known: from its program, or by what this phone kept of it.
     val known = room.ready || room.kept.shows
@@ -227,20 +228,21 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         if (said[0] != sayings) {
             said[0] = sayings
             marks.clear()
-            stands.says(begins = rows.lastSaid() == null)
+            stands.says(room.writing.saying.takeIf { sent[0] != room.writing.sayings }, begins = rows.lastSaid() == null)
+            sent[0] = room.writing.sayings
             // Where there is space for it under what stands at the top, that stays.
             if (stands.space == 0 || !top.near(0)) stands.clear()
             stand.follows = true
         }
         // Who went on to something else meanwhile is left there.
-        val came = stands.came(rows, room.ready)?.takeIf { stand.follows && hand.rests }
+        val came = stands.came(rows, room.ready, room.items)?.takeIf { stand.follows && hand.rests }
         // It is opened, and what is in it is known: at its end, or at what one said last, with the answer under that; and there once more as its program told how it goes on, unless one reads
         // elsewhere by then.
         val again = stand.byCopy && room.ready && (stand.follows || stands.holds)
         if (again) stand.placed = 0
-        val opens = stand.visits != stand.placed && known
+        val opens = stand.mayOpen() && known
         val at = if (opens && opensAtSaid && !asks && (stand.follows || again)) rows.lastSaid() else null
-        if (opens && (at != null || !opensAtSaid || !room.more || asks || !stand.follows)) stand.placed = stand.visits
+        if (opens && (at != null || !opensAtSaid || !room.more || asks || !stand.follows)) stand.opensHere()
         if (opens || room.ready) stand.byCopy = !room.ready
         when {
             came != null -> {
@@ -303,7 +305,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val row = stand.top.row
     val answers = remember(room.items, row) { row?.let { room.items.answering(it.drop(1)) } }
     LaunchedEffect(row, stand.top.open, answers, working) {
-        if (answers == null && !working) delay(stand.top.left)
+        if (stand.top.ends(row, answers, working) || answers != null || working) return@LaunchedEffect
+        delay(stand.top.left)
         stand.top.ends(row, answers, working)
     }
     LaunchedEffect(top) {
@@ -323,14 +326,16 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     LaunchedEffect(nearTop || amid, room.ready, rows.size, room.items.size, room.floor, stand.follows) {
         if (!nearTop) stand.pages = 0
         // It is to open at a message that is older than what came of it.
-        val sought = opensAtSaid && stand.visits != stand.placed && stand.pages < ChatStand.PAGES * 4
-        val more = amid || sought || nearTop && (!stand.follows || stand.pages < ChatStand.PAGES)
-        if (more && room.ready && room.older() && stand.follows) stand.pages++
+        val seeks = opensAtSaid && room.ready && stand.seeks()
+        val more = amid || seeks || nearTop && (!stand.follows || stand.pages < ChatStand.PAGES)
+        if (more && room.ready && room.older()) if (seeks) stand.reads() else if (stand.follows) stand.pages++
     }
     // Rows that do not fill the list do not move under a finger that asks for more of them.
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect {
             if (it is DragInteraction.Start) turns.stays()
+            // Who reads what is there by now is not taken to what they said before it.
+            if (it is DragInteraction.Start && (room.ready || room.kept.shows)) stand.opensHere()
             if (it is DragInteraction.Start && stand.pages > 0) {
                 stand.pages = 0
                 if (nearTop) room.older()

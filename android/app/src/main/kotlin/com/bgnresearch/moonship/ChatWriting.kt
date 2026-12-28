@@ -98,6 +98,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Bumps with each message that is said here: whoever says one sees it go, at the end of the conversation. */
     var sayings by mutableIntStateOf(0)
         private set
+    /** The key of the last of these, by which the conversation has it: none of a line for the shell. */
+    var saying: String? = null
+        private set
     /** What the field says over its words: where they came from, or that a message said from it waits. */
     var note by mutableStateOf<FieldNote?>(null)
     /** Why something asked of the chat from here was refused, in its words. */
@@ -571,7 +574,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val key = UUID.randomUUID().toString()
         put(ChatWritten(""))
         sends(key)
-        sayings++
+        says(null)
         scope.launch {
             val why = try {
                 // Over this connection alone: hours later nobody expects it to run.
@@ -616,12 +619,17 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** What it was said for is over, and may come anew. */
     fun over(once: String) { if (outbox.none { it.once == once }) this.once.remove(once) }
 
+    private fun says(key: String?) {
+        saying = key
+        sayings++
+    }
+
     private fun put(said: Outgoing) {
         val outgoing = if (said.within == null) said.with(why = said.why, within = line.folder) else said
         outbox.add(outgoing)
         fresh += outgoing.key
         keep.outbox = outbox.toList()
-        sayings++
+        says(outgoing.key)
         if (outgoing.place == null && outgoing.takes == null) onSaid()
         if (outgoing.why != null) return
         if (asks) note = FieldNote.Queued
@@ -742,6 +750,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (at < 0 || outgoing.why == null) return
         val again = outgoing.with()
         change(at, again)
+        says(again.key)
         deliver(again)
     }
 

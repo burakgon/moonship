@@ -39,28 +39,53 @@ internal class ChatTop(private val now: () -> Long = SystemClock::elapsedRealtim
     /** Counts the messages that are to go there on a way that is seen. */
     var ways by mutableIntStateOf(0)
         private set
+    /** From when on something may begin to answer it: as it was said, or as nothing works any more after that. */
     private var since = 0L
+    private var works = false
 
     /** The newest message of one's own among the rows, and how many there are. */
     private data class Own(val newest: String?, val count: Int)
     private var own = Own(null, 0)
     private var ready = false
-    /** What was said is looked for among the rows: a message after these, until then. */
+    /** What was said and is known by no key is looked for among the rows: a message after these, until then. */
     private var said: Pair<Own, Long>? = null
+    /** What was said and is not there yet, by the keys it goes with, and whether a conversation begins with it. */
+    private val keys = HashMap<String, Boolean>()
 
     /** The message is at the top, or on its way there. */
     val holds get() = row != null && !moved
 
-    /** Something is said: its row is the next one of one's own that comes. One that takes longer, as what waits for its turn, is no answer to that, but for the message a conversation [begins] with: until
-     * that is there its agent may still have to start. What stands at the top now stays for as long as there is space under it. */
-    fun says(begins: Boolean = false) {
-        said = own to if (begins) Long.MAX_VALUE else now() + COMES
+    /** Something is said, and has this [key] in the conversation: its row is known by that, however long its files or the connection take. What has none, as one that waited and is sent now, is the next
+     * of one's own that comes within seconds. The message a conversation [begins] with may wait for its agent to start. What stands at the top now stays for as long as there is space under it. */
+    fun says(key: String? = null, begins: Boolean = false) {
+        if (key != null) keys[key] = begins else said = own to if (begins) Long.MAX_VALUE else now() + COMES
         open = false
     }
 
-    /** The conversation has these [rows], the newest first, and all there is once it is [ready]. The one that came of what was said, once. */
-    fun came(rows: List<ChatRow>, ready: Boolean): String? {
+    /** Who comes to it only now looks for nothing that was said before. */
+    fun forgets() {
+        keys.clear()
+        said = null
+    }
+
+    /** The row of what was said here, once its computer tells it. What waits for its turn then goes by itself, later, and takes nobody along. */
+    private fun known(rows: List<ChatRow>, items: List<ChatItem>): String? {
+        if (keys.isEmpty()) return null
+        val there = items.filter { it.kind == "user" && it.json.opt("key") in keys }
+        val went = there.filter { it.state != "waiting" }
+        keys.keys.removeAll { key -> went.any { it.json.opt("key") == key } || keys[key] == false && there.any { it.json.opt("key") == key } }
+        val row = went.lastOrNull()?.let { item -> rows.firstOrNull { it is ChatRow.Said && it.item.id == item.id } } ?: return null
+        return row.key
+    }
+
+    /** The conversation has these [items] and [rows] of them, those the newest first, and all there is once it is [ready]. The row that came of what was said, once. */
+    fun came(rows: List<ChatRow>, ready: Boolean, items: List<ChatItem> = emptyList()): String? {
         own = Own(rows.lastSaid(), rows.count { it is ChatRow.Said && it.item.own })
+        known(rows, items)?.let { row ->
+            said = null
+            this.ready = ready
+            return row
+        }
         val (known, until) = said ?: return null.also { this.ready = ready }
         // What is read of the conversation only now was said before.
         if (!this.ready) {
@@ -84,12 +109,18 @@ internal class ChatTop(private val now: () -> Long = SystemClock::elapsedRealtim
         moved = false
         down = 0
         since = now()
+        works = false
         if (seen) ways++
     }
 
-    /** Whether the answer to [row] goes on: null while nothing answers it yet, which may begin as long as the agent [works], and for a while after it was said. True once that is over. */
+    /** Whether the answer to [row] goes on: null while nothing answers it yet, which may begin as long as the agent [works], and for a while after it was said or that has ended: between two turns
+     * nothing works for a moment. True once that is over. */
     fun ends(row: String?, answers: Boolean?, works: Boolean): Boolean {
-        if (!open || row != this.row || (answers ?: (works || left > 0))) return false
+        if (!open || row != this.row) return false
+        if (answers ?: works) return false.also { this.works = true }
+        if (this.works) since = now()
+        this.works = false
+        if (answers == null && left > 0) return false
         open = false
         return true
     }
@@ -128,16 +159,22 @@ internal class ChatTop(private val now: () -> Long = SystemClock::elapsedRealtim
 /** The last message of one's own among these rows, the newest first. */
 internal fun List<ChatRow>.lastSaid(): String? = firstOrNull { it is ChatRow.Said && it.item.own }?.key
 
-/** Whether what answers the message [id] goes on: the turn it was said into, or the one it began. Null while there is none. */
+/** Whether what answers the message [id] goes on: the turn it was said into, or the one it began. Null while there is none: one that its agent had not read as that turn ended is answered by the next, but
+ * for what was stopped. */
 internal fun List<ChatItem>.answering(id: String): Boolean? {
     val at = indexOfLast { it.id == id }
     if (at < 0) return null
-    val turn = this[at].turn?.let { of -> lastOrNull { it.id == of } } ?: subList(at + 1, size).firstOrNull { it.kind == "turn" }
-    return turn?.let { !it.json.has("end") }
+    val item = this[at]
+    if (item.state == "failed") return false
+    val into = item.turn?.let { of -> lastOrNull { it.id == of } }
+    val end = into?.json?.opt("end")
+    if (into != null && (end == null || end == "stopped" || item.json.opt("unread") != true)) return end == null
+    return subList(at + 1, size).firstOrNull { it.kind == "turn" }?.let { !it.json.has("end") }
 }
 
 /** Has that message stand at the top of a [list] that is laid out from its end, as a chat's is: over the space under the last row, which is the list's first item then, it is as far from the lower edge as
- * the list is high. [ends]: what the list keeps free at both its ends, in pixels. */
+ * the list is high. Of one that is higher than half of that so much goes over the edge that it ends there, and what answers it begins in sight. [ends]: what the list keeps free at both its ends, in
+ * pixels. */
 internal class TopHold(private val list: LazyListState, val top: ChatTop, private val ends: Int) {
     /** How high the list is, without that. */
     private var view = 0
@@ -177,7 +214,10 @@ internal class TopHold(private val list: LazyListState, val top: ChatTop, privat
     fun takes(by: Int): Int = top.takes(by, end ?: Int.MAX_VALUE / 2)
 
     private fun own() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == top.row }
-    private fun over(own: LazyListItemInfo) = view - own.offset - own.size
+    /** How far under its place the message is: over the edge that is less than nothing. */
+    private fun over(own: LazyListItemInfo) = view - own.offset - own.size - place(own.size)
+    /** Where a message so [high] begins, from the upper edge. */
+    private fun place(high: Int) = minOf(0, view / 2 - high)
 
     /** The list is so [high] as it is laid out next. Whether the message has its place there. */
     fun turns(high: Int): Boolean {
@@ -202,7 +242,7 @@ internal class TopHold(private val list: LazyListState, val top: ChatTop, privat
         // Whatever goes from under it, there is enough for it to stay. What is too much of that is taken as it is known.
         top.space = maxOf(top.space, view)
         val own = own()
-        if (own != null) list.requestScrollToItem(at, own.size + top.down - view)
+        if (own != null) list.requestScrollToItem(at, own.size + place(own.size) + top.down - view)
         // Not laid out yet, it begins where the row over it ends.
         else if (at + 1 < rows.size + ahead + spaces) list.requestScrollToItem(at + 1, top.down - view)
         else list.requestScrollToItem(at, (top.down - view) / 2)
@@ -225,7 +265,7 @@ internal class TopHold(private val list: LazyListState, val top: ChatTop, privat
         }
         val last = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
         val needs = when {
-            own != null && last != null -> (view - (own.offset + own.size - last.offset)).coerceAtLeast(0)
+            own != null && last != null -> (view - place(own.size) - (own.offset + own.size - last.offset)).coerceAtLeast(0)
             // What is under it is more than there is room for.
             top.holds -> 0
             else -> top.space
@@ -250,8 +290,8 @@ internal class TopHold(private val list: LazyListState, val top: ChatTop, privat
             // By the next picture it was laid out once.
             val began = withFrameNanos { it }
             begins = false
-            val from = (own()?.let(::over) ?: view).coerceIn(0, view.coerceAtLeast(0))
-            val time = if (still || from == 0) 0f else SHORT + (LONG - SHORT) * from / view
+            val from = (own()?.let(::over) ?: view).coerceAtLeast(0)
+            val time = if (still || from == 0) 0f else SHORT + (LONG - SHORT) * minOf(1f, from.toFloat() / view)
             do {
                 if (!free()) return top.moves()
                 val share = if (time == 0f) 1f else withFrameNanos { ((it - began) / 1e6f / time).coerceIn(0f, 1f) }

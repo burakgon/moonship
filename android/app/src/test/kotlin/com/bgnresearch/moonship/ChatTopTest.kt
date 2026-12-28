@@ -26,7 +26,9 @@ class ChatTopTest {
         said("{\"hello\":1,\"chat\":\"9f\",\"epoch\":\"k\"}\n{\"n\":1,\"set\":[${told.joinToString(",")}]}\n".toByteArray())
         return line.items
     }
-    private fun user(id: String, at: Int, more: String = "") = """{"id":"$id","kind":"user","at":$at,"text":"$id","state":"sent"$more}"""
+    private fun user(id: String, at: Int, more: String = "", state: String = "sent") = """{"id":"$id","kind":"user","at":$at,"text":"$id","state":"$state"$more}"""
+    /** One that was said here, or on another device, with that key. */
+    private fun keyed(id: String, at: Int, key: String, state: String = "sent") = user(id, at, ""","key":"$key"""", state)
     private fun turn(id: String, at: Int, more: String = "") = """{"id":"$id","kind":"turn","at":$at$more}"""
     private fun rows(vararg told: String) = chatRows(items(*told), emptyMap(), working = false).asReversed()
 
@@ -43,6 +45,39 @@ class ChatTopTest {
         assertNull(top.came(rows(user("d", 4), user("e", 5), """{"id":"f","kind":"user","at":6,"text":"f","state":"waiting"}"""), true))
         time += ChatTop.COMES + 1
         assertNull(top.came(rows(user("d", 4), user("e", 5), user("f", 6)), true))
+    }
+
+    /** What was said here has a key, by which its computer tells it. */
+    @Test fun whatWasSaidHereIsKnownByItsKeyHoweverLongItTook() {
+        fun came(vararg told: String) = items(*told).let { top.came(chatRows(it, emptyMap(), working = false).asReversed(), ready = true, items = it) }
+        assertNull(came(user("a", 1)))
+        top.says("k1")
+        time += 20_000
+        assertNull("another device says something meanwhile, and somebody types at the desk", came(user("a", 1), keyed("b", 2, "w7"), user("c", 3)))
+        assertEquals("with a photo, over a phone's own network", "ud", came(user("a", 1), user("b", 2), user("c", 3), keyed("d", 4, "k1", "sending")))
+        assertNull("once", came(user("a", 1), user("c", 3), keyed("d", 4, "k1"), user("e", 5)))
+        // It waits for its turn, and goes by itself a moment later.
+        top.says("k2")
+        assertNull("it waits", came(user("d", 4), keyed("f", 6, "k2", "waiting")))
+        assertNull("it goes, and takes nobody along", came(user("d", 4), keyed("f", 7, "k2")))
+        // Two after each other, both there at once.
+        top.says("k3")
+        top.says("k4")
+        assertEquals("the last of them", "uh", came(user("f", 7), keyed("g", 8, "k3"), keyed("h", 9, "k4")))
+        // Who was away for long looks for nothing.
+        top.says("k5")
+        top.forgets()
+        assertNull(came(user("h", 9), keyed("i", 10, "k5")))
+    }
+
+    /** What a conversation begins with waits for its agent to start. */
+    @Test fun theFirstMessageMayWaitForItsAgent() {
+        fun came(vararg told: String) = items(*told).let { top.came(chatRows(it, emptyMap(), working = false).asReversed(), ready = true, items = it) }
+        assertNull(came())
+        top.says("k1", begins = true)
+        assertNull(came(keyed("a", 1, "k1", "waiting")))
+        time += 60_000
+        assertEquals("ua", came(keyed("a", 2, "k1")))
     }
 
     @Test fun whatIsShownByAnotherNameOrIsAnothersIsNotWhatWasSaid() {
@@ -76,6 +111,13 @@ class ChatTopTest {
         val works = items(user("a", 1), turn("t", 2), user("b", 3, ""","turn":"t""""))
         assertEquals("one that was said into a turn is answered by that", listOf(true, true), listOf("a", "b").map(works::answering))
 
+        // Said as the agent wrote its last words: it is read as the next turn begins.
+        val unread = user("b", 3, ""","turn":"t","unread":true""")
+        assertEquals("it is not read yet", null, items(user("a", 1), turn("t", 2, ""","end":"done""""), unread).answering("b"))
+        assertEquals("the next one began", true, items(user("a", 1), turn("t", 2, ""","end":"done""""), unread, turn("v", 4)).answering("b"))
+        assertEquals("nothing reads it", false, items(user("a", 1), turn("t", 2, ""","end":"stopped""""), unread).answering("b"))
+        assertEquals("it did not go", false, items(user("a", 1), turn("t", 2, ""","end":"done""""), user("b", 3, state = "failed")).answering("b"))
+
         top.stands("ub", seen = true)
         assertTrue(top.holds && top.open)
         assertFalse("nothing began yet", top.ends("ub", null, works = false))
@@ -89,6 +131,50 @@ class ChatTopTest {
         top.stands("uc", seen = false)
         time += ChatTop.BEGINS
         assertTrue("a command: nothing answers it", top.ends("uc", null, works = false))
+    }
+
+    /** Between the turn a message was said into and the one that answers it nothing works for a moment. */
+    @Test fun itIsHeldFromOneTurnToTheNext() {
+        top.stands("ub", seen = true)
+        time += 10 * ChatTop.BEGINS
+        assertFalse("said into a turn that goes on for minutes", top.ends("ub", true, works = true))
+        assertFalse("which is over", top.ends("ub", null, works = false))
+        assertEquals("it is waited for from there", ChatTop.BEGINS, top.left)
+        time += ChatTop.BEGINS / 2
+        assertFalse(top.ends("ub", null, works = false))
+        assertFalse("the next one", top.ends("ub", true, works = true))
+        assertTrue(top.ends("ub", false, works = false))
+        // Nothing comes after that.
+        top.stands("uc", seen = true)
+        assertFalse(top.ends("uc", true, works = true))
+        assertFalse(top.ends("uc", null, works = false))
+        time += ChatTop.BEGINS
+        assertTrue(top.ends("uc", null, works = false))
+    }
+
+    /** Where a conversation opens at what one said last, that is looked for in what is older: so many pages, for so long, and not once somebody moved the list. */
+    @Test fun whatOneSaidLastIsNotLookedForWithoutAnEnd() {
+        fun opened() = ChatStand { time }.apply { arrives() }
+        fun ChatStand.reads(all: Int): Int = (1..all).count { seeks().also { more -> if (more) reads() } }
+        val long = opened()
+        assertEquals("no more pages than these", ChatStand.SEEKS, long.reads(100))
+        assertFalse("then it stays where it is", long.mayOpen())
+        val slow = opened()
+        assertTrue(slow.seeks())
+        time += ChatStand.LOOKS + 1
+        assertFalse("a page came late", slow.mayOpen())
+        assertFalse(slow.seeks())
+        val read = opened()
+        assertTrue(read.seeks())
+        read.follows = false
+        assertFalse("somebody went up", read.mayOpen())
+        val touched = opened()
+        assertTrue(touched.seeks())
+        touched.opensHere()
+        assertFalse("a finger was there", touched.seeks() || touched.mayOpen())
+        // The next visit looks anew.
+        long.leaves(); time += ChatStand.KEPT; long.comes()
+        assertTrue(long.mayOpen() && long.seeks())
     }
 
     @Test fun whatGrowsTakesTheSpaceFirstAndWhatGoesGivesItBack() {

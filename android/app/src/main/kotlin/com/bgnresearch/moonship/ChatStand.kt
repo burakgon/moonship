@@ -29,6 +29,10 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         private set
     /** The one of these for which it is known where it opens. */
     var placed = 0
+    /** What one said last is looked for in what is older than what came of the conversation: on which visit, until when, and how many pages of that were read. */
+    private var sought = 0
+    private var until = 0L
+    private var read = 0
     /** That was by what this phone kept of the conversation, and not by what its program tells. */
     var byCopy = false
     /** The last words of the conversation, by their place and how long they are, and those there were as the end was left. */
@@ -61,6 +65,33 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
     private var pressed: Pair<Row, String?>? = null
     private var up = 0
     private var left: Long? = null
+
+    /** It may still open at what one said last: for as long as that is looked for, and nobody moved the list. */
+    fun mayOpen(): Boolean {
+        if (visits == placed) return false
+        if (sought != visits || follows && now() <= until) return true
+        opensHere()
+        return false
+    }
+
+    /** Whether one more page of what is older is read for that: [SEEKS] at most, for [LOOKS]. After these it stays where it is. */
+    fun seeks(): Boolean {
+        if (sought != visits) {
+            sought = visits
+            until = now() + LOOKS
+            read = 0
+        }
+        if (!mayOpen()) return false
+        if (follows && read < SEEKS) return true
+        opensHere()
+        return false
+    }
+
+    /** A page was asked for to find it. */
+    fun reads() { read++ }
+
+    /** It stands where it is to: at what one said last, or where it is now, as a finger comes that would have it so. */
+    fun opensHere() { placed = visits }
 
     /** The conversation has these [items]; [renewed]: another count of them began, as after its program was started anew. */
     fun heard(items: List<ChatItem>, renewed: Boolean = false) {
@@ -146,7 +177,10 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
 
     /** Somebody comes to it who did not read further up: it stands at its end. Where they were not here shortly before either, it may open elsewhere. */
     fun arrives() {
-        if (left.let { it == null || now() - it >= KEPT }) visits++
+        if (left.let { it == null || now() - it >= KEPT }) {
+            visits++
+            top.forgets()
+        }
         left = null
         follows = true
         top.clear()
@@ -156,6 +190,9 @@ internal class ChatStand(private val now: () -> Long = android.os.SystemClock::e
         const val KEPT = 5 * 60_000L
         /** While the end is followed no more pages than this come one after the other: a turn folded to a line fills no screen, however many of its steps came. */
         const val PAGES = 4
+        /** So many are read to find what one said last, where a conversation opens at that, and for so long: who waits longer has begun to read. */
+        const val SEEKS = 16
+        const val LOOKS = 3_000L
     }
 }
 
