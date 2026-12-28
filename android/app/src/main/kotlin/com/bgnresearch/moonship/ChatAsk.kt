@@ -53,6 +53,36 @@ internal sealed interface ChatAsk {
         /** Words of one's own for one of its questions are no answer to the next. */
         override fun takes(at: Int): String? = "$print $at".takeIf { all.getOrNull(at)?.optBoolean("own") == true }
     }
+
+    /** What a server the agent works with asks to know (0.51): a form to fill in, or without any field a yes or no. */
+    data class Form(override val item: ChatItem) : ChatAsk {
+        val server: String = named(item)
+        val title: String = visible(item.title.trim(), breaks = false)
+        val fields: List<FormField> = item.objects("fields").map(::FormField).filter { it.id.isNotEmpty() }
+        /** What makes it the same one, whatever its id. */
+        val print: String by lazy(LazyThreadSafetyMode.NONE) { "$server\n${item.title}\n${item.json.optJSONArray("fields") ?: ""}" }
+
+        override fun takes(at: Int): String? = null
+    }
+
+    /** A page such a server asks to be opened (0.51). */
+    data class Link(override val item: ChatItem) : ChatAsk {
+        val server: String = named(item)
+        val title: String = visible(item.title.trim(), breaks = false)
+        val url: String = item.json.optString("url")
+        /** Where it leads; none where that is no page of the web. */
+        val site: WebAddress? = WebAddress.parse(url, typed = false)
+
+        override fun takes(at: Int): String? = null
+    }
+
+    companion object {
+        /** The answers to a [Form] and a [Link] that are no values. */
+        const val DECLINE = "decline"
+        const val DONE = "done"
+
+        private fun named(item: ChatItem) = visible(item.json.optString("server").trim(), breaks = false)
+    }
 }
 
 /** The card over the field that takes the words written there now. */
@@ -71,8 +101,12 @@ internal fun openAsks(asks: List<String>, items: List<ChatItem>): List<ChatItem>
     asks.mapNotNull { id -> items.firstOrNull { it.id == id && it.state == "open" } }
 
 /** What [item] asks. One that asks to choose and names nothing to choose from is no question: nothing here could answer it. */
-internal fun askOf(item: ChatItem): ChatAsk =
-    if (item.json.optString("of") == "choose" && item.objects("questions").isNotEmpty()) ChatAsk.Question(item) else ChatAsk.Allow(item)
+internal fun askOf(item: ChatItem): ChatAsk = when (item.json.optString("of")) {
+    "choose" -> if (item.objects("questions").isNotEmpty()) ChatAsk.Question(item) else ChatAsk.Allow(item)
+    "form" -> ChatAsk.Form(item)
+    "link" -> ChatAsk.Link(item)
+    else -> ChatAsk.Allow(item)
+}
 
 /** The card a chat shows: of all that wait ([open]) the oldest, whatever its kind. Where none does, the question in sight ([was])
  * stays there while it lingers ([lingering] is its id), and one that never was in sight does not come into it. */

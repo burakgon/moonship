@@ -34,7 +34,7 @@ internal enum class AllowPress {
  *
  * It goes on while nobody looks at the chat: a question that goes meanwhile leaves in the field what was written for it. */
 @Stable
-internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private val writing: ChatWriting, private val scope: CoroutineScope,
+internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep, private val writing: ChatWriting, private val scope: CoroutineScope,
     /** What is said of an answer that did not go for no reason the chat gave. */
     private val unsent: () -> String,
     private val clock: () -> Long) {
@@ -204,6 +204,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
             return when (card) {
                 is ChatAsk.Allow -> card.takes(0)?.let { Taking(it, no = true, away) }
                 is ChatAsk.Question -> card.takes(card.at(draft(card)))?.takeUnless { away }?.let { Taking(it, no = false, files = card.notes) }
+                is ChatAsk.Form, is ChatAsk.Link -> null
             }
         }
 
@@ -235,6 +236,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val asked = open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Question }
         val wait = keeper.told(asked?.item?.id, asked?.print, ::given, field)
         card = askedCard(open, card, keeper.lingeringId())
+        formed(open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Form })
         turned()
         showOwn()
         checking?.cancel()
@@ -252,6 +254,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         val now = when (val card = card) {
             is ChatAsk.Allow -> card.item.id
             is ChatAsk.Question -> "${keeper.turn} ${card.at(draft(card))}"
+            is ChatAsk.Form, is ChatAsk.Link -> card.item.id
             null -> null
         }
         if (now == shown) return
@@ -308,7 +311,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         when (val card = card.takeIf { words != null }) {
             is ChatAsk.Allow -> card.no?.let { answer(card.item, it.optString("id"), words) }
             is ChatAsk.Question -> finish(words = true)
-            null -> writing.send(now)
+            is ChatAsk.Form, is ChatAsk.Link, null -> writing.send(now)
         }
     }
 
@@ -323,6 +326,45 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         onAnswer()
         if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", told).putOpt("in", line.folder), card.id)
         scope.launch { answered(card.id, ask { line.answer(card.id, choice, told, copy) }, told) }
+    }
+
+    // What a server asks.
+
+    /** The form that is asked, in sight or behind another card, as far as it is filled in here. */
+    var form by mutableStateOf<FormFill?>(null)
+        private set
+    /** The one that is open to be filled in, and the page that was opened from here, each by its card. */
+    var fills by mutableStateOf<String?>(null)
+    var opened by mutableStateOf<String?>(null)
+
+    /** The same form asked again under another id goes on as it was left, and one that is over is kept no more. */
+    private fun formed(card: ChatAsk.Form?) {
+        val was = form
+        if (card == null) {
+            if (was != null) { form = null; fills = null }
+            if (keep.form != null) keep.form = null
+        } else if (was == null || was.ask.item.id != card.item.id) {
+            form = FormFill(card, was?.json() ?: keep.form)
+            if (fills != null) fills = card.item.id.takeIf { was?.ask?.print == card.print }
+        }
+    }
+
+    fun keep(fill: FormFill) { if (fill === form) keep.form = fill.json() }
+
+    /** [fill] goes as it stands. Where the chat refuses it, that says which field it was, and all is there still. */
+    fun send(fill: FormFill) {
+        val id = fill.ask.item.id
+        if (id in answering) return
+        writing.feels(Felt.Heard)
+        answering.add(id)
+        notTaken.remove(id)
+        onAnswer()
+        scope.launch {
+            val why = ask { line.fill(id, fill.form()) }
+            answering.remove(id)
+            if (why != null) return@launch refuse(id, why)
+            if (fills == id) fills = null
+        }
     }
 
     /** The chat answered to what was given for [card] with [words]: where it refused, those of the field are there again. */

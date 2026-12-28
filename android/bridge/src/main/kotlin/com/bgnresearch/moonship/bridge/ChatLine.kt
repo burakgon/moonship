@@ -506,6 +506,8 @@ class ChatLine(
             if (notes.isNotEmpty()) put("notes", JSONObject().apply { for ((question, words) in notes) put(question, words) })
             if (files.isNotEmpty()) put("files", files.lists())
         })
+    /** The [form] a server of the agent's asked for, each field with its value (0.51). A value that does not fit is refused with the name of its field. */
+    suspend fun fill(ask: String, form: JSONObject) = ask(JSONObject().put("do", "answer").put("ask", ask).here().put("form", form))
     private fun Map<String, List<String>>.lists() = JSONObject().also { all -> for ((name, list) in this) all.put(name, JSONArray(list)) }
     /** The folder the screen shows as this is said (0.50): where the conversation works in another once it comes there, a message waits for a person to send it. */
     private fun JSONObject.here() = apply { folder?.let { put("in", it) } }

@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -210,7 +211,7 @@ private fun Value(words: String, sign: G, enabled: Boolean) = Row(verticalAlignm
 /** A row that is typed in: what it is called, and at the end of its line what is written, which goes under the name and over the whole width once it has no room there. It is
  * one line of text wherever it breaks. The [hint] is what holds where nothing is written. */
 @Composable
-internal fun FieldRow(name: String, field: TextFieldState, hint: String, tag: String = "", enabled: Boolean = true, code: Boolean = false) {
+internal fun FieldRow(name: String, field: TextFieldState, hint: String, tag: String = "", enabled: Boolean = true, code: Boolean = false, keyboard: KeyboardType = KeyboardType.Unspecified) {
     val focus = remember { FocusRequester() }
     val measurer = rememberTextMeasurer()
     val style = if (code && field.text.isNotEmpty()) Type.code else Type.body
@@ -220,7 +221,7 @@ internal fun FieldRow(name: String, field: TextFieldState, hint: String, tag: St
         NameText(name, Modifier.clearAndSetSemantics {}, style = Type.body)
         BasicTextField(field, Modifier.keepsFocus(field, asks = false, focus).semantics { contentDescription = name }.tagged(tag), readOnly = !enabled,
             inputTransformation = ONE_LINE, textStyle = style.copy(color = if (enabled) ink.text else ink.muted), cursorBrush = SolidColor(Brand.blue),
-            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ImeAction.Done),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5), decorator = { written ->
                 Box {
                     if (field.text.isEmpty()) Hint(hint)

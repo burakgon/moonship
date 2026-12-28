@@ -281,6 +281,8 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         when (val ask = room.asks.card) {
             is ChatAsk.Allow -> AllowCard(room, ask, true, CardKeys(), Modifier) {}
             is ChatAsk.Question -> QuestionCard(room, ask, true, CardKeys(), Modifier) {}
+            is ChatAsk.Form -> FormCard(room, ask, true, CardKeys(), Modifier) {}
+            is ChatAsk.Link -> LinkCard(room, ask, true, CardKeys(), Modifier) {}
             null -> GoingOn(room, true, Modifier) {}
         }
     }

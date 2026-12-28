@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="form_decline">Reddet</string>
+    <string name="form_accept">Kabul Et</string>
+    <string name="form_fill">Doldur…</string>
+    <string name="form_is_needed">Gerekli</string>
+    <string name="form_is_optional">İsteğe bağlı</string>
+    <string name="form_none">Yok</string>
+    <string name="form_another">Değiştir…</string>
+    <string name="form_needed">Bu gerekli.</string>
+    <string name="form_no_number">Bu bir sayı değil.</string>
+    <string name="form_no_whole">Buraya yalnızca tam sayı yazılabilir.</string>
+    <string name="form_min">En az %1$s.</string>
+    <string name="form_max">En çok %1$s.</string>
+    <plurals name="form_least">
+        <item quantity="one">En az %1$d harf.</item>
+        <item quantity="other">En az %1$d harf.</item>
+    </plurals>
+    <plurals name="form_most">
+        <item quantity="one">En çok %1$d harf.</item>
+        <item quantity="other">En çok %1$d harf.</item>
+    </plurals>
+    <plurals name="form_few">
+        <item quantity="one">En az %1$d tane seçin.</item>
+        <item quantity="other">En az %1$d tane seçin.</item>
+    </plurals>
+    <plurals name="form_many">
+        <item quantity="one">En çok %1$d tane seçin.</item>
+        <item quantity="other">En çok %1$d tane seçin.</item>
+    </plurals>
+    <string name="form_no_email">Bu bir e-posta adresi değil.</string>
+    <string name="form_no_address">Bu bir adres değil.</string>
+    <string name="form_filled">Dolduruldu</string>
+    <string name="form_accepted">Kabul edildi</string>
+    <string name="form_declined">Reddedildi</string>
+    <string name="link_open_page">Sayfayı Aç</string>
+    <string name="link_open_again">Yeniden Aç</string>
+    <string name="link_opened">Tarayıcınızda açıldı.</string>
+    <string name="link_was_opened">Açıldı</string>
+</resources>

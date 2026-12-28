@@ -159,7 +159,8 @@ internal class CardGalleryTest(private val look: Look) {
         if (answers.isEmpty() && card != "chat-limit") wrong += "$at: it has no answers"
         try {
             ui.stands(card, *answers.toTypedArray())
-            for (answer in answers) if (ui.whole(answer).height < finger) wrong += "$at: $answer is too low for a finger"
+            // The arrow that folds a question is as small as it looks, and a finger finds it around that as well.
+            for (answer in answers) if ((if (answer == "question-fold") ui.onNodeWithTag(answer).fetchSemanticsNode().touchBoundsInRoot else ui.whole(answer)).height < finger) wrong += "$at: $answer is too low for a finger"
         } catch (cut: AssertionError) {
             wrong += "$at: ${cut.message}"
         }

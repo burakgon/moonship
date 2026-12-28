@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,14 +32,13 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
     lateinit var settings: Preferences
         private set
     private var look by mutableStateOf(Look())
-    private var over by mutableStateOf<(@Composable () -> Unit)?>(null)
     val room get() = chat.room
 
     fun draw(vararg can: String = arrayOf("queue", "steer", "stop", "draft", "move"), follows: Boolean = false, agent: Pair<String, String> = "claude" to "Claude Code", version: String = "0.51.0") {
         settings = Preferences(ui.activity)
         settings.selectTheme(look.theme)
         ui.runOnUiThread { chat = ToldChat(ui.activity, *can, follows = follows, agent = agent, version = version) }
-        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { over?.invoke() ?: chat.Screen() } } } }
+        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { CompositionLocalProvider(LocalFleet provides chat.fleet) { chat.Screen() } } } } }
         ui.waitForIdle()
         main { chat.isThere() }
     }

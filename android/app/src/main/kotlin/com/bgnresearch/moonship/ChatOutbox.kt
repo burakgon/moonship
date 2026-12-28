@@ -194,6 +194,10 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
     var questions: JSONObject?
         get() = one("questions") { it }
         set(value) = put("questions", value)
+    /** How far the form of a server's that is asked now is filled in ([FormFill.json]). */
+    var form: JSONObject?
+        get() = one("form") { it }
+        set(value) = put("form", value)
     /** What was noted on the plans of this chat. */
     var plans: PlanBook
         get() = one("plans", PlanBook::of) ?: PlanBook()
@@ -221,7 +225,7 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
 
     companion object {
         /** By which names what a person wrote is kept, */
-        private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions", "plans")
+        private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions", "form", "plans")
         /** and what is known of it. */
         private val BESIDE = listOf("agreed", "synced", "told", "run", "shot")
 

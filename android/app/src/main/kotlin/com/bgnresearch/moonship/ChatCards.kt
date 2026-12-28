@@ -253,7 +253,7 @@ private fun name(choice: JSONObject): String = visible(said(choice.optString("na
 
 /** An answer that holds from now on ("Always allow cargo bench"): words under the two that count once. */
 @Composable
-private fun StandingAnswer(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
+internal fun StandingAnswer(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
     Box(Modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner))
         .clickable(enabled, role = Role.Button, onClick = press).testTag(tag).padding(horizontal = Measure.gap, vertical = 6.dp), contentAlignment = Alignment.Center) {
         NameText(words, color = if (enabled) ink.muted else ink.quiet, style = Type.second, align = TextAlign.Center)

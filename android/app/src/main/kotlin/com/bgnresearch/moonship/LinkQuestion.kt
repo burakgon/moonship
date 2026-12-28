@@ -106,6 +106,27 @@ internal fun Fleet.browse(host: Computer, address: String) {
     page.visit(address)
 }
 
+/** Opens it in the phone's own browser; [opened] once it did. Where a program of the computer waits for the answer of the sign-in it begins, that is led there first, or it is said
+ * with [taken] that the port for it is in use here. */
+internal fun PressedLink.openHere(fleet: Fleet, context: Context, taken: String? = null, opened: () -> Unit = {}) {
+    val place = signIn
+    if (place == null) {
+        if (context.opens(url)) opened() else host.notice = R.string.terminal_link_unavailable
+    } else host.scope.launch {
+        // That port is the computer's before the browser can come back to it.
+        if (!fleet.app.signIns.lead(host, place)) fleet.notices.say(Notice(taken.orEmpty(), failed = true, tag = "link-told"))
+        else if (context.opens(url)) opened()
+        else {
+            fleet.app.signIns.end(host, place)
+            host.notice = R.string.terminal_link_unavailable
+        }
+    }
+}
+
+/** What is said where the port that its sign-in comes back to is in use here. */
+@Composable
+internal fun PressedLink.taken(): String? = signIn?.let { t(here(R.string.link_port, R.string.link_port_tablet), it.port.toString(), visibleText(host.profile.name)) }
+
 /** Asks where a link opens that was pressed. Its title is the address, for the words it stands in can say anything. */
 @Composable
 internal fun LinkQuestion(link: PressedLink, close: () -> Unit) {
@@ -113,20 +134,8 @@ internal fun LinkQuestion(link: PressedLink, close: () -> Unit) {
     val fleet = LocalFleet.current
     val host = link.host
     val name = visibleText(host.profile.name)
-    val taken = link.signIn?.let { t(here(R.string.link_port, R.string.link_port_tablet), it.port.toString(), name) }
-    fun openHere() {
-        val place = link.signIn
-        if (place == null) {
-            if (!context.opens(link.url)) host.notice = R.string.terminal_link_unavailable
-        } else host.scope.launch {
-            // That port is the computer's before the browser can come back to it.
-            if (!fleet.app.signIns.lead(host, place)) fleet.notices.say(Notice(taken.orEmpty(), failed = true, tag = "link-told"))
-            else if (!context.opens(link.url)) {
-                fleet.app.signIns.end(host, place)
-                host.notice = R.string.terminal_link_unavailable
-            }
-        }
-    }
+    val taken = link.taken()
+    fun openHere() = link.openHere(fleet, context, taken)
     val answers = LinkWay.of(link.url, link.site).map { way ->
         when (way) {
             LinkWay.Here -> Answer(t(here(R.string.link_here, R.string.link_here_tablet)), "link-here", danger = false) { openHere() }

@@ -263,6 +263,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         else -> Unit
     }
     room.asks.looks?.let { PreviewSheet(room, it) }
+    room.asks.form?.takeIf { it.ask.item.id == room.asks.fills }?.let { FormSheet(room, it) }
     WorkingNow(room, state.fleet.settings.chatSteps)
 }
 
@@ -382,6 +383,8 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
             when (val ask = card.ask) {
                 is ChatAsk.Allow -> ask.item.trust?.let { TrustCard(room, ask, it, folded, keys, modifier, unfold) } ?: AllowCard(room, ask, folded, keys, modifier, unfold)
                 is ChatAsk.Question -> QuestionCard(room, ask, folded, keys, modifier, unfold)
+                is ChatAsk.Form -> FormCard(room, ask, folded, keys, modifier, unfold)
+                is ChatAsk.Link -> LinkCard(room, ask, folded, keys, modifier, unfold)
             }
         }
         is FootCard.Stopped -> when (card.by) {

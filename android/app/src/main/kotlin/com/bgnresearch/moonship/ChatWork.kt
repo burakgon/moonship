@@ -621,9 +621,13 @@ internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int, spot: Cha
 /** The sign of an answered card's line, where that is not the tick of what is done: a no has a cross. */
 internal fun answeredSign(item: ChatItem): G? = if (item.state == "gone") G.CircleStop else G.CircleX.takeIf { refused(item) }
 
+/** A server of the agent's asked it: to fill in a form, or to open a page. */
+private fun server(item: ChatItem) = item.json.optString("of").let { it == "form" || it == "link" }
+
 /** Its answer was one of its choices that say no. */
 private fun refused(item: ChatItem): Boolean {
     val choice = item.json.optJSONObject("answer")?.optString("choice").orEmpty()
+    if (server(item)) return choice == ChatAsk.DECLINE
     return item.json.optJSONArray("choices").objects().firstOrNull { it.optString("id") == choice }?.optBoolean("no") == true
 }
 
@@ -640,6 +644,12 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val words = when {
         gone -> t(R.string.chat_ask_gone)
         beforehand -> said(trusted(trustedIn(item.json), denied))
+        server(item) -> t(when {
+            denied -> R.string.form_declined
+            item.json.optString("of") == "link" -> R.string.link_was_opened
+            item.objects("fields").isEmpty() -> R.string.form_accepted
+            else -> R.string.form_filled
+        })
         denied -> t(R.string.chat_denied)
         else -> t(R.string.chat_allowed)
     }
@@ -648,11 +658,12 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val code = (diff ?: item.json.optString("code")).takeIf { it.isNotEmpty() && !gone }
     val line = when {
         beforehand -> if (gone) said(called(trustedIn(item.json))) else ""
+        server(item) -> listOf(item.json.optString("server"), item.title).filter { it.isNotBlank() }.joinToString(": ")
         diff != null -> item.json.optString("short").ifEmpty { item.json.optString("what") }
         else -> item.json.optString("short").ifEmpty { code.orEmpty() }
     }
     val whole = room.opened[item.id] == true
-    val what = if ((code != null || beforehand) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
+    val what = if ((code != null || beforehand || server(item)) && !whole) visible(line, breaks = false).replace('\n', ' ') else ""
     val press = { room.opens(item.id, !whole, "a" + item.id) }
     Column {
         WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {

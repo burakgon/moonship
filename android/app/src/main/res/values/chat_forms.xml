@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a server an agent works with asks a person: a form to fill in, a yes or no, or a page to open. -->
+    <string name="form_decline">Decline</string>
+    <string name="form_accept">Accept</string>
+    <string name="form_fill">Fill In…</string>
+    <!-- In a field with nothing in it. -->
+    <string name="form_is_needed">Needed</string>
+    <string name="form_is_optional">Optional</string>
+    <!-- Leaves a field without an answer again; and another day or time than the one that is set. -->
+    <string name="form_none">None</string>
+    <string name="form_another">Change…</string>
+    <!-- Why a field cannot go as it stands. -->
+    <string name="form_needed">This is needed.</string>
+    <string name="form_no_number">This is no number.</string>
+    <string name="form_no_whole">Only a whole number fits here.</string>
+    <string name="form_min">At least %1$s.</string>
+    <string name="form_max">At most %1$s.</string>
+    <plurals name="form_least">
+        <item quantity="one">At least %1$d letter.</item>
+        <item quantity="other">At least %1$d letters.</item>
+    </plurals>
+    <plurals name="form_most">
+        <item quantity="one">At most %1$d letter.</item>
+        <item quantity="other">At most %1$d letters.</item>
+    </plurals>
+    <plurals name="form_few">
+        <item quantity="one">Choose at least %1$d.</item>
+        <item quantity="other">Choose at least %1$d.</item>
+    </plurals>
+    <plurals name="form_many">
+        <item quantity="one">Choose at most %1$d.</item>
+        <item quantity="other">Choose at most %1$d.</item>
+    </plurals>
+    <string name="form_no_email">This is no email address.</string>
+    <string name="form_no_address">This is no address.</string>
+    <!-- The line that stays of one. -->
+    <string name="form_filled">Filled in</string>
+    <string name="form_accepted">Accepted</string>
+    <string name="form_declined">Declined</string>
+    <!-- A page to open. -->
+    <string name="link_open_page">Open Page</string>
+    <string name="link_open_again">Open Again</string>
+    <string name="link_opened">Opened in your browser.</string>
+    <string name="link_was_opened">Opened</string>
+</resources>
