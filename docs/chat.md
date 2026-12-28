@@ -752,6 +752,11 @@ has no `turn`; a message sent into a running turn has it.
                                                     other here: the client draws them, or shows them as they are
                                                     (ADR-0054)
     thought {"text","ms"?,"open"?}
+                                                    What some of Claude's models say to the person between their steps
+                                                    comes as thinking, signed as such words: it is a `text` (0.51), a
+                                                    thought only while it streams, as nothing tells it from one before
+                                                    it is whole. The `set` that ends it has the same id and the other
+                                                    kind.
     step    {"verb":"read|search|edit|run|fetch|agent|ask|tool","title":"Edited","what":"src/render.rs","state":"doing|done|
             failed|stopped|refused","add"?,"del"?,"diff"?,"out"?,"cut"?,"exit"?,"ms"?,"short"?,"pictures"?,"why"?}
             `pictures` are those the agent looked at or a tool gave it, at most 20: [{"type","bytes","w","h"}], `type`

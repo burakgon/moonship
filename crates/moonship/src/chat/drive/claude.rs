@@ -6,6 +6,7 @@
 
 mod asking;
 pub mod cut;
+pub mod narration;
 mod parity;
 mod servers;
 pub(in crate::chat) mod tools;
@@ -30,6 +31,8 @@ struct Block {
     id: String,
     kind: &'static str,
     text: String,
+    /// What a thought is signed with, once it is whole.
+    signature: String,
     began: Instant,
 }
 
@@ -1059,12 +1062,15 @@ impl Claude {
                 };
                 let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
                 self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", kind).with("text", "").with("open", true)));
-                self.blocks.insert(id.clone(), Block { id, kind, text: String::new(), began: Instant::now() });
+                self.blocks.insert(id.clone(), Block { id, kind, text: String::new(), signature: String::new(), began: Instant::now() });
             }
             "content_block_delta" => {
                 let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
                 let delta = event.get("delta").cloned().unwrap_or_default();
                 let text = delta.str("text").or_else(|| delta.str("thinking")).unwrap_or_default();
+                if let (Some(block), Some(signature)) = (self.blocks.get_mut(&id), delta.str("signature")) {
+                    block.signature.push_str(signature);
+                }
                 if let Some(block) = self.blocks.get_mut(&id).filter(|_| !text.is_empty()) {
                     block.text.push_str(text);
                     self.events.push(Event::Grow { id, field: "text", text: text.to_owned() });
@@ -1072,7 +1078,10 @@ impl Claude {
             }
             "content_block_stop" => {
                 let id = format!("{}.{}", self.message, event.num("index").unwrap_or(0.0));
-                if let Some(block) = self.blocks.remove(&id) {
+                if let Some(mut block) = self.blocks.remove(&id) {
+                    if narration::narrates(&block.signature) {
+                        block.kind = "text";
+                    }
                     let mut item = J::obj().with("id", block.id.as_str()).with("kind", block.kind).with("text", block.text.as_str());
                     if block.kind == "thought" {
                         item.set("ms", block.began.elapsed().as_millis() as f64);
@@ -1158,7 +1167,8 @@ impl Claude {
                     }
                     let n = self.snapshots.entry(id.clone()).or_default();
                     *n += 1;
-                    let mut item = J::obj().with("id", format!("{id}.s{n}")).with("kind", if kind == "text" { "text" } else { "thought" }).with("text", text);
+                    let kind = said_as(kind, block);
+                    let mut item = J::obj().with("id", format!("{id}.s{n}")).with("kind", kind).with("text", text);
                     if let Some(inside) = &inside {
                         item.set("in", inside.as_str());
                         if kind == "text" {
@@ -2205,6 +2215,12 @@ pub(crate) fn filler(message: &J) -> bool {
     message.str("model") == Some("<synthetic>") && message.arr("content").iter().all(|b| b.str("text") == Some("No response requested."))
 }
 
+/// What a block of an answer's words is to the person, its kind being `text`
+/// or `thinking`: words to them, or a thought.
+pub(super) fn said_as(kind: &str, block: &J) -> &'static str {
+    if kind == "text" || block.str("signature").is_some_and(narration::narrates) { "text" } else { "thought" }
+}
+
 /// The tokens a conversation holds, from the usage of an answer: what its
 /// last request was given. Where the answer took more than one, as with an
 /// adviser asked on the way, the whole is the sum of them all.
@@ -2651,8 +2667,7 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
                             if words.trim().is_empty() || known_texts.contains(&words) {
                                 continue;
                             }
-                            let kind = if kind == "text" { "text" } else { "thought" };
-                            items.push(J::obj().with("id", format!("{id}.r{k}")).with("kind", kind).with("text", words));
+                            items.push(J::obj().with("id", format!("{id}.r{k}")).with("kind", said_as(kind, block)).with("text", words));
                         }
                         Some("tool_use") => {
                             let name = block.str("name").unwrap_or_default();
@@ -3059,6 +3074,32 @@ mod review_tests {
         let shown: Vec<Option<&str>> = question.arr("choices").iter().map(|choice| choice.str("preview")).collect();
         assert_eq!((shown[0], shown[2]), (Some("+--+\n|  |\n+--+"), None));
         assert!(shown[1].is_some_and(|p| p.len() > PREVIEW_MOST - 80 && p.len() < PREVIEW_MOST + 5 && p.ends_with("xxx\n…")));
+    }
+
+    /// What it says between its steps may come as thinking: a thought as long
+    /// as nothing tells it from one, and words, under the same id, once its
+    /// signature is there. A sub-agent's come whole.
+    #[test]
+    fn words_to_the_person_sent_as_thinking_are_words() {
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+        let event = |event: &str| format!(r#"{{"type":"stream_event","event":{event},"parent_tool_use_id":null}}"#);
+        let block = |words: &str, signature: &str, parent: &str| format!(r#"{{"type":"assistant","message":{{"id":"m1","content":[{{"type":"thinking","thinking":"{words}","signature":"{signature}"}}]}},"parent_tool_use_id":{parent}}}"#);
+        let (narration, thinking) = ("CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA=", "CAQSFQoQCBIYAjgBQgh0aGlua2luZxIBAA==");
+        claude.frame(&event(r#"{"type":"message_start","message":{"id":"m1"}}"#));
+        for (at, words, signature) in [(0, "Hm.", thinking), (1, "I run the tests.", narration)] {
+            claude.frame(&event(&format!(r#"{{"type":"content_block_start","index":{at},"content_block":{{"type":"thinking","thinking":"","signature":""}}}}"#)));
+            claude.frame(&event(&format!(r#"{{"type":"content_block_delta","index":{at},"delta":{{"type":"thinking_delta","thinking":"{words}"}}}}"#)));
+            claude.frame(&event(&format!(r#"{{"type":"content_block_delta","index":{at},"delta":{{"type":"signature_delta","signature":"{signature}"}}}}"#)));
+            // Whole before its end, as it may come.
+            claude.frame(&block(words, signature, "null"));
+            claude.frame(&event(&format!(r#"{{"type":"content_block_stop","index":{at}}}"#)));
+        }
+        claude.frame(&block("I look at the parser.", narration, "\"toolu_1\""));
+        let told: Vec<String> = claude.events().into_iter().filter_map(|e| match e {
+            Event::Set(item) => Some(format!("{}{} {} {}{}", if item.flag("open") { "~" } else { "" }, item.str("kind")?, item.str("id")?, item.str("text")?, if item.get("ms").is_some() { ", timed" } else { "" })),
+            _ => None,
+        }).collect();
+        assert_eq!(told, ["~thought m1.0 ", "thought m1.0 Hm., timed", "~thought m1.1 ", "text m1.1 I run the tests.", "text m1.s1 I look at the parser."]);
     }
 
     /// What a sub-agent runs in another folder, or in a copy of the project,

@@ -799,6 +799,11 @@ impl Pi {
                     let item = self.whole(id, kind, all);
                     self.events.push(Event::Set(item));
                 }
+                // Only now is it known what of it was no thought.
+                for (at, part) in message.arr("content").iter().enumerate().filter(|(_, part)| file::narrates(part)) {
+                    let words = J::obj().with("id", format!("th-{}-{}-{at}", self.nonce, self.answers)).with("kind", "text").with("text", part.str("thinking").unwrap_or_default());
+                    self.events.push(Event::Set(words));
+                }
                 if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
                     self.current = Some(format!("{provider}/{model}"));
                 }
@@ -1549,6 +1554,31 @@ mod tests {
         let card = items.iter().find(|i| i.str("kind") == Some("ask")).unwrap();
         assert_eq!(card.arr("questions").first().map(|q| q.arr("choices").len()), Some(1));
         assert!(items.iter().any(|i| i.str("tone") == Some("warn") && i.str("text") == Some("Saved")));
+    }
+
+    /// What one of Claude's models says between its steps comes as thinking
+    /// here too.
+    #[test]
+    fn words_to_the_person_sent_as_thinking_are_words_once_the_answer_is_whole() {
+        let mut p = pi();
+        for line in [
+            r#"{"type":"message_start","message":{"role":"assistant","content":[]}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_start","contentIndex":0}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":0,"delta":"Hm."}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":0,"content":"Hm."}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":1,"delta":"I run the tests."}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":1,"content":"I run the tests."}}"#,
+            r#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Hm.","thinkingSignature":"CAQSFQoQCBIYAjgBQgh0aGlua2luZxIBAA=="},{"type":"thinking","thinking":"I run the tests.","thinkingSignature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="}],"stopReason":"toolUse"}}"#,
+        ] {
+            p.line(line);
+        }
+        let mut last: Vec<(String, String)> = Vec::new();
+        for item in sets(&p.events()).iter().filter(|item| item.str("text").is_some_and(|text| !text.is_empty())) {
+            let (id, kind) = (item.str("id").unwrap().to_owned(), item.str("kind").unwrap().to_owned());
+            last.retain(|(known, _)| *known != id);
+            last.push((id, kind));
+        }
+        assert_eq!(last.iter().map(|(_, kind)| kind.as_str()).collect::<Vec<_>>(), ["thought", "text"], "{last:?}");
     }
 
     #[test]

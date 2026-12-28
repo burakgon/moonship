@@ -991,7 +991,7 @@ impl Transcript {
                     let (row, thought) = (format!("r-{uuid}.{k}"), kind == "thinking");
                     let (id, words) = self.written_as(&row, thought, words).unwrap_or_else(|| (row, words.to_owned()));
                     if !words.trim().is_empty() {
-                        self.set(J::obj().with("id", id).with("kind", if thought { "thought" } else { "text" }).with("text", words).with("turn", turn.as_str()));
+                        self.set(J::obj().with("id", id).with("kind", super::claude::said_as(kind, block)).with("text", words).with("turn", turn.as_str()));
                     }
                 }
                 Some("tool_use") => self.tool_use(block, &turn, when),
@@ -1665,6 +1665,23 @@ mod tests {
             again.line(row.as_bytes());
         }
         assert_eq!(came_of(&mut again), ["user u-u1 Go", "turn begins", "text w-t.0.1 I look at it."]);
+    }
+
+    /// What it says between its steps may come as thinking: nothing tells it
+    /// from a thought before it is written down, signed as words.
+    #[test]
+    fn words_to_the_person_sent_as_thinking_are_words() {
+        let signed = |words: &str, signature: &str| format!(r#"{{"type":"thinking","thinking":"{words}","signature":"{signature}"}}"#);
+        let (narration, thinking) = ("CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA=", "CAQSFQoQCBIYAjgBQgh0aGlua2luZxIBAA==");
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.line(person("u1", "Go").as_bytes());
+        flows(&mut reader, "t.0", r#"[[0,"Hm.","thought"],[1,"Run the setup script","thought"]]"#);
+        reader.line(claude("a1", &signed("Hm.", thinking), "null").as_bytes());
+        reader.line(claude("a2", &signed("Run the setup script in your terminal.", narration), "null").as_bytes());
+        // And one of a request that nobody saw as it was written.
+        reader.line(claude("a3", &signed("Şimdi testleri çalıştırıyorum.", narration), "null").as_bytes());
+        let all = came_of(&mut reader);
+        assert_eq!(all[2..], ["~thought w-t.0.0 Hm.", "~thought w-t.0.1 Run the setup script", "thought w-t.0.0 Hm.", "text w-t.0.1 Run the setup script in your terminal.", "text r-a3.0 Şimdi testleri çalıştırıyorum."]);
     }
 
     /// The line may come behind the transcript, or begin in the middle.

@@ -235,7 +235,8 @@ impl Said {
                         "thinking" => {
                             let text = part.str("thinking").unwrap_or_default();
                             if !text.trim().is_empty() {
-                                let item = J::obj().with("id", format!("r-{id}.{k}")).with("kind", "thought").with("text", text);
+                                let kind = if narrates(part) { "text" } else { "thought" };
+                                let item = J::obj().with("id", format!("r-{id}.{k}")).with("kind", kind).with("text", text);
                                 let item = self.in_turn(item);
                                 self.items.push(item);
                             }
@@ -332,6 +333,12 @@ impl Said {
 /// What a command run with `!!` says while it runs and once it ran: Pi
 /// reads none of its output.
 pub const UNREAD: (&str, &str) = ("Running, kept from Pi", "Ran, kept from Pi");
+
+/// Whether a part of an answer is thinking whose words are to the person, as
+/// some of Claude's models send what they say between their steps.
+pub fn narrates(part: &J) -> bool {
+    part.str("type") == Some("thinking") && part.str("thinkingSignature").is_some_and(crate::chat::narrates)
+}
 
 /// The words of a message: its text, or its text parts one after another.
 pub fn words(content: Option<&J>) -> String {
@@ -991,7 +998,7 @@ mod tests {
             r#"{"type":"model_change","id":"a1","parentId":null,"timestamp":"2026-12-19T10:00:00.100Z","provider":"anthropic","modelId":"claude-sonnet-4"}"#,
             r#"{"type":"message","id":"a2","parentId":"a1","timestamp":"2026-12-19T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Fix the list ğüşiöç"}],"timestamp":1}}"#,
             "not json",
-            r#"{"type":"message","id":"a3","timestamp":"2026-12-19T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Look first."},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"cd /tmp/orbit && ls"}}],"stopReason":"toolUse","provider":"anthropic","model":"claude-sonnet-4"}}"#,
+            r#"{"type":"message","id":"a3","timestamp":"2026-12-19T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Look first."},{"type":"thinking","thinking":"I look at the list.","thinkingSignature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="},{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"cd /tmp/orbit && ls"}}],"stopReason":"toolUse","provider":"anthropic","model":"claude-sonnet-4"}}"#,
             r#"{"type":"message","id":"a4","timestamp":"2026-12-19T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"a\nb"}],"isError":false}}"#,
             r#"{"type":"message","id":"a5","timestamp":"2026-12-19T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"stopReason":"stop"}}"#,
             r#"{"type":"session_info","id":"a6","timestamp":"2026-12-19T10:00:05.000Z","name":"List fix"}"#,
@@ -1013,6 +1020,7 @@ mod tests {
                 ("u-a2", "user"),
                 ("t-a2", "turn"),
                 ("r-a3.0", "thought"),
+                ("r-a3.1", "text"),
                 ("st-call_1", "step"),
                 ("st-call_1", "step"),
                 ("r-a5.0", "text"),
@@ -1024,10 +1032,10 @@ mod tests {
             ]
         );
         assert_eq!(items[0].str("text"), Some("Fix the list ğüşiöç"));
-        assert_eq!((items[4].str("state"), items[4].str("out"), items[4].str("short")), (Some("done"), Some("a\nb"), Some("ls")));
-        assert_eq!((items[6].str("end"), items[6].num("ms")), (Some("done"), Some(3000.0)));
-        assert!(items[9].str("text").is_some_and(|t| t.contains("Sign in with pi")));
-        assert_eq!(items[10].str("end"), Some("failed"));
+        assert_eq!((items[5].str("state"), items[5].str("out"), items[5].str("short")), (Some("done"), Some("a\nb"), Some("ls")));
+        assert_eq!((items[7].str("end"), items[7].num("ms")), (Some("done"), Some(3000.0)));
+        assert!(items[10].str("text").is_some_and(|t| t.contains("Sign in with pi")));
+        assert_eq!(items[11].str("end"), Some("failed"));
         assert_eq!((said.model.as_deref(), said.title.as_deref()), (Some("anthropic/claude-sonnet-4"), Some("List fix")));
     }
 

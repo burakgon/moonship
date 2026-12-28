@@ -103,7 +103,15 @@ fn claude_said(record: &J) -> Option<Said> {
     }
     let text = match record.get("message")?.get("content")? {
         J::Str(text) => text.clone(),
-        J::Arr(parts) => parts.iter().filter(|part| part.str("type") == Some("text")).filter_map(|part| part.str("text")).collect::<Vec<_>>().join("\n"),
+        // Its words between the steps may come as thinking.
+        J::Arr(parts) => {
+            let words = |part: &J| match part.str("type")? {
+                "text" => part.str("text").map(str::to_owned),
+                "thinking" if part.str("signature").is_some_and(crate::chat::narrates) => part.str("thinking").map(str::to_owned),
+                _ => None,
+            };
+            parts.iter().filter_map(words).collect::<Vec<_>>().join("\n")
+        }
         _ => return None,
     };
     let shown = text.trim_start();
@@ -646,6 +654,7 @@ mod tests {
         let one = |you: bool, text: &str| Some((you, text.to_owned(), String::new()));
         assert_eq!(said(claude_said, r#"{"type":"user","message":{"role":"user","content":"Find the bug"}}"#), one(true, "Find the bug"));
         assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Found it"},{"type":"tool_use","name":"Read"}]}}"#), one(false, "Found it"));
+        assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"I run the tests.","signature":"CAQSFgoRCBIYAjgBQgluYXJyYXRpb24SAQA="}]}}"#), one(false, "I run the tests."));
         assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#), None);
         assert_eq!(said(claude_said, r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#), None);
         assert_eq!(said(claude_said, r#"{"type":"user","isMeta":true,"message":{"content":"Caveat"}}"#), None);

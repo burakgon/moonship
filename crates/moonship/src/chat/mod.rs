@@ -27,7 +27,7 @@ pub(crate) use drive::open;
 /// What an agent that is given words alone is told of a file.
 pub(crate) use drive::path_words;
 /// What speaks with Codex's shared server, which `usage` asks too.
-pub(crate) use drive::claude::filler;
+pub(crate) use drive::claude::{filler, narration::narrates};
 /// The words of a message as Pi writes it down.
 pub(crate) use drive::pi::file::words;
 /// What stands in the field of Claude Code's prompt, as its screen shows it.
