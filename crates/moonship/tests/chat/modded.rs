@@ -719,7 +719,8 @@ fn a_plan_is_sent_back_without_a_key_and_started_on_with_one_and_never_over_what
     let told = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"3","words":"Sooner"}}"#)).join("\n");
     assert!(told.contains(r#""ok":true"#), "{told}\n{}", log(&ms));
     let after = told + &client.until(|l| l.contains(r#""end":"done""#)).join("\n");
-    assert!(after.contains(&format!(r#"{{"id":"{ask}-words","kind":"user","text":"Sooner""#)) && !after.contains(r#""id":"toolu_"#), "{after}");
+    let said = item(&after, &format!("{ask}-words")).unwrap_or_else(|| panic!("{after}"));
+    assert!(said.contains(r#""kind":"user""#) && said.contains(r#""text":"Sooner""#) && after.matches(r#""text":"Sooner""#).count() == 1 && !after.contains(r#""id":"toolu_"#), "{after}");
     assert!(after.contains("the user said:\\nSooner"), "{after}");
     logged_once(&ms, "mod sends back");
     assert_eq!(chose(&ms), 0, "{}", log(&ms));

@@ -51,6 +51,12 @@ pub(super) fn began_with(ms: &Moonship) -> String {
     log(ms).lines().find_map(|l| l.strip_prefix("interactive ")).unwrap().to_owned()
 }
 
+/// Whether `lines` tell the first message or its answer; what the conversation
+/// is called has the same words.
+fn tells_again(lines: &str) -> bool {
+    lines.contains(r#""text":"begun in the terminal""#) || lines.contains("Terminal answer to: begun in the terminal")
+}
+
 #[test]
 fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
     let ms = agents();
@@ -68,7 +74,7 @@ fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
     assert!(all.contains(r#""going":"back""#) && all.contains(r#""gone":["#), "{all}");
     assert!(all.contains("Went back to before “the second”.") && all.contains(r#""action":{"id":"undo","name":"Undo"}"#), "{all}");
     // Nothing that stayed is told again, and nobody says a new one began.
-    assert!(!all.contains("begun in the terminal") && !all.contains("A new conversation began"), "{all}");
+    assert!(!tells_again(&all) && !all.contains("A new conversation began"), "{all}");
     assert_eq!(sessions(&ms), [new.as_str()], "{}", log(&ms));
     assert!(log(&ms).contains(&format!("resume {new}\n")), "{}", log(&ms));
     shows(&ms, &id, "❯ half a thought");
@@ -82,7 +88,7 @@ fn a_conversation_goes_back_in_its_terminal_and_undo_opens_the_one_it_was() {
     assert!(answer.contains(&format!(r#""ok":true,"session":"{old}""#)), "{undone:#?}");
     let undone = undone.join("\n");
     assert_eq!(message(&undone, "the second"), message(&first, "the second"));
-    assert!(undone.contains("Terminal answer to: the third") && !undone.contains("begun in the terminal") && !undone.contains("A new conversation began"), "{undone}");
+    assert!(undone.contains("Terminal answer to: the third") && !tells_again(&undone) && !undone.contains("A new conversation began"), "{undone}");
     assert_eq!(sessions(&ms), [new.as_str(), old.as_str()]);
     // Nothing was said in the copy: it is not left in Claude Code's list.
     assert!(!transcript(&ms, &new).exists() && transcript(&ms, &old).exists());

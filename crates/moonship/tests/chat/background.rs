@@ -306,8 +306,8 @@ fn a_chat_takes_its_conversation_back_from_the_background_with_all_that_was_said
     assert!(!back.contains("A new conversation began") && !back.contains("does not say which"), "{back}");
     logged(&ms, &format!("stopped {job}"));
     let told = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
-    for words in ["\"first in the chat\"", "\"said in the terminal\"", "\"said in the background\""] {
-        assert_eq!(told.matches(words).count(), 1, "{words} in {told}");
+    for words in ["first in the chat", "said in the terminal", "said in the background"] {
+        assert_eq!(told.matches(&format!(r#""text":"{words}""#)).count(), 1, "{words} in {told}");
     }
     send(&mut client, "and on in the chat");
     let turn = quiet(&mut client);
@@ -342,8 +342,8 @@ fn a_chat_opened_again_goes_on_with_what_its_conversation_became_in_the_backgrou
         client.until(|l| l.contains("Terminal answer to: said in the background"));
     }
     let told = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
-    for words in ["\"first in the chat\"", "\"said in the background\""] {
-        assert_eq!(told.matches(words).count(), 1, "{words} in {told}");
+    for words in ["first in the chat", "said in the background"] {
+        assert_eq!(told.matches(&format!(r#""text":"{words}""#)).count(), 1, "{words} in {told}");
     }
     send(&mut client, "and on in the chat");
     quiet(&mut client);

@@ -1148,6 +1148,8 @@ fn a_message_that_is_never_written_down_is_unsure_until_it_is() {
     client.ask(r#"{"do":"send","text":"/model"}"#);
     client.until(|l| l.contains("Claude Code shows this in the Terminal."));
     ms.ok(&["write", &id, "\x1b"]);
+    // Its list is gone by then: a Return would choose from it.
+    shows(&ms, &id, "  ⎿  Kept model as Haiku 5.5");
     records(&ms, "late", &[user("u-late", "held somewhere", "04:00")]);
     say(&ms, &id, "append late", "appended", 1);
     let lines = client.until(|l| l.contains(&format!(r#""id":"{mine}""#)) && l.contains(r#""state":"sent""#)).join("\n");
@@ -1652,7 +1654,7 @@ fn the_terminal_s_status_says_whether_it_works_with_or_without_a_turn_written_do
     // moment after Return.
     say(&ms, &id, "status working", "told", 1);
     let working = client.until(|l| l.contains(r#""state":{"phase":"working""#)).pop().unwrap();
-    assert!(working.contains(r#""stop","anew","move","change","together","draft","instead","fork-check","status","kin","brief","export","memory","servers","agents","rules","name","account","computer"]"#), "{working}");
+    assert!(but_options(&working).contains(r#""stop","anew","move","change","together","draft","instead","fork-check","status","kin","brief","export","memory","servers","agents","rules","name","account","computer"]"#), "{working}");
     let stop = client.ask(r#"{"do":"stop"}"#);
     assert!(stop.contains(r#""ok":true"#), "{stop}");
     client.until(|l| l.contains(r#""state":{"phase":"quiet""#));
@@ -1812,8 +1814,8 @@ fn a_session_left_to_the_background_and_opened_again_shows_what_was_said_and_tak
     // It has a transcript now, which begins with a copy: nothing stands twice.
     let (_, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
-    for words in ["\"begun in the terminal\"", "\"from the chat\""] {
-        assert_eq!(first.matches(words).count(), 1, "{words} in {first}");
+    for words in ["begun in the terminal", "from the chat"] {
+        assert_eq!(first.matches(&format!(r#""text":"{words}""#)).count(), 1, "{words} in {first}");
     }
     // Begun anew there, nothing of it is left.
     let mut client = Client::reach(&ms, &id).0;
