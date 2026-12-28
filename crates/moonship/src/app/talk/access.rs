@@ -54,16 +54,8 @@ pub fn shut(option: &J) -> bool {
     option.flag("locked") || option.str("why").is_some()
 }
 
-/// Whether the agent of a chat does everything unasked as it is now, also what
-/// reaches the web. While it plans it does not, whatever it goes back to.
-pub fn is_full(state: &J) -> bool {
-    let mode = state.arr("options").iter().find(|option| option.str("id") == Some("mode"));
-    let holds = |mode: &J| {
-        let value = mode.str("value")?;
-        mode.arr("choices").iter().find(|choice| choice.str("id") == Some(value)).and_then(|choice| choice.str("access")).map(|access| access == "full")
-    };
-    mode.and_then(holds).unwrap_or(false)
-}
+/// Whether it does everything unasked, as its chat's program sees that too.
+pub use crate::chat::is_full;
 
 /// What the chip says of planning first while it holds, after the one it
 /// goes back to, as the phones say it.

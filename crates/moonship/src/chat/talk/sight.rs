@@ -75,6 +75,8 @@ pub(super) struct Marks {
     met: Option<Met>,
     went: Went,
     verb: u8,
+    /// The page of a server's tool: it stays, whatever was said after it.
+    page: bool,
 }
 
 impl Marks {
@@ -97,7 +99,7 @@ impl Marks {
         let verb = VERBS.iter().position(|verb| *verb == says("verb")).unwrap_or(VERBS.len()) as u8;
         let back = item.num("began").zip(item.num("ms")).map(|(began, ms)| began + ms).filter(|_| kind == "step" && !goes && item.flag("background") && !inside);
         let lies = item.str("in").map_or(0, Marks::lies_in);
-        Marks { inside, lies, stays, goes, joins: kind == "turn" && item.get(JOINS).is_some(), back, met: met(item), went, verb }
+        Marks { inside, lies, stays, goes, joins: kind == "turn" && item.get(JOINS).is_some(), back, met: met(item), went, verb, page: kind == "text" && !inside && item.get("app").is_some() }
     }
 
     /// A sub-agent's step.
@@ -120,6 +122,8 @@ impl Marks {
 /// there, as a thought.
 fn met(item: &J) -> Option<Met> {
     Some(match (item.str("kind")?, item.str("verb")) {
+        // What a server showed is none of the agent's words.
+        ("text", _) if item.get("app").is_some() => return None,
         ("text", _) => Met::Words(Words::of(item.str("text").unwrap_or_default())),
         // One that was not read says nothing of what came next.
         ("user", _) if !item.flag("unread") && matches!(item.str("state"), Some("sent" | "sending" | "unsure") | None) => Met::Message,
@@ -204,7 +208,10 @@ fn landed(step: &J) -> bool {
 pub(super) fn keeps(own: &[(usize, Marks)]) -> Vec<usize> {
     let met: Vec<(usize, Met)> = own.iter().filter_map(|(index, marks)| Some((*index, marks.met?))).collect();
     let all: Vec<Met> = met.iter().map(|(_, met)| *met).collect();
-    replies::stay(&all).into_iter().map(|at| met[at].0).collect()
+    let pages = own.iter().filter(|(_, marks)| marks.page).map(|(index, _)| *index);
+    let mut stay: Vec<usize> = replies::stay(&all).into_iter().map(|at| met[at].0).chain(pages).collect();
+    stay.sort_unstable();
+    stay
 }
 
 /// What the own items of a turn come to, or of several.

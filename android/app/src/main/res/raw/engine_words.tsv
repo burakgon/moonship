@@ -2705,3 +2705,11 @@ Context compacted while you were away.	Bağlam siz yokken özetlendi.
 Context compacted while you were away: %1$s → %2$s tokens.	Bağlam siz yokken özetlendi: %1$s → %2$s token.
 The disk is nearly full: %s left.	Disk neredeyse dolu: %s kaldı.
 What the agent writes and builds fails once it is.	Dolduğunda ajanın yazdıkları ve derledikleri başarısız olur.
+The page asks for it, not the agent.	Bunu ajan değil, sayfa istiyor.
+The page that %s showed asks for it, not the agent.	Bunu ajan değil, %s aracının gösterdiği sayfa istiyor.
+Allow in This Chat	Bu Sohbette İzin Ver
+It works there already.	Zaten orada çalışıyor.
+It is ready already.	Zaten hazır.
+It could not be cancelled.	İptal edilemedi.
+Cancelled.	İptal edildi.
+Look at the computer.	Bilgisayara bakın.

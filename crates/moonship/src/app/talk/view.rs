@@ -615,6 +615,9 @@ pub enum Want {
     /// The list of MCP servers of the chat's computer: at a server of it, or
     /// where one is added.
     Servers(Option<String>),
+    /// What came of a call of a page: the page's number as it is open, that
+    /// of the call in it, and what it is told.
+    PageTold(u32, f64, J),
     /// The pull request its agent opened, by its address.
     Pull(u32, String),
     /// A file its agent changed, by the name the agent gave it.
@@ -1181,7 +1184,8 @@ impl Talk {
             self.pages.renew(changed.other);
             self.messages = Default::default();
             self.find.iter_mut().for_each(super::find::Find::renew);
-            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "visual" | "find")));
+            self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "visual" | "find" | "page-tool")));
+            self.page_calls_over();
             self.pictures.renew();
             self.cache.pace = Default::default();
             super::takeback::opened(self);

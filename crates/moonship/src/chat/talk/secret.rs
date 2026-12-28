@@ -268,6 +268,7 @@ impl Talk {
         for card in &mut self.secrets.open {
             card.waits.retain(|waits| !keys.contains(waits));
         }
+        self.pages_left(keys);
     }
 
     /// Closes each card that is over: withdrawn with its turn, its time

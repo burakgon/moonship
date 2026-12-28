@@ -122,6 +122,11 @@ impl Viewer {
             // As a press beside it has it in front.
             Some(Asks::Front(terminal)) if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) => self.look_at(view, terminal),
             Some(Asks::Front(_)) | None => {}
+            Some(Asks::Tool { terminal, spot, page, call, asks }) => {
+                let route = self.connection.clone();
+                self.talks.page_calls(&route, terminal, (spot, page, call), &asks);
+                self.chat_wants(view);
+            }
         }
     }
 

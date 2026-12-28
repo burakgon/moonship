@@ -47,6 +47,13 @@ pub fn is_for_pages(tool: &J) -> bool {
     whose.is_some_and(|whose| matches!(whose, J::Arr(all) if !all.is_empty() && !all.iter().any(|one| one.as_str() == Some("model"))))
 }
 
+/// Whether the pages of its server may call `tool`: any may, but one that is
+/// there for the agent alone.
+pub fn is_open_to_pages(tool: &J) -> bool {
+    let whose = tool.get("_meta").and_then(|meta| meta.get("ui")).and_then(|ui| ui.get("visibility"));
+    whose.is_none_or(|whose| matches!(whose, J::Arr(all) if all.is_empty() || all.iter().any(|one| one.as_str() == Some("app"))))
+}
+
 /// The page at `address` in what a server answered as it was read.
 fn page(read: &J, address: &str) -> Option<String> {
     let of = read.arr("contents").iter().find(|of| of.str("uri").is_none_or(|uri| uri == address))?;
@@ -126,7 +133,7 @@ pub fn sweep(list: &List) {
 
 /// An agent's name for a server or a tool: some write another sign for what
 /// is no letter, digit or hyphen in it.
-fn called(name: &str) -> String {
+pub(super) fn called(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c.to_ascii_lowercase() } else { '_' }).collect()
 }
 
@@ -178,8 +185,9 @@ mod tests {
         }
         assert!(is_for_pages(&read(r#"{"_meta":{"ui":{"visibility":["app"]}}}"#)));
         for theirs in [r#"{"_meta":{"ui":{"visibility":["model","app"]}}}"#, r#"{"_meta":{"ui":{}}}"#, "{}"] {
-            assert!(!is_for_pages(&read(theirs)), "{theirs}");
+            assert!(!is_for_pages(&read(theirs)) && is_open_to_pages(&read(theirs)), "{theirs}");
         }
+        assert!(!is_open_to_pages(&read(r#"{"_meta":{"ui":{"visibility":["model"]}}}"#)));
     }
 
     #[test]

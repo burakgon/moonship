@@ -27,7 +27,7 @@ use crate::app::card::{Paint, tint};
 use crate::app::renderer::{Align, Mark};
 use crate::app::webs::{self, Looks, Sheet, Spot, Want};
 use crate::app::{glyphs::Style, icons::Icon, sidebar::Rect, theme::Theme};
-use crate::chat::visuals;
+use crate::chat::{js::J, visuals};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -356,7 +356,7 @@ impl Talk {
                 let (Some(at), Some(here), Some(spot)) = (place_of(deco, (x, y), frame.scale), self.pages.places.here.get(&shown.file), self.pages.places.spot(&row.id, shown.at)) else { continue };
                 let far = (at.y - middle).max(middle - at.y - at.height).max(0);
                 let seen = at.within(Rect { y, height: px(row.height), ..feed }).within(feed).height > 0;
-                webs::want(Want { spot: spot.number(), sheet: here.sheet.clone(), terminal: self.terminal, at, scale: frame.scale, far, seen });
+                webs::want(Want { spot: spot.number(), sheet: here.sheet.clone(), terminal: self.terminal, at, scale: frame.scale, far, seen, calls: self.conv.get(&row.id).is_some_and(|item| item.j.get("app").is_some()) });
             }
         }
     }
@@ -372,6 +372,38 @@ impl Talk {
         if let Some(spot) = self.pages.places.spot(item, shown.at) {
             spot.again();
         }
+    }
+
+    /// The page at `spot` calls a tool of the server that brought it: the
+    /// chat's program has that done where it is allowed.
+    pub(in crate::app) fn page_calls(&mut self, spot: u32, page: u32, call: f64, asks: &J) {
+        let item = self.pages.places.spots.iter().find(|(_, of)| of.number() == spot).map(|((item, _), _)| item.clone());
+        let item = item.filter(|item| self.conv.ready && self.lost.is_none() && self.conv.get(item).is_some_and(|item| item.j.get("app").is_some()));
+        let Some(item) = item else { return self.page_calls_told(page, call, Err("This chat cannot be reached now.")) };
+        let request = J::obj().with("do", "page-tool").with("id", item).with("tool", asks.str("tool").unwrap_or_default()).with("given", asks.get("given").cloned().unwrap_or_default());
+        let key = self.ask(request);
+        self.pages.calls.insert(key, (page, call));
+    }
+
+    /// What the program answered the request `key` of a page.
+    pub(super) fn page_call_told(&mut self, key: &str, answer: &J) {
+        let Some((page, call)) = self.pages.calls.remove(key) else { return };
+        self.page_calls_told(page, call, answer.get("result").ok_or_else(|| answer.str("error").unwrap_or("The tool gave nothing.")));
+    }
+
+    /// The program begins anew, and answers none of what it was asked before.
+    pub(super) fn page_calls_over(&mut self) {
+        for (_, (page, call)) in std::mem::take(&mut self.pages.calls) {
+            self.page_calls_told(page, call, Err("The chat began anew before this was answered."));
+        }
+    }
+
+    fn page_calls_told(&mut self, page: u32, call: f64, told: Result<&J, &str>) {
+        let told = match told {
+            Ok(result) => J::obj().with("result", result.clone()),
+            Err(why) => J::obj().with("error", why),
+        };
+        self.wants.push(super::view::Want::PageTold(page, call, told));
     }
 
     /// The place of a page, for the press that the window hands on to it.

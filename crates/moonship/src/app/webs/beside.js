@@ -3,8 +3,10 @@
 // page's scripts reaches it. It keeps the page in the colors of the window, and
 // tells how high the page is, that it changed, when it has come to rest, which
 // way what is under the pointer can be scrolled, whether something in it takes
-// what is typed, and which link somebody pressed.
-(theme => {
+// what is typed, and which link somebody pressed. Of a page an MCP server
+// brought (`calls`) it hands on what that asks of its server, and gives back
+// what came of it (`chat/visuals/apps.js`).
+((theme, calls) => {
     // The view's own document has the page in its one frame. Where no script
     // may run, it has it in the words of its body instead (`large::around`),
     // and the frame is made of them here.
@@ -170,7 +172,20 @@
         });
     });
 
+    // Taking it says that it is handed on. The words are the page's own: who
+    // hears them looks at each.
+    if (calls) document.addEventListener("moonship-asks", event => {
+        const asks = typeof event.detail === "string" ? JSON.parse(event.detail) : null;
+        if (!asks) return;
+        event.preventDefault();
+        if (!asks.hello) say({ asks });
+    }, true);
+
     globalThis.moonship = {
+        // What came of a call.
+        answers(told) {
+            document.dispatchEvent(new CustomEvent("moonship-answers", { detail: told }));
+        },
         // The window has other colors now.
         theme(next) {
             theme = next;

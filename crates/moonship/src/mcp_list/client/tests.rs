@@ -47,6 +47,10 @@ const KEY: &str = "lin_ofTheShell99";
 /// The try of `server`, begun by its own command, and at an address by one
 /// that tells its headers as `moonship mcp headers` does.
 fn tried(server: &Server, within: Within, proxy: Option<&str>) -> Tried {
+    around(proxy, |around| tried_within(server, around, within))
+}
+
+fn around<T>(proxy: Option<&str>, does: impl FnOnce(&Around) -> T) -> T {
     let variable = |name: &str| match name {
         "SHELL_KEY" => Some(KEY.to_owned()),
         "http_proxy" => proxy.map(str::to_owned),
@@ -69,7 +73,26 @@ fn tried(server: &Server, within: Within, proxy: Option<&str>) -> Tried {
         command.current_dir(std::env::temp_dir());
         command
     };
-    tried_within(server, &Around { has: &has, variable: &variable }, within)
+    does(&Around { has: &has, variable: &variable })
+}
+
+#[test]
+fn a_page_calls_the_tools_of_its_server_that_are_there_for_it_one_after_another() {
+    let folder = Folder::new();
+    let (script, log) = (folder.put("server.pl", include_str!("server.pl")), folder.put("log", ""));
+    let server = server(Runs::Command(["perl", &script, "calls", &log].map(str::to_owned).to_vec()), &[("THE_KEY", "$SHELL_KEY")]);
+    let by = |n: u64| J::obj().with("by", n);
+    let calls = [("add", by(2)), ("add", by(3)), ("drop", J::obj()), ("add", J::obj()), ("look", J::obj()), ("add", by(1))];
+    let told = around(None, |around| pages::tests::each(&server, around, READY, &calls));
+    let now = |at: usize| told[at].as_ref().unwrap().get("structuredContent").and_then(|given| given.num("now"));
+    // It is one server for both, and another one after it ended.
+    assert_eq!((now(0), now(1), now(5)), (Some(2.), Some(5.), Some(1.)));
+    assert_eq!(told[2], Err("one has no tool drop for its pages.".into()));
+    let why = |at: usize| told[at].clone().unwrap_err();
+    assert!(why(3).starts_with("By how much, ") && !why(3).contains(KEY), "{}", why(3));
+    assert!(why(4).starts_with("one: It ended"), "{}", why(4));
+    let begun = std::fs::read_to_string(&log).unwrap().lines().filter(|line| line.starts_with("pid ")).count();
+    assert!((2..=4).contains(&begun), "{begun}");
 }
 
 /// The try of the program that is as `how` says: what it found, each method

@@ -2330,6 +2330,7 @@ impl Viewer {
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
                 super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
                 super::talk::Want::PressPage(spot) => self.press_drawn(view, spot),
+                super::talk::Want::PageTold(page, call, told) => self.webs.tells(page, call, told),
             }
         }
         self.aloud_folds();

@@ -2706,3 +2706,11 @@
 "Context compacted while you were away: %1$@ → %2$@ tokens." = "Bağlam siz yokken özetlendi: %1$@ → %2$@ token.";
 "The disk is nearly full: %@ left." = "Disk neredeyse dolu: %@ kaldı.";
 "What the agent writes and builds fails once it is." = "Dolduğunda ajanın yazdıkları ve derledikleri başarısız olur.";
+"The page asks for it, not the agent." = "Bunu ajan değil, sayfa istiyor.";
+"The page that %@ showed asks for it, not the agent." = "Bunu ajan değil, %@ aracının gösterdiği sayfa istiyor.";
+"Allow in This Chat" = "Bu Sohbette İzin Ver";
+"It works there already." = "Zaten orada çalışıyor.";
+"It is ready already." = "Zaten hazır.";
+"It could not be cancelled." = "İptal edilemedi.";
+"Cancelled." = "İptal edildi.";
+"Look at the computer." = "Bilgisayara bakın.";

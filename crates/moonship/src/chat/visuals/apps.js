@@ -1,10 +1,12 @@
 // What a page of an MCP server finds around it, from before anything of its
 // own: it speaks with whatever holds it by messages to its parent, and this
 // answers in the parent's place, in the page itself. It gives the page what
-// its tool was given and what that gave. Nothing goes out of the page: it
-// calls no tool and reads no file from here, and says so to what asks.
+// its tool was given and what that gave. One thing goes out of the page: that
+// it calls a tool of its server, said in an event that whoever draws the page
+// takes, or does not. Then it can do no more than look, and is told so.
 ((name, version, call) => {
     const PROTOCOL = "2026-01-26";
+    const NOT_HERE = "This page shows what its tool gave. It cannot reach its server from here: ask the agent.";
     const tell = message => setTimeout(() => {
         const event = new MessageEvent("message", { data: structuredClone(message), origin: "null" });
         // Pages hear their parent alone.
@@ -40,7 +42,20 @@
             toolInfo: { tool: { name, inputSchema: { type: "object" } } },
         };
     };
-    let begun = false, given = "";
+    let begun = false, given = "", last = 0;
+    // Asks whoever draws the page. False where nobody does that.
+    const outside = asks => {
+        const event = new CustomEvent("moonship-asks", { cancelable: true, detail: JSON.stringify(asks) });
+        document.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    const waits = new Map();
+    document.addEventListener("moonship-answers", event => {
+        const { id, result, error } = JSON.parse(event.detail);
+        const does = waits.get(id);
+        waits.delete(id);
+        does?.(result, error);
+    });
     const looks = () => JSON.stringify([around().theme, around().styles]);
     const asks = (id, method, params) => {
         const answer = result => tell({ jsonrpc: "2.0", id, result });
@@ -48,11 +63,18 @@
         switch (method) {
             case "ui/initialize":
                 given = looks();
-                return answer({ protocolVersion: PROTOCOL, hostInfo: { name: "moonship", version }, hostCapabilities: { logging: {}, sandbox: {} }, hostContext: around() });
+                return answer({ protocolVersion: PROTOCOL, hostInfo: { name: "moonship", version }, hostCapabilities: { logging: {}, sandbox: {}, ...(outside({ hello: true }) ? { serverTools: {} } : {}) }, hostContext: around() });
             case "ping": return answer({});
             case "ui/request-display-mode": return answer({ mode: "inline" });
-            case "tools/call": case "resources/read": case "resources/list": case "tools/list":
-                return refuse(-32000, "This page shows what its tool gave. It cannot reach its server from here: ask the agent.");
+            case "tools/call": {
+                const its = ++last;
+                waits.set(its, (result, error) => result ? answer(result) : refuse(-32000, error || "The tool gave nothing."));
+                if (typeof params?.name === "string" && outside({ id: its, tool: params.name, given: params.arguments ?? {} })) return;
+                waits.delete(its);
+                return refuse(-32000, NOT_HERE);
+            }
+            case "resources/read": case "resources/list": case "tools/list":
+                return refuse(-32000, NOT_HERE);
             case "ui/open-link": return refuse(-32000, "Nothing is opened from here but a link that is pressed itself.");
             default: return refuse(-32601, `Method not found: ${method}`);
         }

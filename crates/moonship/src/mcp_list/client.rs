@@ -6,7 +6,8 @@
 //! greeted first, by `initialize`, and may take any other first word amiss.
 //! So the newer way is asked for first, and the older one where that is
 //! answered with an error, or with nothing for three seconds. Then its tools
-//! are asked for, page by page. No tool is ever called.
+//! are asked for, page by page. No tool is ever called by a try; its own pages
+//! call them, where a person or the chat's permissions let them (`pages`).
 //!
 //! It is begun by what stands in an agent's settings for it (`given`), with a
 //! login shell's variables as they are now: what answers here answers there,
@@ -17,6 +18,7 @@
 //! the session it gave (`address`).
 
 mod address;
+pub mod pages;
 mod program;
 mod secrets;
 
@@ -77,27 +79,33 @@ struct Around<'a> {
 /// Tries `server` and ends whatever it began. A minute at most. That it did
 /// not answer is told, not failed with.
 pub fn tried(server: &Server) -> Result<Tried, String> {
-    let home = crate::review::workspaces::home().ok_or("There is no home folder to start a server in.")?;
-    let has = |server: &Server| {
-        // In this form it asks a login shell for the variables, not the
-        // process that tries it: that may have begun days ago.
-        let entry = given::Ours::here().codex(server);
-        let (program, words, folder) = match entry.str("command") {
-            Some(program) => (program, entry.arr("args").iter().filter_map(J::as_str).collect(), home.as_path()),
-            // Where no project has a server of this name.
-            None => ("/bin/sh", vec!["-c", entry.str("http_headers_helper").unwrap_or_default()], "/".as_ref()),
-        };
-        let mut command = Command::new(program);
-        command.args(words).current_dir(folder).env("PWD", folder);
-        // Nothing of the Terminal or the agent this Moonship may run in.
-        for (name, _) in std::env::vars_os() {
-            if name.to_str().is_some_and(|name| name.starts_with("MOONSHIP_") || ["OSC7577_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID"].contains(&name)) {
-                command.env_remove(name);
-            }
-        }
-        command
+    let home = home()?;
+    Ok(tried_within(server, &Around { has: &|server| given_to(server, &home), variable: &variable }, WITHIN))
+}
+
+fn home() -> Result<std::path::PathBuf, String> {
+    crate::review::workspaces::home().ok_or_else(|| "There is no home folder to start a server in.".into())
+}
+
+/// What an agent has of `server`, begun in the folder `home`.
+fn given_to(server: &Server, home: &std::path::Path) -> Command {
+    // In this form it asks a login shell for the variables, not the
+    // process that tries it: that may have begun days ago.
+    let entry = given::Ours::here().codex(server);
+    let (program, words, folder) = match entry.str("command") {
+        Some(program) => (program, entry.arr("args").iter().filter_map(J::as_str).collect(), home),
+        // Where no project has a server of this name.
+        None => ("/bin/sh", vec!["-c", entry.str("http_headers_helper").unwrap_or_default()], "/".as_ref()),
     };
-    Ok(tried_within(server, &Around { has: &has, variable: &variable }, WITHIN))
+    let mut command = Command::new(program);
+    command.args(words).current_dir(folder).env("PWD", folder);
+    // Nothing of the Terminal or the agent this Moonship may run in.
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(|name| name.starts_with("MOONSHIP_") || ["OSC7577_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID"].contains(&name)) {
+            command.env_remove(name);
+        }
+    }
+    command
 }
 
 fn variable(name: &str) -> Option<String> {
@@ -150,19 +158,33 @@ pub(super) fn plain(server: &Server, found: Found) -> Found {
     found.plain(&Secrets::of(server, &variable))
 }
 
-fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
+/// Begins `server`, has `talks` speak with it and ends it, with all it began.
+fn with<T>(server: &Server, around: &Around, within: Within, talks: impl FnOnce(&mut dyn Way, &mut Secrets) -> Result<T, No>) -> Result<T, Over> {
     let mut secrets = Secrets::of(server, around.variable);
     let has = || (around.has)(server);
-    let found = match &server.runs {
-        Runs::Command(_) => program::Program::new(&has, within).and_then(|mut way| told(&mut way, within)),
-        Runs::Address(url) => {
-            let headers = if server.values.is_empty() { Ok(Vec::new()) } else { program::headers(has(), within) };
-            headers.and_then(|headers| {
-                headers.iter().for_each(|(_, value)| secrets.hide(value));
-                told(&mut address::Address::new(url, &headers, around), within)
-            })
-        }
+    let to_its_end = |way: &mut dyn Way, secrets: &mut Secrets| {
+        let came = talks(way, secrets);
+        way.end();
+        came.map_err(|no| way.why(no))
     };
+    match &server.runs {
+        Runs::Command(_) => to_its_end(&mut program::Program::new(&has, within)?, &mut secrets),
+        Runs::Address(url) => {
+            let headers = if server.values.is_empty() { Vec::new() } else { program::headers(has(), within)? };
+            headers.iter().for_each(|(_, value)| secrets.hide(value));
+            to_its_end(&mut address::Address::new(url, &headers, around), &mut secrets)
+        }
+    }
+}
+
+fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
+    let mut secrets = Secrets::of(server, around.variable);
+    let found = with(server, around, within, |way, its| {
+        // Those of its headers too.
+        secrets = its.clone();
+        let until = Instant::now() + within.all;
+        talk(way, until, until.min(Instant::now() + within.discover))
+    });
     let mut tried = Tried { at: crate::versions::now(), answered: Answered::Works, why: String::new(), said: String::new(), version: String::new(), tools: Vec::new() };
     match found {
         Ok(found) => Found { version: tried.version, tools: tried.tools } = found.plain(&secrets),
@@ -249,22 +271,35 @@ trait Way {
     fn why(&self, no: No) -> Over;
 }
 
-/// Asks a server for what it is and for its tools.
-fn told(way: &mut dyn Way, within: Within) -> Result<Found, Over> {
-    let until = Instant::now() + within.all;
-    let found = talk(way, until, until.min(Instant::now() + within.discover));
-    way.end();
-    found.map_err(|no| way.why(no))
+/// A server that said what it is.
+struct Greeted {
+    it: J,
+    version: Option<String>,
+    /// It is of the newer way: each request says for itself who asks.
+    newer: bool,
 }
 
+impl Greeted {
+    fn params(&self, params: J) -> J {
+        if self.newer { of_its_own(params) } else { params }
+    }
+}
+
+/// Asks a server for what it is and for its tools.
 fn talk(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Found, No> {
+    let greeted = greet(way, until, discover)?;
+    found(way, &greeted, until)
+}
+
+/// Asks a server for what it is, in the way it speaks.
+fn greet(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Greeted, No> {
     const DISCOVER: &str = "server/discover";
     let is_new = |found: &J| found.get("supportedVersions").is_some();
     way.speaks(NEW);
     let first = way.ask(DISCOVER, of_its_own(J::obj()), discover);
     let late = matches!(first, Err(No::Late));
     match first {
-        Ok(found) if is_new(&found) => return newer(way, &found, until),
+        Ok(found) if is_new(&found) => return newer(found),
         Err(No::Error(VERSION_UNKNOWN, _, data)) if data.get("supported").is_some() && !data.arr("supported").iter().filter_map(J::as_str).any(|version| version <= NEW) => return Err(No::Over(Over::failed(NEWER))),
         Err(no @ (No::Over(_) | No::Error(CAPABILITY_MISSING | HEADERS_DIFFER, ..))) => return Err(no),
         // Some end at a first word that is no greeting, and some take it for one.
@@ -284,7 +319,7 @@ fn talk(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Found, N
             if let Ok(found) = way.ask(DISCOVER, of_its_own(J::obj()), until)
                 && is_new(&found)
             {
-                return newer(way, &found, until);
+                return newer(found);
             }
             way.speaks("");
         }
@@ -295,17 +330,17 @@ fn talk(way: &mut dyn Way, until: Instant, discover: Instant) -> Result<Found, N
     let hello = hello?;
     way.speaks(hello.str("protocolVersion").unwrap_or(OLD));
     way.tell("notifications/initialized", until);
-    let version = hello.get("serverInfo").and_then(|server| server.str("version"));
-    found(way, &hello, version, until, |params| params)
+    let version = hello.get("serverInfo").and_then(|server| server.str("version")).map(str::to_owned);
+    Ok(Greeted { it: hello, version, newer: false })
 }
 
-/// The rest of a talk with a server of the newer way, which told `it`.
-fn newer(way: &mut dyn Way, it: &J, until: Instant) -> Result<Found, No> {
+/// A server of the newer way, which told `it`.
+fn newer(it: J) -> Result<Greeted, No> {
     if !it.arr("supportedVersions").iter().any(|version| version.as_str() == Some(NEW)) {
         return Err(No::Over(Over::failed(NEWER)));
     }
-    let version = it.get("_meta").and_then(|meta| meta.get("io.modelcontextprotocol/serverInfo")).and_then(|server| server.str("version"));
-    found(way, it, version, until, of_its_own)
+    let version = it.get("_meta").and_then(|meta| meta.get("io.modelcontextprotocol/serverInfo")).and_then(|server| server.str("version")).map(str::to_owned);
+    Ok(Greeted { it, version, newer: true })
 }
 
 /// The params of a request of the newer way: each says for itself who asks.
@@ -314,12 +349,13 @@ fn of_its_own(params: J) -> J {
     params.with("_meta", J::obj().with("io.modelcontextprotocol/protocolVersion", NEW).with("io.modelcontextprotocol/clientInfo", client).with("io.modelcontextprotocol/clientCapabilities", super::apps::can()))
 }
 
-/// The tools of a server that said what it can in `it`, to the end of its
-/// list, or as many as are kept of one.
-fn found(way: &mut dyn Way, it: &J, version: Option<&str>, until: Instant, params: impl Fn(J) -> J) -> Result<Found, No> {
-    let mut found = Found { version: version.unwrap_or_default().to_owned(), tools: Vec::new() };
+/// The tools of a server that said what it can, to the end of its list, or as
+/// many as are kept of one.
+fn found(way: &mut dyn Way, greeted: &Greeted, until: Instant) -> Result<Found, No> {
+    let params = |params| greeted.params(params);
+    let mut found = Found { version: greeted.version.clone().unwrap_or_default(), tools: Vec::new() };
     let mut asked: Vec<String> = Vec::new();
-    let can = it.get("capabilities").and_then(|can| can.get("tools")).is_some();
+    let can = greeted.it.get("capabilities").and_then(|can| can.get("tools")).is_some();
     let mut pages = Vec::new();
     while can && found.tools.len() < MOST_TOOLS {
         let page = way.ask("tools/list", params(asked.last().map_or_else(J::obj, |cursor| J::obj().with("cursor", cursor))), until)?;

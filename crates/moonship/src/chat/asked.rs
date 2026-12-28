@@ -177,6 +177,11 @@ impl Later {
         self.done.push((key.to_owned(), line(key, result), true));
     }
 
+    /// The same where the answer is long, and is no use to one that asks again.
+    pub(super) fn tell_once(&mut self, key: &str, result: Result<J, Refusal>) {
+        self.done.push((key.to_owned(), line(key, result), false));
+    }
+
     /// The answers that came: each key with its line, and whether the same
     /// key asked again is to get it.
     pub fn take(&mut self) -> Vec<(String, String, bool)> {

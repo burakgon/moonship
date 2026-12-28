@@ -604,6 +604,13 @@ fn asked_for(item: &Item) -> String {
     let line = text::as_is(line);
     let mut lines = line.lines();
     let first = lines.next().unwrap_or_default().trim_end_matches('␊').trim_end();
+    // What a tool is given begins with a bracket, which says nothing: the
+    // tool is what was allowed.
+    if matches!(first, "{" | "[" | "{}")
+        && let Some(tool) = item.str("title").strip_prefix("Allow ").and_then(|title| title.strip_suffix('?'))
+    {
+        return text::as_is(tool);
+    }
     if lines.any(|more| !more.trim().is_empty()) { format!("{first} …") } else { first.to_owned() }
 }
 

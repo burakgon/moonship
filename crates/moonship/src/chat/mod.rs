@@ -42,6 +42,7 @@ pub(crate) use drive::socket::Socket;
 mod holds;
 mod host;
 pub use host::session_of;
+pub use talk::is_full;
 /// What a conversation says that goes on on another computer to whoever carries
 /// it there (0.52).
 pub(crate) use host::{MOVED_ON, STAYS};

@@ -159,8 +159,10 @@ impl<'a> Part<'a> {
         if let Some(J::Arr(told)) = self.turn.j.get("keeps") {
             return told.iter().filter_map(J::as_str).collect();
         }
-        let last = self.inside.iter().rfind(|item| says(item)).filter(|item| !followed || item.str("text").trim().chars().count() >= ANSWER);
-        answers(&self.inside).into_iter().map(|at| self.inside[at].id.as_str()).chain(last.map(|item| item.id.as_str())).collect()
+        let page = |item: &&&'a Item| item.kind == "text" && item.inside.is_none() && item.j.get("app").is_some();
+        let pages = self.inside.iter().filter(page).map(|item| item.id.as_str());
+        let last = self.inside.iter().rfind(|item| says(item) && !page(item)).filter(|item| !followed || item.str("text").trim().chars().count() >= ANSWER);
+        answers(&self.inside).into_iter().map(|at| self.inside[at].id.as_str()).chain(last.map(|item| item.id.as_str())).chain(pages).collect()
     }
 }
 

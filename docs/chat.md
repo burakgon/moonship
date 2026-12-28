@@ -1322,7 +1322,7 @@ program's clock. One read back from a record that does not say has none.
             the `text` items that stay in sight once it is folded, in their order: its last words; the answer before
             them, where the last are only a short note after it ("The watch is on."); the answer right before a message
             that was sent into it, and the first words after one that say more than what comes next; and what an answered
-            question was asked after. A client that finds `keeps` follows it and works nothing out itself. `parts`, where
+            question was asked after; and the pages of MCP servers' tools (0.53). A client that finds `keeps` follows it and works nothing out itself. `parts`, where
             a message was sent into it, read, and something followed: the first is what was before, and each other has in
             `from` the message it follows, with its own time (from that message on, to the next or to the end) and its own
             counts. The line on top says the whole turn; under such a message a client folds by itself what follows it:
@@ -1887,9 +1887,23 @@ signed in to there, keeps it by its hash beside its own list, and the tool in th
 ends well in a chat, a page is written into the folder of the conversation's pages from the server's, with what the tool was
 given and what it answered in it, and a `text` item `STEP-app` under the step shows it with the line above. From there on it is
 a page as any other, under the same rules: on its card until Show Page unless the conversation has full access, a card on
-Linux, sealed as it says there. It is told its tool's input and result, and the colours; what it asks for besides is refused:
-it calls no tool, reads nothing of the server and opens no link by itself. A page that names other places than those above is
-not kept, and a server that was never tried here has none.
+Linux, sealed as it says there. It is told its tool's input and result, and the colours. It reads nothing of the server and
+opens no link by itself. A page that names other places than those above is not kept, and a server that was never tried here has none.
+
+**Such a page may call tools of its server**, the one it came from and no other. The item has `"app":{"server","tool"}`, and
+who draws it hands a call on as `page-tool` (below). Where the agent does everything unasked the tool is called at once; else
+an `ask` like any other stands for it, "Allow orbit › add?", with **Allow in This Chat**, which holds for that tool until
+another conversation begins. After a no the same page is refused that tool for half a minute without asking. A tool that is
+there for the agent alone (`_meta.ui.visibility` without `app`) is none of a page's. The call is a step under the page, with
+what it gave. The server is not reached through the agent, whose program has no way for that: Moonship begins it as it tried
+it, keeps it for the page's next calls and ends it ten minutes after the last. One that only the agent is signed in to says
+so in words.
+
+In the page the script around it (`chat/visuals/apps.js`) says a call in an event of its `document` that can be cancelled,
+`moonship-asks`, with JSON as its `detail`: `{"hello":true}` as the page begins, and `{"id":N,"tool":NAME,"given":{…}}`. Who
+draws an item with `app` cancels both, which says that it is handed on; the page is then told that tools can be called. The
+answer goes back as `moonship-answers`, `{"id":N,"result":{…}}` or `{"id":N,"error":"words"}`. Where nobody takes the event,
+as in a browser or on a card, the page is told that it cannot reach its server from there.
 
 ### What a client asks
 
@@ -2285,6 +2299,11 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      "in":"orbit"}. Where another file has the name nothing
                                                                      is written and `"there":true` says so: `over` writes
                                                                      over it, which a client asks the person first
+    {"key","do":"page-tool","id":ITEM,"tool":NAME,"given":{…}}       (0.53) the page of an item with `app` calls a tool of
+                                                                     its server → later, as a person may be asked first,
+                                                                     {"re","result":{"content":[…],"structuredContent"?,
+                                                                     "_meta"?,"isError"?}} of at most 384 KB, or why not,
+                                                                     in words the page can read. Not from inside a Terminal
     {"key","do":"visual","folder":true}                              (0.51) the folder a page for this conversation goes
                                                                      into, made where it is not there → {"re","visual":
                                                                      {"folder":PATH}}. `moonship chat show` asks so

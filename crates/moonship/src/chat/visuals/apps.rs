@@ -3,8 +3,9 @@
 //! any of these is and under the same rules. In the file stand the name of the
 //! server's page, which lies beside it once however often it is shown, and
 //! what the tool was given and gave, with a script that hands both to the page
-//! in the way such pages know (`apps.js`). The page can do no more than look
-//! at them: nobody there calls a tool for it.
+//! in the way such pages know (`apps.js`). Beside looking at them the page can
+//! ask for tools of its server, and for nothing else: whoever draws it hands
+//! that on, and the chat says whether they are called (`talk::page_tools`).
 use super::super::js::J;
 use super::{line, state};
 use crate::mcp_list::apps;
@@ -66,6 +67,14 @@ impl Call {
         self.put(&folder, &page)
     }
 
+    /// The item that shows the page of step `step`, by its line. By `app` who
+    /// draws it knows that it may call tools of its server (0.53).
+    pub fn item(&self, step: &str, line: &str) -> J {
+        let id: String = step.chars().take(56).collect();
+        let app = J::obj().with("server", self.server.as_str()).with("tool", self.tool.as_str());
+        J::obj().with("id", format!("{id}-app")).with("kind", "text").with("text", line).with("app", app)
+    }
+
     fn put(&self, folder: &Path, page: &str) -> Option<String> {
         let held = File::open(folder).ok()?;
         // Once for all it is shown with.
@@ -125,10 +134,14 @@ pub(super) fn whole(words: String, held: &File) -> Option<String> {
     Some(format!("{after}{page}"))
 }
 
-/// The item that shows the page of step `step`, by its line.
-pub fn item(step: &str, line: &str) -> J {
-    let id: String = step.chars().take(56).collect();
-    J::obj().with("id", format!("{id}-app")).with("kind", "text").with("text", line)
+/// The result of a tool that a page called itself (0.53), as such a page takes
+/// it. None where it is no result, as of one that asks for something first.
+pub fn given_back(told: &J) -> Option<J> {
+    if told.get("content").is_none() && told.get("structuredContent").is_none() {
+        return None;
+    }
+    let result = result(J::Arr(told.arr("content").iter().filter_map(block).collect()), Some(told));
+    Some(if told.flag("isError") { result.with("isError", true) } else { result })
 }
 
 #[cfg(test)]

@@ -413,6 +413,8 @@ pub struct Want {
     /// in sight there.
     pub far: i32,
     pub seen: bool,
+    /// It may ask for tools of the MCP server that brought it.
+    pub calls: bool,
 }
 
 /// Has a page stand in the frame that is being drawn.
@@ -673,6 +675,8 @@ struct Open {
     asked: Option<As>,
     keys: bool,
     link: Option<Instant>,
+    /// The calls it waits for: it stays open for them.
+    waits: Vec<f64>,
 }
 
 /// What the window does for a page.
@@ -682,10 +686,22 @@ pub enum Asks {
     Link(u32, String),
     /// Has the Terminal in front whose page got the keys.
     Front(u32),
+    /// Calls a tool of the MCP server that brought the page: in the chat of
+    /// which Terminal, the page's place and number, the number of the call
+    /// there, and what is called with what.
+    Tool { terminal: u32, spot: u32, page: u32, call: f64, asks: J },
 }
 
 fn place(Rect { x, y, width, height }: Rect) -> Place {
     Place { x: x.into(), y: y.into(), width: width.into(), height: height.into() }
+}
+
+/// How many calls of a page may wait at once.
+const CALLS: usize = 8;
+
+/// What the script beside a page is told of a call.
+fn answers(told: &J) -> String {
+    format!("moonship.answers({})", quoted(&told.text()))
 }
 
 impl Open {
@@ -762,6 +778,15 @@ impl Open {
         }
         if says.get("types").is_some() {
             self.live.types(says.flag("types"));
+        }
+        if let Some((asks, call)) = says.get("asks").and_then(|asks| Some((asks, asks.num("id")?))) {
+            if self.waits.len() >= CALLS {
+                let told = J::obj().with("id", call).with("error", "This page waits for other tools already.");
+                self.live.run(&answers(&told));
+                return (None, draws);
+            }
+            self.waits.push(call);
+            return (Some(Asks::Tool { terminal: self.terminal, spot: self.spot, page: self.live.id(), call, asks: asks.clone() }), draws);
         }
         let link = says.str("open").filter(|to| to.starts_with("https://") || to.starts_with("http://"));
         let link = link.filter(|_| self.link.is_none_or(|last| now.duration_since(last) >= LINKS));
@@ -1006,7 +1031,7 @@ impl Webs {
             seen: open.seen,
             far: open.far,
             pictured: open.pictured(),
-            used: look(open.spot, |look| look.used).flatten().is_some_and(|used| now.duration_since(used) < USED),
+            used: !open.waits.is_empty() || look(open.spot, |look| look.used).flatten().is_some_and(|used| now.duration_since(used) < USED),
             keys: open.keys,
         };
         let open: Vec<Stays> = if claims.is_empty() { vec![] } else { self.open.iter().map(stays).collect() };
@@ -1024,7 +1049,7 @@ impl Webs {
                 html: &large::around(&want.sheet.html, want.sheet.runs),
                 runs: want.sheet.runs,
                 first: visuals::first(),
-                beside: &format!("{}({});", BESIDE.trim_end(), quoted(&colors)),
+                beside: &format!("{}({}, {});", BESIDE.trim_end(), quoted(&colors), want.calls),
                 door: self.door.as_ref().map_or(NOWHERE, |door| door.port()),
             };
             Page::open(view, id, &made, (size.0.into(), size.1.into()), zoom).map(Live::Real)
@@ -1062,6 +1087,7 @@ impl Webs {
             asked: None,
             keys: false,
             link: None,
+            waits: Vec::new(),
         });
     }
 
@@ -1186,6 +1212,16 @@ impl Webs {
     pub fn select_all(&mut self) {
         for open in self.open.iter_mut().filter(|open| open.keys) {
             open.live.run("moonship.all()");
+        }
+    }
+
+    /// Tells the page numbered `page` what its call `call` gave: none where
+    /// that page is not open any more, as another in its place asked nothing.
+    pub fn tells(&mut self, page: u32, call: f64, told: J) {
+        let Some(open) = self.open.iter_mut().find(|open| open.live.id() == page) else { return };
+        if let Some(at) = open.waits.iter().position(|waits| *waits == call) {
+            open.waits.remove(at);
+            open.live.run(&answers(&told.with("id", call)));
         }
     }
 
@@ -1457,7 +1493,7 @@ mod tests {
     fn the_pictures_nobody_sees_any_more_have_so_much_room_and_the_oldest_go_first() {
         let now = Instant::now();
         let spots: Vec<Spot> = (0..4).map(|_| Spot::new()).collect();
-        let want = |spot: &Spot| Want { spot: spot.number(), sheet: Rc::new(sheet("a")), terminal: 1, at: NONE, scale: 2., far: 0, seen: true };
+        let want = |spot: &Spot| Want { spot: spot.number(), sheet: Rc::new(sheet("a")), terminal: 1, at: NONE, scale: 2., far: 0, seen: true, calls: false };
         // Each is a third of that room.
         let (width, height) = (1024, HELD / 4 / 1024 / 3 + 1);
         for spot in &spots {

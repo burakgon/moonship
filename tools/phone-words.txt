@@ -925,3 +925,26 @@ Claude requested permissions to
 The following parts require approval
 The path is inside the working directories for this session
 To tell you how to proceed, %s%s
+
+# A page of an MCP server is told it by the program, and shows it in its own words.
+The person did not allow this.
+Nobody answered whether this is allowed.
+This is more than a page can give a tool.
+This page is of no MCP server.
+The page named no tool.
+Other questions of this chat’s pages wait for the person already.
+The MCP server did not answer.
+The server gave what a page cannot take.
+Another conversation began.
+%s is no longer among the MCP servers here.
+%s has no tool %s for its pages.
+%s asks for a sign-in that only the agent has: ask the agent.
+
+# How a sentence begins that says what is left of a cancelled workspace, and what Git prints: Moonship only looks for them.
+What was made of it is still in
+The branch
+Updating files:
+Filtering content:
+
+# Whoever watches a workspace in the wrong words is told it.
+Use projects making KEY [stop].

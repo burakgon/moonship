@@ -35,7 +35,7 @@ if ($how eq 'hangs') {
 select(undef, undef, undef, 0.9) if $how =~ /^slow/;
 
 my $hello = '{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"old","version":"0.6.2"}}';
-my ($first, $greeted, $ponged) = (1, 0, 0);
+my ($first, $greeted, $ponged, $added) = (1, 0, 0, 0);
 print "Listening, says a log on the wrong side\n";
 while (my $line = <STDIN>) {
     my ($id) = $line =~ /"id":(\d+)/;
@@ -64,6 +64,12 @@ while (my $line = <STDIN>) {
     elsif (!$greeted && $how =~ /ends$/) { print STDERR "expected initialize\n"; exit 1 }
     elsif ($how eq 'counts first' && $was_first) { result($id, $hello) }
     elsif (!$greeted && $how eq 'says nothing') { next }
+    elsif ($how eq 'calls' && $greeted) {
+        if ($method eq 'tools/list') { result($id, '{"tools":[{"name":"look"},{"name":"add","_meta":{"ui":{"visibility":["app"]}}},{"name":"drop","_meta":{"ui":{"visibility":["model"]}}}]}') }
+        elsif ($line =~ /"name":"look"/) { exit 1 }
+        elsif ($line =~ /"by":(\d+)/) { $added += $1; result($id, qq({"content":[{"type":"text","text":"$added"}],"structuredContent":{"now":$added}})) }
+        else { error($id, -32602, "By how much, $ENV{THE_KEY}?") }
+    }
     elsif ($method eq 'tools/list' && $greeted) { result($id, $how eq 'tells' ? qq({"tools":[{"name":"look_$ENV{THE_KEY}\\u0007","description":"Looks with $ENV{THE_KEY}\\u001b[2J."}]}) : '{"tools":[{"name":"look","description":"Looks."}]}') }
     else { error($id, -32601, 'Method not found') }
 }

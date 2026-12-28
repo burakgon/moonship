@@ -137,6 +137,9 @@ pub struct Pages {
     /// somebody had one of this conversation shown.
     pub(super) runs: bool,
     pub(super) shown: bool,
+    /// The calls of pages that the program was asked for, by their keys: the
+    /// number of the page as it is open, and of the call in it.
+    pub(super) calls: HashMap<String, (u32, f64)>,
     /// The turn that ran as it was looked last.
     turn: Option<String>,
 }

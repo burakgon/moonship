@@ -67,6 +67,11 @@ impl<'a> Address<'a> {
         let mut call = self.call(until).header("Content-Type", "application/json").header("Accept", "application/json, text/event-stream");
         if self.version == NEW {
             call = call.header("Mcp-Method", method);
+            // What is called or read by a name says that beside it, too.
+            let name = message.get("params").and_then(|params| params.str(if method == "resources/read" { "uri" } else { "name" }));
+            if let Some(name) = name.filter(|name| matches!(method, "tools/call" | "resources/read") && name.bytes().all(|b| b.is_ascii_graphic())) {
+                call = call.header("Mcp-Name", name);
+            }
         }
         call.text(&message.text()).begin().map_err(|none| self.unreached(none, until))
     }

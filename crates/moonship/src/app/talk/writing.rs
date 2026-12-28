@@ -819,6 +819,10 @@ impl Talk {
                 true
             }
             "pull" => self.pull_told(request, answer),
+            "page-tool" => {
+                self.page_call_told(&key, answer);
+                true
+            }
             "visual" => {
                 self.page_told(request, answer);
                 true

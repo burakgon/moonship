@@ -51,6 +51,8 @@ mod pulls;
 mod ran;
 mod remembers;
 mod replies;
+mod page_tools;
+pub use page_tools::is_full;
 mod secret;
 pub use secret::{LONGEST, STANDS};
 mod shown;
@@ -454,6 +456,8 @@ pub struct Talk {
     asked_anew: Option<anew::Begins>,
     /// The cards of keys the agent needs, and where what was given lies.
     secrets: secret::Secrets,
+    /// What the pages of MCP servers ask of those.
+    page_tools: page_tools::PageTools,
     /// How far the agent is with what the next message goes with.
     goes: goes_with::GoesWith,
 }
@@ -663,6 +667,7 @@ impl Talk {
             edited_since: false,
             asked_anew: None,
             secrets: secret::Secrets::default(),
+            page_tools: page_tools::PageTools::default(),
             goes: goes_with::GoesWith::default(),
         };
         let mut seen = seen;
@@ -1900,7 +1905,15 @@ impl Talk {
                 let session = session.as_deref().or(self.head.str("session")).unwrap_or_default();
                 let turn = self.item(&step).and_then(|step| step.get("turn").cloned());
                 if let (Some(turn), Some(line)) = (turn, call.shown(agent, session)) {
-                    self.apply(Event::Set(crate::chat::visuals::apps::item(&step, &line).with("turn", turn)), driver);
+                    let mut item = call.item(&step, &line).with("turn", turn);
+                    // Right under its step, also where the agent went on
+                    // before that was told.
+                    if !item.str("id").is_some_and(|id| self.ids.contains_key(id))
+                        && let Some(at) = self.under(&step)
+                    {
+                        item.set("at", at);
+                    }
+                    self.apply(Event::Set(item), driver);
                 }
             }
             Event::Prints { step, text, before } => self.prints(&step, &text, before),
@@ -2150,7 +2163,7 @@ impl Talk {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
         let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.idles).chain(self.names.wake()).chain(self.joins.wake()).chain(self.goes.wake());
-        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.kin_wake()).min()
+        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.pages_wake()).chain(self.kin_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2194,6 +2207,7 @@ impl Talk {
         }
         self.pulls_tick(now);
         self.secrets_due();
+        self.pages_due();
     }
 
     /// The state as it is: `phase` from what runs and waits, unless the
@@ -2599,6 +2613,11 @@ impl Talk {
                 "answer" => self.answer(who, &key, request, driver),
                 // A program asks for a key: answered once the person has.
                 "secret" => match self.ask_secret(who, &key, request) {
+                    Some(answer) => answer,
+                    None => return String::new(),
+                },
+                // A page of an MCP server calls a tool of that.
+                "page-tool" if !self.helper => match self.page_tool(&key, request) {
                     Some(answer) => answer,
                     None => return String::new(),
                 },
@@ -3038,8 +3057,9 @@ impl Talk {
             answer.set("copy", J::Arr(request.arr("copy").iter().filter(|path| path.as_str().is_some()).cloned().collect()));
         }
         answer.set("key", key);
-        // The card of its going to another folder is none of the agent's.
-        let told = self.said_first(id, answer.str("choice")) || driver.answer(&ask, &answer)?;
+        // The card of its going to another folder is none of the agent's, nor
+        // is one of a page.
+        let told = self.said_first(id, answer.str("choice")) || self.page_answered(id, answer.str("choice")) || driver.answer(&ask, &answer)?;
         ask.set("state", "answered");
         ask.set("answer", answer);
         self.put(ask.clone());

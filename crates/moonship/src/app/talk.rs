@@ -640,7 +640,7 @@ impl Talks {
                 // where its person still has this chat there, and does not
                 // write: elsewhere it stands on its card.
                 let waits = visible && self.in_front && bar.focus() == Some(talk.terminal) && talk.typed.is_none_or(|at| at.elapsed() > asking::GUARD);
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::SavePicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..) | Want::Exported(..) | Want::Takeback(takeback::Ask::Brought { .. }))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::SavePicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..) | Want::Exported(..) | Want::PageTold(..) | Want::PlanFile(..) | Want::Takeback(takeback::Ask::Brought { .. }))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
                 if let Some(says) = talk.tip_anew().filter(|_| visible) {
                     view.tip_says(&says);
                 }
@@ -1351,6 +1351,16 @@ impl Talks {
             }
         }
         view.request_frame();
+    }
+
+    /// The page of a chat calls a tool: its place, its number as it is open
+    /// and that of the call.
+    pub fn page_calls(&mut self, route: &Connection, terminal: u32, (spot, page, call): (u32, u32, f64), asks: &crate::chat::js::J) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.page_calls(spot, page, call, asks);
+            // Where it cannot be asked now, the page hears so at once.
+            self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::PageTold(..))));
+        }
     }
 
     /// Does what a press on `hit` does in the chat of `terminal`.

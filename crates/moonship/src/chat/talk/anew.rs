@@ -59,6 +59,7 @@ impl Talk {
         if line.str("id").is_none_or(|id| !self.ids.contains_key(id)) {
             self.goes_by_none();
             self.secrets_end();
+            self.pages_end();
         }
     }
 
