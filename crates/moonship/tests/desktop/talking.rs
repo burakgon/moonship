@@ -1272,7 +1272,7 @@ fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     see(&mut app, "\ntalk-dock stop ");
     press(&mut app, 0x35, 0, ["\u{1b}", "\u{1b}", "\u{1b}"]);
     // The chat itself says it, not only its row.
-    until(|| app.scene().lines().any(|l| l.starts_with("talk-fold i2 ") && l.contains("Stopped")));
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-fold-open i2 ") && l.contains("Stopped")));
     until(|| !app.scene().contains("talk-dock stop "));
     until(|| host.ok(&["chat", "read", &id]).contains("Stopped"));
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
@@ -1297,7 +1297,7 @@ fn stop_and_escape_stop_the_turn_while_words_stand_in_the_field_and_the_words_st
     let said = |name: &str| scene.lines().find(|l| l.starts_with(&format!("talk-dock {name} "))).map(|l| l.splitn(7, ' ').nth(6).unwrap_or_default().to_owned());
     assert_eq!((said("stop"), said("other"), said("send")), (Some(String::new()), Some("Queue".to_owned()), Some("Send Now".to_owned())), "{scene}");
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
-    until(|| app.scene().lines().any(|l| l.starts_with("talk-fold i2 ") && l.contains("Stopped")));
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-fold-open i2 ") && l.contains("Stopped")));
     until(|| host.ok(&["chat", "read", &id]).contains("Stopped"));
     assert_eq!(composer(&mut app), "Keep these words");
 }
@@ -1371,7 +1371,7 @@ fn the_agents_list_opens_in_place_and_goes_on_with_the_agent() {
     until(|| app.scene().lines().any(|line| line.starts_with("talk-todo ") && line.ends_with(" Done Keep the query string")));
     until(|| line(&mut app, "talk-line-todos ").ends_with(" 2/3 open"));
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
-    until(|| line(&mut app, "talk-fold ").contains("Stopped"));
+    until(|| line(&mut app, "talk-fold-open ").contains("Stopped"));
     assert!(line(&mut app, "talk-line-todos ").ends_with(" 2/3 open"));
     app.ask("command 266");
     until(|| !app.scene().contains("\ntalk-todos "));
