@@ -267,12 +267,14 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** The chat as it stands in a window: its foot under an empty conversation, between what takes [over] of the window's height at the top and
      * [under] at its end. */
     @Composable
-    fun Page(over: Dp, under: Dp) = Column(Modifier.fillMaxSize().background(chatGround())) {
-        Box(Modifier.fillMaxWidth().height(over).testTag("over"))
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
-            OverFoot(rememberLazyListState(), { true }, Modifier.widthIn(max = chatColumn).fillMaxSize(), { Column { ChatFoot(state, session, room) } }) { Box(Modifier.fillMaxSize()) }
+    fun Page(over: Dp, under: Dp) = CompositionLocalProvider(LocalFleet provides fleet) {
+        Column(Modifier.fillMaxSize().background(chatGround())) {
+            Box(Modifier.fillMaxWidth().height(over).testTag("over"))
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                OverFoot(rememberLazyListState(), { true }, Modifier.widthIn(max = chatColumn).fillMaxSize(), { Column { ChatFoot(state, session, room) } }) { Box(Modifier.fillMaxSize()) }
+            }
+            Box(Modifier.fillMaxWidth().height(under).testTag("under"))
         }
-        Box(Modifier.fillMaxWidth().height(under).testTag("under"))
     }
 
     /** What it asks as it waits over a field that is written in: its title alone. */
@@ -295,7 +297,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
 
     /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none before it [isThere]. */
     @Composable
-    fun Screen() = ChatScreen(state, session, room)
+    fun Screen() = CompositionLocalProvider(LocalFleet provides fleet) { ChatScreen(state, session, room) }
 
     /** Once its tab stands: the connection is there after all, and what is asked in it is heard. */
     @Suppress("UNCHECKED_CAST")

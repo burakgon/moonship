@@ -346,6 +346,29 @@ class Bridge private constructor(
         return wire
     }
 
+    /** What this computer can hear with. One before 0.30 cannot, and refuses. */
+    suspend fun hearModels(): HearModels = HearModels.of((request(Request.hear("models")) as? Reply.Text ?: throw LinkException(Failure.Unsupported)).text)
+
+    /** Somebody is heard by this computer with [model], in [language] as a tag or "auto". Sound may go once it listens; each piece goes as a whole, for nothing credits it, and no more
+     * waits here than a slow connection brings away within a minute. */
+    fun hear(model: String, language: String, tell: (HeardThere) -> Unit): HearPipe {
+        verify(active, Failure.Offline)
+        val id = allocate()
+        val lines = HearLines(tell)
+        val wire = ChatWire(id, lines::take) { lines.ended() }
+        chats[id] = wire
+        send(Packet.request(Request.hear("listen", model, language, "0"), id))
+        return object : HearPipe {
+            override fun sound(samples: FloatArray): Boolean {
+                if (!active || chats[id] !== wire || queued.get() > 4 * MIB) return false
+                for (from in samples.indices step SOUND) send(Packet.request(Request.sound(samples.copyOfRange(from, minOf(samples.size, from + SOUND))), id, open = false))
+                return active
+            }
+            override fun finish() { if (active && chats[id] === wire) send(Packet.request(Request.sound(FloatArray(0)), id, open = false)) }
+            override fun close() = wire.close()
+        }
+    }
+
     /** One chat stream of this Bridge. Writes after its end are refused. */
     private inner class ChatWire(val id: Int, val receive: (ByteArray) -> Unit, val end: (LinkException) -> Unit) : ChatPipe {
         var received = 0
@@ -750,6 +773,8 @@ class Bridge private constructor(
 
 /** What the host takes from a two-way stream before it credits any back. */
 private const val CHAT_WINDOW = 1 shl 20
+/** So many samples go in one frame of a hearing at most: a second. */
+private const val SOUND = 16_000
 
 internal fun Throwable.asLinkError(): LinkException = when (this) {
     is LinkException -> this

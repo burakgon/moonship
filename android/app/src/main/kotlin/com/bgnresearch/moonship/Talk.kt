@@ -26,7 +26,7 @@ internal sealed interface Heard {
     data class Level(val level: Float) : Heard
     /** Nothing more comes: it was stopped, or nobody said a word for a while. */
     data object Ended : Heard
-    /** It hears no more, because of this; with what a computer that hears [said] of it. */
+    /** It hears no more, because of this; with what a computer that hears [said] of it, or its name. */
     data class Failed(val why: TalkTrouble, val said: String = "") : Heard
 }
 
@@ -40,6 +40,10 @@ internal enum class TalkTrouble {
     Language,
     /** Who hears was not reached. */
     Away,
+    /** The computer that hears was not reached, or is there no more: its name comes with it. */
+    Gone,
+    /** That computer has no model to hear with. */
+    Deaf,
     /** It broke off for a reason of its own. */
     Other,
 }
@@ -63,7 +67,7 @@ internal interface Hearing {
 /** What is said over the field about talking. */
 internal sealed interface TalkNote {
     data object Nothing : TalkNote
-    data class Trouble(val why: TalkTrouble, /** In the words of the computer that hears. */ val said: String = "") : TalkNote
+    data class Trouble(val why: TalkTrouble, /** In the words of the computer that hears, or its name. */ val said: String = "") : TalkNote
     /** What was said was taken back, and can be brought again. */
     data class Dropped(val words: String) : TalkNote
 }

@@ -235,6 +235,11 @@ Nor can, yet, a Moonship that **Install and Connect** put on a Linux computer,
 nor one on a Linux computer with an Arm processor; a Linux processor without
 AVX2 says so.
 
+An Android phone can have a computer hear, too: touch and hold the microphone in
+a field and choose the computer under **Heard By**. It hears with a model that is
+downloaded there; the services whose keys are kept there it does not offer a
+phone.
+
 ## Connect a phone or iPad
 
 Choose **Connect a Phone…** in the computer’s menu at the foot of the

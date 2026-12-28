@@ -440,6 +440,11 @@ class Request private constructor(
         /** Opens a Terminal's chat: from here on the stream carries its lines (tag 59, the id, and 0: a phone is no
          * program inside a Terminal). */
         internal fun chat(terminal: Int) = command(59, terminal, 0)
+        /** Speech heard with a model of the computer (0.30, tag 140): `models`, answered with what is there; or `listen MODEL LANGUAGE 0`, after which the stream takes [sound] and
+         * says what is heard. */
+        internal fun hear(vararg words: String) = command(140, words.size) { words.forEach(::string) }
+        /** Sound for that (tag 141); none is its end. */
+        internal fun sound(samples: FloatArray) = command(141) { blob(soundBytes(samples)) }
         /** A program in a workspace's folder, as a tab of that workspace (tag 58); the host gives its environment. */
         fun workspaceProgram(workspace: String, args: List<String>, folder: String) = command(58) {
             string(workspace)

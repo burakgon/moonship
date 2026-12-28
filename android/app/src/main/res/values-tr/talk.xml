@@ -24,4 +24,12 @@
     <string name="talk_fetch">İndir</string>
     <string name="talk_service_about">Bu telefondaki bütün uygulamalar için dinler. Söyledikleriniz yapımcısının sunucularına gidebilir.</string>
     <string name="talk_who_about">Siz konuştukça sözleriniz alana yazılır. Siz göndermeden ajana hiçbir şey gitmez.</string>
+    <string name="talk_gone">%1$s bilgisayarına ulaşılamadı. O ana kadar söyledikleriniz burada duruyor.</string>
+    <string name="talk_deaf">%1$s bilgisayarında dinleyecek bir model yok.</string>
+    <string name="talk_there_about">%1$s ile, yalnızca o bilgisayarda.</string>
+    <string name="talk_there_asked">Neyle dinlediği soruluyor.</string>
+    <string name="talk_there_away">Bağlı değil.</string>
+    <string name="talk_there_older">%1$s bilgisayarında daha eski bir Moonship var.</string>
+    <string name="talk_there_never">Oradaki Moonship dinleyemiyor.</string>
+    <string name="talk_there_deaf">Henüz dinleyecek kendi modeli yok. O bilgisayarın penceresinde, Settings › Voice altında bir tane seçin.</string>
 </resources>

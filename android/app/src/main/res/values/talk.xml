@@ -28,4 +28,13 @@
     <string name="talk_fetch">Download</string>
     <string name="talk_service_about">Hears for all apps of this phone. What you say may go to the servers of its maker.</string>
     <string name="talk_who_about">Your words are written into the field as you talk. Nothing goes to an agent before you send it.</string>
+    <!-- One of your computers hears. %1$s is its name, or that of the model it hears with. -->
+    <string name="talk_gone">%1$s was not reached. What you said until then stands here.</string>
+    <string name="talk_deaf">%1$s has no model to hear with.</string>
+    <string name="talk_there_about">With %1$s, on that computer alone.</string>
+    <string name="talk_there_asked">Asking what it hears with.</string>
+    <string name="talk_there_away">Not connected.</string>
+    <string name="talk_there_older">%1$s has an older Moonship.</string>
+    <string name="talk_there_never">Its Moonship cannot hear.</string>
+    <string name="talk_there_deaf">Has no model of its own to hear with yet. Choose one in its window, in Settings under Voice.</string>
 </resources>

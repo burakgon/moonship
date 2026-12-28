@@ -2,10 +2,12 @@ package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import com.bgnresearch.moonship.bridge.Endpoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -124,10 +126,17 @@ internal class TalkFlowTest {
     @Test fun aLongPressOnTheMicrophoneAsksWhoHears() {
         stage.draw("queue", "steer", "stop", "draft", "move")
         assumeTrue(stage.there("talk"))
+        val computers = stage.chat.fleet.saved
+        val workbench = Computer(ui.activity.application as MoonshipApp, Profile("workbench", Endpoint("192.0.2.2", "guest"), automatic = false)) { null }
+        stage.main { computers += workbench }
         ui.onNodeWithTag("talk").performTouchInput { longClick() }
         stage.seen("heard-by")
         Thread.sleep(1_500)
         ui.waitForIdle()
         for (look in ChatStage.LOOKS) stage.shows("heard-by", look)
+        // A computer is there to be chosen once it says that it has a model to hear with.
+        assertTrue(stage.reads("Not connected."))
+        ui.onNodeWithTag("ear-${workbench.id}").assertIsNotEnabled()
+        stage.main { computers -= workbench }
     }
 }

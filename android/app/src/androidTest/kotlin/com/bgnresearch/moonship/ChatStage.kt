@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -38,7 +37,7 @@ internal class ChatStage(private val ui: AndroidComposeTestRule<*, ComponentActi
         settings = Preferences(ui.activity)
         settings.selectTheme(look.theme)
         ui.runOnUiThread { chat = ToldChat(ui.activity, *can, follows = follows, agent = agent, version = version) }
-        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { CompositionLocalProvider(LocalFleet provides chat.fleet) { chat.Screen() } } } } }
+        ui.setContent { MoonTheme(settings) { Box(Modifier.fillMaxSize().safeDrawingPadding()) { InWindow(look.wide.dp, look.high.dp, look.text, look.language) { chat.Screen() } } } }
         ui.waitForIdle()
         main { chat.isThere() }
     }

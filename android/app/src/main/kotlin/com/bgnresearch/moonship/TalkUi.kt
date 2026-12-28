@@ -93,13 +93,17 @@ import kotlinx.coroutines.launch
 internal object Ears {
     const val PHONE = "phone"
     const val SERVICE = "service"
+    /** One of the person's computers: this, then its id. */
+    private const val COMPUTER = "computer "
+    fun by(computer: Computer) = COMPUTER + computer.id
 
     /** Something hears on this phone. */
     fun any(app: Context) = PhoneHearing.own(app) || PhoneHearing.service(app) != null
 
-    /** Who hears [language]: whom the person chose, else the phone itself where it has that language, or does not say whether it has. With the language as that one has it. Null where
-     * the person has to be asked: the phone would have to fetch the language first, or somebody else would hear them. */
-    suspend fun of(app: Context, chosen: String, language: String): Pair<Ear, String>? {
+    /** Who hears [language]: whom the person chose, one of their [computers] too, else the phone itself where it has that language, or does not say whether it has. With the language as
+     * that one has it. Null where the person has to be asked: the phone would have to fetch the language first, or somebody else would hear them. */
+    suspend fun of(app: Context, computers: List<Computer>, chosen: String, language: String): Pair<Ear, String>? {
+        computers.firstOrNull { by(it) == chosen }?.let { return it.ear() to language }
         if (chosen == SERVICE && PhoneHearing.service(app) != null) return PhoneEar(app, own = false) to language
         if (!PhoneHearing.own(app)) return null
         val own = PhoneHearing.languages(app) ?: return PhoneEar(app, own = true) to language
@@ -125,12 +129,13 @@ internal object Ears {
 
 /** The microphone of one field: what stands between a press on it and being heard. */
 @Stable
-internal class Talker(val talk: Talk, private val app: Context, private val settings: Preferences, private val scope: CoroutineScope, private val names: () -> List<String>) {
+internal class Talker(val talk: Talk, private val app: Context, private val settings: Preferences, private val computers: List<Computer>, private val scope: CoroutineScope,
+    private val names: () -> List<String>) {
     var allow: () -> Unit = {}
     /** Who hears is being chosen; [begins] once somebody was. */
     var choosing by mutableStateOf(false)
     private var begins = false
-    val there = Ears.any(app)
+    val there get() = Ears.any(app) || computers.isNotEmpty()
     private var asking = false
 
     fun language() = Ears.language(app, settings)
@@ -148,7 +153,7 @@ internal class Talker(val talk: Talk, private val app: Context, private val sett
         asking = true
         scope.launch {
             try {
-                val (ear, language) = Ears.of(app, settings.talkEar, language()) ?: run {
+                val (ear, language) = Ears.of(app, computers, settings.talkEar, language()) ?: run {
                     begins = true
                     choosing = true
                     return@launch
@@ -176,7 +181,7 @@ internal class Talker(val talk: Talk, private val app: Context, private val sett
         settings.talk(language = language)
         if (!talk.busy) return
         scope.launch {
-            val now = Ears.of(app, settings.talkEar, language)
+            val now = Ears.of(app, computers, settings.talkEar, language)
             if (now != null) talk.speak(now.second) else asks()
         }
     }
@@ -187,9 +192,10 @@ internal class Talker(val talk: Talk, private val app: Context, private val sett
 internal fun rememberTalker(talk: Talk, names: () -> List<String>): Talker {
     val app = LocalContext.current.applicationContext
     val settings = prefs
+    val computers = LocalFleet.current.saved
     val scope = rememberCoroutineScope()
     val words by rememberUpdatedState(names)
-    val talker = remember(talk, settings) { Talker(talk, app, settings, scope) { words() } }
+    val talker = remember(talk, settings, computers) { Talker(talk, app, settings, computers, scope) { words() } }
     val asks = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), talker::allowed)
     talker.allow = { asks.launch(Manifest.permission.RECORD_AUDIO) }
     val view: View = LocalView.current
@@ -352,6 +358,8 @@ internal fun TalkLine(talker: Talker, modifier: Modifier) {
             TalkTrouble.Microphone -> t(R.string.talk_no_microphone)
             TalkTrouble.Language -> t(R.string.talk_no_language, Ears.name(talk.language.ifEmpty { talker.language() }, say))
             TalkTrouble.Away -> t(R.string.talk_away)
+            TalkTrouble.Gone -> t(R.string.talk_gone, note.said)
+            TalkTrouble.Deaf -> t(R.string.talk_deaf, note.said)
             TalkTrouble.Other -> if (note.said.isEmpty()) t(R.string.talk_broke_off) else saidSentences(note.said)
         }
     }
@@ -359,7 +367,7 @@ internal fun TalkLine(talker: Talker, modifier: Modifier) {
         when {
             note is TalkNote.Dropped -> WaitAction(t(R.string.undo), "talk-undo") { talk.again(note) }
             note is TalkNote.Trouble && note.why == TalkTrouble.Refused -> WaitAction(t(R.string.open_settings), "talk-settings") { app.permissionsPage() }
-            note is TalkNote.Trouble && note.why == TalkTrouble.Language -> WaitAction(t(R.string.talk_who), "talk-choose", press = talker::asks)
+            note is TalkNote.Trouble && (note.why == TalkTrouble.Language || note.why == TalkTrouble.Gone || note.why == TalkTrouble.Deaf) -> WaitAction(t(R.string.talk_who), "talk-choose", press = talker::asks)
         }
     }) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -379,6 +387,7 @@ internal fun HeardBySheet(done: (Boolean) -> Unit) {
     val name = Ears.name(language, say)
     val own = remember { PhoneHearing.own(app) }
     val service = remember { PhoneHearing.service(app) }
+    val computers = LocalFleet.current.saved
     // How far a language is that the phone fetches.
     var part by remember(language) { mutableStateOf<Int?>(null) }
     var fetching by remember(language) { mutableStateOf(false) }
@@ -438,6 +447,14 @@ internal fun HeardBySheet(done: (Boolean) -> Unit) {
                         done(true)
                     }
                 }
+                for (computer in computers) row(computer.id) {
+                    val there = computer.hearsBy()
+                    val called = visibleText(computer.profile.name)
+                    EarRow(called, there.words(called), "ear-${computer.id}", chosen == Ears.by(computer), there is HearsThere.With) {
+                        settings.talk(ear = Ears.by(computer))
+                        done(true)
+                    }
+                }
             }
         }
     }
@@ -463,8 +480,10 @@ internal fun TalkSetting() {
     val settings = prefs
     val say = LocalConfiguration.current.locales[0]
     var open by remember { mutableStateOf(false) }
-    val who = when (settings.talkEar) {
-        Ears.SERVICE -> remember { PhoneHearing.service(app) }
+    val computer = LocalFleet.current.saved.firstOrNull { Ears.by(it) == settings.talkEar }
+    val who = when {
+        computer != null -> visibleText(computer.profile.name)
+        settings.talkEar == Ears.SERVICE -> remember { PhoneHearing.service(app) }
         else -> t(R.string.talk_phone).takeIf { settings.talkEar == Ears.PHONE || PhoneHearing.own(app) }
     }
     val language = Ears.name(Ears.language(app, settings), say)
