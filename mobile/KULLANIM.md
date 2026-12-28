@@ -477,6 +477,39 @@ paylaşılır. Gösterilecek bir resim yoksa nedeni yazar. İnternetteki bir res
 nerede olduğunu söyler ve **Resmi Göster** ile gelir: bundan önce sunucusuna
 hiçbir şey sorulmaz, çünkü sunucu yanıtı birinin okuduğunu öğrenirdi.
 
+Yanıttaki bir dosyayı ya da bağlantıyı basılı tutunca menüsü açılır (0.53): açın,
+tur onu değiştirdiyse değişikliklerini açın, yolunu ya da adresini kopyalayın veya
+paylaşın. Yanıtın altındaki **…** içindeki **Paylaş…** yanıtın tamamını başka bir
+uygulamaya gönderir.
+
+Çekme isteği olan bir konuşma, onun ne durumda olduğunu alanın üstünde söyler (0.53):
+denetimler, çakışmalar ya da hazır olduğu; yanında sıradaki iş için tek düğme durur.
+**Düzelt** ve **Çöz** görevi okuyup göndermeniz için alana yazar, **Birleştir** önce
+sorar. Claude Code’un üzerinde çalıştığı hedef **Hedefi Bitir** ile, açık yan sorular
+da orada durur: birine dokununca oraya gidersiniz, **X** onu kapatır. **Hakkında**,
+konuşmanın nereden geldiğini, buradan başlayanları ve başlattığı sunucuları listeler;
+sunucuların yanında **Aç** ve **Durdur** vardır.
+
+Sohbette iki parmakla yazıyı büyütür ya da küçültürsünüz (0.53). **Yazı Boyutu**, **Kod
+Boyutu**, **Satır Aralığı**, **Yazı Tipi** ve **Kodu Kaydır** Hakkında’da durur ve bu
+telefondaki bütün sohbetler için geçerlidir. Bir kod bloğunun başındaki düğme yalnızca
+o blokta satırları kaydırır ya da kaydırmaz; uzun bir blokta bu baş gözünüzün önünde
+kalır.
+
+Alanın üstündeki bir alıntıya dokununca **Not Ekle…** ve **Söylendiği Yeri Göster**
+açılır (0.53); not o alıntının altında gider. Gönderdiğiniz bir mesajdaki alıntı da
+söylendiği yere götürür. Tek başına ya da `AD=değer` olarak yapıştırdığınız bir anahtar
+adı ve son dört harfiyle durur: ajan nerede olduğunu öğrenir; anahtar ne taslakta, ne
+mesajda, ne de başka bir aygıtta bulunur. Yalnızca uygulamanın belleğinde bekler;
+uygulama yeniden başlarsa onu yeniden yapıştırın. Bir fotoğraf yüklenirken de
+gönderebilirsiniz: mesaj, dosyaları gelince kendiliğinden gider, yazmayı sürdürürseniz
+sizi bekler. En çok 50 MB’lık bir video da gönderilir; dosya olarak gider.
+
+Uzun bir plan katlı durur, **Tümünü Göster** onu açar; **Projeye Kaydet** onu projeye
+dosya olarak koyar, başka bir dosyanın yerini almadan önce sorar (0.53). Zamanlanmış bir
+görevin gönderdiği tek satırdır, dokununca açılır. Ajanda varsa **Hızlı Kip** ve
+**Ultracode**, modelin seçildiği yerde açılıp kapatılır.
+
 Yeni iş, ajanını sohbet olarak başlatır. Terminal’ini isterseniz ajanın
 yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
 Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**
@@ -486,6 +519,12 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 çalışıyorsa önce sorar.
 
 ## Yeni iş başlatma
+
+**Başlat**’ı basılı tutunca **Başlat ve Burada Kal** açılır (0.53): iş başlar, sayfa
+sıradaki için boşalır. Uygulamanın simgesini basılı tutunca **Yeni İş** ve son üç
+konuşmanız durur; uygulama kilitliyken adları yazmaz. Bir satırın menüsünde **Okunmadı
+Olarak İşaretle** vardır; satırın sonundaki kalem orada bir taslağın beklediğini söyler.
+Bir sohbetin başlığındaki menü onu en üste tutturur, erteler ya da bitti olarak işaretler.
 
 Listenin üstündeki **+** içinde olduğunuz projenin yeni iş sayfasını, bir
 projenin menüsündeki **Yeni İş…** o projeninkini açar. Sayfanın en üstünde işe

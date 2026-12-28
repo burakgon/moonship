@@ -6,6 +6,7 @@ import UserNotifications
 /// Outside events can request navigation only. A terminal number can be
 /// reused after a Keeper restart, so don't route using the number alone.
 enum Destination: Hashable {
+    case newWork
     case notification(String)
 
     static func token(profile: Profile, id: TerminalID) -> String? {
@@ -58,7 +59,17 @@ final class NotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     ) -> Bool {
         StagedDocument.cleanPreviousLaunch()
         UNUserNotificationCenter.current().delegate = self
+        IconMenu.tell()
         return true
+    }
+
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let one = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowApplication { one.delegateClass = IconMenuScene.self }
+        return one
     }
 
     nonisolated func userNotificationCenter(
@@ -92,6 +103,10 @@ struct NavigationEvents: View {
                 return
             }
             incoming.destination = nil
+            if pending == .newWork {
+                fleet.panel = nil
+                fleet.startWorkspace()
+            }
         }
     }
 }

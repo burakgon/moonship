@@ -456,6 +456,38 @@ This One** says what the others hold, asks once and archives them: nothing is
 deleted, and **Undo** brings them back. Sub-agents that began together have one
 **Stop** for all of them.
 
+Hold a file or a link in an answer for its menu (0.53): open it, open its changes
+where the turn changed it, copy its path or address, or share it. **Share…** in the
+**…** under an answer sends the whole of it to another app.
+
+A conversation with a pull request says over the field how that stands (0.53):
+its checks, conflicts, or that it is ready, with one button for what comes next.
+**Fix** and **Resolve** put the task into the field for you to read and send;
+**Merge** asks first. Beside it stand the goal Claude Code works on, with **End
+Goal**, and the side questions that are still open: tap one to go there, **X**
+closes it. **About** lists where a conversation came from and those that began in
+it, and the servers it started, each with **Open** and **Stop**.
+
+Two fingers on a chat make its words larger or smaller (0.53). **Text Size**, **Code
+Size**, **Line Spacing**, **Typeface** and **Wrap Code** stand in **About**, under
+Chats Show, and hold for all chats on this phone. The button in the head of a block
+of code wraps its lines, or not, in that block alone; the head stays in sight while
+you read down a long one.
+
+Tap a quote over the field for **Add a Remark…**, which goes under that quote, and
+**Show Where It Was Said** (0.53). A quote in a message you sent leads back, too.
+A key you paste alone or as `NAME=value` stands there by its name and last four
+letters: the agent learns where it lies, and neither the draft, the message nor
+another device has it. It waits in this app's memory only, so paste it again after
+a restart. You can send before a photo has finished loading: the message goes by
+itself once its files are there, or waits for you if you write on. A video up to
+50 MB can be sent; it goes as a file.
+
+A long plan stands folded, with **Show All**, and **Save to Project** puts it into
+the project as a file, asking before it takes the place of another (0.53). What a
+scheduled task sent is one line that opens. **Fast Mode** and **Ultracode** are
+switched where the model is chosen, if the agent has them.
+
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
 tabs' **+** the same choice is in **Open with Options…**. The round button
@@ -464,6 +496,12 @@ side, goes on with the same conversation in its other form, also for one
 typed in a shell. It asks first while the agent works.
 
 ## Start something
+
+Hold **Start** for **Start and Stay Here** (0.53): the work begins and the page is
+empty for the next. Hold the app's icon for **New Work** and your last three
+conversations, which it does not name while the app is locked. A row's menu has
+**Mark as Unread**, and a pencil at its end says that a draft waits there. The menu of
+a chat's title pins it, snoozes it or marks it as done.
 
 **+** over the list opens the page of new work for the project you are in, and
 **New Work…** in the menu of a project the same page for that one. At its top

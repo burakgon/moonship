@@ -121,6 +121,7 @@ struct ChatView: View {
         .onAppear {
             fleet.brings(to: feed)
             terminal.goOnWithChat()
+            IconMenu.opened(terminal.id, on: host)
         }
         .onChange(of: page || !fleet.showsDetail, initial: true) { feed.hide(.page, $1) }
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }

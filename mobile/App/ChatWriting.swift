@@ -340,6 +340,7 @@ final class ChatWriting {
     /// chat is: that goes where it is one of `chats`, those in the Terminals there, or no other
     /// computer is left (`alone`).
     static func forget(of computer: UUID, chats: Set<String> = [], alone: Bool = false) {
+        IconMenu.forget(computer)
         for chat in kept(of: computer, chats, alone).union(read.filter { $1.home == computer }.keys) {
             of(chat).leave()
         }

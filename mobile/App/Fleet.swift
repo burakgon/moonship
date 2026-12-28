@@ -868,7 +868,8 @@ final class Fleet {
             suspended || !showsDetail || current !== host || host.selected != facts.id
         else { return }
         let message = UNMutableNotificationContent()
-        message.title = "Moonship"
+        // Which one it is, as the list calls it: several may be at work.
+        message.title = ReviewSource.visible(host.terminals[facts.id]?.called ?? facts.displayName).nilIfEmpty ?? "Moonship"
         message.body = Self.alerted(
             facts, plan: host.layout.list?.plans[facts.id], now: host.clock() ?? UInt64(Date.now.timeIntervalSince1970))
         message.sound = .default

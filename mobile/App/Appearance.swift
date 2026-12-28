@@ -353,7 +353,11 @@ final class Preferences {
     }
     var lock: Bool {
         get { values.lock }
-        set { values.lock = newValue }
+        set {
+            values.lock = newValue
+            // The app's icon names no conversation while the app is locked.
+            IconMenu.tell()
+        }
     }
     var alerts: Bool {
         get { values.alerts }
