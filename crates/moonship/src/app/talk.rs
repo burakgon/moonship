@@ -1038,6 +1038,7 @@ impl Talks {
                             _ if panel_tip.is_some() => panel_tip.clone(),
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             // Why the model cannot change here (write); else the
+                            (Some(composer::Press::Shorten), _) => talk.cold_said(),
                             // chip's dot in words, where the plan runs low (profiles).
                             (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
                             (Some(composer::Press::Access | composer::Press::Mode), _) => talk.not_now("mode").or_else(|| talk.sleeps().map(str::to_owned)),

@@ -430,6 +430,7 @@ impl Talk {
             // instead, a press counts again.
             stops: (self.conv.phase() == "stopping" && !self.can("hard")).then_some(self.spin),
             ways,
+            cold: self.cold(),
             field: self.own_field(),
             options: &state,
             full: self.full(),
@@ -614,6 +615,7 @@ impl Talk {
                 Press::End => "end".to_owned(),
                 Press::NotAnew => "not-anew".to_owned(),
                 Press::Room => "room".to_owned(),
+                Press::Shorten => "shorten".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
                 Press::Sleep => "sleep".to_owned(),
@@ -655,6 +657,7 @@ impl Talk {
                 Press::Send => self.dock.ways[0].unwrap_or_default().to_owned(),
                 Press::Other => self.dock.ways[1].unwrap_or_default().to_owned(),
                 Press::Room => self.fullness().unwrap_or_default(),
+                Press::Shorten => self.cold().map(|(holds, first)| format!("{} {holds}", if first { "keep" } else { "compact" })).unwrap_or_default(),
                 Press::Plus if self.dock.folded => "folded".to_owned(),
                 Press::Go => self.conv.held().unwrap_or_default().to_owned(),
                 Press::Offer => self.offer().map(super::notices::offered).unwrap_or_default().to_owned(),
@@ -782,7 +785,12 @@ impl Talk {
                 }
                 true
             }
-            "waited" => {
+            "end-server" => {
+                self.reading.ending.retain(|(_, asked)| *asked != key);
+                self.composer.warning = error.or(self.composer.warning.take());
+                true
+            }
+            "waited" | "shorten" => {
                 self.composer.warning = error.or(self.composer.warning.take());
                 true
             }
@@ -2482,12 +2490,36 @@ impl Talk {
         self.dock_hits.iter().find(|(p, _)| p == press).map_or(self.dock.card, |(_, r)| *r)
     }
 
+    /// What a long conversation holds that Claude keeps nothing of any more,
+    /// and whether it is compacted before the next message goes.
+    pub(super) fn cold(&self) -> Option<(String, bool)> {
+        let cold = self.conv.state.get("cold").filter(|_| self.can("shorten"))?;
+        Some((format!("{}K", (cold.num("tokens")? / 1000.).round()), cold.flag("first")))
+    }
+
+    /// The same in words: what a press beside Send changes.
+    pub fn cold_said(&self) -> Option<String> {
+        self.cold().map(|(holds, first)| match first {
+            true => format!("Send with all {holds} tokens, which are read again. It holds for your next chats, too"),
+            false => format!("Compact these {holds} tokens before your message goes: Claude keeps nothing of them any more and would read all of it again. It holds for your next chats, too"),
+        })
+    }
+
     pub(super) fn dock_press(&mut self, press: Press) {
         match press {
             Press::Field => {}
             // What fills the conversation, where the agent tells it (0.30).
             Press::Room if super::panels::offered(&self.facts(), "context") => super::panels::open(self, "context"),
             Press::Room => self.toggle_about(super::reading::Anchor::Ring),
+            Press::Shorten => {
+                if let Some((_, first)) = self.cold() {
+                    self.ask(J::obj().with("do", "shorten").with("first", !first));
+                    // Said at once; the program says the same.
+                    if let Some(cold) = self.conv.state.get("cold").cloned() {
+                        self.conv.state.set("cold", cold.with("first", !first));
+                    }
+                }
+            }
             Press::Plus if self.dock.folded => self.offer_folded(),
             Press::Plus => self.choose_files(),
             // One that changes in its Terminal shows the Terminal; a Helper's

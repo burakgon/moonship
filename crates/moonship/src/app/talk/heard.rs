@@ -349,6 +349,7 @@ impl Talk {
             Press::NotAnew => "Bring Back".to_owned(),
             Press::Room => self.fullness().unwrap_or_else(|| "Context".to_owned()),
             Press::Parked => "Drafts put aside".to_owned(),
+            Press::Shorten => self.cold_said().unwrap_or_default(),
             Press::BringBack => self.put_away.as_ref().map_or("Bring Back", |(_, button)| *button).to_owned(),
             Press::WaitOpen(_) => "Open what waits for you".to_owned(),
             Press::WaitDone(_) => "Mark as Done".to_owned(),

@@ -943,6 +943,9 @@ pub enum Press {
     /// does, beside it; and Stop.
     Send,
     Other,
+    /// Whether a long conversation Claude keeps nothing of is compacted before
+    /// the message goes, or goes with it whole.
+    Shorten,
     Stop,
     /// A waiting message: its card, to change it, or to drag it; its
     /// buttons.
@@ -1085,6 +1088,9 @@ pub struct Shown<'a> {
     /// While it works with words written: what Return does and what ⌘Return
     /// does, by their names ("Send Now", "Queue"), where both can be done.
     pub ways: Option<[&'static str; 2]>,
+    /// How many tokens of a long conversation are read again, as Claude keeps
+    /// nothing of it, and whether it is compacted first.
+    pub cold: Option<(String, bool)>,
     /// Words the field shows in place of its own: one's own answer to a
     /// question the card over it asks.
     pub field: Option<&'a Editor>,
@@ -1217,10 +1223,19 @@ impl Composer {
         let room_left = |right: f64| f64::from(card.x + card.width - px(10. + right + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
         let by_command = typed_stop && sending::held_in(&self.editor);
         let ways = shown.ways.filter(|w| typed_stop && room_left(ways_width(w, by_command)) >= 0.);
+        // One that goes once the conversation is compacted says so, and beside
+        // it stands the other way, where there is room for both.
+        let signs = ways_signs(sending::held_in(&self.editor)).0;
+        let cold = shown.cold.as_ref().filter(|_| !shown.stop && shown.field.is_none()).map(|(holds, first)| {
+            let other = format!("{} {holds}", if *first { "Keep" } else { "Compact" });
+            let send = if *first && shown.can_send { super::asking::button_width(COMPACTS, signs, true) } else { 32. };
+            (super::asking::button_width(&other, "", false), send, other)
+        });
+        let cold = cold.filter(|(other, send, _)| room_left(other + 12. + send) >= 0.);
         let right_w = match ways {
             Some(w) => ways_width(&w, by_command),
             None if typed_stop => 32. + 8. + 32.,
-            None => 32.,
+            None => cold.as_ref().map_or(32., |(other, send, _)| other + 12. + send),
         };
         let room = room_left(right_w);
         // What cannot be chosen here says what it is, with no arrow.
@@ -1400,17 +1415,20 @@ impl Composer {
                 None => p.fill(Rect { x: send.x + px(12.), y: send.y + px(12.), width: px(8.), height: px(8.) }, 2., tint(t.background, 0xff)),
             }
             hits.push((Press::Stop, send));
-        } else if shown.can_send {
-            // The accent where Return sends, a little lighter under the
-            // pointer; the quiet ground where it does nothing.
-            let accent = t.blue();
-            let ink = if hover == Some(&Press::Send) { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
-            p.fill(send, 16., tint(ink, 0xff));
-            p.sized(send, Icon::Send, 16., [0xff; 3]);
-            hits.push((Press::Send, send));
+        } else if let Some((other_w, send_w, other)) = cold {
+            let send_r = Rect { x: card.x + card.width - px(10. + send_w), width: px(send_w), ..send };
+            let other_r = Rect { x: send_r.x - px(12. + other_w), width: px(other_w), ..chip };
+            super::asking::button(p, t, other_r, &other, "", crate::app::look::Kind::Plain, hover == Some(&Press::Shorten), false);
+            hits.push((Press::Shorten, other_r));
+            if send_w > 32. {
+                super::asking::button(p, t, Rect { y: chip.y, height: chip.height, ..send_r }, COMPACTS, signs, crate::app::look::Kind::Main, hover == Some(&Press::Send), false);
+                hits.push((Press::Send, send_r));
+                said = [Some(COMPACTS), None];
+            } else {
+                hits.extend(paint_send(p, t, send_r, shown.can_send, hover == Some(&Press::Send)));
+            }
         } else {
-            p.fill(send, 16., c.tile);
-            p.sized(send, Icon::Send, 16., c.tertiary);
+            hits.extend(paint_send(p, t, send, shown.can_send, hover == Some(&Press::Send)));
         }
         (Dock { card, field, model, mode, access: access_r, folded, ways: said }, hits, focused.then_some(caret))
     }
@@ -1442,6 +1460,24 @@ fn ways_signs(held: bool) -> (&'static str, &'static str) {
 fn ways_width(ways: &[&str; 2], held: bool) -> f64 {
     let (sign, other_sign) = ways_signs(held);
     32. + 12. + super::asking::button_width(ways[1], other_sign, false) + 12. + super::asking::button_width(ways[0], sign, true)
+}
+
+/// What sends a message once the conversation is compacted.
+const COMPACTS: &str = "Compact and Send";
+
+/// Send, by its arrow: the accent where Return sends, a little lighter under
+/// the pointer; the quiet ground where it does nothing.
+fn paint_send(p: &mut Paint<'_, '_>, t: &Theme, send: Rect, can: bool, lit: bool) -> Option<(Press, Rect)> {
+    if !can {
+        p.fill(send, 16., t.chrome.tile);
+        p.sized(send, Icon::Send, 16., t.chrome.tertiary);
+        return None;
+    }
+    let accent = t.blue();
+    let ink = if lit { std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)) } else { accent };
+    p.fill(send, 16., tint(ink, 0xff));
+    p.sized(send, Icon::Send, 16., [0xff; 3]);
+    Some((Press::Send, send))
 }
 
 /// Stop beside what is written: a quiet disc, its square in the label's
@@ -1826,7 +1862,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((left, crate::app::marks::Tone::Plain)) };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, cold: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false, 0);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
@@ -1946,7 +1982,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account: "", left: None };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, cold: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
             Composer::new(None).paint(&mut p, &crate::app::theme::DARK, Rect { x: 0, y: 0, width, height: 1000 }, 1000, &shown, None, false, 0).0
         };
         // Its model's chip stands where there is room and folds into "+"
