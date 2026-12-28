@@ -581,12 +581,18 @@ STATE:
                                           nothing was said there yet, so that it can be taken back: "Going on in
                                           another folder" below. `left` names the files that stayed, as a sentence
                                           does ("a.py and b.py", "a.py and 3 other files"), and `loose` each
+     "carry":{"to":"Work","of":"account","profile":"claude@work","at":"packs|opens"}?,   a copy of all of it is on its
+                                          way to go on elsewhere (0.51): "Going on elsewhere" below
+     "carried":{"to":"Work","of":"account","profile":"claude@work","session":UUID,"at":1797…}?,   where such a copy goes
+                                          on, until something is said here again (0.51): a client says so over its
+                                          field, with a way there, and asks once before it sends anything here
      "can":["images","steer","queue","terminal","compact","clear","stop","move","change","draft","instead"],   "hard" too, ten
                                           seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
                                           another in its place or holds one again (`instead`, `hold`), so a client shows
                                           Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
                                           that nothing goes while somebody edits one that waits;
+                                          "account" (0.51): all of it can go on under another account of its agent;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -1126,6 +1132,39 @@ the next one reads in the new folder. The list tells of it, not a chat: a row wi
 So that it is listed once from then on, by the name its agent has for it now and in the folder it goes on in, a small
 file says which it was before: `<state>/chats/moved/CHAT.json`, or `AGENT-ID.json` of one in a Terminal. Nothing that was
 said is in it, and it goes with an Undo.
+
+### Going on elsewhere
+
+All of a conversation can go on under another account of the same agent on its computer, as a copy (0.51, ADR-0083).
+`can` has "account" where the agent's records can be copied so: Claude Code's, in a chat and in a Terminal, once
+something was said. A person asks for it, and nothing starts it by itself:
+
+    {"key","do":"carry","profile":"claude@work","go":true?}
+
+`profile` is the id of any other profile of the same agent on that computer, "claude" for the plain one. The program
+copies the agent's record into that account's folder under a new id, with all that lies beside it, and has the Core open
+it in a Terminal beside its own: the same folder, workspace and name, the same model, effort and access, and a chat where
+this is one. With `go` the copy goes on with "continue" at once: only where the person said so. The answer comes once that
+Terminal is there, and to the same key again as long as this program runs:
+
+    {"re":K,"ok":true,"session":UUID,"terminal":8,"profile":"claude@work"}
+
+It is refused, with a sentence and nothing left behind: while a turn runs or something is asked ("It works now: stop it
+first."), a turn its plan stopped being over; while another copy is on its way ("It goes on elsewhere already: a
+moment."); for the account it is in already; where nothing was said yet or the record is not one that can be copied
+("This conversation cannot go on as a whole under another account. Continue with Another Agent goes on from what was
+said."); and from inside a Terminal (`moonship inside` below).
+
+Meanwhile STATE has `carry`, afterwards `carried`, also after a restart, until a turn begins here after it. A client opens
+the other one with the Projects request `resume claude SESSION`, with `chat` behind it where this is a chat: that leads to
+its Terminal where it has one, and opens it anew where that was closed, since a Terminal's number does not last.
+
+- **Nothing of the first one changes.** What runs in its background stays with it: a client names it before it asks.
+- **What waited to be sent goes along**, as messages that were not sent, with their files, and waits here no more. The
+  field's words stand in both.
+- **Its going on at the reset is taken off**, as with "Don't Go On", also where Claude Code would do it by itself in its
+  Terminal.
+- The copy tells nothing of a plan's stop until a turn of its own: that was the first account's.
 
 ### What ran in a turn
 
