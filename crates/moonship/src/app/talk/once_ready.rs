@@ -69,6 +69,11 @@ impl Composer {
             return Some((why, Press::TryFiles));
         }
         let coming = self.files.iter().filter(|file| !file.ready()).count();
+        // Only while one began to say something to it.
+        if coming == 0 {
+            let its = if self.files.len() == 1 { "Its file is" } else { "Its files are" };
+            return Some((format!("{its} there: it goes by itself unless you say more."), Press::DontSend));
+        }
         let what = match (coming, self.files.len()) {
             (1, 1) => "its file is".to_owned(),
             (1, _) => "one more file is".to_owned(),
@@ -81,22 +86,25 @@ impl Composer {
 
 impl Talk {
     /// Sends what waited for its files once the last of them is there, and
-    /// lets it be where any of it was changed since. Whether anything
-    /// changed. One that a file holds up, out of sight, is told of once.
+    /// lets it be where any of it was changed since, or words are heard that
+    /// come to it. Whether anything changed. One that a file holds up, out of
+    /// sight, is told of once.
     pub fn sends_once_ready(&mut self) -> bool {
         let Some(once) = &self.composer.once else { return false };
-        if once.was != Stood::in_field(&self.composer) {
+        let more = self.composer.editor.heard.as_ref().is_some_and(|heard| !heard.text.is_empty());
+        if more || once.was != Stood::in_field(&self.composer) {
             self.composer.once = None;
             return true;
         }
         if let Some(why) = self.composer.holds_up() {
             let told = self.composer.once.as_mut().is_none_or(|once| std::mem::replace(&mut once.told, true));
             if !told {
-                self.wants.push(Want::Stays { computer: self.route.name().to_owned(), terminal: self.terminal, why });
+                self.stays(why);
             }
             return !told;
         }
-        if !self.composer.files.iter().all(File::ready) {
+        // Who has begun to say something may be about to say more to it.
+        if !self.composer.files.iter().all(File::ready) || self.saying && !self.note_is_heard() {
             return false;
         }
         let after = once.after;
@@ -104,12 +112,22 @@ impl Talk {
         // It answers nothing that was asked meanwhile, and takes nobody along
         // who went to read further up.
         let (asks, follow) = (self.open_ask().is_some(), self.follow);
-        if self.send(after || asks) && asks {
+        let went = self.send(after || asks);
+        if went && asks {
             self.composer.warning = Some(WAITS.to_owned());
+        } else if let Some(why) = self.composer.warning.clone().filter(|_| !went) {
+            // One that was to begin another conversation, and cannot now.
+            self.stays(why);
         }
         self.follow &= follow;
         self.composer.keep();
         true
+    }
+
+    /// Has it said where this chat is out of sight that the message has not
+    /// gone, and why.
+    fn stays(&mut self, why: String) {
+        self.wants.push(Want::Stays { computer: self.route.name().to_owned(), terminal: self.terminal, why });
     }
 
     /// Sends file `at` of the field on its way once more, from its beginning:
@@ -252,6 +270,54 @@ mod tests {
         assert_eq!(asked(&talk, "send")[0].str("when"), Some("after"));
         assert!(asked(&talk, "answer").is_empty() && talk.composer.warning.as_deref() == Some(WAITS));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Both files get there.
+    fn get_there(talk: &mut Talk) {
+        for (what, more) in [("file", r#""file":"f1""#), ("file", r#""file":"f2""#), ("part", r#""got":10"#), ("part", r#""got":10"#)] {
+            answers(talk, what, Ok(more));
+        }
+    }
+
+    /// One that was to begin another conversation and cannot by the time its
+    /// files are there stays, and says so where one is by then.
+    #[test]
+    fn one_that_cannot_begin_a_conversation_by_then_says_so() {
+        let (mut talk, folder) = writes("anew");
+        hears(&mut talk, &[r#"{"set":[{"id":"u1","kind":"user","text":"Mend the parser","state":"sent"}]}"#.into(), r#"{"state":{"can":["anew"]}}"#.into()]);
+        talk.composer.anew = true;
+        assert!(!talk.send(false) && says(&talk).is_some());
+        // The agent goes on by itself meanwhile.
+        hears(&mut talk, &[r#"{"state":{"can":["anew"],"phase":"working"}}"#.into()]);
+        get_there(&mut talk);
+        assert!(talk.sends_once_ready() && !talk.sends_once_ready());
+        assert!(asked(&talk, "send").is_empty() && talk.composer.anew && talk.composer.text() == "Look at these");
+        assert!(matches!(talk.wants.as_slice(), [Want::Stays { terminal: 1, why, .. }] if Some(why) == talk.composer.warning.as_ref()), "{:?}", talk.wants);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Who has begun to say something as the last of the files gets there is
+    /// waited for: with nothing understood the message goes as it was. Words
+    /// that are heard are a part of it, and call it off as typed ones do.
+    #[test]
+    fn it_does_not_go_without_what_is_being_said_to_it() {
+        for (at, words) in ["and at the bench", ""].into_iter().enumerate() {
+            let (mut talk, folder) = writes(&format!("said-{at}"));
+            talk.send(false);
+            talk.begins_saying(false);
+            get_there(&mut talk);
+            assert!(!talk.sends_once_ready() && asked(&talk, "send").is_empty());
+            assert_eq!(says(&talk).map(|(words, _)| words).as_deref(), Some("Its files are there: it goes by itself unless you say more."));
+            talk.hears_in().heard = Some(crate::app::voice::Shown { text: words.into(), ..Default::default() });
+            assert_eq!((talk.sends_once_ready(), says(&talk).is_none()), (!words.is_empty(), !words.is_empty()), "{words:?}");
+            talk.shows_nothing_said();
+            assert!(talk.lands(words, false));
+            talk.ends_saying();
+            talk.sends_once_ready();
+            assert!(says(&talk).is_none() && talk.composer.text().ends_with(words));
+            assert_eq!(asked(&talk, "send").len(), usize::from(words.is_empty()), "{words:?}");
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 
     /// A file that did not get there holds the message up and says why, once
