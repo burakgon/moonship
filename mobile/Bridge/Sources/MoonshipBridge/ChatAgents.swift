@@ -1,6 +1,6 @@
 import Foundation
 
-/// A line of the list of a conversation's sub-agents (0.51): one of them, a phase of a workflow, or how many more
+/// A line of the list of a conversation's sub-agents (0.52): one of them, a phase of a workflow, or how many more
 /// that has.
 public struct ChatAgentRow: Identifiable, Equatable, Sendable {
     public enum What: Equatable, Sendable {

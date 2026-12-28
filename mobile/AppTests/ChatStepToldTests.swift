@@ -13,7 +13,9 @@ import Testing
     @Test func aSearchSaysWhatItFoundAndThatItStopped() throws {
         let all = try step(["found": ["files": 4, "hits": 17], "ms": 900])
         #expect(ChatStep.end(all) == String(localized: "\(17) found"))
-        #expect(ChatStep.end(try step(["found": ["files": 4, "hits": 17, "more": true]])) == String(localized: "\(17)+ found"))
+        #expect(
+            ChatStep.end(try step(["found": ["files": 4, "hits": 17, "more": true]]))
+                == String(localized: "\(17)+ found"))
         #expect(ChatStep.end(try step(["found": ["files": 4, "more": true]])) == String(localized: "\(4)+ files"))
         // One that went wrong says that.
         #expect(ChatStep.end(try step(["state": "failed", "found": ["files": 4]])) == String(localized: "failed"))
@@ -30,7 +32,9 @@ import Testing
         ])
         #expect(ChatStep.end(list) == "3/7")
         #expect(ChatListChange(list)?.changed == [String(localized: "Done: \("Write the parser")"), "Rest"])
-        #expect(try step(["memory": ["line": "Write in English."]]).remembered == String(localized: "Remembered: \("Write in English.")"))
+        #expect(
+            try step(["memory": ["line": "Write in English."]]).remembered
+                == String(localized: "Remembered: \("Write in English.")"))
         #expect(try step(["memory": [String: Any]()]).remembered == String(localized: "Memory changed"))
         #expect(try step([:]).remembered == nil)
     }

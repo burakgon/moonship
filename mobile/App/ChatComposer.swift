@@ -236,6 +236,7 @@ struct ChatComposer<Over: View>: View {
             case nil: EmptyView()
             }
             notes
+            ChatAloudLine(feed: feed)
             if !fleet.sideBar && focused.wrappedValue && arrows { cursorKeys }
             fieldRow.modifier(FormBeside(host: host, terminal: terminal, field: focused))
         }

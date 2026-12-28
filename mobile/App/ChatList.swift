@@ -642,6 +642,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private let store = ChatRowStore()
     private let marks = ChatMarks()
     private var marking: ChatMarkView!
+    private var aloud: ChatAloudLight!
+    /// Where the list goes along with what is read aloud, and until when it is on its way.
+    private var along = (to: CGFloat(0), until: ContinuousClock.now)
     /// How high the rows were, and how far they were moved to hold what is in
     /// sight, as what is marked was drawn last.
     private var marked: (rows: CGFloat, held: CGFloat) = (0, 0)
@@ -739,6 +742,14 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             guard let self, terminal.chatTakesWords, self.feed.within == nil else { return nil }
             return { words, row in self.feed.quote(words, own: self.marks.row(row)?.isOwn == true) }
         }
+        aloud = ChatAloudLight(marks, feed, under: collection)
+        aloud.place = { [weak self] in self?.lies($0) }
+        aloud.goes = { [weak self] in self?.goesAlong(to: $0) }
+        aloud.files = { CodeFiles(of: feed, in: terminal, on: host) }
+        marks.changed = { [weak self] in
+            self?.marking.moved()
+            self?.aloud.moved()
+        }
         control.toEnd = { [weak self] animated in self?.goToEnd(animated: animated) }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.refit()
@@ -776,6 +787,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     func stop() {
         stopped = true
+        aloud.stop()
         opening?.cancel()
         rise?.stop()
         VisualPool.shared.leaves(ahead)
@@ -796,9 +808,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
     }
 
-    /// While something is marked it is for that.
+    /// While something is marked it is for that; on a word that is read aloud, to go on from there.
     @objc private func tap(_ tap: UITapGestureRecognizer) {
-        if marks.stands { marking.tapped(at: tap.location(in: marking)) } else { tapped() }
+        if marks.stands { return marking.tapped(at: tap.location(in: marking)) }
+        if !aloud.pressed(at: tap.location(in: collection)) { tapped() }
     }
 
     /// Who marks something reads there: the end is not followed until nothing is
@@ -1622,6 +1635,34 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
     }
 
+    /// Where a row is, also one of the turn at work.
+    private func lies(_ row: String) -> (y: CGFloat, high: CGFloat)? {
+        if let y = layout.minY(of: row), let ends = layout.maxY(of: row) { return (y, ends - y) }
+        guard let live = shown.last(where: { $0.hasPrefix(ChatRowStore.running) }), let y = layout.minY(of: live),
+            let place = store.places[row]
+        else { return nil }
+        return (y + place.minY, place.height)
+    }
+
+    /// What is read aloud comes into sight, which nobody moved: the end is followed where that is there.
+    private func goesAlong(to y: CGFloat) {
+        var y = min(max(y, -collection.adjustedContentInset.top), end)
+        if end - y <= ChatStand.slack { y = end }
+        guard !stopped, abs(collection.contentOffset.y - y) > 1, along.until <= .now || abs(along.to - y) > 1 else { return }
+        feed.stand.stands(end - y)
+        if UIAccessibility.isReduceMotionEnabled {
+            byItself {
+                collection.contentOffset.y = y
+                collection.layoutIfNeeded()
+            }
+        } else {
+            along = (y, ContinuousClock.now + .milliseconds(500))
+            collection.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+        }
+        keepPlace()
+        report()
+    }
+
     private var width: CGFloat = 0
 
     override func layoutSubviews() {
@@ -1668,9 +1709,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
         nears()
         let room = CGRect(origin: .zero, size: collection.contentSize)
-        if marking.frame != room { marking.frame = room }
+        if marking.frame != room { (marking.frame, aloud.frame) = (room, room) }
         let now = (rows: layout.rows, held: layout.held)
         if marks.stands, now != marked { marking.moved() }
+        if now != marked { aloud.moved() }
         marked = now
     }
 
@@ -1718,9 +1760,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// its top.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if !moves {
-            if !collection.settles, let mark, mark.size == scrollView.bounds.size, let y = layout.minY(of: mark.row) {
+            if along.until <= .now, !collection.settles, let mark, mark.size == scrollView.bounds.size, let y = layout.minY(of: mark.row) {
                 let rows = y - scrollView.contentOffset.y - mark.y
                 if abs(rows) > 0.01 {
+                    aloud.scrolled()
                     pages = 0
                     feed.stand.moved(rows, end: end - scrollView.contentOffset.y)
                     heads(rows)
@@ -1736,6 +1779,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if rise != nil { feed.stand.lets() }
+        along.until = .now
+        aloud.scrolled()
         collection.glides = nil
         marking.scrolls()
         feed.stays()
@@ -1750,6 +1795,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
 
     private func rests() {
         marking.rests()
+        aloud.goAlong()
         feed.isScrolled = false
         VisualPool.shared.weigh()
     }

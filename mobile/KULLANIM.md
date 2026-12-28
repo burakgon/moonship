@@ -223,6 +223,14 @@ bir dilin ilk kullanımda indirilmesi gerekebilir. Başka bir dil için mikrofon
 basılı tutun. Bir arama, kilit ya da başka bir uygulama dinlemeyi bitirir, o ana
 kadar söyledikleriniz alanda kalır. Yeni iş sayfasında da aynı mikrofon vardır.
 
+Bir yanıtın altındaki **…** içinde **Sesli Oku**, yanıtı aygıtın kendi sesleriyle,
+her tümceyi kendi dilinde okur; hiçbir şey dışarı gönderilmez. Okunan sözcük
+aydınlanır, sohbet de siz kaydırmadıkça onunla ilerler: **Okunan Satıra Git** sizi
+geri götürür. Bir sözcüğe dokunursanız oradan sürer. Alanın üstündeki çubuk
+duraklatır, hızı ayarlar ve bitirir. Kodun yalnızca kaç satır olduğu, dosyanın da
+adı söylenir. Sohbetten ayrıldığınızda ya da aygıtı kilitlediğinizde duraklar,
+konuşmaya başladığınızda biter.
+
 Sizi bilgisayarlarınızdan biri de, kendi penceresini dinlediği gibi, dinleyebilir:
 **Ayarlar › Konuşarak Yaz** içindeki **Dinleyen**’den seçin. Orada kimin dinlediği
 de yazar: yalnızca o bilgisayarda çalışan bir model ya da anahtarı orada duran bir
@@ -282,8 +290,8 @@ açar: kendi sözlerinizle yanıtlar, sohbetine gider ya da onu durdurursunuz.
 Sohbetin alanına yazdıklarınız yine kendi ajanınıza gider.
 
 Claude Code ile bir konuşmanın tamamı başka yerde devam edebilir. Sohbetin **…**
-menüsündeki ya da bir sınırın durdurduğu yerdeki **Work olarak Devam Et…**, bir
-kopyasını başka bir hesabınızla açar; **studio Üzerinde Devam Et…** onu koduyla
+menüsündeki ya da bir sınırın durdurduğu yerdeki **Work olarak Sürdür…**, bir
+kopyasını başka bir hesabınızla açar; **studio Üzerinde Sürdür…** onu koduyla
 birlikte başka bir bilgisayara götürür. Önce nelerin gittiği, nelerin kaldığı ve
 neye mal olduğu söylenir; anahtar içerebilecek bir dosya, siz birlikte
 göndermedikçe kalır. Alanın üstünde ne kadar yol aldığı **Burada Kalsın** ile,

@@ -119,6 +119,15 @@ struct CodeFiles: Equatable {
     func holds(_ file: ChatLink) -> Bool { folders.contains { file.inside($0, from: from) != nil } }
 }
 
+extension CodeFiles {
+    /// Those that a conversation's answers can name.
+    @MainActor init(of feed: ChatFeed, in terminal: Terminal, on host: Computer) {
+        let row = host.projects.row(for: terminal.id)?.workspace
+        let folders = host.repositories(of: terminal).filter { !$0.isMissing }.map(\.folder)
+        self.init(from: terminal.folder(of: feed), folders: folders + [row?.folder ?? terminal.facts.folder])
+    }
+}
+
 extension EnvironmentValues {
     /// What stands as code and names a file here can be pressed. Nothing can
     /// where this is none: there is no project to look in, or a press there is
@@ -229,11 +238,7 @@ private struct ChatCodeFiles: ViewModifier {
     let feed: ChatFeed
 
     func body(content: Content) -> some View {
-        let row = host.projects.row(for: terminal.id)?.workspace
-        let folders = host.repositories(of: terminal).filter { !$0.isMissing }.map(\.folder)
-        content.environment(
-            \.codeFiles,
-            CodeFiles(from: terminal.folder(of: feed), folders: folders + [row?.folder ?? terminal.facts.folder]))
+        content.environment(\.codeFiles, CodeFiles(of: feed, in: terminal, on: host))
     }
 }
 

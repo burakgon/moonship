@@ -139,6 +139,9 @@ final class ChatFeed {
     @ObservationIgnored var delivery: Task<Void, Never>?
     /// Why the last message wasn't taken, in the chat's words.
     var problemWithSend: String?
+    /// The answer of it that is read aloud, or that one could not be.
+    var aloud: AloudReading?
+    var aloudFailed = false
     /// What came of the last Stop.
     var stopping = ChatStopping()
     /// When the field's Send was pressed last, until the chat has said what came of that, and how

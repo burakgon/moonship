@@ -187,19 +187,23 @@ struct ChatView: View {
             if let finding = feed.finding {
                 // Nothing but what stops the chat, or asks, stands over it: a list is no matter now.
                 if layer != .work { plane }
+                ChatAloudLine(feed: feed)
                 ChatFindBar(finding: finding, terminal: terminal, feed: feed)
             } else if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
                 plane
+                ChatAloudLine(feed: feed)
                 ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
                     .modifier(FormBeside(host: host, terminal: terminal))
             } else if feed.state?.becomesTerminal == true, feed.editing == nil {
                 // Its agent starts in its Terminal, which has no field here: what waits for it
                 // can be changed until then.
                 plane
+                ChatAloudLine(feed: feed)
             } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
                 ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing, layer: layer) { plane }
             } else {
                 plane
+                ChatAloudLine(feed: feed)
                 ChatFollowStop(feed: feed)
                     .modifier(FormBeside(host: host, terminal: terminal))
             }
@@ -912,9 +916,10 @@ private struct ChatAnswerFoot: View {
     @ViewBuilder private func more(_ answer: ChatItem, ink: Color) -> some View {
         let fork = feed.forkable(answer) ? feed.goOnWords(host: host, terminal: terminal, at: answer.id, way: nil) : nil
         let replies = terminal.chatTakesWords && feed.within == nil && !answer.copied.isEmpty
-        if fork != nil || replies || said != nil {
+        let reads = feed.readsAloud(answer)
+        if fork != nil || replies || reads || said != nil {
             Menu {
-                ChatSaidOver(said: said, empty: fork == nil && !replies) {
+                ChatSaidOver(said: said, empty: fork == nil && !replies && !reads) {
                     if replies {
                         Button("Reply", systemImage: "arrowshape.turn.up.left") { feed.reply(to: answer) }
                             .accessibilityIdentifier("chat-reply")
@@ -923,6 +928,7 @@ private struct ChatAnswerFoot: View {
                         Button("Fork from Here", systemImage: "arrow.triangle.branch") { host.openAgent(words: fork) }
                             .accessibilityIdentifier("chat-fork-here")
                     }
+                    if reads { ChatAloudItems(answer: answer, feed: feed) }
                 }
             } label: {
                 Image(systemName: "ellipsis").chatFont(size: 13.5, weight: .medium).foregroundStyle(ink)

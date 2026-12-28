@@ -96,6 +96,8 @@ struct ChatPiece: Equatable {
     /// The texts on the screen tell where each of their characters is: only
     /// from a touch that may mark some of them until nothing is marked.
     private(set) var reads = false
+    /// The row that is read aloud, whose texts tell it all the while.
+    var aloud: String?
     /// The first and the last place, in the order they are read.
     @ObservationIgnored private(set) var range: (first: Place, last: Place)?
     var stands: Bool { range != nil }
@@ -120,7 +122,7 @@ struct ChatPiece: Equatable {
     func read(_ reads: Bool) {
         guard self.reads != reads else { return }
         self.reads = reads
-        if !reads { (pieces, shown) = ([:], [:]) }
+        if !reads { (pieces, shown) = ([:], shown.filter { $0.key.row == aloud }) }
     }
 
     func came(_ view: ChatPieceView) {
@@ -354,7 +356,7 @@ struct ChatMarkable: ViewModifier {
             // asks: so nobody does but while some may be marked, and then of a copy that nobody sees,
             // as a text that is asked for the first time is another one and loses the finger on it.
             content.overlay {
-                if marks.reads {
+                if marks.reads || marks.aloud == row {
                     content.fixedSize(horizontal: false, vertical: true).hidden()
                         .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                             GeometryReader { place in

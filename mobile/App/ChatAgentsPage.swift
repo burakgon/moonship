@@ -2,7 +2,7 @@ import MoonshipBridge
 import SwiftUI
 
 /// The sub-agents of a conversation: those at work now, each with what it does and its
-/// stop, and those that ended, all with those they began under them and a workflow in its phases (0.51); then the
+/// stop, and those that ended, all with those they began under them and a workflow in its phases (0.52); then the
 /// types the agent may hand work to here, the project's, the person's
 /// and its own. A type is a file, which opens over this page; a new one is
 /// made in the project, where it is known where one goes.

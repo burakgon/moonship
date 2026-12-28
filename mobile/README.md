@@ -210,6 +210,14 @@ a language may have to be downloaded the first time. Hold the microphone for
 another one. A call, the lock or another app ends it, and what you said until
 then stands in the field. The page of new work has the same microphone.
 
+**Read Aloud** in the **…** under an answer reads it with the voices of the
+device, each sentence in its own language; nothing of it is sent anywhere. The
+word that is read is lit, and the chat goes along unless you scroll: **Go to
+Current Line** leads back. Tap a word to go on from there. The bar over the field
+pauses it, sets how fast it reads and ends it. Code is told by how many lines it
+has, a file by its name. It pauses when you leave the chat or lock the device,
+and ends as you begin to talk.
+
 One of your computers can hear instead, as it does for its own window: choose it
 under **Heard By**, in **Settings › Talk Instead of Typing**, where each says who
 hears there, a model on that computer alone or a service whose key it keeps. The

@@ -263,6 +263,8 @@ final class Talk {
     private func start(_ ear: any Ear, _ language: String, _ names: [String], _ kept: Kept?) {
         guard hearing == nil, let field else { return }
         if let other = Self.now, other !== self { other.finish() }
+        // It would hear that, too.
+        AloudReading.ends()
         Self.now = self
         note = nil
         landing = kept?.landing ?? SpokenLanding(field.spoken)

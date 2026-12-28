@@ -258,6 +258,7 @@ final class Preferences {
         var passed = Set<Data>()
         var talkLanguage = ""
         var heardBy: HeardBy?
+        var aloudRate = 1.0
 
         init() {}
 
@@ -280,6 +281,7 @@ final class Preferences {
             passed = read(.passed, passed)
             talkLanguage = read(.talkLanguage, talkLanguage)
             heardBy = read(.heardBy, heardBy)
+            aloudRate = read(.aloudRate, aloudRate)
         }
     }
     private var values: Values {
@@ -320,6 +322,11 @@ final class Preferences {
     var talkLanguage: String {
         get { values.talkLanguage }
         set { values.talkLanguage = newValue }
+    }
+    /// How fast an answer is read aloud (`AloudReading.rates`).
+    var aloudRate: Double {
+        get { AloudReading.rates.contains(values.aloudRate) ? values.aloudRate : 1 }
+        set { values.aloudRate = newValue }
     }
     /// Which of the person's computers hears them; none: this phone itself.
     var heardBy: HeardBy? {

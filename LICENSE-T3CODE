@@ -42,6 +42,9 @@ and Kotlin. That is in
       crates/moonship/tests/aloud/cases.json
       crates/moonship/src/app/aloud/
       crates/moonship/src/app/talk/aloud.rs
+      mobile/Bridge/Sources/MoonshipBridge/AloudSpeech.swift
+      mobile/Bridge/Sources/MoonshipBridge/AloudNames.swift
+      mobile/Bridge/Sources/MoonshipBridge/AloudSentences.swift
       android/app/src/main/kotlin/com/bgnresearch/moonship/Aloud.kt
       android/app/src/main/kotlin/com/bgnresearch/moonship/AloudNames.kt
       android/app/src/main/kotlin/com/bgnresearch/moonship/AloudSentences.kt

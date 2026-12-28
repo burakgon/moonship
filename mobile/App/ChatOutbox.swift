@@ -357,6 +357,7 @@ extension ChatFeed {
         ended = true
         keys.forgetAll()
         talk.stop()
+        aloud?.end()
         detach()
         fetched.end()
         for one in inner { one.feed.fetched.end() }
