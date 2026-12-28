@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="hits_more">
+        <item quantity="one">%1$d eşleşme daha</item>
+        <item quantity="other">%1$d eşleşme daha</item>
+    </plurals>
+    <plurals name="hits_more_files">
+        <item quantity="one">%1$d dosya daha</item>
+        <item quantity="other">%1$d dosya daha</item>
+    </plurals>
+    <plurals name="hits_there">
+        <item quantity="one">Bilgisayarda %1$d tane daha</item>
+        <item quantity="other">Bilgisayarda %1$d tane daha</item>
+    </plurals>
+    <string name="hits_line">Satır %1$d: %2$s</string>
+    <string name="crew_stop_all">Tümünü Durdur</string>
+    <string name="flow_done">%1$d/%2$d tamamlandı</string>
+    <string name="code_preview">Önizlemeyi Göster</string>
+    <string name="code_source">Kaynağı Göster</string>
+</resources>

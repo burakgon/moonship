@@ -240,7 +240,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun stopsLine(item: ChatItem) = item.json.opt("by") == "you" && item.json.opt("verb") == "run" && hello?.agent == "claude"
 
     /** Whether this phone does what a note's [action] says by itself: it shows the Terminal, or what there is to choose, also while the computer is away. */
-    fun ownAct(action: String) = action == "signin" || action == TERMINAL || action == Helps.SIGN_IN || action == Helps.ACCOUNT || action == Helps.MODEL
+    fun ownAct(action: String) = action == "signin" || action == TERMINAL || action == Helps.SIGN_IN || action == Helps.ACCOUNT || action == Helps.MODEL || action == Helps.UPDATE
 
     fun act(item: ChatItem, action: String) {
         // Signing in is done in the agent's own program, in the Terminal.

@@ -406,12 +406,18 @@ internal fun CrewRow(room: ChatRoom, row: ChatRow.Crew) {
         if (sum.stopped > 0) t(R.string.crew_stopped, sum.stopped) else null,
     )
     val size = Work.mark.grown()
-    WorkRow(Modifier.fillMaxWidth().testTag("crew-${row.id}"), {
+    val stoppable = row.items.map(room::live).filter { it.state == "doing" && (stops(it) || room.stopsLine(it)) }
+    // Beside a Stop the line is as high as that is.
+    val over = if (stoppable.size > 1) 14.dp else Work.over
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { WorkRow(Modifier.weight(1f).testTag("crew-${row.id}"), {
         if (sum.works > 0) TurningRing(size = size, still = prefs.reduceMotion || !room.knows) else Glyph(G.Bot, tint = if (sum.failed > 0) ink.danger else ink.muted, size = size)
-    }, { room.opens(crewKey(row.id), !row.open, row.key) }, folded(row.open)) {
+    }, { room.opens(crewKey(row.id), !row.open, row.key) }, folded(row.open), over) {
         WorkWords(pluralStringResource(R.plurals.now_agents, row.items.size, row.items.size), parts.joinToString(", "), Modifier.weight(1f), told = true, runs = sum.works > 0) {
             if (sum.works > 0) Since(room, sum.began) else if (sum.ms != null) Count(duration(sum.ms), ink.muted)
         }
+    }
+        // One alone is stopped where it stands.
+        if (stoppable.size > 1) Box(Modifier.heightIn(min = with(LocalDensity.current) { Type.row.lineHeight.toDp() } + over * 2), contentAlignment = Alignment.Center) { CrewStop(room, row.id, stoppable) }
     }
 }
 
@@ -425,7 +431,9 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val verb = json.optString("verb")
     val cut = item.missing > 0
     val why = json.optString("why")
-    val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty() || json.optJSONObject("list") != null
+    val flow = remember(item) { FlowPart.of(json) }
+    val opens = json.has("diff") || item.out.isNotEmpty() || row.holds != null || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty() || json.optJSONObject("list") != null ||
+        flow.isNotEmpty() || findsPlaces(item) || json.has("hits")
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
     val stop = doing && (stops(item) || room.stopsLine(item))
@@ -462,6 +470,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
         if (open) {
             // What a sub-agent said stands under it in rows of its own.
             if (row.holds?.says != true) StepBody(room, session, state, item, link)
+            // Those that stand under it in rows of their own are not named twice.
+            if (flow.isNotEmpty()) FlowBody(room, item.id, flow, members = row.holds == null)
             ListChanges(item)
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.
@@ -487,6 +497,8 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
     val json = item.json
     val verb = json.optString("verb")
     val diff = json.optString("diff")
+    val hits = remember(item) { SearchHits.of(json) }
+    HitsAsked(room, item)
     when {
         diff.isNotEmpty() -> {
             // Why it could not be made stands over what it was to be.
@@ -503,6 +515,7 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
         }
         verb == "agent" && item.out.isNotBlank() -> ReportBox(room, item)
         verb == "agent" -> Unit
+        hits != null -> HitsBody(room, session, item, hits, link)
         verb in setOf("read", "search") && item.out.isNotBlank() -> Column(Modifier.padding(start = Work.words, bottom = 10.dp)) {
             val found = remember(item.out) { someOf(item.out, end = false) }
             Earlier(room, item, 0)

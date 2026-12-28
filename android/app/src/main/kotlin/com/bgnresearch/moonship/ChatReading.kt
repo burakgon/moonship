@@ -105,13 +105,30 @@ internal fun StepStop(room: ChatRoom, item: ChatItem, what: String, modifier: Mo
     var asked by remember(item.id, room.host.connectionId) { mutableStateOf(false) }
     val problem = room.actProblem[item.id]
     LaunchedEffect(problem) { if (problem != null) asked = false }
-    val name = t(R.string.about_stop, what)
-    val press = remember { MutableInteractionSource() }
-    val able = room.there && !asked
-    Box(modifier.size(Measure.target).clickable(press, indication = null, enabled = able, role = Role.Button) {
+    RoundStop(t(R.string.about_stop, what), room.there && !asked, modifier.testTag("step-stop-${item.id}")) {
         asked = true
         room.act(item, "stop")
-    }.semantics { contentDescription = name }.testTag("step-stop-${item.id}"), contentAlignment = Alignment.Center) {
+    }
+}
+
+/** One Stop for several sub-agents that were begun together: all of those that can be stopped now. */
+@Composable
+internal fun CrewStop(room: ChatRoom, id: String, items: List<ChatItem>) {
+    var asked by remember(id, room.host.connectionId) { mutableStateOf(emptySet<String>()) }
+    // One that did not stop, or was begun since, can be stopped yet.
+    val left = items.filter { it.id !in asked || room.actProblem[it.id] != null }
+    RoundStop(t(R.string.crew_stop_all), room.there && left.isNotEmpty(), Modifier.testTag("crew-stop-$id")) {
+        asked = asked + left.map { it.id }
+        room.stopAll(left)
+    }
+}
+
+/** A square in a circle, under a whole finger, called [name] for who hears it. */
+@Composable
+private fun RoundStop(name: String, able: Boolean, modifier: Modifier, stop: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Box(modifier.size(Measure.target).clickable(press, indication = null, enabled = able, role = Role.Button, onClick = stop)
+        .semantics { contentDescription = name }, contentAlignment = Alignment.Center) {
         Box(Modifier.size(32.dp).clip(CircleShape).background(Plane.field).indication(press, LocalIndication.current), contentAlignment = Alignment.Center) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.5.dp)).background(ink.text.copy(alpha = if (able) 1f else .35f)))
         }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Under a search that was opened: the places it found, by their files. -->
+    <plurals name="hits_more">
+        <item quantity="one">%1$d more match</item>
+        <item quantity="other">%1$d more matches</item>
+    </plurals>
+    <plurals name="hits_more_files">
+        <item quantity="one">%1$d more file</item>
+        <item quantity="other">%1$d more files</item>
+    </plurals>
+    <plurals name="hits_there">
+        <item quantity="one">%1$d more on the computer</item>
+        <item quantity="other">%1$d more on the computer</item>
+    </plurals>
+    <string name="hits_line">Line %1$d: %2$s</string>
+    <!-- Beside several sub-agents that were begun together. -->
+    <string name="crew_stop_all">Stop All</string>
+    <!-- A part of a workflow: how many of its sub-agents are done. -->
+    <string name="flow_done">%1$d of %2$d done</string>
+    <!-- Over code that is a whole page. -->
+    <string name="code_preview">Show Preview</string>
+    <string name="code_source">Show Source</string>
+</resources>

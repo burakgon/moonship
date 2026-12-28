@@ -56,6 +56,8 @@ internal object Helps {
     const val ACCOUNT = "other-account"
     const val MODEL = "other-model"
     const val GO_ON = "go-on"
+    /** Its program is too old (0.53): what is to be updated on its computer opens. */
+    const val UPDATE = "update-agent"
 }
 
 /** What of an action can be done here and now: nothing stands on a button that does nothing. [elsewhere] where another account or agent can go on with the conversation. */
@@ -90,7 +92,7 @@ internal fun NoteActs(room: ChatRoom, item: ChatItem) {
             val id = action.optString("id")
             // Nobody can wake an agent while its computer is away, nor do anything about what stands here from before: by the time that is told of, the conversation has gone on.
             val enabled = if (id == "wake") room.host.interactive else room.there || room.ownAct(id)
-            val press = { room.act(item, id) }
+            val press = if (id == Helps.UPDATE) LocalFleet.current.let { fleet -> { fleet.openUpdates(room.host) } } else ({ room.act(item, id) })
             // The computer names the time by its own clock, which can be that of another country.
             val name = if (until != null && (id == Helps.GO_ON || id == "continue-at-reset")) t(R.string.card_go_on_at, timesOf(room.host)(until / 1_000, true)) else said(action.optString("name"))
             if (index == 0) PlainAnswer(name, tag = "act-${item.id}", enabled = enabled, wide = false, onClick = press)
