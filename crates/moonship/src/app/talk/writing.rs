@@ -365,6 +365,9 @@ impl Talk {
     /// notices, a panel and what the agent asks. Where the caret is, for
     /// the input method.
     pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
+        if self.inner {
+            return None;
+        }
         let fresh = self.fresh(f64::from(frame.feed.height) / frame.scale);
         let empty = self.composer.empty();
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
@@ -538,6 +541,9 @@ impl Talk {
     /// The composer in words: its field and what it holds, its controls,
     /// and what waits.
     pub fn describe_writing(&self, out: &mut String) {
+        if self.inner {
+            return;
+        }
         use std::fmt::Write as _;
         let r = self.dock.field;
         let words = self.composer.text().replace('\n', "⏎");
@@ -1670,6 +1676,9 @@ impl Talk {
                         self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
                         self.composer.set(&draft);
+                    } else if self.side_shuts() {
+                        // What is open beside the chat goes first.
+                        self.closed = Some(Instant::now());
                     } else {
                         self.closed = None;
                         if self.stops() && !key.repeat && closed.is_none_or(|at| at.elapsed() >= super::queue::TURNED) {

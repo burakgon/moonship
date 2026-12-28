@@ -557,6 +557,12 @@ pub struct Talk {
     /// Whether somebody looks on as its answers are written, and the words may
     /// come one after another.
     pub even: bool,
+    /// The conversation of a sub-agent that is open beside this one or over
+    /// it (0.52). In that one: that it lies in another, which draws what
+    /// stands around it; and the sub-agent in it whose own is to be opened.
+    pub(super) side: Option<Box<super::side::Side>>,
+    pub(super) inner: bool,
+    pub(super) into: Option<String>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -836,6 +842,9 @@ impl Talk {
             panel_tip: None,
             marking: None,
             even: false,
+            side: None,
+            inner: false,
+            into: None,
         }
     }
 
@@ -859,6 +868,9 @@ impl Talk {
         if let Some(line) = &self.line {
             line.wakes(view.waker());
         }
+        if let Some(side) = self.side_talk() {
+            side.moved(view);
+        }
         // What the pointer is over and what a press holds were of the other
         // window.
         (self.hover, self.pressed, self.selecting, self.over) = (None, None, None, None);
@@ -869,6 +881,9 @@ impl Talk {
 
     /// How much of the work it shows, as the settings say.
     pub fn set_shows(&mut self, steps: crate::settings::Steps) {
+        if let Some(side) = self.side_talk() {
+            side.set_shows(if steps == crate::settings::Steps::Messages { crate::settings::Steps::Everything } else { steps });
+        }
         if self.opened.shows != steps {
             self.opened.shows = steps;
             self.opened.rev += 1;
@@ -902,7 +917,7 @@ impl Talk {
     fn renews(&mut self) -> bool {
         use crate::update::Version;
         let older = || self.conv.hello.str("version").and_then(Version::parse).is_some_and(|version| version < Version::current());
-        let open = || !self.follow || self.opened.any() || self.selection.is_some() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.panel.is_some();
+        let open = || !self.follow || self.opened.any() || self.selection.is_some() || self.find.is_some() || self.looking.is_some() || self.marking.is_some() || self.panel.is_some() || self.side.is_some();
         let waits = || !self.asked.is_empty() || self.planning.is_some() || self.lingering.is_some() || self.composer.editing.is_some() || self.composer.files.iter().any(|file| !file.there);
         if !self.followed || self.stays || !self.conv.ready || self.lost.is_some() || !older() || open() || waits() || !self.holds_nothing() {
             self.rests = None;
@@ -998,7 +1013,7 @@ impl Talk {
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();
-        self.writes_on() | told
+        self.writes_on() | told | self.side_goes_on()
     }
 
     /// What its program said since it was heard last, in its order; whether
@@ -1009,6 +1024,7 @@ impl Talk {
         let mut again = false;
         let changing = self.changing();
         for heard in heard {
+            let Some(heard) = self.side_hears(heard) else { continue };
             match heard {
                 Heard::Open => {
                     (self.lost, self.lost_at) = (None, None);
@@ -1099,6 +1115,9 @@ impl Talk {
             super::panels::read(self);
         }
         if changed.epoch {
+            if changed.other {
+                self.close_side();
+            }
             self.stay(changed.other);
             self.selection = None;
             self.missing = Default::default();
@@ -1771,7 +1790,7 @@ impl Talk {
         let first = rows.partition_point(|r| r.y + r.height < at);
         let row = rows.get(first).filter(|r| r.y <= at)?;
         match &row.body {
-            Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
+            Body::Step { what, talks, .. } if !what.is_empty() || *talks => Some(row.id.clone()),
             Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Box { out: Some(_), .. } | Body::Change { .. } => Some(row.id.clone()),
             // The foot beside what it changed and what ran in it.
             Body::Summary { .. } | Body::Named { .. } | Body::Becomes { .. } | Body::Ran { .. } => {
@@ -1864,6 +1883,7 @@ impl Talk {
                         self.copy(format!("{id}/log"), path);
                     }
                     Act::Halt(id) => self.halt(id),
+                    Act::Aside(id) => self.open_side(id),
                     Act::Under(item, action) => super::under::press(self, item, action),
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
@@ -1946,6 +1966,11 @@ impl Talk {
             Some(Hit::Web(id, page)) if let Some(spot) = self.page_pressed(&id, &page) => {
                 self.pressed = None;
                 self.wants.push(Want::PressPage(spot));
+            }
+            // The first press of a double click opened its row.
+            Some(Hit::Act(Act::Step(id))) if clicks == 2 && self.opens_side(&id) => {
+                self.pressed = None;
+                self.open_side(&id);
             }
             other => {
                 // The second press of a double click on a pull request's line
@@ -2802,12 +2827,21 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
         _ if copies_out(row) => Some((row.width - feed::FOOT - 5., ((row.height - feed::FOOT) / 2.).min(5.))),
         Body::Step { verb, told, what, letters, right, stop, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right, *stop);
+            let end = open_place(row).unwrap_or(end);
             let (at, wide) = if *told { (feed::TOLD, text::wide(Style::Entry, verb)) } else { (at, text::wide(*letters, what)) };
             let room = end - at - feed::FOOT;
             (room >= 0.).then(|| (at + wide.min(room) + 1., 0.))
         }
         _ => None,
     }
+}
+
+/// Where the button that opens a sub-agent's conversation begins in its row,
+/// before how long that took; none where the row has no room for it.
+fn open_place(row: &Row) -> Option<f64> {
+    let Body::Step { verb, right, stop, talks: true, .. } = &row.body else { return None };
+    let (_, end) = feed::step_room(row.width, verb, right, *stop);
+    Some(end - feed::STOP).filter(|at| *at >= feed::TOLD + 120.)
 }
 
 /// Whether a row is what stands under a step, whose button copies that: what
@@ -2848,6 +2882,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         && (top..=top + feed::FOOT).contains(&y)
     {
         return Some(Hit::Act(if copies_out(row) { Act::CopyOut(row.id.clone()) } else { Act::Copy(row.id.clone()) }));
+    }
+    if let Some(at) = open_place(row)
+        && (at..=at + feed::STOP).contains(&x)
+    {
+        return Some(Hit::Act(Act::Aside(row.id.clone())));
     }
     if let Body::Step { stop: true, .. } = &row.body
         && x >= row.width - feed::STOP
@@ -3190,7 +3229,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             p.sized(Rect { x: x + w - px(13.), width: px(13.), ..r }, if *open { Icon::Up } else { Icon::Down }, 13., c.tertiary);
         }
-        Body::Step { icon, ink, verb, told, what, letters, right, depth, opens, open, spins, stop } => {
+        Body::Step { icon, ink, verb, told, what, letters, right, depth, opens, open, spins, stop, talks: _ } => {
             let r = Rect { x, y, width: w, height: h };
             if *depth > 0 {
                 p.fill(Rect { x: x - px(12.5), y, width: px(1.5).max(1), height: h }, 0., c.edge);
@@ -3204,11 +3243,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             light(p);
             let (from, to) = feed::step_room(row.width, verb, right, *stop);
             // The button that copies what it did stands after its words.
-            let end = if near.over && !what.is_empty() { to - feed::FOOT } else { to };
+            let leads = open_place(row).filter(|_| near.over);
+            let end = leads.unwrap_or(to);
+            let end = if near.over && !what.is_empty() { end - feed::FOOT } else { end };
             if *told {
                 p.text(Rect { x: x + px(feed::TOLD), width: px(end - feed::TOLD).max(0), ..r }, verb, Style::Entry, Align::Start, c.label);
             } else {
-                p.text(Rect { x: x + px(feed::TOLD), width: px(from - 33.) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
+                p.text(Rect { x: x + px(feed::TOLD), width: (px(from - 33.) + 2).min(px(end - feed::TOLD)).max(0), ..r }, verb, Style::Tab, Align::Start, c.label);
             }
             if !what.is_empty() && !*told {
                 let to = end;
@@ -3221,6 +3262,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 rx += sw + px(6.);
             }
             let _ = (opens, open);
+            // What leads into a sub-agent's conversation.
+            if let Some(at) = leads {
+                let lit = matches!(hovered, Some(Act::Aside(id)) if *id == row.id);
+                let b = Rect { x: x + px(at), y: y + (h - px(feed::STOP_HIGH)) / 2, width: px(feed::STOP), height: px(feed::STOP_HIGH) };
+                p.fill(b, 7., tint(c.label, if lit { 0x26 } else { 0x14 }));
+                p.text(b, "Open", Style::Note, Align::Center, c.label);
+            }
             // Its own Stop, at its end.
             if *stop {
                 let lit = matches!(hovered, Some(Act::Halt(id)) if *id == feed::halts(row));
@@ -3851,7 +3899,7 @@ mod tests {
         let right = vec![("+14".to_owned(), text::Ink::Green), ("−3".to_owned(), text::Ink::Red)];
         let mut copies = [0, 0];
         for width in (110..420).step_by(5).map(f64::from) {
-            let step = row(width, Body::Step { icon: Icon::File, ink: text::Ink::Label, verb: "Edited".into(), told: false, what: "src/render.rs".into(), letters: Style::Mono, right: right.clone(), depth: 0, opens: true, open: false, spins: false, stop: false });
+            let step = row(width, Body::Step { icon: Icon::File, ink: text::Ink::Label, verb: "Edited".into(), told: false, what: "src/render.rs".into(), letters: Style::Mono, right: right.clone(), depth: 0, opens: true, open: false, spins: false, stop: false, talks: false });
             let end = feed::step_room(width, "Edited", &right, false).1;
             let copy = copy_place(&step);
             assert!(copy.is_none_or(|(left, _)| left + feed::FOOT <= end + 1.), "{width}: {copy:?} before {end}");

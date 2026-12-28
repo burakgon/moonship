@@ -116,7 +116,7 @@ impl<'a> Builder<'a> {
         // Where two or more can be stopped, all of them with one press.
         let stop = group.iter().filter(|agent| doing(agent) && agent.j.flag("stop")).count() > 1;
         fit(self.width, &verb, &mut right, stop);
-        let body = Body::Step { icon, ink, verb, told: false, what: states(group), letters: letters("agent"), right, depth: 0, opens: true, open, spins: works, stop };
+        let body = Body::Step { icon, ink, verb, told: false, what: states(group), letters: letters("agent"), right, depth: 0, opens: true, open, spins: works, stop, talks: false };
         self.push(first, ALL, Kind::Step, 28., 0., self.width, body, Some(Act::Run(key)));
         self.groups.insert(first.id.clone(), group.iter().map(|agent| agent.id.clone()).collect());
         // Of many, those that say most: one that asks, those at work, then
@@ -212,6 +212,23 @@ mod tests {
         // What went wrong is said.
         let failed = [two.clone(), two, agent("Look at the phone", "failed", r#","ms":3000"#)];
         assert_eq!(rows(&failed, "", &opened)[1], "3 sub-agents 2 done, 1 failed 30 s");
+    }
+
+    #[test]
+    fn a_sub_agents_row_leads_into_its_conversation_where_that_can_be_read() {
+        let made = |more: &str, opened: &Opened| {
+            let set = format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1}},{{"id":"s","kind":"step","turn":"t","at":2,{}}}]}}"#, agent("Look at the cache", "done", more));
+            build(&conversation(&[&set]), &mut Cache::default(), opened, 600., 2e12).rows
+        };
+        let opened = Opened { steps: ["s".to_owned()].into(), ..Opened::default() };
+        let leads = |rows: &[Row]| rows.iter().filter(|row| row.act == Some(Act::Aside("s".into()))).map(words).collect::<Vec<_>>();
+        let told = r#","ms":30000,"out":"By its place.","agent":{"opens":true}"#;
+        assert_eq!(leads(&made(told, &opened)), ["Open Conversation"]);
+        assert!(leads(&made(told, &Opened::default())).is_empty());
+        // With nothing to show under it the row itself does.
+        assert_eq!(leads(&made(r#","ms":30000,"agent":{"opens":true}"#, &Opened::default())).len(), 1);
+        // An older program tells no conversation.
+        assert!(leads(&made(r#","ms":30000,"out":"By its place.""#, &opened)).is_empty());
     }
 
     #[test]

@@ -344,7 +344,7 @@ impl<'a> Builder<'a> {
         let known = row.iter().find(|edit| self.opened.steps.contains(&edit.id));
         let open = opens && known.is_some();
         let what = first.str("what").to_owned();
-        let body = Body::Step { icon: Icon::Pencil, ink: Ink::Tertiary, verb, told: false, what, letters: letters("edit"), right, depth: 0, opens, open, spins: false, stop: false };
+        let body = Body::Step { icon: Icon::Pencil, ink: Ink::Tertiary, verb, told: false, what, letters: letters("edit"), right, depth: 0, opens, open, spins: false, stop: false, talks: false };
         self.push(first, 0, Kind::Step, 28., 0., self.width, body, opens.then(|| Act::Step(known.unwrap_or(first).id.clone())));
         for edit in row.iter().filter(|edit| open && !edit.str("diff").is_empty()) {
             self.change(edit, 0.);

@@ -62,7 +62,7 @@ pub enum Body {
     /// own at its end, where the agent lets it be stopped alone. Where the
     /// agent says what it is for, that is its words (`told`), and what it did
     /// is for the one who opens or copies it. `letters` are those of `what`.
-    Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, letters: Style, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
+    Step { icon: Icon, ink: Ink, verb: String, told: bool, what: String, letters: Style, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool, talks: bool },
     /// What an opened step shows: lines in a box.
     /// `out` is what a step printed, by the side of it that shows, which can
     /// be copied whole; `more` says what is left out of it there.
@@ -729,6 +729,8 @@ pub enum Act {
     Copy(String),
     /// A step that goes on by itself stopped, and nothing else.
     Halt(String),
+    /// The conversation of a sub-agent, by its step, beside the chat.
+    Aside(String),
     /// A long message shown whole, or folded again; a step's command.
     Whole(String),
     /// More of what a step printed.
@@ -832,6 +834,9 @@ pub struct Opened {
     pub shows: Steps,
     /// The conversation this one is a copy of, as it is called now.
     pub origin: Option<super::kin::Origin>,
+    /// No line stands over a turn: what holds the conversation says how long
+    /// that took.
+    pub plain: bool,
     pub rev: u64,
 }
 
@@ -1406,7 +1411,7 @@ impl<'a> Builder<'a> {
                 // words at the left as a card, folded to their first lines.
                 if let Some(part) = crate::chat::part_of(&item.j) {
                     let verb = format!("Moonship · {part}");
-                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, told: false, what: String::new(), letters: Style::Entry, right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false }, None);
+                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, told: false, what: String::new(), letters: Style::Entry, right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false, talks: false }, None);
                     let room = width - indent - 22.;
                     let laid = self.laid(item, 1, Lay::Markdown(room));
                     let long = laid.folds(CARD_LONG, CARD_FOLDED);
@@ -1594,7 +1599,7 @@ impl<'a> Builder<'a> {
                     Body::Now { text, time: super::now::time(told.and_then(|now| now.num("since")), self.now), opens: words.then_some(open) }
                 } else {
                     let right = item.j.num("ms").filter(|ms| *ms >= 1000.).map(|ms| vec![(format!("for {}", took(ms)), Ink::Tertiary)]).unwrap_or_default();
-                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb: "Thought".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false }
+                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb: "Thought".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false, talks: false }
                 };
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, body, words.then(|| Act::Thought(item.id.clone())));
                 if open {
@@ -1650,7 +1655,7 @@ impl<'a> Builder<'a> {
                 let done = steps.iter().filter(|(_, state)| *state == super::todos::State::Done).count();
                 let open = self.opened.steps.contains(&item.id);
                 let right = vec![(format!("{done}/{}", steps.len()), Ink::Tertiary)];
-                let line = Body::Step { icon: Icon::Check, ink: Ink::Tertiary, verb: "To-dos".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false };
+                let line = Body::Step { icon: Icon::Check, ink: Ink::Tertiary, verb: "To-dos".to_owned(), told: false, what: String::new(), letters: Style::Entry, right, depth, opens: true, open, spins: false, stop: false, talks: false };
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, line, Some(Act::Step(item.id.clone())));
                 for (n, (text, state)) in steps.into_iter().enumerate().filter(|_| open) {
                     self.push(item, (n + 1).min(250) as u8, Kind::Step, 26., indent + 25., width - indent - 25., Body::Plan { text, state }, None);
@@ -1851,6 +1856,8 @@ impl<'a> Builder<'a> {
         let prints = !output::said(item).trim().is_empty() && !kids.iter().any(|kid| kid.kind == "text");
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
+        // All it said and did can be opened as a conversation of its own.
+        let talks = verb == "agent" && j.get("agent").is_some_and(|agent| agent.flag("opens"));
         let shown = is_setup(&item.id) && matches!(state, "doing" | "failed");
         let open = opens && self.opened.steps.contains(&item.id) != shown;
         self.push(
@@ -1860,8 +1867,8 @@ impl<'a> Builder<'a> {
             28.,
             indent,
             width - indent,
-            Body::Step { icon, ink, verb: verb_text, told: about.is_some() && verb != "agent", what, letters: letters(verb), right, depth, opens, open, spins, stop },
-            (opens || waits).then(|| Act::Step(item.id.clone())),
+            Body::Step { icon, ink, verb: verb_text, told: about.is_some() && verb != "agent", what, letters: letters(verb), right, depth, opens, open, spins, stop, talks },
+            if opens || waits { Some(Act::Step(item.id.clone())) } else { talks.then(|| Act::Aside(item.id.clone())) },
         );
         // A command that runs writes as it runs: its last lines are under
         // it, until it ends or is opened.
@@ -1902,6 +1909,10 @@ impl<'a> Builder<'a> {
             self.wrong.extend(wrong);
             for kid in kids {
                 self.item(kid, depth + 1);
+            }
+            if talks {
+                let left = indent + 25.;
+                self.push(item, 21, Kind::Fold, 28., left, width - left, Body::Fold { label: "Open Conversation".into(), open: false, warn: false }, Some(Act::Aside(item.id.clone())));
             }
         }
     }

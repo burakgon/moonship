@@ -98,6 +98,7 @@ mod sending;
 mod sent;
 pub(super) mod several;
 mod shown;
+mod side;
 mod size;
 mod tables;
 pub(crate) mod slash;
@@ -391,6 +392,7 @@ impl Talks {
     /// Where a chat's parts are in its Pane, its foot as high as it needs,
     /// in a window of `scale`.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
+        let shown = &talk.left_by_side(shown, scale);
         let (grown, _size) = grown(scale);
         Frame::of(shown, (scale, grown), |width, room| talk.dock_height(width, grown, room), |_| talk.line_height())
     }
@@ -602,7 +604,7 @@ impl Talks {
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             talk.even = visible && self.even;
-            if visible && talk.moves_on() {
+            if visible && (talk.moves_on() | talk.side_moves()) {
                 view.request_frame();
                 redraw = true;
             }
@@ -892,6 +894,12 @@ impl Talks {
         if talk.files.is_none() && files.is_some() {
             talk.files = files;
             talk.knows_names();
+        }
+        if let Some(took) = talk.side_input(view, &shown, scale, event) {
+            if took.draws || !talk.wants.is_empty() {
+                Self::hand_over(view, talk, &mut self.wants);
+            }
+            return Some((took.down && bar.selection() != Some(shown.id)).then_some(shown.id));
         }
         let frame = Self::frame(talk, &shown, scale);
         if talk.pictured_input(view, &frame, event) {
@@ -1403,7 +1411,9 @@ impl Talks {
         let Some(shown) = self.shown(route, bar).find(|s| s.id == id).copied() else { return (None, false) };
         let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) else { return (None, false) };
         let _size = size::held();
-        let frame = Self::frame(talk, &shown, scale);
+        // In what a sub-agent said, where that has it.
+        let frame = talk.leading_frame(&shown, scale).unwrap_or_else(|| Self::frame(talk, &shown, scale));
+        let talk = talk.leading();
         talk.look_for(&frame, typed, older);
         talk.ask_find();
         talk.show_found(&frame);
@@ -1422,6 +1432,10 @@ impl Talks {
     pub fn under_card(&self, route: &Connection, card: Option<(u32, crate::app::sidebar::Rect)>) {
         for talk in self.talks.borrow_mut().iter_mut() {
             talk.find_card = card.filter(|(id, _)| talk.terminal == *id && talk.route.same(route)).map(|(_, card)| card);
+            let card = talk.find_card;
+            if let Some(side) = talk.side_talk() {
+                side.find_card = card;
+            }
         }
     }
 
@@ -1432,7 +1446,13 @@ impl Talks {
         for talk in self.talks.borrow_mut().iter_mut().filter(|t| t.route.same(route)) {
             if !open.contains(&talk.terminal) {
                 talk.end_find();
-            } else if let Some(find) = &mut talk.find {
+                if let Some(side) = talk.side_talk() {
+                    side.end_find();
+                }
+                continue;
+            }
+            let talk = talk.leading();
+            if let Some(find) = &mut talk.find {
                 find.refresh(&talk.conv);
                 talk.ask_find();
                 out.push((talk.terminal, talk.found()));
@@ -1495,7 +1515,9 @@ impl Talks {
                 talk.move_on(&frame, talk.focused);
                 talk.show_found(&frame);
                 talk.go_along(&frame, Instant::now());
+                let from = p.marks.len();
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
+                talk.paint_side(&s, p.scale, (&mut *p.marks, from), theme, spin);
                 if talk.says_away() {
                     self.said_away.set(true);
                 }
@@ -1672,14 +1694,14 @@ impl Talks {
     /// The words selected in the chat of `terminal`, as written.
     pub fn selected(&self, route: &Connection, terminal: u32) -> Option<String> {
         let mut talks = self.talks.borrow_mut();
-        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.copied().map(|copied| copied.text)
+        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.leading().copied().map(|copied| copied.text)
     }
 
     /// The first line of what is selected in the chat of a Terminal, as it
     /// reads.
     pub fn chosen_line(&self, route: &Connection, terminal: u32) -> Option<String> {
         let mut talks = self.talks.borrow_mut();
-        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.chosen_line()
+        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.leading().chosen_line()
     }
 
     pub fn describe(&self, route: &Connection, bar: &Bar, scale: f64, rows: &mut String) {
@@ -1696,6 +1718,7 @@ impl Talks {
                 let _size = size::held();
                 let frame = Self::frame(talk, &s, scale);
                 talk.describe(&frame, rows);
+                talk.describe_side(&s, scale, rows);
             }
         }
     }

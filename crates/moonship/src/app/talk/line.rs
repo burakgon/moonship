@@ -59,6 +59,29 @@ impl Shared {
 pub struct Line {
     shared: Arc<Shared>,
     out: std::sync::mpsc::Sender<String>,
+    /// It ends in this window: no connection is needed for what is said.
+    within: bool,
+}
+
+/// The other end of a line to a conversation that lies in another: the chat of
+/// that one is its program (`side`).
+pub(super) struct Within {
+    shared: Arc<Shared>,
+    said: std::sync::mpsc::Receiver<String>,
+}
+
+impl Within {
+    /// What was asked on it since this was asked last.
+    pub fn said(&self) -> Vec<J> {
+        self.said.try_iter().filter_map(|line| J::parse(line.trim_end())).collect()
+    }
+
+    /// Tells it something, for the chat there to take as it looks next.
+    pub fn hears(&self, heard: Heard) {
+        if let Ok(mut queue) = self.shared.heard.lock() {
+            queue.push_back(heard);
+        }
+    }
 }
 
 impl std::fmt::Debug for Line {
@@ -133,7 +156,15 @@ impl Line {
                 delay = (delay * 2).min(Duration::from_secs(2));
             }
         });
-        Line { shared, out }
+        Line { shared, out, within: false }
+    }
+
+    /// To a conversation that lies in one of this window's, and the end that
+    /// the chat of that one has.
+    pub(super) fn within(waker: Waker) -> (Line, Within) {
+        let shared = Arc::new(Shared { heard: Mutex::default(), writer: Mutex::default(), since: Mutex::default(), alive: AtomicBool::new(true), waker: Mutex::new(waker) });
+        let (out, said) = std::sync::mpsc::channel();
+        (Line { shared: shared.clone(), out, within: true }, Within { shared, said })
     }
 
     /// Another window has the chat from now on. What was heard already waits
@@ -151,7 +182,7 @@ impl Line {
     /// Says a line to the program, unless there is no connection: then
     /// false, and the window says it again once there is one.
     pub fn say(&self, line: &J) -> bool {
-        let connected = self.shared.writer.lock().is_ok_and(|w| w.is_some());
+        let connected = self.within || self.shared.writer.lock().is_ok_and(|w| w.is_some());
         connected && self.out.send(format!("{}\n", line.text())).is_ok()
     }
 
@@ -296,7 +327,7 @@ mod tests {
     fn what_is_said_beside_a_long_part_and_closing_the_line_wait_for_nothing() {
         let (here, mut there) = UnixStream::pair().unwrap();
         let shared = shared(Some(here), true);
-        let line = Line { out: outward(&shared), shared };
+        let line = Line { out: outward(&shared), shared, within: false };
         assert!(line.say(&J::obj().with("data", "x".repeat(8 << 20))));
         there.read_exact(&mut [0]).unwrap();
         let (told, over) = std::sync::mpsc::channel();

@@ -300,7 +300,7 @@ impl<'a> Builder<'a> {
         let beside = if messages { HashSet::new() } else { agents::stay(&own) };
         let stays = |k: usize, i: &Item| i.kind == "step" && (beside.contains(i.id.as_str()) || doing(i) && (!messages || known.steps.contains(&i.id)) || hides && went_wrong(i) && !doing(i) && Some(k) > words);
         let hid = |k: usize, item: &Item| lies(item, known) && !is_why(item) && !shown(k, item) && !stays(k, item);
-        if !hidden || opened {
+        if (!hidden || opened) && !known.plain {
             // Where all it has is in sight, there is nothing to open.
             let opens = opened || lacks || own.iter().enumerate().any(|(k, item)| hid(k, item));
             self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn: plan || asks }, opens.then(|| Act::Turn(turn.id.clone())));

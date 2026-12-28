@@ -258,7 +258,9 @@ impl Talk {
     /// Asks for older items when the view nears the top of those held, or
     /// what its find bar says is not in them.
     pub fn older(&mut self, frame: &Frame) {
-        self.lets_go(frame);
+        if !self.inner {
+            self.lets_go(frame);
+        }
         self.complete();
         self.ask_messages();
         if self.earlier.asked.is_some() || !self.has_older() {

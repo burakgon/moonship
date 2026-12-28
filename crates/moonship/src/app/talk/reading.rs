@@ -533,6 +533,9 @@ impl Talk {
 
     /// What of these is at a point, in pixels.
     pub(super) fn read_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<Spot> {
+        if self.inner {
+            return None;
+        }
         let has = |r: Rect| r.contains(x, y);
         if self.reading.about.is_some() {
             let lines = self.about_lines();
@@ -781,6 +784,9 @@ impl Talk {
 
     /// The head, the rail and the strip: drawn with the feed.
     pub(super) fn paint_reading(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, _spin: u8) {
+        if self.inner {
+            return;
+        }
         let c = &t.chrome;
         let hover = self.reading.hover.clone();
         self.reading.more_at = None;
@@ -829,6 +835,9 @@ impl Talk {
     /// strip's list, the card about the conversation. Where the caret of the
     /// name written anew is.
     pub(super) fn paint_over(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, spin: u8) -> Option<Rect> {
+        if self.inner {
+            return None;
+        }
         let sought = self.paint_messages(frame, p, t);
         self.paint_list(frame, p, t, spin);
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
@@ -961,6 +970,9 @@ impl Talk {
 
     /// The head, the rail, the strip and the cards, in words.
     pub(super) fn describe_reading(&mut self, frame: &Frame, out: &mut String) {
+        if self.inner {
+            return;
+        }
         let id = self.terminal;
         if let Some((title, m)) = self.head_place(frame) {
             let _ = writeln!(out, "talk-more {id} {} {} {} {}", m.x, m.y, m.width, m.height);
