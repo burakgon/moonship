@@ -22,6 +22,9 @@ pub(super) struct Missing {
     then: Option<(String, String)>,
     /// Those that could not be loaded.
     refused: HashSet<String>,
+    /// The last turn, which was stopped and stands open for that, and whether
+    /// the person opened or shut it since.
+    stopped: Option<(String, bool)>,
 }
 
 impl Missing {
@@ -37,6 +40,29 @@ impl Missing {
 }
 
 impl Talk {
+    /// The last turn stands open where it was stopped: what was left undone is
+    /// what comes next. Once another begins it is shut, but not where its
+    /// person opened or shut it.
+    pub(super) fn stopped_stands(&mut self) {
+        let last = self.conv.items.iter().rfind(|item| item.kind == "turn").map(|turn| (turn.id.clone(), turn.str("end") == "stopped"));
+        if let Some((turn, by_hand)) = self.missing.stopped.take_if(|(turn, _)| last.as_ref().is_none_or(|(last, stopped)| last != turn || !stopped))
+            && !by_hand
+        {
+            let all = together(&self.conv, &turn);
+            self.opened.turns.retain(|turn| !all.contains(turn));
+            self.opened.rev += 1;
+        }
+        if let Some((turn, true)) = last
+            && self.missing.stopped.is_none()
+        {
+            let stood = self.stands_open(&turn);
+            if !stood {
+                self.open_turn(&turn);
+            }
+            self.missing.stopped = Some((turn, stood));
+        }
+    }
+
     /// Opens a turn, with those it is shown as one with and what followed each
     /// message sent into them.
     pub(super) fn open_turn(&mut self, turn: &str) {
@@ -73,6 +99,9 @@ impl Talk {
             return self.opened.toggle(act);
         };
         let all = together(&self.conv, turn);
+        if let Some((_, by_hand)) = self.missing.stopped.as_mut().filter(|(stopped, _)| all.contains(stopped)) {
+            *by_hand = true;
+        }
         if all.iter().any(|turn| self.opened.turns.contains(turn)) {
             self.opened.turns.retain(|turn| !all.contains(turn));
             self.opened.followed.retain(|_, of| !all.contains(of));
@@ -473,5 +502,23 @@ mod tests {
         assert_eq!(said(&mut talk)[3], FAILED);
         again_under(&mut talk, "m", "t");
         assert_eq!(said(&mut talk)[3], "Opening 6 steps");
+    }
+
+    /// What was left undone stands open as it was stopped, until something
+    /// else begins; what its person opened or shut stays as they left it.
+    #[test]
+    fn the_last_turn_stands_open_where_it_was_stopped_until_another_begins() {
+        let ended = |n: usize, end: &str| format!(r#"{{"id":"t{n}","kind":"turn","at":{},"began":0,"ms":9000,"end":"{end}"}},{{"id":"s{n}","kind":"step","turn":"t{n}","at":{},"verb":"read","title":"Read","what":"a.rs","state":"done"}},{{"id":"x{n}","kind":"text","turn":"t{n}","at":{},"text":"So."}}"#, n * 10 + 1, n * 10 + 2, n * 10 + 3);
+        let said = |n: usize| format!(r#"{{"id":"u{n}","kind":"user","at":{},"text":"Go","state":"sent"}}"#, n * 10);
+        for by_hand in [false, true] {
+            let mut talk = chat(&[r#"{"hello":1,"epoch":"e","chat":"c"}"#.into(), format!(r#"{{"n":1,"set":[{},{},{},{}]}}"#, said(1), ended(1, "stopped"), said(2), ended(2, "stopped")), r#"{"n":1,"ready":true}"#.into()]);
+            assert_eq!([talk.stands_open("t1"), talk.stands_open("t2")], [false, true]);
+            if by_hand {
+                talk.toggle(&Act::Turn("t2".into()));
+                talk.toggle(&Act::Turn("t2".into()));
+            }
+            hears(&mut talk, &[format!(r#"{{"n":2,"set":[{},{}]}}"#, said(3), ended(3, "done"))]);
+            assert_eq!([talk.stands_open("t2"), talk.stands_open("t3")], [by_hand, false]);
+        }
     }
 }

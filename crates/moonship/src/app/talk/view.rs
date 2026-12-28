@@ -1214,6 +1214,7 @@ impl Talk {
             self.reading.heard(&self.conv, self.follow, changed.epoch);
         }
         self.came_back() || redraw || changed.any()
+            self.stopped_stands();
     }
 
     /// The rows, built anew when the items, what is opened, the column, the
