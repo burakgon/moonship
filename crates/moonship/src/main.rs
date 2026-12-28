@@ -480,7 +480,15 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          attention is needed. Collect with answer
        moonship chat list                chats that run here: Terminal, chat, agent, phase, folder
        moonship chat read <id> [--json]  a chat's whole conversation, by Terminal or chat id
-       moonship chat send <id> <text|->  send it a message; prints the message's id
+       moonship chat read <agent>:<session> [--all] [--since] [--json]
+                                         any conversation of this computer, open or closed,
+                                         by the first eight letters or all of its id: its
+                                         end where it is long; --all for all of it, --since
+                                         for what was said since it began from another
+       moonship chat send <id> [--wait] [--json] <text|->
+                                         send it a message; prints the message's id, or
+                                         with --wait the answer: exit 0 done, 1 failed or
+                                         stopped, 2 while the agent asks something
        moonship chat give <terminal> [--by <name>] <text|->
                                          words for the agent there, after its turn and only
                                          while it is in front: sent ID, waiting ID WHY or

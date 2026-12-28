@@ -108,7 +108,7 @@ pub fn resume(c: &Conversation, others: &[Elsewhere]) -> Option<String> {
 }
 
 /// A word as a shell takes it for one.
-fn shell(word: &str) -> String {
+pub(crate) fn shell(word: &str) -> String {
     let bare = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'=' | b':' | b'@' | b'%' | b',');
     if !word.is_empty() && word.bytes().all(bare) { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }

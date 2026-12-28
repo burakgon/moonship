@@ -650,6 +650,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["conversation", which @ ..] = args {
         return resuming::look(stream, which);
     }
+    if !remote && let [crate::chat::by_name::ASKED, which @ ..] = args {
+        return resuming::read(stream, which);
+    }
     if !remote && let ["conversation-delete", agent, id] = args {
         return resuming::delete(stream, agent, id);
     }
@@ -939,7 +942,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation" | "conversation-read", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -981,7 +984,7 @@ fn patience(remote: bool, args: &[&str]) -> Duration {
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "conversation" | "conversation-delete" | "resume" | "tasks" | "issues", ..]) => 75,
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "conversation" | "conversation-read" | "conversation-delete" | "resume" | "tasks" | "issues", ..]) => 75,
         // It keeps the conversation of each agent first. To wake them is
         // only noted, and answered at once.
         (true, ["sleep", ..]) => crate::asleep::TAKES.as_secs(),

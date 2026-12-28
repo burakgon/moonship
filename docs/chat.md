@@ -205,7 +205,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
   words that wait in the conversation as told. They are named as every message the person did not write is (`by`,
   below): "Pull requests: …" in their row while they wait, "Pull requests sent this." over them once they go. In the
-  tree nothing else runs `chat send` but tests.
+  tree nothing else runs `chat send` but tests. With `--wait` (0.52) it stays until the turn of the message is over, with
+  the turns that join it and what it waits for, and prints the words of it that stay in sight (`keeps`); it ends with 0, with
+  1 where that turn failed or was stopped, or the message was not sent, may have arrived or is held in the queue, and with 2
+  as soon as the state has `asks`.
+- A conversation has a name for whoever reads it from a shell (0.52), an agent among them: `AGENT:SESSION`, the agent as
+  `chatAgents` has it and what `projects conversations` calls it, or the first eight letters of that where they are of one
+  alone. `moonship chat read NAME` prints it whether it is open, asleep or closed, and wakes nobody: from its chat where it
+  is open; else from the journal of the chat it was here, where its agent was not used in it since; else from its agent's
+  own record, of Claude Code and Pi all that was done, of the others the words. It prints the last 24 KB or so, from a
+  message on, with a note `note-earlier` over them that says how many messages are left out and which command prints all,
+  `--all`; `--since` only what stands below the note `from-…` of a copy; `--json` the items. Of another computer
+  `moonship --on NAME chat read …` asks for it with a word of the Projects request, `conversation-read` (docs/projects.md).
+  Every other command that takes a chat takes such a name of one that is open.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks

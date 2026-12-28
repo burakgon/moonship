@@ -8,6 +8,7 @@
 pub(crate) mod aloud;
 mod asked;
 mod beside;
+pub(crate) mod by_name;
 pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
@@ -48,6 +49,7 @@ pub mod failed;
 pub(crate) mod form;
 mod lost;
 mod naming;
+mod sending;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;
@@ -109,7 +111,8 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
+       moonship chat list | read ID [--since] [--json] | read AGENT:SESSION [--all] [--since] [--json]
+       moonship chat send ID [--wait] [--json] TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL | keep AGENT SESSION
        moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | carry --ask COMPUTER [--why TEXT]
        moonship chat brief ID [--since] | export ID [--as page|markdown] [--thoughts] [FILE|-]
@@ -480,9 +483,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
             program(Start::New(Box::new(new))).map(|()| 0)
         }
         ["list"] => list().map(|()| 0),
-        ["read", id] => read(id, false).map(|()| 0),
-        ["read", id, "--json"] => read(id, true).map(|()| 0),
-        ["send", id, text] => send(id, text),
+        ["read", rest @ ..] => by_name::read(rest).map(|()| 0),
+        ["send", rest @ ..] => sending::run(rest),
         // Words for the agent of a Terminal's conversation from a part of
         // Moonship, and what became of them (0.29).
         ["give", terminal, "--by", by, text] => give_from_cli(terminal, Some(by), text),
@@ -1526,9 +1528,10 @@ fn read_in(chat: &str) -> Result<Line, String> {
     if line.hello.str("chat") == Some(chat) { Ok(line) } else { Err(gone()) }
 }
 
-/// The stream to the chat in Terminal `id`, or to chat `id` of this
-/// computer.
+/// The stream to the chat in Terminal `id`, to chat `id` of this computer, or
+/// to that of the conversation it names (`by_name`).
 fn stream(id: &str) -> Result<UnixStream, String> {
+    let id = &*by_name::terminal(id)?;
     let stream = match crate::bridge::selected() {
         Some(host) => {
             let terminal: u32 = id.parse().map_err(|_| "over a Bridge, name a chat by its Terminal")?;
@@ -1810,28 +1813,6 @@ impl Reading {
     }
 }
 
-/// The whole conversation, as plain lines or as its items in JSON.
-fn read(id: &str, as_json: bool) -> Result<(), String> {
-    let (line, items) = everything(id)?;
-    use std::io::IsTerminal;
-    let plain = !std::io::stdout().is_terminal();
-    let mut out = std::io::stdout().lock();
-    for item in &items {
-        if as_json {
-            let _ = writeln!(out, "{}", item.text());
-        } else if let Some(text) = show::render(item) {
-            // Into a file or a pipe, without the marks of a terminal.
-            let text = if plain { printed::words(&text) } else { text };
-            let _ = writeln!(out, "{text}");
-        }
-    }
-    // Why what waits does not go by itself, and how it goes on.
-    if let Some(held) = line.state.str("held").filter(|_| !as_json && !line.state.arr("queue").is_empty()) {
-        let _ = writeln!(out, "\n{held} `moonship chat resume {id}` sends what waits.");
-    }
-    Ok(())
-}
-
 /// What became of words given for the agent of a Terminal's conversation
 /// with [`give`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1996,20 +1977,6 @@ fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, Str
             return Ok(1);
         }
     }
-    Ok(0)
-}
-
-fn send(id: &str, text: &str) -> Result<u8, String> {
-    let text = if text == "-" {
-        let mut all = String::new();
-        std::io::stdin().take(talk::TEXT_MAX as u64 + 1).read_to_string(&mut all).map_err(|e| e.to_string())?;
-        all
-    } else {
-        text.to_owned()
-    };
-    let mut line = connect(id, 0)?;
-    let answer = line.ask(J::obj().with("do", "send").with("text", text).with("when", "now"))?;
-    println!("{}", answer.str("id").unwrap_or_default());
     Ok(0)
 }
 

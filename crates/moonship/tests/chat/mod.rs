@@ -53,6 +53,7 @@ mod trust;
 mod turns;
 mod turns_there;
 mod visuals;
+mod waited;
 mod waits;
 
 /// A client of a chat's socket, from outside every Terminal: a window's

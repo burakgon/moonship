@@ -67,6 +67,13 @@ pub(super) fn look(mut stream: UnixStream, which: &[&str]) -> Result<String, Str
     Ok(conversations::look::look(&found).json(&found, &others))
 }
 
+/// `projects conversation-read AGENT:SESSION`: what was said in one, for another
+/// computer (`chat::by_name`).
+pub(super) fn read(mut stream: UnixStream, args: &[&str]) -> Result<String, String> {
+    let (held, others) = held(&mut stream)?;
+    crate::chat::by_name::answer(args, &Here { held, others })
+}
+
 /// The conversation Terminal `terminal` holds, as its agent keeps it, or as the
 /// journal of its chat has it where that agent's own records are not read.
 fn of_terminal(held: &[Held], terminal: u32, others: &[conversations::Elsewhere]) -> Result<conversations::Conversation, String> {
@@ -222,6 +229,12 @@ impl Here {
     /// that id.
     pub(crate) fn terminal(&self, agent: &str, id: &str) -> Option<u32> {
         terminal_of(&self.held, agent, id)
+    }
+
+    /// The conversations of `agent` that Terminals here have, whose names begin
+    /// so.
+    pub(crate) fn beginning<'a>(&'a self, agent: &'a str, begins: &'a str) -> impl Iterator<Item = &'a str> {
+        self.held.iter().filter(move |held| held.agent == agent && held.id.starts_with(begins)).map(|held| held.id.as_str())
     }
 
     #[cfg(test)]

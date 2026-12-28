@@ -2872,7 +2872,7 @@ fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>
 }
 
 /// All that the transcript at `path` tells.
-fn items_of(path: &Path, folder: &str) -> Option<Vec<J>> {
+pub(in crate::chat) fn items_of(path: &Path, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(path, &meta));

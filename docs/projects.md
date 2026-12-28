@@ -1128,6 +1128,13 @@ moonship projects remove FOLDER [--look | KEY]
   terminal of that computer, in its folder and with the folder of the profile
   that keeps it. Of a chat known from its journal alone, `record` is that and
   there is no `resume`. A Terminal in which nothing was said yet has none.
+- `conversation-read AGENT:SESSION [--all] [--since] [--json]` (from 0.52) is
+  what `moonship chat read` prints of one there, for another computer:
+  `{"version":1,"text":"…"}`. `--on NAME` is what that computer calls this one,
+  for the commands named in the text. A long text comes in parts: `"more":true`
+  with a `stamp`, and the next one is asked for with `--from BYTES --stamp STAMP`,
+  which is refused where something was said in between. With `--where` alone it
+  answers `{"version":1,"terminal":7}`, the Terminal that has it open.
 - `conversation-delete AGENT ID` (from 0.51) deletes one for good, which only a
   person asks: it refuses one that is open in a Terminal there or runs
   elsewhere. The file of `record` goes to the Trash of that computer, with what

@@ -350,7 +350,7 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
 /// All that was said in a conversation of an agent that keeps every one in one
 /// file or in a database, or known from its journal: as far as that is read
 /// here.
-pub(super) fn all(c: &Conversation) -> Vec<Said> {
+pub(crate) fn all(c: &Conversation) -> Vec<Said> {
     let talk = match c.agent {
         _ if c.only_here() => None,
         "opencode" => rows(c, &[], &mut opencode::Reading::default(), Instant::now() + FIRST).unwrap_or(None),

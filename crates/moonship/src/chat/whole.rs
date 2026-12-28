@@ -81,7 +81,7 @@ impl Whole {
 
 /// All of the conversation that goes on in Terminal `terminal`, written for this
 /// into a file that is gone after it.
-fn read_there(terminal: u32) -> Option<Vec<J>> {
+pub(super) fn read_there(terminal: u32) -> Option<Vec<J>> {
     // No unit test reads a Terminal.
     if cfg!(test) {
         return None;

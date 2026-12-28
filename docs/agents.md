@@ -239,6 +239,8 @@ home = ~/.config/moonship/homes/claude-work
 | Let it follow the defaults for all projects again | `moonship profiles always ~/Orbit profile none place none` |
 | See what each project sets of its own | `moonship profiles always`, with `--json` for programs |
 | Have a chat its plan stopped go on once the plan starts anew, or not: Claude Code and Codex | `moonship chat go-on 7`, `… go-on 7 off` |
+| Read any conversation of a computer, open or closed | `moonship chat read claude:3f2a9c1e`, `… read --all …`, or `moonship --on workbench chat read …` |
+| Say something in an open conversation from a script and wait for the answer | `moonship chat send 7 --wait "Which tests fail?"`, with `--json` for programs |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
 ### In several repositories

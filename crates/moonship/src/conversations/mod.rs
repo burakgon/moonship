@@ -355,6 +355,13 @@ pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation>
     moved::find(agent.name, id, kept)
 }
 
+/// Those of `agent` that it calls by a name which begins so, the newest first.
+pub fn beginning(agent: &str, begins: &str, others: &[Elsewhere]) -> Vec<Conversation> {
+    let mut all = all_in(&places(others), &crate::chat::journal::folders(), &mut memo());
+    all.retain(|c| c.agent == agent && c.id.starts_with(begins));
+    all
+}
+
 fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Option<Conversation> {
     if !crate::chat::session_id(agent.name, id) {
         return None;

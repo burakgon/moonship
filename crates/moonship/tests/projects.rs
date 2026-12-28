@@ -590,6 +590,9 @@ mod uploads;
 #[path = "projects/resuming.rs"]
 mod resuming;
 
+#[path = "projects/read.rs"]
+mod read;
+
 #[path = "resuming/home.rs"]
 mod made_up;
 #[path = "harness/opencode.rs"]
