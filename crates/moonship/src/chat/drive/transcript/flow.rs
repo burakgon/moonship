@@ -34,7 +34,7 @@ struct Part {
     /// When it was first heard of.
     heard: f64,
     /// How much of it was told; and the turn it is in, where that is another
-    /// than the one that runs.
+    /// than the one that runs in the transcript.
     told: usize,
     turn: Option<String>,
     /// Nothing more comes of it.
@@ -110,7 +110,8 @@ pub(super) struct Flow {
     parts: Vec<Part>,
     /// Words the transcript was first with, in their order: the last ones.
     rows: VecDeque<Row>,
-    /// When the last turn ended: what comes of a request of before is late.
+    /// When the last turn ended, or the one that runs began: what comes of a
+    /// request of before is late.
     ended: f64,
 }
 
@@ -284,11 +285,20 @@ impl Flow {
     }
 
     /// Tells what was not told yet, in turn `turn`, of a conversation of
-    /// `folder`; `has` says whether the transcript has a tool's call.
-    pub fn tell(&mut self, turn: Option<&str>, folder: &str, has: impl Fn(&str) -> bool) -> Vec<Event> {
+    /// `folder`; `has` says whether the transcript has a tool's call. What
+    /// answers a request since `ahead` is in the turn there, which the
+    /// transcript does not have yet.
+    pub fn tell(&mut self, turn: Option<&str>, ahead: Option<(f64, &str)>, folder: &str, has: impl Fn(&str) -> bool) -> Vec<Event> {
         let mut events = Vec::new();
         let (rows, ended) = (&mut self.rows, self.ended);
         for part in &mut self.parts {
+            if let Some((since, ahead)) = ahead
+                && part.turn.is_none()
+                && part.what != What::Card
+                && part.began.unwrap_or(part.heard) >= since
+            {
+                part.turn = Some(ahead.to_owned());
+            }
             if part.told == 0 && !part.written {
                 match rows.iter().position(|row| part.is(row) && (!row.wordless() || part.began.is_some())) {
                     // Its words come of the mod alone, in the place where the
@@ -360,9 +370,12 @@ impl Flow {
         self.ended = when;
         let (mut events, mut gone) = (Vec::new(), Vec::new());
         for mut part in std::mem::take(&mut self.parts) {
+            // Of the turn that was begun since, and the message it begins with.
+            if part.turn.as_deref().is_some_and(|its| its != turn) && !part.written || part.what == What::Card && part.heard > when {
+                self.parts.push(part);
             // The mod is at the next turn already, or tells of this one still
             // what comes of it alone.
-            if part.began.is_some_and(|began| began > when) {
+            } else if part.began.is_some_and(|began| began > when) {
                 if part.ahead() {
                     gone.push(part.id.clone());
                 }
@@ -390,10 +403,29 @@ impl Flow {
         events
     }
 
+    /// A turn begins at `when`: what answers a request of before it is none
+    /// of its own, as what was written in another conversation before.
+    pub fn starts(&mut self, when: f64) {
+        self.ended = self.ended.max(when - 1.0);
+    }
+
     /// What is written now is of the turn that is over, whatever the
     /// transcript says of when that was.
     pub fn rests(&mut self) {
         self.ended = self.ended.max(self.began.unwrap_or_default());
+    }
+
+    /// The transcript has what stands in the chat as item `id` now.
+    pub fn stood(&mut self, id: &str) {
+        self.parts.retain(|part| part.what != What::Card || part.id != id);
+    }
+
+    /// Nothing comes of `turn`, which began with item `message`: what was told
+    /// of it.
+    pub fn never(&mut self, turn: &str, message: &str) -> Vec<String> {
+        self.stood(message);
+        self.rests();
+        self.goes(|part| part.what != What::Card && part.turn.as_deref().is_none_or(|its| its == turn))
     }
 
     /// Nobody tells of it any more: the items the transcript never had.
@@ -435,6 +467,7 @@ mod tests {
                         let words = self.0[item].str("text").unwrap().to_owned() + &text;
                         self.0[item].set("text", words);
                     }
+                    Event::Begins { .. } => {}
                     Event::Gone(ids) => self.0.retain(|item| !ids.iter().any(|id| [item.str("id"), item.str("turn")].contains(&Some(id)))),
                     other => panic!("{other:?}"),
                 }
@@ -479,12 +512,22 @@ mod tests {
     /// can arrive, each of the two in its own order: at the end the chat is
     /// `whole`, and before that nothing in it is out of its place or there
     /// twice, but for words that nobody can know yet to be lost. The mod's
-    /// lines come `late` seconds after they were said, and one without pieces
-    /// says that a request began.
+    /// lines come `late` seconds after they were said; one without pieces
+    /// says that a request began, and one of `typed` what the person typed,
+    /// which a `first typed` says before the transcript has it.
     fn is_one_chat(whole: &[(&str, &str)], lost: &str, rows: &[(f64, &str)], told: &[(f64, &str, &str)], late: f64, indexed: bool) {
         let lines: Vec<String> = rows.iter().enumerate().map(|(n, (second, what))| row(n, *second, what, indexed)).collect();
         let all = rows.len() + told.len();
-        for order in (0u32..1 << all).filter(|order| order.count_ones() as usize == told.len()) {
+        // As a message is typed the transcript is read, which has what was
+        // written a while before it.
+        let known = |order: u32| {
+            let typed = (0..all).filter(|k| order >> k & 1 == 1).zip(told).filter(|(_, (_, request, _))| request.ends_with("typed"));
+            typed.map(|(k, line)| (k - (order & ((1 << k) - 1)).count_ones() as usize, line)).all(|(read, (second, request, _))| {
+                let (had, comes) = rows.split_at(read);
+                comes.iter().all(|(at, _)| *at >= second - 1.0) && (*request == "typed" || had.iter().all(|(at, _)| at < second))
+            })
+        };
+        for order in (0u32..1 << all).filter(|order| order.count_ones() as usize == told.len() && known(*order)) {
             let (mut reader, mut chat) = (Transcript::new("/tmp/orbit"), Chat::default());
             let (mut row, mut say, mut now) = (0, 0, 0.0f64);
             for k in 0..all {
@@ -495,8 +538,9 @@ mod tests {
                 } else {
                     let (second, request, pieces) = told[say];
                     now = now.max(second + late);
-                    match pieces {
-                        "" => reader.answers(request, at(second)),
+                    match (request, pieces) {
+                        ("typed" | "first typed", words) => reader.typed_now(words, &[], at(second)),
+                        (_, "") => reader.answers(request, at(second)),
                         _ => reader.flows(request, J::parse(pieces).unwrap().as_arr(), at(now)),
                     }
                     say += 1;
@@ -552,6 +596,29 @@ mod tests {
         for (late, indexed) in [(0.0, true), (0.0, false), (3.0, true)] {
             is_one_chat(&whole, "", &rows, &told, late, indexed);
             is_one_chat(&ended, "", &open, &told, late, indexed);
+        }
+    }
+
+    /// Each message is told as it is typed, before the transcript has it and
+    /// what is left of the turn before: that one is over by then.
+    #[test]
+    fn a_message_told_as_it_is_typed_stands_once_with_what_came_of_it() {
+        let rows = [(0.0, "person Go"), (2.0, "says 0 Done."), (3.0, "over"), (4.0, "person Go on"), (5.0, "runs 0 toolu_1"), (6.0, "ran toolu_1"), (7.0, "over")];
+        let told = [
+            (0.0, "typed", "Go"),
+            (1.0, "t.0", ""),
+            (2.0, "t.0", r#"[[0,"Done."],[]]"#),
+            (4.0, "typed", "Go on"),
+            (4.5, "u.0", ""),
+            (5.0, "u.0", r#"[[0,{"id":"toolu_1","name":"Bash","input":{"command":"make toolu_1"}}],[]]"#),
+        ];
+        let whole = [("user", "Go"), ("turn", "done"), ("text", "Done."), ("user", "Go on"), ("turn", "done"), ("step", "make toolu_1")];
+        // Also where the transcript never says so.
+        let open = [&rows[..2], &rows[3..]].concat();
+        let first = told.map(|(second, request, pieces)| (second, if request == "typed" { "first typed" } else { request }, pieces));
+        for (late, indexed) in [(0.0, true), (0.0, false), (3.0, true)] {
+            is_one_chat(&whole, "", &rows, &told, late, indexed);
+            is_one_chat(&whole, "", &open, &first, late, indexed);
         }
     }
 

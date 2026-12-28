@@ -8,19 +8,24 @@ use super::claude::{answered_card, filler, iso_ms, output_of, step_end, told_mod
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use crate::chat::ran::{ENDED, HERE, PART, TAME};
-use crate::chat::talk::{ACCESS, AHEAD_OF, WAITED, now::WROTE, width};
+use crate::chat::talk::{ACCESS, AHEAD_OF, RECORD, WAITED, now::WROTE, width};
 use std::collections::HashMap;
 
 mod flow;
+mod typed;
 use flow::{Flow, Row};
+use typed::{Said, Typed};
+pub use typed::STOPPED;
 
-/// A turn that runs: its item's id, when it began, and the most Claude Code
-/// might do unasked in it.
+/// A turn that runs: its item's id, when it began, the most Claude Code
+/// might do unasked in it, and the record it begins with, where its id does
+/// not tell that.
 #[derive(Debug)]
 struct Turn {
     id: String,
     began: f64,
     access: Option<&'static str>,
+    record: Option<String>,
 }
 
 /// What a mode of Claude Code's lets it do unasked, in Moonship's words;
@@ -31,11 +36,14 @@ fn access_of(mode: &str) -> Option<&'static str> {
 
 impl Turn {
     fn item(&self) -> J {
-        let item = J::obj().with("id", self.id.as_str()).with("kind", "turn").with("began", self.began);
-        match self.access {
-            Some(access) => item.with(ACCESS, access),
-            None => item,
+        let mut item = J::obj().with("id", self.id.as_str()).with("kind", "turn").with("began", self.began);
+        if let Some(access) = self.access {
+            item.set(ACCESS, access);
         }
+        if let Some(record) = &self.record {
+            item.set(RECORD, record.as_str());
+        }
+        item
     }
 }
 
@@ -91,6 +99,10 @@ pub struct Transcript {
     /// its step's id, the line, and when (0.29).
     bash: Option<(String, String, f64)>,
     turn: Option<Turn>,
+    /// The message typed last and its turn, while the transcript has neither;
+    /// and the one that has told last.
+    coming: Option<Typed>,
+    said: Option<Said>,
     /// The message that ended the last turn and that turn: what more of
     /// that message comes belongs to it.
     ended: Option<(String, String)>,
@@ -122,7 +134,8 @@ pub struct Transcript {
     /// The items that go by another name than their record's, by that: a
     /// client's messages, and those told as they were queued. A copy of the
     /// conversation, and the conversation read again, have the same records:
-    /// they tell of the same items ([`Transcript::anew`]).
+    /// they tell of the same items ([`Transcript::anew`]). So do the turns
+    /// told as their messages were typed, by the name they would have.
     names: HashMap<String, J>,
     /// How many messages of the person there were, after which of them each
     /// record comes, by its id, and after which each item was made: one that
@@ -178,9 +191,9 @@ struct Queued {
     when: f64,
 }
 
-/// What the name of an item begins with that was typed at the prompt a
-/// moment ago.
-const TYPED: &str = "typed-";
+/// What begins the lines Claude Code writes down of what Moonship's mod did
+/// ("moonship: cleared the conversation"): its name.
+const OUR_MOD: &str = "moonship: ";
 
 /// Why a message that Claude Code had taken was never read: what waits in it
 /// goes with its process, and one that goes on with the conversation knows
@@ -278,11 +291,14 @@ fn quoted(summary: &str) -> Option<&str> {
     Some(rest.rsplit_once('"')?.0).filter(|name| !name.trim().is_empty())
 }
 
-/// A command as typed, `/name` and what came with it, where Claude answers
-/// it: Claude Code writes down those of its own in another way.
-fn command(words: &str) -> Option<String> {
-    let name = words.starts_with("<command-message>").then(|| tag(words, "command-name"))??;
-    Some(spaced(&format!("{name} {}", tag(words, "command-args").unwrap_or_default())))
+/// A command as typed, `/name` and what came with it, and whether Claude
+/// answers it: Claude Code writes down those of its own in another way, but
+/// for `/goal`, which begins a turn as well.
+fn command(words: &str) -> Option<(String, bool)> {
+    let name = words.starts_with("<command-").then(|| tag(words, "command-name"))??;
+    let typed = spaced(&format!("{name} {}", tag(words, "command-args").unwrap_or_default()));
+    let answers = words.starts_with("<command-message>") || typed.starts_with("/goal ");
+    Some((typed, answers))
 }
 
 /// A command with one space after its name.
@@ -303,8 +319,12 @@ impl Transcript {
     /// messages typed there that it may write down yet, and the names of its
     /// items go on.
     pub fn anew(&mut self, folder: &str) -> Transcript {
-        let gone = self.flow.forgotten();
+        // What was typed last is not in this one: it goes on to the next, with
+        // what is told of its turn.
+        let gone = if self.coming.is_some() { Vec::new() } else { self.flow.forgotten() };
         let mut next = Transcript {
+            coming: self.coming.take(),
+            flow: std::mem::take(&mut self.flow),
             folder: folder.to_owned(),
             model: self.model.take(),
             requested: self.requested.take(),
@@ -398,9 +418,8 @@ impl Transcript {
                 self.flow.followed(&id);
                 // A message of the person's stays where they wrote it, under
                 // the words that were being written then.
-                if item.str("kind") != Some("user")
-                    && let Some(first) = self.flow.before(when)
-                {
+                let first = if item.str("kind") == Some("user") { self.coming.as_ref().filter(|typed| when < typed.when).map(|typed| typed.id.as_str()) } else { self.flow.before(when) };
+                if let Some(first) = first {
                     item.set(AHEAD_OF, first);
                 }
                 self.made.insert(id, after);
@@ -482,41 +501,6 @@ impl Transcript {
         self.ours.push(Ours { words: spaced(&same(&without(words, &files))), files, item: item.with("state", "sent"), sent: false, doubted: false });
     }
 
-    /// The person typed `words` at the prompt to begin a turn: shown at once,
-    /// while the transcript has it only as the turn begins.
-    pub fn typed_now(&mut self, words: &str) {
-        let words = unpaste(words);
-        let known = spaced(&same(&words));
-        if self.turn.is_some() || known.is_empty() || known.starts_with(['/', '!']) || self.ours.iter().any(|ours| ours.words == known) {
-            return;
-        }
-        let id = format!("{TYPED}{}", crate::chat::js::now_ms());
-        let item = J::obj().with("id", id).with("kind", "user").with("text", words.as_str()).with("files", J::Arr(Vec::new())).with("state", "sent").with("by", "Terminal");
-        self.events.push(Event::Set(item.clone()));
-        self.ours.push(Ours { words: known, files: Vec::new(), item, sent: true, doubted: false });
-    }
-
-    /// It began none after all: something of the person's kept it back.
-    pub fn untyped(&mut self, words: &str) {
-        let known = spaced(&same(&unpaste(words)));
-        self.typed_away(|ours| ours.words == known);
-    }
-
-    /// Those typed and not in the transcript that are meant go.
-    fn typed_away(&mut self, meant: impl Fn(&Ours) -> bool) {
-        let mut gone = Vec::new();
-        self.ours.retain(|ours| match ours.item.str("id").filter(|id| id.starts_with(TYPED) && meant(ours)) {
-            Some(id) => {
-                gone.push(id.to_owned());
-                false
-            }
-            None => true,
-        });
-        if !gone.is_empty() {
-            self.events.push(Event::Gone(gone));
-        }
-    }
-
     /// Whether what is written now is the answer to request `at`.
     pub fn flows_at(&self, at: &str) -> bool {
         self.flow.at() == at
@@ -542,7 +526,8 @@ impl Transcript {
     /// What is written and was not told yet, once the turn it is of is there.
     fn tell_flow(&mut self) {
         let turn = self.turn.as_ref().map(|turn| turn.id.as_str());
-        let told = self.flow.tell(turn, &self.folder, |id| self.made.contains_key(id));
+        let ahead = self.coming.as_ref().map(|typed| (typed.when, typed.turn.id.as_str()));
+        let told = self.flow.tell(turn, ahead, &self.folder, |id| self.made.contains_key(id));
         self.events.extend(told);
     }
 
@@ -569,8 +554,17 @@ impl Transcript {
     /// which record `name` goes by from now on. One that may have gone is
     /// meant where no other has the same words.
     fn claim(&mut self, words: &str, name: &str, keep: bool) -> Option<J> {
-        let meant = |ours: &Ours| if ours.files.is_empty() { ours.words == same(words) } else { ours.words == same(&without(unmarked(words), &ours.files)) };
-        let at = self.ours.iter().position(|ours| !ours.doubted && meant(ours)).or_else(|| self.ours.iter().position(meant))?;
+        let at = self.meant(words)?;
+        Some(self.claimed(at, name, keep))
+    }
+
+    /// Where the client's message is whose words these are.
+    fn meant(&self, words: &str) -> Option<usize> {
+        self.ours.iter().position(|ours| !ours.doubted && ours.is(words)).or_else(|| self.ours.iter().position(|ours| ours.is(words)))
+    }
+
+    /// The client's message `at` there is what record `name` tells of.
+    fn claimed(&mut self, at: usize, name: &str, keep: bool) -> J {
         let ours = &mut self.ours[at];
         let item = ours.item.clone();
         let id = item.str("id").unwrap_or_default();
@@ -582,7 +576,7 @@ impl Transcript {
             self.ours.remove(at);
         }
         self.names.insert(name.to_owned(), item.clone());
-        Some(item)
+        item
     }
 
     /// The item record `name` goes by, told of before it was read again:
@@ -596,9 +590,10 @@ impl Transcript {
         Some(item)
     }
 
-    /// The turn that runs, as far as the transcript tells.
+    /// The turn that runs: the one whose message was typed last, or as far as
+    /// the transcript tells.
     pub fn turn(&self) -> Option<String> {
-        self.turn_id()
+        self.coming.as_ref().map(|typed| typed.turn.id.clone()).or_else(|| self.turn_id())
     }
 
     /// The tool Claude asked to use last, with no result yet: its step's
@@ -613,7 +608,11 @@ impl Transcript {
     pub fn finish(&mut self, how: &'static str) {
         let last = self.last;
         self.end(how, last, None);
-        self.flow.rests();
+        // What is written now is of the turn that is over, but where the next
+        // was begun.
+        if self.coming.is_none() {
+            self.flow.rests();
+        }
         self.tell_flow();
     }
 
@@ -698,7 +697,7 @@ impl Transcript {
         let same = format!("planned-{:016x}", hash.finish());
         let before = self.plans.iter().filter(|id| id.starts_with(&same)).count().saturating_sub(open);
         let item = super::plan_text(&format!("{same}-{before}"), plan.trim());
-        match self.turn_id() {
+        match self.turn() {
             Some(turn) => item.with("turn", turn),
             None => item,
         }
@@ -708,16 +707,25 @@ impl Transcript {
         self.turn.as_ref().map(|t| t.id.clone())
     }
 
+    /// A turn begins with the record that `id` names: the one that was told as
+    /// its message was typed, where one was.
     fn begin(&mut self, id: String, when: f64) {
         self.tasked.turns();
-        let turn = Turn { id, began: when, access: self.mode.as_deref().and_then(access_of) };
-        let item = turn.item();
-        self.set(match &self.cwd {
-            Some(cwd) => item.with(HERE, cwd.as_str()),
-            None => item,
-        });
+        let told = self.names.get(&id).and_then(|turn| turn.str("id")).map(str::to_owned);
+        let record = told.as_ref().and_then(|_| id.strip_prefix("t-")).map(str::to_owned);
+        let turn = Turn { id: told.unwrap_or(id), began: when, access: self.mode.as_deref().and_then(access_of), record };
+        self.set(self.stood(turn.item()));
         self.turn = Some(turn);
         self.ended = None;
+        self.flow.starts(when);
+    }
+
+    /// The item of a turn, with where Claude Code's shell stands.
+    fn stood(&self, item: J) -> J {
+        match &self.cwd {
+            Some(cwd) => item.with(HERE, cwd.as_str()),
+            None => item,
+        }
     }
 
     /// Claude Code is in `mode` from here on.
@@ -760,7 +768,11 @@ impl Transcript {
             return;
         }
         let words = unpaste(&words_of(message.get("content")));
-        let words = command(&words).unwrap_or(words);
+        let words = match command(&words) {
+            // One that was typed to begin a turn did, whatever came of it.
+            Some((typed, answers)) if answers || self.comes(&typed) => typed,
+            _ => words,
+        };
         if words.starts_with("[Request interrupted by user") {
             self.end("stopped", when, None);
             return;
@@ -824,22 +836,31 @@ impl Transcript {
             _ => {}
         }
         self.next(record);
-        // A turn still open ended unseen.
+        let came = self.came(&words, when);
+        self.never(None);
+        // A turn still open ended unseen, but for one that was seen over as
+        // this message was typed.
         if !self.goes_along() {
-            self.end("unknown", when, None);
+            self.end(if came.is_some() { "done" } else { "unknown" }, when, None);
         }
         // A client's: its item is the client's own, or was as it was read
         // before.
-        let ours = self.claim(&words, &uuid, false);
-        self.typed_away(|_| true);
+        let at = came.as_ref().map_or_else(|| self.meant(&words), |typed| self.ours.iter().position(|ours| ours.item.str("id") == Some(typed.id.as_str())));
+        let ours = at.map(|at| self.claimed(at, &uuid, false));
         let again = ours.is_none();
-        match ours.or_else(|| self.named(&uuid, false)) {
+        let id = match ours.or_else(|| self.named(&uuid, false)) {
             Some(item) => {
                 let id = item.str("id").unwrap_or_default().to_owned();
                 if again {
                     self.set(item);
+                } else {
+                    self.written(&item, &words, message.get("content"), &uuid);
                 }
-                self.events.push(Event::Begins { id, again });
+                // One that was told as it was typed begins its turn already.
+                if came.is_none() {
+                    self.events.push(Event::Begins { id: id.clone(), again });
+                }
+                id
             }
             None => {
                 let mut user = self.typed(format!("u-{uuid}"), &words, message.get("content"), &[], &uuid);
@@ -847,9 +868,14 @@ impl Transcript {
                     user.set(WAITED, true);
                 }
                 self.set(user);
+                format!("u-{uuid}")
             }
+        };
+        if let Some(typed) = came {
+            self.names.insert(format!("t-{uuid}"), J::obj().with("id", typed.turn.id));
         }
         self.begin(format!("t-{uuid}"), when);
+        self.said = self.turn_id().map(|turn| Said { when, words: spaced(&same(&words)), id, turn });
         self.with_more = self.begins > 0;
     }
 
@@ -1274,10 +1300,12 @@ impl Transcript {
                     self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", format!("Recap: {words}")).with("of", "recap"));
                 }
             }
-            // Claude Code's own words to the person, such as on a limit.
+            // Claude Code's own words to the person, such as on a limit. What
+            // it says of Moonship's mod was asked for in the chat, which shows
+            // what came of it.
             Some("informational") => {
                 let words = record.str("content").unwrap_or_default().trim();
-                if !words.is_empty() {
+                if !words.is_empty() && !words.starts_with(OUR_MOD) {
                     let tone = match record.str("level") {
                         Some("warning") => "warn",
                         Some("error") => "bad",
@@ -1555,7 +1583,7 @@ mod tests {
 
     /// What the reader told since, one line each: an item with its words, `~`
     /// before those that are open still, `+` before words added.
-    fn came_of(reader: &mut Transcript) -> Vec<String> {
+    pub(super) fn came_of(reader: &mut Transcript) -> Vec<String> {
         let line = |event| match event {
             Event::Set(item) if item.str("kind") == Some("turn") => format!("turn {}", item.str("end").unwrap_or("begins")),
             Event::Set(item) => {
@@ -1574,7 +1602,7 @@ mod tests {
         format!(r#"{{"type":"user","uuid":"{uuid}","timestamp":"2026-12-26T19:00:00.000Z","promptSource":"typed","message":{{"role":"user","content":"{words}"}}}}"#)
     }
 
-    fn claude(uuid: &str, block: &str, stop: &str) -> String {
+    pub(super) fn claude(uuid: &str, block: &str, stop: &str) -> String {
         format!(r#"{{"type":"assistant","uuid":"{uuid}","timestamp":"2026-12-26T19:00:05.000Z","message":{{"id":"m","content":[{block}],"stop_reason":{stop}}}}}"#)
     }
 
@@ -1661,31 +1689,6 @@ mod tests {
         reader.line(br#"{"type":"user","uuid":"u2","timestamp":"2026-12-26T19:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#);
         let all = came_of(&mut reader);
         assert_eq!(all[2..], ["~text w-t.0.0 One ", "~text w-t.0.1 two", "gone w-t.0.0 w-t.0.1", "~text w-t.0.0 One and", "text w-t.0.0 One and", "turn stopped"]);
-    }
-
-    #[test]
-    fn what_is_typed_is_told_before_the_transcript_has_it() {
-        let mut reader = Transcript::new("/tmp/orbit");
-        reader.typed_now("Go on");
-        reader.typed_now("/compact");
-        let first = came_of(&mut reader);
-        let id = first[0].strip_prefix("user ").and_then(|rest| rest.strip_suffix(" Go on")).unwrap().to_owned();
-        assert_eq!(first.len(), 1);
-        reader.line(person("u1", "Go on").as_bytes());
-        assert_eq!(came_of(&mut reader), [format!("begins {id}"), "turn begins".into()]);
-        reader.line(claude("a1", r#"{"type":"text","text":"Done."}"#, "\"end_turn\"").as_bytes());
-        // Kept back; and one that was written down in other words.
-        reader.typed_now("Not this");
-        reader.untyped("Not this");
-        reader.typed_now("Or this");
-        reader.line(person("u2", "Or that").as_bytes());
-        let last = came_of(&mut reader);
-        assert!(last[2].ends_with(" Not this") && last[3].starts_with("gone typed-"), "{last:#?}");
-        assert!(last[4].ends_with(" Or this") && last[5].starts_with("gone typed-") && last[6..] == ["user u-u2 Or that", "turn begins"], "{last:#?}");
-        // A client's own is told by the client.
-        reader.expect("From the chat", Vec::new(), J::obj().with("id", "i1").with("kind", "user"));
-        reader.typed_now("From the chat");
-        assert!(came_of(&mut reader).is_empty());
     }
 
     /// A conversation that was left to the background goes on in another
@@ -2460,6 +2463,7 @@ mod tests {
             says("a4", 10),
             wrote("n3", 11, r#""type":"user","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"role":"user","content":"Your usage limit has reset. Continue."}"#),
             wrote("i1", 12, r#""type":"system","subtype":"informational","level":"warning","content":"Usage limit reached"}"#.trim_end_matches('}')),
+            wrote("i3", 12, r#""type":"system","subtype":"informational","level":"notice","content":"moonship: cleared the conversation""#),
             says("a5", 13),
             wrote("n4", 13, r#""type":"user","isMeta":true,"message":{"role":"user","content":"Stop hook feedback:\n[tests]: They fail."}"#),
             says("a6", 14),

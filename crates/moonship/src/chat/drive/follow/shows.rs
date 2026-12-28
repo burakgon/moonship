@@ -413,7 +413,7 @@ impl Follow {
     /// no turn: none is in the record, as one is however soon it began, and
     /// nothing is on its way there from here.
     fn only_opens(&self) -> bool {
-        !self.reader.running() && self.out.is_empty() && self.came.is_some_and(|at| at.elapsed() < OPENS)
+        self.reader.turn().is_none() && self.out.is_empty() && self.came.is_some_and(|at| at.elapsed() < OPENS)
     }
 
     /// It does not work while it only opens a conversation: nobody could

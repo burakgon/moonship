@@ -63,6 +63,11 @@ pub struct Told {
 }
 
 impl Told {
+    /// Whether its Status says that it works, or asks something meanwhile.
+    pub fn works(&self) -> bool {
+        matches!(self.status.as_str(), "working" | "blocked")
+    }
+
     /// Whether the agent sleeps, is on its way awake or did not wake: the
     /// Terminal has no process of it then (`crate::asleep`).
     pub fn sleeps(&self) -> bool {

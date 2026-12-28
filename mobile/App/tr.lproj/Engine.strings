@@ -2450,3 +2450,5 @@
 "The model’s service" = "Modelin hizmeti";
 "What waits goes one by one, or as one." = "Bekleyenler ya tek tek ya da tek bir mesaj olarak gider.";
 "It has ended already." = "Zaten bitti.";
+"A hook kept it back." = "Bir kanca geri çevirdi.";
+"Stopped before Claude Code read it." = "Claude Code okumadan durduruldu.";

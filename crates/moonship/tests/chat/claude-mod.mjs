@@ -22,7 +22,8 @@ for (const module of modules) {
 
 // `turn`: how long one runs still, in milliseconds. `dialog`: a list or a
 // question is open. `heavy`: how long a compaction takes.
-const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "" };
+// `opens`: how long the program takes to begin.
+const now = { session: "one", turn: 0, dialog: false, skip: undefined, heavy: 0, tokens: undefined, keeps: 0, prompt: "", opens: 0 };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const free = () => {
     if (now.turn > Date.now()) throw new Error("session.load: a turn is running; abort it first");
@@ -54,6 +55,7 @@ const $ = {
     clock: { now: async () => Date.now(), sleep },
     session: {
         id: async () => now.session,
+        model: async () => "claude-opus-5-6",
         load: async (what) => {
             free();
             print({ loads: what });
@@ -81,6 +83,7 @@ const $ = {
     },
     process: {
         open: async ({ argv }) => {
+            await sleep(now.opens);
             print({ opens: argv });
             if (now.refuses) throw new Error("an organization's hook refused it");
             return { token: "held" };

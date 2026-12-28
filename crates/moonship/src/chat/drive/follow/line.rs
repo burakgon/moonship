@@ -8,6 +8,7 @@
 //! of the Terminal's conversation comes to the one below its own Claude Code
 //! ([`Line`]) while somebody has the chat open; without one Claude Code is
 //! asked with its keys.
+use super::kept::Kept;
 use super::*;
 use crate::chat::host;
 use crate::chat::js::now_ms;
@@ -19,13 +20,14 @@ use std::path::Path;
 
 /// The most heard of a line that has no end yet.
 const MOST: usize = 8 << 20;
-/// How often a reader looks for a mod that is not there yet.
+/// How often a reader looks for a mod that is not there yet: one begins as
+/// its Claude Code does, and has the first message to tell; and for how long
+/// after that started it looks that often.
 const AGAIN: Duration = Duration::from_secs(1);
+const SOON: Duration = Duration::from_millis(50);
+const BEGINS: Duration = Duration::from_secs(10);
 /// How long the program waits for a reader to take a line in.
 const TAKES: Duration = Duration::from_secs(1);
-/// The most kept of an answer that is written for a reader that comes in the
-/// middle of it: a longer one is read from the transcript.
-const KEPT: usize = 256 << 10;
 
 /// Where the programs of the mods listen, each by the number of its process.
 fn folder() -> PathBuf {
@@ -82,9 +84,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
     let listener = host::listen(path, false).ok()?;
     let (mut said, mut asked) = (Lines::default(), Lines::default());
     let mut reader: Option<UnixStream> = None;
-    // What the mod said it can do, of the context last and of what to say
-    // next, and what is written now, for a reader that comes later.
-    let (mut can, mut context, mut proposes, mut flow) = (Vec::new(), Vec::new(), Vec::new(), Flowed::default());
+    let mut kept = Kept::default();
     loop {
         let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
         let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
@@ -92,17 +92,7 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
         sys::poll(&mut fds, Duration::from_secs(3600)).ok()?;
         if fds[0].revents != 0 {
             for line in said.read(&mut mods)? {
-                let what = std::str::from_utf8(&line).ok().and_then(J::parse_agent).unwrap_or_default();
-                if what.get("can").is_some() {
-                    can.clone_from(&line);
-                } else if what.get("context").is_some() {
-                    context.clone_from(&line);
-                } else if what.get("proposes").is_some() {
-                    proposes.clone_from(&line);
-                } else if let Some(at) = what.str("begins").or_else(|| what.str("flow")) {
-                    proposes.clear();
-                    flow.takes(at, &line);
-                }
+                kept.takes(&line);
                 reader = reader.filter(|mut reader| reader.write_all(&line).is_ok());
             }
         }
@@ -120,33 +110,10 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
             && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
             && stream.set_nonblocking(false).is_ok()
             && stream.set_write_timeout(Some(TAKES)).is_ok()
-            && stream.write_all(&[&can[..], &context[..], &proposes[..], &flow.lines[..]].concat()).is_ok()
+            && stream.write_all(&kept.all()).is_ok()
         {
             // The one of before gave way.
             (reader, asked) = (Some(stream), Lines::default());
-        }
-    }
-}
-
-/// The lines of the answer that is written now.
-#[derive(Default)]
-struct Flowed {
-    at: String,
-    lines: Vec<u8>,
-    /// More than is kept was written: what is left of it says nothing.
-    long: bool,
-}
-
-impl Flowed {
-    fn takes(&mut self, at: &str, line: &[u8]) {
-        if self.at != at {
-            *self = Flowed { at: at.to_owned(), ..Flowed::default() };
-        }
-        self.long |= self.lines.len() + line.len() > KEPT;
-        if self.long {
-            self.lines = Vec::new();
-        } else {
-            self.lines.extend_from_slice(line);
         }
     }
 }
@@ -160,20 +127,22 @@ fn reads(pid: sys::Pid, terminal: &str) -> bool {
 /// What the mod says.
 #[derive(Debug, PartialEq)]
 pub(super) enum Said {
-    /// It is there, and what it can do.
-    Here,
+    /// It is there, and what it can do; the model that is asked, as it began.
+    Here(Option<String>),
     /// How full the context is, as Claude Code measured it.
     Context(J),
     /// The model is asked, and what it writes from here on answers that
-    /// request: by what it is known, and when it began.
-    Begins(String, f64),
+    /// request: by what it is known, when it began, and which model it is,
+    /// thinking how hard.
+    Begins { at: String, began: f64, model: Option<String>, effort: Option<String> },
     /// The next pieces of the answer to a request: as the mod tells them
     /// (`register.js`).
     Flow(String, Vec<J>),
     /// What Claude Code proposes in its empty prompt to say next.
     Proposes(String),
-    /// The person typed this to begin a turn; or it began none.
-    Typed(String),
+    /// The person typed this to begin a turn, with what is pasted beside the
+    /// words, and when; or it began none.
+    Typed { words: String, files: Vec<J>, at: Option<f64> },
     Untyped(String),
     /// What was asked with this number is done, or why not.
     Answer(u64, Result<J, String>),
@@ -191,13 +160,23 @@ pub(super) struct Line {
     /// What the mod said it can do.
     can: Vec<String>,
     count: u64,
+    /// When it is looked for next, where it is not there, and until when it
+    /// may just begin.
     again: Option<Instant>,
+    begins: Instant,
 }
 
 impl Line {
     /// To the mod in the Claude Code of process `pid`.
     pub(super) fn new(pid: sys::Pid) -> Line {
-        Line { pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None }
+        let runs = |process: sys::Process| Duration::from_micros((now_ms() * 1000.0) as u64).saturating_sub(Duration::from_micros(process.started));
+        let left = BEGINS.saturating_sub(sys::process(pid).map_or(BEGINS, runs));
+        Line { pid, stream: None, heard: Lines::default(), can: Vec::new(), count: 0, again: None, begins: Instant::now() + left }
+    }
+
+    /// When it is looked for, where that is soon.
+    pub(super) fn wake(&self) -> Option<Instant> {
+        self.again.filter(|at| self.stream.is_none() && *at < self.begins)
     }
 
     /// Whether the mod is there and does `what`.
@@ -215,7 +194,7 @@ impl Line {
         if self.stream.is_some() || self.again.is_some_and(|at| now < at) {
             return;
         }
-        self.again = Some(now + AGAIN);
+        self.again = Some(now + if now < self.begins { SOON } else { AGAIN });
         self.heard = Lines::default();
         self.stream = sockets(&folder()).filter(|(pid, _)| below(*pid, self.pid)).find_map(|(pid, path)| {
             let stream = UnixStream::connect(path).ok()?;
@@ -238,20 +217,21 @@ impl Line {
             let Some(said) = std::str::from_utf8(&line).ok().and_then(J::parse_agent) else { continue };
             if said.get("can").is_some() {
                 self.can = said.arr("can").iter().filter_map(J::as_str).map(str::to_owned).collect();
-                all.push(Said::Here);
+                all.push(Said::Here(said.str("model").map(str::to_owned)));
             } else if let Some(n) = said.num("n") {
                 let answer = said.str("error").map_or_else(|| Ok(said.get("ok").cloned().unwrap_or_default()), |why| Err(why.to_owned()));
                 all.push(Said::Answer(n as u64, answer));
             } else if let Some(context) = said.get("context") {
                 all.push(Said::Context(context.clone()));
             } else if let (Some(at), Some(began)) = (said.str("begins"), said.num("began")) {
-                all.push(Said::Begins(at.to_owned(), began));
+                let word = |name: &str| said.str(name).map(str::to_owned);
+                all.push(Said::Begins { at: at.to_owned(), began, model: word("model"), effort: word("effort") });
             } else if let Some(at) = said.str("flow") {
                 all.push(Said::Flow(at.to_owned(), said.arr("pieces").to_vec()));
             } else if let Some(words) = said.str("proposes") {
                 all.push(Said::Proposes(words.to_owned()));
-            } else if let Some(words) = said.str("typed") {
-                all.push(Said::Typed(words.to_owned()));
+            } else if let Some(words) = said.str("typed").or_else(|| said.get("typed-with").and(said.str("words"))) {
+                all.push(Said::Typed { words: words.to_owned(), files: said.arr("typed-with").to_vec(), at: said.num("at") });
             } else if let Some(words) = said.str("untyped") {
                 all.push(Said::Untyped(words.to_owned()));
             }
@@ -322,7 +302,7 @@ mod tests {
             let mut code = Code::begin(Some("/opt/moonship"))?;
             code.does(r#"{"does":"start"}"#);
             assert_eq!([code.next(), code.next()].map(|said| said.text()), [r#"{"started":true}"#, r#"{"opens":["/opt/moonship","hook","claude-line"]}"#]);
-            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt"]}"#);
+            assert_eq!(code.said().text(), r#"{"can":["show","compact","context","prompt"],"model":"claude-opus-5-6"}"#);
             Some(code)
         }
 
@@ -346,6 +326,13 @@ mod tests {
             let next = self.next();
             assert!(next.flag("whole"), "{}", next.text());
             next.get("said").cloned().unwrap()
+        }
+
+        /// What it says of a message that was typed right now, without when.
+        fn typed(&mut self) -> J {
+            let mut said = self.said();
+            assert!(said.remove("at").and_then(|at| at.as_num()).is_some_and(|at| (at - now_ms()).abs() < 10_000.0), "{}", said.text());
+            said
         }
 
         /// Asks it for `what` as a reader does, within `most` from now.
@@ -487,25 +474,62 @@ mod tests {
         let Some(mut code) = Code::with_line() else { return };
         const KEEPS: &str = r#"{"runs":["/opt/moonship","chat","keep","claude","one"],"most":6000}"#;
         code.does(r#"{"does":"send","text":"typed","origin":{"kind":"composer"}}"#);
-        assert_eq!(code.said().text(), r#"{"typed":"typed"}"#);
+        assert_eq!(code.typed().text(), r#"{"typed":"typed"}"#);
         assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"typed"}"#]);
         // One that something of the person's keeps back is not said after all.
         code.is(r#""keeps":120,"drops":true"#);
         code.does(r#"{"does":"send","text":"it never ends","origin":{"kind":"composer"}}"#);
-        assert_eq!(code.said().text(), r#"{"typed":"it never ends"}"#);
+        assert_eq!(code.typed().text(), r#"{"typed":"it never ends"}"#);
         assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"it never ends"}"#]);
         assert_eq!(code.said().text(), r#"{"untyped":"it never ends"}"#);
-        // Neither a command nor pictures are words alone.
+        // A command begins a turn as words do, and pictures are named.
         code.is(r#""keeps":0,"drops":false"#);
-        for more in [r#""command":{"name":"compact","args":""}"#, r#""attachments":[{"type":"image"}]"#] {
-            code.does(&format!(r#"{{"does":"send","text":"/compact","origin":{{"kind":"composer"}},{more}}}"#));
-            assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"/compact"}"#]);
+        for (more, told) in [
+            (r#""command":{"name":"init","args":""}"#, r#"{"typed":"/init"}"#),
+            (r#""attachments":[{"type":"image","mediaType":"image/png","filename":"blue.png","id":"m1"},{"type":"document"}]"#, r#"{"typed-with":[{"name":"blue.png","type":"image/png"},{"name":"document","type":"document"}],"words":"/init"}"#),
+        ] {
+            code.does(&format!(r#"{{"does":"send","text":"/init","origin":{{"kind":"composer"}},{more}}}"#));
+            assert_eq!(code.typed().text(), told);
+            assert_eq!([code.next(), code.next()].map(|said| said.text()), [KEEPS, r#"{"sent":"/init"}"#]);
         }
         // Into a turn that runs, or not a person's: nothing is kept for it.
         code.does(r#"{"does":"send","text":"meanwhile","origin":{"kind":"composer"},"turnId":"t1"}"#);
         assert_eq!(code.next().text(), r#"{"sent":"meanwhile"}"#);
         code.does(r#"{"does":"send","text":"a notice","origin":{"kind":"task"}}"#);
         assert_eq!(code.next().text(), r#"{"sent":"a notice"}"#);
+    }
+
+    /// The message Claude Code is begun with goes before the line is open, and
+    /// what answers it may: both are told once it is, in their order.
+    #[test]
+    fn what_goes_before_the_line_is_open_is_told_once_it_is() {
+        let Some(mut code) = Code::begin(Some("/opt/moonship")) else { return };
+        code.is(r#""opens":300"#);
+        code.does(r#"{"does":"start"}"#);
+        code.does(r#"{"does":"send","text":"Begin with this","origin":{"kind":"composer"}}"#);
+        code.does(r#"{"does":"step","turnId":"t1","index":0,"model":"claude-opus-5-6","effort":"max","chunks":[{"kind":"text","index":0,"text":"I "},{"kind":"text","index":0,"text":"do."}]}"#);
+        let mut said: Vec<J> = Vec::new();
+        let ended = |said: &J| said.arr("pieces").last().is_some_and(|piece| piece.as_arr().is_empty());
+        while !said.last().is_some_and(ended) {
+            said.extend(code.next().get("said").cloned());
+        }
+        assert_eq!((said[0].arr("can").len(), said[1].str("typed")), (4, Some("Begin with this")));
+        assert_eq!((said[2].str("begins"), said[2].str("model"), said[2].str("effort")), (Some("t1.0"), Some("claude-opus-5-6"), Some("max")));
+        // What comes while one goes goes with the next.
+        let words: String = said[3..].iter().flat_map(|said| said.arr("pieces")).filter_map(|piece| piece.as_arr().get(1)?.as_str()).collect();
+        assert_eq!(words, "I do.");
+        // Where none is opened nothing is kept for it.
+        let mut code = Code::begin(Some("/opt/moonship")).unwrap();
+        code.is(r#""refuses":true"#);
+        code.does(r#"{"does":"send","text":"Begin with this","origin":{"kind":"composer"}}"#);
+        code.does(r#"{"does":"start"}"#);
+        while code.next().get("opens").is_none() {}
+        code.does(r#"{"does":"measure"}"#);
+        let mut heard: Vec<J> = Vec::new();
+        while !heard.last().is_some_and(|last| last.get("did").is_some()) {
+            heard.push(code.next());
+        }
+        assert!(heard.iter().all(|heard| heard.get("said").is_none()), "{heard:?}");
     }
 
     /// Every piece goes on as it came, and what a chat shows of them is told.

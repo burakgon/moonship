@@ -5,23 +5,27 @@
 // do without a key: open a copy of the conversation or the one it was, begin a
 // new one, compact it, say what fills the context, and what stands unsent in
 // the prompt, which can go on in the chat. What Claude Code proposes there to
-// say next the chat shows, too. A message typed here
-// waits until Moonship has kept the files as they are, so that they can be
-// taken back; the chat shows it at once. What Claude writes is shown there as
-// it comes, which its own record has only once a part of it is whole. They
-// speak through a program of Moonship's that this holds open and that lets in
-// Moonship's own reader of this Terminal alone. Outside Moonship it does
+// say next the chat shows, too. A message typed here, or that Claude Code was
+// begun with, waits until Moonship has kept the files as they are, so that they
+// can be taken back; the chat shows it at once. What Claude writes is shown
+// there as it comes, which its own record has only once a part of it is whole.
+// They speak through a program of Moonship's that this holds open and that lets
+// in Moonship's own reader of this Terminal alone. Outside Moonship it does
 // nothing.
 import { visuals } from "./visuals.js";
 
 let line;
+// What is said before that is open: the message Claude Code was begun with goes
+// sooner. None once nobody will hear it.
+let before = [];
 
 export function register(on) {
     // Once for each Claude Code, however many conversations it shows. One
     // that a program runs has no Terminal to show them in.
     on("session.start", async ($, e, next) => {
         const started = await next(e);
-        if (e.isInteractive !== false) void talk($).catch(() => {});
+        if (e.isInteractive !== false) void talk($).catch(() => {}).then(() => { before = undefined; });
+        else before = undefined;
         return started;
     });
     // After each turn, and never asked for: the numbers alone.
@@ -34,11 +38,14 @@ export function register(on) {
     // same.
     on("prompt.submit", async ($, e, next) => {
         if (e.origin?.kind !== "composer" || e.turnId) return next(e);
-        const shown = !e.command && !e.attachments?.length;
-        if (shown) say($, { typed: e.text });
+        const at = await $.clock.now().catch(() => undefined);
+        const files = e.attachments?.map(({ type, mediaType, filename }) => ({ name: filename ?? type, type: mediaType ?? type }));
+        // Its words alone tell only half of one with pictures: a reader of
+        // before 0.51 waits for the record then.
+        say($, files?.length ? { "typed-with": files, words: e.text, at } : { typed: e.text, at });
         await keep($).catch(() => {});
         const entered = await next(e);
-        if (shown && entered?.drop !== undefined) say($, { untyped: e.text });
+        if (entered?.drop !== undefined) say($, { untyped: e.text });
         return entered;
     });
     // Claude Code's guess at what comes next, where its empty prompt shows it.
@@ -50,8 +57,8 @@ export function register(on) {
     // Each request to the model, its answer in pieces. What a sub-agent
     // writes is told as it is in that one's own record.
     on("turn.step", async function* ($, e, next) {
-        if (!line || e.agentId !== undefined) return yield* next(e);
-        const tell = tells($, `${e.turnId}.${e.index}`);
+        if (!line && !before || e.agentId !== undefined) return yield* next(e);
+        const tell = tells($, e);
         try {
             for await (const chunk of next(e)) {
                 tell(chunk);
@@ -78,12 +85,13 @@ async function go($) {
 }
 
 // Tells one answer: when it was asked for, by which its record is known for its
-// own, and its pieces. `[block, words]`, of a thought `[block, words,
-// "thought"]`, of a tool `[block, { id, name, input }]`, as soon as what it is
-// done to is known, and `[]` at the end.
-function tells($, at) {
+// own, and of which model; and its pieces. `[block, words]`, of a thought
+// `[block, words, "thought"]`, of a tool `[block, { id, name, input }]`, as soon
+// as what it is done to is known, and `[]` at the end.
+function tells($, { turnId, index, model, effort }) {
+    const at = `${turnId}.${index}`;
     const tools = new Map();
-    waits.push({ begins: at, began: $.clock.now().catch(() => {}) });
+    waits.push({ begins: at, began: $.clock.now().catch(() => {}), model, effort });
     void go($);
     const add = (...piece) => {
         if (waits.at(-1)?.flow !== at) waits.push({ flow: at, pieces: [] });
@@ -132,8 +140,11 @@ async function talk($) {
     const moonship = await $.env.get("MOONSHIP_EXE");
     if (!moonship) return;
     const { token } = await $.process.open({ argv: [moonship, "hook", "claude-line"] });
+    const model = await (async () => $.session.model())().catch(() => undefined);
+    await tell($, token, { can: ["show", "compact", "context", "prompt"], model });
+    // In its order, and what is said meanwhile behind it.
+    for (let what; (what = before?.shift()); ) await tell($, token, what);
     line = token;
-    say($, { can: ["show", "compact", "context", "prompt"] });
     for (let heard = ""; ; ) {
         const piece = await $.process.read({ token });
         if (piece.exit) break;
@@ -149,7 +160,12 @@ function say($, what) {
 }
 
 async function put($, what) {
-    if (line) await $.process.send({ token: line, text: `${JSON.stringify(what)}\n` });
+    if (line) await tell($, line, what);
+    else before?.push(what);
+}
+
+async function tell($, token, what) {
+    await $.process.send({ token, text: `${JSON.stringify(what)}\n` });
 }
 
 async function answer($, heard) {

@@ -20,6 +20,9 @@ pub const CHECKPOINT: &str = "checkpoint";
 pub const CARRY: &str = "carry";
 /// The widest access a turn ran with, and what ran in it: told in its item.
 pub const ACCESS: &str = "access";
+/// The record of its agent's that a turn began with, where its id is not
+/// named by that: it was told before the agent had written it down (0.51).
+pub const RECORD: &str = "record";
 pub const RAN: &str = "ran";
 const CARRIED: [&str; 8] = [CHECKPOINT, "files", "add", "del", "named", ACCESS, RAN, super::moved::MADE];
 
@@ -780,7 +783,8 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     // began alone.
     let of_chat = |i: &&J| i.str("kind") == Some("user") && i.str("id").is_some_and(|id| !id.starts_with("u-"));
     let begun = begun.filter(|_| after.as_ref().is_some_and(of_chat));
-    let after_id = begun.or(after).and_then(|i| i.str("id")).map(str::to_owned);
+    let named = |i: &J| i.str(RECORD).map(|record| format!("t-{record}")).or_else(|| i.str("id").map(str::to_owned));
+    let after_id = begun.or(after).and_then(named);
     let until = begun.or(after).and_then(|i| i.num("began"));
     let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
     let kept = items

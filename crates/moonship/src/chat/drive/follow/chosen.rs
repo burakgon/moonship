@@ -207,6 +207,30 @@ impl Follow {
         }
     }
 
+    /// What Claude Code was started with, its `arguments`, holds while nobody
+    /// tells more: so a new conversation says what it may do unasked, and how
+    /// hard it thinks, before anything is written down or stands on its
+    /// screen. Whether they say anything.
+    pub(super) fn started_with(&mut self, arguments: &[String]) -> bool {
+        let options = &arguments[..arguments.iter().position(|a| a == "--").unwrap_or(arguments.len())];
+        let given = |flag: &str| {
+            options.iter().enumerate().rev().find_map(|(at, a)| match a.strip_prefix(flag)? {
+                "" => options.get(at + 1).map(String::as_str),
+                value => value.strip_prefix('='),
+            })
+        };
+        let all = options.iter().any(|a| a == "--dangerously-skip-permissions").then_some("bypassPermissions");
+        let mode = all.or_else(|| given("--permission-mode")).filter(|_| self.reader.mode.is_none());
+        let effort = given("--effort").filter(|_| self.reader.effort.is_none());
+        if let Some(mode) = mode {
+            self.reader.enters(mode.to_owned());
+        }
+        if let Some(effort) = effort {
+            self.reader.effort = Some(effort.to_owned());
+        }
+        mode.or(effort).is_some()
+    }
+
     /// The row of the model that answers, where it is listed.
     fn model(&self) -> Option<&J> {
         let models = &self.chosen.models;
@@ -436,7 +460,7 @@ fn may_do_all(arguments: &[String]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// As Claude Code lists them, cut to what is read.
@@ -456,13 +480,17 @@ mod tests {
         assert_eq!((names(&offered(&alone)), listed(&alone, "claude-opus-5-5").and_then(|m| m.str("value"))), (vec!["default".to_owned(), "haiku".into()], Some("default")));
     }
 
+    pub fn follow() -> Follow {
+        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let told = Told { agent: "claude".into(), pid: i32::MAX, session: "one".into(), ..Told::default() };
+        Follow::new(Watch::stand_in(7, ours, Instant::now()), told)
+    }
+
     /// Each asking starts a Claude Code: with somebody there all the while,
     /// one that told of no models is not asked at every turn of the loop.
     #[test]
     fn a_claude_code_that_told_of_no_models_is_not_asked_over_and_over() {
-        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
-        let told = Told { agent: "claude".into(), pid: i32::MAX, session: "one".into(), ..Told::default() };
-        let mut reader = Follow::new(Watch::stand_in(7, ours, Instant::now()), told);
+        let mut reader = follow();
         let (tell, asked) = channel();
         (reader.chosen.seen, reader.chosen.asked) = (true, Some(asked));
         tell.send(Vec::new()).unwrap();
@@ -477,9 +505,7 @@ mod tests {
     /// person or for one, was nobody's choice.
     #[test]
     fn planning_goes_back_to_the_mode_that_held_and_never_to_one_that_was_passed() {
-        let (ours, _) = std::os::unix::net::UnixStream::pair().unwrap();
-        let told = Told { agent: "claude".into(), pid: i32::MAX, session: "one".into(), ..Told::default() };
-        let mut reader = Follow::new(Watch::stand_in(7, ours, Instant::now()), told);
+        let mut reader = follow();
         let reads = |reader: &mut Follow, mode: &str| {
             reader.reader.mode = Some(mode.into());
             let mode = reader.options().into_iter().find(|option| option.str("id") == Some("mode")).unwrap();
@@ -507,6 +533,29 @@ mod tests {
             reader.took(&What::Mode(mode.into()));
         }
         assert_eq!(reads(&mut reader, "plan"), plans("acceptEdits"));
+    }
+
+    #[test]
+    fn a_new_conversation_says_what_claude_code_was_started_with_until_more_is_known() {
+        let with = |reader: &mut Follow, line: &str| reader.started_with(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        let holds = |reader: &Follow| (reader.reader.mode.clone(), reader.reader.effort.clone());
+        let is = |mode: Option<&str>, effort: Option<&str>| (mode.map(str::to_owned), effort.map(str::to_owned));
+        for (line, mode, effort) in [
+            ("claude --dangerously-skip-permissions --effort max -- Begin", Some("bypassPermissions"), Some("max")),
+            ("claude --permission-mode=plan --effort low --effort=high", Some("plan"), Some("high")),
+            ("claude --permission-mode auto", Some("auto"), None),
+            ("claude --model opus -- --effort max --permission-mode plan", None, None),
+            ("claude --effort", None, None),
+        ] {
+            let mut reader = follow();
+            assert_eq!((with(&mut reader, line), holds(&reader)), (mode.or(effort).is_some(), is(mode, effort)), "{line}");
+        }
+        // What its transcript or its screen told holds.
+        let mut reader = follow();
+        reader.reader.enters("acceptEdits".into());
+        reader.reader.effort = Some("low".into());
+        assert!(!with(&mut reader, "claude --effort max --permission-mode plan"));
+        assert_eq!(holds(&reader), is(Some("acceptEdits"), Some("low")));
     }
 
     #[test]

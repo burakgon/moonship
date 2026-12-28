@@ -18,7 +18,7 @@ mod back;
 mod before;
 mod carry_on;
 mod find;
-pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, Stay, anew, begins, up_to};
+pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, RECORD, Stay, anew, begins, up_to};
 pub use ran::width;
 #[cfg(test)]
 pub(crate) use back::copied;

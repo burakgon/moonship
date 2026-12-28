@@ -19,6 +19,7 @@ use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
 use super::{Driver, ELSEWHERE, Event, Message, closed};
 use crate::chat::js::{J, now_ms};
+use crate::chat::talk::now::WROTE;
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ mod asked;
 mod chosen;
 pub mod goes;
 mod inside;
+mod kept;
 mod left;
 pub mod line;
 mod measured;
@@ -264,10 +266,13 @@ impl Follow {
         // A turn the transcript leaves open while Claude Code waits has
         // ended: with the one that ran before this one, where it wrote
         // nothing of it.
-        if self.reader.running() && !matches!(self.told.status.as_str(), "working" | "blocked") {
+        if self.reader.running() && !self.told.works() {
             let anothers = self.reader.last * 1000.0 < self.began as f64;
             self.reader.finish(if anothers { "unknown" } else { "done" });
             self.tell();
+        }
+        if self.started_with(&crate::sys::arguments(self.told.pid)) {
+            self.tell_state();
         }
     }
 
@@ -430,6 +435,8 @@ impl Follow {
                 item = item.with("title", title).with("questions", J::Arr(left));
             } else if item.str("id").is_some_and(|id| id.ends_with("-words")) && self.change.take().is_some() {
                 continue;
+            } else if item.str("kind") == Some("user") {
+                self.leaves(item.str("text").unwrap_or_default(), item.num(WROTE).unwrap_or_default(), false);
             }
             self.events.push(Event::Set(item));
         }
@@ -908,14 +915,15 @@ impl Follow {
         if self.line.can("context") {
             can.push(J::from("context"));
         }
-        if matches!(self.told.status.as_str(), "working" | "blocked") {
+        if self.works() {
             can.push(J::from("stop"));
         }
         // The Status tells whether it works, with or without a turn in the
-        // transcript: a compaction, a long hook, the moment after Return.
+        // transcript: a compaction, a long hook. In the moment after Return
+        // the mod does.
         let phase = match self.told.status.as_str() {
-            "working" => "working",
             "blocked" => "asking",
+            _ if self.works() => "working",
             _ => "quiet",
         };
         let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can));
@@ -1179,7 +1187,8 @@ impl Driver for Follow {
         }
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
         let left = self.left.wake().filter(|_| self.chosen.seen());
-        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left].into_iter().flatten().min()
+        let line = self.line.wake().filter(|_| self.chosen.seen());
+        [Some(self.watch.wake()), typing, self.chosen.wake(), self.going.as_ref().map(shows::Going::wake), left, line].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1187,6 +1196,7 @@ impl Driver for Follow {
             self.over = true;
             return;
         }
+        self.comes(now);
         self.showing(now);
         self.changing(now);
         self.typing(now);
@@ -1286,7 +1296,7 @@ impl Driver for Follow {
             return Err("Claude Code in a Terminal is stopped with Esc only.".into());
         }
         // It stopped already: nothing to press.
-        if !matches!(self.told.status.as_str(), "working" | "blocked") {
+        if !self.works() {
             return Ok(());
         }
         let turn = self.reader.turn().unwrap_or_default();

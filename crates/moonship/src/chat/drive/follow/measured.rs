@@ -30,10 +30,17 @@ impl Follow {
     pub(super) fn mod_said(&mut self, now: Instant) {
         for said in self.line.hear() {
             match said {
-                Said::Here => self.measured_anew(),
+                Said::Here(model) => {
+                    // Until an answer says which wrote it.
+                    if let Some(model) = model.filter(|_| self.reader.model.is_none()) {
+                        self.reader.takes(&model);
+                    }
+                    self.measured_anew();
+                }
                 Said::Context(context) => self.filled(&context),
-                Said::Begins(at, began) => {
+                Said::Begins { at, began, model, effort } => {
                     self.grow();
+                    self.reader.asked_of(model, effort);
                     self.reader.answers(&at, began);
                     self.tell();
                 }
@@ -47,9 +54,17 @@ impl Follow {
                     self.tell();
                 }
                 Said::Proposes(words) => self.proposed(words),
-                Said::Typed(words) => {
-                    self.reader.typed_now(&words);
+                Said::Typed { words, files, at } => {
+                    // The transcript may have it, where this reader came
+                    // later. What was stopped since is over.
+                    self.grow();
+                    let at = at.unwrap_or_else(now_ms);
+                    self.leaves(&words, at, true);
+                    if self.told.works() || now_ms() - at < rests::HOOKS.as_millis() as f64 {
+                        self.reader.typed_now(&words, &files, at);
+                    }
                     self.tell();
+                    self.landed(now);
                 }
                 Said::Untyped(words) => {
                     self.reader.untyped(&words);

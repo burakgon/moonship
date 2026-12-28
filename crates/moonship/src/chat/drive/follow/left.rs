@@ -35,6 +35,8 @@ pub(super) struct Left {
     words: String,
     told: bool,
     shell: bool,
+    /// When they were seen there last.
+    seen: f64,
     /// What Claude Code proposes.
     proposes: Option<String>,
 }
@@ -78,13 +80,17 @@ impl Follow {
             return self.look_at_prompt(now);
         }
         self.left.at = None;
+        self.left.seen = now_ms();
         let shown = self.screen().ok().and_then(|screen| prompt::prompt(&screen));
-        let Some(shown) = shown else { return };
-        self.left.shell = shown.draft.starts_with('!');
-        // Drawn empty, it is.
-        if self.line.can("prompt") && !shown.draft.is_empty() {
+        if let Some(shown) = &shown {
+            self.left.shell = shown.draft.starts_with('!');
+        }
+        // Drawn empty, it is. Behind a list or a dialog the mod alone knows
+        // what became of the words that stood there.
+        let asks = shown.as_ref().map_or(!self.left.words.is_empty(), |shown| !shown.draft.is_empty());
+        if asks && self.line.can("prompt") {
             self.left.asked = self.line.ask(J::obj().with("do", "prompt"), ANSWERS);
-        } else {
+        } else if let Some(shown) = shown {
             self.left_there(if shown.sure { &shown.draft } else { "" }, false);
         }
     }
@@ -92,10 +98,30 @@ impl Follow {
     /// `words` stand in the prompt, as the mod `told` or the screen shows.
     fn left_there(&mut self, words: &str, told: bool) {
         let words = words.trim_end();
+        self.stands_again(words);
         if words != self.left.words || told != self.left.told {
             (self.left.words, self.left.told) = (words.to_owned(), told);
             self.tell_state();
         }
+    }
+
+    /// The person sent `words` from the prompt at `when`: they stand there no
+    /// more, whatever stands in front of it by now. All that stood there went
+    /// with that Return, where the mod heard it; the transcript says only of
+    /// the same words that they were it.
+    pub(super) fn leaves(&mut self, words: &str, when: f64, heard: bool) {
+        let left = &mut self.left;
+        // One of the chat's goes past what stands there, which comes back.
+        if left.words.is_empty() || when < left.seen || !self.out.is_empty() || !heard && !same(&left.words, words) {
+            return;
+        }
+        left.words.clear();
+        self.tell_state();
+    }
+
+    /// `words` go out of the prompt, where they stand there still.
+    pub(super) fn takes_out(&mut self, words: &str) {
+        self.left.asked = self.line.ask(J::obj().with("do", "prompt").with("takes", words), ANSWERS);
     }
 
     /// What the chat's state says of the prompt: `unsent`, and `proposes`
@@ -158,5 +184,86 @@ impl Follow {
         for (_, key) in std::mem::take(&mut self.left.takes) {
             self.events.push(Event::Answer(key, Err(CHANGED.into())));
         }
+    }
+}
+
+/// Whether `there`, as it stood in the prompt, is what was `sent`: the screen
+/// breaks it over its rows, and a mark stands there for what was pasted.
+fn same(there: &str, sent: &str) -> bool {
+    let bare = |words: &str| words.split_whitespace().collect::<String>();
+    let (there, sent, marks) = (bare(there), bare(sent), MARKS.map(bare));
+    let mark = |words: &str| {
+        let at = marks.iter().filter_map(|mark| words.find(mark.as_str())).min()?;
+        Some((at, at + words[at..].find(']')? + 1))
+    };
+    let (mut before, mut rest) = (Vec::new(), there.as_str());
+    while let Some((at, end)) = mark(rest) {
+        before.push(&rest[..at]);
+        rest = &rest[end..];
+    }
+    let Some((first, between)) = before.split_first() else { return there == sent };
+    let Some(mut sent) = sent.strip_prefix(first) else { return false };
+    for words in between {
+        let Some(at) = sent.find(words) else { return false };
+        sent = &sent[at + words.len()..];
+    }
+    sent.ends_with(rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::chosen::tests::follow;
+    use super::*;
+    use crate::chat::drive::claude::iso_ms;
+
+    #[test]
+    fn what_was_sent_is_what_stood_in_the_prompt_with_its_pastes_and_over_its_rows() {
+        let pasted = "Look at this:\nerror: one\nerror: two\nand mend it";
+        for (there, sent, is) in [
+            ("Fix the test", "Fix the test", true),
+            ("Fix the\n  test", "Fix the test", true),
+            ("Fix the test", "Fix the tests", false),
+            ("", "Fix the test", false),
+            ("Look at this:\n[Pasted text #1 +1 lines]\nand mend it", pasted, true),
+            ("Look at this: [Pasted text #1 +1 lines] and leave it", pasted, false),
+            ("[Pasted text #2 +3 lines]", pasted, true),
+            ("[Image #1] [Image #2] Which is it?", "Which is it?", true),
+            ("[Image #1] Which is it?", "[Image #1] Which is it?", true),
+            ("One [Pasted text #1] two [Pasted text #2] three", "One a two b three", true),
+            ("One [Pasted text #1] two [Pasted text #2] three", "One a b three", false),
+            ("See [Image #x", "See [Image #x", true),
+        ] {
+            assert_eq!(same(there, sent), is, "{there:?} {sent:?}");
+        }
+    }
+
+    /// Behind a question that is in front by then nobody sees that the prompt
+    /// is empty.
+    #[test]
+    fn words_that_were_sent_are_left_no_more_and_others_are_whatever_stands_in_front() {
+        let told = |reader: &Follow| reader.left_state("asking")[0].1.str("text").map(str::to_owned);
+        let left = |words: &str| {
+            let mut reader = follow();
+            reader.left.seen = iso_ms("2026-12-26T19:00:05.000Z").unwrap();
+            reader.left_there(words, true);
+            reader
+        };
+        let at = |second: u32| iso_ms(&format!("2026-12-26T19:00:{second:02}.000Z")).unwrap();
+        let row = |words: &str, second: u32| format!(r#"{{"parentUuid":null,"type":"user","uuid":"u1","timestamp":"2026-12-26T19:00:{second:02}.000Z","promptSource":"typed","message":{{"role":"user","content":"{words}"}}}}"#);
+        // The mod heard its Return: all that stood there went.
+        let mut reader = left("Fix the");
+        reader.leaves("Fix the test", at(6), true);
+        assert_eq!(told(&reader), None);
+        // The transcript has it.
+        for (words, second, is) in [("Fix the test", 6, None), ("Another", 6, Some("Fix the test")), ("Fix the test", 4, Some("Fix the test"))] {
+            let mut reader = left("Fix the test");
+            reader.reader.line(row(words, second).as_bytes());
+            reader.tell();
+            assert_eq!(told(&reader).as_deref(), is, "{words} {second}");
+        }
+        // Begun since, or beside what was sent from the chat.
+        let mut reader = left("And the docs");
+        reader.leaves("Fix the test", at(4), true);
+        assert_eq!(told(&reader).as_deref(), Some("And the docs"));
     }
 }

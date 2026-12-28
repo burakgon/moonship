@@ -106,15 +106,25 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
-  object a line. The mod says `{"can":["show","compact","context"]}` first and `{"context":{"tokens","window"}}` after each
-  turn. Since 0.49 it also says what the transcript has only later (ADR-0080): `{"typed":WORDS}` as the person sends a
-  message that begins a turn, and `{"untyped":WORDS}` where it began none after all; and the main agent's answer as it is
-  written, `{"flow":REQUEST,"pieces":[…]}`, each piece `[PART,WORDS]`, of a thought `[PART,WORDS,"thought"]`, of a tool
+  object a line. The mod says `{"can":["show","compact","context"],"model"?}` first, since 0.51 with the model it is set to,
+  and `{"context":{"tokens","window"}}` after each
+  turn. Since 0.49 it also says what the transcript has only later (ADR-0080): `{"typed":WORDS,"at":MS}` as the person
+  sends a message that begins a turn, and `{"untyped":WORDS}` where it began none after all; and the main agent's answer as
+  it is written, `{"flow":REQUEST,"pieces":[…]}`, each piece `[PART,WORDS]`, of a thought `[PART,WORDS,"thought"]`, of a tool
   `[PART,{"id","name","input"}]` with those arguments that are whole by then, and `[]` at the answer's end. Pieces that
   come while a line is on its way go together in the next. Before an answer's first piece stands `{"begins":REQUEST,
-  "began":MS}`, when it was asked for (0.51). The follower tells the words as an item that is `open` and
-  grows, and gives it the transcript's words, under the same id, once that has them; a step under way from its first
-  arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off.
+  "began":MS,"model"?,"effort"?}`, when it was asked for and of what (0.51). The follower tells the words as an item that is
+  `open` and grows, and gives it the transcript's words, under the same id, once that has them; a step under way from its
+  first arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off.
+  The message typed there and its turn are in the chat from Return on (0.51), as the transcript has them only once the
+  person's hooks are through with it, which can take seconds: the turn runs, can be stopped, and what the mod tells next is
+  in it. One with pictures is said as `{"typed-with":[{"name","type"}],"words","at"}`, its pictures come with the transcript,
+  and a command that begins a turn as its words. The message Claude Code is started with goes before the line is open: what
+  is said until then follows as it opens. Both items stay as they are once the transcript has them. Where a hook keeps the
+  message back, or it is stopped before Claude answered and stands in the prompt again, both are `gone`; one that was sent
+  from the chat is `failed` instead, says so ("A hook kept it back.", "Stopped before Claude Code read it."), and is taken
+  out of the prompt. One the transcript does not get, and that is nowhere else either, is `unsure`, or `gone` where it was
+  typed in the Terminal.
   The order is the transcript's, always (0.51). Claude Code writes a part of an answer down only once that is whole, and
   a moment late, so what the mod told stands at the end of the chat until then, and what the transcript brings meanwhile
   gets an `at` before it, behind all that the transcript had: nothing that stands there moves, and nothing goes and comes
@@ -1106,6 +1116,8 @@ program's clock. One read back from a record that does not say has none.
             has no `before` says so in `why` alone, with no note.
             `"access":"ask|edits|auto|full"` (0.39): the widest access the turn ran with, as the choices of "mode" name it.
             In a Terminal the records of Claude Code and Codex alone tell it.
+            `"record"` (0.51), of Claude Code in a Terminal: the row of its transcript the turn begins with, where the
+            turn was told before that and its id says something else.
             `"ran"` (0.39), once it ended: which tests, checks and other commands ran in it and how they ended, the
             pictures and recordings it left and what the person allowed: "What ran in a turn" below.
             `"made":{"folder","name"}` (0.50), once it ended, of a conversation without a project: the folder its agent

@@ -72,6 +72,21 @@ fn words_left_in_the_prompt_are_told_and_go_out_of_it_once_the_chat_has_them() {
     assert!(!after.contains(r#""unsent""#), "{after}");
 }
 
+/// What Claude Code asks can be in front of its prompt before anybody saw
+/// that this is empty again.
+#[test]
+fn words_that_were_sent_are_not_left_in_the_prompt_behind_a_dialog() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    std::fs::write(ms.dir.join("home/thinks"), "asks").unwrap();
+    ms.ok(&["write", &id, "fix the test"]);
+    client.until(|l| l.contains(r#""unsent":{"text":"fix the test","take":true}"#));
+    ms.ok(&["write", &id, "\r"]);
+    let asks = client.until(|l| l.contains(r#""phase":"asking""#));
+    assert!(!asks.last().unwrap().contains(r#""unsent""#), "{asks:#?}");
+}
+
 #[test]
 fn the_mod_begins_a_new_conversation_and_compacts_with_what_to_keep() {
     let ms = modded();
@@ -136,15 +151,23 @@ fn what_claude_writes_stands_in_the_order_of_its_record_though_that_comes_later(
         format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"assistant","message":{message},"uuid":"{uuid}","timestamp":"2026-12-16T15:{at}.000Z"}}"#)
     };
     let run = |n: u32, at: &str| tool(&format!("a-run{n}"), &format!("toolu_run{n}"), "Bash", &format!(r#"{{"command":"make part{n}"}}"#), at);
-    records(&ms, "asks", &[user("u-both", "Do both", "01:00")]);
+    // The turn before it is one of now, and nothing of before that is of this
+    // one: each second stands for a hundredth since now.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let of_now = |row: String| {
+        let (before, rest) = row.split_once("2026-12-16T15:01:0").unwrap();
+        let second: u64 = rest[..1].parse().unwrap();
+        format!("{before}{}{}", stamp(now + second * 10), rest.split_once('Z').unwrap().1)
+    };
+    records(&ms, "asks", &[of_now(user("u-both", "Do both", "01:00"))]);
     let told = [
-        r#"{"begins":"r.0","began":1797433261000}"#,
-        r#"{"flow":"r.0","pieces":[[0,"I split it."],[1,{"id":"toolu_run1","name":"Bash","input":{"command":"make part1"}}],[]]}"#,
-        r#"{"begins":"r.1","began":1797433266000}"#,
-        r#"{"flow":"r.1","pieces":[[0,"All of"]]}"#,
+        format!(r#"{{"begins":"r.0","began":{}}}"#, now + 10),
+        r#"{"flow":"r.0","pieces":[[0,"I split it."],[1,{"id":"toolu_run1","name":"Bash","input":{"command":"make part1"}}],[]]}"#.to_owned(),
+        format!(r#"{{"begins":"r.1","began":{}}}"#, now + 60),
+        r#"{"flow":"r.1","pieces":[[0,"All of"]]}"#.to_owned(),
     ];
-    records(&ms, "told", &told.map(str::to_owned));
-    records(&ms, "late", &[words("a-split", "I split it.", "01:02"), run(1, "01:03"), run(2, "01:04"), words("a-hint", "Both run.", "01:05"), words("a-all", "All of it passes.", "01:09")]);
+    records(&ms, "told", &told);
+    records(&ms, "late", &[words("a-split", "I split it.", "01:02"), run(1, "01:03"), run(2, "01:04"), words("a-hint", "Both run.", "01:05"), words("a-all", "All of it passes.", "01:09")].map(of_now));
     say(&ms, &id, "status working", "told", 1);
     say(&ms, &id, "append asks", "appended", 1);
     client.until(|l| l.contains(r#""text":"Do both""#));
@@ -172,6 +195,121 @@ fn what_claude_writes_stands_in_the_order_of_its_record_though_that_comes_later(
     assert_eq!(order(&first.join("\n")), WRITTEN, "{first:#?}");
     let sees = client.ask_lines(r#"{"do":"page","count":200}"#).join("\n");
     assert_eq!(order(&sees), WRITTEN, "{sees}");
+}
+
+/// `ms` since 1970 as Claude Code writes a time down.
+fn stamp(ms: u64) -> String {
+    let says = "my $ms = shift; print strftime('%Y-%m-%dT%H:%M:%S', gmtime $ms / 1000), sprintf '.%03dZ', $ms % 1000";
+    let said = Command::new("perl").args(["-MPOSIX", "-e", says, &ms.to_string()]).output().unwrap();
+    assert!(said.status.success(), "{said:?}");
+    String::from_utf8(said.stdout).unwrap()
+}
+
+/// The turn that `lines` tell of last: its id, and its item.
+fn turn(lines: &[String]) -> (String, String) {
+    let all = lines.join("\n");
+    let at = all.rfind(r#""kind":"turn""#).unwrap_or_else(|| panic!("no turn: {all}"));
+    let item = &all[all[..at].rfind(r#"{"id":""#).unwrap()..];
+    (field(item, "id").unwrap(), item.split('}').next().unwrap().to_owned())
+}
+
+/// Claude Code writes a message down only once the hooks of the person's are
+/// through with it, and what it began with later still. The chat has it and
+/// its turn from its Return on, also where it is opened only then, and both
+/// stay the items they are.
+#[test]
+fn a_message_typed_in_the_terminal_begins_its_turn_in_the_chat_before_it_is_written_down() {
+    let ms = modded();
+    for file in ["begins", "boxed", "holds"] {
+        std::fs::write(ms.dir.join("home").join(file), "").unwrap();
+    }
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let id = ms.open(&["claude", "--dangerously-skip-permissions", "--effort", "max", "--", "Begin with this"]);
+    // An agent is known there once it says that it runs.
+    shows(&ms, &id, "Stand-in Claude Code in a terminal");
+    let works = |l: &str| l.contains(r#""phase":"working""#);
+    let (mut client, mut first) = Client::reach(&ms, &id);
+    if !first.iter().any(|l| works(l)) {
+        first.extend(client.until(works));
+    }
+    let written = || std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).into_iter().flatten().flatten().any(|file| std::fs::read_to_string(file.path()).unwrap().contains("Begin with this"));
+    assert!(!written());
+    let (begun, (its, item)) = (message(&first.join("\n"), "Begin with this"), turn(&first));
+    assert!(item.contains(r#""began":"#) && !item.contains(r#""end":"#), "{item}");
+    // The model is named before it answered, and the turn can be stopped.
+    let state = first.iter().rfind(|l| works(l)).unwrap();
+    assert!(state.contains("Haiku 5.5") && state.contains("Full Access") && state.contains(r#""stop""#), "{state}");
+    std::fs::remove_file(ms.dir.join("home/holds")).unwrap();
+    let mut lines = client.until(|l| l.contains("Terminal answer to: Begin with this"));
+    while !turn(&lines).1.contains(r#""end":"done""#) {
+        lines.extend(client.until(|l| l.contains(r#""kind":"turn""#)));
+    }
+    assert!(written() && !lines.join("\n").contains(r#""gone":["#), "{lines:#?}");
+    assert_eq!(turn(&lines).0, its);
+    // With no chat open: whoever opens it meanwhile has it just so, and once.
+    drop(client);
+    std::fs::write(ms.dir.join("home/holds"), "").unwrap();
+    ms.ok(&["write", &id, "the second\r"]);
+    let (mut client, mut first) = Client::reach(&ms, &id);
+    let all = client.ask_lines(r#"{"do":"page","count":200}"#);
+    first.extend(all);
+    if !first.join("\n").contains(r#""text":"the second""#) {
+        first.extend(client.until(works));
+    }
+    let (second, (its, _)) = (message(&first.join("\n"), "the second"), turn(&first));
+    std::fs::remove_file(ms.dir.join("home/holds")).unwrap();
+    client.until(|l| l.contains("Terminal answer to: the second"));
+    let (mut later, _) = Client::reach(&ms, &id);
+    let whole = later.ask_lines(r#"{"do":"page","count":200}"#).join("\n");
+    for (words, id) in [("Begin with this", &begun), ("the second", &second)] {
+        assert_eq!((whole.matches(&format!(r#""text":"{words}""#)).count(), &message(&whole, words)), (1, id), "{whole}");
+    }
+    assert!(whole.contains(&format!(r#"{{"id":"{its}","kind":"turn""#)), "{whole}");
+}
+
+/// One that a hook keeps back, or that is stopped before Claude answered,
+/// stands in the prompt again: it goes from the chat with its turn. One that
+/// was sent from the chat stays there, as not sent, and is not left in both
+/// places.
+#[test]
+fn a_message_that_comes_back_into_the_prompt_goes_from_the_chat_with_its_turn() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    let is = |file: &str, there: bool| {
+        let path = ms.dir.join("home").join(file);
+        if there { std::fs::write(path, "").unwrap() } else { std::fs::remove_file(path).unwrap() }
+    };
+    for (file, words) in [("blocks", "not this"), ("thinks", "nor this")] {
+        is(file, true);
+        ms.ok(&["write", &id, &format!("{words}\r")]);
+        if file == "thinks" {
+            client.until(|l| l.contains(&format!("Hm, {words}")));
+            ms.ok(&["write", &id, "\x1b"]);
+        }
+        let back = |l: &str| l.contains(&format!(r#""unsent":{{"text":"{words}","take":true}}"#)) && l.contains(r#""phase":"quiet""#);
+        let mut lines = client.until(back);
+        // One that came to nothing at once was never told of; else both go,
+        // and what it thought may go a moment before.
+        let gone = |l: &str| l.contains(r#""gone":["#) && l.contains(r#""typed-"#) && l.contains(r#""t-typed-"#);
+        let told = file == "thinks" || lines.iter().any(|l| l.contains(r#""id":"typed-"#));
+        if told && !lines.iter().any(|l| gone(l)) {
+            lines.extend(client.until(gone));
+        }
+        let whole = client.ask_lines(r#"{"do":"page","count":200}"#).join("\n");
+        assert!(!whole.contains(&format!(r#""text":"{words}""#)) && !whole.contains("Hm, "), "{whole}");
+        is(file, false);
+        ms.ok(&["write", &id, "\x15"]);
+        shows(&ms, &id, super::gone_back::PROMPT);
+    }
+    is("thinks", true);
+    let sent = field(&client.ask(r#"{"do":"send","text":"from the chat","when":"now"}"#), "id").unwrap();
+    client.until(|l| l.contains("Hm, from the chat"));
+    client.ask(r#"{"do":"stop"}"#);
+    let failed = |l: &str| l.contains(&format!(r#""id":"{sent}""#)) && l.contains(r#""state":"failed""#) && l.contains(r#""why":"Stopped before Claude Code read it.""#);
+    client.until(failed);
+    logged_once(&ms, "mod empties");
+    shows(&ms, &id, super::gone_back::PROMPT);
 }
 
 /// A message typed there waits until its files are kept, and Claude Code

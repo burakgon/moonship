@@ -126,6 +126,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my ($marked, @pictures) = (0);
     my ($typed, $working, $stash, $pasted, $pastes, $menu, $box, $swallow, $picker, $deaf, $slow, $late, $ask, $fresh, $shell) = ('', 0, '', undef, 0, '', 0, 0, undef, 0, 0, 0, undef, 0, 0);
     my (@dialog, $chosen);
+    # The message it thinks about, where it says nothing until it is stopped.
+    my $thought;
     # Its list of models, the one in force and how hard it thinks; what the
     # list asks once more; and what it was told to do of itself: `warm` asks
     # that, `odd` has another key under the list, `stuck` opens no other
@@ -615,7 +617,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # asks for.
         IPC::Open2::open2($hears, $tells, 'perl', '-e', 'exit(system(@ARGV) >> 8)', $ENV{MOONSHIP_EXE}, 'hook', 'claude-line');
         $SIG{PIPE} = 'IGNORE';
-        $mod_says->({ can => ['show', 'compact', 'context', 'prompt'] });
+        $mod_says->({ can => ['show', 'compact', 'context', 'prompt'], model => $models[$model][2] });
         logged("mod in $modded");
     }
     my $does = sub {
@@ -666,7 +668,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         $held = 0;
     };
+    # `begins` in its home: the words behind `--` it was started with are its
+    # first message, as if they had been typed.
+    my @first;
+    if (-e "$ENV{HOME}/begins") {
+        my ($at) = grep { $ARGV[$_] eq '--' } 0 .. $#ARGV;
+        @first = (split(//, join ' ', @ARGV[$at + 1 .. $#ARGV]), "\r") if defined $at;
+    }
     my $read = sub {
+        if (@first) { $_[0] = shift @first; return 1 }
         while ($hears) {
             my $ready = '';
             vec($ready, $_, 1) = 1 for fileno STDIN, fileno $hears;
@@ -729,6 +739,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
             if ($more eq '[D' && defined $parked && $typed eq '' && !$ask && $menu eq '') { logged('left'); $lists->(); next }
             if ($ask) { $asked->({ '' => 'esc', '[A' => 'up', '[B' => 'down', '[C' => 'right' }->{$more} // ''); next }
             logged('esc');
+            # Before it answered, the words are back in the prompt, and its
+            # transcript says nothing of it.
+            if (defined $thought) {
+                print "\e]7501;state=idle:app=claude-code\e\\"; ($typed, $working, $thought) = ($thought, 0, undef);
+                utf8::encode($typed); $draw->(); next;
+            }
             # As Claude Code's own: what ran is cut off, in its transcript.
             $write->($json->encode({ type => 'user', uuid => "ti-$$-$n", timestamp => '2026-12-16T15:00:09.000Z', message => { role => 'user', content => [{ type => 'text', text => '[Request interrupted by user]' }] } }) . "\n") if $working;
             print "\e]7501;state=idle:app=claude-code\e\\"; $say->('stopped'); ($typed, $working, $menu, $pasted) = ('', 0, '', undef); $draw->(); next
@@ -1086,12 +1102,34 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => $now, sessionId => $session, content => $line }) . "\n");
             $waiting++; $say->('queued'); $draw->(); next
         }
+        # The mod tells of it before anything holds it.
+        $mod_says->({ typed => $line, at => int(Time::HiRes::time() * 1000) });
         $keeps_files->() if $tells;
+        # `blocks` in its home: a hook of the person's keeps it back, and it
+        # stands in the prompt again.
+        if (-e "$ENV{HOME}/blocks") { $mod_says->({ untyped => $line }); $typed = $line; utf8::encode($typed); $draw->(); $say->('kept back'); next }
         $n++;
         my ($asked, $answered, $id) = ($uuid->(), $uuid->(), $models[$model][2]);
         my %row = (isSidechain => JSON::PP::false, sessionId => $session, version => '2.1.357', %there);
-        $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, promptSource => 'typed', timestamp => '2026-12-16T15:00:00.000Z', message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
-            . $json->encode({ %row, type => 'assistant', uuid => $answered, parentUuid => $asked, effort => $efforts[$effort], requestedModel => $id, timestamp => '2026-12-16T15:00:02.500Z', message => { id => "msg_term_$n", model => $id, role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }) . "\n");
+        # The mod says when a message was typed, as its record does.
+        my $at = sub {
+            return $_[0] unless $tells;
+            require POSIX;
+            my $now = Time::HiRes::time();
+            return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $now) . sprintf '.%03dZ', ($now - int $now) * 1000;
+        };
+        # `thinks`: it thinks about it until it is stopped.
+        if (-e "$ENV{HOME}/thinks") {
+            print "\e]7501;state=working:app=claude-code\e\\"; ($thought, $working) = ($line, 1); $draw->();
+            $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, promptSource => 'typed', timestamp => $at->('2026-12-16T15:00:00.000Z'), message => { role => 'user', content => $line } }) . "\n");
+            $mod_says->({ begins => "$asked.0", began => int(Time::HiRes::time() * 1000), model => $id, effort => $efforts[$effort] });
+            $mod_says->({ flow => "$asked.0", pieces => [[0, "Hm, $line", 'thought']] });
+            # With `asks` in it, a dialog is in front at once.
+            if (-s "$ENV{HOME}/thinks") { print "\e]7501;state=blocked:app=claude-code:kind=permission\e\\"; $menu = 'file'; $draw->() }
+            next;
+        }
+        $write->($json->encode({ %row, type => 'user', uuid => $asked, parentUuid => $last, permissionMode => $mode, promptSource => 'typed', timestamp => $at->('2026-12-16T15:00:00.000Z'), message => { role => 'user', content => @with ? [{ type => 'text', text => $line }, @with] : $line } }) . "\n"
+            . $json->encode({ %row, type => 'assistant', uuid => $answered, parentUuid => $asked, effort => $efforts[$effort], requestedModel => $id, timestamp => $at->('2026-12-16T15:00:02.500Z'), message => { id => "msg_term_$n", model => $id, role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Terminal answer to: $line" }] } }) . "\n");
         $last = $answered;
         if ($late) { $late = 0; $report->() }
         $say->('answered'); $draw->();
