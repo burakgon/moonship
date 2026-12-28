@@ -722,6 +722,11 @@ STATE:
                                           most 200 letters without colours; `id` stays the same while it says something
                                           else. Pi's extensions (`setStatus`, and widgets of text), in a chat of its own
                                           alone. A client shows them in one quiet line where nothing of more use stands
+     "memory":{"bytes":6200000000,"text":"Uses 6.2 GB; this Mac is short of memory."}?,   the computer is short of
+                                          memory, and the agent with all it started uses 1 GB or more and is among the
+                                          three that use the most (0.53): told once for each time it is short, and gone
+                                          when a turn begins, the agent sleeps, or there was enough for a minute. Looked
+                                          for every ten seconds, only while a client is there
      "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
                                           does. Not told of a Helper
      "came":{"side":2,"fork":1,"rev":7}?, how many conversations began from this one (0.52), by how they did ("side", "fork",

@@ -453,6 +453,8 @@ pub struct Talk {
     /// What is said of its row while that is out of the list, and the button
     /// that brings it back.
     pub(super) put_away: Option<(String, &'static str)>,
+    /// Whether its agent can be put to sleep now, as the list has it.
+    pub(super) can_sleep: bool,
     /// What the agent says of itself stands whole, one under another.
     pub(super) says_all: bool,
     /// Codex is still to be told whether it may run Moonship's hook, and no
@@ -603,6 +605,8 @@ pub enum Want {
     /// A file elsewhere on this computer, shown in its folder.
     Show(String),
     Changes,
+    /// Put to Sleep, of the agent of a Terminal.
+    Sleep(u32),
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
     /// Another conversation of this chat's computer, by its Terminal.
@@ -789,6 +793,7 @@ impl Talk {
             lost_at: None,
             away: None,
             put_away: None,
+            can_sleep: false,
             says_all: false,
             unapproved: false,
             notices_said: vec![],

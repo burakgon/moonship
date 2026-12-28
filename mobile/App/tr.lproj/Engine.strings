@@ -2689,3 +2689,5 @@
 "Check this file and your Moonship’s version: %@" = "Bu dosyayı ve Moonship’inizin sürümünü denetleyin: %@";
 "The list of repositories could not be read." = "Depoların listesi okunamadı.";
 "It was left as it is: %@" = "Olduğu gibi bırakıldı: %@";
+"Uses %@ GB; this Mac is short of memory." = "%@ GB kullanıyor; bu Mac’te bellek azaldı.";
+"Uses %@ GB; this computer is short of memory." = "%@ GB kullanıyor; bu bilgisayarda bellek azaldı.";

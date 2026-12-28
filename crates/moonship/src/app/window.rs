@@ -2298,6 +2298,10 @@ impl Viewer {
                 super::talk::Want::Onward => self.sent_onward(view),
                 super::talk::Want::Talked(talked, under) => self.open_talked(view, talked, under),
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
+                super::talk::Want::Sleep(id) => {
+                    let agent = (self.connection.name().to_owned(), id);
+                    self.put_to_sleep(view, &[agent], true);
+                }
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),

@@ -1503,6 +1503,7 @@ impl Talks {
                 talk.focused = keys && bar.selection() == Some(s.id);
                 talk.held_by = held_by(route, bar, s.id);
                 talk.put_away = bar.put_away_said(s.id);
+                talk.can_sleep = bar.sleep(s.id).is_some_and(|(sleep, _)| sleep == crate::asleep::CAN);
                 let name = bar.name(s.id);
                 if talk.reading.title != name {
                     talk.reading.title = name.into_owned();

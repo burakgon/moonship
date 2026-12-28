@@ -58,6 +58,8 @@ enum Of {
     Waits(usize),
     Aloud,
     Carried,
+    /// How much memory its agent uses, where the computer is short of it.
+    Memory,
     /// What the agent, or what works in it, says of itself.
     Says,
 }
@@ -83,6 +85,7 @@ impl Of {
             Of::Waits(_) => "waits",
             Of::Aloud => "aloud",
             Of::Carried => "carried",
+            Of::Memory => "memory",
             Of::Says => "says",
         }
     }
@@ -194,6 +197,9 @@ impl Talk {
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
         }
+        if self.memory_words().is_some() {
+            of.push(Of::Memory);
+        }
         if self.has_helper_line() {
             of.push(Of::Helper);
         }
@@ -225,6 +231,7 @@ impl Talk {
             Of::Anew => self.said_anew(r, scale).1.len() - 1,
             Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
             Of::Carried => self.said_carried(r, scale).1.len() - 1,
+            Of::Memory => self.said_memory(r, scale).1.len() - 1,
             Of::Says => self.said_itself(r, scale).1.len() - 1,
             _ => 0,
         };
@@ -438,6 +445,15 @@ impl Talk {
                     let laid = paint_lines(p, t, self.warned(r, scale), &n, lit, |r| self.warned(r, scale));
                     y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
+                    said.push((of, laid.rect, words));
+                }
+                Of::Memory => {
+                    let words = self.memory_words().unwrap_or_default().to_owned();
+                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: self.sleep_button(), boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Sleep)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, self.said_memory(r, scale), &n, lit, |r| self.said_memory(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Sleep, b)));
                     said.push((of, laid.rect, words));
                 }
                 Of::Says => {

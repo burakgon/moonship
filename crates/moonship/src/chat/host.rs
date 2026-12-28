@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) mod around;
+mod weighs;
 mod takeback;
 mod begins;
 mod carrying;
@@ -295,6 +296,8 @@ pub struct Host {
     stands: stands::Teller,
     /// What the Core knows of it, and is told of it.
     around: around::Around,
+    /// How much memory it uses, while the computer is short of it.
+    weighs: weighs::Weighs,
     /// It goes on under another account.
     carrying: carrying::Carrying,
     crossing: crossing::Crossing,
@@ -334,6 +337,7 @@ impl Host {
             turning: turning::Turning::default(),
             stands: stands::Teller::default(),
             around: around::Around::of(&path),
+            weighs: weighs::Weighs::default(),
             carrying: carrying::Carrying::default(),
             crossing: crossing::Crossing::default(),
             talk,
@@ -406,7 +410,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran)];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("crossing", self.crossing.wake()), ("soon", soon), ("later", later), ("ran", ran), ("weighs", self.weighs.wake(self.clients.len()))];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -471,6 +475,7 @@ impl Host {
             self.turns(now);
             self.carries();
             self.crosses();
+            self.weighs(now);
             self.settle();
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.

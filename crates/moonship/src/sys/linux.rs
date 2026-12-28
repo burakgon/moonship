@@ -210,6 +210,23 @@ pub fn processes() -> Vec<Pid> {
     entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).filter(|&pid: &Pid| pid > 0).collect()
 }
 
+/// Whether this computer is short of memory: programs wait for it, as the
+/// kernel's own account of that says where it keeps one, or little of it can
+/// still be given.
+pub fn short_of_memory() -> bool {
+    let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    scarce(&read("/proc/meminfo"), &read("/proc/pressure/memory"))
+}
+
+/// That, of `/proc/meminfo` and `/proc/pressure/memory`: under a tenth is
+/// left, or some program waited a tenth of the last minute.
+fn scarce(info: &str, pressure: &str) -> bool {
+    let told = |name: &str| info.lines().find_map(|line| line.strip_prefix(name))?.split_whitespace().next()?.parse::<u64>().ok();
+    let little = told("MemTotal:").zip(told("MemAvailable:")).is_some_and(|(all, left)| left < all / 10);
+    let waits = pressure.lines().find_map(|line| line.strip_prefix("some ")).and_then(|line| line.split_whitespace().find_map(|part| part.strip_prefix("avg60=")?.parse::<f64>().ok()));
+    little || waits.is_some_and(|share| share >= 10.0)
+}
+
 /// The memory this user's process `pid` takes, in bytes, with its share of
 /// what it has in common with others; where the kernel does not tell that,
 /// what is its alone. None of one that is gone.
@@ -907,4 +924,14 @@ pub fn clone_tree(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
 /// Whether the disk shares blocks between copies is asked of `cp` here.
 pub fn copies_cheaply(_: &std::path::Path) -> bool {
     false
+}
+
+#[cfg(test)]
+#[test]
+fn a_computer_is_short_of_memory_where_little_is_left_or_programs_wait_for_it() {
+    let info = |left: u64| format!("MemTotal:       32000000 kB\nMemFree:          100000 kB\nMemAvailable:   {left} kB\n");
+    let waits = |share: &str| format!("some avg10=0.00 avg60={share} avg300=0.00 total=5\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n");
+    assert!(scarce(&info(3_000_000), "") && !scarce(&info(3_300_000), ""));
+    assert!(scarce(&info(16_000_000), &waits("12.50")) && !scarce(&info(16_000_000), &waits("9.99")));
+    assert!(!scarce("", ""));
 }

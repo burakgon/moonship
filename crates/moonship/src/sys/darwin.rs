@@ -35,6 +35,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn sysctl(name: *mut c_int, parts: u32, old: *mut c_void, size: *mut usize, new: *mut c_void, new_size: usize) -> c_int;
+    fn sysctlbyname(name: *const c_char, old: *mut c_void, size: *mut usize, new: *mut c_void, new_size: usize) -> c_int;
     fn proc_listpgrppids(group: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(pid: Pid, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
@@ -291,6 +292,17 @@ pub fn processes() -> Vec<Pid> {
     }
     pids.retain(|&pid| pid > 0);
     pids
+}
+
+/// Whether this Mac is short of memory, as its kernel tells every app: it
+/// warns, or the pressure is critical.
+pub fn short_of_memory() -> bool {
+    let (mut level, mut size) = (0 as c_int, size_of::<c_int>());
+    // SAFETY: the name ends with a NUL, and the kernel writes at most `size`
+    // bytes, which are `level`'s.
+    let told = unsafe { sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &mut size, std::ptr::null_mut(), 0) };
+    // 1 is normal, 2 warns, 4 is critical.
+    told == 0 && level >= 2
 }
 
 /// The memory this user's process `pid` takes, in bytes: its footprint, as

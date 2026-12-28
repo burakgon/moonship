@@ -1002,7 +1002,9 @@ pub enum Press {
     Access,
     /// The drafts put aside in the project.
     Parked,
-    /// What the agent says of itself, whole or as one line.
+    /// Put to Sleep, beside how much memory its agent uses; and what the agent
+    /// says of itself, whole or as one line.
+    Sleep,
     Says,
     /// The button beside what is said of a conversation put out of the list:
     /// it brings its row back.

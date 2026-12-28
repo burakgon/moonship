@@ -219,27 +219,45 @@ impl Host {
     }
 }
 
+/// Asks this computer's Core, which may be away for a moment.
+#[cfg(not(test))]
+fn ask_core(request: crate::wire::Request) -> Option<crate::wire::Reply> {
+    use crate::wire::{MAX_FRAME, Reply, receive, send};
+    const MOST: Duration = Duration::from_secs(2);
+    let (word, until) = (request.encode(), Instant::now() + MOST);
+    loop {
+        let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
+            core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
+            send(&mut core, &word).ok()?;
+            Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
+        });
+        if answer.is_some() || Instant::now() >= until {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The process of the agent in Terminal `terminal`, as the Core knows it.
+#[cfg(not(test))]
+pub(super) fn agent_in(terminal: u32) -> Option<crate::sys::Pid> {
+    match ask_core(crate::wire::Request::Talk { id: terminal })? {
+        crate::wire::Reply::Talk { pid, .. } => Some(pid).filter(|pid| *pid > 1),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn agent_in(_: u32) -> Option<crate::sys::Pid> {
+    None
+}
+
 /// How a chat's program speaks with this computer's Core of Terminal
 /// `terminal`.
 #[cfg(not(test))]
 fn speaks(terminal: u32) -> Speaks {
     use crate::questions::waits::asked_in_chat;
-    use crate::wire::{MAX_FRAME, Reply, Request, receive, send};
-    const MOST: Duration = Duration::from_secs(2);
-    let ask_core = |request: Request| -> Option<Reply> {
-        let (word, until) = (request.encode(), Instant::now() + MOST);
-        loop {
-            let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
-                core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
-                send(&mut core, &word).ok()?;
-                Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
-            });
-            if answer.is_some() || Instant::now() >= until {
-                return answer;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    };
+    use crate::wire::{Reply, Request};
     Box::new(move |word| match word {
         Word::All => Heard::All(match ask_core(Request::Around { id: terminal, words: Vec::new() }) {
             Some(Reply::Text { text }) => J::parse(&text),
