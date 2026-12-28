@@ -40,6 +40,11 @@ enum Ink {
     static let codeText = Color.adaptive(light: 0x1b704b, dark: 0x91d4a6)
     static let codeNumber = Color.adaptive(light: 0xac4c0f, dark: 0xefb679)
     static let codeType = Color.adaptive(light: 0x1e57a4, dark: 0x85bef3)
+    // What the words of a field call by its name: a file, a command, a conversation or an agent, a computer.
+    static let namedFile = Color.adaptive(light: 0x007588, dark: 0x52b8c9)
+    static let namedCommand = Color.adaptive(light: 0x94519e, dark: 0xcc97d4)
+    static let namedTalk = Color.adaptive(light: 0x007874, dark: 0x4fbbb7)
+    static let namedComputer = Color.adaptive(light: 0x327a3e, dark: 0x7cba87)
 }
 
 // SwiftUI can resolve a color on a render worker, including during a

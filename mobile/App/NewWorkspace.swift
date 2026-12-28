@@ -92,7 +92,7 @@ final class StartDraft {
             let long = words.utf8.count > StartOrder.longest
             if long != self.long { self.long = long }
             // Where the caret is known its page tells of both together.
-            if caret == nil { names(nil, comes: false) }
+            if caret == nil { names(FieldNames()) { _ in false } }
             wrote()
             changed()
         }
@@ -297,11 +297,13 @@ final class StartDraft {
         self.words = words
     }
 
-    /// The same by hand: a Return in a list goes on with it.
-    func typed(_ words: String, for id: UUID) {
-        let goesOn = id == self.id ? FieldTyping.goesOn(from: self.words, to: words) : nil
+    /// The same by hand: a Return in a list goes on with it. `caret`: where one writes on, where more was
+    /// taken away than one letter.
+    func typed(_ words: String, for id: UUID, caret: Int? = nil) {
+        let goesOn = id == self.id && caret == nil ? FieldTyping.goesOn(from: self.words, to: words) : nil
         write(goesOn?.words ?? words, for: id)
-        if let goesOn, self.words == goesOn.words { caret = goesOn.caret }
+        if let goesOn, self.words == goesOn.words { self.caret = goesOn.caret }
+        if let caret, self.words == words { self.caret = TextSelection(caret: caret, in: words) }
     }
 
     /// The field takes the keyboard, now or once its page is there; or the
@@ -927,13 +929,11 @@ final class StartDraft {
         if begun != self.begun { self.begun = begun }
     }
 
-    /// Another letter was written, or the caret went elsewhere. `files`: those of where it is to start; more of
-    /// them may be on their way.
-    func names(_ files: ChatFiles?, comes: Bool) {
+    /// Another letter was written, or the caret went elsewhere. `known`: what the words may name; `goesOn`: whether
+    /// something has these in its name, or is on its way.
+    func names(_ known: FieldNames, goesOn: (String) -> Bool) {
         let place = FieldPlace(words, caret).marked
-        asking.follow(words, at: place.isEmpty ? place.lowerBound : nil, names: FieldNames(files: files)) {
-            comes || files?.any(with: $0) == true
-        }
+        asking.follow(words, at: place.isEmpty ? place.lowerBound : nil, names: known, goesOn: goesOn)
         let mention = asking.now.flatMap { $0.sort == .name ? $0 : nil }
         if mention != self.mention { self.mention = mention }
     }
@@ -944,10 +944,10 @@ final class StartDraft {
         mention = nil
     }
 
-    /// The file chosen for it, and one writes on behind that.
-    func mention(_ file: String) {
+    /// What was chosen for it, and one writes on behind that.
+    func mention(_ row: FieldSuggestions.Row) {
         guard let mention, sent == nil else { return }
-        let edit = mention.put(FieldNames.at(file), in: words)
+        let edit = mention.put(row.puts ?? FieldNames.at(row.name), in: words)
         write(edit.applied(to: words), for: id)
         caret = TextSelection(caret: edit.caret, in: words)
     }

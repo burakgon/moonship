@@ -23,8 +23,9 @@ struct StartPage: View {
     @State private var lead: CGFloat = 0
     /// The computer has kept the page waiting for its projects.
     @State private var slow = false
-    /// The files that can be named after "@".
+    /// The files that can be named after "@", and what else can, as it was known when that was written.
     @State private var named: StartNames.Told?
+    @State private var others = FieldOthers()
     @State private var refusal: String?
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     @Environment(\.dynamicTypeSize) private var type
@@ -110,7 +111,14 @@ struct StartPage: View {
         .modifier(StartAsks(now: now))
         .modifier(StartQuestions(now: now))
         .onChange(of: FieldPlace(draft.words, draft.caret), initial: true) {
-            draft.names(named?.files, comes: named?.reads != false)
+            draft.names(known(now)) {
+                now.files != nil && named?.reads != false || named?.files?.any(with: $0) == true || others.any(with: $0)
+            }
+        }
+        .onChange(of: [draft.mention != nil, now.computer?.conversations.reading == true]) {
+            guard $1[0], let computer = now.computer else { return }
+            if !$0[0] { computer.conversations.freshen(on: computer) }
+            others = FieldOthers(on: computer, but: nil, root: now.source?.root)
         }
         .modifier(
             StartNames(
@@ -137,13 +145,24 @@ struct StartPage: View {
         return [what, fleet.computerName(computer)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The files that the word being written may mean, and what there is to
-    /// say where none are offered: that they are on their way, or did not come.
+    /// The files and the others that the word being written may mean, and what there is
+    /// to say where none are offered: that the files are on their way, or did not come.
     private func offered(_ now: StartNow) -> (rows: [FieldSuggestions.Row], note: FieldSuggestions.Note?) {
-        guard typing, draft.sent == nil, let mention = draft.mention, let computer = now.computer, computer.online,
-            let named, named.computer == computer.id, named.of == now.files
+        guard typing, draft.sent == nil, let mention = draft.mention, let computer = now.computer, computer.online
         else { return ([], nil) }
-        return ((named.files?.named(mention.wanted) ?? []).map { .init(name: $0, isFile: true) }, named.note)
+        guard now.files != nil else { return (others.rows([], for: mention.wanted), nil) }
+        guard let named, named.computer == computer.id, named.of == now.files else { return ([], nil) }
+        // The files stand first: nothing before they are there.
+        guard named.files != nil || !named.reads else { return ([], named.note) }
+        return (others.rows(named.files?.near(mention.wanted) ?? [], for: mention.wanted), named.note)
+    }
+
+    /// What the words may name where the work goes to.
+    private func known(_ now: StartNow) -> FieldNames {
+        guard let computer = now.computer else { return FieldNames() }
+        let isTold = named?.computer == computer.id && named?.of == now.files
+        return FieldNames(
+            files: isTold ? named?.files : nil, places: Set(ConversationPlaces(computer).projects.map(\.root)))
     }
 
     private func foot(_ now: StartNow) -> some View {
@@ -166,7 +185,7 @@ struct StartPage: View {
                 FieldSuggestions(
                     rows: files, note: note, most: max(room - Measure.gap, Measure.line), close: { draft.shutMention() }
                 ) {
-                    draft.mention($0.name)
+                    draft.mention($0)
                 }
                 .padding(.bottom, Measure.gap)
             } else if let claim {
@@ -188,7 +207,7 @@ struct StartPage: View {
                         choices = $0
                     }
             }
-            StartField(typing: $typing, low: low) { (typing, naming) = (false, false) }
+            StartField(typing: $typing, low: low, known: known(now)) { (typing, naming) = (false, false) }
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
                 } action: {
@@ -1419,8 +1438,12 @@ private struct StartField: View {
     var typing: FocusState<Bool>.Binding
     /// The page is a low one, as over the keyboard on a small screen.
     let low: Bool
+    /// What the words may name there: drawn as one thing.
+    let known: FieldNames
     /// Puts the keyboard away.
     let rest: () -> Void
+    @State private var pieces = FieldPieces()
+    @ScaledMetric(relativeTo: .body) private var letters = ChatType.text
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var type
 
@@ -1457,7 +1480,12 @@ private struct StartField: View {
                     .accessibilityIdentifier("new-workspace-attach")
                 }
                 TextField(
-                    text: Binding(get: { words }, set: { draft.typed($0, for: id) }), selection: $draft.caret,
+                    text: Binding(
+                        get: { words },
+                        set: { new in pieces.change(words, to: new) { draft.typed($0, for: id, caret: $1) } }
+                    ),
+                    selection: Binding(
+                        get: { draft.caret }, set: { draft.caret = pieces.settle($0, in: waits ? "" : draft.words) }),
                     prompt: Text(verbatim: ""), axis: .vertical
                 ) {
                     question(now, asks: asks)
@@ -1466,6 +1494,7 @@ private struct StartField: View {
                 .asking(
                     !words.isEmpty ? [] : talk.hint.map { [Text(verbatim: $0)] } ?? [question(now, asks: asks)])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
+                .names(pieces, known, in: words)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)
                 if talk.isBusy {
@@ -1482,8 +1511,9 @@ private struct StartField: View {
                 }
                 // The words once more and as many lines as the field shows at
                 // most: unseen, what the row is measured by.
-                ForEach([words + "\u{200B}", String(repeating: "\n", count: lines - 1)], id: \.self) { words in
-                    Text(verbatim: words).chatFont(size: ChatType.text)
+                let most = AttributedString(String(repeating: "\n", count: lines - 1))
+                ForEach([pieces.sized(words, letters), most], id: \.self) {
+                    Text($0).chatFont(size: ChatType.text)
                         .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                         .hidden().accessibilityHidden(true)
                 }

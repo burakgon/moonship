@@ -49,6 +49,25 @@ import Testing
         #expect(FieldNames().pieces(in: "@README.md").isEmpty)
     }
 
+    /// Another project of the same computer lies outside the folder: it is told by its whole path.
+    @Test func aProjectThatLiesElsewhereIsToldByItsPath() async throws {
+        var names = await Self.names(["README.md"])
+        names.places = ["/w/notes", "/w/my box"]
+        let text = "As in @/w/notes, @\"/w/my box\" and @/w/none"
+        #expect(Self.named(names, text) == [["@/w/notes", "notes"], ["@\"/w/my box\"", "my box"]])
+        #expect(names.pieces(in: text).map(\.sort) == [.folder, .folder])
+        // Before the files were read a project is told all the same.
+        #expect(FieldNames(places: ["/w/notes"]).pieces(in: "@/w/notes").count == 1)
+    }
+
+    /// The files and the commands of a chat are asked for only once a word begins as one of theirs does.
+    @Test func whatMayNameSomethingIsToldByItsSign() {
+        #expect(FieldNames.signs(in: "Look at the feed, a@b.c and a/b, 3 / 4 or @") == [])
+        #expect(FieldNames.signs(in: "Look at @feed") == ["@"] && FieldNames.signs(in: "(/tidy)") == ["/"])
+        #expect(FieldNames.signs(in: "/tidy\n@feed") == ["@", "/"])
+        #expect(FieldNames.signs(in: "") == [] && FieldNames.signs(in: "@") == [])
+    }
+
     @Test func nothingInCodeIsOne() async throws {
         let names = await Self.names(["README.md"])
         let text = "`@README.md` ``a ` @README.md`` @README.md ` @README.md\n```\n@README.md\n```\n@README.md"

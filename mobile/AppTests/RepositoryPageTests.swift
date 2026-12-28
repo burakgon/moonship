@@ -111,6 +111,14 @@ import XCTest
         try await stage.until("The list does not go on") { field.text == words + "\n- " }
         XCTAssertEqual(fleet.startDraft.words, words + "\n- ")
         XCTAssertEqual(field.selectedRange.location, words.utf16.count + 3)
+        // It stands there as one thing: one backspace takes all of it, and one Undo brings it again.
+        field.selectedRange = NSRange(location: 26, length: 0)
+        field.deleteBackward()
+        try await stage.until("It does not go as one") { field.text == "Fix , then:\n- the ring\n- " }
+        XCTAssertEqual(fleet.startDraft.words, field.text)
+        XCTAssertEqual(field.selectedRange.location, 4)
+        field.undoManager?.undo()
+        try await stage.until("It does not come again") { fleet.startDraft.words == words + "\n- " }
     }
 
     /// The column beside the work has no bar of its own: what a page there gave

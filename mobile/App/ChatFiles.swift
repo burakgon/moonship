@@ -9,6 +9,16 @@ import MoonshipBridge
 struct ChatFiles: Sendable {
     /// The most rows of the list: others are found sooner by one more letter.
     static let most = 12
+    /// How near a name is to what was typed: the same, but for what ends a file's name; it begins so; it has that;
+    /// the folder it is in has that; it has its letters in order.
+    static let whole = 0, begins = 1, inName = 2, has = 3, letters = 4
+
+    /// One that was found, and how near it is.
+    struct Near: Equatable {
+        let rank: Int
+        let path: String
+    }
+
     private static let slash = UInt8(ascii: "/")
 
     /// What was typed as it is compared, and each letter of it.
@@ -40,16 +50,17 @@ struct ChatFiles: Sendable {
 
         /// How near it is to what was typed; nil where it is not meant.
         func rank(_ typed: Typed) -> Int? {
-            if typed.bytes.isEmpty { return 1 }
-            if folded == typed.bytes { return 0 }
+            if typed.bytes.isEmpty { return ChatFiles.begins }
+            if folded == typed.bytes { return ChatFiles.whole }
             guard let place = first(typed.bytes, from: name) else {
-                if first(typed.bytes, from: 0) != nil { return 3 }
-                return typed.letters.count > 2 && !typed.isLong && inOrder(typed) ? 4 : nil
+                if first(typed.bytes, from: 0) != nil { return ChatFiles.has }
+                return typed.letters.count > 2 && !typed.isLong && inOrder(typed) ? ChatFiles.letters : nil
             }
-            guard place == name else { return 2 }
+            guard place == name else { return ChatFiles.inName }
             // What is typed may go without what ends a file's name.
             let rest = folded[(place + typed.bytes.count)...]
-            return rest.isEmpty || rest.first == UInt8(ascii: ".") || rest.elementsEqual([ChatFiles.slash]) ? 0 : 1
+            let isWhole = rest.isEmpty || rest.first == UInt8(ascii: ".") || rest.elementsEqual([ChatFiles.slash])
+            return isWhole ? ChatFiles.whole : ChatFiles.begins
         }
 
         func has(_ typed: Typed) -> Bool { typed.bytes.isEmpty || first(typed.bytes, from: 0) != nil }
@@ -120,6 +131,11 @@ struct ChatFiles: Sendable {
     /// names that have its letters in their order. Among each those used `lately` are
     /// first, the newest before the others.
     func named(_ typed: String, lately: [String] = [], most: Int = Self.most) -> [String] {
+        near(typed, lately: lately, most: most).map(\.path)
+    }
+
+    /// The same with how near each is.
+    func near(_ typed: String, lately: [String] = [], most: Int = Self.most) -> [Near] {
         let typed = Typed(typed)
         let places = Dictionary(lately.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
         var used = [[(at: Int, path: String)]](repeating: [], count: 5)
@@ -132,7 +148,9 @@ struct ChatFiles: Sendable {
                 found[rank].append(file.path)
             }
         }
-        let best = zip(used, found).flatMap { used, found in used.sorted { $0.at < $1.at }.map(\.path) + found }
+        let best = zip(used, found).enumerated().flatMap { rank, all in
+            (all.0.sorted { $0.at < $1.at }.map(\.path) + all.1).map { Near(rank: rank, path: $0) }
+        }
         return Array(best.prefix(most))
     }
 

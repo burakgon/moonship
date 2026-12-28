@@ -115,6 +115,12 @@ struct ChatComposer<Over: View>: View {
     /// What is being named where one writes, and the commands that were offered for it.
     @State private var asking = FieldAsking()
     @State private var offers = FieldOffers<Named>()
+    /// What else than files an "@" can name, as it was known when that was written.
+    @State private var others = FieldOthers()
+    /// What the words call by its name is drawn as one thing.
+    @State private var pieces = FieldPieces()
+    @ScaledMetric(relativeTo: .body) private var letters = ChatType.text
+    @Environment(\.openURL) private var openURL
     /// When the round control became Stop, or stopped being it, under the finger.
     @State private var turned: ContinuousClock.Instant?
 
@@ -146,16 +152,21 @@ struct ChatComposer<Over: View>: View {
         let files = feed.paths
         let comes = feed.pathsReader != nil || files == nil && !feed.pathsFailed
         asking.follow(
-            text, at: place.isEmpty ? place.lowerBound : nil, isLine: feed.isLine, names: ChatSlash.known(feed)
-        ) { comes || files?.any(with: $0) == true }
+            text, at: place.isEmpty ? place.lowerBound : nil, isLine: feed.isLine,
+            names: ChatSlash.known(feed, on: host)
+        ) { comes || files?.any(with: $0) == true || others.any(with: $0) }
     }
 
     /// What has to be known for the words in the field, however they came
     /// there: the agent's commands where a "/" begins them or one of them,
-    /// and the files for each "@".
+    /// and the files for each "@" that is written; for those that stand there
+    /// already, once.
     private var needs: Character? {
         if asking.now?.sort == .name { return "@" }
-        return asking.now != nil || ChatAsk.words(text)?.first == "/" ? "/" : nil
+        if asking.now != nil || ChatAsk.words(text)?.first == "/" { return "/" }
+        let signs = feed.isLine ? [] : FieldNames.signs(in: text)
+        if signs.contains("@"), feed.paths == nil, !feed.pathsFailed { return "@" }
+        return signs.contains("/") && !feed.commandsRead ? "/" : nil
     }
 
     /// What commands are offered for, and what they are.
@@ -166,11 +177,13 @@ struct ChatComposer<Over: View>: View {
         let read: Int
     }
 
-    /// The commands after "/", the workspace's files after "@".
+    /// The commands after "/", the workspace's files and what else has a name after "@".
     private var suggestions: [FieldSuggestions.Row] {
         guard let ask = asking.now else { return [] }
         if ask.sort == .name {
-            return feed.files(named: ask.wanted, opened: host.opened).map { .init(name: $0, isFile: true) }
+            // The files stand first: nothing before they are there.
+            guard feed.paths != nil || feed.pathsFailed else { return [] }
+            return others.rows(feed.files(named: ask.wanted, opened: host.opened), for: ask.wanted)
         }
         let named = Named(ask: ask, state: feed.state, chat: feed.hello?.chat, read: feed.commands.count)
         return offers.rows(for: named) {
@@ -229,6 +242,12 @@ struct ChatComposer<Over: View>: View {
         .animation(.snappy(duration: 0.25), value: shown)
         .onChange(of: focused.wrappedValue) { _, active in if !active { arrows = false } }
         .onChange(of: FieldPlace(text, selection), initial: true) { follow() }
+        .onChange(of: [asking.now?.sort == .name, host.conversations.reading]) {
+            guard $1[0] else { return }
+            if !$0[0] { host.conversations.freshen(on: host) }
+            others = FieldOthers(
+                on: host, but: terminal.id, root: host.projects.row(for: terminal.id)?.workspace?.root)
+        }
         .onChange(of: stops) { turned = .now }
         .modifier(TalkSeen(talk: feed.talk))
         .onAppear {
@@ -362,8 +381,9 @@ struct ChatComposer<Over: View>: View {
                 }
                 // The words once more, all of them, and as many lines as the
                 // field shows at most: unseen, what the row is measured by.
-                ForEach([text + "\u{200B}", String(repeating: "\n", count: 4)], id: \.self) { words in
-                    Text(verbatim: words).chatFont(size: ChatType.text)
+                let most = AttributedString(String(repeating: "\n", count: 4))
+                ForEach([pieces.sized(text, letters), most], id: \.self) {
+                    Text($0).chatFont(size: ChatType.text)
                         .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                         .hidden().accessibilityHidden(true)
                 }
@@ -392,13 +412,16 @@ struct ChatComposer<Over: View>: View {
             text: Binding(
                 get: { feed.draft },
                 set: { if $0 != feed.draft { typed($0) } }
-            ), selection: Binding(get: { feed.caret }, set: { feed.caret = $0 }), prompt: Text(verbatim: ""), axis: .vertical
+            ),
+            selection: Binding(get: { feed.caret }, set: { feed.caret = pieces.settle($0, in: feed.draft) }),
+            prompt: Text(verbatim: ""), axis: .vertical
         ) {
             Text(verbatim: feed.isForCard ? hints[0] : name)
         }
         .accessibilityIdentifier("chat-field")
         .asking(text.isEmpty && proposed == nil ? hints.map { Text(verbatim: $0) } : [])
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
+        .names(pieces, ChatSlash.known(feed, on: host), in: text, leads: leads)
         // A command is no sentence.
         .autocorrectionDisabled(feed.isLine).textInputAutocapitalization(feed.isLine ? .never : .sentences)
         .onKeyPress(phases: [.down, .repeat], action: key)
@@ -419,10 +442,21 @@ struct ChatComposer<Over: View>: View {
     /// Another letter by hand. A Return in a list goes on with it: not in a line to run.
     private func typed(_ words: String) {
         guard !feed.isLine, let goesOn = FieldTyping.goesOn(from: text, to: words) else {
-            return feed.change(to: words)
+            return pieces.change(text, to: words) { words, caret in
+                feed.change(to: words)
+                if let caret { selection = TextSelection(caret: caret, in: text) }
+            }
         }
         feed.change(to: goesOn.words)
         if text == goesOn.words { selection = goesOn.caret }
+    }
+
+    /// What a press on something that the words name opens.
+    private func leads(to what: FieldOpens) -> (() -> Void)? {
+        switch what {
+        case .file(let link): link.url.map { url in { openURL(url) } }
+        case .talk(let talk): fleet.way(to: talk, from: host)
+        }
     }
 
     /// What is proposed stands in the field, to be sent or written on.
@@ -665,7 +699,9 @@ struct ChatComposer<Over: View>: View {
     /// a command does its thing or goes there too.
     private func choose(_ row: FieldSuggestions.Row) {
         guard let ask = asking.now else { return }
-        if row.isFile { return put(ask.put(FieldNames.at(row.name), in: text)) }
+        if let words = row.puts ?? (row.isFile ? FieldNames.at(row.name) : nil) {
+            return put(ask.put(words, in: text))
+        }
         let slash = ChatSlash.all(feed, agents: feed.commands).first { $0.name == row.name }
         let without = ask.put("", in: text)
         // With words behind it a command of the chat's own is begun, and not done yet.

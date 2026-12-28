@@ -125,10 +125,10 @@ final class ChatFeed {
     @ObservationIgnored var changed: ContinuousClock.Instant?
     /// The files that `typed` may mean, those first that were opened lately on this device
     /// and those the conversation is about.
-    func files(named typed: String, opened: OpenedFiles) -> [String] {
+    func files(named typed: String, opened: OpenedFiles) -> [ChatFiles.Near] {
         guard let paths else { return [] }
         if let offered, offered.typed == typed, offered.of == paths.id { return offered.rows }
-        let rows = paths.named(typed, lately: opened.from(hello?.folder ?? "") + Self.used(in: items))
+        let rows = paths.near(typed, lately: opened.from(hello?.folder ?? "") + Self.used(in: items))
         offered = (typed, paths.id, rows)
         return rows
     }
@@ -192,7 +192,7 @@ final class ChatFeed {
     var paths: ChatFiles?
     /// What "@" offers for a word: as it is while that stands there, whatever the agent
     /// opens meanwhile.
-    @ObservationIgnored private var offered: (typed: String, of: UUID, rows: [String])?
+    @ObservationIgnored private var offered: (typed: String, of: UUID, rows: [ChatFiles.Near])?
     /// Who reads them now: each "@" has them read anew.
     var pathsReader: UUID?
     /// The last who did got no answer.

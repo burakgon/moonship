@@ -331,6 +331,14 @@ yazdığınızın yerine geçer. Bir mesajın içindeki **/model** ve **/plan** 
 yapılır, mesaj olduğu gibi kalır. Bir listede Return sıradaki maddeyi ya da
 numarayı açar, boş bir maddede listeyi bitirir.
 
+**@** yalnızca dosyaları göstermez: o bilgisayardaki başka bir konuşmayı, açık
+olsun kapalı olsun, başlığından bulur; projelerden birini ya da bir ajanı da.
+Yazdığınız ajana o konuşmayı okuyan komut ya da o klasörün yolu gider.
+Sözlerinizin andığı şey orada işaretiyle tek parça durur, dosyalar yolları
+olmadan: bir geri silme onu bütün olarak çıkarır, imleç üstünden geçer, yazarken
+dokunursanız dosya ya da o konuşma açılır. Kopyaladığınız ve ajanın okuduğu,
+sözlerinizin yazdığınız hâlidir.
+
 Claude Code’un kendi Terminal’ine yazılıp gönderilmeyen, alanın üstünde bir
 satırda durur; **Buraya Al** onu alana taşır. Boş alanda Claude Code’un sırada
 önerdiği söz görünür; sonundaki ok onu alana koyar. İkisi de bir şey göndermez.

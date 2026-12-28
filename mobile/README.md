@@ -303,6 +303,14 @@ also past a blank in that, and what you tap takes the place of what you typed.
 message as it is. In a list a Return begins the next point or number, and on
 an empty one it ends the list.
 
+**@** names more than files: another conversation on that computer, open or
+closed, by its title, one of its projects, or an agent. The agent you write to
+gets the command that reads that conversation, or the way to that folder. What
+your words name stands there as one thing with its sign, a file without the way
+to it: one backspace takes it out whole, the caret goes past it, and while you
+write a tap opens the file or that conversation. What you copy, and what the
+agent reads, are the words as you wrote them.
+
 What was typed into Claude Code's own Terminal and not sent stands in a line
 over the field, and **Move Here** takes it into the field. The empty field says
 what Claude Code proposes to say next, and the arrow at its end takes that.

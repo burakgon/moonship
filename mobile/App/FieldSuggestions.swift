@@ -1,16 +1,29 @@
 import SwiftUI
 
 /// What a field offers for the word being written, over it: commands with
-/// what each does, or files and folders with the folder each is in. Rows of
-/// one line, four and a half in sight, the rest a scroll away.
+/// what each does, files and folders with the folder each is in, and what else
+/// a message can name with what it is. Rows of one line, four and a half in
+/// sight, the rest a scroll away.
 struct FieldSuggestions: View {
     struct Row: Hashable {
+        enum Sign: Hashable {
+            /// By the program its mark goes by.
+            case agent(String)
+            case folder
+        }
+
         let name: String
         var about = ""
         /// A command of the computer alone: shown dimmed, and does nothing here.
         var away = false
         /// It is a file, or a folder with a "/" at its end, by the way to it.
         var isFile = false
+        /// Of what is neither a file nor a command, and what stands at its end:
+        /// what it is, or since when.
+        var sign: Sign?
+        var end = ""
+        /// What goes into the words for it, where that is not its name.
+        var puts: String?
     }
 
     /// What there is to say where it has nothing to offer: that what the word
@@ -77,8 +90,18 @@ struct FieldSuggestions: View {
                         choose(row)
                     } label: {
                         HStack(spacing: 10) {
-                            if row.isFile { file(row.name) } else { command(row) }
+                            if row.isFile {
+                                file(row.name)
+                            } else if let sign = row.sign {
+                                other(row, sign)
+                            } else {
+                                command(row)
+                            }
                             Spacer(minLength: 0)
+                            if !row.end.isEmpty {
+                                Text(verbatim: row.end).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                                    .fixedSize()
+                            }
                         }
                         .padding(.horizontal, Measure.inset).frame(height: high).contentShape(.rect)
                         .opacity(row.away ? 0.45 : 1)
@@ -99,6 +122,18 @@ struct FieldSuggestions: View {
             // In which other repository it is stands at the beginning.
             Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(folder.hasPrefix("../") ? .middle : .head)
+        }
+    }
+
+    @ViewBuilder private func other(_ row: Row, _ sign: Row.Sign) -> some View {
+        switch sign {
+        case .agent(let program): ListMark(program: program, size: 15).foregroundStyle(Ink.secondary)
+        case .folder: Image(systemName: "folder").font(.footnote).foregroundStyle(.secondary)
+        }
+        Text(verbatim: row.name).font(.subheadline).lineLimit(1).layoutPriority(1)
+        if !row.about.isEmpty {
+            Text(verbatim: row.about).font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(sign == .folder ? .head : .tail)
         }
     }
 

@@ -37,11 +37,14 @@ struct FieldNames: Equatable {
     var files: ChatFiles?
     /// The whole path of that folder.
     var folder = ""
+    /// Folders that lie elsewhere on that computer, by their whole paths: its projects.
+    var places = Set<String>()
     /// The commands there are: true for one that the agent can be told of within a message too.
     var commands = [String: Bool]()
 
     static func == (one: FieldNames, other: FieldNames) -> Bool {
-        one.files?.id == other.files?.id && one.folder == other.folder && one.commands == other.commands
+        one.files?.id == other.files?.id && one.folder == other.folder && one.places == other.places
+            && one.commands == other.commands
     }
 
     /// A text longer than this is not looked through, and no more files than so many are looked for in one.
@@ -80,6 +83,16 @@ struct FieldNames: Equatable {
             }
             return name.isEmpty ? nil : String(decoding: name, as: UTF16.self)
         }
+    }
+
+    /// The signs in a text that begin a name, whatever that may be: "@" and "/".
+    static func signs(in text: String) -> Set<Character> {
+        let all = Array(text.utf16)
+        let found = all.indices.dropLast().filter { at in
+            (all[at] == .at || all[at] == .slash) && !all[at + 1].isBlank
+                && (at == 0 || all[at - 1].isBlank || opens.contains(all[at - 1]))
+        }
+        return Set(found.map { all[$0] == .at ? "@" : "/" })
     }
 
     /// Those in a text, in their order.
@@ -156,6 +169,7 @@ struct FieldNames: Equatable {
     }
 
     private func sort(of name: String) -> FieldPiece.Sort? {
+        if places.contains(name) { return .folder }
         guard let files else { return nil }
         let way = way(name)
         guard !way.isEmpty else { return nil }

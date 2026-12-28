@@ -1,0 +1,264 @@
+import SwiftUI
+import UIKit
+
+// The view a field writes in, and the things among its words: which there are while one writes, that each is
+// passed and taken away as one, and what a press on it opens.
+
+/// The things in the words of one field.
+@MainActor
+final class FieldPieces: PieceParagraphs, UIGestureRecognizerDelegate {
+    /// Counts how often the same words came to be drawn in another way, for who measures them.
+    @MainActor @Observable final class Drawn {
+        fileprivate(set) var times = 0
+    }
+
+    let drawn = Drawn()
+    private(set) var names = FieldNames()
+    /// What a press on one does; nothing for one that leads nowhere from here.
+    var leads: (FieldOpens) -> (() -> Void)? = { _ in nil }
+    /// Where they are written, once it was found.
+    private(set) weak var field: UITextView?
+    /// Those that stood there, by their words.
+    private var kept = Set<String>()
+    /// Where the caret is, or what is marked; and where it went with a change that is not told yet.
+    private var caret: Range<Int>?
+    private var moved: Range<Int>?
+    /// They are to be drawn anew once what an input method composes is written.
+    private var owes = false
+    private lazy var press = UITapGestureRecognizer(target: self, action: #selector(isPressed))
+
+    // MARK: Which there are
+
+    /// What the words may name; those that stand there are looked through again.
+    func know(_ new: FieldNames) {
+        guard new != names else { return }
+        names = new
+        look()
+    }
+
+    /// Looks for them again where nothing was written: other things are known, or one writes no more.
+    private func look() {
+        guard field?.markedTextRange == nil else {
+            owes = true
+            return
+        }
+        owes = false
+        let before = read
+        guard find(in: before.words, before.letters) != before.pieces else { return }
+        drawAnew()
+        drawn.times += 1
+    }
+
+    /// One whose name is written just now, at the end of a line, is none before something stands behind it, or
+    /// one writes no more: "@src" is a folder, and may become "@src/app".
+    override func find(in words: String, _ letters: [UInt16]) -> [FieldPiece] {
+        let isWritten = field?.isFirstResponder == true
+        func said(_ piece: FieldPiece) -> String { String(decoding: letters[piece.at], as: UTF16.self) }
+        let found = names.pieces(in: words).filter { piece in
+            let end = piece.at.upperBound
+            return !isWritten || end < letters.count && letters[end] != 0x0a || kept.contains(said(piece))
+        }
+        kept = Set(found.map(said))
+        return found
+    }
+
+    override func most(_ font: UIFont) -> CGFloat {
+        guard let box = field?.textContainer, box.size.width > 0 else { return super.most(font) }
+        return PieceSize.most(in: box.size.width - 2 * box.lineFragmentPadding, font)
+    }
+
+    /// Those in the field's words, as they are drawn now or were before the last change.
+    func pieces(of words: String) -> [FieldPiece] {
+        if let known = [read, stood].compactMap({ $0 }).first(where: { $0.words == words }) { return known.pieces }
+        return names.pieces(in: words)
+    }
+
+    // MARK: The field
+
+    /// The field's view: its words are drawn by this one from now on.
+    func draw(in new: UITextView) {
+        guard new !== field else { return }
+        field?.removeGestureRecognizer(press)
+        NotificationCenter.default.removeObserver(self)
+        field = new
+        guard draw(in: new.textLayoutManager) else { return }
+        press.delegate = self
+        new.addGestureRecognizer(press)
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(isLeft), name: UITextView.textDidEndEditingNotification, object: new)
+        center.addObserver(
+            self, selector: #selector(isWritten), name: UITextView.textDidChangeNotification, object: new)
+        look()
+    }
+
+    @objc private func isLeft() { look() }
+    @objc private func isWritten() { if owes { look() } }
+
+    // MARK: Each is one
+
+    /// The words of the field were changed by hand: they go on to `take`, and where a part of one was taken
+    /// away without the rest of it, with that rest.
+    func change(_ before: String, to after: String, take: (String, Int?) -> Void) {
+        defer { (caret, moved) = (moved ?? caret, nil) }
+        guard field?.markedTextRange == nil,
+            let (words, at) = pieces(of: before).whole(from: before, to: after, at: caret)
+        else { return take(after, nil) }
+        // The field takes the rest itself: one Undo brings all of it back. It tells the words then.
+        if let field, field.text == after,
+            let start = field.position(from: field.beginningOfDocument, offset: at),
+            let end = field.position(from: start, offset: after.utf16.count - words.utf16.count),
+            let rest = field.textRange(from: start, to: end)
+        {
+            field.replace(rest, withText: "")
+            if field.text == words { return }
+        }
+        take(words, at)
+    }
+
+    /// Where a caret goes, or what is marked: never within one.
+    func settle(_ selection: TextSelection?, in words: String) -> TextSelection? {
+        if let field, field.text != words || field.markedTextRange != nil {
+            // It went there with letters that come or go.
+            moved = Range(field.selectedRange)
+            return selection
+        }
+        guard case .selection(let range) = selection?.indices, range.upperBound <= words.endIndex else {
+            return selection
+        }
+        let now = range.lowerBound.utf16Offset(in: words)..<range.upperBound.utf16Offset(in: words)
+        let place = pieces(of: words).outside(now, from: caret)
+        caret = place
+        guard place != now else { return selection }
+        let start = String.Index(utf16Offset: place.lowerBound, in: words)
+        let end = String.Index(utf16Offset: place.upperBound, in: words)
+        return place.isEmpty ? TextSelection(insertionPoint: start) : TextSelection(range: start..<end)
+    }
+
+    // MARK: A press
+
+    /// What a press at a place opens: the first one in a field is for its keyboard.
+    func opens(at point: CGPoint) -> (() -> Void)? {
+        guard let field, field.isFirstResponder, let layout, let content else { return nil }
+        let read = read
+        let place = CGPoint(x: point.x - field.textContainerInset.left, y: point.y - field.textContainerInset.top)
+        return read.pieces.lazy.compactMap { [names, leads] piece -> (() -> Void)? in
+            guard let what = names.opens(piece, of: read.words).flatMap(leads),
+                let start = content.location(content.documentRange.location, offsetBy: piece.at.lowerBound),
+                let end = content.location(start, offsetBy: piece.at.count),
+                let range = NSTextRange(location: start, end: end)
+            else { return nil }
+            var isHere = false
+            layout.enumerateTextSegments(in: range, type: .standard, options: []) { _, box, _, _ in
+                isHere = isHere || box.contains(place)
+                return !isHere
+            }
+            return isHere ? what : nil
+        }.first
+    }
+
+    @objc private func isPressed() {
+        guard let field else { return }
+        opens(at: press.location(in: field))?()
+    }
+
+    /// All other presses are the field's own.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        field.map { opens(at: touch.location(in: $0)) != nil } ?? false
+    }
+
+    func gestureRecognizer(
+        _ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool { other is UITapGestureRecognizer }
+
+    // MARK: For who measures and who reads aloud
+
+    /// The words as wide as they are drawn, in letters of this size, and never without a line.
+    func sized(_ words: String, _ size: CGFloat) -> AttributedString {
+        // They may come to be drawn otherwise without a change of theirs.
+        _ = drawn.times
+        return (measured(words, size) ?? AttributedString(words)) + AttributedString("\u{200B}")
+    }
+
+    /// Nothing where they are only words.
+    private func measured(_ words: String, _ size: CGFloat) -> AttributedString? {
+        let pieces = pieces(of: words)
+        guard !pieces.isEmpty else { return nil }
+        let letters = Array(words.utf16)
+        let font = UIFont.systemFont(ofSize: size)
+        var (all, at) = (AttributedString(), 0)
+        for piece in pieces {
+            all += AttributedString(String(decoding: letters[at..<piece.at.lowerBound], as: UTF16.self))
+            all +=
+                PieceLetters(piece, of: letters, PieceSize(font: font), most: super.most(font)).measured
+            at = piece.at.upperBound
+        }
+        return all + AttributedString(String(decoding: letters[at...], as: UTF16.self))
+    }
+
+    /// The names of those a press opens, with what it does.
+    func openable(_ words: String) -> [(name: String, open: () -> Void)] {
+        let letters = Array(words.utf16)
+        return pieces(of: words).compactMap { piece in
+            names.opens(piece, of: words).flatMap(leads).map { (letters.words(piece.shown), $0) }
+        }
+    }
+}
+
+/// Stands behind a field and finds the view it writes in: the nearest text over it.
+private struct FieldFinder: UIViewRepresentable {
+    let pieces: FieldPieces
+
+    final class Finder: UIView {
+        var pieces: FieldPieces?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let window, bounds.width > 0 else { return }
+            let here = convert(bounds, to: window)
+            func find(in view: UIView) -> UITextView? {
+                if let text = view as? UITextView {
+                    return text.convert(text.bounds, to: window).intersects(here) ? text : nil
+                }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            if let text = sequence(first: self as UIView, next: \.superview).lazy.compactMap(find).first {
+                pieces?.draw(in: text)
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Finder {
+        let finder = Finder()
+        finder.isUserInteractionEnabled = false
+        finder.pieces = pieces
+        return finder
+    }
+
+    func updateUIView(_ finder: Finder, context: Context) {
+        finder.pieces = pieces
+        finder.setNeedsLayout()
+    }
+}
+
+extension View {
+    /// The things in the words of this field are drawn by `pieces`; `known`: what the words may name there.
+    func names(
+        _ pieces: FieldPieces, _ known: FieldNames, in words: String,
+        leads: @escaping (FieldOpens) -> (() -> Void)? = { _ in nil }
+    ) -> some View {
+        background(FieldFinder(pieces: pieces))
+            .onChange(of: known, initial: true) { pieces.know($1) }
+            .onAppear { pieces.leads = leads }
+            .accessibilityActions {
+                ForEach(Array(pieces.openable(words).enumerated()), id: \.offset) { _, one in
+                    Button(String(localized: "field.open", defaultValue: "Open \(one.name)"), action: one.open)
+                }
+            }
+    }
+}

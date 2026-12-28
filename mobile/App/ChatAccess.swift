@@ -403,11 +403,13 @@ struct ChatSlash: Identifiable, Equatable {
             + own(feed).filter { $0.run == .model || $0.run == .plan }
     }
 
-    /// What the words of a field may name in this chat.
-    @MainActor static func known(_ feed: ChatFeed) -> FieldNames {
+    /// What the words of a field may name in this chat: nothing in a line to run.
+    @MainActor static func known(_ feed: ChatFeed, on host: Computer) -> FieldNames {
+        guard !feed.isLine else { return FieldNames() }
         let commands = feed.commands.map { ($0.name, $0.isGiven) } + own(feed).map { ($0.name, false) }
         return FieldNames(
-            files: feed.paths, folder: feed.hello?.folder ?? "", commands: Dictionary(commands) { $0 || $1 })
+            files: feed.paths, folder: feed.hello?.folder ?? "",
+            places: Set(ConversationPlaces(host).projects.map(\.root)), commands: Dictionary(commands) { $0 || $1 })
     }
 
     /// Those of a list that have what was typed after the "/", the nearest first
