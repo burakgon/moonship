@@ -93,6 +93,17 @@ fn own(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && m.uid() == crate::sys::uid())
 }
 
+/// Takes the folders in `state` away that nobody drew a page in, as Moonship
+/// is taken out of its agent. The others stay with the answers that show what
+/// is in them.
+pub fn leave(state: &Path) {
+    let all = state.join(FOLDER);
+    for folder in std::fs::read_dir(&all).into_iter().flatten().flatten() {
+        let _ = std::fs::remove_dir(folder.path());
+    }
+    let _ = std::fs::remove_dir(all);
+}
+
 /// The state folders pages may lie in: that of the Terminal this runs in, and
 /// those the conversations of this computer are kept in.
 fn states() -> Vec<PathBuf> {

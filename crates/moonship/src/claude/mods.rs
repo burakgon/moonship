@@ -54,9 +54,13 @@ pub fn put(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Takes it away whole.
+/// Takes it away whole, with the folders made for its pages that hold none.
 pub fn remove(folder: &Path) -> Result<(), String> {
-    std::fs::remove_dir_all(folder).map_err(|e| e.to_string())
+    std::fs::remove_dir_all(folder).map_err(|e| e.to_string())?;
+    if let Some(state) = folder.parent() {
+        crate::chat::visuals::leave(state);
+    }
+    Ok(())
 }
 
 /// What a program of a Terminal has in [`NAMED`] where it would have
