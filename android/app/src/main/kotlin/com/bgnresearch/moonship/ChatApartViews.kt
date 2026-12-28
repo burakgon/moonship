@@ -79,7 +79,7 @@ internal fun FoldedBlock(block: MdBlock.Folded, spot: ChatSpot?, title: @Composa
     val lit = remember(block, sought) { sought.isNotEmpty() && ChatPiece.of(block.blocks).any { it.words.places(sought).isNotEmpty() } }
     val open = lit || pressed ?: block.open
     val turned by animateFloatAsState(if (open) 90f else 0f, label = "folded")
-    val says = t(if (open) R.string.fold_open else R.string.fold_shut)
+    val says = t(if (open) R.string.desktop_expanded else R.string.desktop_collapsed)
     Column(Modifier.fillMaxWidth().heldBy(LocalDraws.current?.hold), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { pressed = !open }.semantics { stateDescription = says }.testTag("chat-folded").heightIn(min = 36.dp).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

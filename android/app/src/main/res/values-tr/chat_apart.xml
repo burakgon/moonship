@@ -8,7 +8,5 @@
     <string name="remark_caution">Dikkat</string>
     <string name="remark_insight">Öğrenilen</string>
     <string name="fold_details">Ayrıntılar</string>
-    <string name="fold_open">Açık</string>
-    <string name="fold_shut">Kapalı</string>
     <string name="note_named">Not %1$s</string>
 </resources>
