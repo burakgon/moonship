@@ -83,6 +83,7 @@ pub(crate) mod others;
 mod drafts;
 pub(crate) mod panel;
 mod parts;
+mod packed;
 mod pasted_links;
 mod paths;
 mod pace;
@@ -1063,7 +1064,7 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::TryFile(_)), _) => Some("Try Again".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
-                            (Some(composer::Press::Look(_)), _) => Some("Look at this file".to_owned()),
+                            (Some(composer::Press::Look(n)), _) => talk.composer.files.get(*n).and_then(|file| packed::says(&file.own().to_string_lossy())).or_else(|| Some("Look at this file".to_owned())),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
