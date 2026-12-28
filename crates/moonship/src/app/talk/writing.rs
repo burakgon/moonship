@@ -2388,6 +2388,8 @@ impl Talk {
                 self.choose("mode", &id);
             }
             ("look", _) => self.look_offer(key),
+            ("mend", _) => self.mend(key),
+            ("going", _) => self.going_picked(key),
             ("named", _) => self.which(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),

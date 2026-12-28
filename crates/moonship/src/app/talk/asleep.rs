@@ -111,19 +111,19 @@ mod tests {
         assert!(!talk.off(&terminal) && !button(super::super::view::TERMINAL, true, true).off);
     }
 
-    /// That it goes on at its plan's reset stands over the field with the way
-    /// to take it back, also over a Terminal's chat and while its agent
-    /// sleeps; that its plan is used up the Terminal says.
+    /// That its plan is used up, and that it goes on at the reset, stands over
+    /// the field with the way to have it so and to take it back, also over a
+    /// Terminal's chat and while its agent sleeps.
     #[test]
     fn that_it_goes_on_later_is_said_and_taken_back_while_it_sleeps() {
         let mut talk = chat();
         talk.followed = true;
         let state = |more: &str, case: &str| format!(r#"{{"state":{{"follows":true,"phase":"quiet","usedUp":{{"until":4102444800000}},{more}"planStop":{{"case":"{case}","until":4102444800000,"limit":"5-hour limit"}}}}}}"#);
         hears(&mut talk, &[state("", "used-up"), note("asleep", "plain", "Asleep. Your next message wakes it.", r#"{"id":"wake","name":"Wake"}"#)]);
-        assert!(!talk.going_shown());
+        assert!(talk.going_shown() && talk.going_forms().0[0].starts_with("Its 5-hour limit is used up until "));
         hears(&mut talk, &[state(r#""goOn":{"at":4102444800000},"#, "goes-on")]);
-        let (long, _, ways) = talk.going_forms();
-        assert!(talk.going_shown() && long.starts_with("Goes on ") && talk.sleeps().is_some(), "{long}");
+        let (words, _, ways) = talk.going_forms();
+        assert!(talk.going_shown() && words[1].starts_with("Goes on ") && talk.sleeps().is_some(), "{words:?}");
         assert_eq!(ways[0].1, "Don't Go On");
     }
 

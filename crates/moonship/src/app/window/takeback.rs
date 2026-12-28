@@ -200,7 +200,7 @@ impl Viewer {
     }
 
     /// The picker, for the agent that continues the chat of `id`.
-    fn choose_continuation(&mut self, view: View, id: u32) {
+    pub(super) fn choose_continuation(&mut self, view: View, id: u32) {
         if let Err(why) = self.talks.start_of(&self.connection, id, None) {
             self.talks.takeback_refused(&self.connection, id, &why);
             return;

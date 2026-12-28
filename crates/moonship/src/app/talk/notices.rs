@@ -9,7 +9,6 @@
 
 use super::asking::Pick;
 use super::composer::Press;
-use super::going_on;
 use super::view::{Talk, Want};
 use crate::app::{
     card::Paint,
@@ -234,35 +233,7 @@ impl Talk {
                     said.push((of, laid.rect, UNAPPROVED.to_owned()));
                 }
                 Of::Going => {
-                    let (long, short, mut controls) = self.going_forms();
-                    controls.truncate(2);
-                    // Where all does not fit, the words say it shorter
-                    // first, then Continue says less, and last the words
-                    // are cut.
-                    let lay = |words: &str, controls: &[(going_on::Press, String)]| {
-                        let labels: Vec<&str> = controls.iter().map(|(_, l)| l.as_str()).collect();
-                        let n = Notice { tone: Tone::Warn, icon: Some(Icon::Clock), words, buttons: &labels, boxed: true };
-                        page::notice_at(r, &n, scale).shown == words
-                    };
-                    let words = if lay(&long, &controls) { long } else { short };
-                    if !lay(&words, &controls) {
-                        for (press, label) in &mut controls {
-                            if *press == going_on::Press::Carry {
-                                *label = "Continue…".to_owned();
-                            }
-                        }
-                    }
-                    let labels: Vec<&str> = controls.iter().map(|(_, l)| l.as_str()).collect();
-                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Clock), words: &words, buttons: &labels, boxed: true };
-                    let laid = page::notice_at(r, &n, scale);
-                    let lit = Lit::hover(self.going.hover.and_then(|h| controls.iter().position(|(press, _)| *press == h)).map(Part::NoticeButton));
-                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
-                    for (i, (press, label)) in controls.iter().enumerate() {
-                        if let Some(b) = laid.spots.rect(Part::NoticeButton(i)) {
-                            self.going.hits.push((*press, b, label.clone()));
-                        }
-                    }
-                    self.going.said = Some((r, words.clone()));
+                    let words = self.paint_going(p, t, r);
                     said.push((of, r, words));
                 }
                 Of::Held => {

@@ -485,6 +485,8 @@ pub struct Talk {
     pub(super) planning: Option<super::planning::Planning>,
     /// The line over the field while its plan is used up.
     pub(super) going: super::going_on::Line,
+    /// What was begun about a turn that failed.
+    pub(super) mending: super::failure::Mending,
     /// The notes on the lines of its plans.
     pub(super) plans: super::plan_notes::Plans,
     /// The files that stayed behind which are brought from here, where they
@@ -558,6 +560,14 @@ pub enum Want {
     /// A chat its plan stopped goes on now with another profile, chosen
     /// under a place where it names none, handed these words.
     Carry(u32, Rect, String),
+    /// The account the chat of a Terminal runs with is signed in, so that the
+    /// turn that failed for it, by its item, goes on; and another agent or
+    /// account is chosen to go on with that conversation (0.51).
+    Login(u32, String),
+    Another(u32),
+    /// The conversation of a Terminal is put away in the list for so many
+    /// seconds, until its plan starts anew (0.51).
+    Snooze(u32, u64),
     /// A file of this computer outside the chat's folder, to read as text
     /// (0.29, parity).
     Text(String),
@@ -692,6 +702,7 @@ impl Talk {
             planning: None,
             waker,
             going: Default::default(),
+            mending: Default::default(),
             plans: super::plan_notes::Plans::new(name.filter(|_| !followed)),
             brings: None,
             bringing: Vec::new(),
@@ -1074,6 +1085,15 @@ impl Talk {
     fn origin(&self, frame: &Frame, height: f64) -> f64 {
         let room = frame.height();
         if height + self.under_card(frame) <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
+    }
+
+    /// A row that `holds`, with where its left edge and its top stand in the
+    /// window: for a menu that opens at one of its buttons.
+    pub(super) fn place_of_row(&mut self, frame: &Frame, holds: impl Fn(&Row) -> bool) -> Option<(&Row, i32, i32)> {
+        let (height, _) = self.settle(frame);
+        let origin = self.origin(frame, height);
+        let row = self.built.as_ref()?.1.rows.iter().find(|row| holds(row))?;
+        Some((row, frame.column.x + (row.x * frame.scale).round() as i32, ((origin + row.y) * frame.scale).round() as i32))
     }
 
     /// How far down the feed its find's card reaches, in points.
@@ -1603,6 +1623,7 @@ impl Talk {
                     return;
                 }
                 match act {
+                    Act::Note(id, action) if self.helps_press(id, action) => {}
                     Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
@@ -2108,6 +2129,7 @@ impl Talk {
             let kind = match &row.body {
                 Body::Bubble { .. } => "said",
                 Body::Below(below) => below.of,
+                Body::Ways { .. } => "ways",
                 Body::Text { .. } => "text",
                 Body::Fold { open: true, .. } => "fold-open",
                 Body::Fold { .. } => "fold",
@@ -2148,6 +2170,9 @@ impl Talk {
                     let what = name.to_lowercase().replace(' ', "-").replace('’', "");
                     let _ = writeln!(out, "talk-{} {}/{what} {} {} {} {} {name}", below.of, row.id, x + px(left), y + px(top), px(wide), px(super::below::BUTTON));
                 }
+            }
+            if let Body::Ways { ways, says } = &row.body {
+                super::failure::describe(&row.id, (ways, *says), (x, y), scale, out);
             }
             // A note's sign, by its tone, and its buttons.
             if let Body::Note { laid, tone, actions } = &row.body {
@@ -2559,6 +2584,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         let over = |left: f64, top: f64, wide: f64| (left - 6.0..=left + wide + 6.).contains(&x) && (top - 4.0..=top + super::below::BUTTON + 4.).contains(&y);
         return below.places(row.width).into_iter().find(|(_, _, left, top, wide)| over(*left, *top, *wide)).map(|(act, ..)| Hit::Act(act.clone()));
     }
+    if let Body::Ways { ways, .. } = &row.body {
+        return super::failure::at(&row.id, ways, x, y);
+    }
     if matches!(row.body, Body::Foot { .. }) {
         return None;
     }
@@ -2793,6 +2821,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(line(left, top, wide), name, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
         }
+        Body::Ways { ways, says } => super::failure::paint(p, t, Rect { x, y, width: w, height: h }, &row.id, (ways, *says), hovered),
         Body::Text { laid } | Body::Thought { laid } if row.height < laid.height - 0.5 => {
             // A long answer folded: its beginning, fading into the ground.
             let inner = intersect(clip, Rect { x: x - px(4.), y, width: w + px(8.), height: h });
@@ -2951,6 +2980,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let (icon, ink) = match tone.as_str() {
                 "warn" => (Some(Icon::Question), Ink::Amber),
                 "bad" => (Some(Icon::Warn), Ink::Red),
+                "passes" => (Some(Icon::Warn), Ink::Amber),
+                "past" => (Some(Icon::Warn), Ink::Secondary),
                 quiet => (super::asleep::sign(quiet, spin), Ink::Secondary),
             };
             let left = if icon.is_some() { px(24.) } else { 0 };

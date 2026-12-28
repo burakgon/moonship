@@ -255,19 +255,49 @@ pub fn set_defaults(profile: Option<String>, folder: Option<bool>) {
 /// anew then, the last of those windows, where the agent says; a window
 /// that started anew since it was read is not used up.
 pub fn used_up(told: &Told, now: u64) -> Option<Option<u64>> {
-    let Told::Left(usage, show) = told else { return None };
     let mut until: Option<Option<u64>> = None;
-    for (at, window) in usage.windows.iter().enumerate() {
-        let counts = window.scope.is_empty() || Some(at) == *show;
-        if !counts || window.used < 100.0 || window.resets.is_some_and(|resets| resets <= now) {
-            continue;
-        }
+    for window in counting(told).filter(|window| spent(window, now)) {
         until = Some(match (until.flatten(), window.resets) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         });
     }
     until
+}
+
+/// What the limit of `told` is called that has nothing left at `now`, as a
+/// plan's stop names one: the one that starts anew last, where several have
+/// nothing left.
+pub fn used_up_limit(told: &Told, now: u64) -> Option<String> {
+    let window = counting(told).filter(|window| spent(window, now)).max_by_key(|window| window.resets.unwrap_or(0))?;
+    let kind = match window.kind {
+        Kind::FiveHours => "5-hour",
+        Kind::Week => "weekly",
+        Kind::Month => "monthly",
+        Kind::Other => "usage",
+    };
+    Some(if window.scope.is_empty() { format!("{kind} limit") } else { format!("{kind} {} limit", window.scope) })
+}
+
+/// What `told` has left at `now` of the window that has least, in whole
+/// percent: of all that a start of it counts on.
+pub fn least_left(told: &Told, now: u64) -> Option<u32> {
+    counting(told).map(|window| if window.resets.is_some_and(|resets| resets <= now) { 100 } else { left_of(window).0 as u32 }).min()
+}
+
+/// The windows that count all the plan does, and the one shown beside a start.
+fn counting(told: &Told) -> impl Iterator<Item = &crate::usage::Window> {
+    let (windows, show) = match told {
+        Told::Left(usage, show) => (usage.windows.as_slice(), *show),
+        Told::Problem(_) => (&[][..], None),
+    };
+    windows.iter().enumerate().filter(move |(at, window)| window.scope.is_empty() || Some(*at) == show).map(|(_, window)| window)
+}
+
+/// Whether nothing is left of a window at `now`: one that started anew since
+/// it was read is not used up.
+fn spent(window: &crate::usage::Window, now: u64) -> bool {
+    window.used >= 100.0 && window.resets.is_none_or(|resets| resets > now)
 }
 
 /// A start that goes to a profile's fallback because its plan is used up:

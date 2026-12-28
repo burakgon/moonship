@@ -584,9 +584,9 @@ Moonship could not tell which conversation the chat holds
 %s plan stopped this turn.
 The reset time it gave has passed: send a message to go on.
 Goes on at %s unless you write first.
-%s plan started anew at %s.
-%s plan is used up until %s.
-%s plan is used up.
+%s %s started anew at %s.
+%s %s is used up until %s.
+%s %s is used up.
 %s reached its %s
 Copying %s did not end well: %s
 %s is not in the project’s folder.

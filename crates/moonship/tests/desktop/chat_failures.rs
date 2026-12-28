@@ -1,0 +1,117 @@
+//! What a chat says of a turn that failed and of a plan that is used up, and
+//! what a press there does. Stand-ins tell what each plan has left.
+use super::carrying_on::starts;
+use super::foot::{computer, plan, window};
+use super::sleeping::put_away;
+use super::talking::play;
+use super::*;
+
+/// The agent's own account with nothing of its week left, whose fallback is
+/// Personal, which has most of its own; and a window with the conversation
+/// `script` in front, once it knows both plans.
+fn with_plans(host: &Client, script: &str) -> (String, App) {
+    let own = format!("[claude]\nname = Work\nprogram = {}\nenvironment = USED=100\nfallback = claude@personal\n\n", host.0.join("plan").display());
+    computer(host, &(own + &plan(host, "personal", "Personal", 10)));
+    let id = play(host, script);
+    let mut app = window(host, true);
+    host.ok(&["focus", &id]);
+    see(&mut app, "\ntalk-composer ");
+    (id, app)
+}
+
+/// A turn that failed: `note` is what its note says beside its id. With a
+/// `limit` its plan stopped it, as its agent tells that.
+fn failed(note: &str, limit: Option<&str>) -> String {
+    let models = r#"{"id":"model","name":"Model","value":"opus","shown":"Opus 5.6","choices":[{"id":"opus","name":"Opus 5.6"},{"id":"sonnet","name":"Sonnet 5.6"}]}"#;
+    let can = if limit.is_some() { r#","go-on""# } else { "" };
+    let limit = limit.map(|limit| format!(r#","state":{{"limit":{limit},"usedUp":true}}"#)).unwrap_or_default();
+    format!(
+        r#"{{"agent":"claude","name":"Claude Code"}}
+{{"after":0,"state":{{"can":["stop","queue","steer"{can}],"form":"chat","options":[{models}]}}}}
+{{"after":0,"set":[{{"id":"u1","kind":"user","text":"Mend it","files":[],"state":"sent"}},{{"id":"t1","kind":"turn","began":-90000}},{{"id":"x1","kind":"text","turn":"t1","text":"The flag is per pane now."}},{{"id":"n1","kind":"note","turn":"t1",{note}}}]{limit}}}
+{{"after":0,"end":"failed"}}
+"#
+    )
+}
+
+/// What goes on after a failure is told to look first; after a plan that was
+/// used up it is not.
+const WORDS: [&str; 2] = ["Go on where you left off", "Continue where you left off"];
+
+/// The messages with which the conversation went on.
+fn went_on(host: &Client, id: &str) -> usize {
+    host.ok(&["chat", "read", id, "--json"]).lines().filter(|line| line.contains(r#""kind":"user""#) && WORDS.iter().any(|words| line.contains(words))).count()
+}
+
+#[test]
+fn a_turn_that_failed_says_why_and_goes_on_with_another_model_chosen_there() {
+    let host = Client::new();
+    let busy = r#""tone":"bad","text":"Claude is overloaded at the moment.","more":"API Error: 529 Overloaded","failure":{"kind":"busy","status":529},"action":{"id":"carry-on","name":"Continue"},"actions":[{"id":"carry-on","name":"Continue"},{"id":"other-model","name":"Choose Model…"}]"#;
+    let (id, mut app) = with_plans(&host, &failed(busy, None));
+    see(&mut app, "\ntalk-note-button n1/carry-on ");
+    let scene = app.scene();
+    let said: Vec<&str> = scene.lines().filter(|line| line.starts_with("talk-note n1 ")).collect();
+    assert!(said.len() == 2 && said[0].ends_with(" Claude is overloaded at the moment.") && said[1].ends_with(" API Error: 529 Overloaded"), "{scene}");
+    // One button and the dots, in which the rest is.
+    let buttons = |scene: &str| scene.lines().filter_map(|line| line.strip_prefix("talk-note-button n1/")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    assert_eq!(buttons(&scene), ["Continue", "More"]);
+    assert_eq!(app.menu_from("talk-note-button n1/more"), ["Choose Model…", "Copy What It Said"]);
+    app.choose("Choose Model…");
+    see(&mut app, "\nagent-picker fixed ");
+    app.click("picker-model 1");
+    // The button says what goes on, and a press goes on once.
+    until(|| buttons(&app.scene()).first().is_some_and(|name| name == "Continue with Sonnet 5.6"));
+    app.click("talk-note-button n1/carry-on");
+    until(|| went_on(&host, &id) == 1);
+    until(|| !app.scene().contains("\ntalk-note-button n1/"));
+    assert!(app.scene().contains(" Claude is overloaded at the moment."), "{}", app.scene());
+}
+
+/// Where the account is signed out its agent's own sign-in opens beside the
+/// chat, and the turn goes on by itself as soon as the account is signed in.
+#[test]
+fn sign_in_under_a_failed_turn_opens_the_agents_own_and_the_turn_goes_on_once() {
+    let host = Client::new();
+    let out = r#""tone":"bad","text":"Claude Code is not signed in, or its sign-in is over.","failure":{"kind":"signin","status":401},"action":{"id":"sign-in","name":"Sign In"},"actions":[{"id":"sign-in","name":"Sign In"},{"id":"other-account","name":"Continue with Another Agent…"}]"#;
+    let (id, mut app) = with_plans(&host, &failed(out, None));
+    see(&mut app, "\ntalk-note-button n1/sign-in ");
+    assert_eq!(app.menu_from("talk-note-button n1/more"), ["Continue with Another Agent…", "Copy What It Said"]);
+    put_away(&mut app);
+    assert_eq!((starts(&host).len(), went_on(&host, &id)), (0, 0));
+    app.click("talk-note-button n1/sign-in");
+    until(|| !starts(&host).is_empty());
+    assert_eq!(starts(&host), ["100 /login"]);
+    until(|| went_on(&host, &id) == 1);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert_eq!((starts(&host).len(), went_on(&host, &id)), (1, 1));
+}
+
+/// A used-up plan is no failure: which limit, until when and what the other
+/// account has left stand over the field, with the rest behind the dots.
+#[test]
+fn a_used_up_plan_says_which_limit_and_until_when_and_puts_the_conversation_away_until_then() {
+    let host = Client::new();
+    let note = r#""tone":"warn","text":"Your 5-hour limit is used up.","more":"You've hit your session limit","failure":{"kind":"limit","until":7200000,"name":"5-hour limit"},"action":{"id":"go-on","name":"Go On at the Reset"},"actions":[{"id":"go-on","name":"Go On at the Reset"},{"id":"other-account","name":"Continue with Another Agent…"}]"#;
+    let limit = r#"{"until":7200000,"name":"5-hour limit","span":18000000}"#;
+    let (_, mut app) = with_plans(&host, &failed(note, Some(limit)));
+    until(|| app.scene().lines().any(|line| line.starts_with("profiles going ") && line.ends_with(" Personal has 90% left.")));
+    let scene = app.scene();
+    let said = scene.lines().find_map(|line| line.strip_prefix("profiles going ")?.split_once(" | ")).unwrap().1;
+    let until_when = said.strip_prefix("Work's 5-hour limit is used up until ").and_then(|rest| rest.strip_suffix(". Personal has 90% left.")).unwrap_or_else(|| panic!("{said}")).to_owned();
+    let names = |scene: &str| scene.lines().filter(|line| line.starts_with("button profiles-going-")).filter_map(|line| Some(line.split_once(" | ")?.1.to_owned())).collect::<Vec<_>>();
+    assert_eq!(names(&scene), [format!("Go On at {until_when}"), "Continue with Personal".to_owned(), "More".to_owned()]);
+    // It is said once: the note of it is there again when the line goes.
+    assert!(!scene.contains("\ntalk-note n1 "), "{scene}");
+    // In a narrow window it says less, and all of it can still be pressed.
+    app.ask("resize 700 700");
+    app.still();
+    let scene = app.scene();
+    let (field, last) = (rect_of(&scene, "talk-composer "), rect_of(&scene, "button profiles-going-more "));
+    assert!(last[0] + last[2] <= field[0] + field[2] && names(&scene).len() >= 2, "{scene}");
+    app.ask("resize 1280 800");
+    app.still();
+    let snooze = format!("Snooze Until {until_when}");
+    assert_eq!(app.menu_from("button profiles-going-more"), ["Continue with Another Agent…", snooze.as_str(), "Copy What It Said"]);
+    app.choose(&snooze);
+    see(&mut app, " Snoozed 1\n");
+}

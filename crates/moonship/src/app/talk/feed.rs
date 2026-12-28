@@ -43,6 +43,9 @@ pub enum Body {
     Quoted { from: String, first: String, open: bool },
     /// How far that is, where it did not just go, and what can be done.
     Below(Below),
+    /// What helps a turn that failed: a button and the dots for the rest, each
+    /// by what it does and its name; and what is said beside them.
+    Ways { ways: Vec<(String, String)>, says: Option<&'static str> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not;
@@ -125,7 +128,7 @@ pub(super) fn against_right(words: &str, look: text::Look, most: f64) -> Laid {
 /// Whether a note is Claude Code's word that its plan stopped the turn:
 /// the one with its Go On.
 fn plan_note(item: &Item) -> bool {
-    item.j.get("action").and_then(|a| a.str("id")) == Some("continue-at-reset")
+    item.j.get("action").and_then(|a| a.str("id")) == Some("continue-at-reset") || super::failure::kind(item) == Some("limit")
 }
 
 /// A file sent with a message, as a chip; or a picture, as itself.
@@ -514,6 +517,10 @@ pub enum Lay {
     Markdown(f64),
     Thought(f64),
     Note(f64),
+    /// Why a turn failed, in a sentence, and when that was in seconds, none
+    /// where nobody knows; and the agent's own words of it.
+    Sentence(f64, u64),
+    Words(f64),
     /// Who sent a message the person did not, against the right over it.
     By(f64),
     /// What let a step run without asking.
@@ -554,6 +561,8 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             }
             Laid { lines, height, widest: room, ..Laid::default() }
         }
+        Lay::Sentence(room, told) => super::failure::lay_sentence(item, told, room),
+        Lay::Words(room) => super::failure::lay_words(item, room),
         Lay::Why(room) => {
             let mut lines = vec![];
             let height = text::paragraph(&text::plain(item.str("why")), text::THOUGHT, room, 0., 0., &mut lines);
@@ -676,6 +685,8 @@ pub struct Opened {
     pub front: Option<String>,
     /// Answers in view as a newer one came: they stay whole.
     pub kept: HashSet<String>,
+    /// What can be done here about a turn that failed.
+    pub helps: super::failure::Helps,
     pub shows: Steps,
     pub rev: u64,
 }
@@ -882,7 +893,7 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size, bool) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::Sentence(w, _) | Lay::Words(w) | Lay::By(w) | Lay::Why(w) | Lay::Quotes(w) | Lay::Change(w, _) | Lay::Report(w)) = how;
     ((w * 4.).round() as i64, Size::now(), matches!(how, Lay::Change(_, true)))
 }
 
@@ -1074,6 +1085,39 @@ impl<'a> Builder<'a> {
         let Some(below) = below else { return };
         let wide = below.wide();
         self.push(item, 8, Kind::Below, below.high(), self.width - wide, wide, Body::Below(below), None);
+    }
+
+    /// Why a turn failed: the sentence with its sign, the agent's own words
+    /// small under it, and what helps.
+    fn failed(&mut self, item: &Item, kind: &str, x: f64, width: f64) {
+        use super::failure;
+        let plan = kind == "limit";
+        let room = width - 24.;
+        let how = Lay::Sentence(room, super::failure::told(item, self.c));
+        let laid = self.laid(item, 0, how);
+        // Once a turn or a message came after it, it is a record.
+        let last = self.c.items.iter().rev().take_while(|other| other.id != item.id).all(|other| !matches!(other.kind.as_str(), "user" | "turn"));
+        let tone = if plan { "plain" } else if last { failure::tone(kind) } else { "past" };
+        self.push(item, 0, Kind::Note, laid.height.max(20.) + 8., x, width, Body::Note { laid, tone: tone.to_owned(), actions: Vec::new() }, None);
+        self.laid_by(how);
+        if !item.str("more").trim().is_empty() {
+            let left = if plan { 0. } else { 24. };
+            let laid = self.laid(item, 1, Lay::Words(room));
+            let whole = self.opened.whole.contains(&item.id);
+            let short = failure::shortened(&laid);
+            let long = short.is_some();
+            let shown = short.filter(|_| !whole).map_or(laid, Rc::new);
+            self.push(item, 1, Kind::Below, shown.height + 4., x + left, room, Body::Note { laid: shown, tone: "plain".to_owned(), actions: Vec::new() }, None);
+            if long {
+                let label = if whole { "Show Less" } else { "Show All" }.to_owned();
+                self.push(item, 7, Kind::Below, 28., x + left, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
+            }
+        }
+        let ways = failure::ways(item, self.c, &self.opened.helps);
+        if let Some(row) = failure::row(&ways, self.opened.helps.signing.as_ref() == Some(&item.id)) {
+            self.push(item, 8, Kind::Below, failure::ROW, x, width, row, None);
+        }
+        self.last = Some(Kind::Note);
     }
 
     /// The pictures of steps under a line that folds them away, small.
@@ -1524,6 +1568,7 @@ impl<'a> Builder<'a> {
                     self.laid_by(Lay::By(most));
                 }
             }
+            "note" if let Some(kind) = super::failure::kind(item) => self.failed(item, kind, indent, width - indent),
             "note" => {
                 let room = width - indent - 24.;
                 let mut laid = self.laid(item, 0, Lay::Note(room));
@@ -1897,6 +1942,7 @@ pub fn words(row: &Row) -> String {
     match &row.body {
         Body::Bubble { laid, .. } | Body::Text { laid } | Body::Thought { laid } | Body::Note { laid, .. } => of(laid),
         Body::Below(below) => below.words(),
+        Body::Ways { ways, says } => ways.iter().map(|(_, name)| name.as_str()).filter(|name| !name.is_empty()).chain(*says).collect::<Vec<_>>().join(" "),
         Body::Fold { label, .. } => label.clone(),
         Body::Quoted { from, first, .. } => format!("{from} {first}"),
         Body::Step { verb, told, what, right, .. } => {

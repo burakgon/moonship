@@ -13,6 +13,8 @@ mod another_login;
 mod attention;
 #[path = "carrying_on.rs"]
 mod carrying_on;
+#[path = "chat_failures.rs"]
+mod chat_failures;
 #[path = "chat_reading.rs"]
 mod chat_reading;
 #[path = "beginning.rs"]

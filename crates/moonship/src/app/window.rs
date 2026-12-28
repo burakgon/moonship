@@ -2193,6 +2193,9 @@ impl Viewer {
                 super::talk::Want::Approve(id) => self.approve_there(view, id),
                 super::talk::Want::Heard(id) => self.heard_of_hook(view, id),
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
+                super::talk::Want::Login(id, note) => self.sign_in_for(view, id, &note),
+                super::talk::Want::Another(id) => self.choose_continuation(view, id),
+                super::talk::Want::Snooze(id, after) => self.snooze_conversation(view, id, after),
                 super::talk::Want::Text(path) => self.read_as_text(&path),
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
                 super::talk::Want::Undo(id) => self.turn_back(view, id),
@@ -3798,11 +3801,17 @@ impl Viewer {
     /// one in front, as a chat or in a Terminal. `(model, effort)` as
     /// `start_words` takes them: the profile's own to start it as it is set
     /// up.
-    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str)) {
+    pub(super) fn open_profile_in(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, set: (&str, &str)) {
+        self.open_profile_saying(view, workspace, profile, chat, set, None);
+    }
+
+    /// The same, `said` to it as it starts.
+    pub(super) fn open_profile_saying(&mut self, view: View, workspace: Option<super::projects::Workspace>, profile: &super::new_tab::Profile, chat: bool, (model, effort): (&str, &str), said: Option<&str>) {
         let Some(bar) = &self.bar else { return };
         let workspace = workspace.or_else(|| bar.tabs_go_to().cloned());
         let (_, start, env) = self.connection.shell(&self.settings);
-        let argv = super::new_tab::start_words(profile, chat, model, effort);
+        let mut argv = super::new_tab::start_words(profile, chat, model, effort);
+        argv.extend(said.into_iter().flat_map(|said| ["--".to_owned(), said.to_owned()]));
         let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
         self.page_gives_way(view);
         self.set_aside();

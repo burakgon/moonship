@@ -478,6 +478,13 @@ impl Viewer {
         gone.into_iter().for_each(|command| self.withdraw(command));
     }
 
+    /// The conversation of Terminal `id` put away for `after` seconds, as its
+    /// row's Snooze does it.
+    pub(super) fn snooze_conversation(&mut self, view: View, id: u32, after: u64) {
+        let computer = self.connection.name().to_owned();
+        self.put_rows(view, vec![(computer, Row::Terminal(id))], How::Snooze(after));
+    }
+
     /// The times a row is snoozed until, as a menu: under the row's own
     /// button where it was pressed.
     fn snooze_menu(&mut self, view: View, rows: Vec<(String, Row)>, under: Option<Rect>) {

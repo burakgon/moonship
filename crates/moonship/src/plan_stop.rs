@@ -230,8 +230,9 @@ impl PlanStop {
     }
 
     /// The long words, over a chat's field: `whose` plan it is, "Work's" or
-    /// "Its".
+    /// "Its", and which of its limits, where that is known.
     pub fn long(&self, now: u64, whose: &str, clock: &dyn Fn(u64) -> String) -> String {
+        let limit = if self.limit == "usage limit" { "plan" } else { &self.limit };
         match (self.case_at(now), self.until) {
             (Case::WillNot(missed), until) => {
                 let then = match until {
@@ -247,9 +248,9 @@ impl PlanStop {
             }
             (Case::Passed, _) => format!("{whose} plan stopped this turn. The reset time it gave has passed: send a message to go on."),
             (Case::GoesOn, Some(at)) => format!("Goes on at {} unless you write first.", clock(at)),
-            (Case::Anew, Some(until)) => format!("{whose} plan started anew at {}.", clock(until)),
-            (Case::UsedUp, Some(until)) => format!("{whose} plan is used up until {}.", clock(until)),
-            (Case::GoesOn | Case::Anew | Case::UsedUp, None) => format!("{whose} plan is used up."),
+            (Case::Anew, Some(until)) => format!("{whose} {limit} started anew at {}.", clock(until)),
+            (Case::UsedUp, Some(until)) => format!("{whose} {limit} is used up until {}.", clock(until)),
+            (Case::GoesOn | Case::Anew | Case::UsedUp, None) => format!("{whose} {limit} is used up."),
         }
     }
 
@@ -343,7 +344,10 @@ mod tests {
         assert_eq!(said(stop(Case::WillNot(Missed::Terminal), Some(later))), ("Will not go on at 09:30".into(), true));
         assert_eq!(said(stop(Case::WillNot(Missed::Conversation), Some(before))), ("Did not go on at 07:30".into(), true));
         assert_eq!(stop(Case::GoesOn, Some(later)).long(now, "Work's", &at), "Goes on at 09:30 unless you write first.");
-        assert_eq!(stop(Case::UsedUp, Some(before)).long(now, "Work's", &at), "Work's plan started anew at 07:30.");
+        assert_eq!(stop(Case::UsedUp, Some(before)).long(now, "Work's", &at), "Work's 5-hour limit started anew at 07:30.");
+        assert_eq!(stop(Case::UsedUp, Some(later)).long(now, "Work's", &at), "Work's 5-hour limit is used up until 09:30.");
+        // Which one it is was not told.
+        assert_eq!(PlanStop { limit: called(None, None), ..stop(Case::UsedUp, None) }.long(now, "Its", &at), "Its plan is used up.");
         assert_eq!(stop(Case::GoesOn, None).title("Claude Code"), "Claude Code reached its 5-hour limit");
         assert_eq!((fold(Some("5 m 12 s".into())), fold(None)), ("Plan ran out after 5 m 12 s".to_owned(), "Plan ran out".to_owned()));
         // Told by a computer whose clock is an hour ahead.

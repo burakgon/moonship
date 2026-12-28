@@ -490,6 +490,14 @@ impl super::Talks {
         Ok(From { chat: chat.to_owned(), agent: conv.hello.str("agent").unwrap_or_default().to_owned(), at })
     }
 
+    /// The window begins to sign in to the account `profile`, which the turn
+    /// told of in `note` failed for.
+    pub fn signs_in(&mut self, route: &crate::app::connection::Connection, terminal: u32, note: &str, profile: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.signs_in(note, profile);
+        }
+    }
+
     /// Whether the chat of `terminal` is a side question.
     pub fn is_side(&self, route: &crate::app::connection::Connection, terminal: u32) -> bool {
         self.talk_of(route, terminal).is_some_and(|talk| side_of(&talk.conv).is_some())

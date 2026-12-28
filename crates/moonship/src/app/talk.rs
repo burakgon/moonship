@@ -22,6 +22,7 @@ pub(crate) mod composer;
 mod drawing;
 mod drawn;
 mod embedded;
+mod failure;
 mod feed;
 mod find;
 mod footnotes;
@@ -583,7 +584,13 @@ impl Talks {
                 }
             }
             talk.renew(view);
-            if !visible && talk.seen.elapsed() > REST && !talk.resting() {
+            // A turn that failed for want of a sign-in goes on once that is
+            // through, wherever the person is by then.
+            let signing = talk.follow_sign_in(&view.waker());
+            if let Some(wait) = signing {
+                view.waker().wake_after(wait + Duration::from_millis(5));
+            }
+            if !visible && signing.is_none() && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
             }
         }
@@ -921,7 +928,10 @@ impl Talks {
                                 return Some(None);
                             }
                         }
-                        MouseKind::Up if m.button == 0 => talk.mouse_up(hit),
+                        MouseKind::Up if m.button == 0 => {
+                            talk.at_dots(&frame, hit.as_ref());
+                            talk.mouse_up(hit);
+                        }
                         _ => return Some(None),
                     }
                 }
@@ -1258,6 +1268,7 @@ impl Talks {
                 // In a split its head is the Pane's line, with its mark.
                 talk.reading.mark = (s.header.height > 0).then(|| bar.pane_mark(s.id, theme));
                 talk.going.plan = going_on::plan_of(route, bar, s.id);
+                talk.takes_helps(bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 let _size = size::held();
                 talk.show_found(&frame);

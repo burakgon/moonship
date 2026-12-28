@@ -708,13 +708,26 @@ impl Viewer {
         !self.sign_in_elsewhere(view, computer, &profile.id) && self.sign_in_there(view, computer, profile)
     }
 
+    /// Signs in to the account the chat of `id` runs with, whose turn failed
+    /// for want of it: that one, its item `note`, goes on once it is through.
+    pub(super) fn sign_in_for(&mut self, view: View, id: u32, note: &str) {
+        let Some(profile) = self.bar.as_ref().and_then(|bar| bar.profile_of(id)).cloned() else { return };
+        let route = self.connection.clone();
+        self.talks.signs_in(&route, id, note, &profile.id);
+        self.sign_in_on(view, route.name(), &profile);
+        view.waker().wake();
+    }
+
     /// Starts the profile in a Terminal on `computer`. Whether it did.
     pub(super) fn sign_in_there(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) -> bool {
         if computer != self.connection.name() && !self.go_to(view, computer) {
             return false;
         }
         self.set_aside();
-        self.open_profile_in(view, None, profile, false, (&profile.model, &profile.effort));
+        // Claude Code begins a conversation also where nobody is signed in,
+        // and asks for no login by itself.
+        let said = (profile.agent == crate::agents::Agent::Claude).then_some("/login");
+        self.open_profile_saying(view, None, profile, false, (&profile.model, &profile.effort), said);
         true
     }
 
