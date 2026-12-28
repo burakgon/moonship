@@ -809,6 +809,7 @@ impl Talk {
             self.side_goes_on();
             return took(down);
         }
+        let _size = super::size::held();
         let by_control = if cfg!(target_os = "linux") { super::of_the_menu(event) } else { None };
         match by_control.as_ref().unwrap_or(event) {
             Event::Mouse(m) => {
