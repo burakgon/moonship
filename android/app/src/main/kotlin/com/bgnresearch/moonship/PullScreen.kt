@@ -112,7 +112,7 @@ internal fun PullScreen(fleet: Fleet, page: PullPage, go: (Repositories.Request)
 
 /** How a pull request stands, in a word and its colour. */
 @StringRes
-private fun pullState(state: String) = when (state) {
+internal fun pullState(state: String) = when (state) {
     "merged" -> R.string.ship_merged
     "closed" -> R.string.ship_closed
     "draft" -> R.string.ship_draft
@@ -120,7 +120,7 @@ private fun pullState(state: String) = when (state) {
 }
 
 @Composable
-private fun pullTone(state: String) = when (state) {
+internal fun pullTone(state: String) = when (state) {
     "merged" -> Color(0xFFA371F7)
     "closed" -> ink.danger
     "draft" -> ink.muted
@@ -235,7 +235,7 @@ private fun Stands(fleet: Fleet, page: PullPage, pull: JSONObject) {
     }
 }
 
-private fun mergeWords(method: String) = when (method) {
+internal fun mergeWords(method: String) = when (method) {
     "squash" -> R.string.pull_squash
     "rebase" -> R.string.pull_rebase
     else -> R.string.pull_merge

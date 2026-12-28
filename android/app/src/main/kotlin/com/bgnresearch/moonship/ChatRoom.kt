@@ -15,6 +15,7 @@ import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.ChatChange
 import com.bgnresearch.moonship.bridge.ChatHeld
 import com.bgnresearch.moonship.bridge.ChatHello
+import com.bgnresearch.moonship.bridge.ChatInside
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
@@ -45,7 +46,9 @@ import java.io.File
  * next one it says hello with what it holds and hears only what changed. */
 internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** The conversation goes on in its Terminal's own program: this shows it, and what is written is typed there. */
-    val follows: Boolean = false) {
+    val follows: Boolean = false,
+    /** It is what a sub-agent of [outer] was given, said and did, and only read. */
+    val outer: ChatRoom? = null, val step: String = "") {
     /** The conversation, as the computer names it: another one once a chat had the program in its Terminal go on with that. */
     var chat by mutableStateOf(chat)
         private set
@@ -135,7 +138,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         override suspend fun page(name: String) = copies.page(host.id, chat, name)
         override suspend fun keepPage(name: String, page: ByteArray) { if (may) copies.keepPage(host.id, chat, name, page) }
     }
-    private val stays = if (host.app.has(host.id)) Stays(host.app.copies) else null
+    private val stays = if (outer == null && host.app.has(host.id)) Stays(host.app.copies) else null
     /** The pictures of the conversation, as far as they are on this phone. */
     val shelf = ChatShelf(host.scope, ChatShelf.root(host.app),
         { file, picture -> Darkroom.tile(file, picture, host.app.resources.displayMetrics.density) }, stays) { picture, from ->
@@ -169,7 +172,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** It ended, or its Terminal goes on with another one. */
     val ended get() = over || follows && host.sidebar.talks[terminal] != chat && !inTerminal.changes
     /** Whether something can be written to the agent here: to one in its Terminal only where its computer types it there. */
-    val writes get() = !follows || state?.can?.contains("queue") == true
+    val writes get() = outer == null && (!follows || state?.can?.contains("queue") == true)
 
     // Writing (CONTRACT §5, the composer).
     private val keep = ChatKeep.of(host.app, host.id, chat, keeper?.keeper)
@@ -180,6 +183,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
     /** What waits for the person elsewhere, and what the agents that its agent began ask. */
     val around = ChatAround(line, host.scope, { app(R.string.chat_not_sent) }) { problem = it }
+    /** The pull requests of the conversation. */
+    val pulls = ChatPulls(line, host.scope, { app(R.string.chat_not_sent) }, { text -> writing.write(if (writing.draft.isBlank()) text else writing.draft.trimEnd() + "\n\n" + text) }) { problem = it }
     /** How all of it goes on under another account, or on another computer. */
     val carrying: ChatCarrying by lazy(LazyThreadSafetyMode.NONE) { ChatCarrying(this) }
     /** Talking into the field instead of typing. */
@@ -389,7 +394,14 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             leftOff.reads()
         }
         asks.onAnswer = leftOff::reads
-        line.onChange = ::changed
+        line.onChange = {
+            changed(it)
+            tellsInner(it)
+        }
+        if (outer == null) {
+            line.onInside = ::lies
+            line.onInsideGrew = { grow -> inner.values.any { it.inside?.grew(grow) == true } }
+        }
         visuals.begins()
         kept.read {
             if (kept.shows) leftOff.kept(items)
@@ -422,6 +434,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         items = line.items.toList()
         if (grown.isNotEmpty()) grown.clear()
         state = line.state
+        pulls.told(line.state?.pulls.orEmpty())
         // The ids of another conversation may be those of this one, and its agent and its folder others. One that goes on in its Terminal is the same in another process of its agent,
         // as after that was woken: what is known of its messages stays right.
         val anew = hello != null && line.hello?.chat != hello?.chat
@@ -507,8 +520,72 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun since(item: ChatItem): Long? =
         item.json.optLong("began").takeIf { it > 0 } ?: state?.now?.takeIf { it.item == item.id }?.since ?: seen[item.id]
 
+    /** What lies in this step of [outer], as its line. */
+    val inside: ChatInside? = outer?.let { of -> ChatInside(of.line, step, host.scope) { of.helper(step) } }
+
+    // The sub-agents of a conversation, each read as one of its own.
+    private val inner = LinkedHashMap<String, ChatRoom>()
+    /** Every sub-agent it had, the one that began last first; none until its program was asked, and of one that does not know them. */
+    var helpers by mutableStateOf<List<ChatItem>?>(null)
+        private set
+    /** The one that is read beside the chat, or was last. */
+    var reads by mutableStateOf<String?>(null)
+
+    /** The conversation this is, or that its sub-agent works for. */
+    val root: ChatRoom get() = outer?.root ?: this
+
+    /** A sub-agent's step, wherever it is known from. */
+    fun helper(step: String): ChatItem? = line.item(step) ?: helpers?.firstOrNull { it.id == step } ?: inner.values.firstNotNullOfOrNull { it.line.item(step) }
+
+    /** What the sub-agent that [step] began was given, said and did: the same for whoever comes back to it. */
+    fun inside(step: String): ChatRoom {
+        outer?.let { return it.inside(step) }
+        inner[step]?.let { return it }
+        // Those that nobody looks at are forgotten, but for the last few.
+        for (old in inner.filterValues { it.drawn == 0 }.keys.toList().dropLast(5)) inner.remove(old)?.close()
+        return ChatRoom(host, terminal, "$chat/$step", outer = this, step = step).also { inner[step] = it }
+    }
+
+    /** Its program lists every sub-agent the conversation had. One of before knows no such list: then those that are here are all there is to tell. */
+    suspend fun bringHelpers() {
+        outer?.let { return it.bringHelpers() }
+        val told = try { line.agents() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return }
+        helpers = told.map { line.item(it.id) ?: it }
+    }
+
+    /** What lies in a step came: its own page has it, and the list. */
+    private fun lies(item: ChatItem) {
+        hearsHelper(item)
+        for (one in inner.values) one.inside?.told(listOf(item))
+    }
+
+    private fun hearsHelper(item: ChatItem) {
+        val all = helpers ?: return
+        if (item.kind != "step" || item.json.optString("verb") != "agent") return
+        helpers = if (all.any { it.id == item.id }) all.map { if (it.id == item.id) item else it } else listOf(item) + all
+    }
+
+    private fun tellsInner(change: ChatChange) {
+        if (change.ready || change.reset) {
+            if (helpers != null) host.scope.launch { bringHelpers() }
+            for (one in inner.values) one.again()
+            return
+        }
+        val came = change.items.mapNotNull(line::item)
+        came.forEach(::hearsHelper)
+        for (one in inner.values) one.inside?.told(came, change.gone)
+    }
+
+    /** Asked for anew: the conversation it is of is there again, or a person wants it once more. */
+    fun again() {
+        bridge = null
+        line.close()
+        attach()
+    }
+
     /** On the computer's current Bridge, if it is not already. */
     fun attach() {
+        if (outer != null && !outer.line.ready) return outer.attach()
         val current = host.bridge
         if (current == null || !current.active || !host.interactive) {
             close()
@@ -525,7 +602,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // What came meanwhile is known once the chat is told anew.
         leftOff.told(items, ready = false)
         try {
-            line.connect { opening, receive, end -> current.chat(terminal, opening, receive, end) }
+            line.connect { opening, receive, end -> inside?.open(opening, receive, end) ?: current.chat(terminal, opening, receive, end) }
             connected = true
         } catch (_: LinkException) {
             connected = false
@@ -548,7 +625,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** A chat that ended while its Bridge lives tries again, once a second, while it is drawn or something said in it has not gone. */
     private fun ended(error: LinkException) {
-        if (refused != null) return
+        if (refused != null || outer != null) return
         host.scope.launch {
             delay(1_000)
             if (!connected && host.bridge === bridge && bridge?.active == true && (drawn > 0 || writing.goes)) {
@@ -578,6 +655,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun close() {
         aloud?.end()
         fetched.end()
+        for (one in inner.values) one.close()
         attaches = false
         line.close()
         parted()

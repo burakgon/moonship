@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,13 +26,13 @@ import org.json.JSONObject
 
 /** A part of a workflow (0.53): how many sub-agents it has, how many of them are done and how many failed, and the first of them. */
 internal data class FlowPart(val name: String, val had: Int, val done: Int, val failed: Int, val members: List<Member>) {
-    data class Member(val what: String, val state: String, val began: Long?, val ms: Long?)
+    data class Member(val id: String, val what: String, val state: String, val began: Long?, val ms: Long?)
 
     companion object {
         /** The parts of the workflow that a step ran, in the order they began; none where it ran none. */
         fun of(step: JSONObject): List<FlowPart> = step.optJSONObject("agent")?.optJSONArray("flow").all().map { part ->
             FlowPart(part.optString("name"), part.optInt("had").coerceAtLeast(0), part.optInt("done").coerceAtLeast(0), part.optInt("failed").coerceAtLeast(0), part.optJSONArray("members").all().map {
-                Member(it.optString("what"), it.optString("state"), it.optLong("began").takeIf { at -> at > 0 }, it.optLong("ms").takeIf { ms -> ms > 0 })
+                Member(it.optString("id"), it.optString("what"), it.optString("state"), it.optLong("began").takeIf { at -> at > 0 }, it.optLong("ms").takeIf { ms -> ms > 0 })
             })
         }
 
@@ -40,7 +42,7 @@ internal data class FlowPart(val name: String, val had: Int, val done: Int, val 
 
 /** The parts of a workflow under its step, each with how far it is, and its [members] where they do not stand there themselves. */
 @Composable
-internal fun FlowBody(room: ChatRoom, id: String, parts: List<FlowPart>, members: Boolean) =
+internal fun FlowBody(room: ChatRoom, id: String, parts: List<FlowPart>, members: Boolean, open: (String) -> Unit = {}) =
     Column(Modifier.fillMaxWidth().padding(start = Work.words, bottom = 10.dp).testTag("flow-$id"), Arrangement.spacedBy(6.dp)) {
         for (part in parts) {
             Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp)) {
@@ -48,7 +50,8 @@ internal fun FlowBody(room: ChatRoom, id: String, parts: List<FlowPart>, members
                 if (part.failed > 0) Count(t(R.string.ran_end_failed_some, part.failed), ink.danger, Modifier.alignByBaseline())
                 Count(t(R.string.flow_done, part.done, part.had), ink.muted, Modifier.alignByBaseline())
             }
-            if (members) for (one in part.members) Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            if (members) for (one in part.members) Row(Modifier.fillMaxWidth().clickable(enabled = one.id.isNotEmpty(), role = Role.Button) { open(one.id) }
+                .testTag("flow-member-${one.id}").semantics(mergeDescendants = true) {}.padding(vertical = 5.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val size = 14.dp.grown()
                 when (one.state) {
                     "doing" -> TurningRing(size = size, still = prefs.reduceMotion || !room.knows)

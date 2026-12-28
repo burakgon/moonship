@@ -331,6 +331,7 @@ internal fun workWords(agents: Int, commands: Int): String = listOfNotNull(agent
 @Composable
 internal fun WorkingNow(room: ChatRoom, shows: String) {
     if (!room.showsGoing) return
+    val fleet = LocalFleet.current
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     var goes by remember { mutableStateOf(false) }
@@ -360,7 +361,8 @@ internal fun WorkingNow(room: ChatRoom, shows: String) {
             val asking = remember(room.items) { thatAsk(room.items) }
             val rows = buildList {
                 goingRows(room, last[0], emptyList(), asking, printed = if (last[0].size > 1) 3 else FIT) { step ->
-                    room.show(step, shows)
+                    val leads = room.host.sessions[room.terminal]?.let { fleet.leads(it, room, step) }
+                    if (leads != null) leads() else room.show(step, shows)
                     go()
                 }
             }

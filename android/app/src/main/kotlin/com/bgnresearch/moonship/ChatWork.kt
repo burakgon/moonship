@@ -456,14 +456,16 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
     val what = if (about == null) item.acted else ""
     // Beside a Stop the line is as high as that is.
     val over = if (stop) 14.dp else Work.over
-    val press = {
+    // A sub-agent whose own words and steps can be read has a page for them.
+    val leads = state.fleet.leads(session, room, item)
+    val press = leads ?: {
         // Of a command only the end is shown, which is here.
         if (!open && cut && verb != "run") room.whole(item.id)
         room.opens(item.id, !open, row.key)
     }
     Column(Modifier.fillMaxWidth().within(depth)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens }, if (opens) folded(open) else null, over) {
+            WorkRow(Modifier.weight(1f).testTag("step-${item.id}"), { StepSign(room, item) }, press.takeIf { opens || leads != null }, if (opens && leads == null) folded(open) else null, over) {
                 Column(Modifier.weight(1f)) {
                     WorkWords(title, what, path = verb == "read" || verb == "edit", told = item.worded, runs = doing, tag = "step-what-${item.id}",
                         whole = open && about != null) { StepEnd(room, item) }
@@ -480,11 +482,11 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ro
         // What it looked at, or was given: seen without opening it.
         val pictures = remember(item) { ChatPicture.of(item) }
         if (pictures.isNotEmpty()) ChatStrip(room, pictures, Modifier.padding(start = Work.words, top = 4.dp, bottom = 6.dp))
-        if (open) {
+        if (open && leads == null || flow.isNotEmpty() && row.holds == null && (open || doing)) {
             // What a sub-agent said stands under it in rows of its own.
-            if (row.holds?.says != true) StepBody(room, session, state, item, link)
+            if (row.holds?.says != true && open && leads == null) StepBody(room, session, state, item, link)
             // Those that stand under it in rows of their own are not named twice.
-            if (flow.isNotEmpty()) FlowBody(room, item.id, flow, members = row.holds == null)
+            if (flow.isNotEmpty()) FlowBody(room, item.id, flow, members = row.holds == null) { state.fleet.helper(session, room, it) }
             ListChanges(item)
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.

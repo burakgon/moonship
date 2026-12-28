@@ -30,7 +30,7 @@ class ChatHitsTest {
 
     @Test fun aWorkflowIsToldByItsParts() {
         val parts = FlowPart.of(JSONObject("""{"agent":{"flow":[{"name":"Review","had":5,"done":2,"failed":1,"members":[{"id":"x","what":"Read the parser","state":"doing","began":9},{"id":"y","what":"Tests","state":"done","ms":4000}]}]}}"""))
-        assertEquals(FlowPart("Review", 5, 2, 1, listOf(FlowPart.Member("Read the parser", "doing", 9, null), FlowPart.Member("Tests", "done", null, 4000))), parts.single())
+        assertEquals(FlowPart("Review", 5, 2, 1, listOf(FlowPart.Member("x", "Read the parser", "doing", 9, null), FlowPart.Member("y", "Tests", "done", null, 4000))), parts.single())
         assertEquals(emptyList<FlowPart>(), FlowPart.of(JSONObject("""{"agent":{"name":"x"}}""")))
     }
 

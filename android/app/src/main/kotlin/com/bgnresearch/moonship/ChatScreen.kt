@@ -420,7 +420,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             CompositionLocalProvider(LocalChatLink provides link, LocalCodeFiles provides files) { Column(Modifier.foot()) {
                 // In a lower corner the conversation ends over it: it covers nothing of that.
                 if (little != null && corner.low) Spacer(Modifier.height(Little.ROOM.dp))
-                ChatFoot(state, session, room)
+                if (room.outer == null) ChatFoot(state, session, room) else HelperFoot(state.fleet, session, room)
             } }
         },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + before() } }, stays = top::turns, takes = top::takes) {
@@ -562,6 +562,8 @@ internal fun NothingSaid(room: ChatRoom, session: Session, list: LazyListState? 
     // What was made for it is said at the foot of the list, and never under this.
     val told by remember(list) { derivedStateOf { list?.layoutInfo?.visibleItemsInfo.orEmpty().sumOf { it.size } } }
     when {
+        refused != null && room.outer != null -> HelperUnread(room, refused)
+        room.outer != null -> if (room.ready || !room.host.online) Unit else PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
         refused != null -> PlaceState(PlaceState.Failed, "", tag = "chat-place", failed = said(refused), empty = PlaceWords(""))
         room.ready -> Beginning(room, session, if (told > 0) with(LocalDensity.current) { told.toDp() } + ENDS else 0.dp)
         room.host.online && room.items.isEmpty() -> PlaceState(PlaceState.Reading, "", tag = "chat-place", failed = "", empty = PlaceWords(""))
@@ -907,6 +909,12 @@ private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
             Text(more, Modifier.markable(spot?.plus(1), lines), color = ink.muted, style = Type.row, onTextLayout = lines)
         }
         NoteActs(room, item)
+        if (of == "pull") {
+            val fleet = LocalFleet.current
+            val context = LocalContext.current
+            val url = item.json.optString("url")
+            if (webLink(url)) WordButton(t(R.string.open), "note-pull", arrow = true) { room.opensPull(fleet, context, url, item.json.optLong("number"), item.json.opt("own") == true) }
+        }
     }
 }
 

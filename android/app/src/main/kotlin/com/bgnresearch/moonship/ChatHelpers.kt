@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +71,7 @@ internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers
     val told = room.tells.types
     val shows = prefs.chatSteps
     LaunchedEffect(room) { told.read() }
+    LaunchedEffect(room, room.ready) { if (room.ready && room.helpers == null) room.bringHelpers() }
     val last = told.last
     val folder = room.hello?.folder.orEmpty()
     val types = remember(last, folder) { last?.let { SubAgentTypes(it, folder) } }
@@ -81,9 +83,13 @@ internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers
         leave?.invoke()
     }
     val show: (ChatItem) -> Unit = { item ->
-        back()
-        leave?.invoke()
-        room.show(item, shows)
+        val leads = fleet.leads(session, room, item)
+        // One comes back to the list from what is read over it.
+        if (leads != null) leads() else {
+            back()
+            leave?.invoke()
+            room.show(item, shows)
+        }
     }
     Column(Modifier.fillMaxSize().tagged("panel-agents")) {
         PageHead(t(R.string.helpers_title), back = back, tag = "about-inside")
@@ -95,12 +101,31 @@ internal fun AboutAgents(fleet: Fleet, session: Session, room: ChatRoom, helpers
 private fun helperRows(room: ChatRoom, helpers: List<ChatItem>, ended: List<ChatItem>, told: Told, types: SubAgentTypes?, open: (SubAgentType) -> Unit, use: (SubAgentType) -> Unit, show: (ChatItem) -> Unit): List<AboutRow> {
     val waiting = remember(room.items) { thatAsk(room.items) }
     val name = room.agentName()
+    val more = remember(room) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
         if (helpers.isNotEmpty()) {
             row("now") { AboutTitle(t(R.string.helpers_now), "agents-now") }
             goingRows(room, helpers, ended, waiting, show = show)
-        } else if (types?.untold == true) row("untold") { Quiet(t(R.string.helpers_untold, name), "agents-untold") }
+        }
+        // Those of before, and what each came back with; those that another began stand under it.
+        val all = everyHelper(room)
+        val now = (helpers + ended).mapTo(HashSet()) { it.id }
+        val before = all.filter { one -> one.id !in now && one.within.let { it == null || all.none { other -> other.id == it } } }
+        if (before.isNotEmpty()) {
+            row("earlier") { AboutTitle(t(R.string.inside_earlier), "agents-earlier") }
+            val shown = if (more["earlier"] == true) before else before.take(8)
+            fun under(item: ChatItem, depth: Int) {
+                add(AboutRow("before-${item.id}") { Box(Modifier.padding(start = 22.dp * depth)) { GoingRow(room, item, item.id in waiting) { show(item) } } })
+                val own = all.filter { it.within == item.id }.asReversed()
+                val seen = if (more[item.id] == true) own else own.take(5)
+                if (depth < 4) for (one in seen) under(one, depth + 1)
+                if (own.size > seen.size) add(AboutRow("more-${item.id}") { Box(Modifier.padding(start = 22.dp * (depth + 1))) { WordRow(t(R.string.inside_more, own.size - seen.size), "agents-more-${item.id}", true) { more[item.id] = true } } })
+            }
+            for (item in shown) under(item, 0)
+            if (before.size > shown.size) row("more") { WordRow(t(R.string.inside_more, before.size - shown.size), "agents-more", true) { more["earlier"] = true } }
+        }
+        if (helpers.isEmpty() && types?.untold == true && before.isEmpty()) row("untold") { Quiet(t(R.string.helpers_untold, name), "agents-untold") }
         row("types") { AboutTitle(t(R.string.helpers_types)) }
         when {
             types != null -> {

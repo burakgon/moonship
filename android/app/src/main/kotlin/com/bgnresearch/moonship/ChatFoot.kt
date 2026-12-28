@@ -265,6 +265,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             WaitsLines(room, line)
             CarryLine(room, line)
             HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }
+            PullsLine(room, line) { opens(FootPage.Pulls) }
             MemoryLine(room, line)
             AbreastLine(room, line)
             // What its extensions say of themselves is the quietest of all: it stands where nothing else does.
@@ -342,6 +343,8 @@ internal enum class FootPage(val part: AboutPart? = null) {
     Agent(AboutPart.Agent),
     /** What fills it, and what it used. */
     Context(AboutPart.Context),
+    /** Its pull requests. */
+    Pulls(AboutPart.Pulls),
     /** The steps of the plan. */
     Steps(AboutPart.Todos),
     /** What the agent works with. */

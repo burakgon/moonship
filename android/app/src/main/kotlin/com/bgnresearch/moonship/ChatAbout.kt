@@ -93,6 +93,8 @@ internal enum class AboutPart {
     /** What goes on in it by itself. */
     Running,
     Todos,
+    /** Its pull requests. */
+    Pulls,
     /** Its sub-agents. They lie over the first page. */
     Agents,
     /** The MCP servers it works with. */
@@ -305,8 +307,9 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
                 AboutTitle(t(R.string.about_running, going.size), stop = if (leave == null && stoppable.size > 1) ({ room.stopAll(stoppable) }) else null, enabled = room.there)
             }
             goingRows(room, going, ended, waiting) { item ->
+                val leads = fleet.leads(session, room, item)
                 leave?.invoke()
-                room.show(item, shows)
+                if (leads != null) leads() else room.show(item, shows)
             }
         }
 
@@ -319,6 +322,12 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
                 AboutTitle(t(R.string.panel_todos), "panel-todos")
                 NameText(t(R.string.panel_todos_none), Modifier.padding(horizontal = Measure.margin, vertical = 6.dp), color = ink.muted)
             }
+        }
+
+        val pulls = room.pulls.all
+        if (pulls.isNotEmpty()) {
+            row(AboutPart.Pulls.name) { AboutTitle(t(R.string.more_pulls), "about-pulls") }
+            for (pull in pulls) row("pull ${pull.url}") { RuledRow { PullLine(room, pull, Modifier.weight(1f)) } }
         }
 
         row("apart") { AboutApart() }

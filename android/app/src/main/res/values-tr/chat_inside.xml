@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a sub-agent was given, said and did, on a page of its own. -->
+    <string name="inside_main">Ana Ajan</string>
+    <string name="inside_works">Çalışıyor</string>
+    <string name="inside_waits">Henüz başlamadı</string>
+    <string name="inside_kept">Önceki bir çalıştırmadan</string>
+    <string name="inside_read_only">Salt okunur</string>
+    <string name="inside_tokens">%1$s token</string>
+    <plurals name="inside_uses">
+        <item quantity="one">%1$d araç kullanıldı</item>
+        <item quantity="other">%1$d araç kullanıldı</item>
+    </plurals>
+    <string name="inside_earlier">Daha Önce</string>
+    <string name="inside_more">%1$d tane daha</string>
+</resources>

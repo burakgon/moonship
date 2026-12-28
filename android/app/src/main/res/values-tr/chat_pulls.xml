@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The pull requests of a conversation, over the field. -->
+    <string name="pulls_resolve">Çöz</string>
+    <string name="pulls_ready">Hazır</string>
+    <string name="pulls_fix">Düzelt</string>
+    <string name="pulls_conflict">Çakışmaları var</string>
+    <string name="pulls_conflicts">%1$s ile çakışıyor</string>
+    <string name="pulls_failed">%2$d denetimden %1$d tanesi başarısız oldu</string>
+    <string name="pulls_run">Denetimler sürüyor: %1$d / %2$d</string>
+    <string name="pulls_passed">Denetimler geçti</string>
+    <string name="pulls_merges">Birleştirilmeye hazır</string>
+    <string name="pulls_more">ve %1$d tane daha</string>
+    <string name="pulls_merge_into">%1$s, %2$s ile birleştirilsin mi?</string>
+    <string name="pulls_merge_asks">%1$s birleştirilsin mi?</string>
+</resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The pull requests of a conversation, over the field. -->
+    <string name="pulls_resolve">Resolve</string>
+    <string name="pulls_ready">Ready</string>
+    <string name="pulls_fix">Fix</string>
+    <string name="pulls_conflict">Has conflicts</string>
+    <string name="pulls_conflicts">Conflicts with %1$s</string>
+    <string name="pulls_failed">%1$d of %2$d checks failed</string>
+    <string name="pulls_run">Checks run: %1$d of %2$d</string>
+    <string name="pulls_passed">Checks passed</string>
+    <string name="pulls_merges">Ready to merge</string>
+    <string name="pulls_more">and %1$d more</string>
+    <string name="pulls_merge_into">Merge %1$s into %2$s?</string>
+    <string name="pulls_merge_asks">Merge %1$s?</string>
+</resources>

@@ -48,6 +48,7 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
         if (!session.raw) add("changes" to (t(R.string.changes) + (if (files > 0) " $files" else "")))
         if (ws != null) add("pull" to (if (number != null) t(R.string.tabs_pull_number, number) else t(R.string.pull_menu)))
         if (room != null) add("about" to t(R.string.panel_about))
+        if (room?.reads != null) add("helper" to t(R.string.helpers_one))
         add("files" to t(R.string.files))
     }
     val shown = fleet.panelOf.takeIf { want -> tabs.any { it.first == want } } ?: tabs.firstOrNull()?.first ?: "files"
@@ -77,6 +78,7 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                     androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) { beside = it } }
                 }
                 "about" -> if (room != null) AboutColumn(fleet, session, room)
+                "helper" -> if (room != null) HelperColumn(fleet, session, room)
                 else -> if (!session.raw) {
                     val page = remember(session) { fleet.take(ChangesPage(session)) }
                     DisposableEffect(page) { onDispose { fleet.putAside(page) } }

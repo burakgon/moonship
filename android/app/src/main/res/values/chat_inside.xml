@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a sub-agent was given, said and did, on a page of its own. -->
+    <string name="inside_main">Main Agent</string>
+    <string name="inside_works">Working</string>
+    <string name="inside_waits">Not begun yet</string>
+    <string name="inside_kept">From an earlier run</string>
+    <string name="inside_read_only">Read only</string>
+    <string name="inside_tokens">%1$s tokens</string>
+    <plurals name="inside_uses">
+        <item quantity="one">%1$d tool used</item>
+        <item quantity="other">%1$d tools used</item>
+    </plurals>
+    <string name="inside_earlier">Earlier</string>
+    <string name="inside_more">%1$d more</string>
+</resources>

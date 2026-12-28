@@ -179,6 +179,9 @@ class ChatState internal constructor(val json: JSONObject) {
     /** The agents its own agent began, as long as their Terminals are there, the first begun first (0.52). */
     val helpers: List<ChatHelper> = json.optJSONArray("helpers").objects().mapNotNull(ChatHelper::of)
 
+    /** Its pull requests and how each stands, those that may still change first (0.51). */
+    val pulls: List<ChatPull> = json.optJSONArray("pulls").objects().mapNotNull(ChatPull::of).take(20)
+
     /** All of it is on its way to another account or computer (0.52), or its agent asks for that. */
     val carry: ChatCarry? = json.optJSONObject("carry")?.let(ChatCarry::of)
     /** What extensions that work in the agent say of themselves for now, a line each, in the order they came (0.53). */
@@ -321,6 +324,8 @@ class ChatHello internal constructor(internal val json: JSONObject) {
     val find: Boolean = json.optBoolean("find")
     /** Whether it gives the pages that an agent drew into its answers (0.52). */
     val visuals: Boolean = json.optBoolean("visuals")
+    /** Whether something can be done with its pull requests from here (0.51). */
+    val pulls: Boolean = json.optBoolean("pulls")
     /** Whether it tells what its agent does now ([ChatState.now]), and which list of that stands ([ChatState.todos]). */
     val tellsNow: Boolean = from(48)
     val tellsTodos: Boolean = from(49)
@@ -423,6 +428,13 @@ class ChatLine(
 
     var onChange: (ChatChange) -> Unit = {}
     var onEnd: (LinkException) -> Unit = {}
+    /** What a sub-agent did in a conversation that goes on in its Terminal: it is no item of that, and is told since somebody opened the sub-agent, here or elsewhere. Without it, it is held as all else. */
+    var onInside: ((ChatItem) -> Unit)? = null
+    /** More came of such a one, or of any other item: whether somebody has it who asked for it. */
+    var onInsideGrew: (JSONObject) -> Boolean = { false }
+
+    private fun lies(item: ChatItem): Boolean = onInside != null && item.within != null && item.kind != "ask" && hello?.json?.opt("follows") == true &&
+        byId[item.id] == null && byId[item.within].let { it == null || it.json.optJSONObject("agent")?.opt("opens") == true }
 
     private val byId = HashMap<String, ChatItem>()
     private val order = ArrayList<ChatItem>()
@@ -634,9 +646,13 @@ class ChatLine(
     /** Go on at the plan's reset, or not (0.29). */
     suspend fun goOn(at: String) = press(JSONObject().put("do", "go-on").put("at", at))
 
+    /** Every sub-agent the conversation had, the one that began last first (0.52). */
+    suspend fun agents(): List<ChatItem> = ask(JSONObject().put("do", "agents"), again = false).optJSONArray("agents").objects().mapNotNull { try { ChatItem.of(it) } catch (_: LinkException) { null } }
+
     /** The item whole: a long diff or output, or the true text after growth that didn't fit. */
     suspend fun whole(id: String): ChatItem {
         val item = ChatItem.of(ask(JSONObject().put("do", "item").put("id", id)).getJSONObject("item"))
+        if (lies(item)) return item.also { onInside?.invoke(it) }
         if (passes(item)) return item
         put(item)
         onChange(ChatChange(false, setOf(item.id), emptySet(), false, false))
@@ -823,6 +839,10 @@ class ChatLine(
         json.optJSONArray("set")?.let { set ->
             for (item in set.objects()) {
                 val made = try { ChatItem.of(item) } catch (_: LinkException) { continue }
+                if (lies(made)) {
+                    onInside?.invoke(made)
+                    continue
+                }
                 if (passes(made)) continue
                 put(made)
                 change.told = true
@@ -857,6 +877,7 @@ class ChatLine(
     private fun grow(grow: JSONObject, change: Batch) {
         val id = grow.optString("id")
         val item = byId[id]
+        if (item == null && onInsideGrew(grow)) return
         // One from before the part held is looked at once: it goes on, or comes with its page.
         if (item == null && !passed.add(id)) return
         val from = grow.optInt("from", -1)
@@ -870,7 +891,8 @@ class ChatLine(
                 val request = JSONObject().put("do", "item").put("id", id).put("key", UUID.randomUUID().toString())
                 waiting[request.getString("key")] = Pending(request, CompletableDeferred()) { answer ->
                     val whole = ChatItem.of(answer.getJSONObject("item"))
-                    if (!passes(whole)) {
+                    if (lies(whole)) onInside?.invoke(whole)
+                    else if (!passes(whole)) {
                         put(whole)
                         // Told after this batch, as its own change.
                         later.add(whole.id)
