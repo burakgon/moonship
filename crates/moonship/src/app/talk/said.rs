@@ -219,7 +219,7 @@ mod tests {
         talk.send_onward();
         assert_eq!((asked(&talk), waits(&mut talk)), (vec![], true));
         assert!(talk.lands("also add tests for it", false));
-        assert_eq!((asked(&talk), onward(&mut talk)), (vec!["send after also add tests for it".to_owned()], true));
+        assert_eq!((asked(&talk), onward(&mut talk)), (vec!["send now also add tests for it".to_owned()], true));
         // With nothing said and nothing written it is the standing answer.
         let mut talk = chat();
         comes(&mut talk, "a1", &always);
@@ -244,7 +244,7 @@ mod tests {
             assert!(talks.said(&route, terminal, "also add tests for it", false, in_front));
             assert_eq!(talks.take_wants().iter().any(|want| matches!(want, Want::Onward)), in_front);
             let talk = &mut talks.talks.get_mut()[0];
-            assert_eq!(asked(talk), ["send after also add tests for it"]);
+            assert_eq!(asked(talk), ["send now also add tests for it"]);
             assert!(!talk.wants.iter().any(|want| matches!(want, Want::Onward)));
         }
     }

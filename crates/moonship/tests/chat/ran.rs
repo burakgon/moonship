@@ -128,7 +128,7 @@ fn what_ran_in_a_turn_in_a_terminal_is_told_with_its_files() {
         prints(&ms, PASSED);
         std::fs::write(ms.dir.join("home/changes"), "").unwrap();
         types("checks 0 cargo test --lib");
-        let lines = told(&mut client, String::new(), "checks 0 cargo test --lib", |turn| turn.contains(r#""files":1"#));
+        let lines = told(&mut client, String::new(), "checks 0 cargo test --lib", |turn| turn.contains(r#""files":1"#) && turn.contains(r#""ran":"#));
         let turn = turn_of(&lines, "checks 0 cargo test --lib").unwrap();
         assert!(ran(turn).starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#), "{agent}: {turn}");
         // It came with the files, once.

@@ -3270,11 +3270,11 @@ mod tests {
         let (bar, mut card) = (bar(), opened());
         use composer::{Row, Sign};
         let row = Row { sign: Sign::File, name: "render.rs".into(), aside: "src".into(), puts: "@src/render.rs ".into(), ..Row::default() };
-        card.composer.menu = Some(Menu { naming: composer::Naming::File, at: 0, query: "re".into(), items: vec![row; 4], chosen: 0, shows: composer::Shows::default(), names: Names::Read });
         for points in [11, 14, 20] {
             let _text = crate::app::talk::TextOf::points(points);
             for lines in 1..=9 {
                 card.composer.set(&vec!["A line"; lines].join("\n"));
+                card.composer.menu = Some(Menu { naming: composer::Naming::File, at: 0, query: "re".into(), items: vec![row.clone(); 4], chosen: 0, shows: composer::Shows::default(), names: Names::Read });
                 let form = card.form(&alone(&card, &bar), room());
                 let (menu, row) = (form.menu.unwrap().0, form.card.words.y + (form.card.rows * card::ROW * 2. * f64::from(points) / 14.) as i32);
                 let buttons = form.card.plus.y.min(form.card.start.y);

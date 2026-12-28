@@ -74,6 +74,10 @@ pub(super) fn told(client: &mut Client, mut lines: String, words: &str, wanted: 
     while !turn_of(&lines, words).is_some_and(&wanted) {
         let line = client.lines.recv_timeout(until.saturating_duration_since(Instant::now()));
         let Ok(line) = line else { panic!("{words}: {:?}\n{lines}", turn_of(&lines, words)) };
+        if std::env::var_os("CHAT_TRACE").is_some() {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            eprintln!("<< {now} {}", &line[..line.floor_char_boundary(900)]);
+        }
         lines += "\n";
         lines += &line;
     }
