@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.50.2 · 2026-12-28
+
+- All that is in a project stands one step in under its name, so that a project and a conversation can be told apart at a glance. Since the agents’ marks are back before the names, they had stood in one column with the projects’ tiles. A press in the room left of a row opens it.
+- A project stands in the Sidebar by what is in it now. A conversation that you begin and close again, mark as done or put away no longer holds its project on top over rows of days ago. A project with nothing left in it stands by when you last wrote there.
+- After a command in a shell an open project says how long ago that was. It stood on top for it, and nothing said why.
+- Long names that begin alike are cut at the beginning of a word.
+- “moonship sidebar” no longer prints the same list again when only its times changed.
+
 ## 0.50.1 · 2026-12-28
 
 - Every conversation in the Sidebar has its agent’s mark before its name again. A branch has the sign of a branch: small behind the name of the one conversation on it, or on a row of its own with several under it. Terminals without an agent have a prompt. In 0.50.0 nothing stood before most rows, and one could not tell a branch from a conversation.
