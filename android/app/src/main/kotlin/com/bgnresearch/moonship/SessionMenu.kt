@@ -13,6 +13,7 @@ import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.MenuGroup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.PageMenu
+import kotlinx.coroutines.launch
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
@@ -39,6 +40,8 @@ internal class SessionOffers(
     val saving: Boolean = false,
     /** Whether its agent can be put to sleep or woken; and how its computer's words for why not are said here. */
     val sleep: SleepOffer? = null, val say: (String) -> String = { it },
+    /** Where all of the conversation can go on: under other accounts, on other computers. */
+    val elsewhere: (MenuRows.() -> Unit)? = null,
 )
 
 /** "…" of a session, one menu for a chat, a Terminal and a file: the workspace's places, what belongs to what is in front, and its name
@@ -50,6 +53,7 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.pull != null) item(t(R.string.pull_menu), G.GitPullRequest, "workspace-pull", can.pull) { act(SessionAct.Pull) }
     }
     turnRows(can.turn, can.computer) { act(SessionAct.Turn) }
+    can.elsewhere?.invoke(this)
     group {
         if (if (can.chat) can.finds else !can.file) item(t(R.string.space_find), G.Search, if (can.chat) "chat-find" else "terminal-find") { act(SessionAct.Find) }
         if (can.asChat) item(t(R.string.chat_continue_chat), G.MessagesSquare, "as-chat") { act(SessionAct.AsChat) }
@@ -98,6 +102,7 @@ internal fun SessionMenu(state: WorkspaceState, target: Target, actions: Project
     PageMenu("workspace-tools", opening = {
         focus.clearFocus()
         offered = ws != null && actions.offers(ws)
+        if (room?.carries == true) host.scope.launch { host.readPlans() }
         if (ws != null) actions.read(ws)
     }) {
         sessionRows(can, if (ws != null && offered) ({ projectRows(actions, ws, trouble) }) else null) { act -> state.act(act, target, room, ws, can.sleep) }
@@ -121,6 +126,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
         saving = document?.saving == true,
         sleep = if (document == null) host.sleeping.offer(listOf(session.id)) else null, say = host.sleeping::say,
+        elsewhere = if (document == null && room != null) carryRows(state.fleet, room) else null,
     )
 }
 

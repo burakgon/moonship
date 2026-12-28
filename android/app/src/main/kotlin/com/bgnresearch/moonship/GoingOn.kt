@@ -105,7 +105,7 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
     fun go(way: GoingWay) {
         if (tooSoon(SystemClock.elapsedRealtime() - stood)) return
         when (way) {
-            GoingWay.Carry -> if (instead == null) room.continuing = true else host.goOnFrom(room, null, GoOn.Continue, instead, room.app(R.string.going_go_on_words))
+            GoingWay.Carry -> if (instead == null) room.continuing = true else if (room.carriesTo(instead)) room.carrying.ask(CarryTo.Account(instead), stopped = true) else host.goOnFrom(room, null, GoOn.Continue, instead, room.app(R.string.going_go_on_words))
             GoingWay.Off -> room.goOn("off")
             GoingWay.At -> room.goOn("reset")
             GoingWay.Now -> room.asks.goOnNow()
@@ -116,7 +116,7 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
         answers = if (ways.isEmpty()) null else ({
             val words = ways.map { way ->
                 when (way) {
-                    GoingWay.Carry -> if (instead == null) t(R.string.card_continue_with) else t(R.string.going_continue_with, instead.beside(profile))
+                    GoingWay.Carry -> if (instead == null) t(R.string.card_continue_with) else t(if (room.carriesTo(instead)) R.string.carry_as else R.string.going_continue_with, instead.beside(profile))
                     GoingWay.Off -> t(R.string.card_dont_go_on)
                     GoingWay.At -> t(R.string.card_go_on_at, times(stop.until, true))
                     GoingWay.Now -> t(R.string.card_go_on_now)

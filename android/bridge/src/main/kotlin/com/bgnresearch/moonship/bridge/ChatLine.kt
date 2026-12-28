@@ -179,6 +179,11 @@ class ChatState internal constructor(val json: JSONObject) {
     /** The agents its own agent began, as long as their Terminals are there, the first begun first (0.52). */
     val helpers: List<ChatHelper> = json.optJSONArray("helpers").objects().mapNotNull(ChatHelper::of)
 
+    /** All of it is on its way to another account or computer (0.52), or its agent asks for that. */
+    val carry: ChatCarry? = json.optJSONObject("carry")?.let(ChatCarry::of)
+    /** Where all of it went on, until a turn begins here after it (0.52). */
+    val carried: ChatCarried? = json.optJSONObject("carried")?.let(ChatCarried::of)
+
     fun option(id: String) = options.firstOrNull { it.id == id }
 }
 
@@ -560,6 +565,12 @@ class ChatLine(
     suspend fun fill(ask: String, form: JSONObject) = ask(JSONObject().put("do", "answer").put("ask", ask).here().put("form", form))
     /** The keys an agent asked for, each by its field (0.52). They go once over this line and are kept nowhere on this side. */
     suspend fun give(ask: String, keys: Map<String, String>) = ask(JSONObject().put("do", "answer").put("ask", ask).here().put("secret", JSONObject().apply { for ((field, value) in keys) put(field, value) }))
+    /** All of it goes on under [profile], another account of the same agent (0.52); [go]: it is told to go on there at once. It can take a minute, and is asked again on the next connection
+     * under the same key, which makes no second copy. */
+    suspend fun carry(profile: String, go: Boolean): JSONObject = ask(JSONObject().put("do", "carry").put("profile", profile).apply { if (go) put("go", true) })
+    /** It stays here after all; and once more, where it did not get there. */
+    suspend fun stays() = press(JSONObject().put("do", "carry").put("stay", true))
+    suspend fun carryAgain() = press(JSONObject().put("do", "carry").put("again", true))
     /** What the agent waited for was done (0.52): a person's word alone. */
     suspend fun waited(id: String) = press(JSONObject().put("do", "waited").put("id", id))
     private fun Map<String, List<String>>.lists() = JSONObject().also { all -> for ((name, list) in this) all.put(name, JSONArray(list)) }

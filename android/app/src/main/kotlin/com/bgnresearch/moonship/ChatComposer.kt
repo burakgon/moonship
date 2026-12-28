@@ -153,6 +153,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
         }
         when {
             unknown() -> Unit
+            command == null && room.carrying.asksWhere { send(now, after) } -> Unit
             command == null -> room.send(now)
             else -> run(command.first, command.second, command.first.name)
         }
@@ -161,6 +162,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** Ends the turn that runs, and begins the next with what is written. */
     fun stopAndSend() {
         if (room.asks.waits(::stopAndSend) || !says.restarts || writing.stays || !room.writes || room.ended || unknown()) return
+        if (room.carrying.asksWhere(::stopAndSend)) return
         writing.stopAndSend()
     }
 

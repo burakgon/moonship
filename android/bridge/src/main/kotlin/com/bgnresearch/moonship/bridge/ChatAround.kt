@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship.bridge
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Something that is done elsewhere, by a person, before an agent goes on: a sign-in, a button on a page. */
@@ -33,3 +34,60 @@ data class ChatHelper(val id: String,
         }
     }
 }
+
+/** A conversation on its way elsewhere, all of it: [to] an account of the same agent or, where it is of a [computer], to that. */
+data class ChatCarry(val to: String, val computer: Boolean,
+    /** "packs" or "opens"; to a computer also "waits" for its turn's end, "sends", and "asked", where its agent only asks for it. */
+    val at: String,
+    val part: Double?,
+    /** Why it did not get there, and whether it can be tried once more as it is. */
+    val failed: String?, val again: Boolean,
+    /** Why its agent asks for it. */
+    val why: String) {
+    internal companion object {
+        fun of(json: JSONObject): ChatCarry? = json.written("to").ifEmpty { null }?.let { to ->
+            ChatCarry(to, json.opt("of") == "computer", json.written("at"), (json.opt("part") as? Number)?.toDouble()?.takeIf { it in 0.0..1.0 }, json.written("failed").ifEmpty { null },
+                json.opt("again") == true, json.written("why"))
+        }
+    }
+}
+
+/** Where a conversation went on, [at] that time by its computer's clock, in milliseconds. */
+data class ChatCarried(val to: String, val computer: Boolean, val session: String, val at: Long,
+    /** What is not there as it was here. */
+    val said: String) {
+    internal companion object {
+        fun of(json: JSONObject): ChatCarried? {
+            val to = json.written("to").ifEmpty { return null }
+            return ChatCarried(to, json.opt("of") == "computer", json.written("session").ifEmpty { return null }, json.tally("at") ?: 0, json.written("said"))
+        }
+    }
+}
+
+/** What would go along to another computer, and where to. */
+data class CarryLook(val size: Long, val behind: List<String>, val code: Code?, val folder: String,
+    /** That folder is made for it; else the project is there. */
+    val made: Boolean,
+    /** Why it cannot go. */
+    val why: String?) {
+    /** The repository it works in, with the files that may hold a key. */
+    data class Code(val name: String, val branch: String, val commits: Int, val changed: Int, val keys: List<String>)
+
+    companion object {
+        fun of(json: JSONObject): CarryLook {
+            val place = json.optJSONObject("place")
+            return CarryLook(json.tally("size") ?: 0, json.optJSONArray("behind").strings(), json.optJSONObject("code")?.let { code ->
+                Code(code.written("name"), code.written("branch"), (code.tally("commits") ?: 0).coerceAtMost(9999).toInt(), (code.tally("changed") ?: 0).coerceAtMost(99_999).toInt(),
+                    code.optJSONArray("private").objects().map { it.written("path", 4096) }.filter { it.isNotEmpty() })
+            }, place?.written("folder", 4096).orEmpty(), place?.opt("how") == "made", json.written("why").ifEmpty { null })
+        }
+    }
+}
+
+/** What a computer is asked to have go on: the chat of [terminal] on [from], on the computer [to]. Each is called as the one that is asked knows it, "" that one itself. [go] has it told to go
+ * on there at once, [along] are the files that may hold a key and go all the same. */
+fun carryOrder(from: String, terminal: Int, to: String, profile: String?, along: List<String> = emptyList(), go: Boolean = false): String =
+    JSONObject().put("from", JSONObject().put("on", from).put("terminal", terminal)).put("to", JSONObject().put("on", to).putOpt("profile", profile)).apply {
+        if (along.isNotEmpty()) put("private", JSONArray(along))
+        if (go) put("go", true)
+    }.toString()

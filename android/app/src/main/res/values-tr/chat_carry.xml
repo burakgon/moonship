@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="carry_as">%1$s olarak Sürdür…</string>
+    <string name="carry_as_which">Şu Hesapla Sürdür</string>
+    <string name="carry_on">%1$s Üzerinde Sürdür…</string>
+    <string name="carry_on_which">Şu Bilgisayarda Sürdür</string>
+    <string name="carry_named">%1$s…</string>
+    <string name="carry_there_as">%1$s, %2$s olarak</string>
+    <string name="carry_stopped">Durduktan sonra</string>
+    <string name="carry_ask_as">%1$s olarak sürdürülsün mü?</string>
+    <string name="carry_ask_on">%1$s üzerinde sürdürülsün mü?</string>
+    <string name="carry_copy">Konuşmanın tamamının bir kopyası kendi sekmesinde aynı model, çaba ve izinlerle devam eder. Buradaki olduğu gibi kalır.</string>
+    <string name="carry_whole">Konuşmanın tamamı oraya gider. Buradaki okunmak üzere kalır.</string>
+    <string name="carry_with_code">Konuşmanın tamamı koduyla birlikte oraya gider. Buradaki okunmak üzere kalır.</string>
+    <string name="carry_with_code_after">Bu tur bitince konuşmanın tamamı koduyla birlikte oraya gider. Buradaki okunmak üzere kalır.</string>
+    <string name="carry_no_code">Klasörü bir depoda değil, bu yüzden içindeki dosyalar burada kalır.</string>
+    <string name="carry_code">%1$s olduğu gibi birlikte gider.</string>
+    <string name="carry_code_on">%1$s, %2$s dalıyla olduğu gibi birlikte gider.</string>
+    <string name="carry_there">Orada %1$s klasöründe. O klasörde başka bir iş varsa kendine ait bir klasör alır.</string>
+    <string name="carry_made">Orada henüz yok, %1$s klasöründe oluşturulur.</string>
+    <string name="carry_plan">%1$s: %2$s</string>
+    <string name="carry_used_until">%1$s: %2$s vaktine kadar tükendi.</string>
+    <string name="carry_used_up">%1$s: tükendi.</string>
+    <string name="carry_signed_out">%1$s hesabında oturum açılmamış: Terminali önce bunu ister.</string>
+    <string name="carry_reads">Konuşmanın tamamını bir kez daha okur: yaklaşık %1$s token. Özetle başlayan yeni bir sohbet daha az okur ve daha az bilir.</string>
+    <string name="carry_reads_all">Konuşmanın tamamını bir kez daha okur. Özetle başlayan yeni bir sohbet daha az okur ve daha az bilir.</string>
+    <string name="carry_reads_there">Konuşmanın tamamını bir kez daha okur: yaklaşık %1$s token.</string>
+    <string name="carry_size">Yaklaşık %1$s gönderilir.</string>
+    <string name="carry_behind">Arka planda çalışanlar burada kalır: %1$s.</string>
+    <string name="carry_behind_more">Arka planda çalışanlar burada kalır: %1$s ve %2$d tane daha.</string>
+    <string name="carry_behind_any">Arka planda çalışanlar burada kalır.</string>
+    <string name="carry_key">%1$s bir anahtar içerebilir, siz birlikte göndermedikçe burada kalır.</string>
+    <string name="carry_keys">%1$s anahtar içerebilir, siz birlikte göndermedikçe burada kalırlar.</string>
+    <string name="carry_along">%1$s dosyasını birlikte gönder</string>
+    <string name="carry_go">Orada hemen “devam et” gönder</string>
+    <string name="carry_looking">Nelerin birlikte gideceğine bakılıyor…</string>
+    <string name="carry_summary">Özetle Başla</string>
+    <string name="carry_soon_as">Birazdan %1$s olarak devam eder…</string>
+    <string name="carry_soon_on">Birazdan %1$s üzerinde açılır…</string>
+    <string name="carry_waits">Bu tur bitince %1$s üzerinde devam eder. Bir mesaj onu burada tutar.</string>
+    <string name="carry_packs">%1$s yolunda: hazırlanıyor…</string>
+    <string name="carry_sends">%1$s yolunda: %2$s</string>
+    <string name="carry_failed">%1$s üzerinde devam edemedi.</string>
+    <string name="carry_asked">Ajan %1$s üzerinde devam etmek istiyor:</string>
+    <string name="carry_keep">Burada Kalsın</string>
+    <string name="carry_not_now">Şimdi Değil</string>
+    <string name="carry_choose">Sürdür…</string>
+    <string name="carried_as">%1$s olarak devam ediyor.</string>
+    <string name="carried_on">%1$s üzerinde devam ediyor.</string>
+    <string name="carry_no_way">%1$s buraya bağlı değil. Computers and Phones’ta ekleyip yeniden deneyin.</string>
+    <string name="carry_here">Buraya gönderilsin mi?</string>
+    <string name="carry_here_as">Bu konuşma %1$s olarak devam ediyor. Buraya gönderdiğiniz yalnızca buradan devam eder: diğerinin bundan haberi olmaz.</string>
+    <string name="carry_here_on">Bu konuşma %1$s üzerinde devam ediyor. Buraya gönderdiğiniz yalnızca buradan devam eder: diğerinin bundan haberi olmaz.</string>
+    <string name="carry_send_here">Buraya Gönder</string>
+    <string name="carry_open_other">Diğerini Aç</string>
+    <plurals name="carry_commits">
+        <item quantity="one">İçindeki %d commit hiçbir sunucuda yok.</item>
+        <item quantity="other">İçindeki %d commit hiçbir sunucuda yok.</item>
+    </plurals>
+    <plurals name="carry_changed">
+        <item quantity="one">Son commit’ten bu yana %d dosya değişti.</item>
+        <item quantity="other">Son commit’ten bu yana %d dosya değişti.</item>
+    </plurals>
+    <plurals name="carry_along_all">
+        <item quantity="one">Bu %d dosyayı birlikte gönder</item>
+        <item quantity="other">Bu %d dosyayı birlikte gönder</item>
+    </plurals>
+</resources>

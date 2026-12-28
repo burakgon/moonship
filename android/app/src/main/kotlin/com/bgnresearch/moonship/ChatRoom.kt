@@ -176,6 +176,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
     /** What waits for the person elsewhere, and what the agents that its agent began ask. */
     val around = ChatAround(line, host.scope, { app(R.string.chat_not_sent) }) { problem = it }
+    /** How all of it goes on under another account, or on another computer. */
+    val carrying: ChatCarrying by lazy(LazyThreadSafetyMode.NONE) { ChatCarrying(this) }
     /** Talking into the field instead of typing. */
     val talk = Talk(writing.field, host.scope, takes = asks::speaks).also { asks.talk = it }
     /** What the program in its Terminal is had to show, where the conversation goes on there. */

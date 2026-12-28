@@ -403,7 +403,9 @@ internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, 
         Column(Modifier.testTag("continue-list")) {
             for (profile in profiles) PickerRow(host, profile, false, say) {
                 dismiss()
-                host.goOnFrom(room, at, GoOn.Continue, profile, draft, begun = begun)
+                // Where its plan stopped it all of it can go on under another account of the same agent.
+                if (away && room.carriesTo(profile)) room.carrying.ask(CarryTo.Account(profile), stopped = true)
+                else host.goOnFrom(room, at, GoOn.Continue, profile, draft, begun = begun)
             }
         }
     }

@@ -262,6 +262,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         }
         if (finding == null && !room.kept.shows) {
             WaitsLines(room, line)
+            CarryLine(room, line)
             HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }
         }
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
@@ -287,6 +288,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         else -> Unit
     }
     room.asks.looks?.let { PreviewSheet(room, it) }
+    CarryQuestions(room)
     room.asks.form?.takeIf { it.ask.item.id == room.asks.fills }?.let { FormSheet(room, it) }
     WorkingNow(room, state.fleet.settings.chatSteps)
 }

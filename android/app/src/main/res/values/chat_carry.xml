@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- In "…" of a chat: all of it goes on under another account of its agent, called so. -->
+    <string name="carry_as">Continue as %1$s…</string>
+    <!-- Opens the accounts. -->
+    <string name="carry_as_which">Continue as</string>
+    <!-- All of it goes on on another computer: "Continue on studio…". -->
+    <string name="carry_on">Continue on %1$s…</string>
+    <!-- Opens the computers. -->
+    <string name="carry_on_which">Continue on</string>
+    <string name="carry_named">%1$s…</string>
+    <!-- A computer and the account there: "studio as Work". -->
+    <string name="carry_there_as">%1$s as %2$s</string>
+    <!-- Why the row is off while a turn runs. -->
+    <string name="carry_stopped">Once it has stopped</string>
+    <string name="carry_ask_as">Continue as %1$s?</string>
+    <string name="carry_ask_on">Continue on %1$s?</string>
+    <string name="carry_copy">A copy of the whole conversation goes on in a tab of its own, with the same model, effort and permissions. This one stays as it is.</string>
+    <string name="carry_whole">The whole conversation goes there. This one stays to be read.</string>
+    <string name="carry_with_code">The whole conversation goes there with its code. This one stays to be read.</string>
+    <string name="carry_with_code_after">The whole conversation goes there with its code, once this turn ends. This one stays to be read.</string>
+    <string name="carry_no_code">Its folder is in no repository, so the files in it stay here.</string>
+    <string name="carry_code">%1$s goes along as it is.</string>
+    <!-- A repository and its branch. -->
+    <string name="carry_code_on">%1$s on %2$s goes along as it is.</string>
+    <!-- The folder the project has there. -->
+    <string name="carry_there">There it is in %1$s. Where that has other work, it gets a folder of its own.</string>
+    <string name="carry_made">It is not there yet, so it is made in %1$s.</string>
+    <!-- An account and what its plan has left: "Work: Week 62% left". -->
+    <string name="carry_plan">%1$s: %2$s</string>
+    <string name="carry_used_until">%1$s: used up until %2$s.</string>
+    <string name="carry_used_up">%1$s: used up.</string>
+    <string name="carry_signed_out">%1$s is not signed in: its Terminal asks for that first.</string>
+    <string name="carry_reads">It reads the whole conversation once more: about %1$s tokens. A new chat that starts with a summary reads less, and knows less.</string>
+    <string name="carry_reads_all">It reads the whole conversation once more. A new chat that starts with a summary reads less, and knows less.</string>
+    <string name="carry_reads_there">It reads the whole conversation once more: about %1$s tokens.</string>
+    <string name="carry_size">About %1$s are sent.</string>
+    <!-- Names of commands and agents. -->
+    <string name="carry_behind">What runs in the background stays here: %1$s.</string>
+    <string name="carry_behind_more">What runs in the background stays here: %1$s and %2$d more.</string>
+    <string name="carry_behind_any">What runs in the background stays here.</string>
+    <!-- A file. -->
+    <string name="carry_key">%1$s may hold a key, so it stays here unless you send it along.</string>
+    <!-- Files. -->
+    <string name="carry_keys">%1$s may hold keys, so they stay here unless you send them along.</string>
+    <string name="carry_along">Send %1$s along</string>
+    <string name="carry_go">Send “continue” there at once</string>
+    <string name="carry_looking">Looking at what goes along…</string>
+    <string name="carry_summary">Start with a Summary</string>
+    <string name="carry_soon_as">Goes on as %1$s in a moment…</string>
+    <string name="carry_soon_on">Opens on %1$s in a moment…</string>
+    <string name="carry_waits">Continues on %1$s when this turn ends. A message keeps it here.</string>
+    <string name="carry_packs">On its way to %1$s: packing…</string>
+    <!-- The last one is a percentage. -->
+    <string name="carry_sends">On its way to %1$s: %2$s</string>
+    <!-- Behind it stands why, in a sentence of the computer. -->
+    <string name="carry_failed">It could not continue on %1$s.</string>
+    <!-- Behind it stands why, as the agent said it. -->
+    <string name="carry_asked">The agent asks to continue on %1$s:</string>
+    <string name="carry_keep">Keep It Here</string>
+    <string name="carry_not_now">Not Now</string>
+    <string name="carry_choose">Continue…</string>
+    <string name="carried_as">Goes on as %1$s.</string>
+    <string name="carried_on">Continues on %1$s.</string>
+    <string name="carry_no_way">%1$s is not connected here. Add it in Computers and Phones, and try again.</string>
+    <string name="carry_here">Send it here?</string>
+    <string name="carry_here_as">This conversation goes on as %1$s. What you send here goes on from here alone: the other one does not hear of it.</string>
+    <string name="carry_here_on">This conversation continues on %1$s. What you send here goes on from here alone: the other one does not hear of it.</string>
+    <string name="carry_send_here">Send Here</string>
+    <string name="carry_open_other">Open the Other</string>
+    <plurals name="carry_commits">
+        <item quantity="one">%d commit in it is on no server.</item>
+        <item quantity="other">%d commits in it are on no server.</item>
+    </plurals>
+    <plurals name="carry_changed">
+        <item quantity="one">%d file has changed since the last commit.</item>
+        <item quantity="other">%d files have changed since the last commit.</item>
+    </plurals>
+    <plurals name="carry_along_all">
+        <item quantity="one">Send this %d file along</item>
+        <item quantity="other">Send these %d files along</item>
+    </plurals>
+</resources>
