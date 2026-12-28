@@ -17,7 +17,7 @@ import com.bgnresearch.moonship.kit.tells
 
 /** A message that was told to go while files of it were still being read: it stays in the field, its words faded, and goes by itself once the last of them is here, whatever is in front by
  * then. A change of its words, its files or its quotes calls it off. [now] is how it was told to. */
-internal class Held(val now: Boolean)
+internal class HeldBack(val now: Boolean)
 
 /** How much is left of the words of one that waits so. */
 internal const val HELD = .65f

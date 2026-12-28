@@ -81,6 +81,7 @@
     <string name="chat_waits">Bağlantıyı bekliyor</string>
     <string name="chat_goes_when">%1$s geri gelince gider</string>
     <string name="chat_sending">Gönderiliyor…</string>
+    <string name="chat_sending_part">Gönderiliyor… %1$s</string>
     <string name="chat_allow_title">İzin verilsin mi?</string>
     <string name="chat_skipped">Atlandı</string>
     <string name="chat_answered">Yanıtlandı</string>

@@ -3,13 +3,16 @@ package com.bgnresearch.moonship.kit
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -112,6 +115,18 @@ internal fun StatusGlyph(status: Status, modifier: Modifier = Modifier, size: Dp
             }
         }
     })
+}
+
+/** A faint ring that fills: how much of something is done, from 0 to 1. */
+@Composable
+internal fun PartRing(part: Float, modifier: Modifier = Modifier, size: Dp = 20.dp, tint: Color = Brand.blue, track: Color = ink.text.copy(alpha = .16f)) {
+    val now by animateFloatAsState(part.coerceIn(0f, 1f), if (prefs.reduceMotion) snap() else tween(250), label = "part")
+    Canvas(modifier.size(size)) {
+        val pen = min(2.dp, size * .12f).toPx()
+        val radius = this.size.minDimension * 7.1f / 16 - pen / 2
+        drawCircle(track, radius, style = Stroke(pen))
+        if (now > 0) drawArc(tint, -90f, 360 * now, false, center - Offset(radius, radius), Size(radius * 2, radius * 2), style = Stroke(pen, cap = StrokeCap.Round))
+    }
 }
 
 /** A faint ring with a part of it turning: at work, being read, being reached. It stands still where the system was asked for less

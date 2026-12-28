@@ -64,6 +64,7 @@ import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.Notice
 import com.bgnresearch.moonship.kit.Notices
+import com.bgnresearch.moonship.kit.PartRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
@@ -267,8 +268,9 @@ private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry
     }
     val names = outgoing.files.map { it.name } + outgoing.kept.map { it.optString("name") }
     var whole by remember { mutableStateOf(false) }
-    // One that waits for the connection is still the person's own. By the press it may be on its way.
-    val waits = !there && writing.waitsHere(outgoing)
+    val over = writing.over(outgoing)
+    // One that waits for the connection, or for its files, is still the person's own. By the press it may be on its way.
+    val waits = (!there || over != null) && writing.waitsHere(outgoing)
     WaitBubble(outgoing.text, names, "outgoing-${outgoing.key}", more = "unsent-more", lifted = lifted, hold = { close -> carry?.lift(row, close) }, whole = whole, turn = { whole = it },
         menu = if (why == null && !waits) null else ({
         group {
@@ -283,6 +285,9 @@ private fun UnsentMessage(room: ChatRoom, row: WaitRow.Unsent, carry: QueueCarry
                 WaitAction(t(R.string.chat_try_again), "unsent-again") { writing.retry(outgoing) }
             }
             !there -> WaitState(if (room.host.online) t(R.string.chat_waits) else t(R.string.chat_goes_when, visibleText(room.host.profile.name)), ink.muted, "waits-${outgoing.key}")
+            slow && over != null -> WaitState(t(R.string.chat_sending_part, percent(over.toDouble(), LocalConfiguration.current.locales[0])), ink.muted, "sending-${outgoing.key}") {
+                PartRing(over, size = 14.dp.grown())
+            }
             slow -> WaitState(t(R.string.chat_sending), ink.muted, "sending-${outgoing.key}")
         }
     }
@@ -359,11 +364,11 @@ private fun WaitBubble(words: String, files: List<String>, tag: String, tint: Co
 }
 
 @Composable
-private fun WaitState(words: String, tint: Color, tag: String) = Row(Modifier.heightIn(min = Measure.target).padding(vertical = 6.dp).testTag(tag),
-    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-    if (tint != ink.danger) Glyph(G.Clock3, tint = tint, size = 14.dp.grown())
-    NameText(words, color = tint, style = Type.second)
-}
+private fun WaitState(words: String, tint: Color, tag: String, sign: @Composable () -> Unit = { if (tint != ink.danger) Glyph(G.Clock3, tint = tint, size = 14.dp.grown()) }) =
+    Row(Modifier.heightIn(min = Measure.target).padding(vertical = 6.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        sign()
+        NameText(words, color = tint, style = Type.second)
+    }
 
 /** What can be done at once about words that wait, by its name beside or under them. */
 @Composable

@@ -78,6 +78,8 @@ internal class ChatProgram(private val scope: CoroutineScope, vararg can: String
             while (!value && waits.isNotEmpty()) take(waits.removeFirst())
         }
     fun answerNext() = take(waits.removeFirst())
+    /** How much it was asked meanwhile. */
+    val asked get() = waits.size
 
     fun connect(line: ChatLine) {
         var opening = ByteArray(0)

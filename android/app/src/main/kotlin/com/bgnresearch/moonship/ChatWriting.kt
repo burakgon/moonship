@@ -8,6 +8,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
@@ -86,7 +87,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Files that are being read for a message, and those that could not be: it goes once they are here. */
     val reading = mutableStateListOf<ChatReadingFile>()
     /** Send was pressed while files of it were being read: what stands in the field goes by itself once the last of them is here. */
-    var held by mutableStateOf<Held?>(null)
+    var held by mutableStateOf<HeldBack?>(null)
         private set
     /** What a window put into the field beside its words: it goes with the message, as there. */
     var quotes by mutableStateOf<List<JSONObject>>(emptyList())
@@ -135,6 +136,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Those said since the app began, by their keys: of one from before nobody knows whether it had gone. */
     private val fresh = HashSet<String>()
     private val delivering = HashMap<String, Job>()
+    /** How much of the files of one on its way is over, by its key: of those that go in more than one part. */
+    private val over = mutableStateMapOf<String, Float>()
     private val order = Mutex()
 
     val empty get() = this.field.text.isBlank() && files.isEmpty() && quotes.isEmpty() && kept.isEmpty()
@@ -596,7 +599,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         typed(draft)
         if (stays || empty && !waits) return
         feels(Felt.Heard)
-        if (waits) held = Held(now) else says(now)
+        if (waits) held = HeldBack(now) else says(now)
     }
 
     private fun says(now: Boolean, waited: Boolean = false) {
@@ -715,16 +718,28 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
                 refused(outgoing, unsent())
             } finally {
                 delivering.remove(outgoing.key)
+                over.remove(outgoing.key)
             }
         }
     }
+
+    /** How much of its files is over, from 0 to 1, while they go; null where that is a matter of a moment, or done. */
+    fun over(outgoing: Outgoing): Float? = over[outgoing.key]?.takeIf { it < 1 }
 
     /** What the chat is asked for it, once its files are there and the message it was changed from is out of the queue. */
     private suspend fun request(outgoing: Outgoing): JSONObject {
         outgoing.first?.let { line.ask(JSONObject(it.toString()).put("key", outgoing.key + "-a")) }
         val changes = outgoing.takes?.takeIf { outgoing.place == null }
         if (changes == null) outgoing.takes?.let { drop(outgoing.key, it) }
-        val ids: List<Any> = outgoing.files.mapIndexed { index, file -> upload(outgoing.key + "-f" + index, file) }
+        val all = outgoing.files.sumOf { it.size }
+        var there = 0L
+        if (all > PART) over[outgoing.key] = 0f
+        val ids: List<Any> = outgoing.files.mapIndexed { index, file ->
+            upload(outgoing.key + "-f" + index, file) { more ->
+                there += more
+                if (all > PART) over[outgoing.key] = there.toFloat() / all
+            }
+        }
         val request = JSONObject().put("key", outgoing.key).put("text", outgoing.text)
         // An older chat leaves a changed message its files.
         if (changes == null || moves) request.put("files", JSONArray(ids + outgoing.kept))
@@ -760,16 +775,17 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         keep.outbox = outbox.toList()
     }
 
-    /** Brings [file] to the chat's computer, each part of it with a [key] of its own; what it is called there. */
-    suspend fun upload(key: String, file: ChatFile): String {
-        val id = line.ask(JSONObject().put("key", key).put("do", "file").put("name", file.name).put("type", file.type)
+    /** Brings [file] to the chat's computer, each part of it with a [key] of its own, and [told] how much each brought; what it is called there. */
+    suspend fun upload(key: String, file: ChatFile, told: (Int) -> Unit = {}): String {
+        // An app before this one gave larger parts by the first of these names: what it had begun is begun anew, and not gone on with at another place.
+        val id = line.ask(JSONObject().put("key", "$key-n").put("do", "file").put("name", file.name).put("type", file.type)
             .put("bytes", file.size)).getString("file")
-        val buffer = ByteArray(1 shl 20)
+        val buffer = ByteArray(PART)
         var part = 0
         withContext(Dispatchers.IO) { file.file.inputStream() }.use { input ->
             while (true) {
+                var got = 0
                 val data = withContext(Dispatchers.IO) {
-                    var got = 0
                     while (got < buffer.size) {
                         val r = input.read(buffer, got, buffer.size - got)
                         if (r < 0) break
@@ -777,8 +793,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
                     }
                     if (got == 0) null else Base64.getEncoder().encodeToString(if (got == buffer.size) buffer else buffer.copyOf(got))
                 } ?: break
-                line.ask(JSONObject().put("key", "$key-p$part").put("do", "part").put("file", id).put("data", data))
+                line.ask(JSONObject().put("key", "$key-n$part").put("do", "part").put("file", id).put("data", data))
                 part++
+                told(got)
             }
         }
         return id
@@ -791,8 +808,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         arrived(outgoing.key)
     }
 
-    /** Whether one that waits here for the connection can be changed or taken back: it is a message of its own, neither one that waits changed nor in the place of another. */
-    fun waitsHere(outgoing: Outgoing) = outgoing.why == null && !line.ready && outgoing.takes == null && outgoing.place == null && outgoing.instead == null &&
+    /** Whether one that waits here for the connection, or for its files to be over, can be changed or taken back: it is a message of its own, neither one that waits changed nor in the place
+     * of another. */
+    fun waitsHere(outgoing: Outgoing) = outgoing.why == null && (!line.ready || over(outgoing) != null) && outgoing.takes == null && outgoing.place == null && outgoing.instead == null &&
         outbox.any { it.key == outgoing.key }
 
     /** Takes one that waits here back, its files with it, to be brought back as it was ([again]); whether it may have gone all the same, over a connection that was lost before the chat
@@ -1030,6 +1048,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         private const val GONE = "It is not waiting any more."
         /** What was said arrives by then, or whoever said it does something else in the meantime. */
         private const val LATELY = 5_000L
+        /** What goes of a file at once, in bytes: so little that one sees it move. */
+        private const val PART = 256 shl 10
     }
 }
 

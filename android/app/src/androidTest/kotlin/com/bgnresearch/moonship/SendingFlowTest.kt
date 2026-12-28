@@ -63,6 +63,24 @@ internal class SendingFlowTest {
         assertEquals("And this one", stage.room.draft)
     }
 
+    @Test fun howMuchOfALargeFileIsOverStandsUnderItsMessage() {
+        stage.draw()
+        val film = File(ui.activity.cacheDir, "made-hinge.mp4").apply { writeBytes(ByteArray(600 shl 10)) }
+        stage.main { stage.chat.waits += "part" }
+        stage.main { stage.room.writing.take("hinge.mp4", { error("it is there") }) { ChatFile("hinge.mp4", "video/mp4", film.length(), film) } }
+        ui.waitUntil("it is here", 5_000) { stage.room.writing.files.size == 1 }
+        field.performClick()
+        field.performTextInput("Watch how the hinge gives way in the last seconds")
+        stage.tap("chat-send")
+        ui.waitUntil("its first part is asked", 5_000) { stage.chat.heard("part").size == 1 }
+        stage.main { stage.chat.answers(); stage.chat.waits += "part" }
+        ui.waitUntil("its second", 5_000) { stage.chat.heard("part").size == 2 }
+        ui.waitUntil("it says how much", 5_000) { stage.reads("42%") }
+        stage.shows("part")
+        stage.tap("unsent-more")
+        stage.seen("unsent-drop")
+    }
+
     @Test fun aFileThatCouldNotBeReadIsReadOnceMoreAtAPress() {
         stage.draw()
         var tries = 0

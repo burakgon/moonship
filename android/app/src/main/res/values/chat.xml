@@ -81,6 +81,8 @@
     <string name="chat_waits">Waits for the connection</string>
     <string name="chat_goes_when">Goes when %1$s is back</string>
     <string name="chat_sending">Sending…</string>
+    <!-- How much of the files of a message is over: "Sending… 42%". -->
+    <string name="chat_sending_part">Sending… %1$s</string>
     <string name="chat_allow_title">Allow this?</string>
     <string name="chat_skipped">Skipped</string>
     <string name="chat_answered">Answered</string>

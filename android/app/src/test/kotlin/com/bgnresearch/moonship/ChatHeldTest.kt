@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -165,6 +166,54 @@ class ChatHeldTest {
         phone.writing.send(now = true)
         settled()
         assertEquals("Look at this", sent().single().getString("text"))
+    }
+
+    private suspend fun until(what: String, there: () -> Boolean) {
+        repeat(300) { if (there()) return else delay(10) }
+        throw AssertionError("never: $what")
+    }
+
+    @Test fun howMuchOfItsFilesIsOverIsToldAndUntilTheyAreItCanBeTakenBack() = played(folder.root, "queue", "steer") {
+        val phone = phone()
+        fun film(name: String) = File(folder.root, name).apply { writeBytes(ByteArray(700 shl 10) { it.toByte() }) }.let { ChatFile(name, "video/mp4", it.length(), it) }
+        fun share(of: Outgoing) = phone.writing.over(of)?.let { (it * 100).toInt() }
+        program.slow = true
+        phone.writing.files.add(film("lid.mp4"))
+        phone.writing.type("Watch the lid")
+        phone.writing.send(now = true)
+        val first = phone.writing.outbox.single()
+        for (share in listOf(0, 0, 36, 73)) {
+            until("its next part") { program.asked == 1 }
+            assertEquals(share, share(first))
+            assertTrue(phone.writing.waitsHere(first))
+            program.answerNext()
+        }
+        until("the message") { program.asked == 1 }
+        assertNull("all of it is over", share(first))
+        assertFalse(phone.writing.waitsHere(first))
+        program.slow = false
+        settled()
+        assertEquals(700 shl 10, program.did("part").sumOf { java.util.Base64.getDecoder().decode(it.getString("data")).size })
+        assertTrue(phone.writing.outbox.isEmpty())
+        // Taken back meanwhile it does not go, and its files are there to have it again.
+        program.slow = true
+        phone.writing.files.add(film("hinge.mp4"))
+        phone.writing.send(now = true)
+        val second = phone.writing.outbox.single()
+        until("its file") { program.asked == 1 }
+        program.answerNext()
+        until("its first part") { program.asked == 1 }
+        assertFalse("nobody has heard it", phone.writing.takeBack(second))
+        program.slow = false
+        settled()
+        assertEquals(1, program.did("send").size)
+        assertTrue(second.files.single().file.isFile && phone.writing.outbox.isEmpty())
+        // What is there in a moment says nothing of that.
+        phone.writing.files.add(file("notes.txt"))
+        program.slow = true
+        phone.writing.send(now = true)
+        assertNull(share(phone.writing.outbox.single()))
+        program.slow = false
     }
 
     @Test fun whatIsLetGoIsReadNoMore() = test {
