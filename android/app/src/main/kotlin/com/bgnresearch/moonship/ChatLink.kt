@@ -12,6 +12,9 @@ internal data class ChatLink(val path: String, val line: Int?) {
         return whole.removePrefix(start).takeIf { whole.startsWith(start) && it.isNotEmpty() }
     }
 
+    /** All of its way: one from the chat's [folder] as it is there. */
+    fun whole(folder: String) = if (path.startsWith(HOME) || path.startsWith('/')) path else straight(folder.trimEnd('/') + "/" + path)
+
     companion object {
         private const val HOME = "~/"
         private val OUT = Regex("^(\\.\\./)+")

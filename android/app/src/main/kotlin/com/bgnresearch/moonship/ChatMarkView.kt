@@ -202,6 +202,13 @@ internal class ChatPieceNode(private var spot: ChatSpot, private var lines: Text
         return text.leads(max(0, near - 1), minOf(near + 1, text.length))
     }
 
+    /** Where a press at a point of the [list] leads: to that link, or to that file. */
+    fun target(point: Offset, list: LayoutCoordinates): String? {
+        val text = lines?.laid?.layoutInput?.text ?: return null
+        val near = offset(point, list)
+        return text.target(max(0, near - 1), minOf(near + 1, text.length))
+    }
+
     private fun ContentDrawScope.aloud(light: AloudReading.Light) {
         val marks = spot.marks
         drawRect(marks.block)
@@ -301,6 +308,11 @@ internal class ChatMarking(
     var feels: (HapticFeedbackType) -> Unit = {}
     /** Quotes what is marked in the field. None where there is none to write in. */
     var quotes: (() -> Unit)? = null
+    /** Whether what is held on a link or on a file has a menu of its own here, and the one that has it now. */
+    var offers = false
+    var link by mutableStateOf<HeldLink?>(null)
+    /** A link or a file that a finger was held on, and where, as all of the chat has it. */
+    data class HeldLink(val target: String, val at: Offset)
     /** Where the list stands, and all of the chat. What is told of places here is told as the list has them. */
     private var box: LayoutCoordinates? = null
     private var all: LayoutCoordinates? = null
@@ -426,6 +438,13 @@ internal class ChatMarking(
         }
         val gone = if (mouse) twice || goesOn() else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { goesOn() }
         if (stops || gone != if (mouse) true else null) return false
+        if (offers && !mouse) on(down.position)?.let { (text, box) -> text.target(down.position, box) }?.let { target ->
+            feels(HapticFeedbackType.LongPress)
+            link = HeldLink(target, down.position + corner())
+            // Neither the link nor the list hears of this finger any more.
+            do { val event = awaitPointerEvent(PointerEventPass.Initial).also { it.changes.forEach(PointerInputChange::consume) } } while (event.changes.any { it.pressed })
+            return false
+        }
         val held = on(down.position)?.let { (text, box) ->
             val word = if (mouse && !twice) text.offset(down.position, box).let { TextRange(it, it) } else text.word(down.position, box)
             word?.let { ChatMarks.Span(ChatMarks.Place(text.key, it.min), ChatMarks.Place(text.key, it.max)) }

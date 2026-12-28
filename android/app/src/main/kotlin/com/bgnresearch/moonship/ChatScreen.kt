@@ -461,6 +461,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             LittlePageOver(room, state.fleet, little, corner, feed, { empty }, around.width, prefs::littleCorner)
         }
         MarksOver(marking)
+        SideEffect { marking.offers = true }
+        HeldLinkMenu(marking, room, session, state, link)
     }
     pressed?.let { LinkQuestion(it) { pressed = null } }
     // A picture in it is looked at over it.

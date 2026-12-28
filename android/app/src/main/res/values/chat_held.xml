@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a finger held on something in a chat offers. -->
+    <string name="held_changes">Open Its Changes</string>
+    <string name="held_path">Copy Path</string>
+    <string name="held_link">Copy Link</string>
+    <string name="held_share">Share…</string>
+</resources>
