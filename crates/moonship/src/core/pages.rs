@@ -59,6 +59,12 @@ impl Window {
         (!self.here).then_some(self.name.as_str())
     }
 
+    /// Whether it is away for longer than one link takes to give way to the
+    /// next: until then, what it is asked waits for it.
+    fn gone(&self, now: Instant) -> bool {
+        self.at.is_err_and(|since| now >= since + RETURNS)
+    }
+
     fn away(&self) -> String {
         match self.place() {
             Some(name) => format!("The window on {name} is away. The page is still open there; it answers again once the computer is back."),
@@ -404,11 +410,13 @@ impl Pages {
 
     /// Asks the window of `run` for the agent in Terminal `caller`.
     fn asks(&mut self, asker: RawFd, caller: u32, run: &str, what: Asks, args: &[String], now: Instant) -> Sends {
-        let Some(Ok(client)) = self.window(run).map(|window| window.at) else { return Vec::new() };
+        let Some(at) = self.window(run).map(|window| window.at) else { return Vec::new() };
         let id = self.next();
         let words: Vec<String> = ["asks".to_owned(), id.to_string(), caller.to_string()].into_iter().chain(args.iter().cloned()).collect();
-        self.calls.insert(id, Call { asker, caller, run: run.into(), asks: what, words: words.clone(), took: false, until: Some(now + TAKES) });
-        vec![(client, asks(words, Vec::new()))]
+        // One whose connection just ended hears it over its next.
+        let until = at.map_or_else(|since| since + RETURNS, |_| now + TAKES);
+        self.calls.insert(id, Call { asker, caller, run: run.into(), asks: what, words: words.clone(), took: false, until: Some(until) });
+        at.map(|client| (client, asks(words, Vec::new()))).into_iter().collect()
     }
 
     /// What the agent in Terminal `caller` asks with `moonship browser`.
@@ -428,7 +436,7 @@ impl Pages {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["list"] if !self.windows.is_empty() => self.list(asker, caller, now),
-            ["open", ..] => match self.window_for(caller).map(|window| window.run.clone()) {
+            ["open", ..] => match self.window_for(caller).or_else(|| self.windows.iter().find(|window| !window.gone(now))).map(|window| window.run.clone()) {
                 Some(run) => self.asks(asker, caller, &run, Asks::Open, args, now),
                 None => unknown(here, asker, nobody()),
             },
@@ -436,7 +444,7 @@ impl Pages {
                 let Some((window, there)) = self.window_with(number) else {
                     return unknown(here, asker, if self.windows.is_empty() { nobody() } else { NO_PAGE.into() });
                 };
-                if window.at.is_err() {
+                if window.gone(now) {
                     return vec![(asker, failed(window.away()))];
                 }
                 let (run, there) = (window.run.clone(), there.to_string());
@@ -448,7 +456,7 @@ impl Pages {
                 self.asks(asker, caller, &run, Asks::Page(number), &args, now)
             }
             _ => match self.current(caller) {
-                Some(window) if window.at.is_err() => vec![(asker, failed(window.away()))],
+                Some(window) if window.gone(now) => vec![(asker, failed(window.away()))],
                 Some(window) => {
                     let run = window.run.clone();
                     self.asks(asker, caller, &run, Asks::Other, args, now)
@@ -1008,6 +1016,7 @@ mod tests {
         let call = words[1].clone();
         let listed = lab.answer(HERE, &call, r#"[{"page":1,"terminal":0,"title":"Docs","current":true}]"#);
         assert!(listed.contains(r#"{"page":2,"terminal":7,"title":"App","url":"http://localhost:3000/","selected":false,"current":false,"visible":false,"window":"MacBook","away":true}"#), "{listed}");
+        lab.after(RETURNS);
         assert_eq!(read(&lab.command(7, &["text", "current"])), AWAY);
     }
 
@@ -1042,11 +1051,12 @@ mod tests {
         lab.told(MACBOOK, &["page", "1", "0"], r#"{"title":"App","url":"http://localhost:3000/","terminal":7}"#);
         let (_, call, _) = lab.asked(7, &["wait", "2"]);
         lab.told(MACBOOK, &["took", &call], "");
-        // Whoever asks hears it at once, and who waited for it as soon as it
-        // is not back by itself.
+        // Who waited for it hears so as soon as it is not back by itself, and
+        // whoever asks from then on hears it at once.
         assert_eq!(lab.pages.left(MACBOOK, lab.now), []);
+        assert_eq!(lab.after(RETURNS - Duration::from_millis(1)), []);
+        assert_eq!(read(&lab.after(Duration::from_millis(1))), AWAY);
         assert_eq!(read(&lab.command(7, &["text", "2"])), AWAY);
-        assert_eq!(read(&lab.after(RETURNS)), AWAY);
         // It is back on another connection, and tells what it has: one page
         // was closed meanwhile.
         lab.now += Duration::from_secs(3600);
@@ -1078,6 +1088,26 @@ mod tests {
         assert_eq!(lab.macbook(13), [(13, Reply::Done), (13, again())]);
         assert_eq!(lab.pages.left(12, lab.now), []);
         assert_eq!(lab.answer(13, &unheard, "clicked\n"), "clicked\n|");
+    }
+
+    /// It is asked in the moment in which one link gives way to the next.
+    #[test]
+    fn what_a_window_is_asked_between_two_connections_waits_for_the_next() {
+        let mut lab = Lab::both();
+        lab.told(MACBOOK, &["page", "1", "0"], r#"{"title":"","url":"http://localhost:3000/","terminal":7}"#);
+        assert_eq!(lab.pages.left(MACBOOK, lab.now), []);
+        lab.now += Duration::from_millis(200);
+        assert_eq!(lab.command(7, &["text", "1"]), []);
+        assert_eq!(lab.command(7, &["text", "current"]), []);
+        assert_eq!(lab.pages.due(), Some(lab.now - Duration::from_millis(200) + RETURNS));
+        let sends = lab.macbook(12);
+        let [(12, Reply::Done), (12, Reply::Browser { words, .. }), (12, Reply::Browser { words: current, .. })] = sends.as_slice() else { panic!("{sends:?}") };
+        assert_eq!((&words[2..], &current[2..]), (&["7", "text", "1"].map(String::from)[..], &["7", "text", "current"].map(String::from)[..]));
+        assert_eq!(lab.answer(12, &words[1], "all of it\n"), "all of it\n|");
+        // One that does not come back is away for both that asked meanwhile.
+        assert_eq!(lab.pages.left(12, lab.now), []);
+        assert_eq!(lab.command(7, &["text", "1"]), []);
+        assert_eq!(read(&lab.after(RETURNS)), format!("{AWAY}{AWAY}"));
     }
 
     #[test]
