@@ -46,6 +46,7 @@ entries.append(
 )
 entries.append((kit / "LICENSE").read_text().strip())
 entries.append((mobile.parent / "LICENSE-UNICODE").read_text().strip())
+entries.append((mobile.parent / "LICENSE-T3CODE").read_text().strip())
 entries.append((mobile.parent / "draw/NOTICES.txt").read_text().strip())
 entries.append((mobile.parent / "tailnet/NOTICES.txt").read_text().strip())
 body = "\n\n————————————————\n\n".join(entries)

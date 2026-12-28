@@ -80,22 +80,22 @@ enum ChatWork {
 
     /// The lines of an output that stand in the chat, its last or its first, no more of them
     /// than fill `rows` of about `letters` each, and how many of it are out of sight.
-    static func part(_ out: String, end: Bool, rows: Int = 12, letters: Int) -> (lines: [String], left: Int) {
-        guard let last = out.lastIndex(where: { !$0.isNewline }) else { return ([], 0) }
-        let all = out[...last].split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        var lines = [String]()
+    static func part(_ all: [[Printed.Run]], end: Bool, rows: Int = 12, letters: Int) -> (lines: [[Printed.Run]], left: Int) {
+        guard all.contains(where: { !$0.isEmpty }) else { return ([], 0) }
+        var lines = [[Printed.Run]]()
         var room = rows
         for line in end ? Array(all.suffix(rows).reversed()) : Array(all.prefix(rows)) {
-            let needs = max(1, (line.count + letters - 1) / letters)
+            let needs = max(1, (line.columns + letters - 1) / letters)
             if needs > room {
                 // One line alone may be as long as a file.
                 if lines.isEmpty {
-                    lines.append(end ? "…" + line.suffix(rows * letters - 1) : line.prefix(rows * letters - 1) + "…")
+                    let (most, more) = (rows * letters - 1, [Printed.Run("…", .init())])
+                    lines.append(end ? more + line.cut(to: most, end: true) : line.cut(to: most, end: false) + more)
                 }
                 break
             }
             room -= needs
-            lines.append(String(line))
+            lines.append(line)
         }
         return (end ? lines.reversed() : lines, all.count - lines.count)
     }
@@ -204,6 +204,8 @@ struct ChatPrinted: View {
     let feed: ChatFeed
     @Environment(\.chatWidth) private var width
     @Environment(\.chatLights) private var lights
+    @Environment(\.theme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .body) private var letter = ChatType.output * 0.6
 
     private static let inset: CGFloat = 12
@@ -220,7 +222,7 @@ struct ChatPrinted: View {
         let command = item["verb"]?.string == "run"
         let room = min(width > 0 ? width - 2 * Measure.edge : 340, ChatType.measure) - 2 * Self.inset
         let out = item["out"]?.string ?? ""
-        let (lines, left) = ChatWork.part(out, end: command, letters: max(20, Int(room / max(1, letter))))
+        let (lines, left) = ChatWork.part(PrintedLines.of(out), end: command, letters: max(20, Int(room / max(1, letter))))
         let more = Self.more(left, cut: item["cut"]?.int ?? 0, out: out, shown: lines, end: command)
         VStack(alignment: .leading, spacing: 9) {
             if !ran.isEmpty {
@@ -235,7 +237,8 @@ struct ChatPrinted: View {
             }
             if command { whole(more) }
             if !lines.isEmpty {
-                Text(verbatim: lines.joined(separator: "\n")).chatFont(size: ChatType.output, design: .monospaced)
+                Text(PrintedLook(theme, contrast: contrast, quiet: !ran.isEmpty).words(lines))
+                    .chatFont(size: ChatType.output, design: .monospaced)
                     .foregroundStyle(ran.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
@@ -247,10 +250,10 @@ struct ChatPrinted: View {
     }
 
     /// How much of it is out of sight: in lines, or where its computer left out some of it, in bytes.
-    static func more(_ left: Int, cut: Int, out: String, shown: [String], end: Bool) -> String? {
+    static func more(_ left: Int, cut: Int, out: String, shown: [[Printed.Run]], end: Bool) -> String? {
         if cut > 0 {
-            let here = shown.reduce(0) { $0 + $1.utf8.count + 1 }
-            let bytes = Int64(cut + max(0, out.utf8.count - here)).formatted(.byteCount(style: .file))
+            let here = shown.reduce(0) { $0 + $1.words.utf8.count + 1 }
+            let bytes = Int64(cut + max(0, Printed.words(out).utf8.count - here)).formatted(.byteCount(style: .file))
             return end ? String(localized: "\(bytes) earlier") : String(localized: "\(bytes) more")
         }
         guard left > 0 else { return nil }

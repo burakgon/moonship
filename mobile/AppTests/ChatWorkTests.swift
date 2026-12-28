@@ -120,17 +120,17 @@ import Testing
     /// and how much more there is.
     @Test func whatAStepPrintedStandsInPartsWithHowMuchMoreThereIs() {
         let out = (1...26).map(String.init).joined(separator: "\n") + "\n\n"
-        let (end, earlier) = ChatWork.part(out, end: true, letters: 40)
-        #expect(end.first == "15" && end.last == "26" && earlier == 14)
-        let (first, more) = ChatWork.part(out, end: false, letters: 40)
-        #expect(first.first == "1" && first.last == "12" && more == 14)
+        let (end, earlier) = ChatWork.part(Printed.lines(out), end: true, letters: 40)
+        #expect(end.first?.words == "15" && end.last?.words == "26" && earlier == 14)
+        let (first, more) = ChatWork.part(Printed.lines(out), end: false, letters: 40)
+        #expect(first.first?.words == "1" && first.last?.words == "12" && more == 14)
         // A long line takes the room of several, and one alone is cut.
         let long = String(repeating: "x", count: 200)
-        #expect(ChatWork.part("a\nb\n" + long + "\n" + long, end: true, letters: 20) .lines == [long])
-        #expect(ChatWork.part(String(repeating: "x", count: 5000), end: true, letters: 20).lines[0].count == 240)
+        #expect(ChatWork.part(Printed.lines("a\nb\n" + long + "\n" + long), end: true, letters: 20).lines.map(\.words) == [long])
+        #expect(ChatWork.part(Printed.lines(String(repeating: "x", count: 5000)), end: true, letters: 20).lines[0].words.count == 240)
         #expect(ChatPrinted.more(14, cut: 0, out: out, shown: end, end: true) == String(localized: "\(14) earlier lines"))
-        #expect(ChatPrinted.more(0, cut: 0, out: "a", shown: ["a"], end: true) == nil)
-        #expect(ChatPrinted.more(0, cut: 90_000, out: "a", shown: ["a"], end: true)?.contains("90") == true)
+        #expect(ChatPrinted.more(0, cut: 0, out: "a", shown: Printed.lines("a"), end: true) == nil)
+        #expect(ChatPrinted.more(0, cut: 90_000, out: "a", shown: Printed.lines("a"), end: true)?.contains("90") == true)
     }
 
     /// One file that a turn changed is named under its answer: as its computer names it, else

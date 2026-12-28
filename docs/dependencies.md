@@ -34,8 +34,8 @@ its own](../draw/Cargo.lock), and these crates:
 ### Rules and test cases of T3 Code
 
 Some of how a chat reads what an agent writes, and is written in, is as [T3 Code](https://github.com/pingdotgg/t3code)
-does it, written anew in Rust, with the cases its tests have: how the
-output of a command is shown, and what lists and blocks of code do as one
+does it, written anew in Rust and Swift, with the cases its tests have: how
+the output of a command is shown, and what lists and blocks of code do as one
 writes them in a field. No code of theirs is in the build but those
 rules and tables, and nothing is fetched. They are under the MIT License:
 [LICENSE-T3CODE](../LICENSE-T3CODE), which names the files, goes with every

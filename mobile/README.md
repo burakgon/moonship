@@ -237,6 +237,10 @@ with its stop. What went well folds into lines such as **Read 3 files, ran 2
 commands**; what runs, failed or asks stays in sight. **About** has two other
 ways to show the work: **All Steps** and **Messages Only**.
 
+Tap a step to open it. What a command printed has its own colours there, as in
+a Terminal, and long lines go on in the next row; while it runs its last lines
+stand under it, also in the list of what works by itself.
+
 **Find**, in the **…** menu, looks through the whole conversation, also where
 it is folded away: it goes from the newest match to the older ones, opens what
 holds them and lights up the words. **Your Messages**, in **About**, lists all

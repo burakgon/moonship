@@ -490,7 +490,7 @@ private final class WhatRanMarker {}
         #expect(texts("one\n\n") == ["one"] && texts("a\n\n\nb") == ["a", "\n\nb"])
         #expect(texts("1\n2\n3\n4\n5\n6\n7") == ["1", "2\n3\n4", "5\n6\n7"])
         // Lines of Windows are lines, too.
-        #expect(texts("1\r\n2\r\n3\r\n4\r\n") == ["1", "2\r\n3\r\n4"])
+        #expect(texts("1\r\n2\r\n3\r\n4\r\n") == ["1", "2\n3\n4"])
         // No more than so many letters, and a longer line in pieces.
         #expect(texts("1234567890\n1234567890\nabc") == ["1234567890", "1234567890\nabc"])
         let ten = "0123456789"
@@ -501,6 +501,10 @@ private final class WhatRanMarker {}
         let end = ChatRanOutput.parts(String(whole.suffix(1_000)))
         #expect(all.map(\.text).joined(separator: "\n") == whole)
         #expect(end.count > 1 && Array(all.suffix(end.count - 1)) == Array(end.dropFirst()))
+        // A colour that began further up holds in each part.
+        let red = ChatRanOutput.parts("\u{1b}[31m1\n2\n3\n4", lines: 3, letters: 20)
+        #expect(red.map(\.text) == ["1", "2\n3\n4"])
+        #expect(red.allSatisfy { $0.lines.joined().allSatisfy { $0.pen.ink == .named(1) } })
     }
 
     // MARK: Where it stands

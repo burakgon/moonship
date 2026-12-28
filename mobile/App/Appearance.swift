@@ -140,7 +140,8 @@ struct Theme: Codable, Hashable, Identifiable {
     /// A sheet over part of the terminal: the theme's own ground, but in
     /// OLED, where that is the terminal's black, one card grey for every
     /// sheet, with an edge of its own (`SheetGround`).
-    var raisedSheet: Color { background == 0 ? Color(rgb: 0x0b0b0c) : sheet }
+    var raisedSheet: Color { Color(rgb: raisedSheetRGB) }
+    var raisedSheetRGB: UInt32 { background == 0 ? 0x0b0b0c : background }
     var backdrop: Color { Color(rgb: backdropRGB) }
     var muted: Color { Color(rgb: mutedRGB) }
 

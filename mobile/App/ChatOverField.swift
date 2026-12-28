@@ -361,15 +361,18 @@ private struct ChatByItselfPlane: View {
 /// stop. It goes once nothing does any more.
 struct ChatWorkingSheet: View {
     let feed: ChatFeed
+    @State private var width: CGFloat = 0
     @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationStack {
             List {
-                Section { ChatRunningRows(steps: feed.running, beside: false, feed: feed) }
+                Section { ChatRunningRows(steps: feed.running, beside: false, printed: true, feed: feed) }
                     .listSectionSeparator(.hidden).listRowBackground(Color.clear)
             }
             .listStyle(.plain).scrollContentBackground(.hidden)
+            .environment(\.chatWidth, width)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .safeAreaInset(edge: .bottom) {
                 if feed.stoppable.count > 1 {
                     Button("Stop All", systemImage: "stop.fill", role: .destructive) { feed.stopAll() }

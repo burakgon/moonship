@@ -1,7 +1,8 @@
 What Moonship reads as T3 Code does, and the cases its tests hold it to, is
 taken from T3 Code, https://github.com/pingdotgg/t3code: the output of a
-command (crates/moonship/src/chat/printed.rs), and lists and blocks of code
-in a field one writes in (crates/moonship/src/app/multiline).
+command (crates/moonship/src/chat/printed.rs, and in the app for iPhone and
+iPad mobile/Bridge/Sources/MoonshipBridge/Printed.swift), and lists and blocks
+of code in a field one writes in (crates/moonship/src/app/multiline).
 
 MIT License
 

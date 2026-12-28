@@ -232,6 +232,8 @@ struct ChatRanOutput: View {
     /// How often a person asked for the rest again.
     @State private var again = 0
     @Environment(\.displayScale) private var scale
+    @Environment(\.theme) private var theme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     /// As its turn tells it now: one that went on may have ended since.
     private var run: ChatRan.Run {
@@ -252,7 +254,7 @@ struct ChatRanOutput: View {
 
     /// What a step printed, without the empty lines at its end.
     private static func text(_ step: ChatItem?) -> String {
-        let out = step?["out"]?.string ?? ""
+        let out = Printed.words(step?["out"]?.string ?? "")
         return out.lastIndex { !$0.isNewline }.map { String(out[...$0]) } ?? ""
     }
 
@@ -317,8 +319,8 @@ struct ChatRanOutput: View {
     }
 
     private func printed(_ part: Part) -> some View {
-        Text(verbatim: part.text).chatFont(size: ChatType.output, design: .monospaced)
-            .foregroundStyle(Ink.secondary)
+        Text(PrintedLook(theme, contrast: contrast, sheet: true).words(part.lines))
+            .chatFont(size: ChatType.output, design: .monospaced).foregroundStyle(Ink.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
     }
 
@@ -345,9 +347,11 @@ struct ChatRanOutput: View {
         failed = false
         do {
             let reply = try await feed.session.request(["do": "item", "id": opened.step], again: false)
-            whole = reply["item"].flatMap { ChatItem($0) }
-            all = Self.parts(whole?["out"]?.string ?? "")
-            failed = whole == nil
+            let told = reply["item"].flatMap { ChatItem($0) }
+            // What is here stays until the rest is read: they change places at once.
+            let parts = await Self.read(told?["out"]?.string ?? "")
+            (whole, all) = (told, parts)
+            failed = told == nil
             return true
         } catch {
             failed = true
@@ -359,40 +363,40 @@ struct ChatRanOutput: View {
     /// same as the rest comes over them.
     struct Part: Identifiable, Equatable {
         let id: Int
-        let text: String
+        let lines: [[Printed.Run]]
+        var text: String { lines.map(\.words).joined(separator: "\n") }
     }
 
     /// An output in parts, each laid out as it comes into sight, without the
     /// empty lines at its end.
-    static func parts(_ printed: String, lines: Int = 40, letters: Int = 4_000) -> [Part] {
-        guard let last = printed.lastIndex(where: { !$0.isNewline }) else { return [] }
-        let out = printed[...last]
+    nonisolated static func parts(_ printed: String, lines: Int = 40, letters: Int = 4_000) -> [Part] {
+        let all = Printed.lines(printed)
+        guard all.contains(where: { !$0.isEmpty }) else { return [] }
         var parts = [Part]()
-        /// The lines taken together so far, and how many they are.
-        var open = out.endIndex..<out.endIndex
-        var count = 0
+        /// The lines taken together so far, from the last on, and how many bytes they are.
+        var (open, holds) = ([[Printed.Run]](), 0)
         func close() {
-            if count > 0 { parts.append(Part(id: parts.count, text: String(out[open]))) }
-            count = 0
+            if !open.isEmpty { parts.append(Part(id: parts.count, lines: open.reversed())) }
+            (open, holds) = ([], 0)
         }
-        for line in out.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).reversed() {
-            var line = line
+        for line in all.reversed() {
             // A single one may be as long as a file.
-            while line.utf8.count > letters,
-                let at = line.index(line.endIndex, offsetBy: -letters, limitedBy: line.startIndex), at > line.startIndex
-            {
+            let pieces = line.pieces(of: letters)
+            for piece in pieces.dropFirst().reversed() {
                 close()
-                (open, count) = (at..<line.endIndex, 1)
+                open = [piece]
                 close()
-                line = line[..<at]
             }
-            if count == lines || out.utf8.distance(from: line.startIndex, to: open.upperBound) > letters { close() }
-            open = line.startIndex..<(count > 0 ? open.upperBound : line.endIndex)
-            count += 1
+            let bytes = pieces[0].words.utf8.count
+            if open.count == lines || !open.isEmpty && holds + 1 + bytes > letters { close() }
+            holds += bytes + (open.isEmpty ? 0 : 1)
+            open.append(pieces[0])
         }
         close()
         return parts.reversed()
     }
+
+    @concurrent private static func read(_ printed: String) async -> [Part] { parts(printed) }
 }
 
 /// Behind the last lines of an output: where its end is in sight it stays

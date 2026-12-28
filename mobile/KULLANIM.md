@@ -251,6 +251,10 @@ satırlara katlanır; süren, başarısız olan ya da soran göz önünde kalır
 **Hakkında**’da işi göstermenin iki yolu daha vardır: **Tüm Adımlar** ve
 **Yalnızca Mesajlar**.
 
+Bir adıma dokununca açılır. Bir komutun yazdırdıkları orada Terminal’deki gibi
+kendi renkleriyle durur, uzun satırlar altta sürer; komut çalışırken son
+satırları, kendi kendine çalışanların listesinde de, altında görünür.
+
 **…** menüsündeki **Bul**, katlanmış yerleriyle birlikte bütün konuşmaya bakar:
 en yeni eşleşmeden eskilere gider, eşleşmenin olduğu yeri açar ve sözleri
 renklendirir. **Hakkında**’daki **Mesajlarınız** orada yazdıklarınızın hepsini,

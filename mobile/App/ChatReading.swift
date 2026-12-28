@@ -73,31 +73,6 @@ struct ChatCompacted: View {
     }
 }
 
-/// The last five lines of a command that runs, as they come.
-struct ChatLiveTail: View {
-    let out: String
-
-    static func tail(_ out: String, lines: Int = 5) -> [String] {
-        let all = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let trimmed = all.last?.isEmpty == true ? Array(all.dropLast()) : all
-        return Array(trimmed.suffix(lines))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(Self.tail(out).enumerated()), id: \.offset) { _, line in
-                Text(verbatim: line.isEmpty ? " " : line).chatFont(size: ChatType.output, design: .monospaced)
-                    .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Plane.raised, in: .rect(cornerRadius: 12))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("chat-live-output")
-    }
-}
-
 /// Stops one step that goes on by itself, the conversation going on. Why it
 /// did not is said by the row it stands in, where that takes it, else over
 /// the field.
@@ -227,13 +202,15 @@ extension ChatFeed {
 struct ChatRunningRows: View {
     let steps: [ChatItem]
     var beside = true
+    /// With the last rows that each command printed: more of one that runs alone.
+    var printed = false
     let feed: ChatFeed
 
     var body: some View {
         let ended = beside ? feed.endedBeside : []
         let asks = feed.asksNow
         ForEach(steps) { step in
-            ChatRunningRow(step: step, asks: asks.contains(step.id), feed: feed)
+            ChatRunningRow(step: step, asks: asks.contains(step.id), tail: !printed ? 0 : steps.count > 1 ? 3 : 12, feed: feed)
                 .alignmentGuide(.listRowSeparatorLeading) {
                     step.id == steps.last?.id && !ended.isEmpty ? 0 : $0[.listRowSeparatorLeading]
                 }
@@ -248,6 +225,8 @@ struct ChatRunningRows: View {
 struct ChatRunningRow: View {
     let step: ChatItem
     var asks = false
+    /// So many of the last rows that a command printed stand under it.
+    var tail = 0
     let feed: ChatFeed
     /// Why it was not stopped.
     @State private var refused: String?
@@ -311,6 +290,10 @@ struct ChatRunningRow: View {
             if large { time }
             if command {
                 Text("Command").font(.subheadline).foregroundStyle(Ink.secondary)
+                if tail > 0, let out = step["out"]?.string, ChatLiveTail.says(out) {
+                    // As wide as the row, but for its sign.
+                    ChatLiveTail(out: out, most: tail, beside: 30).padding(.top, 6)
+                }
             } else {
                 under
             }

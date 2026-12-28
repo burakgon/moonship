@@ -1259,10 +1259,9 @@ struct ChatStep: View {
                 head(beside: false)
             }
             // A command that runs: its last lines as they come.
-            if running, !open, item["verb"]?.string == "run", let out = item["out"]?.string,
-                !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            {
-                ChatLiveTail(out: out).padding(.leading, mark + ChatType.gap).padding(.vertical, 4)
+            if running, !open, item["verb"]?.string == "run", let out = item["out"]?.string, ChatLiveTail.says(out) {
+                ChatLiveTail(out: out, beside: (item["in"] == nil ? 1 : 2) * (mark + ChatType.gap))
+                    .padding(.leading, mark + ChatType.gap).padding(.vertical, 4)
             }
             // What it looked at, or was given: seen without opening it.
             let pictures = ChatPicture.of(item)
@@ -1409,8 +1408,8 @@ struct ChatStep: View {
         switch item["verb"]?.string {
         case "run", "agent": return item["ms"]?.int.flatMap(ChatTime.duration) ?? ""
         case "search":
-            guard let out = item["out"]?.string, !out.allSatisfy(\.isWhitespace) else { return "" }
-            return ChatWork.found(out)
+            let out = Printed.words(item["out"]?.string ?? "")
+            return out.allSatisfy(\.isWhitespace) ? "" : ChatWork.found(out)
         default: return ""
         }
     }
