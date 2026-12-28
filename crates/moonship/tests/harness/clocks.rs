@@ -25,6 +25,8 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/drive/codex/joined/helpers/tests.rs", 2),
     ("src/chat/drive/coming.rs", 2),
     ("src/chat/drive/follow.rs", 2),
+    // How long the servers of a conversation stand as they are.
+    ("src/chat/drive/follow/served.rs", 1),
     ("src/chat/drive/pi/line.rs", 1),
     ("src/chat/drive/socket.rs", 1),
     ("src/chat/host/opening/tests.rs", 1),
@@ -33,6 +35,8 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/talk.rs", 3),
     // The clock of what is told of agents, and of a message that waits.
     ("src/chat/talk/agents.rs", 1),
+    // How long compacting has to begin.
+    ("src/chat/talk/cold.rs", 1),
     ("src/chat/talk/goes_with.rs", 3),
     ("src/chat/talk/within.rs", 1),
     ("tests/asleep/drive.rs", 1),

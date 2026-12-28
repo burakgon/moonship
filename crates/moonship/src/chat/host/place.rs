@@ -17,7 +17,8 @@ const ANSWER: Duration = Duration::from_millis(250);
 
 /// The notes, by their ids: one at a time.
 const NO_FOLDER: &str = "no-folder";
-const BRANCH: &str = "branch";
+/// Not `branch`: that one says which was made for the conversation.
+const BRANCH: &str = "other-branch";
 
 const INSIDE: &str = "Do it in a window or on a phone: nothing inside a Terminal can.";
 const WORKS: &str = "It works now: stop it first.";
@@ -69,7 +70,7 @@ fn has(folder: &str, branch: &str) -> bool {
 fn note(looked: &Looked) -> Option<J> {
     let note = |id: &str, tone: &str, text: String, action: &str, name: &str| {
         let action = J::obj().with("id", action).with("name", name);
-        J::obj().with("id", id).with("kind", "note").with("tone", tone).with("of", if id == BRANCH { "other-branch" } else { id }).with("text", text).with("action", action.clone()).with("actions", J::Arr(vec![action]))
+        J::obj().with("id", id).with("kind", "note").with("tone", tone).with("of", id).with("text", text).with("action", action.clone()).with("actions", J::Arr(vec![action]))
     };
     if !looked.there {
         let folder = holds::homely(Path::new(&looked.folder));
@@ -244,7 +245,7 @@ mod tests {
         assert_eq!(note(&looks("ms/login")), None);
         git(&["switch", "-q", "main"]);
         let said = note(&looks("ms/login")).unwrap();
-        assert_eq!((said.str("id"), said.str("text")), (Some("branch"), Some("The folder is on main now. The last turn worked on ms/login.")));
+        assert_eq!((said.str("id"), said.str("text")), (Some("other-branch"), Some("The folder is on main now. The last turn worked on ms/login.")));
         // One that is gone or merged is no place to go back to, nor is one
         // that another folder has; and a worktree is where it is to be.
         assert_eq!((note(&looks("ms/gone")), note(&looks("ms/merged"))), (None, None));

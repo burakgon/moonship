@@ -1285,8 +1285,8 @@ program's clock. One read back from a record that does not say has none.
             `"of":"no-folder"` (0.53, with that as its id): the conversation's `folder` is not there any more. Its action
             `look-again` looks at once. A client that can choose one sends `{"key","do":"act","id":"no-folder",
             "action":"folder","folder":PATH}`: the conversation goes on there, after the question of trust where that folder
-            has none, and with nothing to undo; not where the chat `follows`. `"of":"other-branch"` (0.53, its id is
-            `branch`): in a repository's own folder another `branch` is checked out than the one the last turn worked on,
+            has none, and with nothing to undo; not where the chat `follows`. `"of":"other-branch"` (0.53, with that
+            as its id): in a repository's own folder another `branch` is checked out than the one the last turn worked on,
             `before`, which is there still, in no other folder, and has something of its own. Its action `branch-back` has
             Git switch back, with what is not committed, or says why not. The window says that over its field and not in
             this place. Both are looked for while a client is there and nothing runs, stand as long as they are so, and are
