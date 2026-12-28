@@ -637,7 +637,7 @@ impl Keeper {
         // All of them after it: one that could not be looked at may have
         // changed at any time.
         let look = looks.iter().map(|look| look.latest).reduce(f64::max).map(|latest| Look { latest, whole: looks.len() == of.len() && looks.iter().all(|look| look.whole) });
-        let checkpoint = if of.iter().any(|of| of.place.is_some()) { Some(whole(&of)) } else { new.map(|told| self.on_branch(told)) };
+        let checkpoint = if of.iter().any(|of| of.place.is_some()) { Some(whole(&of)) } else { new }.map(|told| self.on_branch(told));
         let mut done: Vec<Done> = checkpoint.map(|checkpoint| Done::Turn { turn: turn.clone(), checkpoint, counts, unkept, look }).into_iter().collect();
         done.extend(unrecorded(&turn, &of, failed, true));
         done
