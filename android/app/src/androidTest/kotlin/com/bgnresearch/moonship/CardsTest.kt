@@ -155,7 +155,7 @@ internal class CardsTest : Tour() {
         main { repeat(2) { room.asks.goOnNow() } }
         waitFor("it goes on", 15_000) { room.hindrance == null && room.outbox.isEmpty() }
         settle()
-        assertEquals("said once", 1, ask { room.items.count { it.kind == "user" && it.text == "continue" } })
+        assertEquals("said once", 1, ask { room.items.count { it.kind == "user" && it.text == ChatAsking.GO_ON_WORDS } })
         assertFalse(exists("going-on"))
     }
 }

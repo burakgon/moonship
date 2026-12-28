@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="failed_limit">%1$s doldu.</string>
+    <string name="going_snooze">%1$s Olana Kadar Ertele</string>
+</resources>

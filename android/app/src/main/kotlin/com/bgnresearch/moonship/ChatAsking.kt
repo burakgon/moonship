@@ -299,7 +299,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val unsaid = writing.outbox.firstOrNull { it.once == GO_ON }
         if (unsaid != null) return writing.retry(unsaid)
         writing.over(GO_ON)
-        writing.say(GO_ON, now = true, once = GO_ON)
+        writing.say(GO_ON_WORDS, now = true, once = GO_ON)
     }
 
     // What the person gives.
@@ -539,12 +539,15 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         if (files.isNotEmpty()) field.files = field.files + files
     }
 
-    private companion object {
-        /** What an agent is told that is to go on after its plan stopped it. */
-        const val GO_ON = "continue"
+    companion object {
+        /** By this it is said once for each stop. */
+        private const val GO_ON = "continue"
+        /** What an agent is told that is to go on after its plan stopped it. By "continue" alone it takes the line about the limit for that of one model, and goes on with another or
+         * without its sub-agents. */
+        const val GO_ON_WORDS = "Continue where you left off. Retry with the same models you were using, including for subagents."
         /** How long a choice is seen before the next question comes. */
-        const val SEEN = 200L
+        private const val SEEN = 200L
         /** A choice pressed again sooner was pressed twice by one finger. */
-        const val TWICE = 500L
+        private const val TWICE = 500L
     }
 }

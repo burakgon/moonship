@@ -22,14 +22,14 @@ class GoingOnTest {
     @get:Rule val files = TemporaryFolder()
 
     /** What keeps back a chat that [tells] this and [can] do that, as it comes through its line. */
-    private fun hindrance(tells: JSONObject, vararg can: String, phase: String = "quiet", follows: Boolean = false, noted: String? = null): Hindrance? = runBlocking {
+    private fun hindrance(tells: JSONObject, vararg can: String, phase: String = "quiet", noted: String? = null): Hindrance? = runBlocking {
         val line = ChatLine(1, "test", "Ada's phone")
         ChatProgram(this, *can).apply {
             this.tells = tells
             this.phase = phase
         }.connect(line)
         delay(20)
-        hindranceOf(line.state!!, follows, NOW * 1_000) { it == noted }
+        hindranceOf(line.state!!, NOW * 1_000) { it == noted }
     }
 
     private val used = JSONObject().put("planStop", JSONObject().put("case", "used-up").put("until", (NOW + 600) * 1_000).put("limit", "5-hour limit"))
@@ -38,13 +38,12 @@ class GoingOnTest {
         assertNull(hindrance(JSONObject(), "move"))
         assertEquals(Hindrance.Plan, hindrance(used, "move"))
         assertNull("it works again", hindrance(used, "move", phase = "working"))
-        assertNull("its Terminal says so", hindrance(used, "move", follows = true))
         val goes = JSONObject().put("planStop", JSONObject(used.getJSONObject("planStop").toString()).put("case", "goes-on"))
-        assertEquals("that it goes on at the reset its Terminal does not say", Hindrance.Plan, hindrance(goes, "move", follows = true))
+        assertEquals("that it goes on at the reset", Hindrance.Plan, hindrance(goes, "move"))
         // An agent that is signed out does not go on at all, unless its own note says that already.
         val out = JSONObject(used.toString()).put("signin", true)
         assertEquals(Hindrance.SignIn, hindrance(out, "move"))
-        assertEquals(Hindrance.Plan, hindrance(out, "move", noted = "signin"))
+        for (help in listOf("signin", "sign-in")) assertEquals(help, Hindrance.Plan, hindrance(out, "move", noted = help))
     }
 
     @Test fun anOlderChatSaysUntilWhenItsLimitLasts() {
@@ -107,7 +106,7 @@ class GoingOnTest {
         program.slow = false
         soon()
         assertFalse(phone.asks.goesOn)
-        assertEquals(listOf("continue now"), said())
+        assertEquals(listOf(ChatAsking.GO_ON_WORDS + " now"), said())
         // It ran into the limit again: that is another stop.
         program.refuses["send"] = "The agent is not there."
         phone.asks.goOnNow()

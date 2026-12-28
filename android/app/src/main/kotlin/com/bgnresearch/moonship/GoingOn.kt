@@ -4,7 +4,6 @@ import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.kit.AnswerPair
@@ -30,17 +29,17 @@ internal enum class Hindrance {
 }
 
 /** Of what a [chat] tells the first that keeps it from going on, at [now] by its computer's clock in ms. [noted] says of an action whether a
- * note in the conversation offers it. One that goes on in a Terminal says there that its plan ran out, but not that it is to go on at the reset. */
-internal fun hindranceOf(chat: ChatState, follows: Boolean, now: Long, noted: (String) -> Boolean): Hindrance? = when {
-    chat.signin && !noted("signin") -> Hindrance.SignIn
-    chat.planStop?.takeIf { !follows || it.case == PlanStop.Case.GoesOn } != null && !chat.working -> Hindrance.Plan
+ * note in the conversation offers it. One that goes on in its agent's own program tells of its plan as any other does (0.51); before that only that it is to go on at the reset. */
+internal fun hindranceOf(chat: ChatState, now: Long, noted: (String) -> Boolean): Hindrance? = when {
+    chat.signin && !noted("signin") && !noted(Helps.SIGN_IN) -> Hindrance.SignIn
+    chat.planStop != null && !chat.working -> Hindrance.Plan
     "move" !in chat.can && chat.planStop == null && (chat.limitUntil ?: 0) > now && !noted("continue-at-reset") -> Hindrance.Limit
     else -> null
 }
 
 internal val ChatRoom.hindrance: Hindrance?
     get() = state?.let { chat ->
-        hindranceOf(chat, follows, host.clockNow * 1_000) { action -> items.any { it.kind == "note" && it.json.optJSONObject("action")?.optString("id") == action } }
+        hindranceOf(chat, host.clockNow * 1_000) { action -> items.any { it.kind == "note" && offers(it).any { one -> one.optString("id") == action } } }
     }
 
 /** What can be done about a plan's stop. */
@@ -68,13 +67,10 @@ internal fun goingWays(stop: PlanStop, now: Long, goes: Boolean, carries: Boolea
     }
 }
 
-/** A turn that ended: another agent goes on from there. */
-private val ChatItem.ended: Boolean get() = kind == "turn" && json.has("end")
-
 /** Says a time that [host] tells, in seconds since 1970 by its own clock, by this phone's clock and in its words, and with the ending it is
  * read with where it stands in a sentence. */
 @Composable
-private fun timesOf(host: Computer): (Long, Boolean) -> String {
+internal fun timesOf(host: Computer): (Long, Boolean) -> String {
     val clock = planClock(0)
     return { at, ending -> ResetWords.at(at - (host.clockOffset ?: 0), System.currentTimeMillis(), clock.zone, clock.locale, ending) }
 }
@@ -92,14 +88,18 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
     val case = stop.caseAt(now)
     val times = timesOf(host)
     // Going on with another agent starts from this conversation, which not every chat can hand over.
-    val ways = goingWays(stop, now, "go-on" in chat.can, "fork" in chat.can && room.items.any { it.ended })
+    val others = remember(room, host.agentProfiles, chat.can) { room.others() }
+    val ways = goingWays(stop, now, "go-on" in chat.can, others.isNotEmpty())
     // Whose plan it is: the profile's, else its agent's.
     val whole = planTitle(stop, now, profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }) { times(it, false) }
     // Why it does not go on is a sentence: in the plane's head as long as that holds it.
     val brief = (case.willNot || case == PlanStop.Case.Passed) && (folded || whole.length > LONG_TITLE)
-    // Two profiles of one agent have a plan each.
-    val whose = profile?.name?.takeIf { it.isNotEmpty() && (case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn) }
-        ?.let { own -> listOfNotNull(own, said(stop.limit).takeIf { stop.limit != PlanStop.called(null) }).joinToString(" · ") }
+    // Which of its limits it is; and whose, for two profiles of one agent have a plan each.
+    val whose = listOfNotNull(profile?.name?.ifEmpty { null }, said(stop.limit).takeIf { stop.limit != PlanStop.called(null) }).takeIf { case == PlanStop.Case.UsedUp || case == PlanStop.Case.GoesOn }
+        ?.joinToString(" · ")?.ifEmpty { null }
+    // Until then there is nothing to do here: its row can leave the list for so long.
+    val until = stop.until - (host.clockOffset ?: 0)
+    val later = stop.until > now && host.board.able && host.putOf(room.terminal, now - (host.clockOffset ?: 0)) == null
     // What stands under a finger now is not what stood there a moment ago: a press that was meant for that does nothing.
     val stood = remember(ways, folded) { SystemClock.elapsedRealtime() }
     fun go(way: GoingWay) {
@@ -125,6 +125,11 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
             val busy = ways.last() == GoingWay.Now && room.asks.goesOn
             if (ways.size > 1) AnswerPair(words[0], words[1], { go(ways[0]) }, { go(ways[1]) }, busy = busy, plainTag = ways[0].tag, mainTag = ways[1].tag)
             else MainAnswer(words[0], tag = ways[0].tag, busy = busy) { go(ways[0]) }
+            if (later) times(stop.until, false).let { words ->
+                StandingAnswer(t(R.string.going_snooze, words), "chat-going-snooze", true) {
+                    if (!tooSoon(SystemClock.elapsedRealtime() - stood)) host.board.snoozeUntil(host.rowOf(room.terminal), until, words)
+                }
+            }
         }), content = when {
             brief -> ({ NameText(whole) })
             whose != null -> ({ NameText(whose, color = ink.muted, style = Type.second) })

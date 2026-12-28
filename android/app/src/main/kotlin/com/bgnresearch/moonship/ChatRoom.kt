@@ -208,18 +208,26 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     fun act(item: ChatItem, action: String) {
         // Signing in is done in the agent's own program, in the Terminal.
-        if (action == "signin" || action == TERMINAL) return showTerminal()
+        if (action == "signin" || action == Helps.SIGN_IN || action == TERMINAL) return showTerminal()
         actProblem.remove(item.id)
+        if (action == Helps.ACCOUNT) { continuing = true; return }
+        if (action == Helps.MODEL) { choosing = true; return }
         if (action == ChatBrings.AGAIN) brings.again(item.text)
         // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
         if (action == "undo") return request { inTerminal.undo() }
+        // A second press on the same button, before the first is heard, would say the same once more.
+        val pressed = "${item.id} $action"
+        if (!acting.add(pressed)) return
         host.scope.launch {
             try { if (action == "stop" && stopsLine(item)) line.ask(JSONObject().put("do", "shell").put("stop", true)) else line.act(item.id, action) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
+            finally { acting.remove(pressed) }
         }
     }
+    /** What was pressed and is not heard yet: each by its item and what it does. */
+    private val acting = HashSet<String>()
 
     /** The agent's own program, in the Terminal: one that goes on there only comes into view. */
     fun showTerminal() {
@@ -673,8 +681,10 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     fun clear() = request { inTerminal.begin() }
 
-    /** The picker of Continue with Another Agent is open, because its plan ran out. */
+    /** The picker of Continue with Another Agent is open, because its plan ran out or it failed. */
     var continuing by mutableStateOf(false)
+    /** The list of its models is open, because the one it has does not answer. */
+    var choosing by mutableStateOf(false)
 
     companion object {
         /** The action of a card or a note that leads to the agent's own program. */

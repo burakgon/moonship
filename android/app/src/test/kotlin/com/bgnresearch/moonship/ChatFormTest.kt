@@ -1,9 +1,6 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import com.bgnresearch.moonship.bridge.ChatItem
-import com.bgnresearch.moonship.bridge.ChatLine
-import com.bgnresearch.moonship.bridge.ChatPipe
 import java.time.LocalDate
 import java.time.ZoneId
 import org.json.JSONArray
@@ -23,20 +20,7 @@ class ChatFormTest {
 
     private fun test(block: suspend ChatCase.() -> Unit) = played(folder.root, block = block)
 
-    /** As the app has it: from a line of the computer's. */
-    private fun told(item: JSONObject): ChatItem {
-        lateinit var said: (ByteArray) -> Unit
-        val line = ChatLine(1, "test", "Ada")
-        line.connect { _, receive, _ ->
-            object : ChatPipe {
-                override fun write(bytes: ByteArray) = true
-                override fun close() = Unit
-            }.also { said = receive }
-        }
-        said(("""{"hello":1,"version":"0.51.0","chat":"9f","epoch":"k","agent":"claude","name":"Claude Code","folder":"/orbit"}""" + "\n").toByteArray())
-        said((JSONObject().put("n", 1).put("first", true).put("more", false).put("set", JSONArray().put(item)).put("state", JSONObject().put("phase", "asking").put("asks", JSONArray().put(item.getString("id")))).toString() + "\n").toByteArray())
-        return line.items.first { it.id == item.getString("id") }
-    }
+    private fun told(item: JSONObject) = toldItem(item, JSONObject().put("phase", "asking").put("asks", JSONArray().put(item.getString("id"))))
 
     private fun form(vararg fields: String, id: String = "q1") = JSONObject().put("id", id).put("kind", "ask").put("at", id.drop(1).toInt()).put("of", "form").put("state", "open")
         .put("title", "Where should the report go?").put("server", "orbit").put("fields", JSONArray(fields.map(::JSONObject)))

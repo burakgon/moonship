@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Why a turn failed, and a plan that is used up. -->
+    <string name="failed_limit">Your %1$s is used up.</string>
+    <string name="going_snooze">Snooze Until %1$s</string>
+</resources>

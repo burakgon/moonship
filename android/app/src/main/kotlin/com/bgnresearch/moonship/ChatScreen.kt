@@ -353,7 +353,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     SetUpQuestion(room)
     PlanNoteSheet(state.fleet, room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
-    if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
+    if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words), away = true) { room.continuing = false }
+    if (room.choosing) ModelsSheet(room) { room.choosing = false }
 }
 
 /** The keyboard, where it is [up], goes as one scrolls to what was said before, or taps on what one reads: then that has its room. */
@@ -753,6 +754,7 @@ internal fun noteWords(item: ChatItem, words: EngineWords?): List<String> {
 private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
     if (compacted(item)) return CompactRow(item)
     item.cloned?.let { return ClonedLine(room, it) }
+    ChatFailure.of(item)?.let { return FailureRow(room, item, it, spot) }
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }
     val of = item.json.optString("of")
     // Why the agent went on by itself, where a message of the person's would stand: close over the turn it is about.
@@ -770,18 +772,7 @@ private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
             val lines = remember { TextLines() }
             Text(more, Modifier.markable(spot?.plus(1), lines), color = ink.muted, style = Type.row, onTextLayout = lines)
         }
-        // What can be done about it stands there while it still applies: "Go On at 18:00" only while the limit holds.
-        val actions = offers(item).filter { it.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis() }
-        if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
-            actions.forEachIndexed { index, action ->
-                // Nobody can wake an agent while its computer is away.
-                PlainAnswer(said(action.optString("name")), tag = if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}",
-                    enabled = action.optString("id") != "wake" || room.host.interactive, wide = false) {
-                    room.act(item, action.optString("id"))
-                }
-            }
-        }
-        room.actProblem[item.id]?.let { Text(said(it), color = ink.muted, style = Type.second) }
+        NoteActs(room, item)
     }
 }
 

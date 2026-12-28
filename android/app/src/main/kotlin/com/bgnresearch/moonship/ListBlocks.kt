@@ -185,7 +185,7 @@ private fun Stock.shells(): List<Block> {
 }
 
 /** The workspaces that stand for their projects' own folders: of those that share one, the first that was added there. */
-private fun heads(workspaces: List<WorkspaceInfo>): Set<WorkspaceInfo> {
+internal fun heads(workspaces: List<WorkspaceInfo>): Set<WorkspaceInfo> {
     val added = workspaces.withIndex().associate { (at, ws) -> ws to (ws.added ?: at) }
     val first = workspaces.groupBy { it.folder }.mapValues { (_, those) -> those.minBy(added::getValue) }
     return workspaces.groupBy { it.root }.mapNotNullTo(HashSet()) { (root, those) ->

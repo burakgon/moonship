@@ -382,13 +382,14 @@ internal fun Fleet.say(standIn: StandIn, host: Computer, terminal: Int) {
 }
 
 /** "Continue with…": the profiles whose agent has a chat here, as the picker shows them, hidden ones left out; the chosen one
- * opens in a new chat tab beside, told what was said. */
+ * opens in a new chat tab beside, told what was said. [away]: the one it has cannot go on, so that one is not among them, and its agent's others come first. */
 @Composable
-internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, begun: () -> Unit = {}, dismiss: () -> Unit) {
+internal fun ContinuePicker(room: ChatRoom, at: String?, draft: String? = null, away: Boolean = false, begun: () -> Unit = {}, dismiss: () -> Unit) {
     val host = room.host
     val say = appWords()
     LaunchedEffect(host) { host.readPlans() }
-    val profiles = host.agentProfiles.orEmpty().filter { !it.hidden && host.canChat(it.program) }
+    val all = host.agentProfiles.orEmpty().filter { !it.hidden && host.canChat(it.program) }
+    val profiles = if (away) othersFirst(all, host.profileOf(room)) else all
     Sheet(t(R.string.continue_title), dismiss) {
         if (profiles.isEmpty()) Text(t(R.string.continue_none), color = ink.muted, fontSize = 15.sp)
         Column(Modifier.testTag("continue-list")) {
