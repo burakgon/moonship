@@ -623,8 +623,8 @@ way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-t
 
 A project you did not write in for twelve hours shuts into one line by itself: its
 name, how many rows it has, and the time it stands by. It stands open for as
-long as something in it works, asks you, failed or has an answer you have not
-read. In an open one, two or more rows that are as old as that are under one line
+long as something in it works, asks you, or has an answer or a failure you have
+not looked at. In an open one, two or more rows that are as old as that are under one line
 at its foot, such as **6 more**. A press on it shows them.
 
 No project shuts by itself while you are there, only once nobody touched the
@@ -634,9 +634,10 @@ and it stays so: shut until you write there, or open for twelve hours, also afte
 a restart.
 
 A row says what its conversation is called, and at its end how it goes or how long
-ago you wrote there. A second line stands under it only for a question, an answer
-you have not read, and a failure. What an agent does just now is in the row’s tip,
-with its branch and its issue.
+ago you wrote there. A second line stands under it only for a question, and for an
+answer or a failure you have not looked at. Once you have, its row is as any other,
+and the chat still says what went wrong and what helps. What an agent does just now
+is in the row’s tip, with its branch and its issue.
 
 All that is in a project stands one step in under its name. What stands before a
 name says what it is:

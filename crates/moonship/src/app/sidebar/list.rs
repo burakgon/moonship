@@ -963,11 +963,7 @@ impl Bar {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
         // An answer or a failure nobody looked at keeps its sign, as of any
         // agent; the moon comes once it was read.
-        let unread = match facts.status.as_str() {
-            "done" => self.needs(id),
-            "error" => self.looked != Some(id),
-            _ => false,
-        };
+        let unread = matches!(facts.status.as_str(), "done" | "error") && self.needs(id);
         match facts.sleep {
             crate::asleep::ASLEEP if !unread => return State::Asleep,
             crate::asleep::WAKING => return State::Waking,
@@ -977,10 +973,13 @@ impl Bar {
         match facts.attention_status() {
             "working" => State::Working,
             "blocked" => State::Waiting,
+            // One looked at is known: the chat keeps its words and what helps,
+            // and the row stands as any other, as with an answer read.
             "error" => match self.plan_stop(id) {
                 Some(stop) if stop.needs_you(crate::core::seconds()) => State::PlanNeedsYou,
                 Some(_) => State::Plan,
-                None => State::Failed,
+                None if self.needs(id) => State::Failed,
+                None => State::Quiet,
             },
             "done" if self.needs(id) => State::Done,
             _ => State::Quiet,
@@ -2378,13 +2377,40 @@ mod tests {
             (facts.status, facts.sleep_says) = (status.into(), "API Error: 529".into());
         };
         failed(&mut bar, "error");
+        bar.sidebar.unseen = vec![1];
         assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Failed, "Asleep · API Error: 529"));
         assert!(Filter::NeedsYou.passes(bar.state(1), 0, 1) && !bar.guessed(1));
         bar.looked = Some(1);
         assert_eq!(bar.state(1), State::Asleep);
-        bar.looked = None;
+        (bar.looked, bar.sidebar.unseen) = (None, Vec::new());
         failed(&mut bar, "idle");
         assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Asleep, "Asleep · API Error: 529"));
+    }
+
+    /// A failure calls for the person until they looked: from then on the row
+    /// stands as any other, and holds no drawer open; its Terminal still says
+    /// what went wrong.
+    #[test]
+    fn a_failure_one_has_looked_at_is_red_no_more() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        agent(&mut bar, 1, "error", "Claude is overloaded at the moment.");
+        bar.sidebar.unseen = vec![1];
+        assert_eq!((bar.state(1), bar.entries()[0].waiting), (State::Failed, 1));
+        assert!(Filter::NeedsYou.passes(bar.state(1), 0, 1));
+        // While it is in front, and once its computer has it as seen.
+        bar.looked = Some(1);
+        assert_eq!(bar.state(1), State::Quiet);
+        (bar.looked, bar.sidebar.unseen) = (None, Vec::new());
+        assert_eq!((bar.state(1), bar.entries()[0].waiting, bar.says(1).as_str()), (State::Quiet, 0, "Claude is overloaded at the moment."));
+        assert!(!Filter::NeedsYou.passes(bar.state(1), 0, 1));
+        // The next one is news again.
+        bar.sidebar.unseen = vec![1];
+        assert_eq!(bar.state(1), State::Failed);
+        // An agent that did not wake up stays as it is: nothing it was asked
+        // is done until it does.
+        sleeps(&mut bar, 1, crate::asleep::NOT_WOKEN, "Its folder is no longer there.");
+        bar.sidebar.unseen.clear();
+        assert_eq!(bar.state(1), State::Failed);
     }
 
     #[test]
@@ -3006,6 +3032,7 @@ mod tests {
         };
         // From a Core of before, which tells no plan's stop: a failure, as
         // it was.
+        bar.sidebar.unseen = vec![2];
         assert_eq!(row(&bar), (Some(2), "You've hit your limit".into(), State::Failed, 1));
         assert!(bar.needs_reply(2));
         let now = crate::core::seconds();
@@ -3054,6 +3081,7 @@ mod tests {
         };
         assert_eq!(row(&bar), (Some(3), "Which port?".into(), State::Waiting));
         agent(&mut bar, 3, "error", "Out of credit");
+        bar.sidebar.unseen = vec![3];
         assert_eq!(row(&bar), (Some(3), "Out of credit".into(), State::Failed));
         // One at work is told of, and a press goes back to the last used.
         agent(&mut bar, 3, "idle", "");

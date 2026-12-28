@@ -119,6 +119,7 @@ mod tests {
         for (id, status, says) in [(7, "idle", "Looks right"), (1, "idle", "Done so far"), (2, "working", "Runs the tests"), (3, "blocked", "Allow edit?"), (4, "error", "No such model"), (8, "working", "Reads"), (9, "idle", "")] {
             agent(&mut bar, id, status, says);
         }
+        bar.sidebar.unseen = vec![4];
         bar.facts.insert(5, Facts { id: 5, program: "codex".into(), ..Facts::default() });
         bar.projects.workspaces.last_mut().unwrap().temp = true;
         bar.projects.index();
