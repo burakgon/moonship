@@ -333,7 +333,7 @@ fn unit(rest: &str) -> &str {
 
 /// How wide a letter is in a style that has them all as wide.
 fn cell(style: Style) -> Option<f64> {
-    matches!(style, Style::Mono | Style::MonoStrong | Style::MonoItalic | Style::Diff | Style::Code).then(|| wide(style, "0000000000") / 10.)
+    matches!(style, Style::Mono | Style::Printed | Style::PrintedStrong | Style::PrintedItalic | Style::Diff | Style::Code).then(|| wide(style, "0000000000") / 10.)
 }
 
 /// Code in rows at most `width` points wide, broken anywhere a row is
@@ -602,8 +602,27 @@ fn atoms<'a>(spans: &'a [Span], base: Style) -> Vec<Atom<'a>> {
 #[derive(Debug, Clone, Copy)]
 pub struct Look {
     pub style: Style,
+    /// How high its lines are where the person chose no other height.
     pub line: f64,
     pub ink: Ink,
+}
+
+impl Look {
+    fn high(self) -> f64 {
+        high(self.line)
+    }
+}
+
+/// How high a line of words is that is usually so many points high: higher
+/// or lower as the chats' lines are.
+pub fn high(line: f64) -> f64 {
+    (line * Size::now().lines().0 * 2.).round() / 2.
+}
+
+/// The same of a line of code, and of one that a command printed, which grow
+/// with the size of those letters too.
+pub fn high_code(line: f64) -> f64 {
+    (line * Size::now().lines().1 * 2.).round() / 2.
 }
 
 pub const BODY: Look = Look { style: Style::Body, line: 22., ink: Ink::Label };
@@ -618,7 +637,8 @@ pub(super) const CODE_PAD: f64 = 5.;
 
 /// Breaks spans into lines `room` points wide, from `top`; the lines.
 pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &mut Vec<Line>) -> f64 {
-    let mut line = Line { x, y: top, height: look.line, ..Line::default() };
+    let high = look.high();
+    let mut line = Line { x, y: top, height: high, ..Line::default() };
     let mut at = 0.;
     let mut y = top;
     let room = room.max(24.);
@@ -661,7 +681,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         let one = word <= room - CODE_PAD;
         if at > 0. && (begins || !one) && at + if one { word } else { needs } > room {
             let blanks = finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
+            line = Line { x, y, height: high, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
         }
         let mut text = atom.text;
@@ -672,7 +692,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
             let fits = cut(text, atom.style, room - first_pad - if code { CODE_PAD } else { 0. });
             add(&mut line, &mut at, atom.span, &text[..fits], from, atom.style, look, first_pad);
             let blanks = finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, goes_on: Some(blanks), ..Line::default() };
+            line = Line { x, y, height: high, goes_on: Some(blanks), ..Line::default() };
             at = 0.;
             from += fits;
             text = &text[fits..];
@@ -685,7 +705,7 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
         was_code = code;
         if atom.breaks {
             finish(&mut line, out, &mut y);
-            line = Line { x, y, height: look.line, ..Line::default() };
+            line = Line { x, y, height: high, ..Line::default() };
             at = 0.;
             was_code = false;
         }
@@ -760,9 +780,9 @@ fn add(line: &mut Line, at: &mut f64, span: &Span, text: &str, from: usize, styl
     let width = wide_of(span, text, style);
     let src = span.src + from;
     if let Some(drawn) = &span.drawn {
-        let (over, under) = drawn.beyond(look.style, look.line);
+        let (over, under) = drawn.beyond(look.style, look.high());
         (line.over, line.under) = (line.over.max(over), line.under.max(under));
-        line.height = look.line + line.over + line.under;
+        line.height = look.high() + line.over + line.under;
     }
     match line.runs.last_mut() {
         Some(last)
@@ -869,19 +889,19 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
                     }
                     let top = *y;
                     match item.check {
-                        Some(ticked) => laid.decos.push(Deco::Check { x: x + 2., y: top + 3., ticked }),
+                        Some(ticked) => laid.decos.push(Deco::Check { x: x + 2., y: top + (body.high() - 16.) / 2., ticked }),
                         None => {
                             // A number has room to spare on its left: in
                             // whole pixels its own can come out narrower
                             // than it is.
                             let (spare, align) = if *ordered { (2., Align::End) } else { (0., Align::Center) };
-                            laid.decos.push(Deco::Word { x: x - spare, y: top, width: mark - 7. + spare, height: body.line, text: sign(k, item), style: Style::Body, ink: Ink::Secondary, align });
+                            laid.decos.push(Deco::Word { x: x - spare, y: top, width: mark - 7. + spare, height: body.high(), text: sign(k, item), style: Style::Body, ink: Ink::Secondary, align });
                         }
                     }
                     let before = laid.lines.len();
                     put(&item.blocks, room - mark, x + mark, y, ink, laid);
                     if laid.lines.len() == before {
-                        *y += body.line;
+                        *y += body.high();
                     }
                 }
             }

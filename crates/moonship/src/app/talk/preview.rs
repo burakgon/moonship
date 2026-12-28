@@ -10,18 +10,16 @@ use super::asking::{ground, meet, prose};
 use super::text;
 use crate::app::{
     card::{Paint, tint},
-    glyphs::Style,
+    glyphs::{Size, Style},
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::Theme,
 };
 use crate::chat::js::J;
 
-/// The most of it in sight, in points, how high a line of it is, so low that
-/// the lines of a drawing meet, the room beside and over its lines, and how
-/// round its box is.
+/// The most of it in sight, in points, the room beside and over its lines,
+/// and how round its box is.
 const MOST: f64 = 224.;
-const LINE: f64 = 15.;
 const BESIDE: f64 = 12.;
 const OVER: f64 = 10.;
 const ROUND: f64 = 8.;
@@ -33,8 +31,16 @@ const GAP: f64 = 18.;
 const ROWS_LEAST: f64 = 230.;
 const LEAST: f64 = 200.;
 const ENOUGH: f64 = 300.;
+
+/// How high a line of it is: so low that the lines of a drawing meet.
+fn high() -> f64 {
+    15. * Size::now().code()
+}
+
 /// How far a key moves it: three lines.
-pub const STEP: f64 = 3. * LINE;
+pub fn step() -> f64 {
+    3. * high()
+}
 
 /// The lines of what shows a choice.
 pub struct Preview {
@@ -82,7 +88,7 @@ impl Preview {
 
     /// How high its box is.
     fn height(&self) -> f64 {
-        (2. * OVER + LINE * self.lines.len() as f64).min(MOST)
+        (2. * OVER + high() * self.lines.len() as f64).min(MOST)
     }
 
     /// Draws it in `place`, moved as `moved` says, which then knows how far it
@@ -92,12 +98,12 @@ impl Preview {
         let px = |v: f64| (v * scale).round() as i32;
         let room = (f64::from(place.width) / scale, f64::from(place.height) / scale);
         moved.place = place;
-        moved.most = ((self.widest + 2. * BESIDE - room.0).max(0.), (LINE * self.lines.len() as f64 + 2. * OVER - room.1).max(0.));
+        moved.most = ((self.widest + 2. * BESIDE - room.0).max(0.), (high() * self.lines.len() as f64 + 2. * OVER - room.1).max(0.));
         moved.by(0., 0.);
         p.fill(place, ROUND, tint(ground(t), 0xff));
         p.marks.push(Mark::Clip(Some(sight.map_or(place, |sight| meet(place, sight)))));
         for (k, line) in self.lines.iter().enumerate() {
-            let r = Rect { x: place.x + px(BESIDE - moved.at.0), y: place.y + px(OVER + LINE * k as f64 - moved.at.1), width: px(self.widest) + 2, height: px(LINE) };
+            let r = Rect { x: place.x + px(BESIDE - moved.at.0), y: place.y + px(OVER + high() * k as f64 - moved.at.1), width: px(self.widest) + 2, height: px(high()) };
             if !line.is_empty() && r.y + r.height > place.y && r.y < place.y + place.height {
                 p.text(r, line, Style::Diff, Align::Start, t.chrome.label);
             }
@@ -207,10 +213,10 @@ mod tests {
         assert_eq!(Shows::of(&choices(&["", ""]), 688.), None);
         let wide = Shows::of(&q, 688.).unwrap();
         assert!(wide.beside && wide.wide == LEAST && wide.rows(688.) == 688. - LEAST - GAP);
-        assert_eq!((wide.with(400.), wide.with(10.)), (400., NAME + 2. * OVER + 3. * LINE));
+        assert_eq!((wide.with(400.), wide.with(10.)), (400., NAME + 2. * OVER + 3. * high()));
         let narrow = Shows::of(&q, 380.).unwrap();
         assert!(!narrow.beside && narrow.wide == 380. && narrow.rows(380.) == 380.);
-        assert_eq!(narrow.with(100.), 100. + NAME + 2. * OVER + 3. * LINE);
+        assert_eq!(narrow.with(100.), 100. + NAME + 2. * OVER + 3. * high());
         // One too wide for any window has what the rows leave it.
         let long = Shows::of(&choices(&["-".repeat(400).as_str()]), 688.).unwrap();
         assert!(long.beside && long.rows(688.) == ROWS_LEAST);

@@ -1573,6 +1573,11 @@ pub fn less_motion() -> bool {
     input::less_motion()
 }
 
+/// Whether the person asked the desktop for more contrast.
+pub fn more_contrast() -> bool {
+    input::more_contrast()
+}
+
 /// Shows the folder of the file at `path`.
 pub fn show_file(path: &str) -> Result<(), String> {
     let folder = std::path::Path::new(path).parent().filter(|folder| folder.is_dir()).ok_or("its folder is gone")?;

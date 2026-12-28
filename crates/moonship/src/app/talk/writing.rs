@@ -157,7 +157,7 @@ impl Talk {
             }
             let full = approval.shown(None);
             if height > most && full > super::asking::CODE_LEAST {
-                let over = ((height - most) / super::asking::ROW).ceil() as usize;
+                let over = ((height - most) / super::asking::code_row()).ceil() as usize;
                 self.code_room.set(Some(full.saturating_sub(over)));
                 height = total(0.);
             }

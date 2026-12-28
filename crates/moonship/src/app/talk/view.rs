@@ -3197,13 +3197,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.fill(r, 11., tint(c.label, printed::BOX));
             light(p);
             let tops = feed::Tops::of(lines, more.is_some(), *out);
-            let at = |top: f64| Rect { x: r.x + px(13.), y: r.y + px(top), width: r.width - px(26.), height: px(18.) };
+            let at = |top: f64| Rect { x: r.x + px(13.), y: r.y + px(top), width: r.width - px(26.), height: px(printed::row()) };
             let says = |p: &mut Paint<'_, '_>, top: f64, words: &str, act: Option<fn(String) -> Act>| {
                 let lit = act.is_some_and(|act| hovered == Some(&act(row.id.clone())));
                 p.text(at(top), words, Style::Note, Align::Start, if lit { c.label } else { c.tertiary });
             };
             if tops.gap > 0. {
-                p.fill(Rect { height: 1.max(px(0.5)), ..at(10. + 18. * tops.ran as f64 + tops.gap / 2.) }, 0., c.rule);
+                p.fill(Rect { height: 1.max(px(0.5)), ..at(10. + printed::row() * tops.ran as f64 + tops.gap / 2.) }, 0., c.rule);
             }
             if let Some(more) = more {
                 says(p, tops.more, more, Some(Act::Out));
@@ -3220,7 +3220,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                     feed::CUT_SHORT if near.copied.is_some_and(|copied| copied.strip_prefix(row.id.as_str()) == Some("/log")) => says(p, tops.line(k), "Copied", None),
                     feed::CUT_SHORT => says(p, tops.line(k), &line.text, Some(Act::CopyLog)),
                     feed::NOTHING => says(p, tops.line(k), &line.text, None),
-                    _ if line.look.is_empty() => p.text(place, &line.text, Style::Mono, Align::Start, c.secondary),
+                    _ if line.look.is_empty() => p.text(place, &line.text, Style::Printed, Align::Start, c.secondary),
                     _ => printed::paint(p, t, &line.look, c.secondary, place),
                 }
             }
@@ -3268,7 +3268,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Given { laid, tops } => {
             light(p);
             for top in tops {
-                p.sized(Rect { x, y: y + px(4. + top), width: px(15.), height: px(text::THOUGHT.line) }, Icon::Complete, 15., c.status[3]);
+                p.sized(Rect { x, y: y + px(4. + top), width: px(15.), height: px(text::high(text::THOUGHT.line)) }, Icon::Complete, 15., c.status[3]);
             }
             text::paint(laid, p, t, x + px(feed::GIVEN_LEFT), y + px(4.), clip, hover, pans);
         }

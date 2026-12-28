@@ -224,13 +224,18 @@ pub(super) fn where_again(conv: &Conversation, note: &Item) -> Option<String> {
     Some(format!("{} in {folder} on {from}.", if again.paths.len() == 1 { "It is" } else { "They are" }))
 }
 
-/// The most rows of a command an approval shows at once, the least it
-/// keeps in a low window, and a row's height in points.
+/// The most rows of a command an approval shows at once, and the least it
+/// keeps in a low window.
 const CODE_MOST: usize = 12;
 /// Where a diff's words start in its box, after the number and the sign.
 const DIFF_TEXT: f64 = 56.;
 pub const CODE_LEAST: usize = 2;
-pub const ROW: f64 = 19.;
+
+/// How high a row of it is, in points.
+pub fn code_row() -> f64 {
+    text::high_code(19.)
+}
+
 /// A row that is ticked under an approval, the room over the first, and where
 /// its words begin.
 const TICK: f64 = 26.;
@@ -431,7 +436,7 @@ impl Approval {
     pub fn height(&self, shown: usize) -> f64 {
         let mut h = self.code_at() - 11.;
         if !self.code.is_empty() {
-            h += 11. + 20. + ROW * shown as f64;
+            h += 11. + 20. + code_row() * shown as f64;
             if shown < self.code.len() || self.cut {
                 h += 6. + 18.;
             }
@@ -761,7 +766,7 @@ impl Talk {
             && let Some(a) = &mut self.asking
         {
             let most = a.code_rows.saturating_sub(a.code_shown) as f64;
-            let to = (a.code_top - dy / ROW).clamp(0., most);
+            let to = (a.code_top - dy / code_row()).clamp(0., most);
             if to != a.code_top {
                 a.code_top = to;
                 return;
@@ -1149,7 +1154,7 @@ impl Talk {
                 let most = rows.saturating_sub(shown) as f64;
                 let top = code_top.clamp(0., most);
                 let seen = |r: Rect| cut_to.map_or(r, |sight| meet(r, sight));
-                let code = Rect { x: inner.x, y: card.y + px(a.code_at() + 10.), width: inner.width, height: px(ROW * shown as f64) };
+                let code = Rect { x: inner.x, y: card.y + px(a.code_at() + 10.), width: inner.width, height: px(code_row() * shown as f64) };
                 if let Some(state) = &mut self.asking {
                     (state.code_top, state.code_rows, state.code_shown) = (top, rows, shown);
                     // What came cut has no end to see until it is whole.
@@ -1197,15 +1202,15 @@ impl Talk {
                     at += px(GOES.0 + GOES.1 + GOES.2 * (a.goes.len() - 1) as f64);
                 }
                 if rows > 0 {
-                    let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + ROW * shown as f64) };
+                    let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + code_row() * shown as f64) };
                     p.fill(pre, 10., tint(ground(t), 0xff));
-                    let sight = Rect { x: pre.x, y: pre.y + px(10.), width: pre.width, height: px(ROW * shown as f64) };
+                    let sight = Rect { x: pre.x, y: pre.y + px(10.), width: pre.width, height: px(code_row() * shown as f64) };
                     p.marks.push(Mark::Clip(Some(seen(sight))));
                     let first = top.floor() as usize;
                     for k in first..(first + shown + 1).min(rows) {
                         // Down to where the next begins, whatever the size.
-                        let from = px(ROW * (k as f64 - top));
-                        let r = Rect { x: pre.x + px(12.), y: sight.y + from, width: pre.width - px(24.), height: px(ROW * (k as f64 + 1. - top)) - from };
+                        let from = px(code_row() * (k as f64 - top));
+                        let r = Rect { x: pre.x + px(12.), y: sight.y + from, width: pre.width - px(24.), height: px(code_row() * (k as f64 + 1. - top)) - from };
                         match a.diff.get(k) {
                             Some((number, sign, pieces)) => {
                                 // A row of an edit: its ground green or red,

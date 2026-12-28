@@ -139,14 +139,16 @@ pub enum Style {
     Age,
     Quiet,
     /// A chat's words in italics, alone and with bold; what a step works
-    /// on and a command's output, in SF Mono; the line a run of steps folds
+    /// on and code among words, in SF Mono; the line a run of steps folds
     /// into; figures that tick; a table's cells and its heads.
     Italic,
     StrongItalic,
     Mono,
-    /// What a command printed in bold, and in italics.
-    MonoStrong,
-    MonoItalic,
+    /// What a command printed, in bold and in italics too: with a file's
+    /// lines, `Diff`, it is as large as the person has code in a chat.
+    Printed,
+    PrintedStrong,
+    PrintedItalic,
     Fold,
     Figure,
     Cell,
@@ -156,9 +158,19 @@ pub enum Style {
 }
 
 /// How large text is drawn: as the styles say, or all of it larger or
-/// smaller by one factor, as a chat's is. Told by the points its `Body` has.
+/// smaller by one factor, as a chat's is, told by the points its `Body` has.
+/// And what else its person chose of how a chat reads: the height of its
+/// lines, and the font and the size of its code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Size(u8);
+pub struct Size {
+    points: u8,
+    /// How high a line is, in tenths of its words' size.
+    line: u8,
+    /// The family of the code, by its place among those that were asked for,
+    /// from 1 on; and its points where `Body` has 14, in hundredths.
+    family: u8,
+    code: u16,
+}
 
 /// While this lives, text is measured and drawn on this thread at the size
 /// it was held for; then again as before.
@@ -174,6 +186,8 @@ thread_local! {
     static WIDTHS: std::cell::RefCell<Known<(Style, Size), f64>> = std::cell::RefCell::default();
     static CUTS: std::cell::RefCell<Known<Cut, Box<str>>> = std::cell::RefCell::default();
     static MEASURED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The families of fonts that code was asked for in.
+    static FAMILIES: std::cell::RefCell<Vec<Box<str>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// How many texts the system measured for the window so far.
@@ -224,15 +238,63 @@ impl<K: Eq + std::hash::Hash, V: Clone> Known<K, V> {
 
 impl Size {
     /// The styles as they are.
-    pub const USUAL: Size = Size(14);
+    pub const USUAL: Size = Size { points: 14, line: 16, family: 0, code: 1250 };
 
     pub fn of(points: u8) -> Size {
-        Size(points)
+        Size::USUAL.at(points)
+    }
+
+    /// The same as large as this.
+    pub fn at(self, points: u8) -> Size {
+        Size { points, ..self }
+    }
+
+    pub fn points(self) -> u8 {
+        self.points
+    }
+
+    /// The same with lines `line` tenths of their words high.
+    pub fn lined(self, line: u8) -> Size {
+        Size { line, ..self }
+    }
+
+    /// The same with its code in the font of a family, `points` large where
+    /// the words are 14.
+    pub fn coded(self, family: &str, points: f64) -> Size {
+        let family = FAMILIES.with_borrow_mut(|all| {
+            if family.eq_ignore_ascii_case(crate::settings::SYSTEM_FONT) {
+                return 0;
+            }
+            let at = all.iter().position(|one| **one == *family).unwrap_or_else(|| {
+                all.push(family.into());
+                all.len() - 1
+            });
+            u8::try_from(at + 1).unwrap_or(0)
+        });
+        Size { family, code: (points * 100.).round() as u16, ..self }
     }
 
     /// How many times as large as the styles are.
     pub fn by(self) -> f64 {
-        f64::from(self.0) / f64::from(Size::USUAL.0)
+        f64::from(self.points) / f64::from(Size::USUAL.points)
+    }
+
+    /// How many times as high as is usual a line of words is, and one of
+    /// code.
+    pub fn lines(self) -> (f64, f64) {
+        let line = f64::from(self.line) / f64::from(Size::USUAL.line);
+        (line, line * self.code())
+    }
+
+    /// How many times as large as is usual code is beside the words.
+    pub fn code(self) -> f64 {
+        f64::from(self.code) / f64::from(Size::USUAL.code)
+    }
+
+    /// The font of its code.
+    fn mono(self, size: f64) -> Option<Font> {
+        let named = FAMILIES.with_borrow(|all| usize::from(self.family).checked_sub(1).and_then(|at| Font::named(all.get(at)?, size).ok().flatten()));
+        named.or_else(|| Font::monospaced(size).ok())
     }
 
     pub fn hold(self) -> Held {
@@ -260,14 +322,14 @@ impl Style {
     }
 
     fn make(self, at: Size) -> Option<Font> {
-        let (size, weight) = self.font();
+        let (size, weight) = self.font_at(at);
         let size = size * at.by();
         match self {
             Style::Letter => Font::letter(size).ok(),
-            Style::Code | Style::Diff | Style::Mono => Font::monospaced(size).ok(),
-            Style::MonoStrong | Style::MonoItalic => {
-                let plain = Font::monospaced(size).ok()?;
-                plain.styled(self == Style::MonoStrong, self == Style::MonoItalic).or(Some(plain))
+            Style::Code | Style::Diff | Style::Mono | Style::Printed => at.mono(size),
+            Style::PrintedStrong | Style::PrintedItalic => {
+                let plain = at.mono(size)?;
+                plain.styled(self == Style::PrintedStrong, self == Style::PrintedItalic).or(Some(plain))
             }
             Style::Pill | Style::Count | Style::Age | Style::Figure | Style::Fold => Font::figures(size, weight).ok(),
             Style::Italic | Style::StrongItalic => Font::system(size, weight).ok()?.styled(self == Style::StrongItalic, true),
@@ -344,8 +406,13 @@ fn cut_at(text: &str, end: usize) -> Option<String> {
 pub(super) const BEFORE_A_CUT: [char; 9] = [' ', ',', ';', ':', '·', '-', '(', '.', '…'];
 
 impl Style {
-    /// Its size in points, and its weight.
+    /// Its size in points, and its weight, at the size held but for the one
+    /// factor all of it grows by.
     pub(super) fn font(self) -> (f64, f64) {
+        self.font_at(Size::now())
+    }
+
+    fn font_at(self, at: Size) -> (f64, f64) {
         let (size, weight) = match self {
             Style::Title => (13.0, 0.23),
             Style::Message => (12.0, 0.0),
@@ -359,7 +426,7 @@ impl Style {
             Style::Tab => (12.5, 0.23),
             Style::Helper => (11.5, 0.23),
             Style::Code => (11.0, 0.0),
-            Style::Diff => (12.5, 0.0),
+            Style::Diff => (12.5 * at.code(), 0.0),
             Style::Body => (14., 0.0),
             Style::Strong => (14., 0.32),
             Style::Task => (15., 0.0),
@@ -372,7 +439,8 @@ impl Style {
             Style::Quiet => (13.0, 0.0),
             Style::Italic => (14., 0.0),
             Style::StrongItalic => (14., 0.32),
-            Style::Mono | Style::MonoStrong | Style::MonoItalic => (12.0, 0.0),
+            Style::Mono => (12.0, 0.0),
+            Style::Printed | Style::PrintedStrong | Style::PrintedItalic => (12.0 * at.code(), 0.0),
             Style::Fold => (12.5, 0.1),
             Style::Figure => (12.0, 0.0),
             Style::Cell => (13.5, 0.0),

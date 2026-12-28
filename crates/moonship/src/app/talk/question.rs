@@ -975,7 +975,7 @@ impl Talk {
             // With Shift what shows the choice moves in its box.
             UP | DOWN | LEFT | RIGHT if shift && !command && held & modifiers::OPTION == 0 && !stands && a.moved.most != (0., 0.) => {
                 if !back {
-                    let by = |less: u16, more: u16| if key.code == less { preview::STEP } else if key.code == more { -preview::STEP } else { 0. };
+                    let by = |less: u16, more: u16| if key.code == less { preview::step() } else if key.code == more { -preview::step() } else { 0. };
                     a.moved.by(by(LEFT, RIGHT), by(UP, DOWN));
                 }
             }

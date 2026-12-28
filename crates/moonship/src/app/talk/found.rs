@@ -324,8 +324,8 @@ fn in_box(row: &Row, item: &Item, Matches { at, more }: Matches<'_>) -> Vec<Lit>
         // One that begins in the words over these is that line's.
         for (n, (from, to)) in at.iter().copied().enumerate().skip(first).take_while(|(_, (from, _))| *from < own.end).filter(|(_, (from, _))| *from >= base) {
             let letters = from.max(own.start) - own.start + line.set_in..to.min(own.end) - own.start + line.set_in;
-            let x = wide(Style::Mono, &line.text[..letters.start]);
-            let part = [13. + x, tops.line(k), wide(Style::Mono, &line.text[..letters.end]) - x, 18.];
+            let x = wide(Style::Printed, &line.text[..letters.start]);
+            let part = [13. + x, tops.line(k), wide(Style::Printed, &line.text[..letters.end]) - x, super::printed::row()];
             // What is not held of it was printed before what is.
             let nth = if base == came { n + more } else { n };
             match lits.last_mut().filter(|(lit, _)| lit.nth == nth) {
@@ -760,7 +760,7 @@ mod tests {
                             }
                             // In a box the very letters are lit.
                             if let Body::Box { lines, more, out } = &row.body {
-                                let (tops, cell) = (feed::Tops::of(lines, more.is_some(), *out), wide(Style::Mono, "0"));
+                                let (tops, cell) = (feed::Tops::of(lines, more.is_some(), *out), wide(Style::Printed, "0"));
                                 let letters = |[x, y, wide, _]: &[f64; 4]| {
                                     let line = &lines[(0..lines.len()).find(|k| tops.line(*k) == *y).unwrap()].text;
                                     line.chars().skip(((x - 13.) / cell).round() as usize).take((wide / cell).round() as usize).collect::<String>()

@@ -48,6 +48,7 @@ mod leads;
 mod lead;
 mod left_off;
 mod let_go;
+mod looks;
 pub(crate) mod pictures;
 mod line;
 #[cfg(test)]
@@ -125,7 +126,9 @@ pub(super) use sending::{held_in, key_named, key_signed, primary, send_held, sen
 pub(super) use sending::ByCommandReturn;
 #[cfg(test)]
 pub(super) use size::TextOf;
-pub(super) use size::{grown, set_text_size, zoom};
+pub(super) use size::{grown, set_reading, zoom};
+pub(super) use looks::set_contrast;
+pub use looks::{Looks, NAMES as LOOKS, Reads};
 pub(super) use view::{composer_face, set_widest};
 
 use crate::app::{
@@ -1464,6 +1467,7 @@ impl Talks {
 
     /// Draws each chat shown; where the caret of the one with the keys is.
     pub fn draw(&self, route: &Connection, bar: &Bar, theme: &Theme, p: &mut Paint<'_, '_>, keys: bool) -> Option<crate::app::sidebar::Rect> {
+        let theme = &looks::themed(theme);
         let shown: Vec<Shown> = self.shown(route, bar).copied().collect();
         let spin = bar.step();
         let mut caret = None;
@@ -1570,6 +1574,7 @@ impl Talks {
         if bar.panes().len() < 2 {
             return;
         }
+        let theme = &looks::themed(theme);
         for s in self.shown(route, bar) {
             if bar.selection() == Some(s.id) || !self.covers(route, bar, s.id) {
                 continue;

@@ -533,7 +533,7 @@ fn open(
     });
     let (settings, problems) = if begins { read_settings(&Settings::default()).unwrap_or_default() } else { (windows::settings(), Vec::new()) };
     super::talk::set_widest(settings.chat_width);
-    super::talk::set_text_size(settings.chat_text_size);
+    super::talk::set_reading(&settings);
     super::talk::set_send_with(settings.send_with);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar && begins;
@@ -1737,6 +1737,9 @@ impl Handler for Viewer {
         self.talks.sending_stays = self.settings.sending_stays;
         self.talks.in_front = self.in_front(view);
         self.talks.even = self.talks.in_front && self.turning && !native::less_motion();
+        if super::talk::set_contrast(self.settings.looks.contrast, native::more_contrast()) {
+            view.request_frame();
+        }
         self.take_page_quote(view);
         self.take_rows_quote(view);
         if let Some(bar) = &mut self.bar {
@@ -3259,7 +3262,7 @@ impl Viewer {
             bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
-        super::talk::set_text_size(settings.chat_text_size);
+        super::talk::set_reading(&settings);
         super::talk::set_send_with(settings.send_with);
         let updates = (settings.agent_updates == updater::Mode::Off) != (self.settings.agent_updates == updater::Mode::Off);
         // The Core of here does of itself what these say.

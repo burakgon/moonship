@@ -121,10 +121,10 @@ pub fn lay(notes: &[Note], (room, x): (f64, f64), y: &mut f64, laid: &mut Laid) 
         if k > 0 {
             *y += BETWEEN;
         }
-        let top = *y;
-        laid.decos.push(Deco::Part { x, y: top, width: name, height: HIGH, press: Press::new(Does::Back, note.at, &note.name) });
+        let (top, high) = (*y, text::high(HIGH));
+        laid.decos.push(Deco::Part { x, y: top, width: name, height: high, press: Press::new(Does::Back, note.at, &note.name) });
         text::put(&note.blocks, (room - name - AFTER).max(0.), x + name + AFTER, y, Ink::Secondary, laid);
-        *y = y.max(top + HIGH);
+        *y = y.max(top + high);
     }
 }
 

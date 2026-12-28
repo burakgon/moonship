@@ -215,6 +215,7 @@ methods! {
     fn open_url_in(url: Id) -> bool = Instance c"NSWorkspace" c"openURL:";
     fn select_file(path: Id, root: Id) -> bool = Instance c"NSWorkspace" c"selectFile:inFileViewerRootedAtPath:";
     fn should_reduce_motion() -> bool = Instance c"NSWorkspace" c"accessibilityDisplayShouldReduceMotion";
+    fn should_increase_contrast() -> bool = Instance c"NSWorkspace" c"accessibilityDisplayShouldIncreaseContrast";
     fn url_with_string(string: Id) -> Id = Class c"NSURL" c"URLWithString:";
     fn set_cursor() = Instance c"NSCursor" c"set";
     fn general_pasteboard() -> Id = Class c"NSPasteboard" c"generalPasteboard";
@@ -605,6 +606,14 @@ pub fn less_motion() -> bool {
     let Some(workspace) = crate::objc::class(c"NSWorkspace") else { return false };
     // SAFETY: the shared workspace lives as long as the process.
     unsafe { should_reduce_motion(shared_workspace(workspace)) }
+}
+
+/// Whether the person asked this computer for more contrast: System Settings
+/// › Accessibility › Display › Increase Contrast.
+pub fn more_contrast() -> bool {
+    let Some(workspace) = crate::objc::class(c"NSWorkspace") else { return false };
+    // SAFETY: the shared workspace lives as long as the process.
+    unsafe { should_increase_contrast(shared_workspace(workspace)) }
 }
 
 /// The names of the light and dark appearances: `NSAppearanceNameAqua`

@@ -136,6 +136,52 @@ fn the_chats_text_is_as_large_as_settings_say_and_ends_at_twenty() {
     is_large(&mut app, &id, usual, 11.);
 }
 
+/// How the chats read is set beside how large they are: with each press the
+/// lines, the words' contrast and the code of a chat that is open are others
+/// at once.
+#[test]
+fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
+    let host = Client::new();
+    set(&host, "chat-text-size = 14\n");
+    play(&host, DONE);
+    let mut app = opened(&host);
+    let file = || std::fs::read_to_string(host.0.join("config/settings")).unwrap();
+    app.click("talk-fold i2");
+    app.click("talk-step i4");
+    see(&mut app, "\ntalk-box i4 ");
+    let high = |app: &mut App, name: &str| rect_of(&app.scene(), &format!("{name} "))[3];
+    let (words, code) = (high(&mut app, "talk-text i5"), high(&mut app, "talk-box i4"));
+    app.ask("settings chat");
+    for (name, value) in [("chat-line-height", "1.6"), ("chat-contrast", "100%"), ("chat-code-size", "12.5")] {
+        see(&mut app, &format!("\nsetting-row {} ", name.trim_start_matches("chat-")));
+        assert!(app.scene().contains(value), "{value} of {name} in {}", app.scene());
+    }
+    app.click("setting chat-line-height-more");
+    until(|| file().ends_with("\nchat-line-height = 1.7\n"));
+    until(|| high(&mut app, "talk-text i5") > words);
+    app.click("setting chat-line-height-less");
+    until(|| file().ends_with("\nchat-line-height = 1.6\n"));
+    until(|| high(&mut app, "talk-text i5") == words && high(&mut app, "talk-box i4") == code);
+    app.click("setting chat-code-size-more");
+    until(|| file().ends_with("\nchat-code-size = 13\n"));
+    until(|| high(&mut app, "talk-box i4") > code);
+    // As large as is usual beside the words it grows with them again.
+    app.click("setting chat-code-size-less");
+    until(|| file().ends_with("\nchat-code-size = automatic\n"));
+    until(|| high(&mut app, "talk-box i4") == code);
+    app.click("setting chat-contrast-less");
+    until(|| file().ends_with("\nchat-contrast = 90\n"));
+    see(&mut app, "90%");
+    app.click("setting chat-code-font");
+    see(&mut app, "Same as Terminal");
+    app.ask("key 53");
+    // One there is not is said under its row, and nothing changes.
+    set(&host, "chat-text-size = 14\nchat-line-height = 9\n");
+    see(&mut app, "\nsetting-says line-height ");
+    assert!(app.scene().contains("chat-line-height is a number from 1.3 to 2.2"), "{}", app.scene());
+    assert_eq!(high(&mut app, "talk-text i5"), words);
+}
+
 /// A press falls on what is drawn there at the smallest and the largest
 /// size: a word of an answer, found where the scene says it stands, and the
 /// message's field.

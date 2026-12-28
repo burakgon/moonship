@@ -104,12 +104,13 @@ impl Tops {
         let ran = lines.iter().take_while(|line| matches!(line.sign, RAN | CUT)).count();
         let gap = if ran > 0 && (more || lines.len() > ran) { RAN_GAP } else { 0. };
         let first = side == Some(Side::Beginning);
-        Tops { ran, gap, more: 10. + 18. * if first { lines.len() } else { ran } as f64 + gap, over: more && !first }
+        Tops { ran, gap, more: 10. + printed::row() * if first { lines.len() } else { ran } as f64 + gap, over: more && !first }
     }
 
     /// Where line `k` is.
     pub fn line(&self, k: usize) -> f64 {
-        10. + 18. * k as f64 + if k >= self.ran { self.gap + if self.over { 18. } else { 0. } } else { 0. }
+        let row = printed::row();
+        10. + row * k as f64 + if k >= self.ran { self.gap + if self.over { row } else { 0. } } else { 0. }
     }
 }
 
@@ -119,7 +120,7 @@ impl Tops {
 pub fn in_box(row: &Row, y: f64) -> Option<Act> {
     let Body::Box { lines, more, out } = &row.body else { return None };
     let tops = Tops::of(lines, more.is_some(), *out);
-    let on = |top: f64| (top..top + 18.).contains(&y);
+    let on = |top: f64| (top..top + printed::row()).contains(&y);
     if more.is_some() && on(tops.more) {
         return row.act.clone();
     }
@@ -259,7 +260,7 @@ impl<'a> Builder<'a> {
         let fit = self.opened.out.get(&item.id).copied().unwrap_or(FIT);
         let of = Of { rev: item.rev, width: (width * 4.).round() as i64, size: Size::now(), fit, ran: ran.is_some(), whole, prints };
         let Made { lines, more, side, brings } = self.kept(item, 1, of, || made(item, width, ran, whole, fit, prints));
-        let height = 20. + Tops::of(&lines, more.is_some(), side).gap + 18. * (lines.len() + usize::from(more.is_some())) as f64;
+        let height = 20. + Tops::of(&lines, more.is_some(), side).gap + printed::row() * (lines.len() + usize::from(more.is_some())) as f64;
         self.y += 5.;
         self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, out: side }, brings.then(|| Act::Out(item.id.clone())));
         self.y += 7.;

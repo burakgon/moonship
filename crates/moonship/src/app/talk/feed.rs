@@ -479,7 +479,7 @@ const FOLDED_TEXT: f64 = 620.;
 fn code_lines(code: &str, room: f64) -> Vec<BoxLine> {
     let (mut rows, mut from) = (vec![], 0);
     for line in code.split('\n') {
-        for (k, text) in text::wrap_code(line, Style::Mono, room - 26.).into_iter().enumerate() {
+        for (k, text) in text::wrap_code(line, Style::Printed, room - 26.).into_iter().enumerate() {
             let row = BoxLine { text, at: from, set_in: if k > 0 { 2 } else { 0 }, ..BoxLine::default() };
             from = row.own().end;
             rows.push(row);
@@ -1630,7 +1630,7 @@ impl<'a> Builder<'a> {
                 } else if open {
                     let room = width - indent - 25.;
                     let lines: Rc<[BoxLine]> = code_lines(&text::as_is(whole), room).into();
-                    let height = 20. + lines.len() as f64 * 18.;
+                    let height = 20. + lines.len() as f64 * printed::row();
                     self.y += 5.;
                     self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more: None, out: None }, None);
                     self.y += 7.;
@@ -1853,7 +1853,7 @@ impl<'a> Builder<'a> {
         // it, until it ends or is opened.
         if spins && verb == "run" && !open && prints {
             let lines = self.last_printed(item, width - indent - 51.);
-            let height = 20. + lines.len() as f64 * 18.;
+            let height = 20. + lines.len() as f64 * printed::row();
             self.y += 4.;
             self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, out: None }, Some(Act::Step(item.id.clone())));
             self.y += 6.;

@@ -208,7 +208,7 @@ impl Told {
         let c = &t.chrome;
         let px = |v: f64| (v * frame.scale).round() as i32;
         let high = px(self.high());
-        p.sized(Rect { x, y, width: px(15.), height: px(LOOK.line + 2. * TOP) }, self.icon, 15., c.tertiary);
+        p.sized(Rect { x, y, width: px(15.), height: px(text::high(LOOK.line) + 2. * TOP) }, self.icon, 15., c.tertiary);
         text::paint(&self.laid, p, t, x + px(TOLD), y + px(TOP), frame.feed, (None, None), &[]);
         if let Some((left, part)) = self.bar {
             let bar = Rect { x: x + px(left), y: y + (high - px(BAR.1)) / 2, width: px(BAR.0), height: px(BAR.1) };

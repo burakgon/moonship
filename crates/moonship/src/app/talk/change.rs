@@ -23,10 +23,9 @@ use std::ops::Range;
 /// were asked for: what is longer is read in Changes.
 const FIRST: usize = 400;
 const MOST: usize = 5000;
-const STYLE: Style = Style::Mono;
-/// How high a row is, the room between two places of a file, and that of a
-/// name over what is its.
-const ROW: f64 = 19.;
+const STYLE: Style = Style::Printed;
+/// The room between two places of a file, and that of a name over what is
+/// its.
 const GAP: f64 = 11.;
 const NAME: f64 = 28.;
 /// The edge of the box.
@@ -36,6 +35,11 @@ const EDGE: f64 = 1.;
 const NUMBERS: f64 = 32.;
 const SIGN: f64 = 12.;
 const WORDS: f64 = 26.;
+/// How high a row is.
+fn high() -> f64 {
+    text::high_code(19.)
+}
+
 /// How high the line is that brings the rest.
 pub const REST: f64 = 26.;
 
@@ -222,7 +226,7 @@ impl Sheet {
         let (mut from, mut ink, top) = (0, 0, self.y);
         for end in ends {
             let goes_on = from > 0;
-            let mut row = Line { x: self.left, y: self.y, height: ROW, goes_on: goes_on.then_some(0), ..Line::default() };
+            let mut row = Line { x: self.left, y: self.y, height: high(), goes_on: goes_on.then_some(0), ..Line::default() };
             let mut x = if goes_on { rows.indent } else { 0. };
             let mut at = from;
             while at < end {
@@ -243,7 +247,7 @@ impl Sheet {
                 }
             }
             self.laid.lines.push(row);
-            self.y += ROW;
+            self.y += high();
             self.left_over -= 1;
             from = end;
         }
@@ -491,10 +495,10 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, r: Rect, clip: Rect)
     let y = |points: f64| r.y + (points * p.scale).round() as i32;
     let (grounds, changed): (Vec<_>, Vec<_>) = (
         beside.grounds.iter().map(|&(from, to, came)| (y(from), y(to), came)).filter(|&(from, to, _)| seen(from, to)).collect(),
-        beside.changed.iter().map(|&(row, from, to, came)| (y(laid.lines[row].y), y(laid.lines[row].y + ROW), from, to, came)).filter(|&(top, foot, ..)| seen(top, foot)).collect(),
+        beside.changed.iter().map(|&(row, from, to, came)| (y(laid.lines[row].y), y(laid.lines[row].y + high()), from, to, came)).filter(|&(top, foot, ..)| seen(top, foot)).collect(),
     );
     let gaps: Vec<i32> = beside.gaps.iter().map(|&at| y(at)).filter(|&at| seen(at, at)).collect();
-    let numbers: Vec<_> = beside.lines.iter().map(|&(row, number, sign)| (y(laid.lines[row].y), number, sign)).filter(|&(top, ..)| seen(top, top + p.px(ROW))).collect();
+    let numbers: Vec<_> = beside.lines.iter().map(|&(row, number, sign)| (y(laid.lines[row].y), number, sign)).filter(|&(top, ..)| seen(top, top + p.px(high()))).collect();
     for (from, to, came) in grounds {
         p.fill(text::in_sight(Rect { y: from, height: to - from, ..inner }, clip, 0), 0., tint(ink(came), 0x24));
     }
@@ -506,7 +510,7 @@ pub fn paint(laid: &Laid, p: &mut Paint<'_, '_>, t: &Theme, r: Rect, clip: Rect)
         p.fill(Rect { y: at, height: 1, ..inner }, 0., c.rule);
     }
     for (top, number, sign) in numbers {
-        let row = Rect { y: top, height: p.px(ROW), ..inner };
+        let row = Rect { y: top, height: p.px(high()), ..inner };
         if let Some(number) = number {
             p.text(Rect { width: p.px(beside.numbers), ..row }, &number.to_string(), STYLE, Align::End, c.tertiary);
         }
@@ -577,7 +581,7 @@ mod tests {
             // The words are all there, and a row that goes on says so.
             let whole = laid.lines.iter().zip(&rows).fold(String::new(), |all, (line, (_, text))| all + if line.goes_on.is_none() { "\n" } else { "" } + text);
             assert_eq!(whole, format!("\n{words}\n{wide}\n{}", "x".repeat(300)));
-            assert_eq!(laid.height, EDGE + rows.len() as f64 * ROW + EDGE);
+            assert_eq!(laid.height, EDGE + rows.len() as f64 * high() + EDGE);
             // Broken after a word where there is one near, and else where the
             // row is full.
             let broken = laid.lines.iter().zip(&rows).skip(1).take_while(|(line, _)| line.goes_on.is_some()).count();
@@ -674,7 +678,7 @@ mod tests {
         }).collect();
         // One that is gone opens nothing.
         assert_eq!((beside.gaps.len(), named), (2, vec!["opens a.rs".to_owned(), "old.rs".into()]));
-        assert_eq!(laid.height, 2. * EDGE + 4. * ROW + GAP + 2. * NAME);
+        assert_eq!(laid.height, 2. * EDGE + 4. * high() + GAP + 2. * NAME);
         // Alone, its name is on the step's own line.
         assert!(super::laid(&added(2), "a.txt", 600., false).decos.is_empty());
     }

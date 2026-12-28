@@ -613,7 +613,7 @@ pub fn rows(command: &str, width: f64) -> Vec<Pieces> {
         from += line.len() + 1;
         let shown: Vec<(String, Ink)> = pieces.into_iter().map(|(words, ink)| (text::as_is(&words.replace('\t', "    ")), ink)).collect();
         let (sign, ink) = if rows.is_empty() { ("$ ", Ink::Tertiary) } else { ("  ", Ink::Label) };
-        rows.extend(text::wrap_pieces(std::iter::once((sign, ink)).chain(shown.iter().map(|(words, ink)| (words.as_str(), *ink))), Ink::Label, Style::Mono, width, usize::MAX));
+        rows.extend(text::wrap_pieces(std::iter::once((sign, ink)).chain(shown.iter().map(|(words, ink)| (words.as_str(), *ink))), Ink::Label, Style::Printed, width, usize::MAX));
     }
     rows
 }
@@ -623,11 +623,11 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, row: &Pieces, r: Rect) {
     let mut at = 0.;
     for (words, ink) in row {
         let x = r.x + p.px(at);
-        at += text::wide(Style::Mono, words);
+        at += text::wide(Style::Printed, words);
         if x >= r.x + r.width {
             break;
         }
-        p.text(Rect { x, width: r.x + r.width - x, ..r }, words, Style::Mono, Align::Start, ink.rgb(t));
+        p.text(Rect { x, width: r.x + r.width - x, ..r }, words, Style::Printed, Align::Start, ink.rgb(t));
     }
 }
 
@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn a_command_stands_behind_the_sign_of_a_shell_and_goes_on_a_little_in() {
-        let read = |command: &str, letters: usize| rows(command, text::wide(Style::Mono, &"0".repeat(letters))).iter().map(|row| row.iter().map(|(words, _)| words.as_str()).collect::<String>()).collect::<Vec<_>>();
+        let read = |command: &str, letters: usize| rows(command, text::wide(Style::Printed, &"0".repeat(letters))).iter().map(|row| row.iter().map(|(words, _)| words.as_str()).collect::<String>()).collect::<Vec<_>>();
         assert_eq!(read("npm test -- src/search.test.ts\n\techo a\u{202e}", 24), ["$ npm test -- src/search", "  .test.ts", "      echo a‹U+202E›"]);
     }
 }

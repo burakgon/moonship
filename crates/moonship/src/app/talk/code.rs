@@ -25,6 +25,10 @@ const FOOT: f64 = 12.;
 pub const SIDE: f64 = 14.;
 const LINE: f64 = 19.;
 
+fn row() -> f64 {
+    text::high_code(LINE)
+}
+
 /// How wide a block is at least where it is as wide as its lines, for what
 /// stands in its head; and the room in that beside the name of a file.
 pub const NARROWEST: f64 = 240.;
@@ -208,11 +212,11 @@ pub fn block(fence: &Fence<'_>, beside: Beside<'_>, (room, x, ink): (f64, f64, I
         laid.heads.truncate(within);
         *y += 2.;
     } else if whole {
-        laid.pans.push(Pan { x: left - BEYOND, y: *y, height: LINE * lines.len() as f64, width: longest + 2. * BEYOND, room: inner + 2. * BEYOND, boxed: true });
+        laid.pans.push(Pan { x: left - BEYOND, y: *y, height: row() * lines.len() as f64, width: longest + 2. * BEYOND, room: inner + 2. * BEYOND, boxed: true });
         let pan = laid.pans.len() as u8;
         for line in &lines {
             laid.lines.push(line.whole(left, *y, pan));
-            *y += LINE;
+            *y += row();
         }
     } else {
         // It counts among those that move, so that the others keep how far
@@ -275,7 +279,7 @@ impl Coded {
 
     /// The line as it is, which moves sideways with the others of its block.
     fn whole(&self, x: f64, y: f64, pan: u8) -> Line {
-        let mut line = Line { x, y, height: LINE, pan, ..Line::default() };
+        let mut line = Line { x, y, height: row(), pan, ..Line::default() };
         let mut at = 0.;
         for (range, tone) in &self.words {
             let mut from = range.start;
@@ -294,7 +298,7 @@ impl Coded {
     /// letters in.
     fn wrapped(&self, x: f64, inner: f64, y: &mut f64, out: &mut Vec<Line>) {
         let indent = 2. * wide(Style::Diff, "0000000000") / 10.;
-        let new = |y: f64| Line { x, y, height: LINE, ..Line::default() };
+        let new = |y: f64| Line { x, y, height: row(), ..Line::default() };
         let mut line = new(*y);
         let mut at = 0.;
         for (range, tone) in &self.words {
@@ -319,13 +323,13 @@ impl Coded {
                         start += fits;
                     }
                 }
-                *y += LINE;
+                *y += row();
                 out.push(std::mem::replace(&mut line, Line { goes_on: Some(0), ..new(*y) }));
                 at = indent;
             }
         }
         out.push(line);
-        *y += LINE;
+        *y += row();
     }
 }
 

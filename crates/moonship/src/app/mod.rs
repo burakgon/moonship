@@ -97,6 +97,7 @@ mod editors;
 
 use std::path::Path;
 
+pub(crate) use talk::{LOOKS, Looks};
 use glyphs::Glyphs;
 use desktop::font::Font;
 use desktop::graphics::Target;

@@ -324,11 +324,11 @@ const UNNAMED: &str = "Details";
 
 /// Lays a remark out: its bar, what it is, and its words under that.
 pub fn lay_callout(kind: Callout, blocks: &[Block], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
-    let top = *y;
+    let (top, high) = (*y, text::high(TITLE));
     let left = x + IN;
-    laid.decos.push(Deco::Sign { x: left, y: top + (TITLE - SIGN) / 2., side: SIGN, icon: kind.icon(), ink: Ink::Remark(kind) });
-    laid.decos.push(Deco::Word { x: left + AFTER, y: top, width: (room - IN - AFTER).max(0.), height: TITLE, text: kind.word().to_owned(), style: Style::Strong, ink: Ink::Remark(kind), align: Align::Start });
-    *y += TITLE;
+    laid.decos.push(Deco::Sign { x: left, y: top + (high - SIGN) / 2., side: SIGN, icon: kind.icon(), ink: Ink::Remark(kind) });
+    laid.decos.push(Deco::Word { x: left + AFTER, y: top, width: (room - IN - AFTER).max(0.), height: high, text: kind.word().to_owned(), style: Style::Strong, ink: Ink::Remark(kind), align: Align::Start });
+    *y += high;
     if !blocks.is_empty() {
         *y += UNDER;
         text::put(blocks, room - IN, left, y, ink, laid);
@@ -344,7 +344,7 @@ pub fn lay_folded((at, title, blocks, open): (usize, &[Span], &[Block], bool), (
     let left = x + AFTER;
     let words = (room - AFTER).max(0.);
     let look = text::Look { style: Style::Strong, line: TITLE, ink };
-    let height = if title.is_empty() { TITLE } else { text::paragraph(&laid.drawings.spans(title, look, words), look, words, left, top, &mut laid.lines) };
+    let height = if title.is_empty() { text::high(TITLE) } else { text::paragraph(&laid.drawings.spans(title, look, words), look, words, left, top, &mut laid.lines) };
     let open = laid.drawings.parts().is_none_or(|parts| parts.folds.get(&at).copied().unwrap_or(open));
     let said: String = title.iter().map(|span| span.text.as_str()).collect();
     laid.decos.push(Deco::Part { x, y: top, width: room, height, press: Press::new(if open { Does::Shut } else { Does::Open }, at, if said.is_empty() { UNNAMED } else { &said }) });

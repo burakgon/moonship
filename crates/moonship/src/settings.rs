@@ -51,7 +51,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 72] = [
+pub const NAMES: [&str; 76] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -77,6 +77,8 @@ pub const NAMES: [&str; 72] = [
     "window-picture", "window-picture-words",
     // How the names that an agent makes from what was said are written (0.52).
     "chat-names",
+    // How the words of the chats look beside their size (0.52): `app/talk/looks.rs`.
+    "chat-line-height", "chat-contrast", "chat-code-font", "chat-code-size",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -177,6 +179,19 @@ pub const SYSTEM_FONT: &str = "SF Mono";
 #[cfg(target_os = "linux")]
 pub const SYSTEM_FONT: &str = "monospace";
 
+/// Whether this computer has a font of a name whose letters are all as wide;
+/// what is wrong with it else.
+pub fn monospaced(name: &str) -> Result<(), String> {
+    if name.eq_ignore_ascii_case(SYSTEM_FONT) {
+        return Ok(());
+    }
+    match desktop::font::Font::named(name, crate::app::FONT_SIZE)? {
+        None => Err(format!("no font called {name:?} on this computer")),
+        Some(font) if !font.is_monospaced() => Err(format!("{name} is not monospaced: a Terminal's letters must all be as wide")),
+        Some(_) => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// The theme while macOS's appearance is light, and while it is dark.
@@ -234,6 +249,8 @@ pub struct Settings {
     /// How large a chat's words are, in points: all of the chat grows with
     /// them, its column too.
     pub chat_text_size: u8,
+    /// How else they look, and the code among them (0.52).
+    pub looks: crate::app::Looks,
     /// What sends what is written in a chat.
     pub send_with: SendWith,
     /// Whether Return in a chat whose agent works makes the message wait
@@ -307,6 +324,7 @@ impl Default for Settings {
             new_work_place: String::new(),
             chat_width: 720.,
             chat_text_size: 14,
+            looks: Default::default(),
             send_with: SendWith::Return,
             return_waits: false,
             sending_stays: false,
@@ -372,13 +390,7 @@ impl Settings {
                 })?;
             }
             "font" => {
-                if !value.eq_ignore_ascii_case(SYSTEM_FONT) {
-                    match desktop::font::Font::named(value, crate::app::FONT_SIZE)? {
-                        None => return Err(format!("no font called {value:?} on this computer")),
-                        Some(font) if !font.is_monospaced() => return Err(format!("{value} is not monospaced: a Terminal's letters must all be as wide")),
-                        Some(_) => {}
-                    }
-                }
+                monospaced(value)?;
                 self.font = value.into();
             }
             "font-size" => {
@@ -526,6 +538,7 @@ impl Settings {
                 let (least, most) = (CHAT_TEXT_SIZES.start(), CHAT_TEXT_SIZES.end());
                 self.chat_text_size = value.parse().ok().filter(|size| CHAT_TEXT_SIZES.contains(size)).ok_or_else(|| format!("chat-text-size is a whole number of points from {least} to {most}, not {value:?}"))?;
             }
+            _ if crate::app::LOOKS.contains(&name) => self.looks.take(name, value)?,
             "send-with" => {
                 self.send_with = SendWith::named(value).ok_or_else(|| {
                     let [first, second, third] = SendWith::ALL.map(SendWith::word);
@@ -614,6 +627,7 @@ impl Settings {
             "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
             "chat-width" => self.chat_width = now.chat_width,
             "chat-text-size" => self.chat_text_size = now.chat_text_size,
+            _ if crate::app::LOOKS.contains(&name) => self.looks.keep(name, &now.looks),
             "send-with" => self.send_with = now.send_with,
             "return-while-working" => self.return_waits = now.return_waits,
             "after-sending" => self.sending_stays = now.sending_stays,
@@ -700,6 +714,7 @@ impl fmt::Display for Settings {
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
         }
+        write!(f, "{}", self.looks)?;
         // Only where the screen stays on: a file of before reads the same.
         if self.awake_screen {
             writeln!(f, "awake-screen = on")?;

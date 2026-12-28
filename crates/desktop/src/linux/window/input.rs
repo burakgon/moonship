@@ -265,6 +265,11 @@ const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
 const SCHEME_DARK: i32 = 2;
 const SCHEME_LIGHT: i32 = 3;
+/// And whether it asks for more contrast, and for less motion.
+const CONTRAST: &CStr = c"gtk-interface-contrast";
+const CONTRAST_MORE: i32 = 2;
+const MOTION: &CStr = c"gtk-interface-reduced-motion";
+const MOTION_LESS: i32 = 1;
 
 thread_local! {
     /// What the desktop asks for, read while no Theme here overrides it.
@@ -287,6 +292,23 @@ unsafe fn string_setting(settings: Ptr, key: &CStr) -> String {
         let value = text(g_value_get_string(&v));
         g_value_unset(&mut v);
         value
+    }
+}
+
+/// What a setting that has a few values is at, where this GTK knows of it.
+unsafe fn choice(settings: Ptr, key: &CStr) -> Option<i32> {
+    if settings.is_null() {
+        return None;
+    }
+    let mut v = Value { kind: 0, data: [0; 2] };
+    unsafe {
+        if !has_setting(settings, key) {
+            return None;
+        }
+        g_object_get_property(settings, key.as_ptr(), &mut v);
+        let chosen = g_value_get_enum(&v);
+        g_value_unset(&mut v);
+        Some(chosen)
     }
 }
 
@@ -353,6 +375,14 @@ extern "C" fn system_theme_changed(settings: Ptr, _: Ptr, _: Ptr) {
     }
 }
 
+/// The desktop asks for more contrast, or no longer does: every window is
+/// told.
+extern "C" fn contrast_changed(_: Ptr, _: Ptr, _: Ptr) {
+    if !windows().is_empty() {
+        looks_changed();
+    }
+}
+
 /// The settings, told to say when the desktop changes its theme.
 fn settings() -> Ptr {
     let settings = unsafe { gtk_settings_get_default() };
@@ -370,6 +400,9 @@ fn settings() -> Ptr {
                     c"notify::gtk-interface-color-scheme",
                     system_theme_changed as *const (),
                 );
+            }
+            if has_setting(settings, CONTRAST) {
+                connect(settings, c"notify::gtk-interface-contrast", contrast_changed as *const ());
             }
         }
     }
@@ -1349,12 +1382,16 @@ pub(super) fn decoration_layout() -> String {
     unsafe { string_setting(settings, c"gtk-decoration-layout") }
 }
 
-/// Whether the person asked the desktop for less motion: its animations are
-/// turned off, GTK's `gtk-enable-animations`.
+/// Whether the person asked the desktop for less motion: by the setting for
+/// it (GTK 4.22), or by turning its animations off, GTK's
+/// `gtk-enable-animations`.
 pub(super) fn less_motion() -> bool {
     // SAFETY: GTK is initialized before a window asks.
     unsafe {
         let settings = gtk_settings_get_default();
+        if choice(settings, MOTION) == Some(MOTION_LESS) {
+            return true;
+        }
         if settings.is_null() || !has_setting(settings, c"gtk-enable-animations") {
             return false;
         }
@@ -1364,6 +1401,23 @@ pub(super) fn less_motion() -> bool {
         let moves = g_value_get_boolean(&v) != 0;
         g_value_unset(&mut v);
         !moves
+    }
+}
+
+/// Whether the person asked the desktop for more contrast: where GTK knows of
+/// that (4.20), else by its theme, which is one for that by name.
+pub(super) fn more_contrast() -> bool {
+    // SAFETY: GTK is initialized before a window asks.
+    unsafe {
+        let settings = gtk_settings_get_default();
+        if let Some(contrast) = choice(settings, CONTRAST) {
+            return contrast == CONTRAST_MORE;
+        }
+        if settings.is_null() || !has_setting(settings, c"gtk-theme-name") {
+            return false;
+        }
+        let theme = string_setting(settings, c"gtk-theme-name").to_lowercase();
+        theme.starts_with("highcontrast") || theme.contains("-hc")
     }
 }
 
