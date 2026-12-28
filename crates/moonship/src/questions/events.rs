@@ -77,6 +77,7 @@ pub(super) fn read(event: &Value) -> Option<Event> {
         provider: super::Provider::Codex,
         thread: sys::sha256(id.as_bytes()),
         change,
+        says: None,
     })
 }
 
@@ -130,6 +131,7 @@ pub(super) fn claude(event: &Value) -> Option<Event> {
         provider: super::Provider::Claude,
         thread: sys::sha256(id.as_bytes()),
         change,
+        says: None,
     })
 }
 

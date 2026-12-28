@@ -1,7 +1,10 @@
 //! Supplemental attention for a program that keeps working after asking
 //! for input. A local hook reports opaque keys, never the prompt or reply.
+//! A signal of an agent's own may say in words what the person is to do
+//! somewhere else ([`waits`]).
 mod events;
 mod setup;
+pub mod waits;
 pub use setup::{enabled, run};
 pub(crate) use setup::spec;
 
@@ -26,6 +29,9 @@ pub(super) enum Provider {
     Codex,
     Claude,
     Local,
+    /// The program that shows a Terminal's conversation as a chat, for what
+    /// is asked in that and the agent's own Status does not tell.
+    Chat,
 }
 impl Provider {
     fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -33,6 +39,7 @@ impl Provider {
             0 => Self::Codex,
             1 => Self::Claude,
             2 => Self::Local,
+            3 => Self::Chat,
             _ => return None,
         })
     }
@@ -43,9 +50,20 @@ pub struct Event {
     provider: Provider,
     thread: Key,
     change: Change,
+    /// What the person reads of it, where it says so. A Core of before 0.51
+    /// refuses such an event whole.
+    says: Option<waits::Says>,
 }
 
 impl Event {
+    /// Whether the program tells it that shows the conversation as a chat.
+    pub fn of_a_chat(&self) -> bool {
+        self.provider == Provider::Chat
+    }
+    /// Whether a command of its agent's tells it (`moonship signal`).
+    pub fn of_a_command(&self) -> bool {
+        self.provider == Provider::Local
+    }
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.provider as u32).bytes(&self.thread);
         match &self.change {
@@ -63,6 +81,9 @@ impl Event {
                     w.bytes(id);
                 }
             }
+        }
+        if let Some(says) = &self.says {
+            says.write(w);
         }
     }
     pub fn read(r: &mut Reader<'_>) -> Option<Self> {
@@ -87,10 +108,15 @@ impl Event {
             }
             _ => return None,
         };
+        let says = match r.0 {
+            [] => None,
+            _ => Some(waits::Says::read(r)?),
+        };
         Some(Self {
             provider,
             thread,
             change,
+            says,
         })
     }
 }
@@ -109,7 +135,7 @@ fn forward(provider: Provider, deadline: Instant) -> Option<()> {
     let event = match provider {
         Provider::Codex => events::read(&raw)?,
         Provider::Claude => events::claude(&raw)?,
-        Provider::Local => return None,
+        Provider::Local | Provider::Chat => return None,
     };
     let mut stream = crate::cli::connect_running().ok()??;
     let left = deadline
@@ -131,6 +157,9 @@ fn forward(provider: Provider, deadline: Instant) -> Option<()> {
 /// change this ancestry or assert a conversation on another machine.
 impl Event {
     pub fn source(&self, mut pid: Pid, top: Pid) -> Option<(Pid, u64)> {
+        if self.provider == Provider::Chat {
+            return Some((pid, sys::process(pid)?.started));
+        }
         pid = sys::process(pid)?.parent;
         for _ in 0..8 {
             if pid <= 1 {
@@ -140,7 +169,7 @@ impl Event {
             if match self.provider {
                 Provider::Codex => p.name == "codex",
                 Provider::Claude => matches!(p.name.as_str(), "claude" | "claude-code" | "node"),
-                Provider::Local => pid == top || !crate::core::SHELLS.contains(&p.name.as_str()),
+                Provider::Local | Provider::Chat => pid == top || !crate::core::SHELLS.contains(&p.name.as_str()),
             } {
                 return Some((pid, p.started));
             }
@@ -153,55 +182,6 @@ impl Event {
     }
 }
 
-/// Explicit reports from a local agent or plugin. Keep the ID opaque and
-/// stable across retries; a guessed Terminal number cannot target a sibling.
-pub fn signal(args: &[&str]) -> Result<(), String> {
-    const USAGE: &str = "use signal open <id> [count] or signal resolve <id> [item]. Use a unique opaque id and 1-based items";
-    let (open, key, n) = match args {
-        [action @ ("open" | "resolve"), key, tail @ ..] if tail.len() <= 1 => (
-            *action == "open",
-            *key,
-            tail.first()
-                .map(|x| x.parse::<usize>())
-                .transpose()
-                .map_err(|_| USAGE)?,
-        ),
-        _ => return Err(USAGE.into()),
-    };
-    if !(1..=128).contains(&key.len())
-        || !key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-:".contains(&b))
-        || n.is_some_and(|x| !(1..=MAX_ITEMS).contains(&x))
-    {
-        return Err(USAGE.into());
-    }
-    let key = format!("moonship.signal.v1:{key}");
-    let item = |n| sys::sha256(format!("{key}\0{n}").as_bytes());
-    let change = match (open, n) {
-        (true, n) => Change::Opened((1..=n.unwrap_or(1)).map(item).collect()),
-        (false, Some(i)) => Change::Submitted(vec![item(i)]),
-        (false, None) => Change::End,
-    };
-    let event = Event {
-        provider: Provider::Local,
-        thread: sys::sha256(key.as_bytes()),
-        change,
-    };
-    let id = std::env::var("MOONSHIP_TERMINAL")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .filter(|&id| id != 0)
-        .ok_or("run signal from the agent in its own Moonship Terminal")?;
-    match crate::cli::ask_running(&wire::Request::QuestionEvent { id, event })
-        .map_err(|e| e.to_string())?
-    {
-        Some(wire::Reply::Done) => Ok(()),
-        Some(wire::Reply::Failed { reason }) if reason != "malformed request" => Err(reason),
-        None => Err("there is no running Moonship Terminal".into()),
-        _ => Err("upgrade the running Moonship Core to use signal".into()),
-    }
-}
 /// Groups can overlap, even when an agent invokes another provider
 /// in the same Terminal. A turn ending retires only its own reminders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,6 +196,8 @@ struct Source {
 struct Pending {
     revision: u64,
     groups: BTreeMap<Source, BTreeSet<Key>>,
+    /// Of those that say what they wait for, the words.
+    says: waits::Words,
 }
 impl Pending {
     fn count(&self) -> usize {
@@ -239,6 +221,8 @@ pub struct Open {
     // questions. These digests refer to the originating process and item,
     // including across a Core handoff. They never go in the reboot file.
     closed: BTreeMap<u32, VecDeque<Key>>,
+    /// The last of those with words that ended, for who waits for that.
+    over: BTreeMap<u32, VecDeque<waits::Over>>,
 }
 impl Source {
     fn digest(self, item: Key) -> Key {
@@ -255,7 +239,7 @@ impl Source {
 
 impl Open {
     pub fn is_empty(&self) -> bool {
-        self.active.is_empty() && self.closed.is_empty()
+        self.active.is_empty() && self.closed.is_empty() && self.over.is_empty()
     }
     pub fn count(&self, id: u32) -> u32 {
         self.active.get(&id).map_or(0, |p| p.count() as u32)
@@ -274,6 +258,7 @@ impl Open {
     }
     pub fn clear(&mut self, id: u32) -> bool {
         self.closed.remove(&id);
+        self.over.remove(&id);
         self.active.remove(&id).is_some()
     }
     fn remember(&mut self, id: u32, key: Source, items: impl IntoIterator<Item = Key>) {
@@ -291,6 +276,9 @@ impl Open {
     }
     pub fn dismiss(&mut self, id: u32) {
         if let Some(p) = self.active.remove(&id) {
+            for says in p.says.into_values() {
+                self.ended(id, says, false);
+            }
             for (k, items) in p.groups {
                 self.remember(id, k, items);
             }
@@ -302,7 +290,12 @@ impl Open {
         };
         let n = p.groups.len();
         p.groups.retain(|k, _| k.pid != pid || k.started != started);
-        self.finish(id, n)
+        let gone: Vec<_> = p.says.extract_if(.., |k, _| !p.groups.contains_key(k)).collect();
+        let changed = self.finish(id, n);
+        for (_, says) in gone {
+            self.ended(id, says, false);
+        }
+        changed
     }
     fn finish(&mut self, id: u32, before: usize) -> bool {
         let p = self.active.get_mut(&id).unwrap();
@@ -336,7 +329,12 @@ impl Open {
                     .filter(|&item| closed.is_none_or(|v| !v.contains(&key.digest(item)))),
             );
             if items.len() == before {
-                return Ok(false);
+                // Told again in other words, it is still the same one.
+                let says = self.active.get_mut(&id).and_then(|p| p.says.get_mut(&key));
+                return Ok(match (says, event.says) {
+                    (Some(old), Some(new)) => old.reword(new),
+                    _ => false,
+                });
             }
             if old.map_or(0, Pending::count) + items.len() - before > MAX_ITEMS {
                 return Err(format!(
@@ -346,8 +344,12 @@ impl Open {
             let p = self.active.entry(id).or_insert_with(|| Pending {
                 revision: 0,
                 groups: BTreeMap::new(),
+                says: waits::Words::new(),
             });
             p.groups.insert(key, items);
+            if let Some(says) = event.says {
+                p.says.insert(key, says);
+            }
             p.changed();
             return Ok(true);
         }
@@ -366,19 +368,30 @@ impl Open {
             if retired.is_empty() {
                 return Ok(false);
             }
-            if items.is_empty() {
+            let says = if items.is_empty() {
                 p.groups.remove(&key);
+                let says = p.says.remove(&key);
                 self.finish(id, n);
+                says
             } else {
                 p.changed();
+                None
+            };
+            if let Some(says) = says {
+                self.ended(id, says, false);
             }
             self.remember(id, key, retired);
             return Ok(true);
         }
+        let says = p.says.remove(&key);
         if let Some(retired) = p.groups.remove(&key) {
             self.remember(id, key, retired);
         }
-        Ok(self.finish(id, n))
+        let changed = self.finish(id, n);
+        if let Some(says) = says {
+            self.ended(id, says, false);
+        }
+        Ok(changed)
     }
     pub fn write(&self, w: &mut Writer) {
         w.u32(self.active.len() as u32);
@@ -431,11 +444,12 @@ impl Open {
                     return None;
                 }
             }
-            if out
-                .active
-                .insert(id, Pending { revision, groups })
-                .is_some()
-            {
+            let pending = Pending {
+                revision,
+                groups,
+                says: waits::Words::new(),
+            };
+            if out.active.insert(id, pending).is_some() {
                 return None;
             }
         }
@@ -474,6 +488,7 @@ mod tests {
                 provider: Provider::Local,
                 thread: [6; 32],
                 change: Change::Opened(vec![[7; 32]]),
+                says: None,
             };
             assert!(layout.questions.apply(8, 11, 17, input).unwrap());
             layout.new_questions(8, first);
@@ -494,6 +509,7 @@ mod tests {
             provider,
             thread: [4; 32],
             change,
+            says: None,
         };
         for source in [Provider::Codex, Provider::Claude, Provider::Local] {
             assert!(
@@ -540,11 +556,13 @@ mod tests {
             provider: Provider::Local,
             thread: [3; 32],
             change: Change::Opened(vec![[4; 32], [5; 32]]),
+            says: None,
         };
         let answer = || Event {
             provider: Provider::Local,
             thread: [3; 32],
             change: Change::Submitted(vec![[5; 32]]),
+            says: None,
         };
         assert!(layout.questions.apply(8, 3, 12, added()).unwrap());
         assert!(!layout.questions.apply(8, 3, 12, added()).unwrap());
@@ -572,7 +590,8 @@ mod tests {
                     Event {
                         provider: Provider::Local,
                         thread: [6; 32],
-                        change: Change::End
+                        change: Change::End,
+                        says: None
                     }
                 )
                 .unwrap()
@@ -587,7 +606,8 @@ mod tests {
                     Event {
                         provider: Provider::Local,
                         thread: [3; 32],
-                        change: Change::End
+                        change: Change::End,
+                        says: None
                     }
                 )
                 .unwrap()

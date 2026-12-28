@@ -153,6 +153,30 @@ may keep working with open questions. In `moonship agents --json` check
 openAsyncQuestions alongside status. Return to the original interactive
 program for these. Use the inbox for tracked Helpers.
 
+## Keys, and what the user does elsewhere
+
+Never ask for a key, a token or a password in the conversation, and never
+print one. The user gives it on a private card, beside what you say of it:
+
+    moonship secret ask "npm token" --why "to publish orbit"
+
+It prints the path of a file with the key, which is gone after a day. Read
+it inside a command, as `NPM_TOKEN="$(cat "$path")"`. `declined` is a no:
+say what cannot be done without it and go on with the rest. Run it again
+with the same words where it was ended while it waited. For several keys,
+a link or a longer wait see `moonship secret help`.
+
+When the user has to do something elsewhere, such as signing in at a page,
+reading a code from a phone or allowing it in another program, say so over
+their message field. Their Done ends the second command: run that in the
+background, and go on with what needs none of it.
+
+    moonship signal open release-742 --says "Sign in at App Store Connect" --url https://appstoreconnect.apple.com
+    moonship signal wait release-742
+
+Use a fresh id each time, and `moonship signal resolve release-742` once
+you see for yourself that it is done.
+
 ## Where you are
 
 Moonship gives every program in its Terminals `MOONSHIP_TERMINAL`, the id
@@ -762,6 +786,9 @@ Keep tracking open work. Report questions only the user can answer.
 Agents you did not start may work in other projects. `moonship agents --json`
 tells each one's. Leave them alone unless the user names one.
 Use `moonship open -- <command>...` for a separate interactive program.
+Never ask for a key or a password in words. `moonship secret ask \"npm token\"
+--why \"to publish\"` asks on a private card and prints a file's path. For what
+the user does elsewhere, as a sign-in, see `moonship capabilities signals`.
 {ports}{repositories}
 For web links and local web apps, use `moonship browser open <url>`
 to open Chromium inside Moonship. All agents can use all tabs. To work

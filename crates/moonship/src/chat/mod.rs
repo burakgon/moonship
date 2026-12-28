@@ -49,6 +49,8 @@ mod play;
 pub(crate) mod printed;
 pub(crate) mod pulls;
 pub(crate) mod ran;
+/// Keys and passwords given beside a conversation (0.51).
+pub(crate) mod secrets;
 pub(crate) mod several;
 mod show;
 /// Why a message was not sent, as it is shown (0.29).
@@ -333,14 +335,26 @@ fn item_id(id: &str) -> bool {
 pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     let _ = std::thread::Builder::new().name("chat-sweep".into()).spawn(move || {
         trust::settle();
-        loop {
-            let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
-            journal::sweep(&saved);
-            crate::conversations::moved::sweep();
-            visuals::sweep();
-            std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+        for hour in (0..24).cycle() {
+            if hour == 0 {
+                let saved = restore.as_deref().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+                journal::sweep(&saved);
+                crate::conversations::moved::sweep();
+                visuals::sweep();
+            }
+            // Of keys, those a day old.
+            if let Some(runtime) = secrets::runtime() {
+                secrets::sweep(&runtime, std::time::SystemTime::now());
+            }
+            std::thread::sleep(Duration::from_secs(60 * 60));
         }
     });
+}
+
+/// The Core's word to the chat in Terminal `terminal`, where one is shown,
+/// that it knows something else of the conversation there now.
+pub fn stirs(terminal: u32) {
+    host::around::stirs(terminal);
 }
 
 /// Whether the process `peer` of a socket speaks for a program, as this

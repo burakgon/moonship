@@ -458,9 +458,10 @@ impl Talk {
     }
 
     /// Whether the keys write elsewhere than in the message: words of one's
-    /// own for a question, or a note on a plan. Neither takes files.
+    /// own for a question, a note on a plan, or a key the agent asks for. None
+    /// takes files.
     pub fn writes_apart(&self) -> bool {
-        self.writes_note() || self.writing_own()
+        self.writes_note() || self.writing_own() || self.types_on_card()
     }
 
     /// Whether the field shows a message, one that stands there or one that

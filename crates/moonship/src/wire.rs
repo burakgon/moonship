@@ -396,6 +396,12 @@ pub enum Request {
     /// Sound for a hearing: float32 little-endian samples at 16 kHz, one
     /// channel, at most 1 MiB; none is the stop.
     HearSound(Vec<u8>),
+    /// What the Core knows of the conversation in Terminal `id` that its
+    /// agent does not tell in it (0.51), for the program that shows it as a
+    /// chat: with no words, `Text` with `{"waits":[…]}`, what the person is to
+    /// do elsewhere; `stands ID`, how that signal stands (`open`, `done`,
+    /// `resolved`, `unknown`); `done ID`, that they did it.
+    Around { id: u32, words: Vec<String> },
     /// Begin the far end of a Bridge on this very connection, in the login
     /// this Core is of (0.41.1, ADR-0067): asked by the one that began in the
     /// background of a Mac, which carries bytes from then on. `told` is what
@@ -510,6 +516,10 @@ pub struct Facts {
     /// Outstanding non-blocking prompts. Distinct from the OSC 7501 state.
     pub questions: u32,
     pub question_revision: u64,
+    /// What the newest of them says that it is for, where it says so; and
+    /// whether the person is to do that elsewhere, not to answer it here.
+    pub asks_for: String,
+    pub elsewhere: bool,
     /// How its agent stands with sleep: 0 where there is no such thing, or
     /// one of `asleep::CAN` and those after it.
     pub sleep: u32,
@@ -529,8 +539,15 @@ impl Facts {
         if self.status == "blocked" && matches!(self.kind.as_str(), "permission" | "auth") {
             &self.kind
         } else if self.questions > 0 && self.exited.is_none() {
-            "question"
+            if self.elsewhere { "waits" } else { "question" }
         } else { &self.kind }
+    }
+
+    /// What is said of the attention it needs: what its question says that it
+    /// is for, else what its agent last said.
+    pub fn attention_message(&self) -> &str {
+        let of_a_question = matches!(self.attention_kind(), "waits" | "question") && !self.asks_for.is_empty();
+        if of_a_question && self.status != "blocked" { &self.asks_for } else { &self.message }
     }
 
     /// What the Agent here calls itself, by the name of its program: Claude
@@ -561,6 +578,8 @@ impl Facts {
         w.str(&self.name);
         if self.conversation || self.questions > 0 { w.u32(self.conversation.into()); }
         if self.questions > 0 { w.u32(self.questions).u64(self.question_revision); }
+        // Every reader of before leaves what stands behind those unread.
+        if self.questions > 0 && !self.asks_for.is_empty() { w.u32(self.elsewhere.into()).str(&self.asks_for); }
     }
 
     /// Reads the fields this version knows, and leaves the rest unread.
@@ -592,6 +611,8 @@ impl Facts {
             conversation: r.u32() == Some(1),
             questions: r.u32().unwrap_or_default(),
             question_revision: r.u64().unwrap_or_default(),
+            elsewhere: r.u32() == Some(1),
+            asks_for: r.str().unwrap_or_default(),
             sleep,
             sleep_says,
         })
@@ -665,6 +686,7 @@ impl Request {
     pub const BROWSER_TAG: u8 = 76;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
+    pub const AROUND_TAG: u8 = 150;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -736,6 +758,7 @@ impl Request {
             Request::Browser { words, payload } => w.tag(Self::BROWSER_TAG).strs(words).bytes(payload),
             Request::Hear(words) => w.tag(Self::HEAR_TAG).strs(words),
             Request::HearSound(bytes) => w.tag(Self::HEAR_SOUND_TAG).bytes(bytes),
+            Request::Around { id, words } => w.tag(Self::AROUND_TAG).u32(*id).strs(words),
             Request::Present { id, size, intent } => {
                 w.tag(Self::PRESENT_TAG).u32(*id);
                 if let Some(size) = size {
@@ -904,6 +927,7 @@ impl Request {
             Self::BROWSER_TAG => Request::Browser { words: r.strs()?, payload: r.bytes()?.to_vec() },
             Self::HEAR_TAG => Request::Hear(r.strs()?),
             Self::HEAR_SOUND_TAG => Request::HearSound(r.bytes()?.to_vec()),
+            Self::AROUND_TAG => Request::Around { id: r.u32()?, words: r.strs()? },
             Self::PRESENT_TAG => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1427,6 +1451,7 @@ mod tests {
             (76, Request::Browser { words: vec!["answer".into(), "3".into(), "0".into()], payload: b"\x89PNG".to_vec() }),
             (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),
             (141, Request::HearSound(vec![0, 0, 128, 63])),
+            (150, Request::Around { id: 7, words: vec!["done".into(), "form-742".into()] }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),
@@ -1482,6 +1507,8 @@ mod tests {
             conversation: false,
             questions: 0,
             question_revision: 0,
+            asks_for: String::new(),
+            elsewhere: false,
             sleep: 0,
             sleep_says: String::new(),
         };
@@ -1490,7 +1517,20 @@ mod tests {
         let questions = Facts { questions: 2, question_revision: 0x1_ffff_ffff, ..facts.clone() };
         let now = Reply::Facts(questions.clone()).encode();
         assert_eq!(&now[4..encoded.len()], &encoded[4..]);
-        assert_eq!(Reply::decode(&now[4..]), Some(Reply::Facts(questions)));
+        assert_eq!(Reply::decode(&now[4..]), Some(Reply::Facts(questions.clone())));
+        // What one says that it is for stands behind that, for the readers
+        // that know it.
+        let words = Facts { asks_for: "Sign in at App Store Connect".into(), elsewhere: true, ..questions };
+        let told = Reply::Facts(words.clone()).encode();
+        assert_eq!(&told[4..now.len()], &now[4..]);
+        assert_eq!(Reply::decode(&told[4..]), Some(Reply::Facts(words.clone())));
+        assert_eq!((words.attention_kind(), words.attention_message()), ("waits", "Sign in at App Store Connect"));
+        assert_eq!(as_a_phone_of_before(&told), Some(("working".into(), String::new(), "Reading".into())));
+        let asked = Facts { elsewhere: false, ..words.clone() };
+        assert_eq!((asked.attention_kind(), asked.attention_message()), ("question", "Sign in at App Store Connect"));
+        // What blocks the agent itself comes first.
+        let blocked = Facts { status: "blocked".into(), kind: "permission".into(), message: "Run ls?".into(), ..words };
+        assert_eq!((blocked.attention_kind(), blocked.attention_message()), ("permission", "Run ls?"));
         // An older Core's Facts end where `folder` does: read the same,
         // with no name; one older still ends where `inferred` does, and
         // tells no folder either.

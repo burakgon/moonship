@@ -377,6 +377,10 @@ pub struct Talk {
     pub(super) card_folders: Vec<(Rect, String, String)>,
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
+    /// What is typed on a card that asks for a key.
+    pub(super) keying: super::secret::Keying,
+    /// What the person is to do elsewhere, as it stood over the field last.
+    pub(super) waits: super::waits::Waits,
     /// Questions answered here whose card went before their answer was
     /// taken or refused: whole, for one that was refused was never answered.
     pub(super) answering: Vec<super::asking::Asking>,
@@ -695,6 +699,8 @@ impl Talk {
             card_folders: vec![],
             card_hover: None,
             card_pressed: None,
+            keying: Default::default(),
+            waits: Default::default(),
             answering: Vec::new(),
             shown_ask: None,
             lingering: None,
@@ -2253,7 +2259,7 @@ impl Talk {
         }
         let caret = self.paint_writing(frame, p, t);
         let named = self.paint_over(frame, p, t, spin);
-        self.caret = named.or(self.note_caret()).or(caret);
+        self.caret = named.or(self.caret_on_card()).or(self.note_caret()).or(caret);
         self.fetch();
     }
 

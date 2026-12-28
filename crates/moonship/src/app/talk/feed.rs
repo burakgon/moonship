@@ -1526,6 +1526,12 @@ impl<'a> Builder<'a> {
                 if item.str("state") == "open" {
                     return;
                 }
+                if super::secret::is(item) {
+                    let (said, yes) = super::secret::stays(item);
+                    let by = item.j.get("answer").and_then(|answer| answer.str("by")).map_or_else(String::new, |by| self.signed(by));
+                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Answered { said, code: String::new(), by, yes }, None);
+                    return;
+                }
                 if item.str("of") == "choose" && item.str("state") != "gone" && !item.j.arr("questions").is_empty() {
                     let answer = item.j.get("answer").cloned().unwrap_or_default();
                     let by = self.signed(answer.str("by").unwrap_or_default());

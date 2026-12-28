@@ -674,6 +674,9 @@ impl Talk {
     /// name written anew, or that of a panel over it.
     pub(super) fn line_written(&mut self) -> Option<&mut TextField> {
         let question = self.question_shown();
+        if self.types_on_card() {
+            return self.line_on_card();
+        }
         match &mut self.reading.renaming {
             Some(name) => Some(name),
             None => self.panel.as_mut().filter(|_| !question)?.panel.field(),

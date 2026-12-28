@@ -12405,7 +12405,10 @@ fn told_where(place: &str, call: &str, names: &str) -> String {
          Keep tracking open work. Report questions only the user can answer.\n\
          Agents you did not start may work in other projects. `moonship agents --json`\n\
          tells each one's. Leave them alone unless the user names one.\n\
-         Use `moonship open -- <command>...` for a separate interactive program.\n\n\
+         Use `moonship open -- <command>...` for a separate interactive program.\n\
+         Never ask for a key or a password in words. `moonship secret ask \"npm token\"\n\
+         --why \"to publish\"` asks on a private card and prints a file's path. For what\n\
+         the user does elsewhere, as a sign-in, see `moonship capabilities signals`.\n\n\
          For web links and local web apps, use `moonship browser open <url>`\n\
          to open Chromium inside Moonship. All agents can use all tabs. To work\n\
          on an existing page, use `moonship browser list` and its numeric page id.\n\
@@ -12611,7 +12614,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     named.sort_unstable();
     named.dedup();
     assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "chat", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "mcp", "network", "open", "projects", "read", "rename", "reply", "resume-queue", "review", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
+        "inbox", "join", "layout", "mcp", "network", "open", "projects", "read", "rename", "reply", "resume-queue", "review", "secret", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }

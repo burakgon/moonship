@@ -128,10 +128,12 @@ const RESUME: Tool = Tool {
     fields: &[ID],
     read_only: false,
 };
-const SIGNAL:Tool=Tool{name:"signal",purpose:"Show or resolve a reminder for your own outstanding user questions while you work. Never use this to simulate an answer or approval.",fields:&[
+const SIGNAL:Tool=Tool{name:"signal",purpose:"Say what waits for the user outside this conversation, such as a page to sign in at, a code from their phone or an approval in another program: it stands over the message field with a Done button until you resolve it. Or show and resolve a reminder for your own outstanding user questions while you work. Never use this to simulate an answer or approval, nor for a key or password: use moonship_secret.",fields:&[
  Field::new("action",Choice(&["open","resolve"]),"Open a new group or resolve all or part of an existing group."),
  Field::new("key",Text,"Unique opaque group id, up to 128 ASCII letters, digits, dots, underscores, hyphens and colons. Never send question text."),
- Field::new("item",Integer(1,128),"With open, total questions (default 1). With resolve, 1-based question number. Omit to resolve the group.").optional()
+ Field::new("item",Integer(1,128),"With open, total questions (default 1). With resolve, 1-based question number. Omit to resolve the group, and with says.").optional(),
+ Field::new("says",Text,"With open: what the user is to do elsewhere, in up to 200 letters, as \"Sign in at App Store Connect\". To be woken by their Done, run `moonship signal wait KEY` as a background command.").optional(),
+ Field::new("url",Text,"With says: the page where they do it, starting with https:// or http://.").optional()
 ],read_only:false};
 /// actions: a project's named actions, as `moonship projects actions`.
 const ACTIONS: Tool = Tool {
@@ -178,6 +180,7 @@ impl Scope {
             ]);
             catalog.extend(super::tasks::TOOLS);
             catalog.extend(super::network::TOOLS);
+            catalog.push(&super::secret::TOOL);
             catalog.extend([&ACTIONS, &ACTION_RUN]);
             if crate::settings::current().chat_pages {
                 catalog.push(&super::shown::TOOL);
@@ -282,6 +285,9 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
     if name == "show_page" {
         return super::shown::run(parent, a);
     }
+    if name == "secret" {
+        return super::secret::run(parent, a);
+    }
     let data = match name {
         "actions" | "action_run" => {
             let cwd = std::env::current_dir()
@@ -306,10 +312,11 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
         }
         "signal" => {
             let mut args = vec![a.text("action"), key];
-            if let Some(n) = a.get("item") {
-                args.push(n)
+            args.extend(a.get("item"));
+            for (field, flag) in [("says", "--says"), ("url", "--url")] {
+                args.extend(a.get(field).into_iter().flat_map(|said| [flag, said]));
             }
-            crate::questions::signal(&args)?;
+            crate::questions::waits::signal(&args)?;
             r#"{"accepted":true}"#.to_string()
         }
         "inbox" => page(parent, client.exchange(Call::Inbox { parent })?, offset)?,

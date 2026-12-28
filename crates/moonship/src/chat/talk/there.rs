@@ -127,6 +127,7 @@ impl Talk {
         }
         self.settle_back();
         self.set_head("title", J::Null);
+        self.secrets_end();
         self.draft_goes_on();
         self.since = at.unwrap_or(self.next_at);
         if let Some(times) = self.times.as_mut() {

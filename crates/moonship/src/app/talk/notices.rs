@@ -50,6 +50,8 @@ enum Of {
     Once,
     Anew,
     Warning,
+    /// What the person is to do elsewhere, counted from the field.
+    Waits(usize),
 }
 
 impl Of {
@@ -69,6 +71,7 @@ impl Of {
             Of::Once => "once",
             Of::Anew => "anew",
             Of::Warning => "warning",
+            Of::Waits(_) => "waits",
         }
     }
 }
@@ -89,7 +92,11 @@ fn once_button(press: &Press) -> &'static str {
 /// Words laid out in `r` beside their button, and the lines they take: one
 /// where that has room for all.
 fn in_lines(words: &str, button: Option<&'static str>, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-    let laid = page::notice_at(r, &Notice { words, buttons: button.as_slice(), boxed: true, ..Notice::default() }, scale);
+    lines_beside(words, button.as_slice(), r, scale)
+}
+
+pub(super) fn lines_beside(words: &str, buttons: &[&str], r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+    let laid = page::notice_at(r, &Notice { words, buttons, boxed: true, ..Notice::default() }, scale);
     if laid.shown == words {
         return (laid, vec![words.to_owned()]);
     }
@@ -99,7 +106,7 @@ fn in_lines(words: &str, button: Option<&'static str>, r: Rect, scale: f64) -> (
 
 /// Draws a notice on the lines `one`, a line high, says it takes, as high
 /// upwards as they need: `lay` lays it out there, as it did the one.
-fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Vec<String>), n: &Notice<'_>, lit: Lit, lay: impl Fn(Rect) -> (NoticeLaid, Vec<String>)) -> NoticeLaid {
+pub(super) fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Vec<String>), n: &Notice<'_>, lit: Lit, lay: impl Fn(Rect) -> (NoticeLaid, Vec<String>)) -> NoticeLaid {
     let (r, more) = (one.0.rect, p.px(LINE) * (one.1.len() as i32 - 1));
     let (mut laid, lines) = lay(Rect { y: r.y - more, height: r.height + more, ..r });
     laid.shown.clear();
@@ -176,6 +183,9 @@ impl Talk {
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
         }
+        // It stands for as long as the person is elsewhere: what comes and
+        // goes over it moves it not.
+        of.extend((0..self.waits_shown()).rev().map(Of::Waits));
         of
     }
 
@@ -191,6 +201,7 @@ impl Talk {
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
             Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
             Of::Anew => self.said_anew(r, scale).1.len() - 1,
+            Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
             _ => 0,
         };
         of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
@@ -388,9 +399,15 @@ impl Talk {
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
                     said.push((of, laid.rect, words));
                 }
+                Of::Waits(n) => {
+                    let (r, words) = self.paint_wait(n, p, t, r);
+                    y = r.y;
+                    said.push((of, r, words));
+                }
             }
         }
         self.notices_said = said.into_iter().rev().map(|(of, r, words)| (of.name(), r, words)).collect();
+        self.waits_drawn();
         (y, picks)
     }
 

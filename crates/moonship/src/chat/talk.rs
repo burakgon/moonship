@@ -38,6 +38,8 @@ pub mod now;
 mod pulls;
 mod ran;
 mod replies;
+mod secret;
+pub use secret::{LONGEST, STANDS};
 mod sight;
 mod stands;
 mod subagents;
@@ -82,6 +84,8 @@ pub const NO_WORDS: &str = "Write something to send.";
 /// The item a new one comes right before, in a driver's own: what the agent
 /// wrote down of what stands after it is read only later.
 pub const AHEAD_OF: &str = "ahead-of";
+/// What a program in a Terminal is told that asks for more than it may.
+pub const A_PERSONS: &str = "Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.";
 /// Uploads: the most a file holds, and how many may be under way.
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
@@ -415,6 +419,8 @@ pub struct Talk {
     /// The conversation the Terminal's own program is asked for with a
     /// message.
     asked_anew: Option<anew::Begins>,
+    /// The cards of keys the agent needs, and where what was given lies.
+    secrets: secret::Secrets,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -604,6 +610,7 @@ impl Talk {
             edited: Vec::new(),
             edited_since: false,
             asked_anew: None,
+            secrets: secret::Secrets::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -1539,12 +1546,12 @@ impl Talk {
             .collect()
     }
 
+    /// What is asked of the person now, the oldest first: a key after all
+    /// others, as finding one takes a while and what the agent does goes on.
     pub fn asks(&self) -> Vec<String> {
-        self.entries
-            .iter()
-            .filter(|e| e.kind == "ask" && e.item.as_ref().and_then(|i| i.str("state")) == Some("open"))
-            .map(|e| e.id.clone())
-            .collect()
+        let open = || self.entries.iter().filter(|e| e.kind == "ask").filter(|e| e.item.as_ref().and_then(|i| i.str("state")) == Some("open"));
+        let (keys, others): (Vec<_>, Vec<_>) = open().partition(|e| e.item.as_ref().is_some_and(secret::is));
+        others.into_iter().chain(keys).map(|e| e.id.clone()).collect()
     }
 
     /// The next waiting message goes, unless the queue is held or a turn
@@ -2006,7 +2013,8 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake()).chain(self.within.wake()).chain(self.pulls_wake()).min()
+        let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake());
+        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2020,6 +2028,11 @@ impl Talk {
             lines.push((key, line));
         }
         lines
+    }
+
+    /// Answers a request that this computer's Core had to take first.
+    pub fn answers_later(&mut self, key: &str, came: Result<J, String>) {
+        self.later.tell(key, came.map_err(Into::into));
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -2042,6 +2055,7 @@ impl Talk {
             self.look_to_carry_on();
         }
         self.pulls_tick(now);
+        self.secrets_due();
     }
 
     /// The state as it is: `phase` from what runs and waits, unless the
@@ -2150,7 +2164,7 @@ impl Talk {
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits"] {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
@@ -2201,6 +2215,7 @@ impl Talk {
     pub fn publish_state(&mut self) {
         self.keep_works();
         self.opens_now();
+        self.secrets_due();
         self.look_to_carry_on();
         self.look_inside();
         self.look_now();
@@ -2400,8 +2415,8 @@ impl Talk {
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part") {
-            Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret") {
+            Err(A_PERSONS.to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
         } else if let Some(why) = driver.refuses(who.inside, what, request) {
@@ -2414,6 +2429,11 @@ impl Talk {
                 // leaves the queue to go on, as an ended turn does.
                 "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
+                // A program asks for a key: answered once the person has.
+                "secret" => match self.ask_secret(who, &key, request) {
+                    Some(answer) => answer,
+                    None => return String::new(),
+                },
                 // Through the agent's own program in its Terminal: answered
                 // once that has it.
                 "option" | "compact" | "take" if driver.takes_a_moment(what) => {
@@ -2742,6 +2762,9 @@ impl Talk {
             }
             Some("open") => {}
             _ => return Err("It was withdrawn.".into()),
+        }
+        if secret::is(&ask) {
+            return self.answer_secret(if who.by.is_empty() { "someone" } else { &who.by }, key, ask, request);
         }
         // Words too long for a message, before anything of it counts: the
         // answer would go, and be told with words the agent never got.

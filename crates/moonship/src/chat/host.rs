@@ -15,6 +15,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub(super) mod around;
 mod takeback;
 mod begins;
 mod files;
@@ -289,6 +290,8 @@ pub struct Host {
     turning: turning::Turning,
     /// What its row says of it in every list.
     stands: stands::Teller,
+    /// What the Core knows of it, and is told of it.
+    around: around::Around,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
     idle: u32,
@@ -318,11 +321,13 @@ impl Host {
         // A waiting message goes once its files are kept, as one sent does.
         talk.keeps_first = taking.keeps();
         talk.helper = driver.helper();
+        talk.of_terminal(&path.file_stem().unwrap_or_default().to_string_lossy());
         Ok(Host {
             taking,
             opens: opening::Opens::default(),
             turning: turning::Turning::default(),
             stands: stands::Teller::default(),
+            around: around::Around::of(&path),
             talk,
             driver,
             show,
@@ -366,6 +371,7 @@ impl Host {
     pub fn run(mut self) -> Result<(), String> {
         let mut events = [EMPTY; 64];
         held::probe();
+        self.look_around();
         self.settle();
         // Whether it was gone back in before this program read it.
         self.look_there();
@@ -383,7 +389,7 @@ impl Host {
             // Nothing rests or renews while the agent's own program runs in
             // front, or is about to: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none() && self.going.is_none()).map(|since| since + self.quiet);
-            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || (self.driver.blocked() && !self.driver.asleep() && !self.driver.waits_for_person()) || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
+            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || (self.driver.blocked() && !self.driver.asleep() && !self.driver.waits_for_person()) || self.taking.owed() || self.around.waits()).then(|| Instant::now() + Duration::from_millis(20));
             // An answer that comes late is looked for now and then, while
             // its thread asks, and the conversation to go on in while the
             // turn before still runs: it may end with nothing else to come.
@@ -784,6 +790,7 @@ impl Host {
             self.take_in();
         }
         self.tell_session();
+        self.around();
         let name = self.talk.head.str("name").unwrap_or_default().to_owned();
         self.show.title(self.talk.title().unwrap_or(&name));
         let working = self.talk.working();
@@ -918,6 +925,10 @@ impl Host {
             self.opens.left(fd);
             self.left_editing(fd);
             self.turning.left(fd);
+            // What it waits for is answered to nobody: another client may
+            // come by the same number.
+            let waits: Vec<String> = self.later.extract_if(|_, asker| *asker == fd).map(|(key, _)| key).collect();
+            self.talk.askers_left(&waits);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
         }
@@ -968,6 +979,14 @@ impl Host {
                 self.yielded = true;
                 return;
             }
+            // The Core knows something else of this conversation now.
+            if value.str("do") == Some("around") {
+                self.look_around();
+                if !ready {
+                    return self.drop_client(fd);
+                }
+                continue;
+            }
             // A client that speaks for a program in a Terminal says so, as
             // `moonship chat connect` does there: from then on it may only
             // read, send and stop. Nothing makes one a person's again.
@@ -1004,6 +1023,8 @@ impl Host {
                 } else if let Some(answer) = self.unplanned(fd, &value, &who) {
                     Some(answer)
                 } else if let Some(answer) = self.takeback(fd, &value, &who) {
+                    answer
+                } else if let Some(answer) = self.waited(&value, &who) {
                     answer
                 } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     Some(self.form(&value))

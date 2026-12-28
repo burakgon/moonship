@@ -4,6 +4,7 @@
 //! (ADR-0005). One thread, one kernel event queue.
 
 mod agent_tab;
+mod around;
 mod begin;
 mod conversations;
 mod far;
@@ -1282,9 +1283,7 @@ impl Core {
         let running = sys::process(pid).map(|process| process.started);
         for (id, owner, started) in self.layout.questions.sources() {
             if owner == pid && Some(started) != running && self.layout.questions.forget(id, owner, started) {
-                if self.layout.questions.count(id) == 0 { self.layout.questions_ended(id); }
-                self.changed.insert(id);
-                self.keep_layout();
+                self.questions_changed(id);
             }
         }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
@@ -1536,6 +1535,10 @@ impl Core {
             crate::projects::clear_removed(restore);
         }
         crate::chat::sweep_daily(self.restore_path.clone());
+        if let Some(runtime) = crate::chat::secrets::runtime() {
+            let live: Vec<u32> = self.terminals.keys().copied().collect();
+            crate::chat::secrets::begins(&runtime, &live);
+        }
         crate::tasks::clock::start();
         // A limit renewed and a banked reset about to end, told by the Core
         // with the window closed too (0.31).
@@ -1995,6 +1998,7 @@ impl Core {
             // A version is asked of the agent's program and the network:
             // the same.
             Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
+            Request::Around { id, words } => self.around(client, id, &words),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = self.signs_in(&words).unwrap_or_else(|| crate::profiles::asked(&words));
@@ -2027,7 +2031,15 @@ impl Core {
             Request::QuestionEvent { id, event } => {
                 let Some((pid, started)) = sys::peer_pid(client)
                     .and_then(|peer| self.terminals.get(&id).and_then(|t| event.source(peer as Pid, t.pid)))
-                    .filter(|(pid, _)| self.who(u32::try_from(*pid).ok()).terminal() == Some(id) && self.live(id) && self.hear_end(*pid))
+                    .filter(|(pid, _)| {
+                        // A chat that follows the conversation there is
+                        // nobody's: it speaks for the Terminal it shows.
+                        let who = self.who(u32::try_from(*pid).ok());
+                        // What Codex runs for a conversation runs below its
+                        // server, which is no one Terminal's.
+                        who.terminal() == Some(id) || who.person() && event.of_a_chat() || event.of_a_command() && self.who_asks(client).terminal() == Some(id)
+                    })
+                    .filter(|(pid, _)| self.live(id) && self.hear_end(*pid))
                 else { return Reply::Failed { reason: "question source does not own this Terminal".into() } };
                 let before = self.layout.questions.count(id);
                 let changed = match self.layout.questions.apply(id, pid, started, event) {
@@ -2041,9 +2053,7 @@ impl Core {
                             .is_some_and(|r| r.status == vt::Status::Blocked && r.kind == Some(vt::Kind::Question));
                         self.layout.new_questions(id, reported);
                     }
-                    if after == 0 { self.layout.questions_ended(id); }
-                    self.changed.insert(id);
-                    self.keep_layout_now();
+                    self.questions_changed(id);
                 }
                 Reply::Done
             }
@@ -2056,9 +2066,7 @@ impl Core {
                     return Reply::Failed { reason: "this reminder belongs to another Terminal".into() };
                 }
                 self.layout.questions.dismiss(id);
-                self.layout.questions_ended(id);
-                self.changed.insert(id);
-                self.keep_layout_now();
+                self.questions_changed(id);
                 Reply::Done
             }
             Request::Activity | Request::Directory => {
@@ -2846,6 +2854,9 @@ impl Core {
         t.screen.program_exited();
         let changed = t.screen.records_version() != before;
         self.memory_changed |= self.layout.set_gone(id, !t.screen.records().is_empty());
+        if self.layout.gone(id) {
+            self.conversation_over(id);
+        }
         // A rebuilt screen would replay the reports: from a checkpoint
         // taken now, it does not.
         if changed {
@@ -3069,6 +3080,7 @@ impl Core {
     fn output_ended(&mut self, id: u32) {
         let Some(t) = self.terminals.get_mut(&id) else { return };
         t.ended = true;
+        self.conversation_over(id);
         self.gates.remove(&id);
         self.helper_over(id);
         if self.layout.questions.clear(id) { self.layout.questions_ended(id); }
@@ -3705,7 +3717,11 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     if status == "idle" && !inferred && !t.typed.stopped && layout.unseen(id) && layout.questions.count(id) == 0 {
         status = "done".into();
     }
-    let mut facts = wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), sleep: 0, sleep_says: String::new() };
+    let mut facts = wire::Facts { id, title, program, exited: t.exit_status, status, kind, app, message, marks: layout.marks(id), inferred, folder, name, conversation, questions: layout.questions.count(id), question_revision: layout.questions.revision(id), asks_for: String::new(), elsewhere: false, sleep: 0, sleep_says: String::new() };
+    if let Some((says, in_chat)) = layout.questions.says(id) {
+        says.says.clone_into(&mut facts.asks_for);
+        facts.elsewhere = !in_chat;
+    }
     if let Some(sleeper) = &t.rest.sleeper {
         sleeper.tell(&mut facts, layout.unseen(id));
     }

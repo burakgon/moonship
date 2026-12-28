@@ -995,6 +995,10 @@ pub enum Press {
     /// The button beside what is said of a conversation put out of the list:
     /// it brings its row back.
     BringBack,
+    /// What the person is to do elsewhere, by its id: its page, and that it is
+    /// done.
+    WaitOpen(String),
+    WaitDone(String),
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.

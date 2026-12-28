@@ -275,7 +275,15 @@ fn main() -> ExitCode {
         }
         ["hook", "visuals", args @ ..] => return if chat::visuals::hook(args) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
         ["questions", args @ ..] => questions::run(args),
-        ["signal", args @ ..] => questions::signal(args),
+        ["signal", "wait", args @ ..] => match questions::waits::wait(args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
+        ["signal", args @ ..] => questions::waits::signal(args),
+        ["secret", args @ ..] => match chat::secrets::ask::run(args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
         ["hook", provider @ ("codex-question" | "claude-question")] => {
             questions::hook(if *provider == "claude-question" { questions::Provider::Claude } else { questions::Provider::Codex });
             return ExitCode::SUCCESS;
@@ -612,10 +620,19 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship questions                installed question hooks on this computer
        moonship questions enable|disable claude|codex
                                          optional local question hooks
+       moonship secret ask <name> --why <words> [--url <address>] [--name <variable>]
+                                         ask the person for a key or a password on
+                                         a card in this Terminal's chat: prints the
+                                         path of the file it is kept in, never the
+                                         key; see moonship secret help
        moonship signal open <id> [count]
        moonship signal resolve <id> [item]
                                          any program can signal a pending question
                                          in its own Terminal, items start at 1
+       moonship signal open <id> --says <words> [--url <address>]
+       moonship signal wait <id> [seconds]
+                                         say what the person is to do elsewhere, as
+                                         a sign-in, and wait until they did it
        moonship hook codex               what Codex's hook runs: tells Codex where it
                                          runs, where Moonship's skill is set up
        moonship handoff                  move every Terminal to the moonship binary now

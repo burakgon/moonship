@@ -964,8 +964,15 @@ impl Bar {
                 let now = crate::core::seconds();
                 format!("{}. {}.", stop.title(agent), stop.line(now, &crate::plan_stop::clock(now)))
             }
-            _ => self.message(id).to_owned(),
+            _ => self.waits_on(id).unwrap_or_else(|| self.message(id).to_owned()),
         }
+    }
+
+    /// What the person is to do outside the conversation in a Terminal
+    /// before its agent goes on there.
+    fn waits_on(&self, id: u32) -> Option<String> {
+        let facts = self.agent(id).filter(|facts| facts.attention_kind() == "waits")?;
+        Some(format!("Waits for you: {}", facts.attention_message()))
     }
 
     pub fn state(&self, id: u32) -> State {
@@ -1012,6 +1019,9 @@ impl Bar {
         if let Some(stop) = self.plan_stop(id) {
             let now = crate::core::seconds();
             return Some(stop.line(now, &crate::plan_stop::clock(now)));
+        }
+        if let Some(waits) = self.waits_on(id) {
+            return Some(waits);
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {

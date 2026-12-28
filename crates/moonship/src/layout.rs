@@ -1326,7 +1326,7 @@ impl Layout {
     /// The layout as bytes, for the Keeper to hold and the App to read.
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let version = if !self.profiles.is_empty() { VERSION } else if !self.since.is_empty() { 14 } else if !self.workspaces.is_empty() { 13 } else if !self.launches.is_empty() { 12 }
+        let version = if self.questions.has_words() { VERSION } else if !self.profiles.is_empty() { 15 } else if !self.since.is_empty() { 14 } else if !self.workspaces.is_empty() { 13 } else if !self.launches.is_empty() { 12 }
             else if !self.questions.is_empty() { 11 } else if self.consultations.all().is_empty() { 8 } else { 9 };
         w.tag(version);
         self.helpers.write_rows(&self.rows, &mut w);
@@ -1406,6 +1406,9 @@ impl Layout {
             for (&id, profile) in &self.profiles {
                 w.u32(id).str(profile).str(self.extras(id));
             }
+        }
+        if version >= 16 {
+            self.questions.write_words(&mut w);
         }
         w.finish()
     }
@@ -1534,6 +1537,9 @@ impl Layout {
                 layout.set_profile(id, profile, extras);
             }
         }
+        if version >= 16 {
+            layout.questions.read_words(&mut r)?;
+        }
         // Each Terminal sits in one place.
         let mut all = layout.terminals();
         all.sort_unstable();
@@ -1570,7 +1576,7 @@ impl Layout {
 /// launch workspace, 14 since when each Agent is as it is, 15 the profile
 /// each was started through. Write older encodings when no new data is
 /// present.
-const VERSION: u8 = 15;
+const VERSION: u8 = 16;
 
 /// The deepest Split a layout's bytes may describe: far more than any
 /// window shows, and a bound on the decoder's recursion.

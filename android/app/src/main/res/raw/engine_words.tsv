@@ -2542,3 +2542,23 @@ Checks failed on %1$s at %2$s.	%1$s için denetimler başarısız oldu (%2$s).
 %s was closed without being merged.	%s birleştirilmeden kapatıldı.
 A message still waits for the conversation above: send it or take it out first.	Yukarıdaki konuşma için bekleyen bir mesaj var: önce onu gönderin ya da çıkarın.
 %s messages still wait for the conversation above: send them or take them out first.	Yukarıdaki konuşma için bekleyen %s mesaj var: önce onları gönderin ya da çıkarın.
+Update Moonship on this device to give it here.	Burada vermek için bu cihazdaki Moonship’i güncelleyin.
+It is too long: up to 4,096 letters are kept.	Çok uzun: en çok 4.096 karakter saklanır.
+%s: It is too long: up to 4,096 letters are kept.	%s: Çok uzun: en çok 4.096 karakter saklanır.
+Nothing was given.	Hiçbir şey verilmedi.
+It has more than one line, and only one of a single line is kept.	Birden fazla satırı var, yalnızca tek satırlık olan saklanır.
+%s: It has more than one line, and only one of a single line is kept.	%s: Birden fazla satırı var, yalnızca tek satırlık olan saklanır.
+Save it in a file and tell the agent where that is.	Bir dosyaya kaydedip ajana yerini söyleyin.
+It has a sign in it that nobody can type.	İçinde yazılamayan bir karakter var.
+%s: It has a sign in it that nobody can type.	%s: İçinde yazılamayan bir karakter var.
+Copy it again.	Yeniden kopyalayın.
+This chat can keep no key.	Bu sohbet anahtar saklayamıyor.
+A key’s name is letters, digits and underscores.	Bir anahtarın adı harf, rakam ve alt çizgiden oluşur.
+The disk of the computer where the agent runs is full.	Ajanın çalıştığı bilgisayarın diski dolu.
+Moonship’s folder on the computer where the agent runs is not this account’s alone.	Ajanın çalıştığı bilgisayardaki Moonship klasörü yalnızca bu hesaba ait değil.
+It could not be kept: %s.	Saklanamadı: %s.
+Give it, or decline.	Verin ya da reddedin.
+That is not asked for.	Bu istenmiyor.
+Give %s too, or decline.	%s değerini de verin ya da reddedin.
+Asks for %s	%s istiyor
+Waits for you: %s	Sizi bekliyor: %s

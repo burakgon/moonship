@@ -33,6 +33,8 @@ file chat/play.rs
 file chat/pulls/shell_cases.rs
 file chat/ran.rs
 file chat/ran/
+file chat/secrets/ask.rs
+file chat/secrets/forms.rs
 file chat/show.rs
 file chat/visuals/document.rs
 file chat/visuals/line.rs
@@ -80,6 +82,7 @@ file phones.rs
 file profiles.rs
 file profiles/
 file questions/setup.rs
+file questions/waits.rs
 file restore.rs
 file resume.rs
 file review/files.rs
@@ -835,3 +838,14 @@ The coordinator sent a message while you were working:
 Address this before completing your current task.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can begin another conversation.
 Begin it in a window or on a phone.
+Say in up to %s letters what the person is to give, as “npm token”.
+A name is up to %s letters, digits and underscores, and begins with a letter.
+Give “%s” a name of letters and digits too, as NPM_TOKEN.
+%s is asked for twice.
+One card asks for one to %s keys.
+The link is one that opens in a browser, as https://www.npmjs.com/settings.
+An agent asks for a key from its own Terminal.
+A key is asked for in the chat of one’s own Terminal.
+Say in up to %s letters what it is for.
+%s cards wait for the person already.
+Ask again once one is answered.

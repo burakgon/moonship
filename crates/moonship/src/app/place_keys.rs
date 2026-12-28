@@ -344,7 +344,7 @@ pub static PLACES: [Place; 37] = [
     Place {
         word: "asking",
         name: "A card that asks",
-        source: Source::Copied("app/talk/asking.rs (card_key), app/talk/question.rs (question_key)"),
+        source: Source::Copied("app/talk/asking.rs (card_key), app/talk/question.rs (question_key), app/talk/secret.rs (key_for_card)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl().return_sends(),
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow, with nothing written").ctrl().command_return_sends(),
@@ -363,6 +363,9 @@ pub static PLACES: [Place; 37] = [
             row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the card that waits before it, or after it").when("where several wait, with nothing written"),
             row(&[k(UP, SHIFT), k(DOWN, SHIFT), k(LEFT, SHIFT), k(RIGHT, SHIFT)], "Move the preview of a choice").when("on a question with previews"),
             row(&[ESC], "Leave your own words, or fold the question and open it again").when("on a question"),
+            row(&[RET], "Save what is typed, or go to what is still asked for").when("in a field for a key or a password"),
+            row(&TABS, "Go to the field after, or before").when("in a field for a key or a password"),
+            row(&[ESC], "Leave the field; what is typed there stays").when("in a field for a key or a password"),
         ],
     },
     Place {

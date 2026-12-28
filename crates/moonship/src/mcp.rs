@@ -6,6 +6,7 @@ mod pages;
 mod project;
 mod shown;
 mod schema;
+mod secret;
 mod tasks;
 #[cfg(test)]
 mod tests;

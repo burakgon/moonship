@@ -32,8 +32,6 @@ const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 const ESCAPE: u16 = 0x35;
 const TAB: u16 = 0x30;
-const LEFT: u16 = 0x7b;
-const RIGHT: u16 = 0x7c;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
@@ -88,6 +86,8 @@ pub enum Pick {
     /// yes, by its place; and the list of them, opened or shut (0.50).
     Tick(usize),
     Ticks,
+    /// Of a card that asks for a key.
+    Secret(super::secret::Press),
 }
 
 /// Where a person is in a card of questions: which question, and what was
@@ -470,6 +470,7 @@ impl Talk {
     /// one that went leaves its words in the field (0.30.2).
     pub fn follow_ask(&mut self) {
         self.front_goes();
+        self.follow_keys();
         match self.live_ask().cloned() {
             Some(live) => {
                 self.lingering = None;
@@ -574,6 +575,9 @@ impl Talk {
     /// with an approval's no (`words`) are in it again: its no still, where it
     /// stands.
     pub(super) fn refused(&mut self, request: &J, words: Option<&str>, why: String) {
+        if self.keys_not_taken(request, &why) {
+            return;
+        }
         self.answer_sent = None;
         let ask = request.str("ask").unwrap_or_default();
         if request.get("answers").is_some() {
@@ -942,6 +946,7 @@ impl Talk {
                     a.listed = !a.listed;
                 }
             }
+            Pick::Secret(press) => self.press_on_card(*press),
             Pick::Tick(n) => {
                 let offered = self.open_ask().map(|ask| Behind::of(&ask.j));
                 if let (Some(mut offered), Some(a)) = (offered, &mut self.asking) {
@@ -1004,6 +1009,10 @@ impl Talk {
         if !self.held_back() && let Some(a) = &mut self.asking {
             a.guarded = false;
         }
+        // Its fields have keys of their own, and else they are the message's.
+        if super::secret::is(&ask) {
+            return self.arrow_to_card(&ask.id, key);
+        }
         let held = key.modifiers;
         let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
         let sends = sending::sends(key, sending::held_in(&self.composer.editor));
@@ -1055,15 +1064,7 @@ impl Talk {
                 }
                 return true;
             }
-            // Through the cards that wait, where no words have the arrows.
-            let bare = held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && !key.composing;
-            if bare && matches!(key.code, LEFT | RIGHT) && self.composer.empty() && self.nth(&ask.id).is_some() {
-                if !self.held_back() && !key.repeat {
-                    self.go_to_card(key.code == RIGHT);
-                }
-                return true;
-            }
-            return false;
+            return self.arrow_to_card(&ask.id, key);
         }
         self.question_key(key, scale)
     }
@@ -1119,6 +1120,10 @@ impl Talk {
             let question = questions.get(at).cloned();
             let guard = self.held_back();
             let line = |k: usize, h: f64| Rect { x: inner.x + px(26.), y: inner.y + px(h * k as f64), width: inner.width - px(26.), height: px(h) };
+            if super::secret::is(&ask) {
+                self.paint_keys(p, t, &ask, card, natural, &mut hits);
+                return (hits, y);
+            }
             p.sized(Rect { width: px(17.), height: px(20.), ..inner }, Icon::Question, 17., c.status[2]);
             if let Some(a) = approval {
                 // Cut and fetched whole, it is all there is to see.
@@ -1384,6 +1389,7 @@ impl Talk {
             let (r, at, most) = (moved.place, moved.at, moved.most);
             let _ = writeln!(out, "talk-preview {} {} {} {} {} at {} {} of {} {}", moved.of.1 + 1, r.x, r.y, r.width, r.height, at.0.round(), at.1.round(), most.0.round(), most.1.round());
         }
+        self.describe_keys(out);
         for (n, (r, folder, _)) in self.card_folders.iter().enumerate() {
             let _ = writeln!(out, "talk-folder {n} {} {} {} {} {folder}", r.x, r.y, r.width, r.height);
         }
@@ -1403,6 +1409,7 @@ impl Talk {
                 Pick::Card(later) => if *later { "later" } else { "earlier" }.into(),
                 Pick::Tick(n) => format!("tick-{}", n + 1),
                 Pick::Ticks => "ticks".into(),
+                Pick::Secret(press) => press.name(),
             };
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
         }
@@ -1462,6 +1469,9 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     if ask.str("of") == "allow" {
         let a = Approval::of(ask, width);
         return a.height(a.shown(room));
+    }
+    if super::secret::is(ask) {
+        return super::secret::Card::of(ask, asking, width).height();
     }
     if asking.is_some_and(|a| a.folded) {
         return FOLDED;

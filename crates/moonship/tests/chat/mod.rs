@@ -36,6 +36,7 @@ mod pictures;
 mod ran;
 mod review;
 mod second;
+mod secret;
 mod server_forms;
 mod servers;
 mod setup;
@@ -48,6 +49,7 @@ mod trust;
 mod turns;
 mod turns_there;
 mod visuals;
+mod waits;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
 /// or a phone's rights. It speaks through `moonship chat connect`, as a

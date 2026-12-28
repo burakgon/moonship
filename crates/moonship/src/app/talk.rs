@@ -79,6 +79,7 @@ mod question;
 mod ran;
 mod return_key;
 mod reading;
+mod secret;
 pub(crate) mod under;
 mod queue;
 mod said;
@@ -99,6 +100,7 @@ mod unheard;
 mod unsent;
 pub(crate) mod view;
 mod server_asks;
+mod waits;
 mod whose;
 pub(crate) mod visual;
 mod work;
@@ -855,7 +857,7 @@ impl Talks {
                 // One beside the note that is written keeps it: at once where
                 // it is on the field or what is around it, as the rest of the
                 // chat stands where it is until the press is done.
-                if talk.note_mouse(m, scale) {
+                if talk.note_mouse(m, scale) || talk.mouse_on_card(m, scale) {
                     view.request_frame();
                     return Some(focus);
                 }
@@ -900,6 +902,7 @@ impl Talks {
                     desktop::window::set_pointer(match (&dock, &hit) {
                         _ if card.is_some() => Pointer::Link,
                         (Some(composer::Press::Field), _) if thing.as_ref().is_some_and(|thing| talk.opens_thing(thing)) => Pointer::Link,
+                        _ if talk.card_field_at(m.x, m.y) => Pointer::Text,
                         (Some(composer::Press::Field), _) => Pointer::Text,
                         (Some(composer::Press::Said), _) if talk.composer.said_in().is_none() => Pointer::Arrow,
                         (Some(_), _) => Pointer::Link,
@@ -1086,6 +1089,8 @@ impl Talks {
                     talk.plans.over = talk.plan_lines_at(&frame, s.x, s.y);
                 }
             }
+            // What is typed on a card for a key is not for the clipboard.
+            Event::Copy if talk.types_on_card() => return Some(None),
             Event::Copy => {
                 let line = talk.line_written().and_then(|line| line.selected_text().map(str::to_owned));
                 let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned)).or_else(|| talk.copied());

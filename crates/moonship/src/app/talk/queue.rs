@@ -382,6 +382,9 @@ impl Talk {
         if *press == Press::Stop {
             return self.turned.is_some_and(|at| at.elapsed() < TURNED);
         }
+        if matches!(press, Press::WaitOpen(_) | Press::WaitDone(_)) {
+            return self.wait_not_meant();
+        }
         let (Press::Queued(id) | Press::Edit(id) | Press::Unqueue(id) | Press::SendNow(id) | Press::Whole(id)) = press else { return false };
         let asked = if matches!(press, Press::SendNow(_)) { &["drop", "edit", "change", "now"][..] } else { &["drop", "edit", "change"] };
         self.slot.changed.is_some_and(|at| at.elapsed() < CLICK) || self.asked_about(id, asked)

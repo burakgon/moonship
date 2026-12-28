@@ -405,7 +405,7 @@ impl Talk {
         // The field shows the caret where the keys write in it: one's own
         // answer takes them once it is written in, or is the row the arrows
         // are at; and a note that is written has them.
-        let caret_here = !self.writes_note() && (!own || self.own_has_keys());
+        let caret_here = !self.writes_note() && !self.types_on_card() && (!own || self.own_has_keys());
         let stop = self.stops() && self.can("stop");
         // What is being said is sent by it too, but not where Stop stands: no
         // button takes another's place for that.
@@ -512,6 +512,9 @@ impl Talk {
     /// What a part of the card does that has no words; or a folder of it that
     /// is shown without its middle, whole.
     pub fn card_tip(&self, x: f64, y: f64) -> Option<String> {
+        if let Some(tip) = self.tip_of_wait(x, y) {
+            return Some(tip);
+        }
         match self.card_at(x, y) {
             Some(super::asking::Pick::Fold) if self.folded() => return Some("Open the question (Esc)".to_owned()),
             Some(super::asking::Pick::Fold) => return Some("Fold the question to a line (Esc)".to_owned()),
@@ -520,7 +523,11 @@ impl Talk {
             Some(super::asking::Pick::Choice(id)) => return self.choice_tip(&id),
             Some(super::asking::Pick::Whose) => return Some("Show its step".to_owned()),
             Some(super::asking::Pick::Link(to)) => return Some(to),
-            _ => {}
+            pick => {
+                if let Some(tip) = self.tip_on_card(pick.as_ref(), x, y) {
+                    return Some(tip);
+                }
+            }
         }
         self.card_folders.iter().find(|(r, whole, shown)| whole != shown && r.contains(x, y)).map(|(_, whole, _)| whole.clone())
     }
@@ -594,6 +601,8 @@ impl Talk {
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
                 Press::BringBack => "bring-back".to_owned(),
+                Press::WaitOpen(id) => format!("wait-open-{id}"),
+                Press::WaitDone(id) => format!("wait-done-{id}"),
                 Press::Field => continue,
             };
             let said = match press {
@@ -743,6 +752,10 @@ impl Talk {
                     let waits = request.str("id").is_some_and(|id| self.queued().iter().any(|(queued, _)| queued == id));
                     self.gone_before_the_change(if waits { &error } else { GONE });
                 }
+                true
+            }
+            "waited" => {
+                self.composer.warning = error.or(self.composer.warning.take());
                 true
             }
             "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" | "set-up" => {
@@ -1559,7 +1572,7 @@ impl Talk {
     /// A key for the composer, or the note that is written; whether it took
     /// it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
-        if self.note_key(view, key, scale) {
+        if self.note_key(view, key, scale) || self.key_on_card(view, key) {
             return true;
         }
         // What an open panel takes answers no approval: Esc puts the panel
@@ -1747,7 +1760,7 @@ impl Talk {
 
     /// Words typed or pasted in the field.
     pub fn insert(&mut self, text: &str) {
-        if self.note_insert(text) {
+        if self.insert_on_card(text) || self.note_insert(text) {
             return;
         }
         let question = self.question_shown();
@@ -1773,6 +1786,9 @@ impl Talk {
     /// Words pasted: a long text is a file of its own over the field, where
     /// the agent takes files, and in a block of code what it was pasted into.
     pub fn paste(&mut self, text: &str) {
+        if self.paste_on_card(text) {
+            return;
+        }
         if !self.helper() && !self.writes_apart() && !self.composer.editor.in_code() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
@@ -2509,6 +2525,8 @@ impl Talk {
             Press::End => self.end_unheard(),
             Press::BringBack => self.wants.push(Want::BringBack(self.terminal)),
             Press::NotAnew => self.bring_back(),
+            Press::WaitOpen(id) => self.wait_opens(&id),
+            Press::WaitDone(id) => self.wait_is_done(&id),
         }
     }
 

@@ -133,7 +133,7 @@ impl Show {
         let phase = state.str("phase").unwrap_or("quiet");
         let (status, kind, msg) = match phase {
             "asking" => {
-                let kind = if ask.is_some_and(|a| a.str("of") == Some("choose") || super::form::is(a)) { "question" } else { "permission" };
+                let kind = if ask.is_some_and(|a| matches!(a.str("of"), Some("choose" | "secret")) || super::form::is(a)) { "question" } else { "permission" };
                 ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
             }
             "working" | "starting" | "compacting" | "stopping" => {
@@ -394,9 +394,14 @@ fn render_alone(item: &J) -> Option<String> {
         }
         "ask" => {
             let title = clean(item.str("title").unwrap_or("A question"));
+            let secret = item.str("of") == Some("secret");
             match item.str("state") {
                 Some("answered") => {
                     let answer = item.get("answer").cloned().unwrap_or_default();
+                    if secret {
+                        let said = if answer.str("choice") == Some("decline") { "Declined" } else { "Kept private" };
+                        return Some(dim(&format!("  {said}: {title} · {}", clean(answer.str("by").unwrap_or("someone")))));
+                    }
                     let said = answer
                         .str("choice")
                         .map(|choice| {
@@ -407,6 +412,7 @@ fn render_alone(item: &J) -> Option<String> {
                 }
                 Some("gone") => dim(&format!("  {title} (withdrawn)")),
                 _ => {
+                    let title = if secret { format!("Asks for {title}") } else { title };
                     let code = item.str("code").map(|c| format!("\n{}", indent(&clean(c), "    "))).unwrap_or_default();
                     format!("\n\x1b[33m? {title}\x1b[0m{code}\n  {}", dim("Answer in a window or on a phone."))
                 }
@@ -517,8 +523,10 @@ pub fn asked(ask: &J) -> String {
         if line.chars().count() > 120 { format!("{}…", line.chars().take(119).collect::<String>()) } else { line.to_owned() }
     };
     let title = ask.str("title").unwrap_or("Needs your answer");
-    if ask.str("of") == Some("choose") {
-        return first(&unmarked(title));
+    match ask.str("of") {
+        Some("choose") => return first(&unmarked(title)),
+        Some("secret") => return first(&format!("Asks for {title}")),
+        _ => {}
     }
     // A server's own words, with whose they are.
     if super::form::is(ask) {
@@ -633,6 +641,7 @@ mod tests {
         assert_eq!(card(r#"{"of":"allow","title":"Write this file?","what":"notes.md"}"#), "Write notes.md?");
         assert_eq!(card(r#"{"of":"allow","title":"Fetch this page?","what":"https://example.com/a?b"}"#), "Fetch example.com?");
         assert_eq!(card(r#"{"of":"choose","title":"Which color?\nRed or blue"}"#), "Which color?");
+        assert_eq!(card(r#"{"of":"secret","title":"npm token","what":"Update Moonship on this device to give it here."}"#), "Asks for npm token");
         assert_eq!(card(r#"{"of":"allow","title":"Allow mcp__db__query?","code":"{}"}"#), "Allow mcp__db__query?");
         assert_eq!(card(r#"{"of":"allow","title":"Start on this plan?"}"#), "Start on this plan?");
         let long = card(&format!(r#"{{"of":"allow","title":"Run this command?","code":"{}"}}"#, "x".repeat(300)));

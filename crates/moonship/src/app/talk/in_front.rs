@@ -10,6 +10,10 @@ use super::question::Own;
 use super::text;
 use super::view::Talk;
 use crate::app::{card::Paint, glyphs::Style, icons::Icon, multiline::Editor, renderer::Align, sidebar::Rect, theme::Theme};
+use desktop::window::{Key, modifiers};
+
+const LEFT: u16 = 0x7b;
+const RIGHT: u16 = 0x7c;
 
 /// How wide the arrows are in points, how far each is from the words, and how
 /// far the first is from what stands before it.
@@ -60,10 +64,11 @@ impl Talk {
         told.filter_map(|id| self.conv.get(id)).filter(|ask| ask.str("state") == "open")
     }
 
-    /// The one that stands over the field.
+    /// The one that stands over the field. One that a key is typed on stays
+    /// under the fingers, whatever else is asked meanwhile.
     pub(super) fn in_front(&self) -> Option<&Item> {
-        let chosen = self.opened.front.as_deref();
-        chosen.and_then(|id| self.waiting().find(|ask| ask.id == id)).or_else(|| self.waiting().next())
+        let chosen = self.opened.front.as_deref().and_then(|id| self.waiting().find(|ask| ask.id == id));
+        chosen.or_else(|| self.waiting().find(|ask| self.keying.types_on(&ask.id))).or_else(|| self.waiting().next())
     }
 
     /// Which of them the card `ask` is, and how many there are.
@@ -80,6 +85,19 @@ impl Talk {
         if let Some(to) = to.map(|id| (*id).to_owned()) {
             self.bring_forward(to);
         }
+    }
+
+    /// ← and → lead through the cards that wait, where no words have them;
+    /// whether `key`, over the card `shown`, was one of the two.
+    pub(super) fn arrow_to_card(&mut self, shown: &str, key: &Key) -> bool {
+        let bare = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && !key.composing;
+        if !bare || !matches!(key.code, LEFT | RIGHT) || !self.composer.empty() || self.nth(shown).is_none() {
+            return false;
+        }
+        if !self.held_back() && !key.repeat {
+            self.go_to_card(key.code == RIGHT);
+        }
+        true
     }
 
     /// The card that waits for an answer about `step`, where another one
@@ -166,7 +184,6 @@ mod tests {
     use super::super::Hit;
     use super::*;
     use crate::app::theme::DARK;
-    use desktop::window::Key;
 
     const A: &str = r#""of":"allow","title":"Run this command?","code":"npm test","step":"s1","choices":[{"id":"yes","name":"Allow","main":true},{"id":"no","name":"Don’t Allow","no":true}]"#;
     const C: &str = r#""of":"allow","title":"Run this command?","code":"cargo bench","step":"s3","choices":[{"id":"yes","name":"Allow","main":true},{"id":"no","name":"Don’t Allow","no":true}]"#;

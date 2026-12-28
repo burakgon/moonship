@@ -477,12 +477,13 @@ impl Core {
         }
         let (kind, did) = match facts.attention_status() {
             "blocked" if facts.attention_kind() == "permission" => (Kind::Asks, "needs your approval"),
+            "blocked" if facts.attention_kind() == "waits" => (Kind::Asks, "waits for you"),
             "blocked" => (Kind::Asks, "asks you"),
             "done" => (Kind::Done, "finished"),
             "error" => (Kind::Failed, "stopped with an error"),
             _ => return,
         };
-        let body = facts.message.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned();
+        let body = facts.attention_message().lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned();
         let new = New::new(kind, format!("{agent} {did}")).body(body).workspace(workspace).terminal(id);
         self.notify(new);
     }

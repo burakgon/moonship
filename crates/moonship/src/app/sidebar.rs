@@ -2754,9 +2754,10 @@ impl Bar {
         self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION && facts.sleep != crate::asleep::NOT_WOKEN)
     }
 
-    /// What an Agent last said.
+    /// What an Agent last said, or what it asks beside that.
     pub fn message(&self, id: u32) -> &str {
         self.agent(id).map_or("", |facts| match (facts.attention_kind(), facts.questions) {
+            ("question" | "waits", _) if !facts.asks_for.is_empty() => facts.attention_message(),
             ("question", 1) => "There’s a question for you",
             ("question", 2..) => "There are questions for you",
             _ => &facts.message,

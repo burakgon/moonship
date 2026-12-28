@@ -474,7 +474,8 @@ Moonship has not restarted since it was updated. Quit and reopen Moonship, then 
 (`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
 `{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
-`commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
+`commands`), send a message (with `file` and `part`) and stop, and nothing else, but that a program of the chat's own
+Terminal asks the person for a key there (`secret`, 0.51); its messages carry `"by":"Terminal
 4"`. In a Helper's chat it may only read: it sends with `moonship ask` or `assign` and stops with `moonship cancel`, which
 know whose Helper it is, and the refusal says so. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
 accident or by a simple trick; it is no wall against a program that runs as the same user and is out to deceive (one
@@ -718,6 +719,14 @@ agent wrote. It stays past its turn until another begins, so that the last tick 
 something of it is left and the agent keeps one list through the conversation, as Claude does. A client shows it as one
 row over the field, a press opens and folds its steps in place, and nothing is drawn as under way while the agent rests.
 With a program of before, which tells no `todos`, it takes the `plan` of the turn that runs.
+
+`"waits":[{"id":"release-742","says":"Sign in at App Store Connect","url"?,"since":MS}]` (0.51) is what the person is to do
+elsewhere for this agent (`moonship signal open ID --says … [--url …]`), the oldest first; not there while nothing waits.
+The computer's Core has it, for every conversation of an agent in one of its Terminals (it says `{"do":"around"}` at the
+chat's socket as something of it changes, and the program asks for all of it with the request `Around`, tag 150): each
+change is told as any of the state. A client shows it as a quiet row over the field with the words, the link and Done, which is `waited` (below). It
+is no phase: the agent may work on. In the list the row of that Terminal says "Waits for you: Sign in at App Store
+Connect".
 
 ### Items
 
@@ -1000,6 +1009,17 @@ program's clock. One read back from a record that does not say has none.
             for clients that know neither: a yes, a no, and what to do. What a chat could not show whole (a form in a
             form, a field that has to be given and is not there, an address of another kind) the program declines, with a
             note. In a conversation that goes on in its Terminal the card has the `action` `terminal` too.
+    ask     {"of":"secret","title":"npm token","fields":[{"id":"NPM_TOKEN","name":"npm token","secret"?:true,"needed"?:true}],
+             "why"?,"url"?,"until":MS,"what":"Update Moonship on this device to give it here.",
+             "answer"?:{"by","secret":["NPM_TOKEN"]|"choice":"decline"}, "state":"open|answered|gone"}
+            (0.51) A key, a password or a token the agent needs (`moonship secret ask`). A field that is `secret` is masked,
+            with an eye; one that is not `needed` may stay empty and says so. A field takes keys only once the person
+            pressed it, as the card can come while they write. `url` is where it is found: a client shows its site's name,
+            what stands behind the last `@` of its address, and opens it only at a press. `what` is for a client that
+            knows no such card. It stands in the state's `asks` behind what else is asked, until `until` or, where no
+            command waits for it any more, the end of its turn: `gone` then. What stays are the names of what was given.
+            The value is in no item, no line of the state and no record; a client keeps it in memory alone while it is
+            typed, out of drafts, the clipboard, search and what it tells of itself, and lets go of it as it is sent.
     plan    {"steps":[{"text","state":"next|doing|done","does"?}]}    one per turn, replaced as it goes; Claude Code's list
             of tasks is told as one (0.48), but for one that was all done as the turn began. `does` (0.49): the words
             for a step while it is under way ("Running the tests"), where the agent has some
@@ -1667,6 +1687,25 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      one left empty is not there. One that does not fit is
                                                                      the request's error, which names it ("How many: At
                                                                      most 9."), and the card stays open
+    {"key","do":"answer","ask":"i42","secret":{"NPM_TOKEN":"…"}}      (0.51) to a card of keys, or `"choice":"decline"`: each
+                                                                     field's value by its `id`. All goes or nothing, and
+                                                                     the card stays open where it was refused: "Give
+                                                                     database password too, or decline.", "npm token: It has
+                                                                     more than one line. …", never with what was given
+    {"key","do":"waited","id":"release-742"}                         (0.51) the person did what that entry of `waits` says:
+                                                                     answered once the computer's Core has it, also where
+                                                                     it was over already. A program's is refused
+    {"key","do":"secret","fields":[{"name":"npm token","id"?,        (0.51) from a program of this chat's own Terminal and
+     "secret"?:false,"needed"?:false}],"why"?,"url"?,                nobody else: asks the person for these on a card
+     "stands"?:SECONDS}                                              `"of":"secret"`, which stands for so long (20 minutes,
+                                                                     an hour at most). `id` is the name the file is to
+                                                                     have, else made of `name`. Answered once the card is
+                                                                     over: → {"re","ok":true,"saved":{"NPM_TOKEN":PATH}}, a
+                                                                     file each, or {"re","ok":true,"ended":
+                                                                     "declined|time|over"}. The same names again go on
+                                                                     waiting at the card that is open, are told at once
+                                                                     what was given while no request waited, and that they
+                                                                     were declined for the rest of that turn
     {"key","do":"bring","path":".env","data":BASE64} {"key","do":"bring","path":".env","failed":"studio is not connected."}
                                                                      (0.50) one of `wants`, as `projects left-file` of the
                                                                      other computer gave it, or why it does not come. The

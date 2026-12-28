@@ -58,6 +58,7 @@ impl Talk {
         }
         if line.str("id").is_none_or(|id| !self.ids.contains_key(id)) {
             self.set_head("title", J::Null);
+            self.secrets_end();
         }
     }
 

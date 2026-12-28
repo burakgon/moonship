@@ -161,6 +161,11 @@ impl Later {
         self.waiting.iter().map(|asked| asked.until).chain(jobs).min()
     }
 
+    /// Answers `key` now, with what the chat itself waited for.
+    pub(super) fn tell(&mut self, key: &str, result: Result<J, Refusal>) {
+        self.done.push((key.to_owned(), line(key, result), true));
+    }
+
     /// The answers that came: each key with its line, and whether the same
     /// key asked again is to get it.
     pub fn take(&mut self) -> Vec<(String, String, bool)> {
