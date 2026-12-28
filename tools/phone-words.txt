@@ -96,6 +96,7 @@ file review/record.rs
 file review/tools.rs
 file runtime.rs
 file settings.rs
+file settings/card.rs
 file settings/chosen.rs
 file sys.rs
 file sys/
@@ -963,3 +964,12 @@ Not enough messages to compact
 Compaction canceled
 Compaction cancelled
 %s%s%s
+
+# The beginnings of what a hook said, which go out only with their end: each whole one has a row. And what Claude Code puts before a hook's words, which Moonship only reads.
+A hook sent it back to work
+A hook blocked this message
+A hook stopped it
+UserPromptSubmit operation blocked by hook:
+Operation stopped by hook:
+Stop says:
+Original prompt:

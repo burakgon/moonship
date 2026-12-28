@@ -2784,3 +2784,23 @@ There is no such step.	Böyle bir adım yok.
 It is on that branch already.	Zaten o dalda.
 It switches already: a moment.	Dal zaten değişiyor: bir an bekleyin.
 This agent takes no goal here.	Bu ajan burada hedef almıyor.
+A hook sent it back to work.	Bir kanca onu yeniden işe koydu.
+A hook sent it back to work: %s	Bir kanca onu yeniden işe koydu: %s
+A hook blocked this message.	Bir kanca bu mesajı durdurdu.
+A hook blocked this message: %s	Bir kanca bu mesajı durdurdu: %s
+A hook stopped it.	Bir kanca onu durdurdu.
+A hook stopped it: %s	Bir kanca onu durdurdu: %s
+Some actions did not run: Claude Code could not check whether they are allowed.	Bazı işlemler çalışmadı: Claude Code bunlara izin olup olmadığını denetleyemedi.
+Claude answered again after %s tries.	Claude %s denemeden sonra yeniden yanıt verdi.
+%1$s answers from here, at %2$s effort.	Buradan sonra %1$s yanıtlıyor, çaba düzeyi: %2$s.
+%s answers from here.	Buradan sonra %s yanıtlıyor.
+%1$s goes on at %2$s effort.	%1$s şu çaba düzeyiyle sürüyor: %2$s.
+What it read is no longer in the agent’s record on this computer.	Okuduğu şey bu bilgisayardaki ajan kaydında artık yok.
+Moonship cannot tell a person from a program inside a Terminal, so nothing there can choose this.	Moonship bir Terminal’in içinde kişiyi programdan ayıramaz, bu yüzden orada bunu hiçbir şey seçemez.
+Say whether it is compacted first.	Önce özetlenip özetlenmeyeceğini söyleyin.
+Only a person gives a key with a message.	Bir mesajla birlikte anahtarı yalnızca bir kişi verir.
+A message takes up to %s keys.	Bir mesaj en çok %s anahtar alır.
+This message has two keys called %s.	Bu mesajda %s adında iki anahtar var.
+%s is no longer kept. Paste it again.	%s artık tutulmuyor. Yeniden yapıştırın.
+The server at port %s did not end.	%s numaralı bağlantı noktasındaki sunucu kapanmadı.
+That server is not there any more.	O sunucu artık yok.
