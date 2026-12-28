@@ -116,6 +116,13 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   arguments on. What the transcript never has of an answer is `gone`, but for one the person cut off. It is asked `{"n":1,"until":MS,"do":"show","id"?}` (a new conversation without `id`), `"do":"compact"` with `words`,
   or `"do":"context"` with `"whole":true` for what fills it, and answers `{"n":1,"ok":…}` or `{"n":1,"error":WHY}`. What it
   hears of after `until` it does not do.
+  The mod brings a skill (0.51), `moonship:visuals`: how Claude Code draws a page, an HTML file, into its answer, in its
+  Terminal and in a chat alike. Its words name the folder for the pages of that very conversation,
+  `<state>/visuals/claude-SESSION`, which `moonship hook visuals claude SESSION` makes for its owner alone and says. What
+  lies directly in there is written, changed and read without a question, a link or a second name of another file never,
+  and not where a rule, a hook or another mod of the person's asks. In plan mode there is no page: the skill says so, and
+  nobody is asked. The answer names the page on a line of its own, `::moonship-visual{file="latency-7c1e.html"
+  title="Latency by region"}`, and the Terminal shows "[Page in the chat: Latency by region]" there.
   A Codex tells its conversation the same way, and is in `talks` while the server it shares runs. Started with options
   (`--yolo`, `-m`) it does not tell, and the Core finds it (0.22) by the title and by what Codex writes down: the
   conversation begun as the title last said no name, or the only one that has the title's name in that project, and none

@@ -12,6 +12,8 @@
 // speak through a program of Moonship's that this holds open and that lets in
 // Moonship's own reader of this Terminal alone. Outside Moonship it does
 // nothing.
+import { visuals } from "./visuals.js";
+
 let line;
 
 export function register(on) {
@@ -59,6 +61,7 @@ export function register(on) {
             tell();
         }
     });
+    visuals(on);
 }
 
 // Tells the pieces of one answer: `[block, words]`, of a thought `[block,

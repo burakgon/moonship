@@ -58,6 +58,7 @@ mod kept;
 pub(crate) use kept::beside::{Told as AtWork, left_open};
 mod unseen;
 mod unsent;
+pub(crate) mod visuals;
 mod went;
 mod brief;
 mod copy;

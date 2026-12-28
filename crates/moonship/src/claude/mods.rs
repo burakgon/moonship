@@ -19,10 +19,12 @@ use std::path::{Path, PathBuf};
 pub const NAMED: &str = "CLAUDE_CODE_PLUGIN_DIRS";
 
 /// Its files, by their places in the folder.
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 5] = [
     (".claude-plugin/plugin.json", include_str!("../../extensions/claude/.claude-plugin/plugin.json")),
     ("hooks/hooks.json", include_str!("../../extensions/claude/hooks/hooks.json")),
     ("hooks/register.js", include_str!("../../extensions/claude/hooks/register.js")),
+    ("hooks/visuals.js", include_str!("../../extensions/claude/hooks/visuals.js")),
+    ("skills/visuals/SKILL.md", include_str!("../../extensions/claude/skills/visuals/SKILL.md")),
 ];
 
 /// Its folder's name, in the user's state folder: beside the restore file.

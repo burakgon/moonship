@@ -273,6 +273,7 @@ fn main() -> ExitCode {
             chat::claude_line();
             return ExitCode::SUCCESS;
         }
+        ["hook", "visuals", args @ ..] => return if chat::visuals::hook(args) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
         ["questions", args @ ..] => questions::run(args),
         ["signal", args @ ..] => questions::signal(args),
         ["hook", provider @ ("codex-question" | "claude-question")] => {
