@@ -17,6 +17,8 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
+    /// How much of that its conversation has.
+    @State private var shown: CGFloat = 0
     /// The feed's list: where it is, and the way to its end.
     @State private var list = ChatListControl()
     @FocusState private var composing: Bool
@@ -46,7 +48,20 @@ struct ChatView: View {
         return ChatOverField.shows(feed) ? .work : nil
     }
 
+    /// The page its agent works with in the browser, as long as it may stand over the chat: a card, Find and the
+    /// keyboard leave it no room.
+    private var little: LittlePage? {
+        guard host.online, !feed.over, feed.ready, feed.finding == nil, layer != .card, layer != .net,
+            let page = feed.littlePage, page.turn != feed.littleGone
+        else { return nil }
+        return page
+    }
+
+    /// It stands in this corner, where the chat has room for it: in a lower one the conversation ends over it.
+    private var corner: LittleCorner { Preferences.shared.littleCorner }
+
     var body: some View {
+        let little = shown > Little.least + Little.room ? little : nil
         VStack(spacing: 0) {
             // As tall as what it says; the conversation has the rest.
             if let clone = feed.state?.clone, !feed.over {
@@ -69,6 +84,16 @@ struct ChatView: View {
                         }
                     }
                 }
+                .padding(.bottom, little != nil && corner.isLow ? Little.room : 0)
+                .overlay {
+                    if let little {
+                        LittlePageOver(page: little, host: host, feed: feed, free: list.free, corner: corner) {
+                            Preferences.shared.littleCorner = $0
+                        }
+                    }
+                }
+                // Its own room, with that of the page.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
             // The foot is as tall as what it holds, a card's words wrapped
             // and none cut; the conversation has the rest.
             foot.fixedSize(horizontal: false, vertical: true)

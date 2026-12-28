@@ -259,6 +259,7 @@ final class Preferences {
         var talkLanguage = ""
         var heardBy: HeardBy?
         var aloudRate = 1.0
+        var littleCorner = LittleCorner.upperRight
 
         init() {}
 
@@ -282,6 +283,7 @@ final class Preferences {
             talkLanguage = read(.talkLanguage, talkLanguage)
             heardBy = read(.heardBy, heardBy)
             aloudRate = read(.aloudRate, aloudRate)
+            littleCorner = read(.littleCorner, littleCorner)
         }
     }
     private var values: Values {
@@ -327,6 +329,11 @@ final class Preferences {
     var aloudRate: Double {
         get { AloudReading.rates.contains(values.aloudRate) ? values.aloudRate : 1 }
         set { values.aloudRate = newValue }
+    }
+    /// Where the page that an agent works with stands small over its chat, in all of them.
+    var littleCorner: LittleCorner {
+        get { values.littleCorner }
+        set { if values.littleCorner != newValue { values.littleCorner = newValue } }
     }
     /// Which of the person's computers hears them; none: this phone itself.
     var heardBy: HeardBy? {

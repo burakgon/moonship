@@ -39,6 +39,8 @@ extension EnvironmentValues {
     var atEnd = true
     /// Something was said there since it was not.
     var unseen = false
+    /// How much of it is empty under the last row, in steps.
+    var free: CGFloat = 0
     @ObservationIgnored var toEnd: ((_ animated: Bool) -> Void)?
 }
 
@@ -1725,6 +1727,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         let atEnd = feed.stand.follows || layout.under < ChatStand.slack
         if control.atEnd != atEnd { control.atEnd = atEnd }
         if control.unseen != feed.stand.unseen { control.unseen = feed.stand.unseen }
+        let free = (max(0, -layout.under) / 4).rounded(.down) * 4
+        if control.free != free { control.free = free }
         if feed.readsOn { heads(0) }
     }
 
