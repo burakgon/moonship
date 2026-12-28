@@ -51,7 +51,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 66] = [
+pub const NAMES: [&str; 67] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",

@@ -191,7 +191,7 @@ pub fn link(blocks: &mut [Block], item: &Item) {
     let mut files: Vec<(String, String)> = item.j.arr(NAMED).iter().filter_map(to).collect();
     if !files.is_empty() {
         files.sort_by_key(|(words, _)| std::cmp::Reverse(words.len()));
-        each_span(blocks, &|span| named(span, &files));
+        each_span(blocks, &|span| named_in(span, &files));
     }
 }
 
@@ -215,7 +215,7 @@ pub(super) fn each_span(blocks: &mut [Block], parts: &dyn Fn(Span) -> Vec<Span>)
 }
 
 /// The parts of a span, those of its words that name a file as links to it.
-fn named(mut span: Span, files: &[(String, String)]) -> Vec<Span> {
+fn named_in(mut span: Span, files: &[(String, String)]) -> Vec<Span> {
     let named = |words: &str| files.iter().find(|(one, _)| one == words).map(|(_, to)| to.clone());
     match &span.link {
         _ if span.drawn.is_some() => {}

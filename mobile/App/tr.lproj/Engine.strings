@@ -2541,3 +2541,5 @@
 "%1$@ was merged into %2$@." = "%1$@, %2$@ dalına birleştirildi.";
 "%@ was merged." = "%@ birleştirildi.";
 "%@ was closed without being merged." = "%@ birleştirilmeden kapatıldı.";
+"A message still waits for the conversation above: send it or take it out first." = "Yukarıdaki konuşma için bekleyen bir mesaj var: önce onu gönderin ya da çıkarın.";
+"%@ messages still wait for the conversation above: send them or take them out first." = "Yukarıdaki konuşma için bekleyen %@ mesaj var: önce onları gönderin ya da çıkarın.";

@@ -38,25 +38,11 @@ or [Orca](https://github.com/stablyai/orca) does it, written anew in Rust,
 Swift and Kotlin, with the cases their tests have: how the output of a command
 is shown, where an answer may be cut that is still being written, so that only
 its end is read anew, what in one is a remark or an Insight, what lists and
-blocks of code do as one writes them in a field, what is left out of dictated
-words, how a page is drawn into an answer. No code of theirs is in the build but
-those rules and tables, and nothing is fetched. Both are under the MIT License: [LICENSE-T3CODE](../LICENSE-T3CODE) and
-is shown, what lists and blocks of code do as one writes them in a field, how
-near a command's name is to what was typed for it, how far a name after an "@"
-goes on, what is left out of dictated words, how a page is drawn into an answer.
-No code of theirs is in the build but those rules and tables, and nothing is
-fetched. Both are under the MIT License: [LICENSE-T3CODE](../LICENSE-T3CODE) and
-[LICENSE-ORCA](../LICENSE-ORCA), which name the files, go with every package.
-is shown, what lists and blocks of code do as one writes them in a field, what
-is left out of dictated words, how a page is drawn into an answer, which
-scripts open a pull request. No code of theirs is in the build but those rules
-and tables, and nothing is fetched. Both are under the MIT License:
-[LICENSE-T3CODE](../LICENSE-T3CODE) and [LICENSE-ORCA](../LICENSE-ORCA), which
-name the files, go with every package.
-is shown, what lists and blocks of code do as one writes them in a field, what
-is left out of dictated words and which are put right, how a page is drawn into
-an answer. No code of theirs is in the build but those rules and tables, and
-nothing is fetched. Both are under the MIT License:
+blocks of code do as one writes them in a field, how near a command's name is
+to what was typed for it, how far a name after an "@" goes on, what is left out
+of dictated words and which are put right, how a page is drawn into an answer,
+which scripts open a pull request. No code of theirs is in the build but those
+rules and tables, and nothing is fetched. Both are under the MIT License:
 [LICENSE-T3CODE](../LICENSE-T3CODE) and [LICENSE-ORCA](../LICENSE-ORCA), which
 name the files, go with every package.
 

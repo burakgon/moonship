@@ -833,3 +833,5 @@ A program can do this for its own Terminal alone.
 Use turn-look TERMINAL, turn TERMINAL KEY WHERE or turn-undo TERMINAL.
 The coordinator sent a message while you were working:
 Address this before completing your current task.
+Moonship cannot tell a person from a program inside a Terminal, so nothing there can begin another conversation.
+Begin it in a window or on a phone.

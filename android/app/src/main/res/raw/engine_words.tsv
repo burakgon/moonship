@@ -2540,3 +2540,5 @@ Checks failed on %1$s at %2$s.	%1$s için denetimler başarısız oldu (%2$s).
 %1$s was merged into %2$s.	%1$s, %2$s dalına birleştirildi.
 %s was merged.	%s birleştirildi.
 %s was closed without being merged.	%s birleştirilmeden kapatıldı.
+A message still waits for the conversation above: send it or take it out first.	Yukarıdaki konuşma için bekleyen bir mesaj var: önce onu gönderin ya da çıkarın.
+%s messages still wait for the conversation above: send them or take them out first.	Yukarıdaki konuşma için bekleyen %s mesaj var: önce onları gönderin ya da çıkarın.

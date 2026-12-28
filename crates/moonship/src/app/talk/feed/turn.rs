@@ -628,7 +628,7 @@ mod tests {
         assert!(!shown(&both, &Opened::default()).iter().any(|row| end[..2].contains(row)));
         // What one reads of it is not taken away.
         let reads = Opened { ran: ["t1".to_owned()].into(), ..Opened::default() };
-        assert!(shown(&both, &reads).contains(&end[1]));
+        assert!(shown(&both, &reads).contains(&format!("{} open", end[1])));
         both[1] = woke(2, JOINS, LONG);
         assert!(shown(&both, &Opened::default()).ends_with(&end));
     }
@@ -712,7 +712,7 @@ mod tests {
         // How many steps it has in both; the time is the program's to tell.
         assert_eq!(said(&items, &Opened::default())[5], "Continued for 1 m 4 s · 3 steps · 1 failed");
         items[0] = steered(&(parts.to_owned() + r#","whole":{"turns":2,"ms":400000,"steps":4,"parts":[{"ms":90000,"steps":1},{"from":"m2","ms":310000,"steps":3}]}"#)).swap_remove(0);
-        assert_eq!(said(&items, &Opened::default())[1..], ["Worked for 6 m 40 s · 4 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued for 5 m 10 s · 3 steps · 1 failed", "Both, then.", "The same as mine."]);
+        assert_eq!(said(&items, &Opened::default())[1..], ["Worked for 6 m 40 s · 4 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued for 5 m 10 s · 3 steps · 1 failed", "Both, then.", "“Part 5” ended.", "The same as mine."]);
         // While it goes on that has no end yet.
         first[0] = steered(&(parts.to_owned() + r#","waits":{"agents":1,"since":9000}"#)).swap_remove(0);
         assert_eq!(said(&first, &Opened::default())[1..6], ["Working for 1 m · 3 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued · 2 steps · 1 failed"]);
