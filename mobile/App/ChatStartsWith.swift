@@ -79,6 +79,7 @@ struct ChatStartsWith: View {
                             modelWhy: ChatStart.why(model), effortWhy: ChatStart.why(effort),
                             identifiers: ("chat-start-model", "chat-start-effort"))
                     }
+                    ChatSwitches(feed: feed)
                     if host.agentProfiles != nil {
                         PlanSection(reading: host.plans[account], agent: agent, now: host.clockNow)
                     }

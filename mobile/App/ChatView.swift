@@ -413,6 +413,8 @@ struct ChatRowView: View {
             ChatGiven(item: item, feed: feed, asked: true, open: feed.opened.contains("whole-" + item.id)) {
                 toggle("whole-" + item.id)
             }
+        case .user(let item) where ChatTaskLine.shows(item):
+            ChatTaskLine(item: item, host: host, open: feed.opened.contains("whole-" + item.id)) { toggle("whole-" + item.id) }
         case .user(let item):
             ChatBubble(
                 item: item, terminal: terminal, feed: feed, open: feed.opened.contains("whole-" + item.id),
@@ -1446,6 +1448,7 @@ struct ChatStep: View {
                     .accessibilityIdentifier("chat-step-memory")
             }
             if open { detail.padding(.top, 4).padding(.bottom, ChatType.gap) }
+            if open, !running { ChatStepPage(step: item, feed: feed, host: host).padding(.leading, mark + ChatType.gap) }
             // What let it run without asking, in the quiet ink of a thought.
             if open, let why = item["why"]?.string, !why.isEmpty {
                 Text(verbatim: ChatVisible.text(ChatWords.sentences(why))).chatFont(size: ChatType.line)
@@ -1767,6 +1770,7 @@ struct ChatNote: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(ChatMarkable(path: [1], words: more))
             }
+            ChatCameFrom(item: item, feed: feed, host: host, terminal: terminal)
             if !offers.isEmpty {
                 // In a row where they fit, else one under the other.
                 ViewThatFits(in: .horizontal) {

@@ -59,16 +59,23 @@ struct ChatPlan: View {
         // one is for a note on its line.
         let files = takes ? nil : files
         let blocks = feed.linked.linked(read.blocks, of: item.id, in: files)
-        ChatMarkdownView(blocks: blocks, said: feed.agentName, places: read.places)
-            .environment(\.codeFiles, files)
-            .environment(
-                \.planLines,
-                PlanLines(
-                    notes: feed.writing.plans.notes(on: item.id), starts: PlanLines.starts(read.blocks, read.places),
-                    takes: takes,
-                    press: press, add: { feed.note(on: $0, of: item) },
-                    edit: { feed.editNote($0.id) },
-                    delete: { fleet.delete($0, of: feed, in: terminal) }))
+        let notes = feed.writing.plans.notes(on: item.id)
+        let long = ChatPlanFoot.isLong(item) && notes.isEmpty
+        let folded = long && !ChatPlanFoot.isOpen(item, feed)
+        let shown = folded ? ChatPlanFoot.beginning(read.places) : blocks.count
+        VStack(alignment: .leading, spacing: 4) {
+            ChatMarkdownView(blocks: Array(blocks.prefix(shown)), said: feed.agentName, places: Array(read.places.prefix(shown)))
+                .environment(\.codeFiles, files)
+                .environment(
+                    \.planLines,
+                    PlanLines(
+                        notes: feed.writing.plans.notes(on: item.id), starts: PlanLines.starts(read.blocks, read.places),
+                        takes: takes,
+                        press: press, add: { feed.note(on: $0, of: item) },
+                        edit: { feed.editNote($0.id) },
+                        delete: { fleet.delete($0, of: feed, in: terminal) }))
+            ChatPlanFoot(item: item, feed: feed, long: long)
+        }
     }
 
     /// While something is written in the field, a finger on the plan puts the

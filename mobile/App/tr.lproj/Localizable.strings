@@ -3084,6 +3084,8 @@
 "Play %@" = "Oynat: %@";
 "Goes by itself once its file is there." = "Dosyası gelince kendiliğinden gider.";
 "Goes by itself once its %lld files are there." = "%lld dosyası gelince kendiliğinden gider.";
+"Open Task" = "Görevi Aç";
+"Go to That Conversation" = "O Konuşmaya Git";
 "Show %@" = "Göster: %@";
 "Text Size" = "Yazı Boyutu";
 "Smaller" = "Daha Küçük";
@@ -3105,8 +3107,16 @@
 "Paste as Is…" = "Olduğu Gibi Yapıştır…";
 "The full key will appear in your draft and chat history if you send it." = "Gönderirseniz anahtarın tamamı taslağınızda ve sohbet geçmişinde görünür.";
 "This key was pasted on another device or before the app started anew. Paste it again to send it." = "Bu anahtar başka bir aygıtta ya da uygulama yeniden başlamadan önce yapıştırıldı. Göndermek için yeniden yapıştırın.";
+"Save to Project" = "Projeye Kaydet";
+"%@ has a file of that name already. This plan would take its place." = "%@ içinde bu adda bir dosya zaten var. Bu plan onun yerini alır.";
+"Replace" = "Değiştir";
+"Saved in %@ as %@" = "%1$@ içine %2$@ adıyla kaydedildi";
 "That is no longer in this chat." = "Bu artık bu sohbette yok.";
 "Remark on the Quote" = "Alıntıya Not";
 "What you say to it" = "Buna ne demek istersiniz?";
 "Add a Remark…" = "Not Ekle…";
 "Change the Remark…" = "Notu Değiştir…";
+"Fast Mode" = "Hızlı Kip";
+"Ultracode" = "Ultracode";
+"The same model answers sooner and costs more." = "Aynı model daha çabuk yanıtlar ve daha pahalıdır.";
+"Claude works with many agents by itself." = "Claude kendiliğinden birçok ajanla çalışır.";
