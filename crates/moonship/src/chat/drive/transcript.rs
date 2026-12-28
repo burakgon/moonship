@@ -1054,6 +1054,9 @@ impl Transcript {
         // It goes on in the background: a sub-agent, a command, a monitor.
         if let Some(task) = tools::goes_on(&open.name, &result) {
             let mut item = tools::on(open.item, &open.name, open.began);
+            if open.name == "SendMessage" && let Some(name) = self.begun.get(&task) {
+                tools::again(&mut item, name);
+            }
             self.knows(&task, &mut item, &result, &open.input, open.began);
             self.set(item.clone());
             let output = result.str("backgroundOutputPath").map(str::to_owned);
@@ -2617,15 +2620,15 @@ mod tests {
         lines.push(ended(11, "t1", "Two rooms."));
         // As it had stopped: what it does from here on is asked by this one.
         lines.extend([calls("t3", 20, "SendMessage", r#"{"to":"helper","summary":"Build them","message":"Now build."}"#), came("t3", 21, r#"{"success":true,"message":"Resuming agent helper","resumedAgentId":"helper"}"#)]);
-        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Sent a message|Facts about the zone|done|1", "t3|Asking a sub-agent|Build them|doing|-"]);
+        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Sent a message|Facts about the zone|done|1", "t3|Asking a sub-agent|Rooms · Build them|doing|-"]);
         lines.push(ended(50, "t3", "Built."));
-        assert_eq!(standing(&lines)[2], "t3|Asked a sub-agent|Build them|done|30");
+        assert_eq!(standing(&lines)[2], "t3|Asked a sub-agent|Rooms · Build them|done|30");
         // Another sub-agent wrote to it, and that one's call is not here.
         lines.push(hears(60, "<task-id>helper</task-id>\\n<summary>Agent \\\"Rooms\\\" is working again: another agent sent it a message after it had stopped</summary>\\n<note>Nothing is needed from you.</note>"));
-        assert_eq!(standing(&lines)[2], "t3|Asking a sub-agent|Build them|doing|-");
+        assert_eq!(standing(&lines)[2], "t3|Asking a sub-agent|Rooms · Build them|doing|-");
         lines.push(ended(75, "elsewhere", "Mended."));
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(steps(&items)[2], "t3|Asked a sub-agent|Build them|done|15");
+        assert_eq!(steps(&items)[2], "t3|Asked a sub-agent|Rooms · Build them|done|15");
         assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "There is one.", "Mended."]);
     }
 
@@ -2667,13 +2670,13 @@ mod tests {
         lines.extend([calls("t2", 12, "SendMessage", r#"{"to":"helper","summary":"Build them","message":"Now build."}"#), came("t2", 13, r#"{"success":true,"message":"Resuming agent helper","resumedAgentId":"helper"}"#)]);
         lines.push(wrote("a1", 13, r#""type":"assistant","message":{"id":"m","content":[{"type":"text","text":"It builds."}],"stop_reason":"end_turn"}"#));
         lines.push(wrote("n1", 14, r#""type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>helper</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>completed</status>\n<summary>Agent \"Rooms\" finished</summary>\n<result>Two rooms.</result>\n</task-notification>"}"#));
-        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asking a sub-agent|Build them|doing|-"]);
+        assert_eq!(standing(&lines), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asking a sub-agent|Rooms · Build them|doing|-"]);
         // Nor does it end the wait of the later one.
         lines.extend([notice(32, "t2", waits, "One is built."), notice(33, "t1", "finished", "Two rooms.")]);
-        assert_eq!(standing(&lines)[1], "t2|Asked a sub-agent|Build them|done|20");
+        assert_eq!(standing(&lines)[1], "t2|Asked a sub-agent|Rooms · Build them|done|20");
         lines.push(notice(52, "t2", "finished", "Both are built."));
         let items = read(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(steps(&items), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asked a sub-agent|Build them|done|40"]);
+        assert_eq!(steps(&items), ["t1|Asked a sub-agent|Rooms|done|10", "t2|Asked a sub-agent|Rooms · Build them|done|40"]);
         assert_eq!(items.iter().filter_map(|item| item.str("out")).collect::<Vec<_>>(), ["Two rooms.", "Both are built."]);
         assert_eq!(items.iter().filter(|item| item.str("kind") == Some("note")).filter_map(|item| item.str("text")).collect::<Vec<_>>(), ["“Rooms” ended."]);
     }

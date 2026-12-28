@@ -897,7 +897,8 @@ program's clock. One read back from a record that does not say has none.
             sub-agent's `out` is its report alone, and none when the report is an item inside its step already. When
             the process goes, they end `stopped`. In Claude Code's Terminal they end as Claude hears of it, also in the
             middle of a turn, and a sub-agent of its that is told more works again: the step that told it is
-            "Asking a sub-agent" then (0.48). What such a step does and says may come after later turns, `at`
+            "Asking a sub-agent" then (0.48), and its
+            `what` is what that one was begun for and then what it was told, "Rooms · Build them" (0.52). What such a step does and says may come after later turns, `at`
             and all: it belongs under its step (`in`), in the turn that started it.
             One rule finds a sub-agent at work, for every agent: "verb":"agent", `doing`, `background`, and no `in`.
             `"does":{"text":"Run the tests","since"?}` (0.48) on such a step, or on one its agent waits for, is what the

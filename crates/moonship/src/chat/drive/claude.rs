@@ -203,6 +203,9 @@ pub struct Claude {
     ended: HashMap<String, J>,
     /// Work Claude said ended before its step's result came.
     early: HashMap<String, Early>,
+    /// What each sub-agent was begun with, by Claude's id of it: one that is
+    /// told more once it had stopped goes by that still.
+    called: HashMap<String, String>,
     tasks: HashMap<String, Task>,
     /// When what commands in the background print was last read.
     tailed: Option<Instant>,
@@ -297,6 +300,7 @@ impl Claude {
             behind: HashMap::new(),
             ended: HashMap::new(),
             early: HashMap::new(),
+            called: HashMap::new(),
             tasks: HashMap::new(),
             tailed: None,
             spent: (0., 0., 0.),
@@ -907,6 +911,7 @@ impl Claude {
     fn goes_on(&mut self, tool: Tool, result: &J) {
         let began = js::now_ms() - tool.began.elapsed().as_millis() as f64;
         let mut item = tools::on(tool.item, &tool.name, began);
+        self.goes_by(&mut item, result);
         tools::learns(&mut item, tools::told_of(result));
         // Claude stops one task alone, by the id it gave it.
         if self.task_of(&tool.id).is_some() || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
@@ -919,6 +924,19 @@ impl Claude {
         if let Some(early) = self.early.remove(&id) {
             let said = early.said.as_deref().map(|text| if early.report { Said::Report(text) } else { Said::Summary(text) });
             self.finish(&id, early.how, early.output.as_deref(), said);
+        }
+    }
+
+    /// What the sub-agent of step `item` goes by: kept as it is begun, and
+    /// said once more where a message set it to work again.
+    fn goes_by(&mut self, item: &mut J, result: &J) {
+        if item.str("verb") != Some("agent") {
+            return;
+        }
+        if let Some(name) = result.str("resumedAgentId").and_then(|agent| self.called.get(agent)) {
+            tools::again(item, name);
+        } else if let Some(agent) = result.str("agentId").filter(|agent| !agent.is_empty()) {
+            self.called.entry(agent.to_owned()).or_insert_with(|| tools::called(item));
         }
     }
 
@@ -1104,6 +1122,7 @@ impl Claude {
         let said = self.said_inside.get(&tool.id).map(String::as_str);
         let item = tool.item.with("ms", tool.began.elapsed().as_millis() as f64);
         let mut item = step_end(item, &tool.name, &tool.input, block, result, how, &self.folder, said);
+        self.goes_by(&mut item, result);
         crate::chat::pictures::give(&mut item, block.get("content"), None);
         self.events.push(Event::Set(item));
     }
@@ -3160,6 +3179,28 @@ mod review_tests {
         assert_eq!(says(r#"{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"toolu_1","usage":{"total_tokens":0}}"#), Vec::<String>::new());
         let ended = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"All of it."}]},"tool_use_result":{"status":"completed","agentId":"a1","agentType":"Explore","resolvedModel":"claude-haiku-5-5","totalTokens":12000,"totalToolUseCount":5}}"#;
         assert_eq!(says(ended), [r#"{"type":"Explore","task":"Look at all of it.","id":"a1","opens":true,"model":"Haiku 5.5","tokens":12000,"uses":5}"#]);
+    }
+
+    /// Several that were told the same words are told apart by what each was
+    /// begun for.
+    #[test]
+    fn a_sub_agent_that_is_told_more_keeps_its_name() {
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+        let mut asks = |id: &str, name: &str, input: &str, result: &str| {
+            claude.frame(&format!(r#"{{"type":"assistant","message":{{"id":"m-{id}","content":[{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}]}}}}"#));
+            claude.frame(&format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"On it."}}]}},"tool_use_result":{result}}}"#));
+            let last = claude.events().into_iter().filter_map(|event| match event { Event::Set(item) if item.str("id") == Some(id) => Some(item), _ => None }).next_back().unwrap();
+            [last.str("title"), last.str("what"), last.str("state")].map(|word| word.unwrap_or_default().to_owned())
+        };
+        assert_eq!(asks("t1", "Agent", r#"{"description":"Rooms","prompt":"Look"}"#, r#"{"isAsync":true,"status":"async_launched","agentId":"a1"}"#), ["Asking a sub-agent", "Rooms", "doing"]);
+        assert_eq!(asks("t2", "Agent", r#"{"description":"Halls","prompt":"Look"}"#, r#"{"status":"completed","agentId":"a2"}"#)[1], "Halls");
+        let more = r#"{"to":"it","summary":"Go on","message":"Go on."}"#;
+        for (step, agent, what) in [("t3", "a1", "Rooms · Go on"), ("t4", "a2", "Halls · Go on"), ("t5", "a1", "Rooms · Go on")] {
+            assert_eq!(asks(step, "SendMessage", more, &format!(r#"{{"success":true,"resumedAgentId":"{agent}"}}"#)), ["Asking a sub-agent", what, "doing"]);
+        }
+        // Told while it works it is a message, and one nobody knows is called by the words alone.
+        assert_eq!(asks("t6", "SendMessage", more, r#"{"success":true}"#)[..2], ["Sent a message", "Go on"]);
+        assert_eq!(asks("t7", "SendMessage", more, r#"{"success":true,"resumedAgentId":"a9"}"#)[1], "Go on");
     }
 
     /// One that ends while its own work in the background goes on is told of

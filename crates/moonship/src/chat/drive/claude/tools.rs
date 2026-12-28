@@ -202,6 +202,18 @@ pub(in crate::chat::drive) fn on(mut item: J, name: &str, began: f64) -> J {
     item.with("background", true).with("began", began.round())
 }
 
+/// The step of a message that set a sub-agent to work again goes by the name
+/// that one was begun with, then by the message (0.52): several that were told
+/// the same can be told apart.
+pub(in crate::chat::drive) fn again(item: &mut J, name: &str) {
+    let said = item.str("what").unwrap_or_default();
+    if name.is_empty() || said == name {
+        return;
+    }
+    let both = if said.is_empty() { name.to_owned() } else { format!("{name} · {said}") };
+    item.set("what", both);
+}
+
 /// The title of a step of `name` that ended.
 pub(in crate::chat::drive) fn done(item: &J, name: &str, input: &J, folder: &str) -> String {
     if item.str("verb") == Some("agent") { "Asked a sub-agent".into() } else { describe(name, input, folder).2 }
