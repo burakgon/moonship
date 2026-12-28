@@ -2295,6 +2295,7 @@ impl Viewer {
                 super::talk::Want::Heard(id) => self.heard_of_hook(view, id),
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 super::talk::Want::Login(id, note) => self.sign_in_for(view, id, &note),
+                super::talk::Want::Update(id) => self.update_agent_of(view, id),
                 super::talk::Want::Another(id) => self.choose_continuation(view, id),
                 super::talk::Want::Snooze(id, after) => self.snooze_conversation(view, id, after),
                 super::talk::Want::Text(path) => self.read_as_text(&path),

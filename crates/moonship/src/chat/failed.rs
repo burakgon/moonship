@@ -27,6 +27,7 @@ pub const SIGNS_IN: &str = "signin";
 pub const ACCOUNT: &str = "other-account";
 pub const MODEL: &str = "other-model";
 pub const TERMINAL: &str = "terminal";
+pub const UPDATE: &str = "update-agent";
 
 /// The most of an agent's own words that is kept, in letters.
 const WORDS: usize = 4096;
@@ -58,6 +59,8 @@ pub enum Kind {
     Access,
     /// This computer keeps something shut, or has no room.
     Files,
+    /// The agent's own program is too old for what is asked of it (0.53).
+    Old,
     Other,
 }
 
@@ -76,6 +79,7 @@ impl Kind {
             Kind::Server => "server",
             Kind::Access => "access",
             Kind::Files => "files",
+            Kind::Old => "old",
             Kind::Other => "other",
         }
     }
@@ -158,6 +162,7 @@ impl Failed {
             Kind::Model => &[MODEL],
             Kind::Long => &[COMPACT],
             Kind::Files => &[],
+            Kind::Old => &[UPDATE],
             Kind::Network | Kind::Refused | Kind::Server | Kind::Other => &[GO],
         })
     }
@@ -186,6 +191,7 @@ impl Failed {
             SIGN_IN => "Sign In",
             ACCOUNT => "Continue with Another Agent…",
             MODEL => "Choose Model…",
+            UPDATE => "Update",
             _ => "Show Terminal",
         };
         self.actions = actions.iter().take(3).map(|action| (*action, named(action).to_owned())).collect();
@@ -263,9 +269,18 @@ pub fn pressed(action: &str, agent: &str) -> Option<String> {
         SIGN_IN | SIGNS_IN => format!("Sign in to {} in a Terminal, then send again.", title()),
         ACCOUNT => "Choose another agent for this conversation in its menu.".to_owned(),
         MODEL => "Choose another model beside the field, then send again.".to_owned(),
+        UPDATE => format!("Update {} on its computer, then send again.", title()),
         TERMINAL => "Open its Terminal to see what stands there.".to_owned(),
         _ => return None,
     })
+}
+
+/// That the program of `agent` does not know what a chat asks of it, by what
+/// it `said` as it ended.
+pub fn too_old(agent: &str, said: &str) -> Failed {
+    let mut failed = Failed::new(Kind::Old, format!("This {agent} is too old for this chat. Update it, then send again.")).saying(said);
+    failed.actions = vec![(UPDATE, format!("Update {agent}"))];
+    failed
 }
 
 /// When a limit starts anew, as this computer's clock shows it: "14:00",
@@ -560,6 +575,13 @@ mod tests {
 
     fn ids(failed: &Failed) -> Vec<&str> {
         failed.actions.iter().map(|(id, _)| *id).collect()
+    }
+
+    #[test]
+    fn an_agent_that_does_not_know_what_it_was_started_with_is_to_be_updated() {
+        let failed = too_old("Claude Code", "error: unknown option '--x'");
+        assert_eq!((failed.kind, ids(&failed)), (Kind::Old, vec![UPDATE]));
+        assert_eq!(failed.actions[0].1, "Update Claude Code");
     }
 
     /// Each kind as Claude Code 2.1.358 told it in a conversation of its

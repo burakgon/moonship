@@ -636,6 +636,13 @@ impl Viewer {
         self.ask(view, super::confirm::Matter::Update { computer, ids, label }, question);
     }
 
+    /// Updates the agent of the chat of `id`, which is too old for it.
+    pub(super) fn update_agent_of(&mut self, view: View, id: u32) {
+        let Some(profile) = self.bar.as_ref().and_then(|bar| bar.profile_of(id)) else { return };
+        let (ids, label) = (vec![profile.id.clone()], format!("Update {}", profile.title));
+        self.update_now(view, self.connection.name().to_owned(), ids, label);
+    }
+
     /// Opens on `computer` the Terminal that updates the agents of `ids`,
     /// as Sign in… opens one: the page goes, the window goes to that
     /// computer, and the Terminal opens in front, where the Terminal in

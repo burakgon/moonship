@@ -658,6 +658,9 @@ pub enum Want {
     /// The conversation of a Terminal is put away in the list for so many
     /// seconds, until its plan starts anew (0.51).
     Snooze(u32, u64),
+    /// The agent of the chat of this Terminal is too old for it: it is to be
+    /// updated (0.53).
+    Update(u32),
     /// A file of this computer outside the chat's folder, to read as text
     /// (0.29, parity).
     Text(String),

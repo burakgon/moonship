@@ -145,7 +145,7 @@ pub fn ways(item: &Item, c: &Conversation, helps: &Helps) -> Vec<(String, String
     let mut ways: Vec<(String, String)> = told
         .into_iter()
         .filter(|(id, _)| match id.as_str() {
-            failed::SIGN_IN => helps.login,
+            failed::SIGN_IN | failed::UPDATE => helps.login,
             failed::ACCOUNT => helps.others,
             failed::MODEL => helps.models,
             failed::TERMINAL => follows,
@@ -296,6 +296,7 @@ impl Talk {
                 self.copy(format!("{note}/failure"), words.iter().filter(|words| !words.is_empty()).map(String::as_str).collect::<Vec<_>>().join("\n"));
             }
             failed::SIGN_IN => self.wants.push(Want::Login(self.terminal, note.to_owned())),
+            failed::UPDATE => self.wants.push(Want::Update(self.terminal)),
             failed::ACCOUNT => self.wants.push(Want::Another(self.terminal)),
             failed::MODEL => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             _ => return false,

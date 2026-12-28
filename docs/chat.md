@@ -1193,17 +1193,18 @@ program's clock. One read back from a record that does not say has none.
             conversation that goes on in its Terminal it comes once Claude Code opens that again (id `lost-STEP`), which
             tells its agent of them then.
             **Why a turn failed** (0.51): its note has
-            `"failure":{"kind":"signin|limit|credit|busy|network|model|long|refused|server|access|files|other","status"?:529,
+            `"failure":{"kind":"signin|limit|credit|busy|network|model|long|refused|server|access|files|old|other","status"?:529,
             "until"?:MS,"name"?:"5-hour limit"}`. `text` is one plain sentence, `more` the agent's own words where they say
             more, without keys, passwords and what an address was asked with. `signin`: not signed in, or no longer. `limit`: its
             plan is used up until `until`, as `usedUp` and `limit` tell; the only one whose `tone` is `warn`. `credit`: only
             money helps. `busy`: its service takes no more just now. `network`: nothing answered, or the answer broke off.
             `model`: it is not there, or not for this account. `long`: more than one request may hold. `refused`: the service or
             the model turned this request down. `access`: this account or its key may not do that. `files`: this computer keeps
-            something shut. `actions` are what helps, the most useful first: `carry-on` and `compact` as above, and `go-on`,
+            something shut. `old` (0.53): the agent does not know what a chat starts it with, and is to be updated. `actions` are what helps, the most useful first: `carry-on` and `compact` as above, and `go-on`,
             the same as `{"do":"go-on","at":"reset"}` (in `action` as `continue-at-reset`), are the program's; a client does the
             others itself: `sign-in`, `other-account` (Continue with Another Agent…, the other profiles of the same agent first),
-            `other-model` (opens this chat's list of models) and `terminal` (Show Terminal). One of before 0.51 that sends such a
+            `other-model` (opens this chat's list of models), `update-agent` (0.53; the agent's own update) and `terminal` (Show
+            Terminal). One of before 0.51 that sends such a
             press is answered with what to do instead. A client that did one of those goes on by the same note: `carry-on` is
             taken for as long as a failure has any of its `actions`, also where it is none of them. All of them are taken away
             as soon as anything is said, and `failure` stays. That a plan is used up is never read from an agent's prose.
@@ -1833,7 +1834,6 @@ key again gives the same answer and does nothing twice. A `send`'s key stays wit
 restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"error":"Words a person can read."}`; what a
 request changed is told before its answer.
 
-A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 **The page of an MCP server's tool** (0.53). A server may have a page for what a tool of its answers (MCP Apps: `_meta.ui`
 with `resourceUri` on the tool, `text/html` as the resource). Moonship reads it as the server is tried in Settings › MCP, or
 signed in to there, keeps it by its hash beside its own list, and the tool in that list has `"app":"HASH.app"`. As such a tool
@@ -1844,6 +1844,7 @@ Linux, sealed as it says there. It is told its tool's input and result, and the 
 it calls no tool, reads nothing of the server and opens no link by itself. A page that names other places than those above is
 not kept, and a server that was never tried here has none.
 
+A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
