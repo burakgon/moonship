@@ -746,7 +746,8 @@ program's clock. One read back from a record that does not say has none.
             Nothing is cut off for one (0.51): Claude Code reads it with the next result of a tool, or once the answer
             that streams is whole, which then is a turn of its own. So that this comes soon, a command or a sub-agent
             that its turn waits for goes on in the background meanwhile (`background` on its step), a command from three
-            seconds after it began on, and not one whose end another of the same moment waits for. A stop takes back
+            seconds after it began on, and not one whose end another of the same moment waits for. Nothing does for a
+            command of the agent's own (`/review`), which is read once the turn is over and no sooner. A stop takes back
             what an agent has not read, as Claude Code and Pi let it: it is `waiting` again, at the head of the queue,
             which is `held`, "Paused since you stopped it."
             `"unseen":3` (0.49) on one that waits: so many characters nobody sees, as a copied text may hold to give an

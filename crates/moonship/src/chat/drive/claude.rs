@@ -1806,12 +1806,9 @@ impl Driver for Claude {
             // throws away the answer that streams, starts a compaction over
             // (orca.md, trap 6) and ends what it asks.
             line.set("priority", "next");
-            // What begins with a slash it keeps for a turn of its own, as it
-            // may be a command: a path says that it is none.
-            if super::begins_with_a_path(&text) {
+            if self.goes_in(&uuid, &text) {
                 line.set("client_composed", true);
             }
-            self.ours.push(uuid.clone());
         } else {
             self.ours = vec![uuid.clone()];
         }

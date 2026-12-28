@@ -14,7 +14,7 @@ fn turn() -> Claude {
 
 /// The person sends `message` into it.
 fn send(claude: &mut Claude, message: &str) {
-    claude.ours.push(message.into());
+    claude.goes_in(message, message);
     claude.sent.insert(message.into(), (message.into(), false));
     claude.makes_way();
 }
@@ -148,6 +148,34 @@ fn a_turn_of_its_own_makes_way_too() {
     call(&mut claude, "m1", &[("toolu_1", "Bash")]);
     send(&mut claude, "second");
     assert_eq!(asked(&mut claude), ["background_tasks toolu_1"]);
+}
+
+/// What begins with a command of Claude Code's is read once the turn is over
+/// and no sooner, whatever ends in it: nothing goes to the background for
+/// that alone. A path is words like any other.
+#[test]
+fn nothing_makes_way_for_a_command_with_a_slash() {
+    let mut claude = turn();
+    send(&mut claude, "/review");
+    call(&mut claude, "m1", &[("toolu_1", "Bash")]);
+    lists(&mut claude, "toolu_1");
+    assert_eq!((asked(&mut claude), claude.steered_wake()), (vec![], None));
+    send(&mut claude, "/etc/hosts is wrong");
+    assert_eq!(asked(&mut claude), ["background_tasks toolu_1"]);
+    answers(&mut claude, false);
+    claude.frame(r#"{"type":"command_lifecycle","command_uuid":"/etc/hosts is wrong","state":"started"}"#);
+    claude.tick(Instant::now() + AGAIN);
+    assert_eq!((asked(&mut claude), claude.steered_wake()), (vec![], None));
+    // A stop takes it back as any other.
+    claude.takes_the_unread_back();
+    assert_eq!(asked(&mut claude), ["cancel_async_message /review"]);
+    // It waits on in the turn that the words after it begin.
+    send(&mut claude, "and that");
+    assert_eq!(asked(&mut claude), ["background_tasks toolu_1"]);
+    claude.steered_ends("It has ended already.");
+    claude.ours = vec!["and that".into(), "/review".into()];
+    call(&mut claude, "m2", &[("toolu_2", "Agent")]);
+    assert_eq!(asked(&mut claude), [""; 0]);
 }
 
 /// Claude Code would begin a turn with what it has not read as soon as the

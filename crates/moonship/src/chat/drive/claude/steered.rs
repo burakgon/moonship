@@ -10,9 +10,10 @@
 //! a command only once it lists that as a task, three seconds after it
 //! began, with `backgrounded: false` before. The next call of the same
 //! message begins as soon as one is moved, where it waited for that one's
-//! end: such a one stays in front. And a Stop leaves to Claude Code what it
-//! has not read, which would begin a turn with it there and then: that is
-//! taken back first, and waits in the chat again.
+//! end: such a one stays in front. What begins with a slash it keeps for a
+//! turn of its own, whatever ends: nothing is moved for that. And a Stop
+//! leaves to Claude Code what it has not read, which would begin a turn with
+//! it there and then: that is taken back first, and waits in the chat again.
 
 use super::{Claude, Event};
 use crate::chat::js::J;
@@ -36,6 +37,9 @@ pub(super) struct Steered {
     /// Its message that streams: more calls may follow in it.
     streams: Option<String>,
     moves: Vec<Move>,
+    /// The messages that no result of a tool has it read: commands of its
+    /// own, by their uuids.
+    alone: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -103,10 +107,27 @@ impl Claude {
         sent.filter(|uuid| self.sent.get(*uuid).is_some_and(|(_, started)| !started))
     }
 
+    /// The message `uuid` goes into the turn that runs, as `text`. What
+    /// begins with a slash Claude Code keeps for a turn of its own, as it
+    /// may be a command: true for a path, which it is to be told is none.
+    pub(super) fn goes_in(&mut self, uuid: &str, text: &str) -> bool {
+        let path = crate::chat::drive::begins_with_a_path(text);
+        if text.starts_with('/') && !path {
+            self.steered.alone.push(uuid.to_owned());
+        }
+        self.ours.push(uuid.to_owned());
+        path
+    }
+
+    /// Whether Claude would read a message with the next result of a tool.
+    fn would_read(&self) -> bool {
+        self.unread().any(|uuid| !self.steered.alone.contains(uuid))
+    }
+
     /// What runs in front goes to the background while a message waits to be
     /// read.
     pub(super) fn makes_way(&mut self) {
-        if !self.working || self.stopping || self.compacting || !self.asks.is_empty() || self.unread().next().is_none() {
+        if !self.working || self.stopping || self.compacting || !self.asks.is_empty() || !self.would_read() {
             return;
         }
         for tool in self.in_front() {
@@ -201,7 +222,9 @@ impl Claude {
 
     /// The turn is over, or its program: nothing stands in front any more.
     pub(super) fn steered_ends(&mut self, why: &str) {
-        let Steered { moves, .. } = std::mem::take(&mut self.steered);
+        let Steered { moves, mut alone, .. } = std::mem::take(&mut self.steered);
+        alone.retain(|uuid| self.sent.contains_key(uuid));
+        self.steered.alone = alone;
         self.told_of(moves, Err(why));
     }
 
@@ -222,7 +245,7 @@ impl Claude {
             return;
         }
         // Read by now, or taken back: nothing waits for it to go.
-        if self.stopping || self.unread().next().is_none() {
+        if self.stopping || !self.would_read() {
             self.steered.moves.retain(|one| one.key.is_some());
         }
         self.asks_to_move(now);
