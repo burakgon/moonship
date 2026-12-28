@@ -284,11 +284,14 @@ def check_elsewhere(ask, run, server):
     by(first)
     there = opened("http://localhost:3000/input")
     # Moonship's own lets in whoever the kernel says is this Chromium: it is
-    # asked of the one who waits here, and of another program.
-    chromium = retry(lambda: first.came)[0]
+    # asked of one who waits here, and of another program. Chromium gives up
+    # who hears nothing for a moment, and comes again.
+    def lets(port):
+        return ask(f"page door-lets {port} {first.port}") == "true"
+
+    retry(lambda: any(lets(port) for port in reversed(first.came)))
     with socket.create_connection(("127.0.0.1", first.port)) as other:
-        lets = [ask(f"page door-lets {port} {first.port}") for port in (chromium, other.getsockname()[1])]
-    assert lets == ["true", "false"], lets
+        assert not lets(other.getsockname()[1]), "another program was taken for this Chromium"
     first.open.set()
     second.open.set()
     retry(lambda: ask(f"page elsewhere title {there}") == "Mouse input")
