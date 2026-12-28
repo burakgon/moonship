@@ -28,6 +28,7 @@ mod drawn;
 pub(crate) mod elsewhere;
 mod embedded;
 mod failure;
+mod fields;
 mod feed;
 pub(crate) mod filed;
 mod find;

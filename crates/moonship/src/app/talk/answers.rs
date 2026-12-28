@@ -52,19 +52,22 @@ const KEPT_WAITS: Duration = Duration::from_secs(3);
 fn kept_of(print: &str, a: &Asking) -> Option<J> {
     let written = a.own.iter().any(|own| !own.blank()) || a.chosen.iter().any(|c| !c.is_empty());
     written.then(|| {
-        J::obj()
+        let kept = J::obj()
             .with("print", print)
             .with("question", a.question)
             .with("at", a.at)
             .with("chosen", J::Arr(a.chosen.iter().map(|c| J::Arr(c.iter().map(|id| J::from(id.as_str())).collect())).collect()))
             .with("passed", J::Arr(a.passed.iter().map(|passed| J::from(*passed)).collect()))
-            .with("own", J::Arr(a.own.iter().map(|own| J::obj().with("on", own.on).with("text", own.words.field.value.as_str())).collect()))
+            .with("own", J::Arr(a.own.iter().map(|own| J::obj().with("on", own.on).with("text", own.words.field.value.as_str())).collect()));
+        if a.is_form() { kept.with("fields", a.fields.told()) } else { kept }
     })
 }
 
-/// The words of one's own under a question, those of each of its parts.
+/// The words of one's own under a question, those of each of its parts; of a
+/// form those that are no use to it alone.
 pub(super) fn own_words(a: &Asking) -> String {
-    a.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect::<Vec<_>>().join("\n\n")
+    let words = if a.is_form() { a.field_texts() } else { a.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect() };
+    words.join("\n\n")
 }
 
 /// What was written under the questions of a chat this window has not
@@ -98,14 +101,19 @@ fn asking_of(kept: &J) -> Option<(String, Asking)> {
     let at = kept.num("at").unwrap_or(0.) as usize;
     // The row it was left at is lit where that was its answer.
     let pointed = !chosen[question].is_empty() || !own[question].blank();
-    Some((print.clone(), Asking { question, at, pointed, looked: pointed.then_some(at), chosen, passed, own, print, ..Asking::default() }))
+    let fields = super::fields::Fields::kept(kept.get("fields"), questions);
+    Some((print.clone(), Asking { question, at, pointed, looked: pointed.then_some(at), chosen, passed, own, print, fields, ..Asking::default() }))
 }
 
 /// What makes a question card the same one: what it asks and offers, not
-/// its id. None for a card that is no question.
+/// its id. None for a card that is no question. A form is what it takes, also
+/// once it was filled in and has the values alone.
 pub fn print(ask: &J) -> Option<String> {
     if ask.str("of") != Some("choose") {
         return None;
+    }
+    if super::fields::has(ask) {
+        return Some(J::obj().with("title", ask.str("title").unwrap_or_default()).with("fields", ask.arr("fields").to_vec()).text());
     }
     let questions: Vec<J> = ask
         .arr("questions")
@@ -121,7 +129,7 @@ pub fn print(ask: &J) -> Option<String> {
 /// Whether the question `a` was answered with the words written for it, as
 /// `items` tell: its answer was on its way as the window that kept it closed.
 fn answered_since(items: &[Item], a: &Asking) -> bool {
-    let said: Vec<&str> = a.own.iter().filter(|own| own.on && !own.blank()).map(|own| own.words.field.value.trim()).collect();
+    let said: Vec<&str> = if a.is_form() { a.field_texts() } else { a.own.iter().filter(|own| own.on && !own.blank()).map(|own| own.words.field.value.trim()).collect() };
     let told = |item: &Item| {
         let answers: Vec<&str> = item.j.get("answer").and_then(|answer| answer.get("answers")).map(J::members).unwrap_or_default().iter().flat_map(|(_, given)| given.as_arr()).filter_map(J::as_str).collect();
         said.iter().all(|words| answers.contains(words))
@@ -132,7 +140,8 @@ fn answered_since(items: &[Item], a: &Asking) -> bool {
 impl Asking {
     /// Whether nothing was chosen, written or said for it yet.
     fn untouched(&self) -> bool {
-        !self.told && !self.writing && self.hears.is_none() && self.question == 0 && self.chosen.iter().all(Vec::is_empty) && self.own.iter().all(Own::blank)
+        let empty = if self.is_form() { !self.fields.touched() } else { self.chosen.iter().all(Vec::is_empty) && self.own.iter().all(Own::blank) };
+        !self.told && !self.writing && self.hears.is_none() && self.question == 0 && empty
     }
 
     /// What was chosen and written for the same question as it was asked
@@ -144,6 +153,14 @@ impl Asking {
             (self.question, self.at, self.pointed, self.looked, self.writing, self.reveal) = (before.question, before.at, before.pointed, before.looked, before.writing, true);
             (self.drawn, self.came) = (false, None);
             self.passed = before.passed;
+            // What its server put in stands under what was filled in.
+            if self.is_form() {
+                (self.chosen, self.own, self.fields) = (before.chosen, before.own, before.fields);
+                return vec![];
+            }
+        } else if self.is_form() {
+            let there = self.field_texts();
+            return before.field_texts().into_iter().filter(|words| !there.contains(words)).map(str::to_owned).collect();
         }
         let mut rest = Vec::new();
         for ((chosen, own), (now, words)) in before.chosen.into_iter().zip(before.own).zip(self.chosen.iter_mut().zip(&mut self.own)) {
@@ -305,8 +322,9 @@ impl Talk {
         let mut left = self.left.remove(at);
         // One an earlier window kept may have been answered in its Terminal
         // meanwhile: its choice is shown, not chosen, so that what answers
-        // it is chosen on what is seen now. Its words stay in its row.
-        if left.kept {
+        // it is chosen on what is seen now. Its words stay in its row. A form
+        // is answered in no Terminal.
+        if left.kept && !left.asking.is_form() {
             left.asking.chosen.iter_mut().for_each(Vec::clear);
         }
         if let Some((before, after)) = &left.moved {
@@ -532,6 +550,30 @@ mod tests {
         hears(&mut talk, &[told("")]);
         talk.follow_ask();
         assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("Blue", Some(MOVED)));
+    }
+
+    /// A form is kept with what was filled in and which of its fields were in
+    /// sight, by what it takes: told again once it was filled in it is the
+    /// same, so that its words are not said a second time; and only those that
+    /// are of use elsewhere go to the field at all.
+    #[test]
+    fn a_form_is_kept_with_its_fields_and_known_again() {
+        let ask = |state: &str, answer: &str| {
+            let fields = r#"[{"id":"name","name":"Name","type":"text"},{"id":"count","name":"Count","type":"whole","value":3},{"id":"on","name":"Shown","type":"yes","value":true}]"#;
+            Item::of(J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"form","title":"What is it?","server":"notes","state":"{state}","fields":{fields}{answer}}}"#)).unwrap(), 1).unwrap()
+        };
+        let open = ask("open", "").j;
+        let mut a = Asking { chosen: vec![vec![]; 3], own: (0..3).map(|_| Own::default()).collect(), print: print(&open).unwrap(), ..Asking::default() };
+        a.takes_form(&open);
+        a.own[0] = Own { on: true, words: crate::app::multiline::Editor::answer("Orbit 2".into()) };
+        a.fills();
+        let (print, again) = asking_of(&kept_of(&a.print, &a).unwrap()).unwrap();
+        assert_eq!((print.as_str(), own_words(&again).as_str(), again.chosen[2].join(",").as_str()), (a.print.as_str(), "Orbit 2", "yes"));
+        assert_eq!((again.field_done(0), again.field_done(1)), (Some(true), Some(false)));
+        assert!(answered_since(&[ask("answered", r#","answer":{"by":"here","form":{"name":"Orbit 2","count":3,"on":true}}"#)], &again));
+        assert!(!answered_since(&[ask("answered", r#","answer":{"by":"here","form":{"name":"Orbit","count":3}}"#)], &again));
+        // A question of an agent's keeps nothing of the kind.
+        assert!(kept_of("p", &Asking { chosen: vec![vec!["red".into()]], own: vec![Own::default()], ..Asking::default() }).unwrap().get("fields").is_none());
     }
 
     /// Words are in the field only as a paragraph of their own: a short

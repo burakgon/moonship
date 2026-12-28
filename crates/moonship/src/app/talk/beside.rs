@@ -37,6 +37,10 @@ impl Asking {
     /// What was written for its questions, of `ask`, and is no part of the
     /// answer that went.
     fn left_over(&self, ask: &J) -> String {
+        // All that stands in a form went with it.
+        if self.is_form() {
+            return String::new();
+        }
         let questions = ask.arr("questions");
         let apart = self.own.iter().enumerate().filter(|(n, own)| !own.on && !own.blank() && self.note_of(*n, questions.get(*n).unwrap_or(&J::Null)).is_none());
         apart.map(|(_, own)| own.words.field.value.trim()).collect::<Vec<_>>().join("\n\n")

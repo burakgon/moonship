@@ -67,6 +67,8 @@ pub enum Pick {
     Option(usize),
     Skip,
     Answer,
+    /// The no to all that an MCP server's form asks for.
+    Decline,
     /// To the question before the one shown, or to any of those that stand in
     /// a row at the card's foot.
     Back,
@@ -161,8 +163,10 @@ pub struct Asking {
     /// first; and whether several of them stand in a list.
     pub ticked: Behind,
     pub listed: bool,
-    /// The page an MCP server asked for was opened from here.
+    /// The page an MCP server asked for was opened from here; and where a
+    /// person is in a form of one.
     pub opened: bool,
+    pub fields: super::fields::Fields,
 }
 
 /// Files of a project on another computer, each as a person read it before
@@ -509,8 +513,7 @@ impl Talk {
             } else {
                 let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
                 if let Some(carried) = carried {
-                    self.asking = Some(Asking { notes, ..carried });
-                    return;
+                    return self.stands_there(Asking { notes, ..carried });
                 }
             }
         }
@@ -520,17 +523,24 @@ impl Talk {
             return;
         };
         if let Some(asking) = self.back_at_card(&id, print.as_deref().unwrap_or_default()) {
-            self.asking = Some(Asking { notes, ..asking });
-            return;
+            return self.stands_there(Asking { notes, ..asking });
         }
         if let Some(asking) = print.as_deref().and_then(|print| self.taken_up(&id, print)) {
-            self.asking = Some(Asking { notes, ..asking });
-            return;
+            return self.stands_there(Asking { notes, ..asking });
         }
         let (now, guarded, next) = self.coming();
         let before = !self.composer.empty() || self.saying;
         self.card_scroll = 0.;
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], passed: vec![false; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), notes, ..Asking::default() });
+        self.stands_there(Asking { ask: id, chosen: vec![vec![]; questions], passed: vec![false; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), notes, ..Asking::default() });
+    }
+
+    /// `asking` is where a person is in the card asked now: in a form with the
+    /// fields its server told.
+    fn stands_there(&mut self, mut asking: Asking) {
+        if let Some(ask) = self.open_ask() {
+            asking.takes_form(&ask.j);
+        }
+        self.asking = Some(asking);
     }
 
     /// A card that comes now: when, whether it holds keys typed as it
@@ -582,6 +592,10 @@ impl Talk {
         let ask = request.str("ask").unwrap_or_default();
         if request.get("answers").is_some() {
             return self.not_answered(ask, why);
+        }
+        if let Some(form) = self.conv.get(ask).filter(|ask| super::fields::has(&ask.j)).map(|ask| ask.j.clone()) {
+            self.not_answered(ask, why.clone());
+            return self.field_refused(&form, &why);
         }
         self.not_taken = Some(why.clone());
         self.composer.warning = Some(why);
@@ -928,6 +942,7 @@ impl Talk {
             Pick::Option(n) => self.option(*n, false),
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
+            Pick::Decline => self.decline_form(),
             Pick::Back => self.turn_question(false),
             Pick::Step(n) => self.go_to_question(*n),
             Pick::Fold => self.fold_question(!self.folded()),
@@ -1344,6 +1359,9 @@ impl Talk {
             if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
                 let _ = writeln!(out, "talk-refused {} 0 0 0 0 {said}", ask.id);
             }
+            if let Some((line, wrong)) = asking.and_then(Asking::field_line) {
+                let _ = writeln!(out, "talk-field-line {} 0 0 0 0 {}{line}", ask.id, if wrong { "wrong: " } else { "" });
+            }
             if self.is_answering(&ask.id) {
                 let _ = writeln!(out, "talk-answering {} 0 0 0 0", ask.id);
             }
@@ -1399,6 +1417,7 @@ impl Talk {
                 Pick::Option(n) => format!("option-{}", n + 1),
                 Pick::Skip => "skip".into(),
                 Pick::Answer => "answer".into(),
+                Pick::Decline => "decline".into(),
                 Pick::Back => "back".into(),
                 Pick::Step(n) => format!("step-{}", n + 1),
                 Pick::Fold => "fold".into(),

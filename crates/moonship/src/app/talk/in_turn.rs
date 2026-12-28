@@ -32,11 +32,14 @@ const TICK: f64 = 16.;
 /// The room between a name and the answer after it.
 const APART: f64 = 7.;
 
-/// One of them: its name, what was answered, and whether it was passed over.
+/// One of them: its name, what was answered, and whether it was passed over;
+/// and of a form's field whether that is done, and does not fit.
 struct Each {
     name: String,
     answer: String,
     passed: bool,
+    done: bool,
+    wrong: bool,
 }
 
 /// All of them, in so many columns.
@@ -54,7 +57,8 @@ pub(super) fn stand(ask: &Item) -> bool {
 /// and one's own words, which stand in quotes where they are a note to it.
 pub(super) fn answer_of(asking: &Asking, n: usize, q: &J) -> String {
     let chosen = asking.chosen.get(n).map_or(&[][..], Vec::as_slice);
-    let named = |id: &String| q.arr("choices").iter().find(|choice| choice.str("id") == Some(id)).and_then(|choice| choice.str("name")).map_or_else(|| id.clone(), |name| recommended(name).0.to_owned());
+    let name = |choice: &J| choice.str("plain").or(choice.str("name")).map(|name| recommended(name).0.to_owned());
+    let named = |id: &String| q.arr("choices").iter().find(|choice| choice.str("id") == Some(id)).and_then(name).unwrap_or_else(|| id.clone());
     let in_a_line = |words: &str| words.split_whitespace().collect::<Vec<_>>().join(" ");
     let own = asking.own.get(n).filter(|own| own.on && !own.blank()).map(|own| in_a_line(&own.words.field.value));
     let answer = chosen.iter().map(named).chain(own).collect::<Vec<_>>().join(", ");
@@ -75,7 +79,8 @@ impl InTurn {
             let name = q.str("header").filter(|header| !header.trim().is_empty()).map_or_else(|| format!("Question {}", n + 1), text::as_is);
             let answer = answer_of(asking, n, q);
             let passed = answer.is_empty() && asking.passed.get(n) == Some(&true);
-            Each { name, answer, passed }
+            let done = !answer.is_empty() && asking.field_done(n).unwrap_or(true);
+            Each { name, answer, passed, done, wrong: asking.field_wrong(n) }
         }).collect();
         // As many in a row as have room, and no row with one alone where they
         // go on in the next.
@@ -95,7 +100,7 @@ impl InTurn {
 
     /// In words, for the control channel.
     pub fn told(&self) -> impl Iterator<Item = String> {
-        self.each.iter().map(|each| format!("{} | {}", each.name, if each.passed { "Skipped" } else { &each.answer }))
+        self.each.iter().map(|each| format!("{} | {}{}", each.name, if each.passed { "Skipped" } else { &each.answer }, if each.wrong { " (wrong)" } else if each.done || each.answer.is_empty() { "" } else { " (not yet)" }))
     }
 
     /// Draws them down from `inner`'s top, in its width; `at` is the one shown.
@@ -109,7 +114,7 @@ impl InTurn {
             p.fill(r, 8., tint(c.label, if shown { 0x1c } else if hover == Some(&pick) { 0x12 } else { 0x0a }));
             let mut x = r.x + p.px(SIDE);
             let end = r.x + r.width - p.px(SIDE);
-            if !each.answer.is_empty() {
+            if each.done {
                 p.sized(Rect { x: x - p.px(1.), width: p.px(12.), ..r }, Icon::Check, 11., t.blue());
                 x += p.px(TICK);
             }
@@ -120,7 +125,7 @@ impl InTurn {
             let name = Rect { x, width: name_wide.min(room - kept), ..r };
             p.text(name, &each.name, Style::Entry, Align::Start, if shown || each.answer.is_empty() && !each.passed { c.label } else { c.secondary });
             let after = Rect { x: name.x + name.width + p.px(APART) - 2, width: end - name.x - name.width - p.px(APART) + 4, ..r };
-            p.text(after, answer, Style::Entry, Align::Start, if each.passed { c.tertiary } else { c.label });
+            p.text(after, answer, Style::Entry, Align::Start, if each.passed { c.tertiary } else if each.wrong { c.status[2] } else { c.label });
             hits.push((pick, r));
         }
     }

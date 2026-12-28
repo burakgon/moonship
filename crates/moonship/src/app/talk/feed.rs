@@ -1914,16 +1914,26 @@ fn found(out: &str) -> String {
 pub const GIVEN_LEFT: f64 = 23.;
 
 /// The questions of a card that is over, each with its answer behind it,
-/// and where each starts.
+/// and where each starts that has a sign of its own: a form's fields stand
+/// together under what it was for.
 fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid, Vec<f64>) {
     let (mut laid, mut tops) = (Laid::default(), Vec::new());
+    let span = |text: String, style: markdown::Flags| Span { text, style, ..Span::default() };
+    let look = text::Look { ink: Ink::Label, ..text::THOUGHT };
+    let form = super::server_asks::over(item);
+    if let Some(form) = &form {
+        tops.push(0.);
+        let form = if by.is_empty() { text::as_is(form) } else { format!("{} · {by}", text::as_is(form)) };
+        laid.height = text::paragraph(&[span(form, ASIDE)], look, room, 0., 0., &mut laid.lines);
+    }
     let questions = item.j.arr("questions");
     for (n, question) in questions.iter().enumerate() {
-        if n > 0 {
-            laid.height += 8.;
+        if form.is_some() {
+            laid.height += 2.;
+        } else {
+            laid.height += if n > 0 { 8. } else { 0. };
+            tops.push(laid.height);
         }
-        tops.push(laid.height);
-        let span = |text: String, style: markdown::Flags| Span { text, style, ..Span::default() };
         // The marks in what was asked are read; where a link in it led is of
         // no use any more.
         let mut spans: Vec<Span> = super::question::in_a_run(question.str("title").unwrap_or_default()).into_iter().map(|s| Span { style: s.style | ASIDE, link: None, ..s }).collect();
@@ -1931,10 +1941,10 @@ fn given(item: &Item, answer: &crate::chat::js::J, by: &str, room: f64) -> (Laid
         let lines = spans.iter().any(|s| s.text.contains('\n'));
         spans.push(span(if lines { "\n" } else { "  " }.into(), ASIDE));
         spans.extend(answered(question, answer));
-        if n + 1 == questions.len() && !by.is_empty() {
+        if n + 1 == questions.len() && !by.is_empty() && form.is_none() {
             spans.push(span(format!(" · {by}"), ASIDE));
         }
-        laid.height += text::paragraph(&spans, text::Look { ink: Ink::Label, ..text::THOUGHT }, room, 0., laid.height, &mut laid.lines);
+        laid.height += text::paragraph(&spans, look, room, 0., laid.height, &mut laid.lines);
     }
     (laid, tops)
 }
@@ -3005,6 +3015,22 @@ mod tests {
             ["Where do they go?  Files in the project · “One a week, not one a day” · page.jpg", "How often?  one.csv · two.csv"]
         );
         assert_eq!(said(r#""answers":{"q1":["p"]},"notes":{"q1":" "}"#), ["Where do they go?  Files in the project", "How often?  Skipped"]);
+    }
+
+    /// A form that was filled in says what it was for, by whom, and under that
+    /// each value by its name: the server's words as they are, a field left
+    /// empty not at all, and one sign for all of it.
+    #[test]
+    fn a_form_that_was_filled_in_stays_with_its_values() {
+        let said = |form: &str| {
+            let ask = format!(r#"{{"id":"q","kind":"ask","of":"form","state":"answered","server":"notes","title":"What should the *release* be called?\nIt goes to all.","fields":[{{"id":"n","name":"Its `name`","type":"text"}},{{"id":"of","name":"Of","type":"text"}},{{"id":"on","name":"Shown","type":"yes"}},{{"id":"t","name":"Tags","type":"many","choices":[{{"id":"a","name":"*A*"}},{{"id":"b","name":"B"}}]}}],"choices":[{{"id":"decline","name":"Decline","no":true}}],"answer":{{"by":"here",{form}}}}}"#);
+            let rows = build(&conversation(&[&format!(r#"{{"n":1,"set":[{ask}]}}"#)]), &mut Cache::default(), &Opened::default(), 900., 0.).rows;
+            let signs = if let Body::Given { tops, .. } = &rows[0].body { tops.len() } else { 0 };
+            (words(&rows[0]), signs)
+        };
+        assert_eq!(said(r#""form":{"n":"Orbit *2*","on":true,"t":["a","b"]}"#), ("Filled in: What should the *release* be called? · you, on here\nIts `name`  Orbit *2*\nShown  Yes\nTags  *A*, B".to_owned(), 1));
+        let declined = said(r#""choice":"decline""#).0;
+        assert!(declined.starts_with("Declined: What should the *release* be called?"), "{declined}");
     }
 
     #[test]

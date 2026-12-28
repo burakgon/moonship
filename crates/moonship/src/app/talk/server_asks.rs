@@ -1,13 +1,15 @@
 //! What an MCP server that the agent works with asks of the person (0.51): a
 //! yes or a no, a page of its own to open, as to sign in there, or a form of a
 //! few fields. Each stands on a card that is there already, so that it is read
-//! and answered as any other: here a yes or a no and a page, as an approval in
-//! the server's own words with its name under them. A page is opened by a
+//! and answered as any other: a form as several questions (`fields.rs`), and
+//! here a yes or a no and a page, as an approval in the server's own words
+//! with its name under them. A page is opened by a
 //! press alone, in the person's own browser, once its whole address was in
 //! sight: where it is stands before it in the letters the web itself writes a
 //! name in, so that none of another script passes for one of it.
 
 use super::asking::{Asking, prose};
+use super::fields;
 use super::model::Item;
 use super::view::{Talk, Want};
 use crate::chat::js::J;
@@ -28,11 +30,23 @@ pub(super) fn heard(ask: &mut J) {
         let url = ask.str("url").unwrap_or_default().to_owned();
         ask.set("what", place(&url));
         ask.set("code", url);
-    } else if !ask.arr("fields").is_empty() {
-        ask.set("what", "Fill it in on your phone, or decline it.");
+    }
+    // What stands there for a client that knows no form is not for this one.
+    let form = of == FORM && !ask.arr("fields").is_empty();
+    if form {
+        ask.remove("what");
+    }
+    let (open, answers) = (ask.str("state") == Some("open"), fields::answers(ask).filter(|_| form));
+    if form && (open || answers.is_some()) {
+        ask.set("questions", fields::questions(ask, open));
+        if let Some(answers) = answers && let Some(answer) = ask.get("answer").cloned() {
+            ask.set("answer", answer.with("answers", answers));
+        }
+        ask.set("of", "choose");
+    } else {
+        ask.set("of", "allow");
     }
     ask.set("asks", of);
-    ask.set("of", "allow");
 }
 
 /// Whether it is a server's.
@@ -70,6 +84,12 @@ pub(super) fn said(ask: &Item, yes: bool) -> Option<String> {
     };
     let asked = prose(ask.str("title"));
     Some(format!("{said}: {}", asked.lines().find(|line| !line.trim().is_empty()).unwrap_or_default().trim()))
+}
+
+/// What stands over what was filled in, in the conversation: what the form was
+/// for.
+pub(super) fn over(ask: &Item) -> Option<String> {
+    ask.j.get("asks").and(said(ask, true)).map(|said| said.replacen("Accepted", "Filled in", 1))
 }
 
 impl Talk {

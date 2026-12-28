@@ -12,6 +12,7 @@
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
 use super::beside::{ALONG, TWICE};
 use super::feed::line_text;
+use super::fields;
 use super::in_turn::{self, InTurn};
 use super::markdown::{self, Span};
 use super::model::Item;
@@ -38,6 +39,7 @@ use std::time::{Duration, Instant};
 /// The codes of the keys a question reads.
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
+const TAB: u16 = 0x30;
 const ESCAPE: u16 = 0x35;
 const SPACE: u16 = 0x31;
 const UP: u16 = 0x7e;
@@ -81,8 +83,12 @@ impl Own {
 }
 
 impl Asking {
-    /// Whether question `n` has an answer: a choice, or words.
+    /// Whether question `n` has an answer: a choice, or words; and a form's
+    /// field what fits it.
     fn answered(&self, n: usize) -> bool {
+        if let Some(done) = self.field_done(n) {
+            return done;
+        }
         self.chosen.get(n).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(n).is_some_and(|own| own.on && !own.blank())
     }
 
@@ -108,7 +114,7 @@ impl Asking {
 
     /// Question `n` of those asked at once comes to the card, as it was left:
     /// the row of what was chosen is the one the keys are at.
-    fn turn_to(&mut self, n: usize, questions: &[J]) {
+    pub(super) fn turn_to(&mut self, n: usize, questions: &[J]) {
         let choices = questions.get(n).map_or(&[][..], |q| q.arr("choices"));
         let chosen = self.chosen.get(n).and_then(|chosen| chosen.first()).and_then(|id| choices.iter().position(|c| c.str("id") == Some(id)));
         let written = self.own.get(n).is_some_and(|own| own.on && !own.blank()).then_some(choices.len());
@@ -116,6 +122,7 @@ impl Asking {
         (self.at, self.pointed, self.looked) = (stands.unwrap_or(0), stands.is_some(), chosen);
         (self.question, self.reveal, self.writing, self.due) = (n, true, false, None);
         self.came = Some(Instant::now());
+        self.comes_to_field();
     }
 
     /// Nothing is chosen for the question shown.
@@ -385,7 +392,8 @@ pub fn aside_of(ask: &Item, question: usize, width: f64, folded: bool) -> Option
     if !folded && in_turn::stand(ask) {
         return None;
     }
-    let of = ask.j.arr("questions").get(question);
+    // A form's field says its name under what the server asks.
+    let of = ask.j.arr("questions").get(question).filter(|_| !fields::has(&ask.j));
     let about = of.and_then(|of| of.str("header")).map(text::as_is).filter(|header| width >= 460. && header.chars().count() <= 24);
     let said: Vec<String> = about.into_iter().chain(one_of(ask, question)).collect();
     (!said.is_empty()).then(|| said.join(" · "))
@@ -409,9 +417,10 @@ fn held_digit(key: &Key, mac: bool) -> Option<usize> {
 }
 
 /// Why an answer was not taken, in the lines it has in a question's card,
-/// and how high they stand over its buttons.
+/// or what a form's field takes; and how high they stand over its buttons.
 pub fn said_lines(asking: Option<&Asking>, width: f64) -> Vec<String> {
-    asking.and_then(|a| a.said.as_deref()).map_or(vec![], |said| text::wrap_words(said, Style::Message, width - 32.))
+    let said = asking.and_then(|a| a.said.clone().or_else(|| Some(a.field_line()?.0)));
+    said.map_or(vec![], |said| text::wrap_words(&said, Style::Message, width - 32.))
 }
 
 fn said_height(lines: usize) -> f64 {
@@ -447,6 +456,15 @@ impl Talk {
         a.moved.place = Rect::default();
         // What stood where the pointer is stands there no more.
         self.card_hits.clear();
+        self.writes_in_field();
+    }
+
+    /// Whoever went to a field of a form writes in it at once, where it is
+    /// written.
+    fn writes_in_field(&mut self) {
+        if self.asking.as_ref().is_some_and(|a| a.is_form() && !a.folded) && !self.held_back() {
+            self.write_own();
+        }
     }
 
     /// A key while the question is folded: Esc opens it again, and stops
@@ -572,6 +590,9 @@ impl Talk {
         if let Some(hint) = self.open_ask().and_then(helpers::hint) {
             return hint.into();
         }
+        if let Some(hint) = a.field_hint() {
+            return hint.into();
+        }
         let hint = match () {
             () if q.arr("choices").is_empty() => "Answer in your own words",
             () if a.beside_a_choice(a.question, &q) => "Add a note to your choice",
@@ -630,6 +651,7 @@ impl Talk {
     /// sight as it grows; or was too long for an answer.
     pub(super) fn own_written(&mut self, taken: bool) {
         if let Some(a) = &mut self.asking {
+            a.fills();
             a.reveal = true;
             a.said = (!taken).then(|| "An answer says at most 64 KB.".to_owned());
         }
@@ -649,8 +671,9 @@ impl Talk {
 
     /// Chooses choice `n` of the question shown: one alone, or one more of
     /// many. One that stands is let go of by another press where words can go
-    /// beside it: they are the answer again then. The keys stay in words that
-    /// go along as a note: what is written on is a part of it.
+    /// beside it: they are the answer again then; and in a field that may stay
+    /// empty. The keys stay in words that go along as a note: what is written
+    /// on is a part of it.
     fn pick(&mut self, n: usize) {
         let Some(q) = self.question() else { return };
         let Some(id) = q.arr("choices").get(n).and_then(|c| c.str("id")).map(str::to_owned) else { return };
@@ -663,13 +686,15 @@ impl Talk {
             (a.at, a.writing) = (q.arr("choices").len(), true);
         }
         a.due = None;
+        a.fills();
+        let lets_go = a.notes || a.field_may_be_empty();
         let Some(list) = a.chosen.get_mut(a.question) else { return };
         match list.iter().position(|c| *c == id) {
             Some(at) if q.flag("many") => {
                 list.remove(at);
             }
             None if q.flag("many") => list.push(id),
-            Some(_) if !a.notes || a.chose.is_some_and(|chose| chose.elapsed() < TWICE) => {}
+            Some(_) if !lets_go || a.chose.is_some_and(|chose| chose.elapsed() < TWICE) => {}
             Some(_) => {
                 list.clear();
                 if let Some(own) = a.own.get_mut(a.question) {
@@ -748,14 +773,19 @@ impl Talk {
                 a.leave(true);
             }
             a.turn_to(n, questions);
+            self.writes_in_field();
         }
     }
 
     /// Goes on with what was chosen or written; with neither, the question
-    /// waits for it, unless it was passed over before.
+    /// waits for it, unless it was passed over before. A form's field says why
+    /// it waits.
     pub(super) fn answer_question(&mut self) {
-        if self.asking.as_ref().is_some_and(Asking::settled) {
+        let Some(a) = &mut self.asking else { return };
+        if a.settled() {
             self.next_question();
+        } else {
+            a.tries_field();
         }
     }
 
@@ -785,13 +815,16 @@ impl Talk {
         let questions = ask.j.arr("questions");
         if let Some(to) = a.left_open(questions.len()) {
             a.turn_to(to, questions);
-            return;
+            return self.writes_in_field();
         }
         // The agent does not ask it this moment: no answer goes to it, and
         // all that was chosen and written stays (0.30.2).
         if lingers {
             (a.said, a.unheard) = (Some(super::answers::LINGERS.to_owned()), true);
             return;
+        }
+        if a.is_form() {
+            return self.send_form(&ask.j);
         }
         let (mut answers, mut notes) = (J::obj(), J::obj());
         for (k, q) in questions.iter().enumerate() {
@@ -833,15 +866,15 @@ impl Talk {
         let Some(q) = self.question() else { return };
         let Some(a) = &mut self.asking else { return };
         a.due = None;
-        let (choices, many) = (q.arr("choices").len(), q.flag("many"));
+        let (choices, many, form) = (q.arr("choices").len(), q.flag("many"), a.is_form());
         if !a.writing && !a.pointed && choices > 0 && !a.settled() {
             // Nothing is lit that it could be for: now the first is.
             a.point(0, choices);
-        } else if !a.writing && a.at == choices && a.own.get(a.question).is_some_and(|own| !own.on) {
+        } else if !a.writing && a.at == choices && !form && a.own.get(a.question).is_some_and(|own| !own.on) {
             self.write_own();
         } else {
             // The row the keys are at, unless it is chosen already.
-            let (at, row) = (a.at, q.arr("choices").get(a.at).and_then(|c| c.str("id")));
+            let (at, row) = (a.at, q.arr("choices").get(a.at).filter(|_| a.pointed).and_then(|c| c.str("id")));
             let anew = row.is_some_and(|id| a.chosen.get(a.question).is_none_or(|chosen| chosen.iter().all(|c| c != id)));
             if anew && !a.writing && !many { self.option(at, true) } else { self.answer_question() }
         }
@@ -891,6 +924,9 @@ impl Talk {
         let shift = held & modifiers::SHIFT != 0;
         let command = held & (modifiers::COMMAND | modifiers::CONTROL) != 0;
         let words = a.own.get(a.question);
+        // What is written in a form's field stays its value, and one that is a
+        // line has no other in it.
+        let (form, line) = (a.is_form(), a.field_is_a_line());
         match key.code {
             _ if key.composing => {
                 self.over_question();
@@ -903,15 +939,22 @@ impl Talk {
             }
             // Out of one's own words, and else the question out of the way.
             ESCAPE => {
-                if a.writing && !self.conv.helper_asks.iter().any(|ask| ask.id == a.ask) {
+                if a.writing && !form && !self.conv.helper_asks.iter().any(|ask| ask.id == a.ask) {
                     a.leave(false);
                 } else if !back && !key.repeat {
                     self.fold_question(true);
                 }
             }
+            // From one field of a form to the next, or to the one before.
+            TAB if form && !stands && !command && held & modifiers::OPTION == 0 => {
+                let to = if shift { a.question.checked_sub(1) } else { Some(a.question + 1) };
+                if let Some(to) = to.filter(|_| !back) {
+                    self.go_to_question(to);
+                }
+            }
             // A new line in one's own words; and in the field's own, where
             // Return sends with ⌘ alone.
-            RETURN | ENTER if a.writing && !sends || stands && !sends && !shift => return false,
+            RETURN | ENTER if a.writing && !line && !sends || stands && !sends && !shift => return false,
             RETURN | ENTER => {
                 if !back && !key.repeat {
                     self.enter_question();
@@ -962,7 +1005,7 @@ impl Talk {
             _ => {
                 let digit = key.characters.chars().next().and_then(|c| c.to_digit(10)).map(|d| d as usize);
                 let plain = !command && held & modifiers::OPTION == 0;
-                if let Some(n) = digit.filter(|n| plain && (1..=rows).contains(n)) {
+                if let Some(n) = digit.filter(|n| plain && choices > 0 && (1..=rows).contains(n)) {
                     if !key.repeat {
                         self.option(n - 1, false);
                     }
@@ -1033,8 +1076,9 @@ impl Talk {
         let foot = buttons_y - px(in_turn.as_ref().map_or(0., InTurn::high));
         let said = said_lines(Some(asking), width);
         let said_y = foot - px(said_height(said.len()));
+        let wrong = asking.said.is_some() || asking.field_line().is_some_and(|(_, wrong)| wrong);
         for (k, words) in said.iter().enumerate() {
-            p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, c.status[2]);
+            p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, if wrong { c.status[2] } else { c.secondary });
         }
         let many = q.flag("many");
         let count = choices.len();
@@ -1146,11 +1190,14 @@ impl Talk {
             in_turn.paint(p, t, Rect { y: foot, ..inner }, asking.question, hover.as_ref(), hits);
         }
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
-        let answer = if asking.left_open(ask.j.arr("questions").len()).is_none() { "Answer" } else { "Next" };
-        let held = self.own_field().map_or_else(sending::send_held, sending::held_in);
+        let form = asking.is_form();
+        let answer = if asking.left_open(ask.j.arr("questions").len()).is_some() { "Next" } else if form { "Send" } else { "Answer" };
+        let held = self.own_field().map_or_else(sending::send_held, sending::held_in) && !asking.field_is_a_line();
         let key = if held { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
-        // With nothing to go on to, passing it over stops the agent.
-        let skip = if ask.str("skip") == "stop" { helpers::stop(ask) } else { "Skip".to_owned() };
+        // With nothing to go on to, passing it over stops the agent. A form is
+        // declined as a whole: that stands apart from what goes on, and Back in
+        // its place.
+        let (skip, passes) = if form { (fields::DECLINE.to_owned(), Pick::Decline) } else { (if ask.str("skip") == "stop" { helpers::stop(ask) } else { "Skip".to_owned() }, Pick::Skip) };
         let sw = button_width(&skip, "", false);
         // Where they do not go beside each other the key goes first, then
         // the name of Back.
@@ -1163,24 +1210,25 @@ impl Talk {
         // It answers once there is an answer.
         button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.settled() && !self.says_to_card());
         hits.push((Pick::Answer, b));
-        let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
-        button(p, t, s, &skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
-        hits.push((Pick::Skip, s));
-        let mut left = row.x;
+        let s = Rect { x: if form { row.x } else { b.x - px(7. + sw) }, width: px(sw), ..row };
+        button(p, t, s, &skip, "", Kind::Quiet, hover.as_ref() == Some(&passes), guard);
+        hits.push((passes, s));
+        let (mut left, mut end) = if form { (s.x + s.width + px(7.), b.x - px(7.)) } else { (row.x, s.x - px(7.)) };
         if asking.question > 0 {
-            let r = Rect { x: left, width: px(if nameless { 32. } else { named - 7. }), ..row };
+            let wide = px(if nameless { 32. } else { named - 7. });
+            let r = Rect { x: if form { end - wide } else { left }, width: wide, ..row };
             let lit = hover.as_ref() == Some(&Pick::Back);
             button(p, t, r, if nameless { "" } else { "Back" }, "", Kind::Quiet, lit, guard);
             if nameless {
                 p.sized(r, Icon::Left, 14., if lit { c.label } else { c.secondary });
             }
             hits.push((Pick::Back, r));
-            left += r.width + px(7.);
+            if form { end = r.x - px(7.) } else { left += r.width + px(7.) }
         }
         // Once an answer did not go: the way to where it can.
         if let Some((id, name, ..)) = choices_of(ask).into_iter().find(|c| c.0 == TERMINAL) {
             let pick = Pick::Choice(id);
-            let w = Rect { x: left, width: px(button_width(&name, "", false)).min(s.x - left - px(7.)), ..row };
+            let w = Rect { x: left, width: px(button_width(&name, "", false)).min(end - left), ..row };
             button(p, t, w, &name, "", Kind::Plain, hover.as_ref() == Some(&pick), false);
             hits.push((pick, w));
             left += w.width + px(7.);
@@ -1188,7 +1236,7 @@ impl Talk {
         // That what is written goes with the choice.
         if asking.note_of(asking.question, q).is_some() {
             let along = Rect { x: left + px(if left > row.x { 5. } else { 0. }), width: px(text::wide(Style::Entry, ALONG)) + 2, ..row };
-            if along.x + along.width + px(10.) <= s.x {
+            if along.x + along.width + px(3.) <= end {
                 p.text(along, ALONG, Style::Entry, Align::Start, c.secondary);
             }
         }
@@ -1206,7 +1254,9 @@ impl Talk {
         let (ask, asking) = (self.open_ask()?, self.asking.as_ref()?);
         let q = ask.j.arr("questions").get(n)?;
         let answer = in_turn::answer_of(asking, n, q);
-        let said = if answer.is_empty() { title_of(q.str("title")?, f64::MAX).iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty())? } else { answer };
+        // What a form's field says of itself, under what the server asks.
+        let of_field = || q.str("about").filter(|about| !about.trim().is_empty()).or(q.str("header")).map(text::as_is);
+        let said = if answer.is_empty() && asking.is_form() { of_field()? } else if answer.is_empty() { title_of(q.str("title")?, f64::MAX).iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty())? } else { answer };
         Some(if said.chars().count() > TIP_MOST { format!("{}…", said.chars().take(TIP_MOST).collect::<String>().trim_end()) } else { said })
     }
 

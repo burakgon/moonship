@@ -45,7 +45,7 @@ pub use host::session_of;
 /// it there (0.51).
 pub(crate) use host::{MOVED_ON, STAYS};
 pub mod failed;
-mod form;
+pub(crate) mod form;
 mod lost;
 pub(crate) mod journal;
 pub mod js;
