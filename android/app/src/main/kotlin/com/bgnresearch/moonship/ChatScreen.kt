@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.bridge.ChatKin
 import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
@@ -917,6 +918,14 @@ private fun NoteRow(room: ChatRoom, item: ChatItem, spot: ChatSpot?) {
             Text(more, Modifier.markable(spot?.plus(1), lines), color = ink.muted, style = Type.row, onTextLayout = lines)
         }
         NoteActs(room, item)
+        if (of == "from" && item.json.optString("chat").isNotEmpty()) {
+            val fleet = LocalFleet.current
+            val name = visibleText(item.json.optString("name")).ifEmpty { t(R.string.open) }
+            WordButton(name, "note-from", arrow = true, enabled = room.there) {
+                // Where it is now, or as the note has it.
+                room.kin.ask { (room.kin.from ?: ChatKin.of(item.json))?.let { fleet.leadsTo(room, it) } }
+            }
+        }
         if (of == "pull") {
             val fleet = LocalFleet.current
             val context = LocalContext.current

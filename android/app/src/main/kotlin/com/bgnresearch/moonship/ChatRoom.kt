@@ -184,6 +184,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What waits for the person elsewhere, and what the agents that its agent began ask. */
     val around = ChatAround(line, host.scope, { app(R.string.chat_not_sent) }) { problem = it }
     /** The pull requests of the conversation. */
+    val kin = ChatKinship(line, host.scope, { app(R.string.chat_not_sent) }, { from, text -> writing.quote(from, text) }) { problem = it }
     val pulls = ChatPulls(line, host.scope, { app(R.string.chat_not_sent) }, { text -> writing.write(if (writing.draft.isBlank()) text else writing.draft.trimEnd() + "\n\n" + text) }) { problem = it }
     /** How all of it goes on under another account, or on another computer. */
     val carrying: ChatCarrying by lazy(LazyThreadSafetyMode.NONE) { ChatCarrying(this) }

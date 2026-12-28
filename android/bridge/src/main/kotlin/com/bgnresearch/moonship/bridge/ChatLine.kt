@@ -163,6 +163,8 @@ class ChatState internal constructor(val json: JSONObject) {
     val waitsFor: ChatHold? = ChatHold.entries.firstOrNull { it.word == held }
     /** Why the queue stands still, in a sentence: it goes on once somebody says so. None where it waits for something that comes by itself. */
     val stands: String? = held.takeIf { waitsFor == null }
+    /** How many conversations began from this one, by how they did, and a number that is another once something of them changed (0.52): none where there are none. */
+    val came: Long? = json.optJSONObject("came")?.tally("rev")
     /** Its repository is being brought to its computer; until it is there nothing written goes (0.50). */
     val clone: ChatClone? = json.optJSONObject("clone")?.let(ChatClone::of)
     /** Files that were not pushed and that whoever answered said to bring along: what the chat still waits for (0.50). */
@@ -600,6 +602,12 @@ class ChatLine(
     /** One of the files it [ChatState.wants], as it is on the computer it was asked from; [failed]: why it could not be had. */
     suspend fun bring(path: String, bytes: ByteArray) =
         ask(JSONObject().put("do", "bring").put("path", path).put("data", Base64.getEncoder().encodeToString(bytes)), again = false)
+    /** The conversations that this one is one with (0.52). Only read. */
+    suspend fun kin(): ChatKins = ask(JSONObject().put("do", "kin"), again = false).let { told ->
+        ChatKins(told.optJSONObject("from")?.let(ChatKin::of), told.optJSONArray("came").objects().mapNotNull(ChatKin::of))
+    }
+    /** What was said in the conversation [of], one of those that began from this one, since it began, in words for another agent (0.52). Only read. */
+    suspend fun brief(of: String): JSONObject = ask(JSONObject().put("do", "brief").put("since", true).put("of", of), again = false)
     suspend fun bring(path: String, failed: String) = ask(JSONObject().put("do", "bring").put("path", path).put("failed", failed), again = false)
     /** This device changes a message that waits (0.50): nothing of the queue goes, and every other one shows it as being changed, until it was said anew or this
      * [end]s. It ends by itself when the connection does. */

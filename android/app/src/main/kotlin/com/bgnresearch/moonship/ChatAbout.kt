@@ -336,6 +336,19 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         if (tellsServers(can)) row(AboutPart.Servers.name) {
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }
+        if ("kin" in can) {
+            val kin = room.kin
+            row("kin") { LaunchedEffect(room, room.there, room.state?.came) { if (room.there) kin.ask {} } }
+            kin.from?.let { from ->
+                row("kin from") { AboutTitle(t(R.string.kin_from), "about-from") }
+                row("kin ${from.chat}") { KinRow(fleet, room, from, bring = false) }
+            }
+            if (kin.came.isNotEmpty()) {
+                row("kin came") { AboutTitle(t(R.string.kin_came), "about-came") }
+                for (one in kin.came) row("kin ${one.chat}") { KinRow(fleet, room, one, bring = "brief" in can && !one.gone) }
+            }
+        }
+
         row("shows") { ShowsRow() }
         row("opens") { OpensRow() }
         row("reading") { Column { ReadingRows() } }
