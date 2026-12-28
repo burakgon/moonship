@@ -43,6 +43,10 @@ internal sealed class FieldNote(@param:StringRes val words: Int, val who: String
     data object Before : FieldNote(R.string.foot_from_before)
     /** What was just said waits for the answer to the card over the field. */
     data object Queued : FieldNote(R.string.foot_waits_turn)
+    /** A key that was pasted here went to the card that asks for one. */
+    data object KeyTaken : FieldNote(R.string.secret_taken)
+    /** What was typed on a card of keys went with it, as nobody asks for it any more. */
+    data object KeysGone : FieldNote(R.string.secret_went)
 }
 
 /** What a person writes in a chat until the chat has it: the field's words with the files and quotes that go with them, a waiting
@@ -216,7 +220,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** The person puts [words] in where the caret is: what was copied. */
     override fun insert(words: String) {
-        if (!keeps(words)) edit {
+        if (!takesKey(words) && !keeps(words)) edit {
             val at = selection.min
             replace(at, selection.max, words)
             selection = TextRange(at + words.length)
@@ -225,8 +229,10 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** Whether what came into the field by this [change] is long and was pasted: then it goes beside the words, as a file, and of the change only what it took the place of is gone. */
     fun pasted(change: TextFieldBuffer): Boolean {
-        if (change.length <= ChatPasted.LINES) return false
+        if (change.length < KeyForms.LEAST) return false
         val new = ChatPasted.new(change.originalText, change.asCharSequence())
+        // No draft ever has it: the change is as if it had not been.
+        if (new.text.length >= KeyForms.LEAST && takesKey(new.text)) return true.also { change.revertAllChanges() }
         if (!keeps(new.text)) return false
         change.revertAllChanges()
         change.replace(new.at, new.at + new.over, "")
@@ -563,6 +569,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private fun unasked() { if (clear && card != null) changed(draft, null) }
     /** What becomes of a file for a question that is not in front any more, by what that is kept by; whether it is with that. */
     var late: (ChatFile, String) -> Boolean = { _, _ -> false }
+    /** Whether a card took the key that was pasted. */
+    var takesKey: (String) -> Boolean = { false }
     override val takesMore: Boolean get() = asked() == null || files.size + reading.size < ANSWER_FILES
 
     fun remove(file: ChatFile) {

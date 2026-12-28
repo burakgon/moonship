@@ -76,8 +76,19 @@ internal sealed interface ChatAsk {
         override fun takes(at: Int): String? = null
     }
 
+    /** Keys the agent asks for (0.52): what is typed for them goes to its computer alone, and is no part of the chat. */
+    data class Secret(override val item: ChatItem) : ChatAsk {
+        val title: String = visible(item.title.trim(), breaks = false)
+        val why: String = visible(item.json.optString("why").trim(), breaks = false)
+        /** Where such a key is to be had; none where that is no page of the web. */
+        val site: WebAddress? = item.json.optString("url").takeIf { it.isNotEmpty() }?.let { WebAddress.parse(it, typed = false) }
+        val fields: List<KeyField> = item.objects("fields").map(::KeyField).filter { it.id.isNotEmpty() }
+
+        override fun takes(at: Int): String? = null
+    }
+
     companion object {
-        /** The answers to a [Form] and a [Link] that are no values. */
+        /** The answers to a [Form] and a [Link] that are no values; the first is also the no to a [Secret]. */
         const val DECLINE = "decline"
         const val DONE = "done"
 
@@ -105,6 +116,7 @@ internal fun askOf(item: ChatItem): ChatAsk = when (item.json.optString("of")) {
     "choose" -> if (item.objects("questions").isNotEmpty()) ChatAsk.Question(item) else ChatAsk.Allow(item)
     "form" -> ChatAsk.Form(item)
     "link" -> ChatAsk.Link(item)
+    "secret" -> ChatAsk.Secret(item)
     else -> ChatAsk.Allow(item)
 }
 

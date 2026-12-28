@@ -45,7 +45,10 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         override var note by writing::note
     }
 
-    init { writing.late = ::late }
+    init {
+        writing.late = ::late
+        writing.takesKey = ::takesKey
+    }
 
     /** The person answers here. */
     var onAnswer: () -> Unit = {}
@@ -243,7 +246,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
             return when (card) {
                 is ChatAsk.Allow -> card.takes(0)?.let { Taking(it, no = true, away) }
                 is ChatAsk.Question -> card.takes(card.at(draft(card)))?.takeUnless { away }?.let { Taking(it, no = false, files = card.notes) }
-                is ChatAsk.Form, is ChatAsk.Link -> null
+                is ChatAsk.Form, is ChatAsk.Link, is ChatAsk.Secret -> null
             }
         }
 
@@ -274,7 +277,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val open = openAsks(line.state?.asks.orEmpty(), line.items)
         val asked = open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Question }
         val wait = keeper.told(asked?.item?.id, asked?.print, ::given, field)
-        card = askedCard(open, card, keeper.lingeringId())
+        card = keyed(open) ?: askedCard(open, card, keeper.lingeringId())
         if (opened != null && open.none { it.id == opened }) opened = null
         formed(open.firstNotNullOfOrNull { askOf(it) as? ChatAsk.Form })
         turned()
@@ -297,7 +300,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val now = when (val card = card) {
             is ChatAsk.Allow -> card.item.id
             is ChatAsk.Question -> "${keeper.turn} ${card.at(draft(card))}"
-            is ChatAsk.Form, is ChatAsk.Link -> card.item.id
+            is ChatAsk.Form, is ChatAsk.Link, is ChatAsk.Secret -> card.item.id
             null -> null
         }
         if (now == shown) return
@@ -326,6 +329,8 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         }
         giving.clear()
         keeper.end(field)
+        keys.values.forEach(KeyFill::clear)
+        keys.clear()
         plans.end()
         card = null
         turned()
@@ -354,7 +359,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         when (val card = card.takeIf { words != null }) {
             is ChatAsk.Allow -> card.no?.let { answer(card.item, it.optString("id"), words) }
             is ChatAsk.Question -> finish(words = true)
-            is ChatAsk.Form, is ChatAsk.Link, null -> writing.send(now)
+            is ChatAsk.Form, is ChatAsk.Link, is ChatAsk.Secret, null -> writing.send(now)
         }
     }
 
@@ -419,6 +424,54 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
             answering.remove(id)
             if (why != null) return@launch refuse(id, why)
             if (fills == id) fills = null
+        }
+    }
+
+    // What only its computer is to know.
+
+    /** What is typed on the cards that ask for keys, each by its card. It stands in memory alone, and goes with its card. */
+    private val keys = HashMap<String, KeyFill>()
+    fun keys(card: ChatAsk.Secret): KeyFill = keys.getOrPut(card.item.id) { KeyFill(card) }
+
+    /** Of all that wait ([open]) the card of keys that somebody types on: it stays in front, so that no key ends anywhere else. What was typed on one that is asked no more is
+     * let go, and that is said where it was not given from here. */
+    private fun keyed(open: List<ChatItem>): ChatAsk? {
+        for ((id, fill) in keys.toList()) if (open.none { it.id == id }) {
+            keys.remove(id)
+            if (fill.typed && id !in answering) writing.note = FieldNote.KeysGone
+            fill.clear()
+        }
+        val now = card as? ChatAsk.Secret ?: return null
+        return open.firstOrNull { it.id == now.item.id && keys[it.id]?.typed == true }?.let(::askOf)
+    }
+
+    /** A key that was [pasted] into the message while a card asks for one is for that card. Says whether it went there. */
+    private fun takesKey(pasted: String): Boolean {
+        val card = card as? ChatAsk.Secret ?: return false
+        if (card.item.id in answering) return false
+        val key = KeyForms.key(pasted) ?: return false
+        val field = keys(card).takes(key.name) ?: return false
+        keys(card).put(field, key.value)
+        writing.note = FieldNote.KeyTaken
+        return true
+    }
+
+    /** What was typed for [card] goes once. Taken, it is forgotten here; refused, it stands there still. */
+    fun give(card: ChatAsk.Secret) {
+        val id = card.item.id
+        val fill = keys(card)
+        if (id in answering || !fill.whole) return
+        writing.feels(Felt.Heard)
+        answering.add(id)
+        notTaken.remove(id)
+        onAnswer()
+        val given = fill.given()
+        scope.launch {
+            val why = ask { line.give(id, given) }
+            answering.remove(id)
+            if (why != null) return@launch refuse(id, why)
+            keys.remove(id)
+            fill.clear()
         }
     }
 

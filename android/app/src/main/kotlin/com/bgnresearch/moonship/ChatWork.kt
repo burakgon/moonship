@@ -621,8 +621,8 @@ internal fun ThoughtRow(room: ChatRoom, thought: ChatItem, depth: Int, spot: Cha
 /** The sign of an answered card's line, where that is not the tick of what is done: a no has a cross. */
 internal fun answeredSign(item: ChatItem): G? = if (item.state == "gone") G.CircleStop else G.CircleX.takeIf { refused(item) }
 
-/** A server of the agent's asked it: to fill in a form, or to open a page. */
-private fun server(item: ChatItem) = item.json.optString("of").let { it == "form" || it == "link" }
+/** A server of the agent's asked it, to fill in a form or to open a page; or the agent, for a key. */
+private fun server(item: ChatItem) = item.json.optString("of").let { it == "form" || it == "link" || it == "secret" }
 
 /** Its answer was one of its choices that say no. */
 private fun refused(item: ChatItem): Boolean {
@@ -635,6 +635,7 @@ private fun refused(item: ChatItem): Boolean {
 @Composable
 internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     if (item.state == "answered" && item.json.optString("of") == "choose") return DecidedRow(room, item)
+    if (item.json.optString("of") == "secret") return KeptRow(room, item)
     val answer = item.json.optJSONObject("answer")
     val by = answer?.optString("by").orEmpty()
     val gone = item.state == "gone"

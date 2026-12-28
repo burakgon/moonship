@@ -403,6 +403,7 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
                 is ChatAsk.Question -> QuestionCard(room, ask, folded, keys, modifier, unfold)
                 is ChatAsk.Form -> FormCard(room, ask, folded, keys, modifier, unfold)
                 is ChatAsk.Link -> LinkCard(room, ask, folded, keys, modifier, unfold)
+                is ChatAsk.Secret -> SecretCard(room, ask, folded, keys, modifier, unfold)
             }
         }
         is FootCard.Stopped -> when (card.by) {

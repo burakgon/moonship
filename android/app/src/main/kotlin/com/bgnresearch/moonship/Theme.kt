@@ -416,7 +416,7 @@ internal fun TextButton(
 
 /** What the name over a field that is written in is coloured with; its edge is the blue. */
 @Composable
-private fun fieldColors() = OutlinedTextFieldDefaults.colors(focusedLabelColor = Brand.word)
+internal fun fieldColors() = OutlinedTextFieldDefaults.colors(focusedLabelColor = Brand.word)
 
 @Composable
 internal fun Confirm(
