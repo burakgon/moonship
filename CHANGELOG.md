@@ -1,5 +1,77 @@
 # Moonship release notes
 
+## 0.52.0 · 2026-12-28
+
+### Reading
+
+- Pictures an answer shows stand in it, large and in their place among the words, with their room kept while they load. A large picture has Save…, Copy Path and the arrow keys, which lead through all pictures of the conversation.
+- On a Mac a page an agent drew stands right in its answer, as high as it is and in the colours of your theme: point at a bar, sort a table or scroll in it where you read. A page with a script waits for Show Page unless its agent has full access. Open still shows it large in the browser. On Linux a page is its card, as before.
+- On a Mac a web page that an agent wrote as code shows as it looks with Show Preview. Nothing in it runs or reaches the web.
+- Many more kinds of Mermaid diagram are drawn: timelines, user journeys, quadrant and XY charts, requirement, C4, Sankey, block, packet and architecture diagrams, Kanban boards, radar charts and treemaps. One that cannot be drawn says why over its text, with the line and what is wrong there. Architecture diagrams with groups stay text for now.
+- What you copy of a conversation keeps its bold words, lists, links and tables in a mail or a document; an editor or a terminal gets the text as it was written. Copy at a table offers it as text in columns, as a picture and as Markdown.
+- Find in a chat begins from where you read, lights the very words, says “3 of 17”, and finds what commands printed and edits changed, too.
+- Find a message you wrote: ⇧⌘O (Ctrl+Shift+Alt+O on Linux), or Find a message over the marks at the right. Each says what came of it.
+- Set how chats read in Settings › Chat: line height, contrast, and a font and size of its own for code. Width and text size stand in the “…” of the chat itself. After you send can have your message on top, with its answer read from the beginning under it.
+- Have an answer read aloud: right-click it and choose Read Aloud. The voices of your own computer read it, each sentence in its language, and nothing of it is sent anywhere. The word that is said is lit, and a press on another goes on from there. On Linux it needs Speech Dispatcher or “espeak-ng”.
+- Where earlier messages or the steps of a turn could not be loaded, the chat says so there, with Try Again.
+
+### What was done
+
+- Open in the row of a sub-agent shows its whole conversation beside the chat: what it was given, its steps and words as they come, and what came of it. You read, find and copy there as in any chat, and stop it alone.
+- A press on the star with a number in the list shows which sub-agents are at work, each with what it does now, and leads to its step.
+- What a command of Claude Code prints is seen while it runs, in a Terminal and in the conversation of a sub-agent, too.
+- A search says in how many files and at how many places it found something, and opens to each place with what was found marked.
+- What an agent changed in its list of tasks and in what it remembers stands among its steps: “Completed Write the parser, started Run the tests”.
+
+### Writing
+
+- A file, a folder, a skill or another conversation you name stands in your words as one thing, with its sign and its name. A picture, a file or a quote you add stands where the caret was, and the agent reads which one belongs there. A press opens it, Backspace takes it out whole.
+- “@” finds more: a name with a blank in it, another conversation, open or closed, here or on another computer, and your projects, agents and computers.
+- A press on a file you are about to send looks at it, and one you add twice goes once. A folder, and a file too large to send, is named by its path in a chat of the same computer.
+- Edit on a waiting message changes the model, the effort and what the agent may do as well as the words and the files. The answer that runs keeps its own.
+- Add Window to Chat, ⌃⌥⌘P: a picture of the window in front goes into the message you are writing. On Linux the desktop asks what to take, and “moonship picture” can have a key of your desktop.
+- ⌃⌘M opens the models, ⌃⇧, and ⌃⇧. go a level of effort down and up (Ctrl+Shift+Alt+M, Ctrl+Alt+, and Ctrl+Alt+. on Linux), for new work, too. ⌥⌘Return answers a question as well and takes you to the next agent that waits.
+- What you write in the chat of a Claude Code Terminal reaches Claude as your own words, however long, and a draft that stood there is back after. A message that never arrived says “It may have arrived.”
+
+### When something is asked
+
+- An agent that needs a key, a token or a password asks for it on a card of its own, not in the chat. It lies in a private file on the computer where the agent runs, for a day at most, and the conversation keeps only its name. This works with every agent.
+- What an agent waits for elsewhere, as a sign-in on a site, stands in one line over the field with its link and Done.
+- What a helper asks stands in the chat whose agent began it: “Codex asks: Which colour?”. Your answer goes to the helper, and what you had begun to write is still there.
+- An MCP server’s form is filled in right in the chat, each field on one card, and says what does not fit.
+- All that Claude Code asks in its Terminal stands whole in the chat: each question with a note and files beside its answer, and with a permission the command or the change, why it asks and whose step it is. A plan goes back with your words.
+- When Claude Code wants to delete something it cannot check, it asks even under Full Access. If you leave it to work alone, set When it can’t check a deletion in Settings › Chat to Refuse and Go On. Moonship never allows a deletion by itself.
+
+### Conversations
+
+- One task, several agents: on New Work choose Add Another Agent, or hold ⇧ and press the one you want. Up to four get the same words and files, each with its own model and effort, on a branch of its own. It needs a project with Git.
+- A conversation goes on under another of your accounts, all of it: where a limit stopped Claude Code, or at any time in the “…” of the chat. It is a copy with everything in it, and the one it left says where it goes on.
+- And on another of your computers, with its code: Continue on… takes along the commits you have not pushed and the changes you have not committed. Nothing on that computer is written over, files that may hold keys stay unless you say so, and no login goes along. An agent can ask for it, too.
+- After a restart one press goes on with all conversations that were at work: Continue 6 Cut-Off Chats, over all computers. Nothing goes on before you press.
+- The name you give a tab or a row is the conversation’s own now, in Claude Code, Codex and Pi as well, and it is found by it once its tab is closed. Name It from What Was Said has its agent write one.
+- Every fork, side question and continuation leads to the conversation it came from, and that one shows what came of it. Bring Back puts what was found there into the first chat’s field, never sent by itself.
+- Save as a Page… and Save as Markdown… put all of a conversation in one file, with its pictures. Copy Link gives you a link that another agent can read the conversation by.
+- What Claude knows of a conversation says at which size it is made shorter by itself, and lets you choose another.
+- A project whose new work you wrote and did not start has a small pencil in the list.
+
+### Mended
+
+- Moonship no longer crashes as it starts on macOS 26.3.
+- After a power cut your projects are there again. The list could be left empty and stay unreadable until somebody repaired it by hand. Now a damaged one gives way to the last good copy; where there is none, Moonship keeps what was left, begins an empty list and tells you.
+- Stop takes back a message that is still on its way because its files are being kept. It had gone to Claude by itself right after the stop.
+
+### On your phone (iPhone 163, Android 61)
+
+- What an agent drew into its answer stands there, as high as it is and in your colours: a chart, a table that sorts, a mock-up. A tap on its name shows it over the whole screen. One with a script waits for Show Page unless its agent has full access.
+- An agent that needs a key asks for it on a card. It goes once to the computer the agent works on and is in no message, draft or picture.
+- What an agent waits for elsewhere stands over the field with the way there and Done, and what a helper asks can be answered in the chat that began it.
+- Take all of a conversation on under another account or on another computer, with its code. You see first what goes along and what stays.
+- Read Aloud in the “…” of an answer: the voices of the phone read it, each sentence in its language, and nothing is sent anywhere.
+- One of your own computers can write out what you say to the phone, where you choose it under Heard By.
+- A search says how many places it found, and a change of the list of tasks or of what the agent remembers says what it was.
+- iPhone and iPad: a sub-agent opens from its row as a conversation of its own, pictures stand in an answer where they are written, a file you sent or an answer names opens to be read, shared or saved, and the tabs over a chat go as you read on.
+- Android: Send can be pressed while a photo is still being fetched, and the message goes once it is there. A video goes with your message, up to 50 MB. “/clear” waits for your next message, with Bring Back until then. Touch and hold Send to stop the turn that runs and begin the next.
+
 ## 0.51.0 · 2026-12-28
 
 ### Reading
