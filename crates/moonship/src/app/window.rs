@@ -2334,6 +2334,8 @@ impl Viewer {
                 super::talk::Want::PageTold(page, call, told) => self.webs.tells(page, call, told),
             }
         }
+                super::talk::Want::Command(_, Command::AddToChat) => self.add_to_chat(view),
+                super::talk::Want::Command(id, command) => self.takeback_for(view, id, command),
         self.aloud_folds();
     }
 

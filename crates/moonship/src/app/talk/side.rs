@@ -956,6 +956,7 @@ impl Talk {
             (None, Some(Hit::Picture(id, n))) => talk.tip_of_picture(id, *n),
             (None, Some(Hit::Part(id, press))) => talk.tip_of_part(id, press),
             (None, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
+            (None, Some(Hit::Chosen(does))) => Some(does.tip().to_owned()),
             _ => None,
         };
         view.tool_tip(tip.as_deref());

@@ -20,6 +20,7 @@ pub(crate) mod carried;
 mod cause;
 mod change;
 pub(crate) mod chips;
+mod chosen_bar;
 mod closing;
 mod command;
 mod copied_over;
@@ -1031,7 +1032,7 @@ impl Talks {
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Read(reading::Spot::Sought))) => Pointer::Text,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Chosen(_) | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Web(id, page))) => if talk.page_ended(id, page) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Text(_))) => Pointer::Text,
@@ -1056,6 +1057,7 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Title))) => Some("What this conversation holds; a double click renames it".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::Rename))) => Some("Rename".to_owned()),
                             (_, Some(Hit::Jump)) => Some("Go to the end (View, Scroll to Bottom)".to_owned()),
+                            (_, Some(Hit::Chosen(does))) => Some(does.tip().to_owned()),
                             (_, Some(Hit::Plan(plan_notes::Spot::Line(..)))) => Some("Add a note".to_owned()),
                             (_, Some(Hit::Drawing(_, press))) => press.tip(),
                             (_, Some(Hit::Part(id, press))) => talk.tip_of_part(id, press),

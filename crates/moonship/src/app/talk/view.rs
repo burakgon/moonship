@@ -16,6 +16,7 @@ use crate::app::{
     connection::Connection,
     glyphs::{Held, Size, Style},
     icons::Icon,
+    menus::Command,
     renderer::{Align, Mark},
     sidebar::{Rect, Shown},
     theme::Theme,
@@ -278,6 +279,8 @@ pub enum Hit {
     Page(String, super::visual::Shown),
     Web(String, super::visual::Shown),
     Jump,
+    /// A button of the small bar at the words chosen (0.53).
+    Chosen(super::chosen_bar::Does),
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
     /// conversation.
@@ -589,6 +592,7 @@ pub struct Talk {
     pub(super) side: Option<Box<super::side::Side>>,
     pub(super) inner: bool,
     pub(super) into: Option<String>,
+    pub(super) chosen_bar: super::chosen_bar::ChosenBar,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -740,6 +744,9 @@ pub enum Want {
     Carried(super::carried::Ask),
     /// The press the window is at is for the page that stands in this place.
     PressPage(u32),
+    /// A command of the menus, for the chat of a Terminal and the words that
+    /// are chosen in it (0.53).
+    Command(u32, Command),
 }
 
 impl Talk {
@@ -905,6 +912,7 @@ impl Talk {
             side: None,
             inner: false,
             into: None,
+            chosen_bar: Default::default(),
         }
     }
 
@@ -1069,7 +1077,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() | self.web_came() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() | self.web_came() | self.chosen_comes() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();
@@ -1491,6 +1499,7 @@ impl Talk {
         // Somebody who moves on by themself is taken nowhere any more.
         self.reading.bring = None;
         self.sped(by);
+        self.chosen_moved();
         self.top = (self.top + by).clamp(-self.room_over(frame), end);
         self.follow = end - self.top <= 1.;
         if self.follow {
@@ -1663,6 +1672,9 @@ impl Talk {
         }
         if self.jump_shown(end) && rect_has(self.jump(frame), x, y) {
             return Some(Hit::Jump);
+        }
+        if let Some(hit) = self.chosen_at(frame, height, x, y) {
+            return hit;
         }
         if !rect_has(frame.feed, x, y) {
             return None;
@@ -2032,6 +2044,7 @@ impl Talk {
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
+            Hit::Chosen(does) => self.chosen_does(*does),
             Hit::Text(_) => {}
         }
     }
@@ -2151,6 +2164,8 @@ impl Talk {
         if self.selecting.take().is_some() {
             if let Some((at, _)) = self.selection.take_if(|(a, b)| a == b) {
                 self.read_on_from(&at);
+            } else if self.selection.is_some() {
+                self.chosen_rests();
             }
             return;
         }
@@ -2435,6 +2450,7 @@ impl Talk {
         if self.jump_shown(end) {
             self.paint_jump(frame, p, t);
         }
+        self.paint_chosen(frame, height, p, t);
         let caret = self.paint_writing(frame, p, t);
         let named = self.paint_over(frame, p, t, spin);
         self.paint_beside(frame, p, t);
@@ -2498,6 +2514,7 @@ impl Talk {
             let latest = if self.reading.unseen { " Jump to Latest" } else { "" };
             let _ = writeln!(out, "talk-jump {} {} {} {} {}{latest}", self.terminal, r.x, r.y, r.width, r.height);
         }
+        self.describe_chosen(frame, height, out);
         if let Some((id, _)) = &self.landed {
             let _ = writeln!(out, "talk-landed {id} 0 0 0 0");
         }
