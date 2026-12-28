@@ -4,7 +4,10 @@ and Kotlin. That is in
 
   the output of a command, with its colours
       crates/moonship/src/chat/printed.rs
+      crates/moonship/src/app/talk/printed.rs
       mobile/Bridge/Sources/MoonshipBridge/Printed.swift
+  which words of a turn stay in sight once it is folded
+      crates/moonship/src/chat/talk/replies.rs
   what a line over several steps names, and a script inside a command
       crates/moonship/src/app/talk/feed/stretch.rs
       crates/moonship/src/app/talk/embedded.rs
