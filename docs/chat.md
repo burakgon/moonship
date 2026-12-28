@@ -98,9 +98,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
   a command and stands there again. One that Claude Code brings back only with Ctrl+S, a command half typed (`/hel`) or a
   line for the shell (`! ls`), stays where it is, and nothing is typed over it. While a command runs that it left in the
-  background its Status stays `working`, with "1 shell still running" for words: its turn is over all the same, for the
-  chat and for the files. A Claude Code of before 2.1.336 does not go back, nor does a session in the background: which
-  one it shows the program in the Terminal alone knows.
+  background it goes on reporting `working`, with "1 shell still running" for words. Its turn is over all the same: since
+  0.50.1 Moonship takes that for `done`, in the list, the chat and the files, and rings for it once, until somebody
+  writes to it or less is left running. A helper of its own that still works is work ("1 agent still running"). A Claude
+  Code of before 2.1.336 does not go back, nor does a session in the background: which one it shows the program in the
+  Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after
   what they have there themselves, in `CLAUDE_CODE_PLUGIN_DIRS` to the programs of its Terminals. It holds `moonship hook
   claude-line` open, which listens at `<runtime>/claude/PID.sock` for the follower of that Terminal and nobody else, a JSON
@@ -180,7 +182,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
-  asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
+  asks again. One whose turn is over while a command goes on that it left running is refused with "A command that Claude
+  Code started is still running, and would end: stop it first." (0.50.1). Its model, effort and permission mode go along, here and with `form`, both ways.
 - A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
   Claude Code through Moonship's hook) since 0.29. The chat's own program is the one the Core started in that
   Terminal (or the one a restore's sh runs), never as a report says; what is told with its number counts only as how

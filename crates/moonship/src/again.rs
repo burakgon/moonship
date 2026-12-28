@@ -167,7 +167,7 @@ fn read(keeper: Keeper) -> io::Result<Held> {
             continue;
         }
         held.conversations |= resumes;
-        if agent.is_some_and(|agent| matches!(agent.status.as_str(), "working" | "blocked")) {
+        if agent.is_some_and(|agent| matches!(agent.status.as_str(), "working" | "blocked") || crate::claude::left_running(&agent.message)) {
             held.working.push((id, if title.is_empty() { "An agent" } else { title }.to_owned()));
         } else if !resumes && !converses && let Reply::Foreground { name, busy: true } = ask(&Request::Foreground { id })? {
             held.runs(if title.is_empty() { &name } else { title });

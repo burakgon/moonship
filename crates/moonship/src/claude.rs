@@ -151,7 +151,8 @@ pub struct Session {
     pub spare: bool,
     /// Nobody has it open in a Terminal (2.1.358).
     pub unwatched: bool,
-    /// What it does, in Claude Code's words: `busy`, `idle` or `waiting`.
+    /// What it does, in Claude Code's words: `busy`, `idle`, `waiting`, or
+    /// `shell` where its turn is over and only a command it started goes on.
     pub does: String,
 }
 

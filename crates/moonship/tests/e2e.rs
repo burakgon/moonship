@@ -4919,6 +4919,75 @@ fn an_answer_read_on_a_phone_is_new_no_more_and_no_window_goes_there() {
     assert!(!ms.run(&["list", "seen", "99"]).status.success());
 }
 
+/// Claude Code goes on saying that it works while a command runs that it left
+/// in the background. Its turn is over all the same: it is done, as its row
+/// says, and rings for what a person wrote and as less is left running, but not
+/// each time what it watches has it look again.
+#[test]
+fn a_turn_that_left_a_command_running_is_done_and_rings_once_until_somebody_writes_or_less_is_left() {
+    let ms = Moonship::new();
+    let road = ms.dir.join("road");
+    assert!(Command::new("mkfifo").arg(&road).status().unwrap().success());
+    let script = format!(r"while read -r state; do printf '\033]7501;state=%s\033\\' $state; done < '{}'", road.display());
+    let (agent, other) = (ms.open(&["sh", "-c", &script]), ms.open(&["sleep", "600"]));
+    ms.ok(&["focus", &other]);
+    let mut road = std::fs::File::create(&road).unwrap();
+    let mut tells = |state: &str, status: &str, says: &str| {
+        writeln!(road, "{state}").unwrap();
+        let deadline = patience();
+        let row = format!("{agent}\t{status}\t-\tclaude-code\t{says}");
+        while !ms.ok(&["status"]).lines().any(|line| line.trim_end() == row.trim_end()) {
+            assert!(Instant::now() < deadline, "not {row:?}: {:?}", ms.ok(&["status"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let rang = || ms.ok(&["list", "notifications", "--json"]).matches("Claude Code finished").count();
+    let unseen = || ms.ok(&["layout"]).contains(&format!("unseen {agent}\n"));
+    let left = |count: usize| {
+        let words = if count == 1 { "1 shell still running".to_owned() } else { format!("{count} shells still running") };
+        (format!("working:app=claude-code:msg={}", base64(words.as_bytes())), words)
+    };
+    // A person has it begin something that goes on after its answer.
+    let writes = || {
+        std::thread::sleep(Duration::from_millis(1100));
+        ms.ok(&["write", &agent, "Watch the build\r"]);
+    };
+    let works = "working:app=claude-code";
+    let mut stops = |count: usize, rings: usize| {
+        tells(works, "working", "");
+        assert!(!unseen());
+        let (state, words) = left(count);
+        tells(&state, "done", &words);
+        let deadline = patience();
+        while rang() != rings || !unseen() {
+            assert!(Instant::now() < deadline, "{} of {rings}: {}", rang(), ms.ok(&["list", "notifications", "--json"]));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    writes();
+    stops(1, 1);
+    // What it watches has it look, and it ends its turn as before.
+    std::thread::sleep(Duration::from_millis(1100));
+    stops(1, 1);
+    stops(1, 1);
+    // They write to it, and have it begin one more.
+    writes();
+    stops(2, 2);
+    std::thread::sleep(Duration::from_millis(1100));
+    stops(2, 2);
+    // One of the two ended, and it said what came of it.
+    stops(1, 3);
+    stops(1, 3);
+    // The last one ended: it is done as any other is.
+    tells(works, "working", "");
+    tells("done:app=claude-code", "done", "");
+    let deadline = patience();
+    while rang() != 4 {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// A window tells of the agent in front that its answer was seen as it came.
 /// Another Terminal was asked for by then, and a check failed: that one keeps
 /// the front, and the check is as new as it was.

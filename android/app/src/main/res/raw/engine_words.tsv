@@ -601,6 +601,7 @@ Codex is working: stop it first.	Codex çalışıyor: önce durdurun.
 Pi is working: stop it first.	Pi çalışıyor: önce durdurun.
 %s is working: stop it first.	%s çalışıyor: önce durdurun.
 %s asks something: answer it first.	%s bir şey soruyor: önce yanıtlayın.
+A command that %s started is still running, and would end: stop it first.	%s bir komut başlattı; komut hâlâ çalışıyor ve bununla sona erer: önce durdurun.
 Claude Code has no record of that message on this computer, so it cannot go back to it.	Claude Code bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.
 Pi has no record of that message on this computer, so it cannot go back to it.	Pi bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.
 The conversation before is not known.	Önceki konuşma bilinmiyor.

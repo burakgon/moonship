@@ -248,7 +248,7 @@ impl Core {
         if t.typed.stopped {
             return Stands::Not(asleep::STOPPED);
         }
-        if record.is_some_and(|record| record.status == vt::Status::Working && !rests(record)) {
+        if record.is_some_and(|record| does(record) == vt::Status::Working) {
             return Stands::Not(asleep::WORKING);
         }
         let blocked = record.map(|record| record.status).or_else(|| layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
@@ -340,7 +340,7 @@ impl Core {
         // Claude Code says at the end of a turn how many commands go on, or has
         // a record for each while it runs.
         let records = t.screen.records();
-        let said = speaking(records).filter(|record| rests(record)).and_then(|record| record.msg.as_deref()).map_or(0, claude::left);
+        let said = speaking(records).and_then(leaves).unwrap_or_default();
         let runs = records.iter().filter(|record| !record.id.is_empty() && record.status == vt::Status::Working).count().max(said);
         Ok(J::obj()
             .with("agent", way.agent.name())
@@ -402,7 +402,7 @@ impl Core {
         }
         let words = |name: &str| looked.arr(name).iter().filter_map(|word| word.as_str().map(str::to_owned)).collect::<Vec<_>>();
         let told = agent(id, t, &self.layout);
-        let resting = speaking(t.screen.records()).is_some_and(rests);
+        let resting = speaking(t.screen.records()).and_then(leaves).is_some();
         let sleeper = Sleeper {
             owner: self.owner,
             terminal: id,
@@ -767,7 +767,7 @@ impl Core {
     pub(super) fn came_back(&mut self, id: u32) {
         let Some(t) = self.terminals.get(&id) else { return };
         let Some(sleeper) = t.rest.sleeper.as_deref().filter(|sleeper| !sleeper.sleeps()) else { return };
-        let works = speaking(t.screen.records()).is_some_and(|record| record.status == vt::Status::Working);
+        let works = speaking(t.screen.records()).is_some_and(|record| does(record) == vt::Status::Working);
         let running = |pid: Pid, started: u64| sys::process(pid).is_some_and(|process| process.started == started);
         let tells = self.layout.resumes_by(id).any(|(pid, told)| running(pid, told.started) && resume::trusted(&told.argv).is_some_and(|command| command[0] == sleeper.command[0]));
         let shown = self.layout.conversation(id).is_some();

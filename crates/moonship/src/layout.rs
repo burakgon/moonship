@@ -623,6 +623,11 @@ impl Layout {
         self.judge_record(id, status, None)
     }
 
+    /// What was judged of it last.
+    pub fn judged(&self, id: u32) -> Option<vt::Status> {
+        self.judged.get(&id).copied()
+    }
+
     pub fn judge_record(&mut self, id: u32, status: Option<vt::Status>, kind: Option<vt::Kind>) -> bool {
         if self.judged.get(&id).copied() == status {
             return false;
@@ -639,6 +644,13 @@ impl Layout {
             self.unseen.remove(&id);
         }
         true
+    }
+
+    /// An Agent is done again where it was before: it is marked unseen, and
+    /// does not count. Returns whether anything changed.
+    pub fn done_again(&mut self, id: u32) -> bool {
+        self.unseen.insert(id);
+        self.judged.insert(id, vt::Status::Done) != Some(vt::Status::Done)
     }
 
     /// Makes the layout hold exactly these Terminals: those it does not

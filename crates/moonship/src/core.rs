@@ -586,7 +586,7 @@ impl Core {
         }
         let (updates, signing) = (&self.updates, &self.signing);
         for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
-            self.layout.judge(id, speaks(id, t, &self.layout).map(|r| r.status));
+            self.layout.judge(id, speaks(id, t, &self.layout).map(does));
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
@@ -805,6 +805,9 @@ impl Core {
         match status.as_str() {
             "working" => return Reply::Failed { reason: format!("{name} is working: stop it first.") },
             "blocked" => return Reply::Failed { reason: format!("{name} asks something: answer it first.") },
+            _ if self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout)).and_then(leaves).is_some() => {
+                return Reply::Failed { reason: format!("A command that {name} started is still running, and would end: stop it first.") };
+            }
             _ => {}
         }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
@@ -1265,9 +1268,6 @@ impl Core {
             let (does, asks) = claude::doing(pid);
             (status, kind, message) = (does.into(), wire::LISTED.into(), asks);
         }
-        if speaks(id, terminal, &self.layout).is_some_and(rests) {
-            status = status_word(vt::Status::Done).into();
-        }
         Reply::Talk { session, folder, pid, status, kind, message, reports: terminal.screen.records_version(), agent: whose.into(), keys: terminal.rest.typed }
     }
 
@@ -1557,8 +1557,9 @@ impl Core {
             self.tend_updates();
             self.tend_set_up();
             // Any agent at work keeps the computer awake, as the list shows
-            // it: one that waits for the person or rests does not.
-            self.keeping.works(self.layout.works());
+            // it, and so does what one left running as it ended its turn: one
+            // that waits for the person or rests does not.
+            self.keeping.works(self.layout.works() || self.terminals.iter().any(|(&id, t)| t.exit_status.is_none() && speaks(id, t, &self.layout).and_then(leaves).is_some()));
             // With "Always", a window or a phone that follows holds too.
             self.keeping.followed(!self.followers.is_empty());
             // No follower needs to hear of it.
@@ -3017,10 +3018,16 @@ impl Core {
         }
         self.changed.insert(id);
         let report = self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout));
-        let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
+        let (status, kind) = (report.map(does), report.and_then(|r| r.kind));
+        let left = report.and_then(leaves);
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
-        if !self.waits_unread(id, status) && self.layout.judge_record(id, status, kind) || uninferred {
+        let news = !self.waits_unread(id, status) && status != self.layout.judged(id);
+        let news = match news && self.stops_again(id, status, left) {
+            true => self.layout.done_again(id),
+            false => news && self.layout.judge_record(id, status, kind),
+        };
+        if news || uninferred {
             self.keep_layout();
         }
         if status == Some(vt::Status::Working) {
@@ -3632,10 +3639,18 @@ fn speaks<'a>(id: u32, t: &'a Terminal, layout: &Layout) -> Option<&'a vt::Recor
     speaking(t.screen.records()).filter(|_| layout.anothers(id).is_none())
 }
 
-/// Whether the Agent of this record has ended its turn, though it reports
-/// that it works.
-fn rests(record: &vt::Record) -> bool {
-    record.status == vt::Status::Working && record.app.as_deref() == Some("claude-code") && record.msg.as_deref().is_some_and(claude::left_running)
+/// How many commands the Agent of this record left running as it ended its
+/// turn, though it reports that it works: Claude Code goes on saying so until
+/// the last of them ends.
+fn leaves(record: &vt::Record) -> Option<usize> {
+    let claude = record.status == vt::Status::Working && record.app.as_deref() == Some("claude-code");
+    record.msg.as_deref().filter(|said| claude && claude::left_running(said)).map(claude::left)
+}
+
+/// What the Agent of this record does. One that ended its turn is done, also
+/// where a command goes on that it left running: its words say what.
+fn does(record: &vt::Record) -> vt::Status {
+    if leaves(record).is_some() { vt::Status::Done } else { record.status }
 }
 
 /// Whether a title only repeats what every client knows of a Terminal: who
@@ -3709,7 +3724,7 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     if let Some(sleeper) = t.asleep() {
         return Some(sleeper.phase());
     }
-    let status = speaks(id, t, layout).map(|r| r.status).or_else(|| layout.inferred(id).map(|(status, _)| status));
+    let status = speaks(id, t, layout).map(does).or_else(|| layout.inferred(id).map(|(status, _)| status));
     let status = t.rest.unread_beside(status).map(|(unread, _)| *unread).or(status);
     let asks = layout.questions.count(id) > 0;
     if t.exit_status.is_some() {
@@ -3751,7 +3766,7 @@ fn status_word(status: vt::Status) -> &'static str {
 /// it slept until it tells more than that it stands at its prompt.
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let told = reported(id, t, layout);
-    let status = speaks(id, t, layout).map(|record| record.status);
+    let status = speaks(id, t, layout).map(does);
     if t.exit_status.is_some() || told.is_some() && status != Some(vt::Status::Idle) {
         return told;
     }
@@ -3775,7 +3790,7 @@ fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         let (status, message) = (status_word(status).into(), asked.to_owned());
         return Some(wire::Agent { id, status, kind: String::new(), app: String::new(), message, inferred: true });
     };
-    let status = status_word(record.status);
+    let status = status_word(does(record));
     let kind = match record.kind {
         Some(vt::Kind::Permission) => "permission",
         Some(vt::Kind::Question) => "question",

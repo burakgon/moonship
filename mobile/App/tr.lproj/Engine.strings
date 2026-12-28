@@ -602,6 +602,7 @@
 "Pi is working: stop it first." = "Pi çalışıyor: önce durdurun.";
 "%@ is working: stop it first." = "%@ çalışıyor: önce durdurun.";
 "%@ asks something: answer it first." = "%@ bir şey soruyor: önce yanıtlayın.";
+"A command that %@ started is still running, and would end: stop it first." = "%@ bir komut başlattı; komut hâlâ çalışıyor ve bununla sona erer: önce durdurun.";
 "Claude Code has no record of that message on this computer, so it cannot go back to it." = "Claude Code bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.";
 "Pi has no record of that message on this computer, so it cannot go back to it." = "Pi bu bilgisayarda o mesajın kaydını tutmuyor, bu yüzden ona geri dönemez.";
 "The conversation before is not known." = "Önceki konuşma bilinmiyor.";

@@ -135,6 +135,22 @@ fn an_agent_that_waits_for_the_person_or_whose_program_ended_works_no_more() {
     gone(&hold);
 }
 
+/// What Claude Code left running as it ended its turn would stop with the
+/// computer, as its own work would.
+#[test]
+fn a_command_that_an_agent_left_running_keeps_the_computer_awake_until_it_ends() {
+    let (ms, held) = holding(300);
+    // "1 shell still running"
+    let left = r"printf '\033]7501;state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n\033\\'; read x; printf '\033]7501;state=done:app=claude-code\033\\'; read x";
+    let agent = ms.open(&["sh", "-c", left]);
+    wait_for_status(&ms, &agent, "done");
+    let hold = holds(&held, 1).remove(0);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(alive(&hold));
+    ms.ok(&["write", &agent, "\r"]);
+    gone(&hold);
+}
+
 /// What holds ends by itself at once, as systemd-inhibit does where no
 /// logind answers it, or as a caffeinate killed: it holds nothing, is not
 /// left a zombie, and the next word of the agents tries again.

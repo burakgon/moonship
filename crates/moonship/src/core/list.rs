@@ -7,7 +7,7 @@
 use super::*;
 use crate::notifications::{Kind, New, Notices};
 use crate::plan_stop::PlanStop;
-use crate::rows::{Going, Put, Row, Rows, Why};
+use crate::rows::{Going, Place, Put, Row, Rows, Why};
 use std::collections::VecDeque;
 
 /// The timer that wakes the Core when a snoozed row's time comes, and to
@@ -30,6 +30,9 @@ pub(super) struct List {
     /// How many times each Terminal's agent came to need the person, as
     /// last heard: one more is a notification.
     heard: BTreeMap<u32, u64>,
+    /// Of each agent that rang as it ended its turn and left commands running:
+    /// when a person had last written to it, and how many those were.
+    stopped: BTreeMap<u32, (u64, usize)>,
     started: bool,
     /// The revisions last kept in their files, and last told the windows.
     kept: (u64, u64),
@@ -327,6 +330,7 @@ impl Core {
         if changed.iter().any(|id| !self.terminals.contains_key(id)) {
             let terminals = &self.terminals;
             self.list.heard.retain(|id, _| terminals.contains_key(id));
+            self.list.stopped.retain(|id, _| terminals.contains_key(id));
             self.list.posts.retain(|id, _| terminals.contains_key(id));
             self.list.typed.retain(|id, _| terminals.contains_key(id));
             self.list.rows.closed(|id| terminals.contains_key(&id));
@@ -407,6 +411,25 @@ impl Core {
                 self.list.notices.reword(&crate::notifications::program_key(id, "plan"), line);
             }
         }
+    }
+
+    /// Whether the agent in Terminal `id`, which comes to `status` with `left`
+    /// commands it started still running, is where it was when it last rang:
+    /// nobody wrote to it since, and no fewer go on. What it watches has it
+    /// look again and again, and each time it ends its turn as it did.
+    pub(super) fn stops_again(&mut self, id: u32, status: Option<vt::Status>, left: Option<usize>) -> bool {
+        let Some(left) = left else {
+            if status == Some(vt::Status::Done) {
+                self.list.stopped.remove(&id);
+            }
+            return false;
+        };
+        let wrote = self.list.rows.times(Place::Terminal, &id.to_string()).map_or(0, |(wrote, _)| wrote);
+        if self.list.stopped.get(&id).is_some_and(|&(before, were)| wrote <= before && left >= were) {
+            return true;
+        }
+        self.list.stopped.insert(id, (wrote, left));
+        false
     }
 
     /// A notification of what an agent came to, as its Status says now.
