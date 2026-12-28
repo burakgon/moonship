@@ -40,6 +40,7 @@ file chat/secrets/ask.rs
 file chat/secrets/forms.rs
 file chat/sending.rs
 file chat/show.rs
+file chat/found/seeks.rs
 file chat/visuals/document.rs
 file chat/visuals/line.rs
 file chat/visuals/pictures.rs
