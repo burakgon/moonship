@@ -28,8 +28,10 @@ mod forms;
 mod going_on;
 mod growing;
 mod html;
+mod in_turn;
 mod landed;
 mod leads;
+mod lead;
 mod left_off;
 pub(crate) mod pictures;
 mod line;
@@ -770,6 +772,7 @@ impl Talks {
                     }
                     let card = talk.card_at(m.x, m.y);
                     if talk.card_hover != card {
+                        talk.looks_at(card.as_ref());
                         talk.card_hover = card.clone();
                         view.request_frame();
                     }

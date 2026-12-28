@@ -149,7 +149,7 @@ impl Talk {
     /// else that opens over the field shares that place with it.
     pub(super) fn todos_high(&self, spare: f64, room: f64) -> f64 {
         let todos = &self.reading.todos;
-        let shows = open() && !todos.steps.is_empty() && self.panel.is_none() && self.approval().is_none();
+        let shows = open() && !todos.steps.is_empty() && self.panel.is_none() && self.approval().is_none() && !self.question_shown();
         let whole = todos.steps.len() as f64 * ROW + 2. * PAD;
         let most = (MOST * ROW + 2. * PAD).min(room * PART).min(spare - GAP);
         let high = if shows && most >= whole.min(2. * ROW + PAD) { whole.min(most) + GAP } else { 0. };

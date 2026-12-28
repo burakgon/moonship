@@ -2669,9 +2669,9 @@ fn a_question_is_answered_by_its_numbers_one_at_a_time() {
 }
 
 /// Of several questions a choice is seen before the next comes, and another
-/// press in that moment is for the same one. Back and the arrows go to those
-/// before and after, each as it was left. On the last a choice is only shown:
-/// its button sends them all.
+/// press in that moment is for the same one. Back, the arrows and the row at
+/// the card's foot go to any of them, each as it was left, and say what was
+/// answered. With none left a choice is only shown: the button sends them all.
 #[test]
 fn a_choice_is_seen_back_goes_to_the_one_before_and_the_last_waits_for_its_button() {
     let host = Client::new();
@@ -2690,7 +2690,7 @@ fn a_choice_is_seen_back_goes_to_the_one_before_and_the_last_waits_for_its_butto
         ["down", "up"].map(|kind| format!("mouse {kind} 0 {} {}", x + w / 2, y + h / 2))
     };
     let scene = app.scene();
-    assert!(!scene.contains("\ntalk-card back "), "{scene}");
+    assert!(!scene.contains("\ntalk-card back ") && !scene.contains("\ntalk-pointed ") && scene.contains("\ntalk-in-turn 1 0 0 0 0 Question 1 | \n"), "{scene}");
     app.at_once(&[at(&scene, 1), at(&scene, 2)].concat());
     see(&mut app, "question 2 at 0 chosen  ");
     app.click("talk-card back");
@@ -2709,7 +2709,14 @@ fn a_choice_is_seen_back_goes_to_the_one_before_and_the_last_waits_for_its_butto
     see(&mut app, "question 2 at 0 chosen left ");
     press(&mut app, down, 0, [""; 3]);
     press(&mut app, 0x24, 0, ["\r"; 3]);
-    see(&mut app, "question 3 at 1 chosen down ");
+    see(&mut app, "question 2 at 1 chosen right ");
+    // The row at the foot says all that goes, and leads to each of them.
+    let scene = app.scene();
+    assert!(scene.contains("\ntalk-in-turn 1 0 0 0 0 Question 1 | Blue\n") && scene.contains("\ntalk-in-turn 2 0 0 0 0 Question 2 | Right\n"), "{scene}");
+    app.click("talk-card step-1");
+    see(&mut app, "question 1 at 1 chosen blue ");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(answer_of(&host, &id, "i3"), None);
     press(&mut app, 0x24, 0, ["\r"; 3]);
     until(|| answer_of(&host, &id, "i3").is_some());
     let answer = answer_of(&host, &id, "i3").unwrap();
@@ -5234,10 +5241,11 @@ fn a_number_pressed_with_a_list_open_over_a_question_answers_nothing() {
     }
 }
 
-/// Where something shows each choice, it stands under the row the keys are
-/// at, and a press only goes there, so that all of them can be looked at:
-/// Return takes the one that is seen. What its box has no room for moves in
-/// it, with the wheel as with the keys.
+/// Where something shows each choice, it stands in one box, which shows that
+/// of the row the keys or the pointer went to; and a press only goes there, so
+/// that all of them can be looked at: Return takes the one that is seen. No
+/// row moves meanwhile. What the box has no room for moves in it, with the
+/// wheel as with the keys.
 #[test]
 fn what_shows_a_choice_is_looked_at_before_it_is_taken() {
     let host = Client::new();
@@ -5247,12 +5255,21 @@ fn what_shows_a_choice_is_looked_at_before_it_is_taken() {
     let id = play(&host, &script);
     let mut app = open(&host);
     app.ask("focus in");
-    see(&mut app, "\ntalk-preview ");
-    let first = rect_of(&app.scene(), "talk-preview ");
+    see(&mut app, "\ntalk-preview 1 ");
+    let places = |app: &mut App| {
+        let scene = app.scene();
+        ["talk-card option-1 ", "talk-card option-2 ", "talk-card option-3 "].map(|name| rect_of(&scene, name))
+    };
+    let (first, rows) = (rect_of(&app.scene(), "talk-preview 1 "), places(&mut app));
     std::thread::sleep(std::time::Duration::from_millis(500));
+    // The pointer over a choice looks at it, and chooses nothing.
+    let [x, y, w, h] = rows[1];
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\ntalk-preview 2 ");
+    assert!(app.scene().contains(" question 1 at 0 chosen  "), "{}", app.scene());
     app.click("talk-card option-2");
     see(&mut app, " question 1 at 1 chosen blue ");
-    until(|| rect_of(&app.scene(), "talk-preview ")[3] > 2 * first[3]);
+    assert_eq!((rect_of(&app.scene(), "talk-preview 2 "), places(&mut app)), (first, rows));
     assert!(app.scene().contains(" at 0 0 of "), "{}", app.scene());
     press(&mut app, 0x7d, SHIFT, ["\u{f701}"; 3]);
     see(&mut app, " at 0 45 of ");
@@ -5261,7 +5278,8 @@ fn what_shows_a_choice_is_looked_at_before_it_is_taken() {
     until(|| app.scene().lines().any(|l| l.starts_with("talk-preview ") && l.contains(" 45 of ") && !l.contains(" at 0 ")));
     // To the third, which nothing shows, and back.
     press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
-    until(|| !app.scene().contains("\ntalk-preview "));
+    see(&mut app, "\ntalk-preview 3 ");
+    assert_eq!(places(&mut app), rows);
     press(&mut app, 0x7e, 0, ["\u{f700}"; 3]);
     see(&mut app, " at 0 0 of ");
     assert_eq!(answer_of(&host, &id, "i3"), None);

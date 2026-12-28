@@ -123,7 +123,8 @@ impl Talk {
     /// command then gets its room before the feed and the line over the
     /// field: the feed down to 60, the line away, and only then does the
     /// command scroll in its box, and all of the card where the chat is too
-    /// low even for that. A question is cut instead, its inside scrolling.
+    /// low even for that. A question is cut instead, its inside scrolling,
+    /// once the line gave way to it.
     pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
         self.card_width.set(width);
         self.code_room.set(None);
@@ -174,9 +175,11 @@ impl Talk {
             return height;
         }
         if height > most && card > CARD_LEAST {
-            let cut = (height - most).min(card - CARD_LEAST);
-            self.card_cap.set(Some(card - cut));
-            height = total(cut);
+            let given = if self.question_shown() && line > 0. { line } else { 0. };
+            self.line_dropped.set(given > 0.);
+            let cut = (height - given - most).min(card - CARD_LEAST).max(0.);
+            self.card_cap.set((cut > 0.).then_some(card - cut));
+            height = total(cut) - given;
         }
         height
     }
@@ -470,6 +473,7 @@ impl Talk {
             Some(super::asking::Pick::Fold) if self.folded() => return Some("Open the question (Esc)".to_owned()),
             Some(super::asking::Pick::Fold) => return Some("Fold the question to a line (Esc)".to_owned()),
             Some(super::asking::Pick::Back) => return Some("The question before (←)".to_owned()),
+            Some(super::asking::Pick::Step(n)) => return self.step_tip(n),
             Some(super::asking::Pick::Link(to)) => return Some(to),
             _ => {}
         }

@@ -149,9 +149,9 @@ pub fn work_words(works: &[Work], narrow: u8) -> Vec<(String, bool)> {
 
 impl Talk {
     /// Whether the chat has the line: while its conversation is still
-    /// read or something goes on, and no question stands over the field.
+    /// read or something goes on, whatever is asked over it meanwhile.
     pub(in crate::app::talk) fn line_shown(&self) -> bool {
-        !self.line_dropped.get() && !self.question_shown() && (!self.conv.ready || !self.reading.works.is_empty() || !self.reading.todos.steps.is_empty())
+        !self.line_dropped.get() && (!self.conv.ready || !self.reading.works.is_empty() || !self.reading.todos.steps.is_empty())
     }
 
     /// How high the line is, in points, with the gap under it.

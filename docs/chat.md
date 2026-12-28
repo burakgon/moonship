@@ -920,8 +920,8 @@ program's clock. One read back from a record that does not say has none.
             gave only part: "The agent does not say more." `step` is the id of the step the approval is for; `diff`, for
             an edit, the change in the shape of a step's diff (`code` holds it as well, for readers before). `short` is
             for the row of the list only. A question's `title`, and the `name` and `about` of its choices, are Markdown; a
-            name's are the marks within a line alone, and "(Recommended)" at its end is the agent's word for the choice it
-            would take, for a client to show apart. `header` (0.48) is a word or two that name the question. `preview`
+            name's are the marks within a line alone, and "(Recommended)" at its end, or that word in the language it asks in,
+            is the agent's for the choice it would take, for a client to show apart. `header` (0.48) is a word or two that name the question. `preview`
             (0.48) is what a choice would look like, a drawing or some code, to be shown in letters of one width with its
             blanks and line breaks as they are: at most 8 KB, whole lines, with a line "…" after them where there was more.
             Where a question has any, a press only chooses, so that each can be looked at. They are gone once the card is

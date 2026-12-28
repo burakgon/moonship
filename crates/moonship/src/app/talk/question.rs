@@ -1,18 +1,22 @@
 //! A question of the agent's, on a card over the field: its choices, and
-//! words of one's own written in the field under it. One question at a
-//! time: of several a choice is seen for a moment before the next comes,
-//! Back goes to the one before, and the last waits for the button. Nothing
-//! goes as an answer that was not chosen or written: passing a question over
-//! is Skip's alone. Esc folds it to a line, out of the way of what stands
-//! above it and of the field, and the agent hears nothing of that.
+//! words of one's own written in the field under it. None of the choices
+//! looks chosen before one is: a row is lit under the pointer, and once the
+//! keys went to it. One question at a time: of several a choice is seen for a
+//! moment before the next one without an answer comes, Back and the row at
+//! the card's foot go to any of them, and with nothing left to answer the
+//! button waits, which sends them all. Nothing goes as an answer that was not
+//! chosen or written: passing a question over is Skip's alone. Esc folds it
+//! to a line, out of the way of what stands above it and of the field, and
+//! the agent hears nothing of that.
 
 use super::asking::{Asking, Pick, button, button_width, choices_of, fade_edges, meet};
 use super::feed::line_text;
+use super::in_turn::{self, InTurn};
 use super::markdown::{self, Span};
 use super::model::Item;
-use super::preview::{Moved, Preview};
+use super::preview::{Moved, Preview, Shows};
 use super::text::Ink;
-use super::{preview, sending, text};
+use super::{lead, preview, sending, text};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -38,10 +42,16 @@ const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
+/// The keys of the digits 1 to 9, by where they are: some keyboards write
+/// others there without Shift.
+const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
 
 /// How long a choice is seen before the next question comes: another press
 /// or key in that time is for the same one.
 const SEEN: Duration = Duration::from_millis(200);
+
+/// The most letters of a tip.
+const TIP_MOST: usize = 240;
 
 /// A row's line in points, and what stands beside the words of a row.
 const LINE: f64 = 19.;
@@ -69,9 +79,29 @@ impl Own {
 }
 
 impl Asking {
-    /// Whether the question shown has an answer: a choice, or words.
-    fn given(&self) -> bool {
-        self.chosen.get(self.question).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(self.question).is_some_and(|own| own.on && !own.blank())
+    /// Whether question `n` has an answer: a choice, or words.
+    fn answered(&self, n: usize) -> bool {
+        self.chosen.get(n).is_some_and(|chosen| !chosen.is_empty()) || self.own.get(n).is_some_and(|own| own.on && !own.blank())
+    }
+
+    /// Whether the question shown was dealt with: answered, or passed over.
+    fn settled(&self) -> bool {
+        self.answered(self.question) || self.passed.get(self.question) == Some(&true)
+    }
+
+    /// The question that comes next of `count`: the first after the one shown
+    /// that was not dealt with, else the first before it.
+    fn left_open(&self, count: usize) -> Option<usize> {
+        (self.question + 1..count).chain(0..self.question).find(|n| !self.answered(*n) && self.passed.get(*n) != Some(&true))
+    }
+
+    /// The keys go to row `n`, of `choices` and that of one's own words: it is
+    /// lit from here on, and what shows it is in sight.
+    fn point(&mut self, n: usize, choices: usize) {
+        (self.at, self.pointed, self.reveal) = (n, true, true);
+        if n < choices {
+            self.looked = Some(n);
+        }
     }
 
     /// Question `n` of those asked at once comes to the card, as it was left:
@@ -80,9 +110,9 @@ impl Asking {
         let choices = questions.get(n).map_or(&[][..], |q| q.arr("choices"));
         let chosen = self.chosen.get(n).and_then(|chosen| chosen.first()).and_then(|id| choices.iter().position(|c| c.str("id") == Some(id)));
         let written = self.own.get(n).is_some_and(|own| own.on && !own.blank()).then_some(choices.len());
-        self.at = chosen.or(written).unwrap_or(0);
+        let stands = chosen.or(written);
+        (self.at, self.pointed, self.looked) = (stands.unwrap_or(0), stands.is_some(), chosen);
         (self.question, self.reveal, self.writing, self.due) = (n, true, false, None);
-        self.reached = self.reached.max(n);
         self.came = Some(Instant::now());
     }
 
@@ -108,10 +138,11 @@ const WAITS_HERE: &str = "Your message waits its turn: it goes once this questio
 
 /// A question laid out for a column `width` points wide, its Markdown read:
 /// what it asks, in parts one under the other, each with where it begins;
-/// and its choices.
+/// its choices, and the box that shows them, where something does.
 pub struct Laid {
     title: Vec<(f64, text::Laid)>,
     choices: Vec<Choice>,
+    shows: Option<Shows>,
 }
 
 /// A choice laid out: its name, and what it says of itself, which stands
@@ -127,8 +158,6 @@ struct Choice {
     mark: Option<(f64, f64)>,
     /// How high its name is, with the mark.
     named: f64,
-    /// What shows it, under the row the keys are at.
-    preview: Option<Preview>,
 }
 
 impl Choice {
@@ -155,11 +184,19 @@ const RECOMMENDED: &str = "Recommended";
 const MARK: f64 = 17.;
 const MARK_ROOM: f64 = 7.;
 
+/// The same word as an agent writes it in other languages, for it asks in
+/// that of the conversation: small letters.
+const RECOMMENDED_TOO: [&str; 22] = [
+    "önerilen", "önerilir", "tavsiye edilen", "empfohlen", "recommandé", "recommandée", "recomendado", "recomendada", "consigliato", "consigliata", "aanbevolen", "rekommenderas", "anbefalt", "anbefales", "zalecane", "рекомендуется", "рекомендовано",
+    "推荐", "推薦", "おすすめ", "推奨", "추천",
+];
+
 /// A choice's name as it is shown, and whether the agent recommends it.
-fn recommended(name: &str) -> (&str, bool) {
-    let bare = name.trim_end().strip_suffix(')').and_then(|rest| {
-        let at = rest.rfind('(')?;
-        rest[at + 1..].trim().eq_ignore_ascii_case(RECOMMENDED).then(|| rest[..at].trim_end())
+pub(super) fn recommended(name: &str) -> (&str, bool) {
+    let bare = name.trim_end().strip_suffix([')', '）']).and_then(|rest| {
+        let at = rest.rfind(['(', '（'])?;
+        let word = rest[at..].trim_start_matches(['(', '（']).trim();
+        (word.eq_ignore_ascii_case(RECOMMENDED) || RECOMMENDED_TOO.contains(&word.to_lowercase().as_str())).then(|| rest[..at].trim_end())
     });
     bare.filter(|bare| !bare.is_empty()).map_or((name, false), |bare| (bare, true))
 }
@@ -201,15 +238,18 @@ fn ends(line: &text::Line) -> f64 {
 }
 
 /// What is asked, laid out: how it begins as a title, and what comes after a
-/// first paragraph as any message. As it was written where a table in it is
-/// wider than the card: nothing moves sideways there.
+/// first paragraph, or after the question it begins with, as any message. As
+/// it was written where a table in it is wider than the card: nothing moves
+/// sideways there.
 fn title_of(asked: &str, room: f64) -> Vec<(f64, text::Laid)> {
-    let blocks = markdown::parse(&super::asking::prose(asked), false);
+    let asked = super::asking::prose(asked);
+    let apart = lead::split(&asked).map(|(asks, why)| format!("{asks}\n\n{why}"));
+    let blocks = markdown::parse(apart.as_deref().unwrap_or(&asked), false);
     let parts = parts_of(&blocks, room);
     if parts.iter().all(|(_, part)| part.pans.is_empty()) {
         return parts;
     }
-    parts_of(&[markdown::Block::Paragraph(vec![Span { text: super::asking::prose(asked), ..Span::default() }])], room)
+    parts_of(&[markdown::Block::Paragraph(vec![Span { text: asked, ..Span::default() }])], room)
 }
 
 /// Its parts, one under the other. A table has no button of its own here.
@@ -248,14 +288,14 @@ fn beside_title(aside: Option<&str>) -> f64 {
 
 impl Laid {
     /// `aside` says which of several it is.
-    pub fn of(q: &J, aside: Option<&str>, at: usize, width: f64) -> Laid {
+    pub fn of(q: &J, aside: Option<&str>, width: f64) -> Laid {
         let title = title_of(q.str("title").unwrap_or_default(), width - 32. - 26. - beside_title(aside));
-        let room = width - BESIDE;
+        let shows = Shows::of(q, width - 32.);
+        let room = shows.map_or(width - 32., |shows| shows.rows(width - 32.)) + 32. - BESIDE;
         let choices = q
             .arr("choices")
             .iter()
-            .enumerate()
-            .map(|(n, c)| {
+            .map(|c| {
                 let (named, about) = (c.str("name").unwrap_or_default(), c.str("about").unwrap_or_default());
                 let (named, marked) = recommended(named);
                 let name = words_laid(named, text::Look { style: Style::Cell, line: LINE, ink: Ink::Label }, room);
@@ -275,11 +315,10 @@ impl Laid {
                 let one = words_laid(about, text::Look { style: Style::Cell, line: LINE, ink: Ink::Secondary }, f64::MAX);
                 let beside = (high == LINE && one.lines.len() == 1 && after + one.widest <= room).then_some(after);
                 let about = if beside.is_some() { one } else { words_laid(about, text::Look { style: Style::Entry, line: 17., ink: Ink::Secondary }, room) };
-                let preview = (n == at).then(|| Preview::of(c)).flatten();
-                Choice { name, about, beside, mark, named: high, preview }
+                Choice { name, about, beside, mark, named: high }
             })
             .collect();
-        Laid { title, choices }
+        Laid { title, choices, shows }
     }
 
     /// How high what is asked is.
@@ -289,13 +328,19 @@ impl Laid {
 
     /// How high choice `n`'s row is.
     fn row(&self, n: usize) -> f64 {
-        self.choices.get(n).map_or(0., |choice| 18. + choice.words() + choice.preview.as_ref().map_or(0., Preview::height))
+        self.choices.get(n).map_or(0., |choice| 18. + choice.words())
     }
 
-    /// The whole card, with `said` lines that say why an answer did not go.
-    pub fn height(&self, said: usize) -> f64 {
-        let rows: f64 = (0..self.choices.len()).map(|n| self.row(n)).sum();
-        15. + self.high() + 9. + rows + 12. + said_height(said) + 32. + 14.
+    /// How high all of them are.
+    fn rows(&self) -> f64 {
+        (0..self.choices.len()).map(|n| self.row(n)).sum()
+    }
+
+    /// The whole card, with `said` lines that say why an answer did not go,
+    /// and what stands over its buttons, `foot` points high.
+    pub fn height(&self, said: usize, foot: f64) -> f64 {
+        let body = self.shows.map_or(self.rows(), |shows| shows.with(self.rows()));
+        15. + self.high() + 9. + body + 12. + said_height(said) + foot + 32. + 14.
     }
 }
 
@@ -321,21 +366,33 @@ pub fn cards(ask: &Item) -> Option<String> {
 }
 
 /// What stands beside a question's title in a card `width` wide: what it is
-/// about, in its agent's word or two, and which of several it is.
-pub fn aside_of(ask: &Item, question: usize, width: f64) -> Option<String> {
+/// about, in its agent's word or two, and which of several it is. Where they
+/// stand in a row at the card's foot that says both; not so of one `folded`.
+pub fn aside_of(ask: &Item, question: usize, width: f64, folded: bool) -> Option<String> {
+    if !folded && in_turn::stand(ask) {
+        return cards(ask);
+    }
     let of = ask.j.arr("questions").get(question);
     let about = of.and_then(|of| of.str("header")).map(text::as_is).filter(|header| width >= 460. && header.chars().count() <= 24);
     let said: Vec<String> = about.into_iter().chain(one_of(ask, question).or_else(|| cards(ask))).collect();
     (!said.is_empty()).then(|| said.join(" · "))
 }
 
-/// Whether the question shown is the last of several, on this card or on one
-/// of its own as in a Terminal: what answers it sends them all.
-fn ends_several(ask: &Item, question: usize) -> bool {
-    match (ask.j.num("number"), ask.j.num("count"), ask.j.arr("questions").len()) {
-        (Some(number), Some(count), 1) => count > 1. && number >= count,
-        (.., questions) => questions > 1 && question + 1 == questions,
-    }
+/// Whether it is the last of several that come each on a card of its own, as
+/// in a Terminal: what answers it sends them all.
+fn ends_several(ask: &Item) -> bool {
+    matches!((ask.j.num("number"), ask.j.num("count")), (Some(number), Some(count)) if count > 1. && number >= count)
+}
+
+/// The choice a digit names that is held with ⌥, or on a `mac` with ⌃ too, by
+/// the key's place: one is chosen so while words are written. Where that key
+/// writes a sign with ⌥, as "#" or "[" on some keyboards, it writes, and ⌃ is
+/// left.
+fn held_digit(key: &Key, mac: bool) -> Option<usize> {
+    let n = DIGITS.iter().position(|code| *code == key.code)?;
+    let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+    let writes = mac && key.characters.chars().next().is_some_and(|c| c.is_ascii_graphic() && !c.is_ascii_digit());
+    (held == modifiers::OPTION && !writes || mac && held == modifiers::CONTROL).then_some(n)
 }
 
 /// Why an answer was not taken, in the lines it has in a question's card,
@@ -520,7 +577,7 @@ impl Talk {
     /// in, or the arrows are at it, after the choices.
     pub(super) fn own_has_keys(&self) -> bool {
         let choices = self.question().map_or(0, |q| q.arr("choices").len());
-        self.asking.as_ref().is_some_and(|a| a.writing || a.at >= choices)
+        self.asking.as_ref().is_some_and(|a| a.writing || (a.pointed || choices == 0) && a.at >= choices)
     }
 
     /// Words of the field's own that stand under a question go to wait
@@ -544,7 +601,7 @@ impl Talk {
         a.due = None;
         let Some(own) = a.own.get_mut(a.question) else { return };
         own.on = true;
-        (a.at, a.reveal, a.writing) = (q.arr("choices").len(), true, true);
+        (a.at, a.pointed, a.reveal, a.writing) = (q.arr("choices").len(), true, true, true);
         if !q.flag("many") {
             a.choose_none();
         }
@@ -587,7 +644,8 @@ impl Talk {
         let Some(id) = q.arr("choices").get(n).and_then(|c| c.str("id")).map(str::to_owned) else { return };
         let Some(a) = &mut self.asking else { return };
         a.leave(q.flag("many"));
-        (a.at, a.reveal, a.due) = (n, true, None);
+        a.point(n, q.arr("choices").len());
+        a.due = None;
         let Some(list) = a.chosen.get_mut(a.question) else { return };
         match list.iter().position(|c| *c == id) {
             Some(at) if q.flag("many") => {
@@ -600,9 +658,9 @@ impl Talk {
 
     /// Row `n` of the question pressed: where one choice is enough and it
     /// stands alone, it is the answer. Of several the choice is seen before
-    /// the next comes; and on the last it waits for the button, which sends
-    /// them all. So it does where something shows each choice, unless this
-    /// one was `seen`, as the row that Return takes is.
+    /// the next without an answer comes; with none left it waits for the
+    /// button, which sends them all. So it does where something shows each
+    /// choice, unless this one was `seen`, as the row that Return takes is.
     pub(super) fn option(&mut self, n: usize, seen: bool) {
         let Some(q) = self.question() else { return };
         if n >= q.arr("choices").len() {
@@ -613,45 +671,56 @@ impl Talk {
             return;
         }
         let Some(ask) = self.open_ask() else { return };
-        let (count, ends) = (ask.j.arr("questions").len(), ends_several(ask, self.asking.as_ref().map_or(0, |a| a.question)));
+        let (count, ends) = (ask.j.arr("questions").len(), ends_several(ask));
         match &mut self.asking {
             _ if ends || !seen && shows(&q) => {}
-            Some(a) if a.question + 1 < count => {
-                a.due = Some(Instant::now() + SEEN);
-                self.waker.wake_after(SEEN + Duration::from_millis(5));
+            Some(a) if count > 1 => {
+                if a.left_open(count).is_some() {
+                    a.due = Some(Instant::now() + SEEN);
+                    self.waker.wake_after(SEEN + Duration::from_millis(5));
+                }
             }
             _ => self.next_question(),
         }
     }
 
     /// Goes to the next question once the choice was seen; whether it went.
+    /// That sends nothing.
     pub(super) fn steps_on(&mut self) -> bool {
         let due = self.asking.as_mut().and_then(|a| a.due.take_if(|due| *due <= Instant::now()));
-        if due.is_some() {
+        let count = self.open_ask().map_or(0, |ask| ask.j.arr("questions").len());
+        if due.is_some() && self.asking.as_ref().is_some_and(|a| a.left_open(count).is_some()) {
             self.next_question();
         }
         due.is_some()
     }
 
-    /// Goes to the question before the one shown, or on again to one that
-    /// was shown: what was chosen and written for each stays.
+    /// Goes to the question before the one shown, or to the one after it.
     pub(super) fn turn_question(&mut self, later: bool) {
+        let Some(at) = self.asking.as_ref().map(|a| a.question) else { return };
+        if let Some(to) = if later { Some(at + 1) } else { at.checked_sub(1) } {
+            self.go_to_question(to);
+        }
+    }
+
+    /// Goes to question `n` of the card: what was chosen and written for each
+    /// stays.
+    pub(super) fn go_to_question(&mut self, n: usize) {
         let Some(ask) = self.open_ask().cloned() else { return };
         let Some(a) = &mut self.asking else { return };
-        let to = if later { Some(a.question + 1).filter(|to| *to <= a.reached || a.given()) } else { a.question.checked_sub(1) };
         let questions = ask.j.arr("questions");
-        if let Some(to) = to.filter(|to| *to < questions.len()) {
+        if n < questions.len() && n != a.question {
             if a.writing {
                 a.leave(true);
             }
-            a.turn_to(to, questions);
+            a.turn_to(n, questions);
         }
     }
 
     /// Goes on with what was chosen or written; with neither, the question
-    /// waits for it.
+    /// waits for it, unless it was passed over before.
     pub(super) fn answer_question(&mut self) {
-        if self.asking.as_ref().is_some_and(Asking::given) {
+        if self.asking.as_ref().is_some_and(Asking::settled) {
             self.next_question();
         }
     }
@@ -663,6 +732,9 @@ impl Talk {
         let Some(a) = &mut self.asking else { return };
         a.choose_none();
         a.leave(false);
+        if let Some(passed) = a.passed.get_mut(a.question) {
+            *passed = true;
+        }
         let words = a.own.get(a.question).filter(|own| stops && !own.blank()).map(|own| own.words.field.value.trim().to_owned());
         self.next_question();
         if let Some(words) = words.filter(|_| self.composer.empty()) {
@@ -671,14 +743,15 @@ impl Talk {
         }
     }
 
-    /// Goes to the next question, or answers the card when it was the last.
+    /// Goes to the next question that is left, or answers the card where none
+    /// is.
     fn next_question(&mut self) {
         let Some(ask) = self.open_ask().cloned() else { return };
         let lingers = self.lingering_ask().is_some_and(|item| item.id == ask.id) && !self.is_live(&ask.id);
         let Some(a) = &mut self.asking else { return };
         let questions = ask.j.arr("questions");
-        if a.question + 1 < questions.len() {
-            a.turn_to(a.question + 1, questions);
+        if let Some(to) = a.left_open(questions.len()) {
+            a.turn_to(to, questions);
             return;
         }
         // The agent does not ask it this moment: no answer goes to it, and
@@ -742,6 +815,11 @@ impl Talk {
                 self.over_question();
                 return false;
             }
+            _ if !back && let Some(n) = held_digit(key, cfg!(target_os = "macos")).filter(|n| *n < rows) => {
+                if !key.repeat {
+                    self.option(n, false);
+                }
+            }
             // Out of one's own words, and else the question out of the way.
             ESCAPE => {
                 if a.writing {
@@ -755,6 +833,9 @@ impl Talk {
             RETURN | ENTER if a.writing && !sends || stands && !sends && !shift => return false,
             RETURN | ENTER => {
                 if back || key.repeat {
+                } else if !a.writing && !a.pointed && choices > 0 && !a.settled() {
+                    // Nothing is lit that it could be for: now the first is.
+                    a.point(0, choices);
                 } else if !a.writing && a.at == choices && words.is_some_and(|own| !own.on) {
                     self.write_own();
                 } else {
@@ -767,7 +848,7 @@ impl Talk {
             // Over the first line of one's own words are the choices.
             UP if a.writing && !command && !shift && choices > 0 && words.is_some_and(|own| own.words.at_first_line(place, scale)) => {
                 a.leave(many);
-                (a.at, a.reveal) = (choices - 1, true);
+                a.point(choices - 1, choices);
             }
             _ if a.writing => return false,
             // With nothing to choose from, through a question that is cut.
@@ -785,8 +866,9 @@ impl Talk {
             }
             UP | DOWN if rows > 0 => {
                 if !back {
-                    a.at = if key.code == UP { (a.at + rows - 1) % rows } else { (a.at + 1) % rows };
-                    a.reveal = true;
+                    // From nowhere to the first of them, or to the last.
+                    let from = if a.pointed { a.at + rows } else if key.code == UP { rows } else { rows - 1 };
+                    a.point(if key.code == UP { from - 1 } else { from + 1 } % rows, choices);
                 }
             }
             // Typed on as the card came: for the composer, as it was.
@@ -799,6 +881,7 @@ impl Talk {
                     self.turn_question(key.code == RIGHT);
                 }
             }
+            SPACE if !a.pointed && choices > 0 => a.point(0, choices),
             SPACE if a.at < choices => {
                 let at = a.at;
                 self.pick(at);
@@ -829,7 +912,7 @@ impl Talk {
         let px = |v: f64| (v * scale).round() as i32;
         let (c, lit) = (t.chrome, self.card_hover == Some(Pick::Fold));
         let line = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: px(20.) };
-        let aside = aside_of(ask, asking.question, f64::from(card.width) / scale);
+        let aside = aside_of(ask, asking.question, f64::from(card.width) / scale, true);
         let asked = title_of(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default(), f64::MAX);
         let begins = asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default();
         let [edge, begins_at, beside, room] = [16., 26., beside_title(aside.as_deref()), ARROW_ROOM].map(px);
@@ -855,9 +938,11 @@ impl Talk {
         let hover = self.card_hover.clone();
         let Some(asking) = &self.asking else { return };
         let inner = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: card.height - px(29.) };
-        let aside = aside_of(ask, asking.question, width);
-        let laid = Laid::of(q, aside.as_deref(), asking.at, width);
-        let mut moved = asking.moved.to((asking.question, asking.at));
+        let aside = aside_of(ask, asking.question, width, false);
+        let laid = Laid::of(q, aside.as_deref(), width);
+        let choices = q.arr("choices");
+        let shown = Shows::shown(choices, asking.looked);
+        let mut moved = asking.moved.to((asking.question, shown));
         // The arrow that folds it, and which of several it is before that.
         let right = inner.x + inner.width;
         let arrow = Rect { x: right - px(ARROW), width: px(ARROW), height: px(20.), ..inner };
@@ -868,12 +953,13 @@ impl Talk {
             p.text(Rect { x: right - px(ARROW_ROOM) - aw, width: aw + 2, height: px(20.), ..inner }, aside, Style::Message, Align::Start, c.tertiary);
         }
         let buttons_y = card.y + card.height - px(14. + 32.);
+        let in_turn = InTurn::of(ask, asking, width);
+        let foot = buttons_y - px(in_turn.as_ref().map_or(0., InTurn::high));
         let said = said_lines(Some(asking), width);
-        let said_y = buttons_y - px(said_height(said.len()));
+        let said_y = foot - px(said_height(said.len()));
         for (k, words) in said.iter().enumerate() {
             p.text(Rect { x: inner.x, y: said_y + px(18. * k as f64), width: inner.width, height: px(18.) }, words, Style::Message, Align::Start, c.status[2]);
         }
-        let choices = q.arr("choices");
         let many = q.flag("many");
         let count = choices.len();
         // What is between the title and the buttons moves inside a card that
@@ -885,8 +971,11 @@ impl Talk {
         let moves = cut.is_some() && 2. * high > f64::from(said_y - px(8.) - inner.y) / scale;
         let from = if moves { card.y + px(6.) } else { inner.y + px(high + 2.) };
         let inside = Rect { x: card.x, y: from, width: card.width, height: (said_y - px(6.) - from).max(0) };
+        // What shows the choices beside them stays while they move.
+        let stays = laid.shows.filter(|shows| shows.beside && cut.is_some() && !moves);
+        let cut = cut.map(|most| if let Some(shows) = stays { (most - shows.with(laid.rows()) + laid.rows()).max(0.) } else { most });
         let mut scroll = cut.map_or(0., |most| self.card_scroll.min(most));
-        if let Some(most) = cut.filter(|_| asking.reveal && asking.at < count) {
+        if let Some(most) = cut.filter(|_| asking.reveal && asking.pointed && asking.at < count) {
             let top = 9. + if moves { 9. + high } else { 0. } + (0..asking.at).map(|n| laid.row(n)).sum::<f64>();
             let least = top + laid.row(asking.at) + 4. - f64::from(inside.height) / scale;
             scroll = scroll.max(least).min(top - 4.).clamp(0., most);
@@ -919,15 +1008,26 @@ impl Talk {
             p.marks.push(Mark::Clip(Some(inside)));
         }
         let mut oy = inner.y + px(high) - px(scroll) + px(9.);
+        if let Some(shows) = laid.shows {
+            let width = px(shows.wide);
+            let y = if stays.is_some() { inner.y + px(high + 9.) } else if shows.beside { oy } else { oy + px(laid.rows()) };
+            let height = if stays.is_some() { inside.y + inside.height - y } else { px(shows.high()) };
+            let place = Rect { x: if shows.beside { inner.x + inner.width - width } else { inner.x }, y, width, height };
+            Shows::paint(p, t, place, choices.get(shown).unwrap_or(&J::Null), cut.is_some().then_some(inside), &mut moved);
+        }
+        let wide = laid.shows.map_or(inner.width, |shows| px(shows.rows(f64::from(inner.width) / scale)));
+        // Its number, or what chooses it while words are written.
+        let held = if cfg!(target_os = "macos") && (asking.writing || self.field_taken()) { "⌥" } else { "" };
         for n in 0..count {
-            let r = Rect { x: inner.x - px(8.), y: oy, width: inner.width + px(16.), height: px(laid.row(n)) };
+            let r = Rect { x: inner.x - px(8.), y: oy, width: wide + px(16.), height: px(laid.row(n)) };
             oy += r.height;
             let pick = Pick::Option(n);
             let chosen = choices.get(n).and_then(|c| c.str("id")).is_some_and(|id| asking.chosen.get(asking.question).is_some_and(|l| l.iter().any(|c| c == id)));
-            if n == asking.at || hover.as_ref() == Some(&pick) {
+            if asking.pointed && n == asking.at || hover.as_ref() == Some(&pick) {
                 p.fill(r, 11., tint(c.label, 0x12));
             }
             let badge = Rect { x: r.x + px(10.), y: r.y + px(9.), width: px(20.), height: px(20.) };
+            let badge = if held.is_empty() || n > 8 || chosen { badge } else { Rect { x: badge.x - px(4.), width: px(28.), ..badge } };
             // Its number in an outline, filled once it is chosen.
             if chosen {
                 p.fill(badge, 6., tint(t.blue(), 0xff));
@@ -937,9 +1037,9 @@ impl Talk {
             if chosen && many {
                 p.sized(badge, Icon::Check, 12., [0xff; 3]);
             } else if n < 9 {
-                p.text(badge, &(n + 1).to_string(), Style::Caption, Align::Center, if chosen { [0xff; 3] } else { c.secondary });
+                p.text(badge, &format!("{}{}", if chosen { "" } else { held }, n + 1), Style::Caption, Align::Center, if chosen { [0xff; 3] } else { c.secondary });
             }
-            let words = Rect { x: badge.x + px(31.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
+            let words = Rect { x: r.x + px(41.), y: r.y + px(9.), width: r.width - px(51.), height: px(LINE) };
             let seen = if cut.is_some() { meet(r, inside) } else { r };
             let Some(choice) = laid.choices.get(n) else { continue };
             text::paint(&choice.name, p, t, words.x, words.y, card, (None, None), &[]);
@@ -950,20 +1050,20 @@ impl Talk {
             }
             let (x, y) = choice.beside.map_or((0., choice.named), |after| (after, 0.));
             text::paint(&choice.about, p, t, words.x + px(x), words.y + px(y), card, (None, None), &[]);
-            if let Some(preview) = &choice.preview {
-                let room = r.x + r.width - px(10.) - words.x;
-                preview.paint(p, t, words.x, words.y + px(choice.words()), room, cut.is_some().then_some(inside), &mut moved);
-            }
             if seen.height > 0 {
                 hits.push((pick, seen));
             }
         }
         if let Some(most) = cut {
             p.marks.push(Mark::Clip(None));
-            fade_edges(p, inside, scroll, most, tint(super::view::composer_face(t), 0xff));
+            let fades = if stays.is_some() { Rect { width: inner.x - inside.x + wide + px(8.), ..inside } } else { inside };
+            fade_edges(p, fades, scroll, most, tint(super::view::composer_face(t), 0xff));
+        }
+        if let Some(in_turn) = &in_turn {
+            in_turn.paint(p, t, Rect { y: foot, ..inner }, asking.question, hover.as_ref(), hits);
         }
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
-        let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
+        let answer = if asking.left_open(ask.j.arr("questions").len()).is_none() { "Answer" } else { "Next" };
         let held = self.own_field().map_or_else(sending::send_held, sending::held_in);
         let key = if held { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
         // With nothing to go on to, passing it over stops the agent.
@@ -978,7 +1078,7 @@ impl Talk {
         let nameless = aw + named > room;
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.
-        button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.given());
+        button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.settled());
         hits.push((Pick::Answer, b));
         let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
         button(p, t, s, skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
@@ -1004,7 +1104,29 @@ impl Talk {
         self.card_scroll = scroll;
         if let Some(a) = &mut self.asking {
             a.reveal = false;
-            a.moved = if laid.choices.iter().any(|choice| choice.preview.is_some()) { moved } else { Moved::default() };
+            a.moved = if laid.shows.is_some() { moved } else { Moved::default() };
+        }
+    }
+
+    /// What the question in the row at the card's foot says under the
+    /// pointer: the whole of what was answered, which it may have no room for;
+    /// and until something was, what is asked there.
+    pub(super) fn step_tip(&self, n: usize) -> Option<String> {
+        let (ask, asking) = (self.open_ask()?, self.asking.as_ref()?);
+        let q = ask.j.arr("questions").get(n)?;
+        let answer = in_turn::answer_of(asking, n, q);
+        let said = if answer.is_empty() { title_of(q.str("title")?, f64::MAX).iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty())? } else { answer };
+        Some(if said.chars().count() > TIP_MOST { format!("{}…", said.chars().take(TIP_MOST).collect::<String>().trim_end()) } else { said })
+    }
+
+    /// The pointer is over `pick` of a card now: what shows a choice is in
+    /// sight from then on, and stays so as the pointer goes on to it.
+    pub(super) fn looks_at(&mut self, pick: Option<&Pick>) {
+        let choices = self.question().map_or(0, |q| q.arr("choices").len());
+        if let (Some(Pick::Option(n)), Some(a)) = (pick, &mut self.asking)
+            && *n < choices
+        {
+            a.looked = Some(*n);
         }
     }
 
@@ -1028,11 +1150,11 @@ mod tests {
         let words = |laid: &text::Laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n");
         // What it is about, and which of several it is or how many wait.
         let ask = |more: &str| Item::of(J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"choose","questions":[{{"title":"Which?","header":"Layout"}}]{more}}}"#)).unwrap(), 1).unwrap();
-        assert_eq!(aside_of(&ask(""), 0, 700.).as_deref(), Some("Layout"));
-        assert_eq!(aside_of(&ask(r#","number":2,"count":3,"cards":2"#), 0, 700.).as_deref(), Some("Layout · 2 of 3"));
-        assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400.).as_deref(), Some("1 of 2"));
+        assert_eq!(aside_of(&ask(""), 0, 700., false).as_deref(), Some("Layout"));
+        assert_eq!(aside_of(&ask(r#","number":2,"count":3,"cards":2"#), 0, 700., false).as_deref(), Some("Layout · 2 of 3"));
+        assert_eq!(aside_of(&ask(r#","cards":2"#), 0, 400., false).as_deref(), Some("1 of 2"));
         let q = J::parse(r#"{"title":"Keep `draw.rs` **whole**?\n\n- as it is\n- in two","choices":[{"id":"a","name":"1. Split `it` (recommended)","about":"See [the notes](https://example.com/n)."},{"id":"b","name":"(Recommended)"}]}"#).unwrap();
-        let laid = Laid::of(&q, None, 0, 700.);
+        let laid = Laid::of(&q, None, 700.);
         assert_eq!(words(&laid.title[0].1), "Keep draw.rs whole?");
         assert!(laid.title[0].1.lines[0].runs.iter().any(|run| run.code && run.text == "draw.rs"));
         assert!(laid.title.len() == 2 && words(&laid.title[1].1).contains("in two") && laid.high() > 40.);
@@ -1040,7 +1162,208 @@ mod tests {
         assert_eq!((words(&split.name), words(&split.about)), ("1. Split it".into(), "See the notes (https://example.com/n).".into()));
         assert!(split.mark.is_some() && split.beside.is_some());
         assert_eq!((words(&bare.name).as_str(), bare.mark), ("(Recommended)", None));
+        // It asks in the language of the conversation.
+        assert_eq!(["Bugün (Önerilen)", "今日（推荐）", "Yarın (belki)", "Heute (EMPFOHLEN) "].map(recommended), [("Bugün", true), ("今日", true), ("Yarın (belki)", false), ("Heute", true)]);
         let wide = format!("Which?\n\n|{0}\n|{1}\n|{0}", " a_long_name_without_a_blank |".repeat(9), "---|".repeat(9));
         assert!(title_of(&wide, 300.).iter().all(|(_, part)| part.pans.is_empty() && words(part).contains("|---|")));
+        // What is asked is the title, and its reason after it as any words.
+        let asked = title_of("Which store should I use? SQLite is there already.", 300.);
+        assert_eq!(asked.iter().map(|(_, part)| words(part)).collect::<Vec<_>>(), ["Which store should I use?", "SQLite is there already."]);
+        let ends = |part: &text::Laid| part.lines[0].runs[0].style;
+        assert_eq!((ends(&asked[0].1), ends(&asked[1].1)), (Style::Strong, Style::Body));
+    }
+
+    /// A digit held with ⌥ is a choice by the key's place, whatever that key
+    /// types without Shift; but one that writes a sign so writes it.
+    #[test]
+    fn a_digit_held_with_option_is_a_choice_unless_it_writes_a_sign() {
+        let key = |code: u16, held: usize, characters: &str| Key { code, modifiers: held, characters: characters.into(), ..Key::default() };
+        let (option, control) = (modifiers::OPTION, modifiers::CONTROL);
+        for (k, mac, is) in [
+            (key(0x12, option, "¡"), true, Some(0)),
+            (key(0x17, option, "∞"), true, Some(4)),
+            (key(0x16, option, "§"), true, Some(5)),
+            // French digits have Shift, and their keys are where others' are.
+            (key(0x13, option, "ë"), true, Some(1)),
+            // "#" on a British keyboard, "[" on a German one: ⌃ is left.
+            (key(0x14, option, "#"), true, None),
+            (key(0x17, option, "["), true, None),
+            (key(0x14, control, "3"), true, Some(2)),
+            (key(0x14, control, "3"), false, None),
+            (key(0x14, option, "3"), false, Some(2)),
+            (key(0x14, option | modifiers::SHIFT, "›"), true, None),
+            (key(0x14, 0, "3"), true, None),
+            // The number pad's 1, and the 0 at the row's end.
+            (key(0x53, option, "1"), true, None),
+            (key(0x1d, option, "º"), true, None),
+        ] {
+            assert_eq!(held_digit(&k, mac), is, "{k:?} {mac}");
+        }
+    }
+
+    /// The card as a window has it, whose `Waker` can be made by itself on
+    /// Linux alone.
+    #[cfg(target_os = "linux")]
+    mod heard {
+        use super::super::super::asking::tests::heard::{chat, hears, question, tells};
+        use super::*;
+
+        fn asked(card: &str) -> Talk {
+            let mut talk = chat();
+            hears(&mut talk, &tells("a", card, "open"));
+            let a = talk.asking.as_mut().unwrap();
+            (a.drawn, a.came, a.since) = (true, None, None);
+            talk
+        }
+
+        fn press(talk: &mut Talk, code: u16, held: usize, characters: &str) -> bool {
+            talk.question_key(&Key { code, modifiers: held, characters: characters.into(), text: if held == 0 { characters.into() } else { String::new() }, ..Key::default() }, 1.)
+        }
+
+        /// The question shown, the row that is lit, and what was chosen of it.
+        fn at(talk: &Talk) -> (usize, Option<usize>, String) {
+            let a = talk.asking.as_ref().unwrap();
+            (a.question, a.pointed.then_some(a.at), a.chosen[a.question].join(","))
+        }
+
+        /// The moment a choice is seen in is over.
+        fn seen(talk: &mut Talk) -> bool {
+            talk.asking.as_mut().unwrap().due.as_mut().map(|due| *due = Instant::now());
+            talk.steps_on()
+        }
+
+        fn answers(talk: &Talk) -> Option<String> {
+            talk.asked.iter().rfind(|(_, request)| request.str("do") == Some("answer")).and_then(|(_, request)| Some(request.get("answers")?.text()))
+        }
+
+        /// No choice is lit before one was pointed at or chosen: the keys go
+        /// to the first or the last of them, and Return and Space take none
+        /// that nobody saw lit.
+        #[test]
+        fn no_choice_is_lit_before_one_is_chosen_or_the_keys_went_to_it() {
+            for (code, lit) in [(DOWN, 0), (UP, 2), (RETURN, 0), (SPACE, 0)] {
+                let mut talk = asked(&question(1));
+                assert_eq!(at(&talk), (0, None, String::new()));
+                assert!(press(&mut talk, code, 0, ""));
+                assert_eq!((at(&talk), answers(&talk)), ((0, Some(lit), String::new()), None), "{code:#x}");
+            }
+            let mut talk = asked(&question(1));
+            for _ in 0..2 {
+                press(&mut talk, DOWN, 0, "");
+            }
+            press(&mut talk, RETURN, 0, "\r");
+            assert_eq!(answers(&talk).as_deref(), Some(r#"{"q1":["blue"]}"#));
+            // With nothing to choose from the field has the keys at once.
+            let talk = asked(r#""of":"choose","title":"Which?","questions":[{"id":"q1","title":"Which?","own":true,"choices":[]}]"#);
+            assert!(talk.own_has_keys() && !asked(&question(1)).own_has_keys());
+        }
+
+        /// Of several questions one can go to any at any time; a choice goes on
+        /// to the next that has no answer, and with none left the button, and
+        /// it alone, sends them all, without what was passed over.
+        #[test]
+        fn several_questions_are_gone_to_and_answered_in_any_order() {
+            let mut talk = asked(&question(3));
+            talk.card_press(&Pick::Step(2));
+            talk.option(0, false);
+            assert!(seen(&mut talk));
+            assert_eq!(at(&talk), (0, None, String::new()));
+            press(&mut talk, DIGITS[1], 0, "2");
+            assert!(seen(&mut talk));
+            assert_eq!(at(&talk), (1, None, String::new()));
+            // Back at the first, another choice does not lead through those
+            // that have an answer.
+            talk.card_press(&Pick::Step(0));
+            assert_eq!(at(&talk), (0, Some(1), "blue".into()));
+            talk.option(0, false);
+            assert!(seen(&mut talk));
+            assert_eq!(at(&talk).0, 1);
+            press(&mut talk, RIGHT, 0, "");
+            assert_eq!(at(&talk), (2, Some(0), "red".into()));
+            press(&mut talk, LEFT, 0, "");
+            assert_eq!((at(&talk).0, answers(&talk)), (1, None));
+            talk.skip_question();
+            assert_eq!(answers(&talk).as_deref(), Some(r#"{"q1":["red"],"q3":["red"]}"#));
+            // The last answer given is seen, and does not send by itself.
+            let mut talk = asked(&question(2));
+            talk.option(1, false);
+            seen(&mut talk);
+            talk.option(1, false);
+            assert!(!seen(&mut talk) && answers(&talk).is_none());
+            // One passed over stays so when it is gone back to, and holds up
+            // nothing.
+            let mut talk = asked(&question(2));
+            talk.skip_question();
+            talk.card_press(&Pick::Step(0));
+            assert_eq!((at(&talk).0, answers(&talk)), (0, None));
+            talk.answer_question();
+            assert_eq!(at(&talk).0, 1);
+            talk.option(1, true);
+            talk.card_press(&Pick::Step(0));
+            talk.answer_question();
+            assert_eq!(answers(&talk).as_deref(), Some(r#"{"q2":["blue"]}"#));
+        }
+
+        /// What stands in the row at the card's foot: the agent's short name,
+        /// else which it is, and what was answered.
+        #[test]
+        fn each_of_several_questions_says_what_was_answered() {
+            let card = r#""of":"choose","title":"Which?","questions":[{"id":"q1","header":"Layout","title":"Which layout?","choices":[{"id":"a","name":"Sidebar left (Recommended)"},{"id":"b","name":"Tabs"}]},{"id":"q2","title":"Which?","many":true,"own":true,"choices":[{"id":"a","name":"One"},{"id":"b","name":"Two"}]},{"id":"q3","header":"Store","title":"Where?","choices":[{"id":"a","name":"Here"}]}]"#;
+            let mut talk = asked(card);
+            talk.card_press(&Pick::Option(0));
+            seen(&mut talk);
+            talk.asking.as_mut().unwrap().came = None;
+            talk.card_press(&Pick::Option(0));
+            talk.card_press(&Pick::Option(1));
+            talk.write_own();
+            assert!(talk.field().insert("and\nthree"));
+            talk.answer_question();
+            talk.skip_question();
+            assert_eq!(answers(&talk).as_deref(), Some(r#"{"q1":["a"],"q2":["a","b","and\nthree"]}"#));
+            let told = |talk: &Talk, width: f64| {
+                let in_turn = InTurn::of(talk.open_ask().unwrap(), talk.asking.as_ref().unwrap(), width).unwrap();
+                (in_turn.told().collect::<Vec<_>>(), in_turn.high())
+            };
+            let (words, high) = told(&talk, 720.);
+            assert_eq!(words, ["Layout | Sidebar left", "Question 2 | One, Two, and three", "Store | Skipped"]);
+            assert!(told(&talk, 300.).1 > high);
+            // One alone has none, and says what it is about beside its title.
+            let one = asked(&question(1));
+            assert!(InTurn::of(one.open_ask().unwrap(), one.asking.as_ref().unwrap(), 720.).is_none());
+        }
+
+        /// While words are written, ⌥ and a digit chooses still.
+        #[test]
+        fn option_and_a_digit_choose_while_words_are_written() {
+            let mut talk = asked(&question(1));
+            talk.write_own();
+            assert!(talk.field().insert("a little of both"));
+            assert!(!press(&mut talk, DIGITS[1], 0, "2") && answers(&talk).is_none());
+            assert!(press(&mut talk, DIGITS[1], modifiers::OPTION, ""));
+            assert_eq!(answers(&talk).as_deref(), Some(r#"{"q1":["blue"]}"#));
+            // Over a message that stands in the field, too.
+            let mut talk = asked(&question(1));
+            talk.composer.set("Then the tests");
+            assert!(press(&mut talk, DIGITS[0], modifiers::OPTION, ""));
+            assert_eq!((answers(&talk).as_deref(), talk.composer.text()), (Some(r#"{"q1":["red"]}"#), "Then the tests"));
+        }
+
+        /// What goes on stays over the field while a question asks, its open
+        /// list folded; and gives way before the question is cut.
+        #[test]
+        fn what_goes_on_stays_over_the_field_while_a_question_asks() {
+            let mut talk = chat();
+            hears(&mut talk, &[r#"{"set":[{"id":"t","kind":"turn","at":1,"began":1000},{"id":"p","kind":"plan","turn":"t","at":2,"steps":[{"text":"Look","state":"doing"},{"text":"Mend","state":"next"}]}]}"#.into(), r#"{"state":{"phase":"working","todos":{"item":"p","done":0,"of":2,"at":0}}}"#.into()]);
+            assert!(talk.line_shown());
+            hears(&mut talk, &tells("a", &question(1), "open"));
+            assert!(talk.line_shown());
+            let high = talk.dock_height(720., 1., 900.);
+            assert!(talk.line_shown() && talk.card_cap.get().is_none());
+            // Just too low for all of it: the card keeps its height.
+            talk.dock_height(720., 1., high + 110.);
+            assert!(!talk.line_shown() && talk.card_cap.get().is_none());
+            talk.dock_height(720., 1., high + 40.);
+            assert!(!talk.line_shown() && talk.card_cap.get().is_some());
+        }
     }
 }

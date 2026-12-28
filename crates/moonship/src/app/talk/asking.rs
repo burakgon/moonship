@@ -5,6 +5,7 @@
 //! (CONTRACT.md §4, rule 6), and Return alone never allows.
 
 use super::answers::{AGAIN, LINGERS};
+use super::in_turn::InTurn;
 use super::question::{FOLDED, Laid, Own, aside_of, said_lines};
 use super::text::Ink;
 use super::{sending, text};
@@ -66,8 +67,10 @@ pub enum Pick {
     Option(usize),
     Skip,
     Answer,
-    /// To the question before the one shown.
+    /// To the question before the one shown, or to any of those that stand in
+    /// a row at the card's foot.
     Back,
+    Step(usize),
     /// The question to a line, or that to the question.
     Fold,
     /// A link in what is asked, and code in it, to be copied.
@@ -87,8 +90,15 @@ pub enum Pick {
 pub struct Asking {
     pub ask: String,
     pub question: usize,
+    /// The row the keys are at, and whether they are there: until one went to
+    /// it, or it was chosen, none is lit. And the choice looked at last, whose
+    /// drawing is shown.
     pub at: usize,
+    pub pointed: bool,
+    pub looked: Option<usize>,
     pub chosen: Vec<Vec<String>>,
+    /// Which of its questions were passed over.
+    pub passed: Vec<bool>,
     /// Words of one's own for each question; and whether they are being
     /// written: the keys are theirs then.
     pub own: Vec<Own>,
@@ -131,9 +141,8 @@ pub struct Asking {
     /// or another of its questions.
     pub came: Option<Instant>,
     /// When the next question comes, once what was chosen for this one was
-    /// seen; and the furthest that was shown.
+    /// seen.
     pub due: Option<Instant>,
-    pub reached: usize,
     /// Folded to a line, out of the way.
     pub folded: bool,
     /// Of what shows a choice, how far it was moved in its box.
@@ -456,7 +465,7 @@ impl Talk {
         let (now, guarded, next) = self.coming();
         let before = !self.composer.empty() || self.saying;
         self.card_scroll = 0.;
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], passed: vec![false; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
     }
 
     /// A card that comes now: when, whether it holds keys typed as it
@@ -781,8 +790,8 @@ impl Talk {
     /// one before it, nor for one whose answer is on its way.
     pub(super) fn takes_press(&self, pick: &Pick) -> bool {
         let elsewhere = matches!(pick, Pick::SignIn | Pick::Link(_) | Pick::Copy(_)) || matches!(pick, Pick::Choice(id) if id == TERMINAL);
-        // Back twice goes back by two.
-        elsewhere || !self.on_its_way() && !self.under_the_press() && (*pick == Pick::Back || !self.just_came())
+        // Back twice goes back by two, and a step is where it was.
+        elsewhere || !self.on_its_way() && !self.under_the_press() && (matches!(pick, Pick::Back | Pick::Step(_)) || !self.just_came())
     }
 
     /// Whether what the card shows has only just come to its place.
@@ -808,6 +817,7 @@ impl Talk {
             Pick::Skip => self.skip_question(),
             Pick::Answer => self.answer_question(),
             Pick::Back => self.turn_question(false),
+            Pick::Step(n) => self.go_to_question(*n),
             Pick::Fold => self.fold_question(!self.folded()),
             Pick::Link(to) => match super::view::linked(to) {
                 Some((path, line)) => self.press_file(&path, line),
@@ -1025,7 +1035,7 @@ impl Talk {
                 }
                 if rows > 0 {
                     let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + ROW * shown as f64) };
-                    p.fill(pre, 10., tint(c.label, 0x0f));
+                    p.fill(pre, 10., tint(ground(t), 0xff));
                     let sight = Rect { x: pre.x, y: pre.y + px(10.), width: pre.width, height: px(ROW * shown as f64) };
                     p.marks.push(Mark::Clip(Some(seen(sight))));
                     let first = top.floor() as usize;
@@ -1055,10 +1065,7 @@ impl Talk {
                     }
                     p.marks.push(Mark::Clip(cut_to));
                     if shown < rows {
-                        // In the colour of the box's own ground.
-                        let face = super::view::composer_face(t);
-                        let ground: [u8; 3] = std::array::from_fn(|i| ((u16::from(face[i]) * (255 - 0x0f) + u16::from(c.label[i]) * 0x0f) / 255) as u8);
-                        fade_edges(p, sight, top, most, tint(ground, 0xff));
+                        fade_edges(p, sight, top, most, tint(ground(t), 0xff));
                     }
                     at = pre.y + pre.height;
                     if shown < rows || a.cut {
@@ -1161,8 +1168,16 @@ impl Talk {
             if self.folded() {
                 let _ = writeln!(out, "talk-folded {} 0 0 0 0", ask.id);
             }
-            if let Some(aside) = aside_of(ask, question, self.card_width.get()).filter(|_| ask.str("of") == "choose") {
-                let _ = writeln!(out, "talk-one-of {} 0 0 0 0 {aside}", ask.id);
+            if ask.str("of") == "choose" {
+                if let Some(aside) = aside_of(ask, question, self.card_width.get(), self.folded()) {
+                    let _ = writeln!(out, "talk-one-of {} 0 0 0 0 {aside}", ask.id);
+                }
+                if let Some(n) = asking.filter(|a| a.pointed).map(|a| a.at + 1) {
+                    let _ = writeln!(out, "talk-pointed {} 0 0 0 0 {n}", ask.id);
+                }
+                for (n, told) in asking.and_then(|a| InTurn::of(ask, a, self.card_width.get())).iter().flat_map(InTurn::told).enumerate() {
+                    let _ = writeln!(out, "talk-in-turn {} 0 0 0 0 {told}", n + 1);
+                }
             }
             if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
                 let _ = writeln!(out, "talk-refused {} 0 0 0 0 {said}", ask.id);
@@ -1215,6 +1230,7 @@ impl Talk {
                 Pick::Skip => "skip".into(),
                 Pick::Answer => "answer".into(),
                 Pick::Back => "back".into(),
+                Pick::Step(n) => format!("step-{}", n + 1),
                 Pick::Fold => "fold".into(),
                 Pick::Link(to) => format!("link {to}"),
                 Pick::Copy(_) => "copy".into(),
@@ -1270,7 +1286,8 @@ fn card_height(ask: &super::model::Item, asking: Option<&Asking>, width: f64, _s
     }
     let at = asking.map_or(0, |a| a.question);
     let question = ask.j.arr("questions").get(at).cloned().unwrap_or_default();
-    Laid::of(&question, aside_of(ask, at, width).as_deref(), asking.map_or(0, |a| a.at), width).height(said_lines(asking, width).len())
+    let foot = asking.and_then(|a| InTurn::of(ask, a, width)).map_or(0., |in_turn| in_turn.high());
+    Laid::of(&question, aside_of(ask, at, width, false).as_deref(), width).height(said_lines(asking, width).len(), foot)
 }
 
 /// An approval's answers, each its id, its name, and whether it is the main
@@ -1317,6 +1334,12 @@ fn allow_rows(ask: &super::model::Item, width: f64) -> Vec<Vec<usize>> {
         rows.push(row);
     }
     rows
+}
+
+/// The ground of a box on a card, of a command or of what shows a choice.
+pub(super) fn ground(t: &Theme) -> [u8; 3] {
+    let face = super::view::composer_face(t);
+    std::array::from_fn(|i| ((u16::from(face[i]) * (255 - 0x0f) + u16::from(t.chrome.label[i]) * 0x0f) / 255) as u8)
 }
 
 /// The inside of a cut card fades at an edge with more beyond it.
@@ -2185,7 +2208,10 @@ pub(super) mod tests {
                     let mut talk = asks("Then the tests");
                     assert_eq!(by_return(&mut talk, with), if sends { (true, Some("Then the tests after".into())) } else { (false, None) }, "{held} {with:#x}");
                 }
-                assert_eq!(by_return(&mut asks(""), 0), (true, Some(r#"{"q1":["red"]}"#.into())), "{held}");
+                // Among the choices, none of them lit yet: the first Return
+                // lights one, and the next takes it.
+                let mut talk = asks("");
+                assert_eq!([by_return(&mut talk, 0), by_return(&mut talk, 0)], [(true, None), (true, Some(r#"{"q1":["red"]}"#.into()))], "{held}");
             }
         }
     }

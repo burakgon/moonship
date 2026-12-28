@@ -57,6 +57,7 @@ fn kept_of(print: &str, a: &Asking) -> Option<J> {
             .with("question", a.question)
             .with("at", a.at)
             .with("chosen", J::Arr(a.chosen.iter().map(|c| J::Arr(c.iter().map(|id| J::from(id.as_str())).collect())).collect()))
+            .with("passed", J::Arr(a.passed.iter().map(|passed| J::from(*passed)).collect()))
             .with("own", J::Arr(a.own.iter().map(|own| J::obj().with("on", own.on).with("text", own.words.field.value.as_str())).collect()))
     })
 }
@@ -91,8 +92,13 @@ fn asking_of(kept: &J) -> Option<(String, Asking)> {
     chosen.resize(questions, Vec::new());
     let mut own = own;
     own.resize_with(questions, Own::default);
+    let mut passed: Vec<bool> = kept.arr("passed").iter().map(|passed| matches!(passed, J::Bool(true))).collect();
+    passed.resize(questions, false);
     let question = (kept.num("question").unwrap_or(0.) as usize).min(questions - 1);
-    Some((print.clone(), Asking { question, reached: question, at: kept.num("at").unwrap_or(0.) as usize, chosen, own, print, ..Asking::default() }))
+    let at = kept.num("at").unwrap_or(0.) as usize;
+    // The row it was left at is lit where that was its answer.
+    let pointed = !chosen[question].is_empty() || !own[question].blank();
+    Some((print.clone(), Asking { question, at, pointed, looked: pointed.then_some(at), chosen, passed, own, print, ..Asking::default() }))
 }
 
 /// What makes a question card the same one: what it asks and offers, not
@@ -135,8 +141,9 @@ impl Asking {
     /// beside others written since.
     fn take_back(&mut self, before: Asking) -> Vec<String> {
         if self.untouched() {
-            (self.question, self.reached, self.at, self.writing, self.reveal) = (before.question, before.reached, before.at, before.writing, true);
+            (self.question, self.at, self.pointed, self.looked, self.writing, self.reveal) = (before.question, before.at, before.pointed, before.looked, before.writing, true);
             (self.drawn, self.came) = (false, None);
+            self.passed = before.passed;
         }
         let mut rest = Vec::new();
         for ((chosen, own), (now, words)) in before.chosen.into_iter().zip(before.own).zip(self.chosen.iter_mut().zip(&mut self.own)) {

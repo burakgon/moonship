@@ -1810,7 +1810,8 @@ fn decided(item: &Item) -> bool {
 }
 
 /// What was answered to one question of a card, in words: the marks in a
-/// choice's name are read, and a person's own words stand as they are.
+/// choice's name are read, that its agent recommended it is left out, and a
+/// person's own words stand as they are.
 fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<Span> {
     let plain = |text: &str| Span { text: text::as_is(text), ..Span::default() };
     // Answered in the Terminal: what, is told once all it asks is answered.
@@ -1821,7 +1822,7 @@ fn answered(question: &crate::chat::js::J, answer: &crate::chat::js::J) -> Vec<S
             said.push(plain(", "));
         }
         match question.arr("choices").iter().find(|c| c.str("id") == Some(chosen)).and_then(|c| c.str("name")) {
-            Some(name) => said.extend(super::markdown::words(&text::as_is(name)).into_iter().map(|s| Span { link: None, ..s })),
+            Some(name) => said.extend(super::markdown::words(&text::as_is(super::question::recommended(name).0)).into_iter().map(|s| Span { link: None, ..s })),
             None => said.push(plain(chosen)),
         }
     }
@@ -2728,7 +2729,7 @@ mod tests {
     /// a person's own words stand as they were written.
     #[test]
     fn a_question_that_was_answered_has_its_marks_read() {
-        let ask = r#"{"id":"a","kind":"ask","of":"choose","state":"answered","questions":[{"id":"q1","title":"Which `parts` count?","choices":[{"id":"h","name":"The **head**"}]}],"answer":{"answers":{"q1":["h","and `mine`"]}}}"#;
+        let ask = r#"{"id":"a","kind":"ask","of":"choose","state":"answered","questions":[{"id":"q1","title":"Which `parts` count?","choices":[{"id":"h","name":"The **head** (Recommended)"}]}],"answer":{"answers":{"q1":["h","and `mine`"]}}}"#;
         let item = Item::of(crate::chat::js::J::parse(ask).unwrap(), 1).unwrap();
         let (laid, _) = given(&item, item.j.get("answer").unwrap(), "you, here", 700.);
         assert_eq!(laid.lines.iter().map(line_text).collect::<String>(), "Which parts count?  The head, and `mine` · you, here");
