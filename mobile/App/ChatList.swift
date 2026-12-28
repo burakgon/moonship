@@ -645,6 +645,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private let marks = ChatMarks()
     private var marking: ChatMarkView!
     private var aloud: ChatAloudLight!
+    private var pinch: ChatPinch?
+    private var looks = Preferences.shared.looks
     /// Where the list goes along with what is read aloud, and until when it is on its way.
     private var along = (to: CGFloat(0), until: ContinuousClock.now)
     /// How high the rows were, and how far they were moved to hold what is in
@@ -725,6 +727,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                     // The one it has by now, not the one it began with.
                     .environment(\.theme, self.theme).environment(fleet).environment(\.chatWidth, width)
                     .environment(feed.drawings).environment(feed.visuals).environment(\.chatMarks, .together(marks))
+                    .environment(\.chatLooks, Preferences.shared.looks)
             }
             .margins(.all, 0).minSize(height: 0)
         }
@@ -769,6 +772,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         observe()
         observeGrowth()
         ChatDrawings.shared.lists.add(self)
+        pinch = ChatPinch(over: self, on: collection)
+        observeLooks()
         // The time that the app was away counts as well.
         away = [
             NotificationCenter.default.addObserver(
@@ -837,6 +842,21 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     // MARK: Following the feed
+
+    /// The words read otherwise: every row is of another height.
+    private func observeLooks() {
+        guard !stopped else { return }
+        withObservationTracking { _ = Preferences.shared.looks } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.looks != Preferences.shared.looks {
+                    self.looks = Preferences.shared.looks
+                    self.refit()
+                }
+                self.observeLooks()
+            }
+        }
+    }
 
     private func observe() {
         guard !stopped else { return }
@@ -1186,7 +1206,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                     .id(sized)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
                     .environment(feed.drawings).environment(feed.visuals).environment(\.chatMarks, .never)
-                    .environment(\.isMeasured, true)
+                    .environment(\.isMeasured, true).environment(\.chatLooks, looks)
             }
             .margins(.all, 0).minSize(height: 0)
             // The size of a cell in the list: what is laid out relative to its container sees the same.
@@ -1684,7 +1704,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func refit() {
         let hold = feed.stand.follows || feed.stand.sticks ? nil : layout.firstInSight()
         let screen = hold.map { $0.y - collection.contentOffset.y }
-        layout.bucket = "\(bounds.width) \(traitCollection.preferredContentSizeCategory.rawValue)"
+        layout.bucket = "\(bounds.width) \(traitCollection.preferredContentSizeCategory.rawValue) \(looks)"
         byItself {
             collection.frame = bounds
             var snapshot = source.snapshot()
@@ -1705,6 +1725,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     }
 
     private func laidOut() {
+        ChatHeadMark.moved(collection, top: collection.adjustedContentInset.top)
         if !moves { follow() }
         // What folded at the end leaves no room under it.
         if opening != nil, !collection.isTracking, !collection.isDecelerating, collection.contentOffset.y > end {
@@ -1782,6 +1803,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
         loadIfNearTop()
         VisualPool.shared.scrolls()
+        ChatHeadMark.moved(collection, top: collection.adjustedContentInset.top)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

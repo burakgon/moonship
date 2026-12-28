@@ -21,7 +21,7 @@ struct ChatVisualBlock: View {
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
     @Environment(\.isMeasured) private var isMeasured
-    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @ChatMetric private var text = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
@@ -84,7 +84,7 @@ struct ChatCodePage: View {
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
     @Environment(\.isMeasured) private var isMeasured
-    @ScaledMetric(relativeTo: .body) private var letters = ChatType.text
+    @ChatMetric private var letters = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {

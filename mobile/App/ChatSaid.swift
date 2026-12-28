@@ -159,7 +159,7 @@ struct ChatGiven: View {
     let turn: () -> Void
     @Environment(\.chatWidth) private var width
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.text
+    @ChatMetric private var size = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
@@ -231,7 +231,8 @@ struct ChatOwnWords: View {
     let open: Bool
     let turn: () -> Void
     @Environment(\.chatLights) private var lights
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.text
+    @Environment(\.chatLooks) private var looks
+    @ChatMetric private var size = ChatType.text
 
     static let most = 12
     private static let first = 8
@@ -239,7 +240,7 @@ struct ChatOwnWords: View {
     var body: some View {
         let isLong = Self.isLong(words, in: room, size: size)
         VStack(alignment: .leading, spacing: 0) {
-            Text(AttributedString(words).lit(lights)).chatFont(size: ChatType.text).lineSpacing(ChatType.leading)
+            Text(AttributedString(words).lit(lights)).chatFont(size: ChatType.text, design: looks.design).lineSpacing(looks.leading)
                 .background(alignment: .topLeading) {
                     if words.has(lights) {
                         ChatStepMark(step: ChatStepMark.words).frame(height: size)

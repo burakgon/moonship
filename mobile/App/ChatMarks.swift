@@ -356,6 +356,10 @@ struct ChatMarkable: ViewModifier {
     /// A finger held on it begins to mark: not on a person's own message,
     /// which has a menu.
     var begins = true
+    /// The links among them, in order.
+    var links = [(words: String, url: URL)]()
+    /// All of it as one text, where it is drawn in parts.
+    var whole: AnyView?
     @Environment(\.chatMarks) private var marks
     @Environment(\.chatRow) private var row
     @Environment(\.chatPath) private var outer
@@ -368,12 +372,12 @@ struct ChatMarkable: ViewModifier {
             // as a text that is asked for the first time is another one and loses the finger on it.
             content.overlay {
                 if marks.reads || marks.aloud == row {
-                    content.fixedSize(horizontal: false, vertical: true).hidden()
+                    Group { if let whole { whole } else { content } }.fixedSize(horizontal: false, vertical: true).hidden()
                         .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                             GeometryReader { place in
                                 ChatPieceMark(
                                     marks: marks, key: .init(row: row, path: outer + path), words: words, drawn: drawn,
-                                    further: further, begins: begins, texts: layouts.map { ($0.layout, place[$0.origin]) })
+                                    further: further, begins: begins, links: links, texts: layouts.map { ($0.layout, place[$0.origin]) })
                             }
                         }
                         .allowsHitTesting(false).accessibilityHidden(true)
@@ -392,11 +396,13 @@ private struct ChatPieceMark: UIViewRepresentable {
     let drawn: [String]
     let further: CGFloat
     let begins: Bool
+    let links: [(words: String, url: URL)]
     let texts: [(layout: Text.Layout, origin: CGPoint)]
 
     func makeUIView(context: Context) -> ChatPieceView { ChatPieceView(marks) }
 
     func updateUIView(_ view: ChatPieceView, context: Context) {
+        view.links = links
         view.show(key, words: words, drawn: drawn, further: further, begins: begins, texts: texts)
     }
 }
@@ -427,6 +433,7 @@ final class ChatPieceView: UIView {
     private(set) var key = ChatMarks.Key(row: "", path: [])
     private(set) var words = ""
     private(set) var drawn = [String]()
+    var links = [(words: String, url: URL)]()
     private var further: CGFloat = 0
     private(set) var begins = true
     private var texts = [(layout: Text.Layout, origin: CGPoint)]()

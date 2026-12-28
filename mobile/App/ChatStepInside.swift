@@ -162,7 +162,7 @@ struct ChatReadLines<Wait: View>: View {
     @Environment(\.codeFiles) private var files
     @Environment(\.openURL) private var open
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.output
+    @ChatMetric private var size = ChatType.output
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 
@@ -221,7 +221,7 @@ struct ChatFoundPlaces: View {
     let turn: (String) -> Void
     @Environment(\.openURL) private var open
     @Environment(\.codeFiles) private var codeFiles
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.output
+    @ChatMetric private var size = ChatType.output
 
     /// So many files stand there at first, so many places of each, and so many once more are asked for.
     static let first = (files: 6, places: 3)

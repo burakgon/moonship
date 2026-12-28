@@ -221,6 +221,7 @@ struct ChatShowsSheet: View {
                 } footer: {
                     Text("For every chat on this phone.").foregroundStyle(Ink.secondary)
                 }
+                Section { ChatLooksRows() }
                 Section {
                     ChatOpensSwitch()
                 } footer: {

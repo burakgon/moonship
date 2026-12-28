@@ -14,7 +14,7 @@ struct ChatDiff: View {
     @Environment(Fleet.self) private var fleet
     @Environment(\.chatWidth) private var width
     @Environment(\.dynamicTypeSize) private var type
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.output
+    @ChatMetric private var size = ChatType.output
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
 

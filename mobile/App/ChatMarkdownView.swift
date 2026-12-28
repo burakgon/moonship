@@ -12,7 +12,7 @@ struct ChatMarkdownView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.chatWidth) private var width
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
-    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @ChatMetric private var text = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
@@ -85,6 +85,7 @@ struct ChatFont: ViewModifier {
     let weight: Font.Weight
     let design: Font.Design
     let digits: Bool
+    @Environment(\.chatLooks) private var looks
 
     init(size: CGFloat, weight: Font.Weight, design: Font.Design, digits: Bool) {
         _size = ScaledMetric(wrappedValue: size, relativeTo: .body)
@@ -94,6 +95,7 @@ struct ChatFont: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let size = size * looks.scale * (design == .monospaced ? looks.codeScale : 1)
         let font = Font.system(size: size, weight: weight, design: design)
         content.font(digits ? font.monospacedDigit() : font)
     }
@@ -149,7 +151,8 @@ struct ChatBlockView: View, Equatable {
     @Environment(\.chatInset) private var inset
     @Environment(\.chatLights) private var lights
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
-    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @Environment(\.chatLooks) private var looks
+    @ChatMetric private var text = ChatType.text
 
     nonisolated static func == (one: Self, other: Self) -> Bool {
         one.block == other.block && one.said == other.said && one.place == other.place && one.path == other.path
@@ -160,8 +163,8 @@ struct ChatBlockView: View, Equatable {
         case .paragraph(let spans):
             ChatWritten(spans: spans) { words, drawn in
                 words.text.chatFont(size: ChatType.text)
-                    .lineSpacing(ChatType.leading)
-                    .modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
+                    .lineSpacing(looks.leading)
+                    .modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn, links: words.links))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: drawn))
                     .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }
@@ -169,7 +172,7 @@ struct ChatBlockView: View, Equatable {
         case .heading(let level, let spans):
             // The runs carry the font, so the heading's size and weight go into them.
             ChatWritten(spans: spans, size: ChatType.heading(level), weight: .semibold) { words, drawn in
-                words.text.modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn))
+                words.text.modifier(ChatMarkable(path: path, words: words.shown, drawn: words.drawn, links: words.links))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, drawn: drawn))
                     .accessibilityAddTraits(.isHeader)
@@ -275,7 +278,8 @@ struct ChatWritten<Shown: View>: View {
     @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
-    @ScaledMetric(relativeTo: .body) private var text = ChatType.text
+    @Environment(\.chatLooks) private var looks
+    @ChatMetric private var text = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
@@ -284,7 +288,7 @@ struct ChatWritten<Shown: View>: View {
                 ChatSpans.words(
                     spans, theme: theme, size: size * text / ChatType.text, weight: weight, files: files, ink: ink,
                     formulas: formulas, room: ChatType.room(width, measure: measure, inset: inset), share: share,
-                    scale: scale, lights: lights),
+                    scale: scale, lights: lights, looks: looks),
                 !formulas.isEmpty)
         }
         .modifier(ChatNotePress(isOn: spans.contains(where: \.note)))
@@ -307,7 +311,7 @@ enum ChatSpans {
     /// of the words.
     static func attributed(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text, weight: Font.Weight = .regular,
-        files: CodeFiles? = nil, ink: Color = .primary
+        files: CodeFiles? = nil, ink: Color = .primary, looks: ChatLooks = ChatLooks()
     ) -> AttributedString {
         var result = AttributedString()
         for span in spans {
@@ -316,7 +320,8 @@ enum ChatSpans {
             let size = span.sub || span.sup || span.note ? size * 0.72 : span.small ? size * 0.85 : size
             var font: Font =
                 span.code
-                ? .system(size: size * 0.88, weight: weight, design: .monospaced) : .system(size: size, weight: weight)
+                ? .system(size: size * 0.88 * looks.codeScale, weight: weight, design: .monospaced)
+                : .system(size: size, weight: weight, design: looks.design)
             if span.sup || span.note { piece.baselineOffset = size * 0.42 }
             if span.sub { piece.baselineOffset = size * -0.16 }
             if span.bold { font = font.weight(weight == .regular ? .semibold : .bold) }
@@ -368,10 +373,11 @@ enum ChatSpans {
     @MainActor static func words(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat, weight: Font.Weight = .regular,
         files: CodeFiles? = nil, ink: Color = .primary,
-        formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat, lights: String = ""
+        formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat, lights: String = "",
+        looks: ChatLooks = ChatLooks()
     ) -> Words {
         guard !formulas.isEmpty else {
-            let words = attributed(spans, theme: theme, size: size, weight: weight, files: files, ink: ink)
+            let words = attributed(spans, theme: theme, size: size, weight: weight, files: files, ink: ink, looks: looks)
             let said = String(words.characters)
             return Words(
                 text: Text(words.lit(lights)), said: said, links: links(words), shown: said, isLit: said.has(lights))
@@ -391,7 +397,7 @@ enum ChatSpans {
                 shown.append(Self.drawn)
                 drawings.append(span.text)
             } else {
-                let words = attributed([span], theme: theme, size: size, weight: weight, files: files, ink: ink)
+                let words = attributed([span], theme: theme, size: size, weight: weight, files: files, ink: ink, looks: looks)
                 parts.append(Text(words.lit(lights)))
                 said += String(words.characters)
                 shown += String(words.characters)
@@ -451,7 +457,8 @@ struct ChatTable: View {
     @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
-    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
+    @Environment(\.chatLooks) private var looks
+    @ChatMetric private var cell: CGFloat = 15
 
     private func alignment(_ column: Int) -> Alignment {
         switch align.indices.contains(column) ? align[column] : "none" {
@@ -487,7 +494,7 @@ struct ChatTable: View {
     ) -> ChatSpans.Words {
         ChatSpans.words(
             spans, theme: theme, size: cell, weight: weight, files: files, ink: ink, formulas: formulas,
-            room: ChatSpans.widestFormula, share: share, scale: scale, lights: lights)
+            room: ChatSpans.widestFormula, share: share, scale: scale, lights: lights, looks: looks)
     }
 
     var body: some View {
@@ -511,7 +518,7 @@ struct ChatTable: View {
                         let words = words(head[column], weight: .semibold, formulas)
                         let named = SaidBy(name: column == 0 ? said : nil, words: words.said, drawn: !formulas.isEmpty)
                         words.text
-                            .modifier(ChatMarkable(path: path + [0, column], words: words.shown, drawn: words.drawn))
+                            .modifier(ChatMarkable(path: path + [0, column], words: words.shown, drawn: words.drawn, links: words.links))
                             .modifier(named)
                             .frame(minWidth: widths[column], alignment: alignment(column))
                             // The whole column stands on its side: a figure under its head's end.
@@ -525,7 +532,7 @@ struct ChatTable: View {
                             let words = words(rows[row][column], formulas)
                             words.text
                                 .modifier(
-                                    ChatMarkable(path: path + [row + 1, column], words: words.shown, drawn: words.drawn))
+                                    ChatMarkable(path: path + [row + 1, column], words: words.shown, drawn: words.drawn, links: words.links))
                                 .modifier(SaidBy(name: nil, words: words.said, drawn: !formulas.isEmpty))
                                 .frame(minWidth: widths[column], alignment: alignment(column))
                                 .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }

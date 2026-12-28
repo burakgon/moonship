@@ -135,7 +135,7 @@ struct ChatFolded<Inside: View>: View {
         } else {
             ChatWritten(spans: title, weight: .semibold) { words, drawn in
                 words.text.multilineTextAlignment(.leading)
-                    .modifier(ChatMarkable(path: path + [0], words: words.shown, drawn: words.drawn))
+                    .modifier(ChatMarkable(path: path + [0], words: words.shown, drawn: words.drawn, links: words.links))
                     .fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, links: words.links, drawn: drawn))
                     .background { if words.isLit { ChatStepMark(step: ChatStepMark.words) } }

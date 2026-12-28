@@ -196,7 +196,7 @@ struct ChatLiveTail: View {
     @Environment(\.chatWidth) private var width
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.output
+    @ChatMetric private var size = ChatType.output
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     private static let inset: CGFloat = 12

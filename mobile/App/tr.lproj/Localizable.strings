@@ -3033,3 +3033,17 @@
 "Treemap" = "Ağaç haritası";
 "This could not be read aloud: this device has no voice of its own." = "Sesli okunamadı: bu aygıtın kendi sesi yok.";
 "This could not be read aloud: no voice of this device began to read." = "Sesli okunamadı: bu aygıtın hiçbir sesi okumaya başlamadı.";
+"Don’t Wrap Lines" = "Satırları Kaydırma";
+"Text Size" = "Yazı Boyutu";
+"Smaller" = "Daha Küçük";
+"Larger" = "Daha Büyük";
+"Code Size" = "Kod Boyutu";
+"As the Words" = "Yazı Kadar";
+"Line Spacing" = "Satır Aralığı";
+"Tight" = "Dar";
+"Usual" = "Olağan";
+"Wide" = "Geniş";
+"Typeface" = "Yazı Tipi";
+"The System’s" = "Sistemin";
+"Serif" = "Tırnaklı";
+"Wrap Code" = "Kodu Kaydır";

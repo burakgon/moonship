@@ -99,7 +99,7 @@ struct ChatDiagram: View {
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
     @Environment(\.drawingShare) private var share
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.text
+    @ChatMetric private var size = ChatType.text
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
@@ -191,7 +191,7 @@ struct ChatFormula: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.text
+    @ChatMetric private var size = ChatType.text
 
     var body: some View {
         if look == nil {

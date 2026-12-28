@@ -21,7 +21,11 @@ struct ChatCode: View {
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
     @Environment(\.chatLights) private var lights
     @Environment(\.openURL) private var opens
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.code
+    @Environment(\.chatLooks) private var looks
+    @Environment(\.chatMarks) private var marks
+    @Environment(\.isMeasured) private var isMeasured
+    @State private var place = ChatHeadPlace()
+    @ChatMetric private var size = ChatType.code
 
     static func name(_ lang: String) -> String {
         let names: [String: String] = [
@@ -52,13 +56,17 @@ struct ChatCode: View {
     private var kind: String { Self.name(Self.kind(lang, file: file)) }
 
     /// How much further in what a line goes on with stands: two letters.
-    private var further: CGFloat { size * 1.2 }
+    private var further: CGFloat { size * looks.codeScale * 1.2 }
 
     var body: some View {
         // Whether the page is shown that this is the code of.
         let page = !open && visuals != nil && Self.isPage(Self.kind(lang, file: file), text)
             ? look?.fold(row, outer + path, false) : nil
         let _ = page.map { ChatDrawings.shared.note($0) }
+        // Its lines go on otherwise than all code does.
+        let turned = open ? nil : look?.fold(row, outer + path + [-1], false)
+        let _ = turned.map { ChatDrawings.shared.note($0) }
+        let wraps = looks.wrap != (turned?.isOpen ?? false)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 0) {
                 if !file.isEmpty {
@@ -83,32 +91,87 @@ struct ChatCode: View {
                         ) { page.isOpen.toggle() }
                         .accessibilityIdentifier("chat-code-preview")
                     }
+                    if let turned, page?.isOpen != true {
+                        ChatDrawingButton(
+                            name: wraps ? Text("Don’t Wrap Lines") : Text("Wrap Lines"),
+                            symbol: wraps ? "arrow.left.and.right" : "arrow.turn.down.left"
+                        ) { turned.isOpen.toggle() }
+                        .accessibilityIdentifier("chat-code-wrap")
+                    }
                     ChatCopyButton(name: "Copy Code", words: text).padding(.trailing, -14)
                 }
                 .padding(.vertical, -14).layoutPriority(1)
             }
+            .modifier(ChatHeadStays(place: place)).zIndex(1)
             if let page, page.isOpen, let visuals {
                 ChatCodePage(text: text, visuals: visuals)
-            } else {
+            } else if wraps {
                 lines
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { aside }
+                    .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.x) { _, _ in marks?.list?.changed() }
             }
             if let why = drawing?.why { ChatNotDrawn(why: why, one: drawing) }
         }
         .padding(12)
         .background(Plane.raised, in: .rect(cornerRadius: 12))
-        .background { if page != nil { ChatDrawingMark() } }
+        .background { if !isMeasured { ChatHeadMark(place: place) } }
+        // A diagram has a mark of its own around it.
+        .background { if page != nil || turned != nil && drawing == nil { ChatDrawingMark() } }
     }
 
     private var lines: some View {
-        Text(CodeInk.words(text, lang: Self.kind(lang, file: file)).lit(lights))
-            .chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4)
-            .textRenderer(GoesOnFurther(by: further))
-            .modifier(ChatMarkable(path: path, words: text, further: further))
+        written(further: further)
             .fixedSize(horizontal: false, vertical: true)
             .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
             .background { if text.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
             .padding(.trailing, further)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Its lines as they were written, each on one of its own however long.
+    private var aside: some View {
+        written(further: 0)
+            .fixedSize()
+            .modifier(SaidBy(name: lang.isEmpty && file.isEmpty ? said : nil, words: text))
+            .background { if text.has(lights) { ChatStepMark(step: ChatStepMark.words) } }
+    }
+
+    /// A text that is higher than a layer can be draws nothing at all: a long one stands there in parts, one under
+    /// another as its lines do, and is marked as the one it is.
+    @ViewBuilder private func written(further: CGFloat) -> some View {
+        let all = CodeInk.words(text, lang: Self.kind(lang, file: file)).lit(lights)
+        let parts = Self.parts(of: all)
+        if parts.count < 2 {
+            styled(all, further).modifier(ChatMarkable(path: path, words: text, further: further))
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(parts.indices, id: \.self) { styled(parts[$0], further).fixedSize(horizontal: false, vertical: true) }
+            }
+            .modifier(ChatMarkable(path: path, words: text, further: further, whole: AnyView(styled(all, further))))
+        }
+    }
+
+    private func styled(_ words: AttributedString, _ further: CGFloat) -> some View {
+        Text(words).chatFont(size: ChatType.code, design: .monospaced).lineSpacing(4).textRenderer(GoesOnFurther(by: further))
+    }
+
+    /// Cut at the ends of lines, each part of so few that it can be drawn, also in large letters and a narrow column.
+    static func parts(of all: AttributedString, lines most: Int = 50, letters: Int = 900) -> [AttributedString] {
+        let words = all.characters
+        var (found, from, at, lines, count) = ([AttributedString](), words.startIndex, words.startIndex, 0, 0)
+        while at < words.endIndex {
+            let next = words.index(after: at)
+            count += 1
+            if words[at].isNewline { lines += 1 }
+            if words[at].isNewline, lines >= most || count >= letters, next < words.endIndex {
+                // The line's end is where the next part begins.
+                found.append(AttributedString(all[from..<at]))
+                (from, lines, count) = (next, 0, 0)
+            }
+            at = next
+        }
+        return found + [AttributedString(all[from...])]
     }
 
     /// The file's name, which opens it where it is one of the project's.

@@ -260,6 +260,7 @@ final class Preferences {
         var heardBy: HeardBy?
         var aloudRate = 1.0
         var littleCorner = LittleCorner.upperRight
+        var looks = ChatLooks()
 
         init() {}
 
@@ -284,6 +285,7 @@ final class Preferences {
             heardBy = read(.heardBy, heardBy)
             aloudRate = read(.aloudRate, aloudRate)
             littleCorner = read(.littleCorner, littleCorner)
+            looks = read(.looks, looks)
         }
     }
     private var values: Values {
@@ -301,6 +303,11 @@ final class Preferences {
     var choice: String {
         get { values.theme }
         set { values.theme = newValue }
+    }
+    /// How the words of the chats read.
+    var looks: ChatLooks {
+        get { values.looks }
+        set { if values.looks != newValue { values.looks = newValue } }
     }
     var custom: Theme? {
         get { values.custom }

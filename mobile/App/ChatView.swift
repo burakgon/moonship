@@ -1797,7 +1797,7 @@ struct ChatAskLine: View {
     let toggle: () -> Void
     @Environment(\.theme) private var theme
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
-    @ScaledMetric(relativeTo: .body) private var size = ChatType.line
+    @ChatMetric private var size = ChatType.line
 
     var body: some View {
         if item.state == "answered", item["of"]?.string == "choose" {

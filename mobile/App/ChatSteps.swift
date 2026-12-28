@@ -176,7 +176,7 @@ struct ChatPrinted: View {
     @Environment(\.chatLights) private var lights
     @Environment(\.theme) private var theme
     @Environment(\.colorSchemeContrast) private var contrast
-    @ScaledMetric(relativeTo: .body) private var letter = ChatType.output * 0.6
+    @ChatMetric private var letter = ChatType.output * 0.6
 
     private static let inset: CGFloat = 12
     private var ran: String { item["verb"]?.string == "run" ? item.copied : "" }
