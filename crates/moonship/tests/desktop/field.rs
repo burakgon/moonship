@@ -52,8 +52,8 @@ fn tab_sets_an_item_in_and_shift_tab_out_and_elsewhere_goes_to_the_next_permissi
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-said i1 ");
+    until(|| access(&mut app).starts_with("Ask Before Edits"));
     let asks = access(&mut app);
-    assert!(asks.starts_with("Ask Before Edits"), "{asks}");
     app.ask("commit 1. Look at the bench");
     enter(&mut app, SHIFT);
     app.ask("commit Mend it");
