@@ -236,8 +236,10 @@ pub struct Entry {
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
-    /// It was asked for here and is not made yet.
+    /// It was asked for here and is not made yet; and who is started in it, by
+    /// their word, their mark and the colour of their account.
     pub start: Option<u64>,
+    begins: Option<(String, Icon, Option<usize>)>,
     /// Its project is on its way: its folder is not there yet.
     pub(super) coming: Option<Coming>,
     /// Where the person put it, if they did: a workspace made for a task.
@@ -886,7 +888,7 @@ pub(super) fn own(ws: &Workspace) -> bool {
 /// What the row of a branch is called that has one beside its agents': as a
 /// person called that work, or else by the branch.
 pub(super) fn branch_name(ws: &Workspace) -> &str {
-    if ws.named || ws.branch.is_empty() { &ws.name } else { &ws.branch }
+    if ws.named || ws.on().is_empty() { &ws.name } else { ws.on() }
 }
 
 /// How much two names have in common from the start.
@@ -1152,6 +1154,12 @@ impl Bar {
     fn starting(&self, start: &starts::Row, hue: usize) -> Entry {
         let begun = *self.begun.borrow_mut().entry(start.id).or_insert_with(crate::core::seconds);
         let temp = start.root.is_empty();
+        let who = start.profile.split('@').next().unwrap_or_default();
+        let begins = (!who.is_empty()).then(|| {
+            let usual = self.projects.usual_in(&start.root);
+            let profile = self.projects.profiles.iter().flatten().find(|profile| profile.id == start.profile);
+            (who.to_owned(), Icon::agent(who), profile.filter(|profile| usual.as_ref() != Some(&profile.id)).and_then(|profile| profile.colour))
+        });
         Entry {
             workspace: String::new(),
             root: start.root.clone(),
@@ -1183,6 +1191,7 @@ impl Bar {
             helpers: vec![],
             waiting: 0,
             start: Some(start.id),
+            begins,
             coming: None,
             put: None,
             muted: false,
@@ -1249,6 +1258,7 @@ impl Bar {
             agents,
             helpers: vec![],
             start: None,
+            begins: None,
             coming: Some(Coming { stage: one.stage, percent }),
             put: None,
             muted: false,
@@ -1377,7 +1387,7 @@ impl Bar {
             // What it shares with another project's name is of the name.
             shared: if main && called == ws.project { ws.shared_prefix } else { 0 },
             aside: match main {
-                true => ws.branch.clone(),
+                true => ws.on().to_owned(),
                 false if ws.temp => String::new(),
                 false => called,
             },
@@ -1407,6 +1417,7 @@ impl Bar {
             helpers,
             waiting,
             start: None,
+            begins: None,
             coming: None,
             put: (!own && !ws.temp).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
             muted: self.sidebar.list.muted(&Row::Workspace(ws.id.clone())),
@@ -1722,6 +1733,8 @@ impl Bar {
     /// What the pointer resting on a place of the list says.
     fn place_tip(&self, kind: Kind) -> Option<String> {
         let together = |said: &[&str]| said.iter().filter(|said| !said.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+        // Why it stands over others that were written in later.
+        let held = |pinned: bool| if pinned { "Pinned" } else { "" };
         Some(match kind {
             Kind::Folder => "Open a project folder to start work in it".into(),
             Kind::Task(_, task) => {
@@ -1730,10 +1743,7 @@ impl Bar {
             }
             Kind::Project(at, _) => {
                 let (group, entry) = self.list.entry(kind)?;
-                let mut tip = entry.tip(true);
-                if let Some(computer) = self.computer_of(at) {
-                    tip = together(&[&tip, computer]);
-                }
+                let tip = together(&[&entry.tip(true), self.computer_of(at).unwrap_or_default(), held(entry.pinned)]);
                 // What it says while its computer does not answer, and while it
                 // is on its way.
                 let lost = group.state();
@@ -1754,7 +1764,7 @@ impl Bar {
                 let who = entry.one().and_then(|first| self.agent_there(group, first)).unwrap_or_default();
                 let pulls = self.pulls_told(&entry.workspace).unwrap_or_default();
                 let does = together(&[if who == does { "" } else { &who }, does]);
-                [entry.tip(false).as_str(), &does, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+                [together(&[&entry.tip(false), held(entry.lifted)]).as_str(), &does, &pulls].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
             }
             Kind::Agent(_, _, at) => {
                 let (group, entry) = self.list.entry(kind)?;
@@ -1762,7 +1772,7 @@ impl Bar {
                 // Without a project it says in which folder it is.
                 let folder = if entry.temp { entry.folder.as_str() } else { "" };
                 let window = entry.elsewhere.filter(|_| entry.temp).unwrap_or_default();
-                self.agent_tip(group, agent, &[folder, window])
+                self.agent_tip(group, agent, &[folder, window, held(agent.pinned && entry.each())])
             }
             Kind::Helper(_, _, at) => {
                 let (group, entry) = self.list.entry(kind)?;
@@ -2134,7 +2144,7 @@ mod tests {
     fn the_folder_a_shell_starts_in_is_home_with_its_tile_wherever_its_project_is_named() {
         let mut bar = listing(&[("someone", "", "someone", "", &[1]), ("someone", "/code/someone/notes", "Notes for later", "", &[2])]);
         bar.home = "/code/someone".into();
-        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), failed: None });
+        bar.starting.push(starts::Row { id: 7, root: "/code/someone".into(), project: "someone".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: None });
         let entries = bar.entries();
         let of = |name: &str| entries.iter().find(|entry| entry.name == name).map(|entry| (entry.letters.as_str(), entry.aside.as_str()));
         assert_eq!(of("Home"), Some(("~", "")));
@@ -2414,6 +2424,51 @@ mod tests {
         assert_eq!(drawn(&bar), (still[1..].to_vec(), vec![Icon::Claude, Icon::Branch, Icon::Check, Icon::Clock]));
     }
 
+    /// The mark a conversation will have stands at the head of its row from the
+    /// moment it was asked for, also of one that could not be started; a
+    /// Terminal alone has none.
+    #[test]
+    fn what_is_starting_has_the_mark_of_its_agent_from_the_first_moment() {
+        use super::drawing::Lead;
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        let profile = |id: &str, colour| crate::app::new_tab::Profile { id: id.into(), colour, ..Default::default() };
+        bar.projects.profiles = Some(vec![profile("claude", Some(1)), profile("claude@work", Some(4)), profile("codex", None)]);
+        let mut lead = |profile: &str, failed: bool| {
+            let root = "/code/orbit".to_owned();
+            bar.starting = vec![starts::Row { id: 7, root, project: "orbit".into(), name: "New".into(), folder: String::new(), agent: String::new(), profile: profile.into(), failed: failed.then(|| "No room".into()) }];
+            shown(&mut bar);
+            let row = bar.list.places.iter().find(|place| bar.list.entry(place.kind).is_some_and(|(_, entry)| entry.start.is_some())).unwrap().kind;
+            match bar.row_says(row, false).unwrap().lead {
+                Lead::Agent(who, icon, hue) => format!("{who} {icon:?} {hue:?}"),
+                lead => format!("{lead:?}"),
+            }
+        };
+        // The one that new work starts with there has no colour of its own.
+        assert_eq!(lead("claude", false), "claude Claude None");
+        assert_eq!(lead("claude@work", false), "claude Claude Some(4)");
+        assert_eq!(lead("codex", true), "codex Codex None");
+        assert_eq!(lead("", false), "None");
+    }
+
+    /// A project that is a folder with several repositories is on the branch
+    /// that all of them are on, and so is a piece of work in them.
+    #[test]
+    fn several_repositories_on_one_branch_are_told_by_it_and_by_none_once_they_part() {
+        let mut bar = listing(&[("orbit", "", "orbit", "", &[]), ("orbit", "/ws/search", "Search", "", &[1, 2])]);
+        [1, 2].iter().for_each(|&id| agent(&mut bar, id, "idle", "Ready"));
+        let told = |bar: &mut Bar, branches: [&str; 2]| {
+            for ws in &mut bar.projects.workspaces {
+                let one = |name: &str, branch: &str| crate::app::projects::Repository { name: name.into(), folder: format!("{}/{name}", ws.folder), branch: branch.into(), ..Default::default() };
+                ws.repositories = vec![one("app", branches[0]), one("server", branches[1])];
+            }
+            shown(bar);
+            let entries = bar.entries();
+            (bar.branch_told(&entries[0]).map(str::to_owned), entries[1].name.clone())
+        };
+        assert_eq!(told(&mut bar, ["ms/search", "ms/search"]), (Some("ms/search".into()), "ms/search".into()));
+        assert_eq!(told(&mut bar, ["ms/search", "main"]), (None, "Search".into()));
+    }
+
     /// What stands on top without its time saying so has a pin after its
     /// name; and the branch of a project's own folder is told where one can
     /// read it, not cut to a letter.
@@ -2452,6 +2507,8 @@ mod tests {
         assert!(told[0].0.iter().any(|word| word.starts_with("a-project")), "{told:?}");
         assert_eq!(told.iter().map(|(_, pins)| *pins).collect::<Vec<_>>(), [1, 0]);
         assert_eq!(rows(&mut bar), [("Two".to_owned(), 1), ("One".to_owned(), 0)]);
+        let tip = |what: &str| middle(&bar, what).and_then(|(x, y)| bar.list_tip(x, y)).unwrap().into_owned();
+        assert_eq!([format!("heading local.{long}"), "workspace local.Two".into(), "workspace local.One".into(), "heading local.orbit".into()].map(|what| tip(&what).contains("Pinned")), [true, true, false, false]);
     }
 
     /// With several repositories each has a pull request: the row shows the
@@ -2585,7 +2642,7 @@ mod tests {
         assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
         // A chat is begun in no project. It has its row there from the first
         // moment on, and nothing says that its folder is a project.
-        bar.starting = vec![starts::Row { id: 7, root: String::new(), project: String::new(), name: "Why is the disk full".into(), folder: "/home".into(), agent: "Claude Code".into(), failed: None }];
+        bar.starting = vec![starts::Row { id: 7, root: String::new(), project: String::new(), name: "Why is the disk full".into(), folder: "/home".into(), agent: "Claude Code".into(), profile: String::new(), failed: None }];
         assert_eq!(names(&mut bar)[..3], ["project No_Project", "workspace p50", "agent 50"]);
         assert!(bar.describe().contains(" working Why is the disk full | Starting…\n"));
         assert_eq!((bar.list.scroll, lit(&bar)), (1500., Some(false)));
@@ -2749,7 +2806,7 @@ mod tests {
         assert_eq!(press(&bar, "project-sign local.orbit"), goes_to(2));
         // So is new work that was not made. While it is made, it asks
         // nothing, whoever has an answer beside it.
-        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), failed: failed.map(str::to_owned) };
+        let start = |failed: Option<&str>| starts::Row { id: 7, root: "/code/orbit".into(), project: "orbit".into(), name: "Write it down".into(), folder: String::new(), agent: String::new(), profile: String::new(), failed: failed.map(str::to_owned) };
         bar.starting = vec![start(None)];
         // The person wrote there again, so its drawer is open by itself.
         shown(&mut bar);

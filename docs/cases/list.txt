@@ -69,7 +69,9 @@
 # for a program that is no agent and wants the person; none where nothing is
 # open. A row of one agent on a branch of its own has its agent's, and the
 # branch's after its name. Here that is the agent's word for itself, with
-# +branch behind it for that; branch; shell; or -.
+# +branch behind it for that; branch; shell; or -. What was asked for and is not
+# there yet, or could not be started, has the mark of the agent it is for (no
+# case says that: it is of the one window or phone that asked).
 #
 # What it is: a project (without one, "No Project"); a task, which is a
 # workspace of the project; an agent in the project's own folder, in work that

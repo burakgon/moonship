@@ -68,6 +68,9 @@ pub struct Row {
     /// started: both empty where there is none.
     pub folder: String,
     pub agent: String,
+    /// The profile that is started in, as "claude@work": its row has the mark
+    /// of that from the first moment on.
+    pub profile: String,
     /// Why it was not made.
     pub failed: Option<String>,
 }
@@ -229,6 +232,7 @@ impl Start {
             name: self.name(),
             folder: self.order.folder().to_owned(),
             agent: self.agent(),
+            profile: profile_of(&self.order.agent).to_owned(),
             failed: self.failed().map(str::to_owned),
         }
     }
@@ -241,11 +245,15 @@ impl Start {
     }
 }
 
+/// The profile that a start's first word opens, in a Terminal or in a chat.
+fn profile_of(word: &str) -> &str {
+    word.strip_prefix("chat:").or_else(|| word.strip_prefix("agent:")).unwrap_or(word)
+}
+
 /// What the agent is called that a start's first word opens, in a Terminal
 /// or as a chat, under whichever profile: empty for a Terminal only.
 fn agent_of(word: &str) -> &'static str {
-    let word = word.strip_prefix("chat:").or_else(|| word.strip_prefix("agent:")).unwrap_or(word);
-    new_workspace::agent_title(word.split('@').next().unwrap_or_default()).unwrap_or_default()
+    new_workspace::agent_title(profile_of(word).split('@').next().unwrap_or_default()).unwrap_or_default()
 }
 
 /// The names to try for a workspace the computer does not name itself.
@@ -520,6 +528,7 @@ mod tests {
         }
         assert_eq!((agent_of("agent:codex"), agent_of("chat:antigravity@x"), agent_of("agy")), ("Codex", "Antigravity", "Antigravity"));
         assert_eq!((agent_of(""), agent_of("zsh")), ("", ""));
+        assert_eq!(["agent:claude@work", "chat:codex", "claude", ""].map(profile_of), ["claude@work", "codex", "claude", ""]);
     }
 
     #[test]

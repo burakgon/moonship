@@ -810,8 +810,13 @@ impl Projects {
     /// project is in front, as the page of new work, "+" and the bar at the
     /// bottom say it.
     pub fn opens_on(&self, ws: Option<&Workspace>) -> Option<String> {
+        self.usual_in(ws.map_or("", |ws| &ws.root))
+    }
+
+    /// The same of the project at `root`: nowhere where that is empty.
+    pub fn usual_in(&self, root: &str) -> Option<String> {
         let none = super::new_tab::LastStart::default();
-        self.last_start.as_ref().unwrap_or(&none).opens_on(ws.map_or("", |ws| &ws.root), self.profiles.as_deref()?)
+        self.last_start.as_ref().unwrap_or(&none).opens_on(root, self.profiles.as_deref()?)
     }
 
     /// The window asks to open a Terminal in `workspace` while `known` are

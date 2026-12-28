@@ -466,6 +466,8 @@ impl Bar {
                 let ago = first.filter(|_| !entry.alone()).map_or(&entry.ago, |first| &first.ago);
                 let lead = match first {
                     Some(first) => lead(first),
+                    // Not there yet, it has the mark it will have.
+                    None if entry.begins.is_some() => entry.begins.as_ref().map_or(Lead::None, |(who, icon, hue)| Lead::Agent(who, *icon, *hue)),
                     None if entry.apart => Lead::Branch,
                     None if entry.last.is_some() => Lead::Shell,
                     None => Lead::None,

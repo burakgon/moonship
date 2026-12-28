@@ -332,6 +332,7 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
         helpers: vec![],
         waiting: 0,
         start: None,
+        begins: None,
         coming: None,
         put,
         muted,
