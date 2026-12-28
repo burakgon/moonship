@@ -1068,8 +1068,9 @@ extern "C" fn files_chosen(dialog: Ptr, result: Ptr, window: Ptr) {
 
 impl View {
     /// Asks for files of this computer in the desktop's own dialog, any
-    /// number of them. [`Event::Files`] tells the answer.
-    pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
+    /// number of them. [`Event::Files`] tells the answer. That dialog has
+    /// files or folders, never both: a folder is dropped instead.
+    pub fn choose_files(self, says: &str, choose: &str, _folders: bool) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
         // SAFETY: the dialog lives as long as its request, which holds it.
         unsafe {

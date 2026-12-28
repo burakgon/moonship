@@ -188,6 +188,9 @@ impl NewWorkspace {
         if let Some(n) = card.unfile.iter().position(|r| r.contains(x, y)) {
             return Some(Part::Unfile(n));
         }
+        if let Some(n) = card.files.iter().position(|r| r.contains(x, y)) {
+            return Some(Part::Filed(n));
+        }
         // While it listens, its strip lies over the line.
         let covered = crate::app::voice::covers(self.composer.editor.heard.is_some());
         let forms = card.forms.as_ref().map(|(_, each)| *each);

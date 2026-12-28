@@ -564,8 +564,8 @@ pub enum Want {
     /// A file its agent changed, by the name the agent gave it.
     Changed(u32, String),
     /// Files to choose, for the chat in front: to go with its message, or
-    /// to be named in a Helper's.
-    Choose(bool),
+    /// to be `named` in a Helper's; and `folders` where they can be named.
+    Choose { named: bool, folders: bool },
     /// A menu of an option of the chat in a Terminal, under a place.
     Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
@@ -663,6 +663,8 @@ impl Talk {
 
     /// The same, with no line to its program yet.
     pub(super) fn made(waker: desktop::window::Waker, route: &Connection, terminal: u32, name: Option<&str>, followed: bool) -> Talk {
+        let mut composer = super::composer::Composer::new(name);
+        composer.elsewhere = (!route.remote()).then(|| super::elsewhere::Elsewhere::new(&waker));
         Talk {
             terminal,
             followed,
@@ -672,7 +674,7 @@ impl Talk {
             route: route.clone(),
             line: None,
             conv: Conversation::default(),
-            composer: super::composer::Composer::new(name),
+            composer,
             dock: Default::default(),
             dock_hits: vec![],
             turned: None,
@@ -948,7 +950,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.number_waits() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();

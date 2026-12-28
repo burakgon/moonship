@@ -285,7 +285,7 @@ impl Viewer {
                 }
                 if self.control {
                     // The seam gives the file as the panel would: `agents-program PATH`.
-                } else if let Err(reason) = view.choose_files("Choose a .env file to import", "Import") {
+                } else if let Err(reason) = view.choose_files("Choose a .env file to import", "Import", false) {
                     if let Some(page) = &mut self.projects_page {
                         page.importing = false;
                     }

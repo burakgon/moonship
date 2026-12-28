@@ -458,6 +458,38 @@ fn a_picture_and_a_quote_have_their_place_in_the_words() {
     until(|| things(&mut app).is_empty() && composer(&mut app).is_empty());
 }
 
+/// A file over the field is looked at before it goes, by a press on it. Put
+/// in once more it goes once, and has its place among the words then; one
+/// that is too large to send is read where it lies, by its path.
+#[test]
+fn a_file_is_looked_at_before_it_goes_and_goes_once() {
+    let host = Client::new();
+    let id = play(&host, RESTS);
+    let (notes, film) = (host.0.join("notes.txt"), host.0.join("film.mov"));
+    std::fs::write(&notes, "One\n").unwrap();
+    std::fs::File::create(&film).unwrap().set_len(51 << 20).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    let put = |app: &mut App, path: &std::path::Path| {
+        app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, path.display()));
+    };
+    put(&mut app, &notes);
+    app.click("talk-dock look-0");
+    until(|| app.ask("links").contains(&format!("text {}", notes.display())));
+    put(&mut app, &notes);
+    see(&mut app, " notes.txt goes along already.");
+    app.ask("commit Read");
+    put(&mut app, &notes);
+    until(|| things(&mut app) == ["file notes.txt | [notes.txt]"]);
+    until(|| composer(&mut app) == "Read [notes.txt]  | files notes.txt");
+    put(&mut app, &film);
+    see(&mut app, " film.mov is larger than 50 MB: it goes by its path, and the agent reads it where it is.");
+    enter(&mut app, 0);
+    until(|| said_so(&host, &id, &format!("Read [notes.txt] {}", film.display())));
+}
+
 /// A conversation named in the words is one thing with its name. Pressed, it
 /// is looked for on its computer, and where it is no more that is said. The
 /// words of new work show what they name too.

@@ -205,12 +205,21 @@ impl Composer {
     /// Puts the place of the file that came last at the caret, where words
     /// stand already.
     pub fn place_file(&mut self) {
-        let Some(file) = self.files.last().cloned() else { return };
+        if let Some(last) = self.files.len().checked_sub(1) {
+            self.place_file_at(last);
+        }
+    }
+
+    /// The same for file `at`, where it has none; whether it has one now.
+    pub fn place_file_at(&mut self, at: usize) -> bool {
+        let Some(file) = self.files.get(at).filter(|file| file.mark.is_none()).cloned() else { return false };
         let mark = self.put_place(&file.shown().to_owned(), &Thing::File(file));
-        if let Some(file) = self.files.last_mut().filter(|_| mark.is_some()) {
-            file.mark = mark;
+        let placed = mark.is_some();
+        if placed {
+            self.files[at].mark = mark;
         }
         self.settle_places();
+        placed
     }
 
     /// The same for the quotes from the one at `from` on.

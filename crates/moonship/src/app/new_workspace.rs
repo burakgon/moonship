@@ -364,8 +364,9 @@ pub enum Part {
     Tick(usize),
     FromOf(usize),
     AddRepository,
-    /// The × of a file over the field.
+    /// The × of a file over the field, and the file, to look at.
     Unfile(usize),
+    Filed(usize),
     /// The field's "+", for pictures and files.
     Plus,
     /// A conversation of the project to go on with, and the link to all of
@@ -406,8 +407,11 @@ pub enum Outcome {
     /// branch; or as is said for all projects again.
     Always(Option<bool>),
     Menu(Part, Rect),
-    /// The pictures and files to go with the words are to be chosen.
+    /// The pictures and files to go with the words are to be chosen, and
+    /// folders to be named in them where the work is on this computer; and one of
+    /// those there is to be looked at.
     Files,
+    Look(String),
     /// A conversation goes on instead, or all of them are to be looked
     /// through.
     Resume(Conversation),
@@ -1363,21 +1367,42 @@ impl NewWorkspace {
     }
 
     /// Takes pictures and files to go with the words, as a chat's composer
-    /// takes them, each at its place where words stand; whether each could
-    /// be. A folder is not one: its path is written instead.
-    fn attach(&mut self, path: &str) -> bool {
-        let Some(file) = self.file_of(path) else { return false };
+    /// takes them, each once and at its place where words stand. A folder
+    /// does not go: it is named in them, where the work is on this computer.
+    fn attach(&mut self, path: &str) {
+        let Some(file) = File::of(path) else { return self.name_folder(path) };
+        if let Some(at) = attached::again(&self.composer.files, &file) {
+            if !self.composer.place_file_at(at) {
+                self.says = Some((attached::goes_already(&self.composer.files[at]), false));
+            }
+            return;
+        }
         match attached::admit(&self.composer.files, &file) {
             Ok(()) => {
-                self.composer.files.push(file);
+                self.composer.files.extend(self.file_of(path));
                 self.composer.place_file();
             }
             Err(why) => self.says = Some((why, false)),
         }
-        true
     }
 
-    /// Takes the pictures and files chosen with its "+".
+    fn name_folder(&mut self, path: &str) {
+        let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
+        if !std::path::Path::new(path).is_dir() {
+            self.says = Some((format!("{name} could not be read, and does not go with the words."), false));
+        } else if self.connection.remote() {
+            self.says = Some((format!("{name} is a folder of this computer: only files go with the words."), false));
+        } else {
+            self.write_on(&format!("{} ", talk::mentions::at(if path.len() > 1 { path.trim_end_matches('/') } else { path })));
+        }
+    }
+
+    /// Whether the panel its "+" opens has folders too.
+    pub fn takes_folders(&self) -> bool {
+        !cfg!(target_os = "linux") && !self.connection.remote()
+    }
+
+    /// Takes what was chosen with its "+".
     pub fn attach_files(&mut self, paths: &[String]) {
         self.says = None;
         for path in paths {
@@ -1638,7 +1663,7 @@ impl NewWorkspace {
     /// asked again once it is back. What the page stands on may be there by
     /// now, or may have come to nothing.
     pub fn wake(&mut self, view: View, world: &World<'_>) -> bool {
-        let told = self.poll_setup() | self.poll_count() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll() | self.poll_asked() | self.poll_jpegs() | self.tend_asks(world);
+        let told = self.composer.found_elsewhere() | self.poll_setup() | self.poll_count() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll() | self.poll_asked() | self.poll_jpegs() | self.tend_asks(world);
         let was = self.aim.trying;
         self.aim.trying &= world.find(&self.aim.at).is_some_and(|there| there.link != crate::app::new_work::world::Link::There);
         if was && !self.aim.trying {
@@ -1740,7 +1765,9 @@ impl NewWorkspace {
         if !self.composer.text().contains('@') {
             return;
         }
-        let Some(key) = self.naming_key() else { return };
+        // Paths of this computer are nothing where the work is on another.
+        self.composer.elsewhere = if self.connection.remote() { None } else { self.composer.elsewhere.take().or_else(|| self.waker.as_ref().map(talk::elsewhere::Elsewhere::new)) };
+        let Some(key) = self.naming_key() else { return self.composer.knows(None, "", None) };
         match self.named.as_ref().filter(|(of, _)| *of == key) {
             Some((_, Ok(files))) => {
                 let known = names_in(self.composer.text()).filter(|name| files.iter().any(|file| file == name) && !self.knows.iter().any(|known| known == name));
@@ -2217,17 +2244,11 @@ impl NewWorkspace {
             // into a chat's composer; a folder's path and text are written.
             Event::Drop { items, .. } => {
                 self.says = None;
-                let mut words = String::new();
                 for item in items {
                     match item {
-                        Dropped::File(path) if self.attach(path) => {}
-                        Dropped::File(path) if path.contains(char::is_whitespace) => words.push_str(&format!("\"{path}\" ")),
-                        Dropped::File(path) => words.push_str(&format!("{path} ")),
-                        Dropped::Text(text) => words.push_str(text),
+                        Dropped::File(path) => self.attach(path),
+                        Dropped::Text(text) => self.write_on(text),
                     }
-                }
-                if !words.is_empty() {
-                    self.write(&words);
                 }
             }
             Event::Scroll(scroll) if form.card.words.contains(scroll.x, scroll.y) && form.card.long() => {
@@ -2374,6 +2395,11 @@ impl NewWorkspace {
 
     fn write(&mut self, words: &str) {
         self.says = None;
+        self.write_on(words);
+    }
+
+    /// The same, where what was said before of what came with them stays.
+    fn write_on(&mut self, words: &str) {
         if !self.composer.editor.insert(words) {
             self.says = Some((TOO_LONG.into(), false));
         }
@@ -2624,6 +2650,7 @@ impl NewWorkspace {
                 self.hover = None;
                 Outcome::Stay
             }
+            Part::Filed(at) => self.composer.files.get(at).map_or(Outcome::Stay, |file| Outcome::Look(file.own().display().to_string())),
             Part::Plus => Outcome::Files,
             Part::All => Outcome::Conversations,
             // Only a press resumes one: see `input_page`.
@@ -2980,6 +3007,7 @@ impl NewWorkspace {
                 let row = super::place_keys::place("new-workspace")?.rows.iter().find(|row| row.act == BEHIND)?;
                 Some(format!("Start in the background: {}", row.keys().first()?.label_as_held()))
             }
+            Part::Filed(_) => Some("Look at this file".into()),
             Part::Plus => Some("Attach pictures or files".into()),
             // Who is at work there stands in the place of what happens to
             // the files.
@@ -4046,11 +4074,38 @@ mod tests {
         assert!(!card.branching() && card.base_says().is_empty());
     }
 
+    /// A folder does not go with the words: it is named in them, or, where the
+    /// work is on another computer, which has none there, that is said. A file
+    /// put in once more gets its place among words that came since, and goes
+    /// once.
+    #[test]
+    fn a_folder_is_named_in_the_words_and_a_file_goes_once() {
+        let folder = std::env::temp_dir().join(format!("moonship-put-in-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("my parts")).unwrap();
+        std::fs::write(folder.join("notes.txt"), "one").unwrap();
+        let [parts, notes, gone] = ["my parts", "notes.txt", "gone.txt"].map(|name| folder.join(name).display().to_string());
+        let mut card = card(true, true);
+        let puts_in = |card: &mut NewWorkspace, path: &String| {
+            card.attach_files(std::slice::from_ref(path));
+            (card.composer.files.len(), card.composer.text().to_owned(), card.says.take().map(|(says, _)| says))
+        };
+        assert_eq!(puts_in(&mut card, &notes), (1, String::new(), None));
+        let named = format!("@\"{parts}\" ");
+        assert_eq!(puts_in(&mut card, &parts), (1, named.clone(), None));
+        let (files, words, says) = puts_in(&mut card, &notes);
+        assert!((files, says) == (1, None) && words.starts_with(&named) && words.contains("[notes.txt]"), "{words}");
+        assert_eq!(puts_in(&mut card, &notes), (1, words.clone(), Some("notes.txt goes along already.".into())));
+        assert_eq!(puts_in(&mut card, &gone), (1, words.clone(), Some("gone.txt could not be read, and does not go with the words.".into())));
+        card.connection = Connection::new(Some(crate::bridge::Destination::other("workbench")), true);
+        assert_eq!(puts_in(&mut card, &parts), (1, words, Some("my parts is a folder of this computer: only files go with the words.".into())));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn files_wait_for_an_agent_to_go_to_and_count_in_the_first_message() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into()];
-        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None };
+        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None, changed: None };
         card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
         assert!(!ready(&card));

@@ -5,6 +5,7 @@
 //! shows the chat, and can be put aside.
 
 use super::chips::{self, Quote};
+use super::elsewhere::Elsewhere;
 use super::mentions::{self, Names, Shut};
 use super::named_on::{self, Search};
 use super::others::{self, Others};
@@ -103,6 +104,9 @@ pub struct Composer {
     pub asks_others: bool,
     /// What is known of the names in its words, which are drawn as one.
     pub(super) known: std::rc::Rc<Known>,
+    /// What its words name outside of that folder, where they are for this
+    /// computer.
+    pub(in crate::app) elsewhere: Option<Elsewhere>,
     /// The files and quotes that were taken out of it, for Undo.
     pub(super) placed: Placed,
     /// The agent's commands, once asked.
@@ -322,6 +326,7 @@ impl Composer {
             others: std::rc::Rc::default(),
             asks_others: false,
             known: std::rc::Rc::default(),
+            elsewhere: None,
             placed: Placed::default(),
             commands: None,
             asked_commands: false,
@@ -631,13 +636,19 @@ impl Composer {
     /// front has, by `facts`, where there is one.
     pub fn knows(&mut self, paths: Option<Paths>, folder: &str, facts: Option<&super::slash::Facts<'_>>) {
         let facts = facts.filter(|_| self.text().contains('/'));
-        let Some(known) = Known::anew(&self.known, paths, folder, self.commands.as_deref().unwrap_or_default(), facts) else { return };
+        let Some(known) = Known::anew(&self.known, paths, folder, self.commands.as_deref().unwrap_or_default(), facts, self.elsewhere.as_ref()) else { return };
         self.known = std::rc::Rc::new(known);
         self.editor.named_by(self.known.clone());
         // The word that is being written goes on, where its menu is open.
         if self.menu.is_none() {
             self.editor.settle();
         }
+    }
+
+    /// Whether more was found since of what its words name elsewhere on this
+    /// computer.
+    pub fn found_elsewhere(&self) -> bool {
+        self.elsewhere.as_ref().is_some_and(|elsewhere| elsewhere.found() != self.known.found())
     }
 
     /// What a press on a thing in its words opens.
@@ -656,6 +667,7 @@ impl Composer {
         self.quotes.clear();
         self.restore.clear();
         self.forget_places();
+        self.elsewhere.iter().for_each(Elsewhere::look_again);
         self.editing = None;
         self.recall = None;
         (self.menu, self.shut) = (None, None);
@@ -940,6 +952,8 @@ pub enum Press {
     Filed(usize),
     /// A picture of the field, to mark up (0.29).
     MarkUp(usize),
+    /// Any other file of the field, to look at before it goes.
+    Look(usize),
     /// A file that did not get there, once more on its way; every such one;
     /// and what goes once its files are there, kept in the field.
     TryFile(usize),
@@ -1100,10 +1114,11 @@ impl Composer {
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
             // One that did not get there is sent once more; a long paste
             // opens, and turns back into words; a picture of this computer is
-            // marked up.
+            // marked up; any other is looked at.
             hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.failed.is_some())).map(|(n, tile)| (Press::TryFile(n), *tile)));
             hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.pasted.is_some())).map(|(n, tile)| (Press::Filed(n), *tile)));
-            hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
+            hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), *tile)));
+            hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| (!f.picture() || f.there) && f.failed.is_none() && f.pasted.is_none())).map(|(n, tile)| (Press::Look(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(editor, width, scale);

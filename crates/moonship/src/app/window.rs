@@ -2210,9 +2210,13 @@ impl Viewer {
                 super::talk::Want::Menu(id, option, under) if option == "model" => self.hold_agent_picker(view, id, under),
                 super::talk::Want::Menu(id, option, under) => self.talk_menu(view, id, &option, under),
                 super::talk::Want::Terminal(id) => self.show_form(view, id, false),
-                super::talk::Want::Choose(named) => {
-                    let asks = if named { "Choose files to name in the message" } else { "Choose pictures or files to send" };
-                    if let Err(reason) = view.choose_files(asks, "Add") {
+                super::talk::Want::Choose { named, folders } => {
+                    let asks = match (named, folders) {
+                        (true, _) => "Choose files or folders to name in the message",
+                        (false, true) => "Choose pictures and files to send, or folders to name in the message",
+                        (false, false) => "Choose pictures or files to send",
+                    };
+                    if let Err(reason) = view.choose_files(asks, "Add", folders) {
                         eprintln!("moonship: {reason}");
                     }
                 }

@@ -20,6 +20,7 @@ use crate::app::{
     new_workspace::{NewWorkspace, Outcome, Part},
     projects::{self, Stage},
     sidebar::Shared,
+    talk::filed::{self, Look},
 };
 use std::cell::OnceCell;
 
@@ -697,11 +698,19 @@ impl Viewer {
             }
             Outcome::Files => {
                 self.starting.asked_files = self.starting.drafts.on_page();
-                if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {
+                let folders = self.starting.card.as_ref().is_some_and(|card| card.takes_folders());
+                let asks = if folders { "Choose pictures and files to send, or folders to name in the words" } else { "Choose pictures or files to send" };
+                if let Err(reason) = view.choose_files(asks, "Add", folders) {
                     self.starting.asked_files = None;
                     eprintln!("moonship: {reason}");
                 }
             }
+            Outcome::Look(path) => match filed::look(&path) {
+                Ok(Look::Document) => self.read_kept(&path),
+                Ok(Look::Text) => self.read_as_text(&path),
+                Ok(Look::InFolder) => self.show_file(&path),
+                Err(why) => self.toast_failed(view, &why),
+            },
             Outcome::Resume(conversation) => {
                 self.put_card_away(view);
                 self.resume_conversation(view, route, conversation, None);

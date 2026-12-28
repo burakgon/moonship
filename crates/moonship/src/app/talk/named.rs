@@ -102,7 +102,7 @@ impl Talk {
 
     /// What Files opens of a file named from the chat's folder, or by its
     /// whole path: see [`Place::inside`].
-    fn inside<'a>(&self, path: &'a str) -> Option<&'a str> {
+    pub(super) fn inside<'a>(&self, path: &'a str) -> Option<&'a str> {
         if !path.starts_with(['/', '~']) {
             return Some(path);
         }

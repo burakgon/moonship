@@ -1078,7 +1078,10 @@ fn a_folder_dropped_on_a_chat_has_its_path_written() {
     let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
     let folder = host.0.join("Orbit");
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, folder.display()));
-    until(|| composer(&mut app).trim_end() == folder.display().to_string());
+    // As one thing with its name: the agent reads where it is.
+    until(|| composer(&mut app).trim_end() == format!("@{}", folder.display()));
+    let named = format!(" Orbit | @{}", folder.display());
+    until(|| app.scene().lines().any(|line| line.starts_with("field-thing folder ") && line.ends_with(&named)));
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, host.0.join("gone.txt").display()));
     see(&mut app, &format!("\ntalk-warning {id} 0 0 0 0 gone.txt could not be read, and does not go with the message."));
     assert!(!app.scene().contains(" | files "), "{}", app.scene());

@@ -247,7 +247,7 @@ impl Viewer {
             Outcome::ChooseFiles => {
                 page.asked_files = true;
                 if !self.control
-                    && let Err(reason) = view.choose_files("Choose files to go with the task's words", "Add")
+                    && let Err(reason) = view.choose_files("Choose files to go with the task's words", "Add", false)
                 {
                     page.asked_files = false;
                     eprintln!("moonship: cannot ask for files: {reason}");

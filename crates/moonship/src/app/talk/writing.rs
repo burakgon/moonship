@@ -573,6 +573,7 @@ impl Talk {
                 Press::Unfile(n) => format!("unfile-{n}"),
                 Press::Filed(n) => format!("file-{n}"),
                 Press::MarkUp(n) => format!("mark-up-{n}"),
+                Press::Look(n) => format!("look-{n}"),
                 Press::TryFile(n) => format!("try-file-{n}"),
                 Press::TryFiles => "try-files".to_owned(),
                 Press::DontSend => "dont-send".to_owned(),
@@ -853,7 +854,9 @@ impl Talk {
         for path in paths {
             match File::of(path) {
                 Some(file) if !helper => {
-                    if self.attach_file(file) && placed {
+                    if let Some(n) = crate::app::attached::again(&self.composer.files, &file) {
+                        self.file_again(n, placed);
+                    } else if !self.by_its_path(&file) && self.attach_file(file) && placed {
                         self.composer.place_file();
                     }
                 }
@@ -891,8 +894,10 @@ impl Talk {
             self.composer.warning = Some(format!("{name} is on this computer, where the Helper cannot read it."));
         } else if self.route.remote() {
             self.composer.warning = Some(format!("{name} is a folder of this computer: only files go with a message."));
-        } else {
+        } else if file {
             self.insert(&if path.contains(char::is_whitespace) { format!("\"{path}\" ") } else { format!("{path} ") });
+        } else {
+            self.name_folder(path);
         }
     }
 
@@ -2457,6 +2462,7 @@ impl Talk {
                 }
             }
             Press::MarkUp(n) => self.mark_up_file(n),
+            Press::Look(n) => self.look_at_file(n),
             Press::TryFile(n) => self.try_file(n),
             Press::TryFiles => self.try_files(),
             Press::DontSend => self.composer.once = None,
@@ -2506,7 +2512,14 @@ impl Talk {
             self.composer.warning = Some("The Helper is on another computer, where it cannot read this one’s files.".into());
             return;
         }
-        self.wants.push(Want::Choose(self.helper()));
+        self.wants.push(Want::Choose { named: self.helper(), folders: self.takes_folders() });
+    }
+
+    /// Whether the panel that "+" opens has folders too: their paths go into
+    /// the words, which only an agent of this computer can follow. The
+    /// desktop's own dialog on Linux has files alone.
+    pub(super) fn takes_folders(&self) -> bool {
+        !cfg!(target_os = "linux") && !self.route.remote()
     }
 
     /// What "+" offers where the chips are folded into it, as on the

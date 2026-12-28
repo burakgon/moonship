@@ -616,7 +616,7 @@ mod tests {
     #[test]
     fn only_a_paste_kept_on_this_computer_is_offered_to_be_read() {
         let offers = |there, pasted| {
-            let file = File { name: "Pasted text.txt".into(), kind: "text/plain".into(), bytes: 3, path: "/w/pasted.txt".into(), id: None, sent: 0, failed: None, asking: None, there, pasted, jpeg: None, mark: None };
+            let file = File { name: "Pasted text.txt".into(), kind: "text/plain".into(), bytes: 3, path: "/w/pasted.txt".into(), id: None, sent: 0, failed: None, asking: None, there, pasted, jpeg: None, mark: None, changed: None };
             file_menu(&file, 2).into_iter().map(|(words, _, key)| format!("{words} {key}")).collect::<Vec<_>>()
         };
         assert_eq!(offers(false, Some(40)), ["Read It read:2", "Paste as Words unpaste:2", " ", "Remove unfile:2"]);

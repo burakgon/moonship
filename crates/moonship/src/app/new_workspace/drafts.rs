@@ -341,11 +341,20 @@ impl Drafts {
 
     /// Pictures and files asked for on a page that is not there any more:
     /// they are with its words the next time.
-    pub fn add_files(&mut self, (of, id): (Of, u64), files: &[String]) {
+    pub fn add_files(&mut self, (of, id): (Of, u64), chosen: &[String]) {
+        // A folder does not go: it is named in the words.
+        let (folders, files): (Vec<String>, Vec<String>) = chosen.iter().cloned().partition(|path| std::path::Path::new(path).is_dir());
+        let named: String = folders.iter().map(|path| format!("{} ", crate::app::talk::mentions::at(path))).collect();
         let there = self.shelves.values_mut().flat_map(|shelf| &mut shelf.drafts).find(|(known, _)| *known == id);
         match there {
-            Some((_, draft)) => draft.files.extend(files.iter().cloned()),
-            None => self.lay(&of, id, Draft { files: files.to_vec(), ..Draft::default() }),
+            Some((_, draft)) => {
+                draft.files.extend(files);
+                if !named.is_empty() {
+                    let apart = if draft.words.is_empty() || draft.words.ends_with(char::is_whitespace) { "" } else { " " };
+                    draft.words.push_str(&format!("{apart}{named}"));
+                }
+            }
+            None => self.lay(&of, id, Draft { files, words: named, ..Draft::default() }),
         }
     }
 
@@ -827,9 +836,12 @@ mod tests {
         drafts.open("local", "/work/atlas");
         let empty = drafts.on_page().unwrap();
         drafts.close(Draft::default());
-        drafts.add_files(asked, &["/tmp/a.png".into()]);
+        // A folder is named in them.
+        let folder = std::env::temp_dir().display().to_string();
+        drafts.add_files(asked, &["/tmp/a.png".into(), folder.clone()]);
         drafts.add_files(empty, &["/tmp/b.png".into()]);
-        assert_eq!(drafts.open("local", "/work/orbit"), Draft { files: vec!["/tmp/a.png".into()], ..words("Fix the scroll") });
+        let there = drafts.open("local", "/work/orbit");
+        assert_eq!((there.files.as_slice(), there.words.trim_end()), (["/tmp/a.png".to_owned()].as_slice(), format!("Fix the scroll @{folder}").as_str()));
         drafts.close(Draft::default());
         assert_eq!(drafts.open("local", "/work/atlas").files, ["/tmp/b.png"]);
     }

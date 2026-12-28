@@ -5,6 +5,7 @@
 
 use super::chips;
 use super::composer::Press;
+use super::elsewhere::Elsewhere;
 use super::placed::{Mark, Which};
 use super::slash::{self, Facts, Told};
 use super::view::{Talk, Want};
@@ -91,11 +92,15 @@ pub struct Known {
     marks: Vec<Mark>,
     /// The names looked for among the files, and what each is.
     looked: RefCell<HashMap<String, Option<Sort>>>,
+    /// What lies outside of that folder on this computer, and how much of it
+    /// was found as this was told.
+    elsewhere: Option<Elsewhere>,
+    found: u64,
 }
 
 impl Known {
     /// What there is now; none where it is what `before` has already.
-    pub fn anew(before: &Known, paths: Option<Paths>, folder: &str, told: &[Told], facts: Option<&Facts<'_>>) -> Option<Known> {
+    pub fn anew(before: &Known, paths: Option<Paths>, folder: &str, told: &[Told], facts: Option<&Facts<'_>>, elsewhere: Option<&Elsewhere>) -> Option<Known> {
         let commands = facts.map_or_else(Vec::new, |facts| {
             let within: Vec<String> = slash::within(told, facts, "").into_iter().filter(|row| !row.puts.is_empty()).map(|row| row.name).collect();
             slash::offered(told, facts, "").into_iter().map(|row| Command { within: within.contains(&row.name), about: row.says().to_owned(), name: row.name, file: row.file }).collect()
@@ -105,7 +110,14 @@ impl Known {
             (None, None) => true,
             _ => false,
         };
-        (!same || before.folder != folder || before.commands != commands).then(|| Known { paths, folder: folder.to_owned(), commands, marks: before.marks.clone(), looked: RefCell::default() })
+        let found = elsewhere.map_or(0, Elsewhere::found);
+        let same = same && before.elsewhere.is_some() == elsewhere.is_some() && before.found == found;
+        (!same || before.folder != folder || before.commands != commands).then(|| Known { paths, folder: folder.to_owned(), commands, marks: before.marks.clone(), looked: RefCell::default(), elsewhere: elsewhere.cloned(), found })
+    }
+
+    /// How much was found elsewhere on this computer as it was told.
+    pub fn found(&self) -> u64 {
+        self.found
     }
 
     /// The same with the places there are now of what goes with the message;
@@ -117,6 +129,9 @@ impl Known {
     /// The file or folder of this name, by its way from the folder.
     fn named(&self, name: &str) -> Option<(String, Sort)> {
         let within = if self.folder.is_empty() { None } else { name.strip_prefix(self.folder.as_str()).and_then(|way| way.strip_prefix('/')) };
+        if within.is_none() && Elsewhere::takes(name) {
+            return Some((name.to_owned(), self.elsewhere.as_ref()?.at(name)?));
+        }
         let way = within.or_else(|| name.strip_prefix("./")).unwrap_or(name);
         let all = self.paths.as_ref()?.all();
         let mut looked = self.looked.borrow_mut();
@@ -466,6 +481,16 @@ impl Talk {
         self.composer.knows(paths, self.conv.folder().trim_end_matches('/'), Some(&facts));
     }
 
+    /// Tells it what was found elsewhere on this computer since; whether
+    /// something was.
+    pub(super) fn elsewhere_came(&mut self) -> bool {
+        let came = self.composer.found_elsewhere();
+        if came {
+            self.knows_names();
+        }
+        came
+    }
+
     /// Whether its words name files and nobody has told of those that are
     /// there: a draft of before does, and words that were put in the field.
     pub(super) fn names_files(&self) -> bool {
@@ -513,7 +538,7 @@ impl Talk {
             () if file.failed.is_some() => Some(Press::TryFile(n)),
             () if file.pasted.is_some() => Some(Press::Filed(n)),
             () if file.picture() && !file.there => Some(Press::MarkUp(n)),
-            () => None,
+            () => Some(Press::Look(n)),
         }
     }
 
@@ -524,7 +549,11 @@ impl Talk {
         match self.composer.opens(thing) {
             Some(Opens::File(way, line)) => self.press_file(&way, line),
             Some(Opens::Folder(way)) if !self.route.remote() => {
-                let whole = format!("{}/{way}", self.conv.folder().trim_end_matches('/'));
+                let whole = match way.strip_prefix("~/") {
+                    Some(rest) => format!("{}/{rest}", std::env::var("HOME").unwrap_or_default().trim_end_matches('/')),
+                    None if way.starts_with('/') => way,
+                    None => format!("{}/{way}", self.conv.folder().trim_end_matches('/')),
+                };
                 self.wants.push(Want::Show(whole));
             }
             Some(Opens::Said(file)) => self.press_file(&file, 1),
@@ -560,7 +589,7 @@ mod tests {
         ];
         let told: Vec<Told> = told.iter().filter_map(|line| Told::of(&J::parse(line)?)).collect();
         let paths = super::super::mentions::with_folders(paths.iter().map(|path| (*path).to_owned()).collect());
-        Known::anew(&Known::default(), Some(Paths::Of(Arc::new(paths))), "/w/orbit", &told, Some(&Facts { agent: "claude", state: &state })).unwrap()
+        Known::anew(&Known::default(), Some(Paths::Of(Arc::new(paths))), "/w/orbit", &told, Some(&Facts { agent: "claude", state: &state }), None).unwrap()
     }
 
     /// Each thing in `text`: its words, and what it is called.
@@ -647,9 +676,34 @@ mod tests {
     #[test]
     fn what_is_known_is_told_anew_only_where_it_changed() {
         let paths = Paths::Of(Arc::new(vec!["a.rs".to_owned()]));
-        let first = Known::anew(&Known::default(), Some(paths.clone()), "/w", &[], None).unwrap();
-        assert!(Known::anew(&first, Some(paths), "/w", &[], None).is_none());
-        assert!(Known::anew(&first, Some(Paths::Of(Arc::new(vec!["a.rs".to_owned()]))), "/w", &[], None).is_some());
-        assert!(Known::anew(&first, None, "/w", &[], None).is_some());
+        let first = Known::anew(&Known::default(), Some(paths.clone()), "/w", &[], None, None).unwrap();
+        assert!(Known::anew(&first, Some(paths.clone()), "/w", &[], None, None).is_none());
+        assert!(Known::anew(&first, Some(Paths::Of(Arc::new(vec!["a.rs".to_owned()]))), "/w", &[], None, None).is_some());
+        assert!(Known::anew(&first, None, "/w", &[], None, None).is_some());
+        assert!(Known::anew(&first, Some(paths), "/w", &[], None, Some(&Elsewhere::new(&desktop::window::Waker::default()))).is_some());
+    }
+
+    /// A folder and a file elsewhere on this computer are told once they
+    /// were found there, with the lines of a file; where the words are for
+    /// another computer they stay letters.
+    #[test]
+    fn what_lies_elsewhere_on_this_computer_is_told_once_it_was_found() {
+        let folder = std::env::temp_dir().join(format!("moonship-pills-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("my parts")).unwrap();
+        std::fs::write(folder.join("feed.rs"), "One").unwrap();
+        let place = folder.display().to_string();
+        let text = format!("Like @\"{place}/my parts\" and @{place}/feed.rs:12, not @{place}/gone.rs");
+        let elsewhere = Elsewhere::new(&desktop::window::Waker::default());
+        let anew = |before: &Known| Known::anew(before, None, "/w/orbit", &[], None, Some(&elsewhere));
+        let first = anew(&Known::default()).unwrap();
+        // Nothing was looked for yet; it is as the words are read.
+        assert!(anew(&first).is_none() && named(&first, &text).is_empty());
+        assert!(crate::patience::comes(|| elsewhere.found() == 2));
+        let then = anew(&first).unwrap();
+        assert_eq!(named(&then, &text), pairs(&[(&format!("@\"{place}/my parts\""), "my parts"), (&format!("@{place}/feed.rs:12"), "feed.rs:12")]));
+        assert_eq!(then.opens(&format!("@\"{place}/my parts\"")), Some(Opens::Folder(format!("{place}/my parts"))));
+        assert_eq!(then.opens(&format!("@{place}/feed.rs:12")), Some(Opens::File(format!("{place}/feed.rs"), 12)));
+        assert!(named(&Known::default(), &text).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

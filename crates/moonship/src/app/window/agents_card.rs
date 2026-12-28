@@ -353,7 +353,7 @@ impl Viewer {
             // The same for a program, whose `agents-program` answers.
             Outcome::ChooseProgram => {
                 if !self.control
-                    && let Err(reason) = view.choose_files("Choose the program the profile runs", "Choose")
+                    && let Err(reason) = view.choose_files("Choose the program the profile runs", "Choose", false)
                 {
                     card.asked_program = false;
                     eprintln!("moonship: cannot ask for a program: {reason}");

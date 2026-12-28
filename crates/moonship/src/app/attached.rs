@@ -58,6 +58,8 @@ pub struct File {
     /// The words of its place in the message, "[photo.jpg]", where it has one
     /// there (0.52).
     pub mark: Option<String>,
+    /// When it was changed last as it was put there.
+    pub changed: Option<std::time::SystemTime>,
 }
 
 /// It is being made; or it was, and the file is it, where the person's own
@@ -72,7 +74,7 @@ impl File {
     pub fn of(path: &str) -> Option<File> {
         let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None })
+        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None, changed: meta.modified().ok() })
     }
 
     /// A file on the chat's computer, as the `files` of a message or a draft
@@ -84,7 +86,7 @@ impl File {
         let name = j.str("name").map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
         let bytes = j.num("bytes").unwrap_or(0.).max(0.) as u64;
         let kind = j.str("type").map_or_else(|| kind_of(&name).to_owned(), str::to_owned);
-        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None, jpeg: None, mark: crate::app::talk::placed::told(j) })
+        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None, jpeg: None, mark: crate::app::talk::placed::told(j), changed: None })
     }
 
     /// How a draft keeps it: one of this computer by `local`, one on the
@@ -207,6 +209,21 @@ fn kind_of(name: &str) -> &'static str {
         "txt" | "md" | "rs" | "swift" | "kt" | "py" | "js" | "ts" | "json" | "toml" | "yaml" | "yml" | "sh" | "log" | "csv" => "text/plain",
         _ => "application/octet-stream",
     }
+}
+
+/// Which of `files` is `file` already, put there once more: the same file of
+/// this computer, not changed since, or the same picture pasted twice, which
+/// is kept as another file each time.
+pub fn again(files: &[File], file: &File) -> Option<usize> {
+    let here = std::env::temp_dir();
+    let pasted = |file: &File| file.picture() && file.name.starts_with("Pasted Picture ") && file.path.starts_with(&here);
+    let same_bytes = |one: &File, other: &File| one.bytes == other.bytes && std::fs::read(&one.path).ok().zip(std::fs::read(&other.path).ok()).is_some_and(|(one, other)| one == other);
+    files.iter().position(|there| !there.there && !file.there && (there.own() == file.own() && there.changed == file.changed || pasted(there) && pasted(file) && same_bytes(there, file)))
+}
+
+/// What is said of one that is there already.
+pub fn goes_already(file: &File) -> String {
+    format!("{} goes along already.", file.shown())
 }
 
 /// Whether another file can go with those there: at most 20 with one
@@ -362,7 +379,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> File {
-        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None }
+        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None, changed: None }
     }
 
     /// What another tells of a file on its computer: its name, its kind and
@@ -379,6 +396,29 @@ mod tests {
         // place there is no file.
         assert_eq!(told(r#"{"path":"/home/b/shot.png","bytes":-4}"#).map(|f| (f.name, f.kind, f.bytes)), Some(("shot.png".into(), "image/png".into(), 0)));
         assert!(told(r#"{"path":"","name":"a.txt"}"#).is_none() && told(r#"{"local":"/etc/passwd","name":"a.txt"}"#).is_none() && told(r#"{"path":"/"}"#).is_none());
+    }
+
+    /// What is put in once more is there already: the same file of this
+    /// computer, but where it was changed since, and a picture pasted twice,
+    /// which is another file each time.
+    #[test]
+    fn a_file_put_in_once_more_is_the_one_that_is_there() {
+        let folder = as_jpeg::tests::folder("again");
+        let write = |name: &str, words: &str| {
+            let path = folder.join(name);
+            std::fs::write(&path, words).unwrap();
+            File::of(&path.to_string_lossy()).unwrap()
+        };
+        let files = [write("notes.txt", "one"), write("Pasted Picture 1.png", "a door")];
+        let same = File::of(&files[0].path.to_string_lossy()).unwrap();
+        assert_eq!(again(&files, &same), Some(0));
+        assert_eq!(again(&files, &write("copy.txt", "one")), None);
+        assert_eq!(again(&files, &write("Pasted Picture 2.png", "a door")), Some(1));
+        assert_eq!(again(&files, &write("Pasted Picture 3.png", "a moor")), None);
+        let since = same.changed.and_then(|at| at.checked_add(std::time::Duration::from_secs(1)));
+        assert_eq!(again(&files, &File { changed: since, ..same.clone() }), None);
+        assert_eq!(again(&files, &File { there: true, ..same }), None);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// The JPEG goes under the picture's name, and a draft names the

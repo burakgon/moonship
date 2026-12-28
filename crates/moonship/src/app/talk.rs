@@ -23,9 +23,11 @@ pub(crate) mod code;
 pub(crate) mod composer;
 mod drawing;
 mod drawn;
+pub(crate) mod elsewhere;
 mod embedded;
 mod failure;
 mod feed;
+pub(crate) mod filed;
 mod find;
 mod footnotes;
 mod forms;
@@ -929,12 +931,13 @@ impl Talks {
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::TryFile(_)), _) => Some("Try Again".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
+                            (Some(composer::Press::Look(_)), _) => Some("Look at this file".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
                             (Some(composer::Press::Plus), _) if talk.helper() => Some(if talk.dock.folded { "Add a file’s path, choose what the Helper may do" } else { "Add a file’s path" }.to_owned()),
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
-                            (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
+                            (Some(composer::Press::Plus), _) => Some(if talk.takes_folders() { "Add pictures, files or folders" } else { "Add pictures or files" }.to_owned()),
                             (Some(composer::Press::Send), _) => {
                                 let held = held_in(talk.field());
                                 let (key, onward) = if cfg!(target_os = "linux") { (key_named(held), "Ctrl+Alt+Return") } else { (key_signed(held), "⌥⌘↩") };

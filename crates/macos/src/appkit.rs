@@ -1477,8 +1477,9 @@ impl View {
     }
 
     /// Asks for files of this computer in the system's own panel, any
-    /// number of them. [`Event::Files`] tells the answer.
-    pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
+    /// number of them, and for `folders` beside them. [`Event::Files`] tells
+    /// the answer.
+    pub fn choose_files(self, says: &str, choose: &str, folders: bool) -> Result<(), String> {
         let class = objc::class(c"NSOpenPanel").ok_or("no NSOpenPanel")?;
         let asking = state_of(self.0).wake.clone();
         // SAFETY: as for `choose_folder`: the panel on the live window, its
@@ -1489,7 +1490,7 @@ impl View {
                 return Err("no panel".into());
             }
             set_can_choose_files(panel, true);
-            set_can_choose_directories(panel, false);
+            set_can_choose_directories(panel, folders);
             set_allows_multiple_selection(panel, true);
             set_panel_message(panel, cf::string(says)?.as_id());
             set_panel_prompt(panel, cf::string(choose)?.as_id());
