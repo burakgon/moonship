@@ -1228,6 +1228,9 @@ fn a_pull_request_goes_along_with_the_reply_written_there() {
     let mut app = a_reply_begun(&host, "1280 800");
     let beside = terminal_in(&host, "Atlas", "Notes");
     until(|| app.row("local.Atlas").is_some());
+    // The list asks for its pull requests by itself, every twenty seconds:
+    // what the window shows changes once more when it has them.
+    see(&mut app, "\npr-mark ");
     let pull = front(&app.scene());
     for holds in [project(&host, "Orbit"), workspace(&host, "Orbit")] {
         round_trip(&mut app, &holds);
