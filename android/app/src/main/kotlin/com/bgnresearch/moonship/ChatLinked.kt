@@ -66,14 +66,7 @@ internal data class LinkedFile(val words: String, val path: String, val target: 
             if (files.isEmpty()) return blocks
             fun all(spans: List<MdSpan>) = spans.flatMap { parts(it, files) }
             return blocks.map { block ->
-                when (block) {
-                    is MdBlock.Paragraph -> MdBlock.Paragraph(all(block.spans))
-                    is MdBlock.Heading -> block.copy(spans = all(block.spans))
-                    is MdBlock.Quote -> MdBlock.Quote(linking(block.blocks, files))
-                    is MdBlock.Listing -> block.copy(items = block.items.map { it.copy(blocks = linking(it.blocks, files)) })
-                    is MdBlock.Table -> block.copy(head = block.head.map(::all), rows = block.rows.map { row -> row.map(::all) })
-                    is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page -> block
-                }
+                block.each(::all)
             }
         }
     }

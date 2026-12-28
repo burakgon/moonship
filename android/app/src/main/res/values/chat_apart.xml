@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What stands apart in an answer: remarks, parts that fold, and the notes at its foot. -->
+    <string name="remark_note">Note</string>
+    <string name="remark_tip">Tip</string>
+    <string name="remark_important">Important</string>
+    <string name="remark_warning">Warning</string>
+    <string name="remark_caution">Caution</string>
+    <string name="remark_insight">Insight</string>
+    <string name="fold_details">Details</string>
+    <string name="fold_open">Expanded</string>
+    <string name="fold_shut">Collapsed</string>
+    <string name="note_named">Note %1$s</string>
+</resources>

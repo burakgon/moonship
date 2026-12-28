@@ -259,8 +259,8 @@ internal val MdBlock.places: List<DrawnPlace>
             "math" -> listOf(DrawnPlace(ChatDrawing.What.Block, text))
             else -> emptyList()
         }
-        is MdBlock.Quote -> blocks.flatMap { it.places }
-        is MdBlock.Listing -> items.flatMap { item -> item.blocks.flatMap { it.places } }
+        is MdBlock.Folded -> title.places + blocks.flatMap { it.places }
+        is MdBlock.Quote, is MdBlock.Callout, is MdBlock.Listing, is MdBlock.Notes -> inside.flatMap { (_, block) -> block.places }
         MdBlock.Rule, is MdBlock.Page -> emptyList()
     }
 

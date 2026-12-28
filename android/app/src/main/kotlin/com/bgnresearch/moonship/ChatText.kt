@@ -45,6 +45,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlin.math.ceil
 
@@ -90,9 +92,11 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit, drawn: Set<Strin
                 val style = SpanStyle(
                     fontWeight = if (span.bold) FontWeight.SemiBold else null,
                     fontStyle = if (span.italic) FontStyle.Italic else null,
-                    textDecoration = if (span.strike) TextDecoration.LineThrough else null,
+                    textDecoration = listOfNotNull(TextDecoration.LineThrough.takeIf { span.strike }, TextDecoration.Underline.takeIf { span.under }).let { if (it.isEmpty()) null else TextDecoration.combine(it) },
                     fontFamily = if (span.code) FontFamily.Monospace else null,
-                    fontSize = if (span.code) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+                    fontSize = if (span.sub || span.sup || span.note) .72.em else if (span.small) .85.em else if (span.code) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+                    baselineShift = if (span.sup || span.note) BaselineShift(.42f) else if (span.sub) BaselineShift(-.16f) else null,
+                    background = if (span.mark) palette.warning.copy(alpha = .28f) else Color.Unspecified,
                 )
                 val start = length
                 val target = span.link
@@ -141,6 +145,10 @@ internal fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
 
 /** Whether a press on one of these letters leads somewhere. */
 internal fun AnnotatedString.leads(from: Int, to: Int) = hasLinkAnnotations(from, to) || getStringAnnotations(FILE, from, to).isNotEmpty()
+
+/** Where the first of these letters that leads somewhere does. */
+internal fun AnnotatedString.target(from: Int, to: Int): String? =
+    getLinkAnnotations(from, to).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Clickable)?.tag?.takeIf { to -> !to.startsWith('#') } } ?: getStringAnnotations(FILE, from, to).firstOrNull()?.item
 
 /** The room beside code on its tile. */
 private val TILE = 3.dp
@@ -235,6 +243,12 @@ internal fun ChatMarkdownView(
     spot: ChatSpot? = null,
 ) {
     val draws = LocalDraws.current
+    val notes = remember(blocks) { blocks.filterIsInstance<MdBlock.Notes>().flatMap { it.notes }.associateBy { it.name.lowercase() } }
+    var note by remember { mutableStateOf<MdBlock.Note?>(null) }
+    val outer = link
+    @Suppress("NAME_SHADOWING")
+    val link = if (notes.isEmpty()) outer else { to: String -> if (to.startsWith(MdNotes.TO)) note = notes[to.removePrefix(MdNotes.TO).lowercase()] else outer(to) }
+    note?.let { NoteSaid(it, outer) { note = null } }
     val drawn = remember(blocks, draws == null) { if (draws == null) emptyList() else blocks.flatMap { it.places } }
     if (draws == null || drawn.isEmpty()) Blocks(blocks, link, modifier, color, places, spot)
     else DrawnAnswer(draws, drawn, modifier) { Blocks(blocks, link, Modifier.fillMaxWidth(), color, places, spot) }
@@ -248,7 +262,7 @@ private fun Blocks(blocks: List<MdBlock>, link: (String) -> Unit, modifier: Modi
             val place = places.getOrNull(at)
             val here = spot?.plus(at)
             // One that holds others leaves it to them.
-            if (place == null || block is MdBlock.Quote || block is MdBlock.Listing) Block(block, link, color, here, place)
+            if (place == null || block is MdBlock.Quote || block is MdBlock.Listing || block is MdBlock.Callout || block is MdBlock.Folded || block is MdBlock.Notes) Block(block, link, color, here, place)
             else PlanBlock(place.lines) { Block(block, link, color, here) }
         }
     }
@@ -277,18 +291,21 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
         }
         is MdBlock.Quote -> {
             // Its bar is drawn once its words stand: a table among them cannot say beforehand how high it will be.
-            val bar = ink.text.copy(alpha = .16f)
-            Inwards(with(LocalDensity.current) { 15.dp.roundToPx() }) {
-                Blocks(block.blocks, link, Modifier.drawBehind {
-                    val wide = 3.dp.toPx()
-                    drawRoundRect(bar, Offset(if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - wide, 0f), Size(wide, size.height), CornerRadius(2.dp.toPx()))
-                }.padding(start = 15.dp), ink.muted, place?.blocks.orEmpty(), spot)
-            }
+            Inwards(with(LocalDensity.current) { 15.dp.roundToPx() }) { Blocks(block.blocks, link, Modifier.barred(ink.text.copy(alpha = .16f)), ink.muted, place?.blocks.orEmpty(), spot) }
+        }
+        is MdBlock.Callout -> RemarkBlock(block.of) {
+            Inwards(with(LocalDensity.current) { 15.dp.roundToPx() }) { Blocks(block.blocks, link, Modifier.fillMaxWidth(), color, place?.blocks.orEmpty(), spot) }
+        }
+        is MdBlock.Folded -> FoldedBlock(block, spot, { words ->
+            SpansText(block.title, link, TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line, fontWeight = FontWeight.SemiBold), color, spot?.plus(0), words)
+        }) { Inwards(with(LocalDensity.current) { 22.dp.roundToPx() }) { Blocks(block.blocks, link, Modifier.fillMaxWidth(), color, place?.blocks.orEmpty(), spot?.plus(1)) } }
+        is MdBlock.Notes -> NotesFoot(block.notes) { at ->
+            Inwards(with(LocalDensity.current) { 24.dp.roundToPx() }) { Blocks(block.notes[at].blocks, link, Modifier.fillMaxWidth(), ink.muted, place?.items?.getOrNull(at)?.blocks.orEmpty(), spot?.plus(at)) }
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
             // As wide as the last number, or a box, so that the words of all stand in line.
-            val widest = listOfNotNull(if (block.ordered) "${block.start + block.items.size - 1}." else null, if (block.items.any { it.check != null }) "☐" else null)
+            val widest = block.items.map { it.mark }.filter { it.isNotEmpty() } + listOfNotNull(if (block.ordered) "${block.start + block.items.size - 1}." else null, if (block.items.any { it.check != null }) "☐" else null)
             val measurer = rememberTextMeasurer()
             val last = widest.maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
             val wide = maxOf(16.dp, with(LocalDensity.current) { last.toDp() }) + 6.dp
@@ -298,6 +315,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, spot: Ch
                     // On the line of the first words, which a formula among them makes higher.
                     val line = if (item.blocks.firstOrNull() is MdBlock.Paragraph) Modifier.alignByBaseline() else Modifier
                     val mark = when {
+                        item.mark.isNotEmpty() -> item.mark
                         item.check != null -> if (item.check) "☑" else "☐"
                         block.ordered -> "${block.start + index}."
                         else -> "•"

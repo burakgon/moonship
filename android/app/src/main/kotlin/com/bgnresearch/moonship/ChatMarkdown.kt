@@ -19,9 +19,17 @@ internal data class MdSpan(
     val formula: String? = null,
     /** What a picture is called, which stands for it. */
     val picture: Boolean = false,
+    /** What small HTML says of it: a little lower or higher, underlined, marked, small. */
+    val sub: Boolean = false,
+    val sup: Boolean = false,
+    val under: Boolean = false,
+    val mark: Boolean = false,
+    val small: Boolean = false,
+    /** The name of a note at the foot of the answer ([MdBlock.Notes]), as `[^1]`: its link leads there. */
+    val note: Boolean = false,
 ) {
-    /** Whether the two are read as one. A formula is always one of its own. */
-    fun sameStyle(other: MdSpan) = bold == other.bold && italic == other.italic && strike == other.strike && code == other.code &&
+    /** Whether the two are read as one. A formula is always one of its own, and so is the name of a note. */
+    fun sameStyle(other: MdSpan) = sub == other.sub && sup == other.sup && under == other.under && mark == other.mark && small == other.small && !note && !other.note && bold == other.bold && italic == other.italic && strike == other.strike && code == other.code &&
         link == other.link && picture == other.picture && formula == null && other.formula == null
 }
 
@@ -36,7 +44,15 @@ internal sealed interface MdBlock {
     data class Formula(val text: String, val written: String) : MdBlock
     data class Quote(val blocks: List<MdBlock>) : MdBlock
     data class Listing(val ordered: Boolean, val start: Int, val items: List<Item>) : MdBlock
-    data class Item(val check: Boolean?, val blocks: List<MdBlock>)
+    /** [mark]: the sign or the number that a person typed before it, where the list would give it another. */
+    data class Item(val check: Boolean?, val blocks: List<MdBlock>, val mark: String = "")
+    /** A remark that stands apart from the words around it. */
+    data class Callout(val of: Remark, val blocks: List<MdBlock>) : MdBlock
+    /** A part under its title, which is empty where it has none; [open] at first, or folded. */
+    data class Folded(val title: List<MdSpan>, val open: Boolean, val blocks: List<MdBlock>) : MdBlock
+    /** What stands at the foot, each by the name that the words have for it. */
+    data class Notes(val notes: List<Note>) : MdBlock
+    data class Note(val name: String, val blocks: List<MdBlock>)
     data object Rule : MdBlock
     /** A page that the answer shows there. None is read out of Markdown alone: [answerBlocks] sets it where its line is. */
     data class Page(val page: ChatVisual, /** Which of its answer's. */ val at: Int = 0) : MdBlock
@@ -61,7 +77,7 @@ internal object ChatMarkdown {
     fun read(markdown: String, open: Boolean = false): List<MdBlock> = placed(markdown, open).first
 
     /** Its words as one paragraph: the marks within a line are read, and nothing at a line's start makes a list or a heading of it. */
-    fun words(text: String): List<MdSpan> = Inline(text, open = false).read()
+    fun words(text: String): List<MdSpan> = MdNotes.settled(Inline(text, open = false).read())
 
     /** The lines of a text, as they are counted and quoted. */
     fun lines(markdown: String): List<String> = markdown.split('\n').map { it.removeSuffix("\r") }
@@ -95,10 +111,12 @@ internal object ChatMarkdown {
         if (open && lines.isNotEmpty()) {
             // A mark of a fence, list, rule or emphasis being typed is not drawn yet.
             val last = lines.last().trim()
-            if (last.length in 1..2 && last.all { it in "`~-*_+=" }) lines.removeAt(lines.lastIndex)
+            if (last.length in 1..2 && last.all { it in "`~-*_+=" } || MdInsight.isBegun(last) || MdFolded.isBegun(last) || MdNotes.isBegun(last)) lines.removeAt(lines.lastIndex)
         }
         val all = Blocks(lines, open, 0)
-        return all.read() to all.places
+        val read = all.read()
+        // Which names in the words are those of notes is told by all of them.
+        return (if ("[^" in markdown) MdNotes.settled(read, open) else read) to all.places
     }
 
     /** Quotes and lists nest at most this deep together, spans too: a deeper mark is text. */
@@ -147,12 +165,14 @@ private val DASHES = Regex(":?-+:?")
 private val ADDRESS = Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+")
 
 /** What is read of HTML (0.49): a line break, a comment, and these in pairs, with nothing in them but their name. All else of it is text. */
-private val TAGS = listOf("b", "strong", "i", "em", "s", "del", "code", "kbd", "samp")
+private val TAGS = listOf("b", "strong", "h1", "h2", "h3", "h4", "h5", "h6", "i", "em", "cite", "dfn", "var", "s", "strike", "del", "u", "ins", "code", "kbd", "samp", "tt", "sub", "sup", "mark", "small")
+/** A line across. */
+private val RULES = listOf("<hr>", "<hr/>", "<hr />")
 private val BREAKS = listOf("<br>", "<br/>", "<br />")
 private const val COMMENT = "<!--"
 private const val COMMENTED = "-->"
 /** What any of them begins with: at the end of a text that streams it is no words yet. */
-private val HALVES = TAGS + BREAKS.map { it.substring(1) } + COMMENT.substring(1)
+private val HALVES = TAGS + BREAKS.map { it.substring(1) } + COMMENT.substring(1) + listOf("a ", "img ")
 private val LONGEST_HALF = HALVES.maxOf { it.length }
 
 /** The cells that rows shorter than their table's head are given, all together: rows past that are text. */
@@ -160,7 +180,9 @@ private const val MOST_GIVEN = 10_000
 
 /** Blocks of [lines]; when [open], only the end of the last one is open. [depth]
  * quotes and lists hold them; at the deepest their marks are text. So many lines of the text are [above] these. */
-private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int, private val above: Int = 0) {
+internal class Blocks(val lines: List<String>, val open: Boolean, val depth: Int, private val above: Int = 0) {
+    /** Where the parts that fold end. */
+    private val folds by lazy(NONE) { MdFolded.ends(lines) }
     private val nests = depth < ChatMarkdown.DEEPEST
     private val n = lines.size
     private val out = ArrayList<MdBlock>()
@@ -173,8 +195,9 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             val line = lines[i]
             if (ChatMarkdown.blank(line)) { i++; continue }
             inside = null
+            skipped = false
             val next = block(i)
-            places.add(inside ?: MdPlace(above + i + 1, above + next))
+            if (!skipped) places.add(inside ?: MdPlace(above + i + 1, above + next))
             i = next
         }
         return out
@@ -184,6 +207,8 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
     val places = ArrayList<MdPlace>()
     /** The place of the one that is read, where that holds others. */
     private var inside: MdPlace? = null
+    /** It is not to be seen yet. */
+    private var skipped = false
 
     private fun isLastLine(i: Int) = open && i == n - 1
 
@@ -200,7 +225,10 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
                 return i + 1
             }
             if (rule(text)) { out.add(MdBlock.Rule); return i + 1 }
+            if (nests) MdInsight.begins(line, isLastLine(i))?.let { return insight(i, it) }
+            if (nests) MdFolded.of(lines, i, open) { folds }?.let { return folded(i, it) }
             if (nests && text.startsWith(">")) return quote(i)
+            if (nests && MdNotes.begins(line) != null) return notes(i)
             if (nests) mark(line)?.let { return list(i, it) }
             if (tableAt(i)) return table(i)
             if (openHead(i)) return openTable(i)
@@ -222,16 +250,66 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         val indent = ChatMarkdown.indent(line)
         if (indent > 3) return false
         val text = ChatMarkdown.dedent(line, indent)
-        if (fence(text) != null || formula(j) != null || heading(text) != null || rule(text) || (nests && text.startsWith(">"))) return true
+        if (fence(text) != null || formula(j) != null || heading(text) != null || rule(text) || (nests && (text.startsWith(">") || apart(line)))) return true
         if (nests) mark(line)?.let { m -> if (m.text && (!m.ordered || m.number == 1)) return true }
         return tableAt(j) || openHead(j)
     }
 
+    /** Whether a line begins what stands apart from the words, or a paragraph of its own where it does not come to be that. */
+    private fun apart(line: String) = MdInsight.interrupts(line) || MdFolded.interrupts(line) || MdNotes.begins(line) != null
+
+    // What stands apart.
+
+    private fun insight(start: Int, blanks: Int): Int {
+        val (inner, next) = MdInsight.lines(lines, start + 1, blanks, open)
+        val held = Blocks(inner, open && next == null, depth + 1, above + start + 1)
+        out.add(MdBlock.Callout(Remark.Insight, held.read()))
+        inside = MdPlace(above + start + 1, above + (next ?: n), held.places)
+        return next ?: n
+    }
+
+    private fun folded(start: Int, part: MdFolded): Int {
+        // Its tag alone is not shown yet.
+        if (part.comes) { skipped = true; return part.next }
+        val held = Blocks(part.lines, open && !part.closed, depth + 1, above + part.first)
+        out.add(MdBlock.Folded(inline(part.title, part.more), part.open, held.read()))
+        inside = MdPlace(above + start + 1, above + part.next, held.places)
+        // What stands behind its end is a paragraph of its own.
+        if (part.after != null) {
+            places.add(inside!!)
+            val rest = Blocks(listOf(part.after), open && part.next == n, depth + 1, above + part.next - 1)
+            out.addAll(rest.read())
+            places.addAll(rest.places.dropLast(1))
+            inside = rest.places.last()
+        }
+        return part.next
+    }
+
+    private fun notes(start: Int): Int {
+        val notes = ArrayList<MdBlock.Note>()
+        val placed = ArrayList<MdPlace>()
+        var at = start
+        var next = start
+        while (true) {
+            val (name, says) = MdNotes.begins(lines[at]) ?: break
+            val (inner, past) = MdNotes.lines(lines, at, says, ::interrupts)
+            next = past
+            val held = Blocks(inner, open && next == n, depth + 1, above + at)
+            notes += MdBlock.Note(name, held.read())
+            placed += MdPlace(above + at + 1, above + next, held.places)
+            // The next may stand after an empty line.
+            at = (next until n).firstOrNull { !ChatMarkdown.blank(lines[it]) } ?: break
+        }
+        out.add(MdBlock.Notes(notes))
+        inside = MdPlace(above + start + 1, placed.last().to, items = placed)
+        return next
+    }
+
     // Fences.
 
-    private class Fence(val char: Char, val length: Int, val lang: String, val name: String)
+    class Fence(val char: Char, val length: Int, val lang: String, val name: String)
 
-    private fun fence(text: String): Fence? {
+    fun fence(text: String): Fence? {
         val char = text.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
         val length = text.takeWhile { it == char }.length
         if (length < 3) return null
@@ -240,7 +318,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         return Fence(char, length, info.split(' ', '\t').firstOrNull().orEmpty(), ChatMarkdown.named(info))
     }
 
-    private fun closes(line: String, fence: Fence): Boolean {
+    fun closes(line: String, fence: Fence): Boolean {
         val text = line.trim()
         return text.length >= fence.length && text.all { it == fence.char }
     }
@@ -284,10 +362,11 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             next++
         }
         val said = written.substring(2, written.length - 2).trim()
-        return if (said.isEmpty()) null else MdBlock.Formula(said, written.toString()) to next
+        // `\[!NOTE\]` is the mark of a remark, written so that it is none.
+        return if (said.isEmpty() || pair == 1 && Remark.marked("[$said]") != null) null else MdBlock.Formula(said, written.toString()) to next
     }
 
-    private fun heading(text: String): Pair<Int, String>? {
+    fun heading(text: String): Pair<Int, String>? {
         val level = text.takeWhile { it == '#' }.length
         if (level !in 1..6 || (text.length > level && text[level] != ' ' && text[level] != '\t')) return null
         var words = text.substring(level).trim()
@@ -300,7 +379,8 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         return level to words
     }
 
-    private fun rule(text: String): Boolean {
+    fun rule(text: String): Boolean {
+        if (text.startsWith("<")) return text.trim().lowercase() in RULES
         val marks = text.filter { it != ' ' && it != '\t' }
         return marks.length >= 3 && marks[0] in "-*_" && marks.all { it == marks[0] }
     }
@@ -320,15 +400,20 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
             inner.add(if (rest.startsWith(" ")) rest.substring(1) else if (rest.startsWith("\t")) ChatMarkdown.dedent(rest, 1) else rest)
             j++
         }
-        val held = Blocks(inner, open && j == n, depth + 1, above + start)
-        out.add(MdBlock.Quote(held.read()))
+        val streams = open && j == n
+        val marked = inner.indexOfFirst { !ChatMarkdown.blank(it) }
+        val remark = if (marked < 0) null else Remark.marked(inner[marked])
+        // Its mark is not shown, nor while it is being written.
+        val skips = if (remark != null) marked + 1 else if (streams && marked >= 0 && marked == inner.lastIndex && Remark.half(inner[marked])) inner.size else 0
+        val held = Blocks(inner.drop(skips), streams, depth + 1, above + start + skips)
+        out.add(if (remark == null) MdBlock.Quote(held.read()) else MdBlock.Callout(remark, held.read()))
         inside = MdPlace(above + start + 1, above + j, held.places)
         return j
     }
 
     // Lists.
 
-    private class Mark(
+    class Mark(
         val ordered: Boolean,
         val number: Int,
         /** Columns before the mark, and where its content starts. */
@@ -340,7 +425,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         val text: Boolean,
     )
 
-    private fun mark(line: String): Mark? {
+    fun mark(line: String): Mark? {
         val at = ChatMarkdown.indent(line)
         if (at > 3) return null
         val text = ChatMarkdown.dedent(line, at)
@@ -399,7 +484,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         if (indent > 3) return false
         val text = ChatMarkdown.dedent(line, indent)
         return fence(text) != null || formula(j) != null || heading(text) != null || rule(text) ||
-            (nests && (text.startsWith(">") || mark(line) != null))
+            (nests && (text.startsWith(">") || mark(line) != null || apart(line)))
     }
 
     private fun list(start: Int, first: Mark): Int {
@@ -538,6 +623,27 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
         return j
     }
 
+    /** The table that begins on a line as a person typed it: as wide as its longest row, so that nothing of it is left out. */
+    fun typedTable(start: Int): Pair<MdBlock.Table, Int>? {
+        if (!tableAt(start)) return null
+        val head = cells(lines[start])
+        val align = delimiter(lines[start + 1], head.size) ?: return null
+        val rows = ArrayList<List<Cell>>()
+        var wide = head.size
+        var real = 0
+        var j = start + 2
+        while (j < n && !ChatMarkdown.blank(lines[j]) && hasPipe(lines[j])) {
+            val row = cells(lines[j])
+            real += row.size
+            if (maxOf(wide, row.size).toLong() * (rows.size + 1) - real > MOST_GIVEN) break
+            wide = maxOf(wide, row.size)
+            rows += row
+            j++
+        }
+        fun whole(row: List<Cell>) = List(wide) { at -> row.getOrNull(at)?.let { ChatTyped.spans(it.text) }.orEmpty() }
+        return MdBlock.Table(align + List(wide - head.size) { "none" }, whole(head), rows.map(::whole)) to j
+    }
+
     /** While it streams: a last line that starts with |, with or without a last
      * line of only | - : under it, is the head of a table with no rows yet. */
     private fun openHead(i: Int): Boolean {
@@ -558,7 +664,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int,
 
 /** Where what begins at each letter of src[from, to) ends, [to] where it does not: found once for all of them,
  * from the last to the first, so that a text of many marks that close nothing is read in a time in step with its length. */
-private class Ends(private val src: String, private val from: Int, private val to: Int, private val formulas: IntArray? = null) {
+internal class Ends(private val src: String, private val from: Int, private val to: Int, private val formulas: IntArray? = null) {
     /** A place for each letter, and [to] past the last. */
     inner class Places {
         private val places = IntArray(to - from + 2) { to }
@@ -668,7 +774,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
 
     fun read(): List<MdSpan> {
         parse(0, src.length, Style(), links = true, depth = 0)
-        return merge(out)
+        return merged(out)
     }
 
     private data class Style(
@@ -678,17 +784,29 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
         val code: Boolean = false,
         val link: String? = null,
         val picture: Boolean = false,
+        val sub: Boolean = false,
+        val sup: Boolean = false,
+        val under: Boolean = false,
+        val mark: Boolean = false,
+        val small: Boolean = false,
     )
 
     private fun Style.tagged(tag: String) = when (tag) {
-        "b", "strong" -> copy(bold = true)
-        "i", "em" -> copy(italic = true)
-        "s", "del" -> copy(strike = true)
+        "b", "strong", "h1", "h2", "h3", "h4", "h5", "h6" -> copy(bold = true)
+        "i", "em", "cite", "dfn", "var" -> copy(italic = true)
+        "s", "strike", "del" -> copy(strike = true)
+        "u", "ins" -> copy(under = true)
+        "sub" -> copy(sub = true)
+        "sup" -> copy(sup = true)
+        "mark" -> copy(mark = true)
+        "small" -> copy(small = true)
         else -> copy(code = true)
     }
 
     /** Whether what a text that streams ends with, from the `<` at [at] on, is a tag half written. */
     private fun halfTag(at: Int, end: Int): Boolean {
+        // A link or a picture before its `>`.
+        if ((src.startsWith("a ", at + 1, ignoreCase = true) || src.startsWith("img ", at + 1, ignoreCase = true)) && src.indexOf('>', at) < 0) return true
         if (end - at > LONGEST_HALF + 2) return false
         val written = src.substring(at + 1, end).lowercase().removePrefix("/")
         return HALVES.any { it.startsWith(written) }
@@ -696,8 +814,11 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
 
     private fun emit(text: CharSequence, style: Style) {
         if (text.isEmpty()) return
-        out.add(MdSpan(text.toString(), style.bold, style.italic, style.strike, style.code, style.link, picture = style.picture))
+        out.add(span(text.toString(), style))
     }
+
+    private fun span(text: String, style: Style) = MdSpan(text, style.bold, style.italic, style.strike, style.code, style.link, picture = style.picture, sub = style.sub, sup = style.sup,
+        under = style.under, mark = style.mark, small = style.small)
 
     private fun isPunct(c: Char) = c.code in 33..47 || c.code in 58..64 || c.code in 91..96 || c.code in 123..126
     private fun word(c: Char) = c.isLetterOrDigit()
@@ -729,23 +850,35 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                 val past = ends.code[i]
                 if (past > i + run) {
                     emit(text, style); text.clear()
-                    emit(codeText(src.substring(i + run, past - run)), style.copy(code = true))
+                    emit(codeWords(src.substring(i + run, past - run)), style.copy(code = true))
                     i = past
                     continue
                 }
                 if (openEnd) {
                     // Unclosed while it streams: code to the end; marks at the very end are not drawn.
                     emit(text, style); text.clear()
-                    emit(codeText(src.substring(i + run, end)), style.copy(code = true))
+                    emit(codeWords(src.substring(i + run, end)), style.copy(code = true))
                     return
                 }
                 text.append(src, i, i + run)
                 i += run
                 continue
             }
+            if (links && nests && c == '[' && i + 1 < end && src[i + 1] == '^') {
+                val close = ends.label[i + 1]
+                if (close < end && MdNotes.isName(src.subSequence(i + 2, close)) && linkAt(src, i, end, ends) == null) {
+                    emit(text, style); text.clear()
+                    val name = src.substring(i + 2, close)
+                    out.add(span(name, style.copy(link = MdNotes.TO + name)).copy(note = true))
+                    i = close + 1
+                    continue
+                }
+                // One that is being written.
+                if (openEnd && (i + 2 == end || MdNotes.isName(src.subSequence(i + 2, end)))) break
+            }
             if (links && nests && (c == '[' || (c == '!' && i + 1 < end && src[i + 1] == '['))) {
                 val image = c == '!'
-                val link = link(if (image) i + 1 else i, end, ends)
+                val link = linkAt(src, if (image) i + 1 else i, end, ends)
                 if (link != null) {
                     emit(text, style); text.clear()
                     val (labelEnd, target, after) = link
@@ -766,7 +899,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
             }
             // A badge in a link: its words stand for it, and lead where the link does.
             if (!links && nests && c == '!' && i + 1 < end && src[i + 1] == '[') {
-                val badge = link(i + 1, end, ends)
+                val badge = linkAt(src, i + 1, end, ends)
                 if (badge != null) {
                     emit(text, style); text.clear()
                     emit(src.substring(i + 2, badge.first).trim().ifEmpty { placeOf(style.link.orEmpty()) }, style)
@@ -806,6 +939,27 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                         continue
                     }
                 }
+                val image = MdTag.said(src, i, end, "img")
+                val shown = image?.let { MdTag.target(it.first["src"]) }
+                if (image != null && shown != null) {
+                    emit(text, style); text.clear()
+                    // In a link it is the words of that.
+                    val words = image.first["alt"].orEmpty().ifEmpty { shown }
+                    emit(words, if (links) style.copy(link = shown, picture = true) else style)
+                    i = image.second
+                    continue
+                }
+                val way = if (links) MdTag.said(src, i, end, "a") else null
+                val leads = way?.let { MdTag.target(it.first["href"]) }
+                if (way != null && leads != null) {
+                    val close = ends.closing("a")[way.second]
+                    if (close < end || openEnd) {
+                        emit(text, style); text.clear()
+                        parse(way.second, close, style.copy(link = leads), links = false, depth = depth + 1)
+                        i = if (close < end) close + 4 else end
+                        continue
+                    }
+                }
                 val tag = TAGS.firstOrNull { stands("<$it>") }
                 if (tag != null) {
                     val from = i + tag.length + 2
@@ -819,7 +973,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                 }
             }
             if (links && (c == 'h') && (i == 0 || !word(src[i - 1]))) {
-                val address = address(i, end)
+                val address = addressEnd(src, i, end)?.let { src.substring(i, it) }
                 if (address != null) {
                     emit(text, style); text.clear()
                     emit(address, style.copy(link = address))
@@ -870,74 +1024,11 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
         return j - at
     }
 
-    private fun codeText(raw: String): String {
-        val text = raw.replace('\n', ' ')
-        return if (text.length >= 2 && text.startsWith(" ") && text.endsWith(" ") && text.isNotBlank()) text.substring(1, text.length - 1)
-        else text
-    }
-
-    /** `[label](target "title")`: the label's end, the target, and the index after it. */
-    private fun link(open: Int, end: Int, ends: Ends): Triple<Int, String, Int>? {
-        val close = ends.label[open + 1]
-        if (close + 1 >= end || src[close + 1] != '(') return null
-        var j = ends.written[close + 2]
-        val angled = j < end && src[j] == '<'
-        val first = if (angled) j + 1 else j
-        val last = if (angled) ends.angle[first] else ends.target[first]
-        if (angled && (last == end || src[last] == '\n')) return null
-        j = ends.written[if (angled) last + 1 else last]
-        if (j < end && (src[j] == '"' || src[j] == '\'')) {
-            val stop = (if (src[j] == '"') ends.quotes else ends.quote)[j + 1]
-            if (stop == end) return null
-            j = ends.written[stop + 1]
-        }
-        if (j >= end || src[j] != ')') return null
-        return Triple(close, src.substring(first, last), j + 1)
-    }
-
     /** A link that runs into the end: its label or its target has not ended. */
     private fun unended(open: Int, end: Int, ends: Ends): Boolean {
         val close = ends.label[open + 1]
         if (close + 1 >= end) return true
         return src[close + 1] == '(' && ends.round[close + 2] == end
-    }
-
-    /** A bare http:// or https:// address at [at], without what ends a sentence after it. */
-    private fun address(at: Int, end: Int): String? {
-        val scheme = when {
-            src.startsWith("https://", at) -> 8
-            src.startsWith("http://", at) -> 7
-            else -> return null
-        }
-        val from = at + scheme
-        var j = from
-        // The ) in it that it did not open.
-        var closed = 0
-        while (j < end && !src[j].isWhitespace() && src[j] != '<') {
-            if (src[j] == ')') closed++ else if (src[j] == '(') closed--
-            j++
-        }
-        while (j > from && (src[j - 1] in ".,:;!?'\"*_~" || src[j - 1] == ')' && closed > 0)) {
-            if (src[j - 1] == ')') closed--
-            j--
-        }
-        return if (j > from) src.substring(at, j) else null
-    }
-
-    private fun merge(spans: List<MdSpan>): List<MdSpan> {
-        val merged = ArrayList<MdSpan>()
-        var at = 0
-        while (at < spans.size) {
-            val first = spans[at++]
-            if (at == spans.size || !spans[at].sameStyle(first)) {
-                merged.add(first)
-                continue
-            }
-            val text = StringBuilder(first.text)
-            while (at < spans.size && spans[at].sameStyle(first)) text.append(spans[at++].text)
-            merged.add(first.copy(text = text.toString()))
-        }
-        return merged
     }
 }
 
@@ -1021,3 +1112,69 @@ private class Formulas(private val src: String, private val pipes: Set<Int>) {
 
 /** The host a link leads to, as a person knows it; all of what it is written with where it has none. */
 internal fun placeOf(link: String): String = link.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').removePrefix("www.").ifEmpty { link }
+
+/** What stands in code, as it is read. */
+internal fun codeWords(raw: String): String {
+    val text = raw.replace('\n', ' ')
+    return if (text.length >= 2 && text.startsWith(" ") && text.endsWith(" ") && text.isNotBlank()) text.substring(1, text.length - 1)
+    else text
+}
+
+/** `[label](target "title")`: the label's end, the target, and the index after it. */
+internal fun linkAt(src: String, open: Int, end: Int, ends: Ends): Triple<Int, String, Int>? {
+    val close = ends.label[open + 1]
+    if (close + 1 >= end || src[close + 1] != '(') return null
+    var j = ends.written[close + 2]
+    val angled = j < end && src[j] == '<'
+    val first = if (angled) j + 1 else j
+    val last = if (angled) ends.angle[first] else ends.target[first]
+    if (angled && (last == end || src[last] == '\n')) return null
+    j = ends.written[if (angled) last + 1 else last]
+    if (j < end && (src[j] == '"' || src[j] == '\'')) {
+        val stop = (if (src[j] == '"') ends.quotes else ends.quote)[j + 1]
+        if (stop == end) return null
+        j = ends.written[stop + 1]
+    }
+    if (j >= end || src[j] != ')') return null
+    return Triple(close, src.substring(first, last), j + 1)
+}
+
+/** Where a bare address ends that begins [at] a letter: up to a space or <, without the signs of the sentence it is in. */
+internal fun addressEnd(src: String, at: Int, end: Int): Int? {
+    if (at > 0 && src[at - 1].isLetterOrDigit()) return null
+    val scheme = when {
+        src.startsWith("https://", at) -> 8
+        src.startsWith("http://", at) -> 7
+        else -> return null
+    }
+    val from = at + scheme
+    var j = from
+    // The ) in it that it did not open.
+    var closed = 0
+    while (j < end && !src[j].isWhitespace() && src[j] != '<') {
+        if (src[j] == ')') closed++ else if (src[j] == '(') closed--
+        j++
+    }
+    while (j > from && (src[j - 1] in ".,:;!?'\"*_~" || src[j - 1] == ')' && closed > 0)) {
+        if (src[j - 1] == ')') closed--
+        j--
+    }
+    return if (j > from) j else null
+}
+
+/** These, with those that are read as one as one. */
+internal fun merged(spans: List<MdSpan>): List<MdSpan> {
+    val merged = ArrayList<MdSpan>()
+    var at = 0
+    while (at < spans.size) {
+        val first = spans[at++]
+        if (at == spans.size || !spans[at].sameStyle(first)) {
+            merged.add(first)
+            continue
+        }
+        val text = StringBuilder(first.text)
+        while (at < spans.size && spans[at].sameStyle(first)) text.append(spans[at++].text)
+        merged.add(first.copy(text = text.toString()))
+    }
+    return merged
+}

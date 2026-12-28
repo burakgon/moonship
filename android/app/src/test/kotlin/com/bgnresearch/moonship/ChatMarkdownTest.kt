@@ -18,6 +18,8 @@ class ChatMarkdownTest {
             if (s.code) put("code", true)
             if (s.link != null) put("link", s.link)
             if (s.formula != null) put("formula", s.formula)
+            for ((name, has) in listOf("sub" to s.sub, "sup" to s.sup, "under" to s.under, "mark" to s.mark, "small" to s.small, "note" to s.note)) if (has) put(name, true)
+            if (s.note) remove("link")
         })
     }
 
@@ -34,10 +36,14 @@ class ChatMarkdownTest {
                 put("items", JSONArray().apply {
                     for (item in b.items) put(JSONObject().apply {
                         if (item.check != null) put("check", item.check)
+                        if (item.mark.isNotEmpty()) put("mark", item.mark)
                         put("blocks", json(item.blocks, drawn))
                     })
                 })
             }
+            is MdBlock.Callout -> JSONObject().put("kind", "callout").put("of", b.of.said).put("blocks", json(b.blocks, drawn))
+            is MdBlock.Folded -> JSONObject().put("kind", "folded").apply { if (b.title.isNotEmpty()) put("title", spans(b.title)); if (b.open) put("open", true) }.put("blocks", json(b.blocks, drawn))
+            is MdBlock.Notes -> JSONObject().put("kind", "notes").put("notes", JSONArray().apply { b.notes.forEach { put(JSONObject().put("name", it.name).put("blocks", json(it.blocks, drawn))) } })
             MdBlock.Rule -> JSONObject().put("kind", "rule")
             is MdBlock.Page -> JSONObject().put("kind", "page").put("file", b.page.file)
             is MdBlock.Table -> JSONObject().put("kind", "table").put("align", JSONArray(b.align))
@@ -57,13 +63,16 @@ class ChatMarkdownTest {
     @Test fun everySharedCaseReadsAsItsBlocks() = readsAll("cases", 99)
     @Test fun everySharedCaseOfWhatIsDrawnReadsAsItsBlocks() = readsAll("drawn", 39)
 
+    @Test fun everySharedCaseOfWhatStandsApartReadsAsItsBlocks() = readsAll("more", 48)
+    @Test fun everySharedCaseOfWhatAPersonTypedReadsAsItsBlocks() = readsAll("typed", 19)
+
     private fun readsAll(list: String, least: Int) {
         val all = JSONObject(cases.readText()).getJSONArray(list)
         assertTrue(all.length() >= least)
         val wrong = ArrayList<String>()
         for (i in 0 until all.length()) {
             val case = all.getJSONObject(i)
-            val got = json(ChatMarkdown.read(case.getString("md"), case.optBoolean("open")), drawn = list == "drawn")
+            val got = json(if (list == "typed") ChatTyped.read(case.getString("md")) else ChatMarkdown.read(case.getString("md"), case.optBoolean("open")), drawn = list == "drawn")
             val expected = case.getJSONArray("blocks")
             if (plain(expected) != plain(got)) wrong.add("${case.getString("name")}\n  md:   ${JSONObject.quote(case.getString("md"))}\n  want: $expected\n  got:  $got")
         }
@@ -87,10 +96,13 @@ class ChatMarkdownTest {
             many("<a"), many("<a", last = ">"), many("<ab:"), many("http://"), many(")", "https://x"), many("(", "https://x"),
             many("\\[x\n", last = "\\]"), many("\\[x\n", "- x\n", "\\]"), many("> > > \\[x\n", last = "> > > \\]"), many("\\[x\n"), many("$\$x\n", last = "$$"), many("$$\n"),
             many("- \\[x\n"), many("$"), many("\$5 "), many("$\$a "), many("\\(a "), many("\\("), many("\\( \\) "), many("*\\(*\\) "),
+            many("[^1]: a\n"), many("[^"), many("[^a] "), many("<details>\n"), many("<details><summary>"), many("★ Insight ─────\n"), many("> [!NOTE]\n> "), many("<a href='"), many("<img src=\"a\" "),
+            many("<a b"), many("<sub>"), many("*a* "), many("~~a"), many("[a](b) "), many("/a/b.c "),
             many("\\(", "|a|\n|-|\n|", "\\|\\)|"), many("\$a\\|", "|a|\n|-|\n|"), many("\$a\$ "),
         )
         for (text in texts) for (open in listOf(false, true)) {
             val began = System.nanoTime()
+            if (open) ChatTyped.read(text)
             ChatMarkdown.read(text, open)
             val took = (System.nanoTime() - began) / 1_000_000
             assertTrue("$took ms: ${JSONObject.quote(text.take(24))} … ${JSONObject.quote(text.takeLast(8))}, open: $open", took < 2_000)

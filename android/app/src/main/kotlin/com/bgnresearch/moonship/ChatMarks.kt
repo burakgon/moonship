@@ -48,8 +48,13 @@ internal data class ChatPiece(
                 is MdBlock.Code -> listOf(ChatPiece(here, tabbed(block.text), tabs = block.text.takeIf { '\t' in it }))
                 is MdBlock.Formula -> listOf(ChatPiece(here, block.written))
                 is MdBlock.Quote -> of(block.blocks, here, inset)
+                is MdBlock.Callout -> of(block.blocks, here, inset)
+                is MdBlock.Folded -> (if (block.title.isEmpty()) emptyList() else listOf(ChatPiece(here + 0, block.title.words, inset))) + of(block.blocks, here + 1, inset)
+                is MdBlock.Notes -> block.notes.flatMapIndexed { number, note ->
+                    of(note.blocks, here + number, inset).mapIndexed { first, piece -> if (first > 0) piece else piece.copy(lead = "$inset[^${note.name}]: ", gap = if (number > 0) LINE else piece.gap) }
+                }
                 is MdBlock.Listing -> block.items.flatMapIndexed { number, item ->
-                    val mark = if (block.ordered) "${block.start + number}. " else "- "
+                    val mark = if (item.mark.isNotEmpty()) item.mark + " " else if (block.ordered) "${block.start + number}. " else "- "
                     val check = when (item.check) { null -> ""; true -> "[x] "; false -> "[ ] " }
                     of(item.blocks, here + number, inset + " ".repeat(mark.length)).mapIndexed { first, piece ->
                         // The first item of a list in another follows what that one says.

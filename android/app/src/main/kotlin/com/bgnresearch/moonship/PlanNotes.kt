@@ -90,6 +90,9 @@ internal class PlanLines(
         fun starts(blocks: List<MdBlock>, places: List<MdPlace>): List<Int> = blocks.zip(places).flatMap { (block, place) ->
             when (block) {
                 is MdBlock.Quote -> starts(block.blocks, place.blocks)
+                is MdBlock.Callout -> starts(block.blocks, place.blocks)
+                is MdBlock.Folded -> starts(block.blocks, place.blocks)
+                is MdBlock.Notes -> block.notes.zip(place.items).flatMap { (note, inside) -> starts(note.blocks, inside.blocks) }
                 is MdBlock.Listing -> block.items.zip(place.items).flatMap { (item, inside) -> starts(item.blocks, inside.blocks) }
                 else -> listOf(place.from)
             }

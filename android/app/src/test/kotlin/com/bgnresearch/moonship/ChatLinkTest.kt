@@ -19,8 +19,8 @@ class ChatLinkTest {
             when (block) {
                 is MdBlock.Paragraph -> block.spans
                 is MdBlock.Heading -> block.spans
-                is MdBlock.Quote -> spans(block.blocks)
-                is MdBlock.Listing -> block.items.flatMap { spans(it.blocks) }
+                is MdBlock.Folded -> block.title + spans(block.blocks)
+                is MdBlock.Quote, is MdBlock.Callout, is MdBlock.Listing, is MdBlock.Notes -> spans(block.inside.map { it.second })
                 is MdBlock.Table -> (block.head + block.rows.flatten()).flatten()
                 is MdBlock.Code, is MdBlock.Formula, MdBlock.Rule, is MdBlock.Page -> emptyList()
             }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What stands apart in an answer: remarks, parts that fold, and the notes at its foot. -->
+    <string name="remark_note">Not</string>
+    <string name="remark_tip">İpucu</string>
+    <string name="remark_important">Önemli</string>
+    <string name="remark_warning">Uyarı</string>
+    <string name="remark_caution">Dikkat</string>
+    <string name="remark_insight">Öğrenilen</string>
+    <string name="fold_details">Ayrıntılar</string>
+    <string name="fold_open">Açık</string>
+    <string name="fold_shut">Kapalı</string>
+    <string name="note_named">Not %1$s</string>
+</resources>

@@ -27,9 +27,7 @@ internal data class AskedWords(
         private fun tables(blocks: List<MdBlock>): List<MdBlock.Table> = blocks.flatMap { block ->
             when (block) {
                 is MdBlock.Table -> listOf(block)
-                is MdBlock.Quote -> tables(block.blocks)
-                is MdBlock.Listing -> block.items.flatMap { tables(it.blocks) }
-                else -> emptyList()
+                else -> tables(block.inside.map { it.second })
             }
         }
     }
