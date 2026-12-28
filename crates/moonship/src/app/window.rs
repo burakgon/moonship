@@ -47,6 +47,7 @@ mod of_message;
 mod projects_page;
 mod usage_popover;
 mod awake_card;
+mod abreast;
 mod resuming;
 mod upkeep;
 mod removing;
@@ -649,6 +650,8 @@ fn open(
         projects_page: None,
         usage_popover: None,
         awake_card: None,
+        comparing: None,
+        kept_one: Vec::new(),
         desk: Default::default(),
         tidying: Default::default(),
         sought: None,
@@ -1403,6 +1406,10 @@ pub(super) struct Viewer {
     usage_popover: Option<super::agents::usage::Popover>,
     /// The keep-awake card over the cup (0.31).
     awake_card: Option<awake_card::Awaking>,
+    /// What several agents made of one task, beside each other, and those
+    /// their computers were told to keep.
+    comparing: Option<abreast::Comparing>,
+    kept_one: Vec<abreast::Kept>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
     /// What is done to keep the list tidy, and the bell's list.
@@ -1837,6 +1844,7 @@ impl Viewer {
         self.tend_foot_end(view, became_key);
         self.tend_usage();
         self.tend_awake();
+        self.tend_abreast(view);
         self.tend_tidy(view);
         self.tend_talked(view);
         self.tend_names(view);
@@ -2303,6 +2311,8 @@ impl Viewer {
                     self.put_to_sleep(view, &[agent], true);
                 }
                 super::talk::Want::BringBack(id) => self.bring_back(view, id),
+                super::talk::Want::Compare(id) => self.compare(view, id),
+                super::talk::Want::KeepOne(id) => self.keep_this_one(view, id),
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
@@ -2422,7 +2432,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.recents_input(view, &event) || self.list_takes(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.recents_input(view, &event) || self.list_takes(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.compare_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -3585,6 +3595,7 @@ impl Viewer {
         self.pulls_page = None;
         self.usage_popover = None;
         self.awake_card = None;
+        self.comparing = None;
         self.computers = None;
         self.notes = None;
         self.set_aside();
@@ -4332,6 +4343,7 @@ impl Viewer {
         rows.push_str(&self.describe_mcp_page());
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_awake());
+        rows.push_str(&self.describe_compare());
         rows.push_str(&self.describe_tidy());
         // What waits under Settings or a page of the middle is not in sight.
         let middle = self.screen.is_some() || self.middle_open();
@@ -4816,6 +4828,7 @@ impl Viewer {
         }
         self.draw_usage(&mut over);
         self.draw_awake(&mut over);
+        self.draw_compare(&mut over);
         self.draw_tidy(view, &mut over);
         self.draw_allowing(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }

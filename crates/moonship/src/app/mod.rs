@@ -22,6 +22,7 @@ mod picker;
 mod recents;
 pub mod renderer;
 mod card;
+mod compare;
 mod changes;
 mod finder;
 mod folders;

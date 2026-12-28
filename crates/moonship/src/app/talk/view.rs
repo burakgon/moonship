@@ -457,6 +457,9 @@ pub struct Talk {
     pub(super) can_sleep: bool,
     /// What the agent says of itself stands whole, one under another.
     pub(super) says_all: bool,
+    /// How many other agents were given the same task, each in a workspace
+    /// of its own, until the person chose among them.
+    pub(super) abreast: usize,
     /// Codex is still to be told whether it may run Moonship's hook, and no
     /// chat said so before.
     pub(super) unapproved: bool,
@@ -683,6 +686,10 @@ pub enum Want {
     Talked(super::pills::Talked, Rect),
     /// The row of this conversation back into the list.
     BringBack(u32),
+    /// What the agents that were given the same task as this conversation made
+    /// of it, beside each other; or the work of this one is to be kept (0.53).
+    Compare(u32),
+    KeepOne(u32),
     /// Something in the chat that is talked into waits for the words: talking
     /// ends (0.51).
     EndsSaying,
@@ -795,6 +802,7 @@ impl Talk {
             put_away: None,
             can_sleep: false,
             says_all: false,
+            abreast: 0,
             unapproved: false,
             notices_said: vec![],
             hover: None,

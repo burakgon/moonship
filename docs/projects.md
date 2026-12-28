@@ -320,6 +320,14 @@ The card asks three things: what is to be done, who does it, and where.
   if you wrote nothing else there. It needs a project with Git and a first
   commit, and Moonship 0.52 on its computer. Where it can’t be, the row says why
   with the pointer on it.
+- **Which of them to keep** (0.53). Over the field of each of those chats stands
+  “3 others work on this”. **Compare** shows them side by side: how many lines
+  and files each changed, its last answer whole, and the last tests it ran with
+  how they ended. From there you go into the chat of any of them or into its
+  changes. **Keep This One** first names what the others hold, uncommitted files
+  and commits that are nowhere else, and asks once. Then they are put away as
+  any workspace is: nothing of theirs is lost, and **Undo** brings them back.
+  **Keep All** ends the comparing, and each goes on as work of its own.
 - **Where it goes.** The two places stand at the foot of the card, each with
   what happens to your files. **Project Folder** is the project’s own folder,
   with your files as they are: “On main, with your 3 uncommitted files”. Work

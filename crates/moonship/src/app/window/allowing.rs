@@ -216,6 +216,7 @@ impl Viewer {
             || self.bell_open()
             || self.usage_popover.is_some()
             || self.awake_card.is_some()
+            || self.comparing.is_some()
             || self.browser_card_open()
             || self.agents_card.as_ref().is_some_and(|card| card.inside.is_none())
             || self.projects_page.as_ref().is_some_and(|page| page.inside.is_none())

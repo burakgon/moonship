@@ -76,6 +76,9 @@ pub(super) enum Matter {
     /// What is written in the chat of a Terminal that goes on elsewhere is to
     /// be sent there all the same; or the `other` one is to be opened.
     SendHere { route: Connection, terminal: u32, after: bool, other: bool },
+    /// The work of one of several agents on a task is to be kept, and the
+    /// others go out of the list.
+    Keep(super::abreast::Keeping),
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -354,6 +357,7 @@ impl Viewer {
             }
             Matter::Form { id, chat } => self.stop_for_form(view, id, chat),
             Matter::Delete(deletion) => self.delete_now(view, deletion, question),
+            Matter::Keep(keeping) => self.keep_now(view, keeping),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),

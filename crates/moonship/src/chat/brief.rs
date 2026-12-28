@@ -24,6 +24,8 @@ const LINE: usize = 240;
 /// files that one changed.
 const STEPS: usize = 40;
 const NAMED: usize = 12;
+/// The most of its last answer that is told beside a brief.
+const LAST_WORDS: usize = 4 << 10;
 
 /// One part of what was said: a message of the person's, what the agent
 /// answered to it and what it did.
@@ -96,7 +98,23 @@ pub fn told(whole: &Whole, since: bool) -> Result<J, String> {
     if let Some(branch) = from.and_then(|from| from.str("branch")) {
         told.set("branch", branch);
     }
+    told.set("last", last(&whole.items));
     Ok(told)
+}
+
+/// What came of a conversation, for a person who holds it against others
+/// (0.53): what its agent said last, and how the tests and checks ended that
+/// ran last, with whether they are good.
+fn last(items: &[J]) -> J {
+    let (all, _) = parts(items);
+    let answer = all.iter().rev().map(|said| said.answered.trim()).find(|answer| !answer.is_empty()).unwrap_or_default();
+    let ran = items.iter().rev().filter(|item| item.str("kind") == Some("turn") && item.get("in").is_none()).filter_map(|turn| turn.get("ran")).find(|ran| outcome(ran).is_some());
+    let mut told = J::obj().with("answer", cut(answer, LAST_WORDS));
+    if let Some(ran) = ran {
+        told.set("ran", ran::words(ran).unwrap_or_default());
+        told.set("well", ran.str("line") == Some("passed"));
+    }
+    told
 }
 
 /// The brief of the conversation in `items` with the same agent, where it goes
@@ -550,8 +568,31 @@ mod tests {
         // All of it is what another agent goes on from.
         let all = told(&whole(fork, &said), false).unwrap();
         assert!(all.num("turns") == Some(2.0) && all.str("text").unwrap().contains("The person:\n\nThe parser drops the last line.\n"), "{all:?}");
+        assert_eq!(all.get("last"), Some(&item(r#"{"answer":"That is slower."}"#)));
         // Nothing was said in it, and one that is no copy.
         assert_eq!(told(&whole(fork, &[]), true), Err("Nothing was said in it yet.".to_owned()));
         assert_eq!(told(&whole(r#"{"agent":"claude"}"#, &said), true), Err("This conversation did not begin from another one.".to_owned()));
+    }
+
+    #[test]
+    fn beside_a_brief_stands_what_was_said_last_and_how_the_last_tests_ended() {
+        let told = |lines: &[&str]| last(&lines.iter().map(|line| item(line)).collect::<Vec<_>>());
+        let mut lines = vec![
+            r#"{"id":"u1","kind":"user","text":"Mend it"}"#,
+            r#"{"id":"t1","kind":"turn","end":"done","ran":{"line":"failed","about":"tests","n":2,"of":14}}"#,
+            r#"{"id":"a1","kind":"text","turn":"t1","text":"Two still fail."}"#,
+        ];
+        assert_eq!(told(&lines), item(r#"{"answer":"Two still fail.","ran":"2 of 14 tests failed","well":false}"#));
+        lines.extend([
+            r#"{"id":"u2","kind":"user","text":"Go on"}"#,
+            r#"{"id":"t2","kind":"turn","end":"done","ran":{"line":"passed","about":"tests","n":14}}"#,
+            r#"{"id":"a2","kind":"text","turn":"t2","text":"All pass."}"#,
+            // Commands that are no tests say nothing of them, and what is
+            // answered now has no words yet.
+            r#"{"id":"u3","kind":"user","text":"Commit it"}"#,
+            r#"{"id":"t3","kind":"turn","ran":{"line":"commands","n":1}}"#,
+        ]);
+        assert_eq!(told(&lines), item(r#"{"answer":"All pass.","ran":"14 tests passed","well":true}"#));
+        assert_eq!(told(&[]), item(r#"{"answer":""}"#));
     }
 }

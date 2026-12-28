@@ -176,6 +176,9 @@ pub(super) enum Back {
     /// A repository that was put into a project there leaves it, or one that
     /// was taken out goes in again.
     Repository(String, super::repositories::What),
+    /// The one of several agents on a task whose work was kept, by its
+    /// workspace, and what brings the others back into the list.
+    Kept(Connection, String, Asks),
 }
 
 /// Whether a command puts away the row in front, or marks it otherwise: with
@@ -864,6 +867,7 @@ impl Viewer {
                 }
                 Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
                 Back::Repository(computer, what) => self.repository_back(view, &computer, what),
+                Back::Kept(route, id, asks) => self.keep_back(view, route, id, asks),
             }
             view.request_frame();
             return true;

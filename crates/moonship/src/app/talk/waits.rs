@@ -227,4 +227,22 @@ mod tests {
         hears(&mut talk, &[format!(r#"{{"re":"{}","error":"Moonship did not answer. Try again."}}"#, asked[0].0)]);
         assert_eq!(says(&mut talk, 700), ["Moonship did not answer. Try again.", "Waits for you: Do thing 2", "Waits for you: Do thing 1"]);
     }
+
+    /// Who has the same task stands over all else that is told there.
+    #[test]
+    fn that_others_work_on_this_is_said_over_the_rest_with_what_leads_to_them() {
+        let mut talk = chat();
+        hears(&mut talk, &[told(1)]);
+        talk.abreast = 3;
+        let (said, words) = drawn(&mut talk, 700);
+        assert_eq!(said.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["3 others work on this", "Waits for you: Do thing 1"]);
+        assert!(["Compare", "Keep This One"].iter().all(|word| words.iter().any(|drawn| drawn == word)), "{words:?}");
+        talk.dock_press(Press::Compare);
+        talk.dock_press(Press::KeepOne);
+        assert!(matches!(talk.wants.as_slice(), [Want::Compare(_), Want::KeepOne(_)]));
+        talk.abreast = 1;
+        assert_eq!(says(&mut talk, 700)[0], "1 other works on this");
+        talk.abreast = 0;
+        assert_eq!(says(&mut talk, 700), ["Waits for you: Do thing 1"]);
+    }
 }

@@ -17,6 +17,7 @@ mod turned;
 mod unread;
 mod moves;
 pub use moves::{THERE, To};
+mod abreast;
 mod actions;
 mod asleep;
 pub use asleep::Slept;

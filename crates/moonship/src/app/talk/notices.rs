@@ -39,6 +39,7 @@ const LINES: usize = 8;
 /// What a notice tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
+    Abreast,
     PutAway,
     SignIn,
     Hook,
@@ -68,6 +69,7 @@ impl Of {
     /// Its name, for the description.
     fn name(self) -> &'static str {
         match self {
+            Of::Abreast => "abreast",
             Of::PutAway => "put-away",
             Of::SignIn => "sign-in",
             Of::Hook => "hook",
@@ -154,6 +156,9 @@ impl Talk {
     /// The notices that hold now, from the top.
     fn notices_of(&self) -> Vec<Of> {
         let mut of = vec![];
+        if self.abreast > 0 {
+            of.push(Of::Abreast);
+        }
         // Its row comes back by itself for much of what an agent does: what
         // is said of it is for one at rest.
         if self.put_away.is_some() && !self.working() {
@@ -315,6 +320,16 @@ impl Talk {
             let r = Rect { x: column.x, y: y - px(GAP + page::NOTICE), width: column.width, height: px(page::NOTICE) };
             y = r.y;
             match of {
+                Of::Abreast => {
+                    let words = if self.abreast == 1 { "1 other works on this".to_owned() } else { format!("{} others work on this", self.abreast) };
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Fork), words: &words, buttons: &["Compare", "Keep This One"], boxed: true };
+                    let laid = page::notice_at(r, &n, scale);
+                    let presses = [Press::Compare, Press::KeepOne];
+                    let lit = Lit::hover(presses.iter().position(|press| self.dock_hover.as_ref() == Some(press)).map(Part::NoticeButton));
+                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    self.dock_hits.extend(presses.into_iter().enumerate().filter_map(|(n, press)| Some((press, laid.spots.rect(Part::NoticeButton(n))?))));
+                    said.push((of, r, words));
+                }
                 Of::PutAway => {
                     let (words, button) = self.put_away.clone().unwrap_or_default();
                     let icon = if words.starts_with("Snoozed") { Icon::Clock } else { Icon::Complete };
