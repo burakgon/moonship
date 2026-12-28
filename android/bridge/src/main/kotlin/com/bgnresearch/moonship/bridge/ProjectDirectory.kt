@@ -52,6 +52,8 @@ data class WorkspaceInfo(
     val made: List<MadeThere> = emptyList(),
     /** Conversations that came here from none, as long as that can be taken back. */
     val moved: List<MovedThere> = emptyList(),
+    /** Several agents were given one task at once, each in a workspace of its own: all of those have this one word, until a person chose among them (0.53). */
+    val abreast: String? = null,
 ) {
     /** Work here has something to do with Git: its folder is a repository, or holds some. */
     val hasGit get() = git || repositories.isNotEmpty()
@@ -176,6 +178,10 @@ class ProjectListing(
         for (workspace in workspaces) for (id in workspace.terminals) verify(put(id, workspace) == null)
         for (work in temps) for (id in work.terminals) putIfAbsent(id, work.copy(id = ""))
     }
+
+    /** Those that work on the same task as [workspace], in the order they were begun, itself among them; none where it does so alone. */
+    fun abreast(workspace: WorkspaceInfo): List<WorkspaceInfo> =
+        workspace.abreast?.let { key -> workspaces.filter { it.abreast == key } }?.takeIf { it.size > 1 }.orEmpty()
 
     /** The workspace a Terminal is open in; or where that is in no project its folder, which has no id among the [workspaces]. */
     fun workspace(terminal: Int): WorkspaceInfo? = membership[terminal]
@@ -427,6 +433,7 @@ private fun JSONObject.row(temp: Boolean = false): WorkspaceInfo {
         ProjectRepository.list(opt("repositories")), opt("named") == true, temp, temp && opt("general") == true, temp && opt("saved") == true,
         opt("missing") == true, origin("origin"), optJSONArray("remotes").origins(), opt("gone") == true,
         MadeThere.list(opt("made")), MovedThere.list(opt("moved")),
+        (opt("abreast") as? String)?.takeIf { it.isNotEmpty() && it.length <= 128 },
     )
 }
 

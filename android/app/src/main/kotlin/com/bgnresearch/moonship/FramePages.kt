@@ -48,6 +48,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is NewWork -> key(page.draft) { NewWorkScreen(fleet, page) }
         is IntoProject -> IntoProjectScreen(fleet, page)
         is PageLarge -> PageLargeScreen(fleet, page)
+        is AbreastPage -> AbreastScreen(fleet, page)
         is Overlay -> Unit
     }
 }
@@ -122,6 +123,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is NewTab -> host
     is IntoProject -> host
     is PageLarge -> room.host
+    is AbreastPage -> host
     is TaskForm -> host
     is ResumeSheet -> host
     is DeleteWorkspace -> host

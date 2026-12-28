@@ -181,6 +181,11 @@ class ChatState internal constructor(val json: JSONObject) {
 
     /** All of it is on its way to another account or computer (0.52), or its agent asks for that. */
     val carry: ChatCarry? = json.optJSONObject("carry")?.let(ChatCarry::of)
+    /** What extensions that work in the agent say of themselves for now, a line each, in the order they came (0.53). */
+    val status: List<ChatSays> = json.optJSONArray("status").objects().mapNotNull(ChatSays::of).take(12)
+    /** The agent weighs on its computer, which is short of memory (0.53): said once for each time that is. */
+    val memory: ChatWeight? = json.optJSONObject("memory")?.let(ChatWeight::of)
+
     /** Where all of it went on, until a turn begins here after it (0.52). */
     val carried: ChatCarried? = json.optJSONObject("carried")?.let(ChatCarried::of)
 
@@ -570,6 +575,8 @@ class ChatLine(
     suspend fun carry(profile: String, go: Boolean): JSONObject = ask(JSONObject().put("do", "carry").put("profile", profile).apply { if (go) put("go", true) })
     /** It stays here after all; and once more, where it did not get there. */
     suspend fun stays() = press(JSONObject().put("do", "carry").put("stay", true))
+    /** What was said in it, in short; with what the agent said last and how the last tests ended (0.53). Only read. */
+    suspend fun brief(): JSONObject = ask(JSONObject().put("do", "brief"), again = false)
     suspend fun carryAgain() = press(JSONObject().put("do", "carry").put("again", true))
     /** What the agent waited for was done (0.52): a person's word alone. */
     suspend fun waited(id: String) = press(JSONObject().put("do", "waited").put("id", id))

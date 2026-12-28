@@ -91,3 +91,17 @@ fun carryOrder(from: String, terminal: Int, to: String, profile: String?, along:
         if (along.isNotEmpty()) put("private", JSONArray(along))
         if (go) put("go", true)
     }.toString()
+
+/** What an extension in the agent says of itself, in one line; [id] stays while that changes. */
+data class ChatSays(val id: String, val text: String) {
+    internal companion object {
+        fun of(json: JSONObject): ChatSays? = json.written("text").trim().ifEmpty { null }?.let { ChatSays(json.written("id"), it) }
+    }
+}
+
+/** How much memory an agent takes with all it started, where its computer is short of that. */
+data class ChatWeight(val bytes: Long, val text: String) {
+    internal companion object {
+        fun of(json: JSONObject): ChatWeight? = json.written("text").ifEmpty { null }?.let { ChatWeight(json.tally("bytes") ?: 0, it) }
+    }
+}

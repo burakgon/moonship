@@ -264,6 +264,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             WaitsLines(room, line)
             CarryLine(room, line)
             HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }
+            MemoryLine(room, line)
+            AbreastLine(room, line)
+            // What its extensions say of themselves is the quietest of all: it stands where nothing else does.
+            if (over == Over.Nothing && !live && room.quiet) StatusLine(room, line)
         }
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         if (finding == null) TalkLine(talker, margins)

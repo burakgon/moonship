@@ -271,4 +271,26 @@ class ProjectDirectoryTest {
         for (nothing in listOf("", ",\"changed\":null", ",\"changed\":\"3\"", ",\"changed\":-1")) assertNull(nothing, read(nothing).changed)
         assertEquals(listOf("main"), read("").bases.map { it.name })
     }
+
+    /** Those that were given one task know of each other by one word, and one alone is with nobody. */
+    @Test fun whoWorksOnTheSameTaskIsTold() = runBlocking {
+        val asked = mutableListOf<List<String>>()
+        val told = listing.replace("\"issue\":\"\"", "\"issue\":\"\",\"abreast\":\"k1\"")
+        val list = ProjectDirectory { Reply.Text(told) }.list()!!
+        assertEquals(listOf("one", "three"), list.abreast(list.workspaces[0]).map { it.id })
+        assertEquals(emptyList<WorkspaceInfo>(), list.abreast(list.workspaces[1]))
+        assertEquals(emptyList<WorkspaceInfo>(), ProjectListing(list.workspaces.take(2)).abreast(list.workspaces[0]))
+        val directory = ProjectDirectory { asked += it.frame.decodeToString().split('\u0000'); Reply.Text("""{"version":1,"workspaces":[{"id":"one","name":"a","files":2,"added":3,"removed":1},{"id":"three","name":"b"}],"others":["three"]}""") }
+        assertEquals(listOf(AbreastOne("one", "a", AbreastOne.Changed(2, 3, 1)), AbreastOne("three", "b", null)), directory.abreast("one"))
+        assertEquals(listOf("three"), directory.choose("one", AbreastChoice.Keep))
+        assertTrue(asked.last().toString(), asked.last().toString().let { "abreast" in it && "keep" in it })
+    }
+
+    @Test fun aChatTellsWhatWasSaidLastAndHowItsTestsEnded() {
+        assertEquals(ChatLast("Done.", "12 tests passed", true), ChatLast.of(org.json.JSONObject("""{"last":{"answer":" Done.","ran":"12 tests passed","well":true}}""")))
+        assertEquals(ChatLast("", null, false), ChatLast.of(org.json.JSONObject("""{"last":{"answer":""}}""")))
+        assertNull(ChatLast.of(org.json.JSONObject("""{"text":"x"}""")))
+        val state = ChatState(org.json.JSONObject("""{"phase":"quiet","status":[{"id":"a","text":"indexing"},{"id":"b","text":" "}],"memory":{"bytes":9,"text":"Heavy."}}"""))
+        assertEquals(listOf(ChatSays("a", "indexing")) to ChatWeight(9, "Heavy."), state.status to state.memory)
+    }
 }

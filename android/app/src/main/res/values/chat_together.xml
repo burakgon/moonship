@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Over a chat’s field: how many others were given the same task, and the page of all of them. -->
+    <plurals name="abreast_others">
+        <item quantity="one">%1$d other works on this</item>
+        <item quantity="other">%1$d others work on this</item>
+    </plurals>
+    <string name="abreast_compare">Compare</string>
+    <string name="abreast_title">Several Agents on One Task</string>
+    <string name="abreast_asks">Asks you</string>
+    <!-- What each of them has: how much it changed, how its tests ended and what it said last. -->
+    <string name="abreast_same">Nothing changed</string>
+    <string name="abreast_unknown">What it changed can’t be told here</string>
+    <string name="abreast_no_tests">No tests ran</string>
+    <string name="abreast_nothing">It said nothing yet.</string>
+    <string name="abreast_untold">Its chat does not tell this yet: it goes on with an earlier Moonship.</string>
+    <string name="abreast_closed">Its conversation is not open.</string>
+    <string name="abreast_silent">Its chat did not answer.</string>
+    <string name="abreast_chat">Chat</string>
+    <string name="abreast_all">Keep All</string>
+    <string name="abreast_all_about">All of them stay, each as work of its own.</string>
+    <string name="abreast_apart">All of them stay.</string>
+    <!-- Before the others leave the list: what each of them holds, and what becomes of them. -->
+    <string name="abreast_keep">Keep This One</string>
+    <string name="abreast_keep_ask">Keep “%1$s” and put the others away?</string>
+    <string name="abreast_looks">Looking at what the others hold…</string>
+    <string name="abreast_holds">%1$s: %2$s.</string>
+    <string name="abreast_works_on">It is still working and goes on.</string>
+    <string name="abreast_asks_you">It asks you something.</string>
+    <string name="abreast_stay">They leave the list with all of their files and branches. Nothing is deleted.</string>
+    <plurals name="abreast_kept">
+        <item quantity="one">Kept “%1$s”. The other is archived, nothing was deleted.</item>
+        <item quantity="other">Kept “%1$s”. The %2$d others are archived, nothing was deleted.</item>
+    </plurals>
+    <string name="abreast_kept_only">Kept “%1$s”.</string>
+</resources>

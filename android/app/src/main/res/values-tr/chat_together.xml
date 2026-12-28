@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="abreast_others">
+        <item quantity="one">Bu iş üzerinde %1$d ajan daha çalışıyor</item>
+        <item quantity="other">Bu iş üzerinde %1$d ajan daha çalışıyor</item>
+    </plurals>
+    <string name="abreast_compare">Karşılaştır</string>
+    <string name="abreast_title">Aynı İşte Birkaç Ajan</string>
+    <string name="abreast_asks">Size soruyor</string>
+    <string name="abreast_same">Değişiklik yok</string>
+    <string name="abreast_unknown">Neyi değiştirdiği buradan görülemiyor</string>
+    <string name="abreast_no_tests">Test çalışmadı</string>
+    <string name="abreast_nothing">Henüz bir şey söylemedi.</string>
+    <string name="abreast_untold">Sohbeti bunu henüz bildirmiyor: daha eski bir Moonship ile sürüyor.</string>
+    <string name="abreast_closed">Konuşması açık değil.</string>
+    <string name="abreast_silent">Sohbeti yanıt vermedi.</string>
+    <string name="abreast_chat">Sohbet</string>
+    <string name="abreast_all">Hepsini Tut</string>
+    <string name="abreast_all_about">Hepsi, her biri kendi başına bir iş olarak kalır.</string>
+    <string name="abreast_apart">Hepsi kaldı.</string>
+    <string name="abreast_keep">Bunu Tut</string>
+    <string name="abreast_keep_ask">“%1$s” kalsın, diğerleri kaldırılsın mı?</string>
+    <string name="abreast_looks">Diğerlerinde ne olduğuna bakılıyor…</string>
+    <string name="abreast_holds">%1$s: %2$s.</string>
+    <string name="abreast_works_on">Hâlâ çalışıyor ve çalışmayı sürdürecek.</string>
+    <string name="abreast_asks_you">Size bir şey soruyor.</string>
+    <string name="abreast_stay">Tüm dosyaları ve dallarıyla birlikte listeden çıkarlar. Hiçbir şey silinmez.</string>
+    <plurals name="abreast_kept">
+        <item quantity="one">“%1$s” kaldı. Diğeri arşivlendi, hiçbir şey silinmedi.</item>
+        <item quantity="other">“%1$s” kaldı. Diğer %2$d tanesi arşivlendi, hiçbir şey silinmedi.</item>
+    </plurals>
+    <string name="abreast_kept_only">“%1$s” kaldı.</string>
+</resources>
