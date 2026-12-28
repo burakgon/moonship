@@ -22,6 +22,7 @@ mod change;
 pub(crate) mod chips;
 mod closing;
 mod command;
+mod copied_over;
 pub(crate) mod code;
 pub(crate) mod composer;
 mod drawing;
@@ -1221,6 +1222,7 @@ impl Talks {
             Event::Command(n) => match Command::numbered(*n)? {
                 Command::SelectAll if let Some(line) = talk.line_written() => {
                     line.select_all();
+                talk.copies_over();
                     talk.selection = None;
                 }
                 Command::SelectAll => {

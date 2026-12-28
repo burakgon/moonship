@@ -1644,6 +1644,7 @@ impl Talk {
         }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
+        self.copies_by_key(key);
         let option = held & modifiers::OPTION != 0;
         let primary = sending::primary(key);
         let by_command = matches!(key.code, RETURN | ENTER) && sending::held_in(&self.composer.editor);
@@ -1828,7 +1829,7 @@ impl Talk {
     /// Words pasted: a long text is a file of its own over the field, where
     /// the agent takes files, and in a block of code what it was pasted into.
     pub fn paste(&mut self, text: &str) {
-        if self.paste_on_card(text) {
+        if self.paste_on_card(text) || self.pastes_over(text) {
             return;
         }
         let told = super::pills::Talked::told_on(text, self.route.name());
@@ -2217,7 +2218,7 @@ impl Talk {
 
     /// A quote past what a draft may hold, as a file of its own in the
     /// field: its source and words, to read or to put back as words.
-    fn attach_quote(&mut self, quote: &chips::Quote) {
+    pub(super) fn attach_quote(&mut self, quote: &chips::Quote) {
         let words = quote.markdown();
         let kept = if self.helper() { None } else { chips::keep_pasted(&words) };
         let Some(mut file) = kept.and_then(|path| File::of(&path.to_string_lossy())) else {
