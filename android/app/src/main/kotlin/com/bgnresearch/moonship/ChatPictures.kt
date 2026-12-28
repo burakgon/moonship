@@ -443,7 +443,7 @@ internal object Darkroom {
     fun lies(file: File) = held(file) in 5..8
 
     /** A photograph stands as it was held. */
-    private fun turned(file: File): Matrix = Matrix().apply {
+    fun turned(file: File): Matrix = Matrix().apply {
         when (held(file)) {
             2 -> setScale(-1f, 1f)
             3 -> setRotate(180f)

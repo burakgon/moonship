@@ -29,6 +29,8 @@
     <string name="foot_pasted_words">Turn Into Words</string>
     <!-- Said by TalkBack for a picture that goes with the words. -->
     <string name="foot_picture_open">Shows it large</string>
+    <string name="foot_film">Video %1$s</string>
+    <string name="foot_film_goes">A video goes as a file. The agent looks at single pictures of it.</string>
     <plurals name="foot_lines">
         <item quantity="one">1 line</item>
         <item quantity="other">%d lines</item>
@@ -91,7 +93,7 @@
     <string name="foot_mention">Mention a File</string>
     <string name="foot_command">Command</string>
     <string name="foot_paste">Paste from Clipboard</string>
-    <string name="foot_photo">Photo…</string>
+    <string name="foot_photo">Photo or Video…</string>
     <string name="foot_camera">Camera…</string>
     <string name="foot_file">File…</string>
     <string name="foot_reading_files">Reading the files…</string>

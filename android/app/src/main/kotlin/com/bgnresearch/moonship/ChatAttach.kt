@@ -120,7 +120,7 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
     private val order = Mutex()
 
     fun register(registry: ActivityResultRegistry) {
-        photos = registry.register("$name-photo", ActivityResultContracts.PickMultipleVisualMedia(PHOTOS)) { all -> for (uri in all) take(uri, image = true) }
+        photos = registry.register("$name-photo", ActivityResultContracts.PickMultipleVisualMedia(PHOTOS)) { all -> for (uri in all) take(uri, image = app.contentResolver.getType(uri)?.startsWith("video/") != true) }
         files = registry.register("$name-file", ActivityResultContracts.OpenMultipleDocuments()) { all -> for (uri in all) take(uri, image = false) }
         camera = registry.register("$name-camera", ActivityResultContracts.TakePicture()) { taken -> if (taken) developed() else writing.shot = null }
         allow = registry.register("$name-allow", ActivityResultContracts.RequestPermission()) { granted ->
@@ -142,7 +142,7 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
         allow = null
     }
 
-    fun photo() { open(photos, PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    fun photo() { open(photos, PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     fun file() { open(files, arrayOf("*/*")) }
 
     /** Goes to the app that has it, unless the phone has none: then that is said. */
@@ -192,8 +192,8 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
         val name = SelectedDocument.read(app, uri) {}.name
         named(name)
         order.withLock {
-            val read = try { Attachment.read(app, uri, image) } catch (error: LinkException) {
-                throw if (error.failure == Failure.Overflow) NoFile(app.getString(R.string.foot_too_large, visibleText(name), Formatter.formatShortFileSize(app, ATTACHMENT_LIMIT))) else error
+            val read = try { Attachment.read(app, uri, image, MOST_BYTES) } catch (error: LinkException) {
+                throw if (error.failure == Failure.Overflow) NoFile(app.getString(R.string.foot_too_large, visibleText(name), Formatter.formatShortFileSize(app, MOST_BYTES))) else error
             }
             val shown = read.forAgent()
             val staged = shown ?: read
@@ -206,8 +206,8 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
                 val type = when (shown) {
                     // A picture no model is shown is a file like any other.
                     null -> null
-                    read -> app.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
-                    else -> "image/jpeg"
+                    else -> if (shown.name != read.name) "image/jpeg"
+                        else app.contentResolver.getType(uri) ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(staged.name.substringAfterLast('.', "").lowercase())
                 }
                 ChatFile(staged.name, type ?: "application/octet-stream", target.length(), target, staged.image,
                     if (shown == null) app.getString(R.string.foot_as_file, staged.name) else null)
@@ -277,6 +277,7 @@ internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>
     val app = LocalContext.current
     for (file in files)
         if (file.isPicture) AttachedPicture(file, { read(file) }) { remove(file) }
+        else if (file.isFilm) AttachedFilm(file) { remove(file) }
         else if (file.pasted == null) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Glyph(G.File, tint = ink.muted, size = 18.dp) }) { remove(file) }
         else Enclosed(t(R.string.foot_pasted), linesSaid(file.pasted), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }, Modifier.testTag("pasted-chip"), { read(file) }, t(R.string.foot_pasted_open)) { remove(file) }
     for (one in reading) {
@@ -316,3 +317,5 @@ internal fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit,
 private val CORNER = 14.dp
 /** As many photos as can be chosen at once. */
 private const val PHOTOS = 4
+/** As large as a chat takes a file. */
+private const val MOST_BYTES = 50L shl 20

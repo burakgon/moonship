@@ -449,6 +449,8 @@ private fun FootNotes(room: ChatRoom, modifier: Modifier, update: () -> Unit) {
     }
     AnewLine(room, modifier)
     HeldLine(writing, modifier)
+    // Before it goes, for it is not what one is used to of a picture.
+    if (writing.files.any { it.isFilm }) NameText(t(R.string.foot_film_goes), modifier.testTag("chat-film-note").padding(horizontal = 4.dp, vertical = 4.dp), color = ink.muted, style = Type.second)
 }
 
 @Composable

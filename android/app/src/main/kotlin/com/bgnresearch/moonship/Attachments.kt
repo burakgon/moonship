@@ -40,14 +40,15 @@ internal class Attachment private constructor(
 ) : Closeable {
     override fun close() { file.delete() }
 
-    /** As it goes to an agent: itself, or in its place the JPEG of a picture that no model is shown. Null where none can be made of it. */
+    /** As it goes to an agent: itself, or in its place a smaller one of a picture that is too large, or the JPEG of one that no model is shown. Null where none can be made of that. */
     suspend fun forAgent(): Attachment? {
         val made = File(file.parentFile, UUID.randomUUID().toString())
         try {
-            if (!withContext(Dispatchers.IO) { AgentPictures.unshown(file) }) return this
-            if (AgentPictures.jpeg(file, made)) return Attachment(name.substringBeforeLast('.') + ".jpg", made, made.length(), image).also { close() }
+            val shown = !withContext(Dispatchers.IO) { AgentPictures.unshown(file) }
+            if (if (shown) AgentPictures.smaller(file, made) else AgentPictures.jpeg(file, made))
+                return Attachment(if (shown) name else name.substringBeforeLast('.') + ".jpg", made, made.length(), image).also { close() }
             made.delete()
-            return null
+            return if (shown) this else null
         } catch (error: Throwable) {
             made.delete()
             close()
@@ -87,12 +88,12 @@ internal class Attachment private constructor(
             root(context).listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
         }
 
-        suspend fun read(context: Context, uri: Uri, imageOnly: Boolean): Attachment {
+        suspend fun read(context: Context, uri: Uri, imageOnly: Boolean, most: Long = ATTACHMENT_LIMIT): Attachment {
             val document = SelectedDocument.read(context, uri) {}
-            if ((document.size ?: 0) > ATTACHMENT_LIMIT) throw LinkException(Failure.Overflow)
+            if ((document.size ?: 0) > most) throw LinkException(Failure.Overflow)
             return snapshot(context, document.name, imageOnly) { output ->
                 val source = context.contentResolver.openInputStream(uri) ?: throw LinkException(Failure.CannotRead)
-                val bytes = source.use { stageAttachment(it, output) }
+                val bytes = source.use { stageAttachment(it, output, most) }
                 if (document.size?.let { it != bytes } == true) throw LinkException(Failure.CannotRead)
                 bytes
             }

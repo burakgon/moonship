@@ -22,6 +22,8 @@
     <string name="foot_pasted_open">Okumak için açar</string>
     <string name="foot_pasted_words">Metne Çevir</string>
     <string name="foot_picture_open">Büyük gösterir</string>
+    <string name="foot_film">Video: %1$s</string>
+    <string name="foot_film_goes">Video, dosya olarak gider. Ajan ondan tek tek kareler alıp bakar.</string>
     <plurals name="foot_lines">
         <item quantity="one">1 satır</item>
         <item quantity="other">%d satır</item>
@@ -74,7 +76,7 @@
     <string name="foot_mention">Dosya An</string>
     <string name="foot_command">Komut</string>
     <string name="foot_paste">Panodan Yapıştır</string>
-    <string name="foot_photo">Fotoğraf…</string>
+    <string name="foot_photo">Fotoğraf veya Video…</string>
     <string name="foot_camera">Kamera…</string>
     <string name="foot_file">Dosya…</string>
     <string name="foot_reading_files">Dosyalar okunuyor…</string>

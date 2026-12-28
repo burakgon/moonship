@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -60,13 +62,19 @@ internal fun AttachedPicture(file: ChatFile, open: () -> Unit, remove: () -> Uni
     // A phone that lies keeps its height for the words: there it is no higher than a file is, with its name and its way out beside it.
     if (lowWindow) return Enclosed(file.name, large, { Drawn(picture) }, Modifier.testTag("picture-${file.name}"), open, opens, remove)
     val size by produceState(0 to 0, file) { value = withContext(Dispatchers.IO) { pixels(file.file) } }
-    val name = t(R.string.chat_picture, visibleText(file.name)) + ", " + large
+    AttachedTile(file, t(R.string.chat_picture, visibleText(file.name)) + ", " + large, size.first, size.second, "picture", remove,
+        Modifier.clickable(onClickLabel = opens, role = Role.Button, onClick = open)) { Drawn(picture) }
+}
+
+/** What goes with the words as it looks, in the shape it has, [wide] by [high], and [said] to who hears the screen; its way out is in its corner. */
+@Composable
+internal fun AttachedTile(file: ChatFile, said: String, wide: Int, high: Int, tag: String, remove: () -> Unit, press: Modifier = Modifier, look: @Composable BoxScope.() -> Unit) {
     val takesOut = t(R.string.foot_remove, file.name)
-    Box(Modifier.size(attachedWidth(size.first, size.second, TILE), TILE)) {
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)).clickable(onClickLabel = opens, role = Role.Button, onClick = open)
-            .semantics { contentDescription = name }.testTag("picture-${file.name}"), contentAlignment = Alignment.Center) { Drawn(picture) }
+    Box(Modifier.size(attachedWidth(wide, high, TILE), TILE)) {
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)).then(press).testTag("$tag-${file.name}")
+            .clearAndSetSemantics { contentDescription = said }, contentAlignment = Alignment.Center, content = look)
         // Small to the eye, over the picture's corner, and a finger wide.
-        Box(Modifier.align(Alignment.TopEnd).size(OUT).clickable(role = Role.Button, onClick = remove).semantics { contentDescription = takesOut }.testTag("picture-out-${file.name}"),
+        Box(Modifier.align(Alignment.TopEnd).size(OUT).clickable(role = Role.Button, onClick = remove).semantics { contentDescription = takesOut }.testTag("$tag-out-${file.name}"),
             contentAlignment = Alignment.TopEnd) {
             Box(Modifier.padding(4.dp).size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = .62f)), contentAlignment = Alignment.Center) { Glyph(G.X, tint = Color.White, size = 12.dp) }
         }

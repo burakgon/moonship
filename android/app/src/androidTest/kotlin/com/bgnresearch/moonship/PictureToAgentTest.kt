@@ -1,9 +1,13 @@
 package com.bgnresearch.moonship
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.ExifInterface
 import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.runBlocking
@@ -40,8 +44,8 @@ class PictureToAgentTest {
         assertEquals("Scan.jpg", made.name)
         assertEquals(made.file.length(), made.size)
         val seen = BitmapFactory.decodeFile(made.file.path)
-        assertEquals(2576 to 200, seen.width to seen.height)
-        assertTrue(Color.red(seen.getPixel(1288, 20)) > 200 && Color.blue(seen.getPixel(1288, 180)) > 200)
+        assertEquals(2000 to 155, seen.width to seen.height)
+        assertTrue(Color.red(seen.getPixel(1000, 15)) > 200 && Color.blue(seen.getPixel(1000, 140)) > 200)
         made.close()
         val notes = chosen("notes.bmp", "BM is no picture".toByteArray())
         assertSame(notes, notes.forAgent())
@@ -50,5 +54,31 @@ class PictureToAgentTest {
         val shut = chosen("shut.tiff", byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0))
         assertNull(shut.forAgent())
         shut.close()
+    }
+
+    /** A screenshot stays a PNG, and a photo is upright although what tells how it was held does not go along. */
+    @Test fun aPictureThatIsTooLargeGoesAsASmallerOneOfItsKind() = runBlocking {
+        val drawn = checkNotNull(bitmap(2400, 1200).let { BitmapFactory.decodeByteArray(it, 0, it.size) })
+        fun packed(kind: Bitmap.CompressFormat) = ByteArrayOutputStream().also { drawn.compress(kind, 90, it) }.toByteArray()
+        val screen = checkNotNull(chosen("Screen.png", packed(Bitmap.CompressFormat.PNG)).forAgent())
+        assertEquals("Screen.png", screen.name)
+        assertEquals(screen.file.length(), screen.size)
+        val told = BitmapFactory.Options()
+        BitmapFactory.decodeFile(screen.file.path, told)
+        assertEquals(Triple("image/png", 2000, 1000), Triple(told.outMimeType, told.outWidth, told.outHeight))
+        screen.close()
+        val held = File(app.cacheDir, "held.jpg")
+        held.writeBytes(packed(Bitmap.CompressFormat.JPEG))
+        ExifInterface(held.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val photo = checkNotNull(chosen("Photo.jpg", held.readBytes()).forAgent())
+        held.delete()
+        val seen = BitmapFactory.decodeFile(photo.file.path)
+        assertEquals(1000 to 2000, seen.width to seen.height)
+        // What was above is at the right.
+        assertTrue(Color.red(seen.getPixel(900, 1000)) > 200 && Color.blue(seen.getPixel(100, 1000)) > 200)
+        photo.close()
     }
 }

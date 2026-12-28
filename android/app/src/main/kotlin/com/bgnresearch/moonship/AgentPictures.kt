@@ -19,11 +19,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Pictures as an agent is shown them (0.48). No model is shown a HEIC, as many phones keep their photos, nor an AVIF, a TIFF or a BMP, and a
- * provider refuses the whole message that has one: a JPEG of it leaves the phone, upright and no larger than a model looks at one. PNG, JPEG, GIF and
- * WebP go as they are. */
+ * provider refuses the whole message that has one: a JPEG of it leaves the phone, upright. A PNG, a JPEG or a WebP goes as it is, and one that is too large as a smaller one of its
+ * kind (0.51); a GIF, which may move, in any case. */
 internal object AgentPictures {
-    /** The longest edge of one, in pixels. A smaller picture is not made larger. */
-    private const val LONGEST = 2576
+    /** The longest edge of one, in pixels: with more than twenty pictures in a conversation a provider refuses all that is said there from then on where one of them is larger. A smaller
+     * picture is not made larger. */
+    private const val LONGEST = 2000
     /** None is made of a picture with more pixels. */
     private const val MOST = 64L shl 20
     private const val QUALITY = 85
@@ -47,14 +48,29 @@ internal object AgentPictures {
         }
     }
 
-    fun unshown(file: File): Boolean = unshown(file.inputStream().use { input ->
+    fun unshown(file: File): Boolean = unshown(head(file))
+
+    /** The kind of a picture that is made smaller here, by how it begins. One that moves would stand still then. */
+    fun kind(head: ByteArray): Bitmap.CompressFormat? {
+        fun says(from: Int, vararg bytes: Int) = head.size >= from + bytes.size && bytes.indices.all { head[from + it] == bytes[it].toByte() }
+        fun says(from: Int, words: String) = says(from, *words.map(Char::code).toIntArray())
+        return when {
+            says(0, 0x89, 0x50, 0x4e, 0x47) -> Bitmap.CompressFormat.PNG
+            says(0, 0xff, 0xd8, 0xff) -> Bitmap.CompressFormat.JPEG
+            says(0, "RIFF") && says(8, "WEBP") -> if (says(12, "VP8X") && head.size > 20 && head[20].toInt() and MOVES != 0) null else
+                if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+            else -> null
+        }
+    }
+
+    private fun head(file: File) = file.inputStream().use { input ->
         val head = ByteArray(256)
         var got = 0
         while (got < head.size) got += input.read(head, got, head.size - got).takeIf { it > 0 } ?: break
         head.copyOf(got)
-    })
+    }
 
-    /** How large the JPEG of a picture is; null where it has too many pixels to be read here. */
+    /** How large the one is that is made of a picture; null where it has too many pixels to be read here. */
     fun size(width: Int, height: Int): Pair<Int, Int>? {
         val longest = maxOf(width, height)
         if (longest < 1 || width.toLong() * height > MOST) return null
@@ -68,6 +84,21 @@ internal object AgentPictures {
         withContext(Dispatchers.Default) {
             try { make(from, to) } catch (_: Exception) { false } catch (_: OutOfMemoryError) { false }
         }
+    }
+
+    /** Makes a smaller one of its kind at [to] of a picture that is too large. False where it is not, or where none can be made: then it goes as it is. */
+    suspend fun smaller(from: File, to: File): Boolean = one.withLock {
+        withContext(Dispatchers.Default) {
+            try { shrink(from, to) } catch (_: Exception) { false } catch (_: OutOfMemoryError) { false }
+        }
+    }
+
+    private fun shrink(from: File, to: File): Boolean {
+        val kind = kind(head(from)) ?: return false
+        val told = bounds(from)
+        if (maxOf(told.outWidth, told.outHeight) <= LONGEST) return false
+        val seen = read(from) ?: return false
+        return to.outputStream().use { seen.compress(kind, QUALITY, it) }
     }
 
     private fun make(from: File, to: File): Boolean {
@@ -90,11 +121,21 @@ internal object AgentPictures {
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
-        val told = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, told)
+        val told = bounds(file)
         val (width, height) = size(told.outWidth, told.outHeight) ?: return null
         var part = 1
         while (told.outWidth / (part * 2) >= width) part *= 2
-        return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = part })?.scale(width, height)
+        val seen = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = part })?.scale(width, height) ?: return null
+        // As it was held: what tells of that is not in the one that is made.
+        val turned = Darkroom.turned(file)
+        return if (turned.isIdentity) seen else Bitmap.createBitmap(seen, 0, 0, seen.width, seen.height, turned, true)
     }
+
+    private fun bounds(file: File) = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+        BitmapFactory.decodeFile(file.path, this)
+    }
+
+    /** The bit of a WebP's head that says it moves. */
+    private const val MOVES = 2
 }
