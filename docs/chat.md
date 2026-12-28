@@ -597,7 +597,9 @@ STATE:
                                           person's next message ends it, and so does a queue none waits in any more.
                                           Since 0.48 a stop in the agent's own program, with Esc in the Terminal
                                           this chat follows, holds them as well, and the next message may be typed
-                                          there; a No there to what the agent asked holds nothing.
+                                          there; a No there to what the agent asked holds nothing. Since 0.52 one
+                                          before the agent said anything does, too, where the message it was given
+                                          goes back into its prompt and no turn is left to say that it was stopped.
                                           "Moonship was restarted." where some waited as the chat began again: `go`
                                           ends it, and so does a queue none waits in any more. "edit" while one of
                                           them is being changed (0.50): `go` does not send past that

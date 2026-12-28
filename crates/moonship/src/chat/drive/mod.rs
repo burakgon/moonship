@@ -547,6 +547,10 @@ pub enum Event {
     WaitsAgain,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
+    /// The person stopped the agent in its own program before it said
+    /// anything to what they had asked (0.52): that goes with its turn next,
+    /// and no turn is left to tell of the stop.
+    Stopped,
     /// The agent's program is gone, and what it had at work in the background
     /// with it (0.51): those steps, the oldest first, told as they ended
     /// before.

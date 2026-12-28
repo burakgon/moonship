@@ -1880,6 +1880,12 @@ impl Talk {
                 }
             }
             Event::Ended(end) => self.settle(end),
+            // As one whose turn says so (`settle`).
+            Event::Stopped => {
+                if self.stopping.is_none() && self.held.is_none() && self.told.flag("follows") && !self.lined().is_empty() {
+                    self.hold(PAUSED);
+                }
+            }
             Event::Lost(steps) => self.lose(&steps, false),
             Event::Anew { cut, sent } => self.anew(cut, &sent),
             Event::State(change) => {
@@ -1976,7 +1982,10 @@ impl Talk {
         let edited = self.edited.len();
         self.edited.retain(|edited| !all.contains(edited.id()));
         self.edited_since |= self.edited.len() < edited;
-        self.running.take_if(|turn| is(turn));
+        if self.running.take_if(|turn| is(turn)).is_some() {
+            // A stop that was on its way is over with it.
+            (self.stopping, self.stuck) = (None, false);
+        }
         if let Some(times) = self.times.as_mut() {
             times.gone(&all);
         }
@@ -4723,6 +4732,46 @@ mod tests {
         t.apply(Event::Set(request(&format!(r#"{{"id":"r1","kind":"step","turn":"{turn}","verb":"run","title":"Not run","state":"refused","by":"settings"}}"#))), &mut d);
         t.apply(Event::Ended("stopped"), &mut d);
         assert_eq!((t.state().str("held"), d.sent.as_slice()), (Some(PAUSED), &["first".to_owned()][..]));
+    }
+
+    /// Stopped there before the agent said anything, what it was asked goes
+    /// with its turn, and what waits is held all the same: but not where
+    /// something of the person's own kept that back, nor as they stop it here
+    /// to send what waits.
+    #[test]
+    fn what_waits_is_held_as_well_where_the_person_stops_the_agent_before_it_said_anything() {
+        let begun = |name: &str| {
+            let (mut t, mut d) = (talk(name), Taker { turns: true, ..Taker::default() });
+            t.told.set("can", J::Arr(Vec::new()));
+            t.told.set("follows", true);
+            t.apply(Event::Set(request(r#"{"id":"typed-1","kind":"user","text":"Look","state":"sent","by":"Terminal"}"#)), &mut d);
+            t.apply(Event::Set(request(r#"{"id":"t-1","kind":"turn","began":1}"#)), &mut d);
+            t.request(&person(), &request(r#"{"key":"a","do":"send","text":"second","when":"after"}"#), &mut d);
+            assert_eq!((t.queue().len(), d.sent.len()), (1, 0));
+            (t, d)
+        };
+        let gone = || Event::Gone(vec!["t-1".into(), "typed-1".into()]);
+
+        let (mut t, mut d) = begun("esc-at-once");
+        t.apply(Event::Stopped, &mut d);
+        t.apply(gone(), &mut d);
+        assert_eq!((t.state().str("held"), d.sent.len(), t.working()), (Some(PAUSED), 0, false));
+        t.request(&person(), &request(r#"{"key":"b","do":"go"}"#), &mut d);
+        assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["second".to_owned()][..]));
+
+        let (mut t, mut d) = begun("kept-back");
+        t.apply(gone(), &mut d);
+        assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["second".to_owned()][..]));
+
+        // The stop is over with its turn.
+        let (mut t, mut d) = begun("stopped-here");
+        t.request(&person(), &request(r#"{"key":"b","do":"stop","goOn":true}"#), &mut d);
+        t.tick(Instant::now() + STOP_GRACE);
+        assert!(t.stopping.is_some() && t.stuck);
+        t.apply(Event::Stopped, &mut d);
+        t.apply(gone(), &mut d);
+        assert_eq!((t.state().get("held"), d.sent.as_slice()), (None, &["second".to_owned()][..]));
+        assert!(t.stopping.is_none() && !t.stuck);
     }
 
     /// One that the agent has and has not read says so, wherever it is on

@@ -171,6 +171,9 @@ impl Transcript {
 
     /// Message `id` goes with turn `turn` and what is `gone` of that.
     fn takes_back(&mut self, id: &str, turn: String, mut gone: Vec<String>, why: Option<&str>) {
+        if why == Some(STOPPED) {
+            self.events.push(Event::Stopped);
+        }
         let ours = self.ours.iter().position(|ours| ours.id() == id).map(|at| self.ours.remove(at).item);
         let ours = ours.or_else(|| self.names.values().find(|item| item.str("id") == Some(id)).cloned());
         gone.push(turn);
@@ -359,7 +362,7 @@ mod tests {
         reader.take();
         assert_eq!(reader.taken_back("Something else"), None);
         assert_eq!(reader.taken_back("Go on"), Some(false));
-        assert_eq!(came_of(&mut reader), [format!("gone w-t.0.0 t-typed-{0} typed-{0}", at(0.0))]);
+        assert_eq!(came_of(&mut reader), ["Stopped".to_owned(), format!("gone w-t.0.0 t-typed-{0} typed-{0}", at(0.0))]);
         assert!(reader.turn().is_none());
         // What comes of that request after all is nobody's.
         reader.flows("t.0", J::parse(r#"[[0," So","thought"]]"#).unwrap().as_arr(), at(1.5));
@@ -369,7 +372,7 @@ mod tests {
         reader.line(person("u1", "null", 2.0, r#""Go on""#).as_bytes());
         reader.take();
         assert_eq!(reader.taken_back("Go on"), Some(false));
-        assert_eq!(came_of(&mut reader), [format!("gone t-typed-{0} typed-{0}", at(2.0))]);
+        assert_eq!(came_of(&mut reader), ["Stopped".to_owned(), format!("gone t-typed-{0} typed-{0}", at(2.0))]);
         // A client's says so, and is not taken away with the next message.
         reader.expect("Go on", Vec::new(), J::obj().with("id", "i1").with("kind", "user").with("text", "Go on"));
         reader.line(person("u2", "null", 3.0, r#""Go on""#).as_bytes());

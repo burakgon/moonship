@@ -314,6 +314,29 @@ fn a_message_that_comes_back_into_the_prompt_goes_from_the_chat_with_its_turn() 
     shows(&ms, &id, super::gone_back::PROMPT);
 }
 
+/// Esc there is a stop also before Claude said anything, when no turn is
+/// left to tell of it: what waits in the chat does not take its place.
+#[test]
+fn what_waits_in_the_chat_is_held_as_the_terminal_s_message_is_stopped_before_its_answer() {
+    let ms = modded();
+    let (id, mut client, _) = said(&ms, &[]);
+    there(&mut client);
+    std::fs::write(ms.dir.join("home/thinks"), "").unwrap();
+    ms.ok(&["write", &id, "not this\r"]);
+    client.until(|l| l.contains("Hm, not this"));
+    let waits = field(&client.ask(r#"{"do":"send","text":"then this","when":"after"}"#), "id").unwrap();
+    ms.ok(&["write", &id, "\x1b"]);
+    client.until(|l| l.contains(r#""phase":"quiet""#) && l.contains(r#""held":"Paused since you stopped it.""#) && l.contains(&format!(r#""queue":["{waits}"]"#)));
+    let said = || std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
+    assert!(said().contains("not this") && !said().contains("then this"), "{}", said());
+    std::fs::remove_file(ms.dir.join("home/thinks")).unwrap();
+    ms.ok(&["write", &id, "\x15"]);
+    shows(&ms, &id, super::gone_back::PROMPT);
+    client.ask(r#"{"do":"go"}"#);
+    client.until(|l| l.contains("Terminal answer to: then this"));
+    assert_eq!(said().matches("then this").count(), 1, "{}", said());
+}
+
 /// A message typed there waits until its files are kept, and Claude Code
 /// changes no conversation meanwhile, for a reason that names a dialog too:
 /// nothing asks there.
