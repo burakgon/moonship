@@ -874,6 +874,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
     fun goOn(at: String) = press { line.goOn(at) }
+    fun endGoal() = press { line.goal("") }
+    fun shorten(first: Boolean) = press { line.shorten(first) }
+    fun endServer(port: Int) = press { line.endServer(port) }
 
     fun compact() = press { line.compact() }
 

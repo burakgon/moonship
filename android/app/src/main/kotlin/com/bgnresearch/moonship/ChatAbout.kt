@@ -324,18 +324,18 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             }
         }
 
+        val started = chat?.servers.orEmpty()
+        if (started.isNotEmpty()) {
+            row("started") { AboutTitle(t(R.string.about_started), "about-started") }
+            for (one in started) row("started ${one.port}") { ServerRow(fleet, room, one) }
+        }
+
         val pulls = room.pulls.all
         if (pulls.isNotEmpty()) {
             row(AboutPart.Pulls.name) { AboutTitle(t(R.string.more_pulls), "about-pulls") }
             for (pull in pulls) row("pull ${pull.url}") { RuledRow { PullLine(room, pull, Modifier.weight(1f)) } }
         }
 
-        row("apart") { AboutApart() }
-        if ("agents" in can) row(AboutPart.Agents.name) { FactRow(t(R.string.helpers_title), "", "about-agents") { place.inside = AboutInside.Agents } }
-        if (room.hello?.find == true) row("messages") { FactRow(t(R.string.about_messages), "", "about-messages") { place.inside = AboutInside.Messages } }
-        if (tellsServers(can)) row(AboutPart.Servers.name) {
-            FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
-        }
         if ("kin" in can) {
             val kin = room.kin
             row("kin") { LaunchedEffect(room, room.there, room.state?.came) { if (room.there) kin.ask {} } }
@@ -349,6 +349,12 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
             }
         }
 
+        row("apart") { AboutApart() }
+        if ("agents" in can) row(AboutPart.Agents.name) { FactRow(t(R.string.helpers_title), "", "about-agents") { place.inside = AboutInside.Agents } }
+        if (room.hello?.find == true) row("messages") { FactRow(t(R.string.about_messages), "", "about-messages") { place.inside = AboutInside.Messages } }
+        if (tellsServers(can)) row(AboutPart.Servers.name) {
+            FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
+        }
         row("shows") { ShowsRow() }
         row("opens") { OpensRow() }
         row("reading") { Column { ReadingRows() } }

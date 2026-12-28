@@ -91,7 +91,8 @@ internal fun GoingOn(room: ChatRoom, folded: Boolean, modifier: Modifier, unfold
     val others = remember(room, host.agentProfiles, chat.can) { room.others() }
     val ways = goingWays(stop, now, "go-on" in chat.can, others.isNotEmpty())
     // Whose plan it is: the profile's, else its agent's.
-    val whole = planTitle(stop, now, profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }) { times(it, false) }
+    val again = chat.tries?.takeIf { case == PlanStop.Case.GoesOn && stop.until > 0 }
+    val whole = if (again != null) t(R.string.going_tries, times(stop.until, false), again.first, again.second) else planTitle(stop, now, profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }) { times(it, false) }
     // Why it does not go on is a sentence: in the plane's head as long as that holds it.
     val brief = (case.willNot || case == PlanStop.Case.Passed) && (folded || whole.length > LONG_TITLE)
     // Which of its limits it is; and whose, for two profiles of one agent have a plan each.

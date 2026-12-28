@@ -439,8 +439,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 ) {
                     space(stand.top)
                     waits(room, waits, queue)
-                    if (moved != null) item(MOVED, MOVED) { MovedLine(moved, busy = room.terminal in host.turning) { state.fleet.turnBack(host, room.terminal) } }
                     if (room.outer == null && host.board.marks?.marks?.isEmpty() == false) item(PUT_AWAY, PUT_AWAY) { PutAwayLine(host, room.terminal) }
+                    if (moved != null) item(MOVED, MOVED) { MovedLine(moved, busy = room.terminal in host.turning) { state.fleet.turnBack(host, room.terminal) } }
                     if (last != null) item(NOW, NOW) { Box(Modifier.heldBy(hold), propagateMinConstraints = true) { LastLineRow(room, last) } }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
                         val sought = room.lights?.takeIf { it.row == row.key }?.words.orEmpty()

@@ -194,6 +194,19 @@ class ChatState internal constructor(val json: JSONObject) {
     /** Where all of it went on, until a turn begins here after it (0.52). */
     val carried: ChatCarried? = json.optJSONObject("carried")?.let(ChatCarried::of)
 
+    /** What Claude Code works on until it holds (0.53). */
+    val goal: ChatGoal? = json.optJSONObject("goal")?.let(ChatGoal::of)
+    /** The next message has a long conversation read again as a whole, or compacted first (0.53). */
+    val cold: ChatCold? = json.optJSONObject("cold")?.let(ChatCold::of)
+    /** The servers it started that listen now, the newest first (0.53). */
+    val servers: List<ChatServer> = json.optJSONArray("servers").objects().mapNotNull(ChatServer::of).take(20)
+    /** The limit of its plan still held as it went on by itself: which of how many further tries comes next (0.53). */
+    val tries: Pair<Int, Int>? = json.optJSONObject("goOn")?.let { on ->
+        val at = on.tally("try") ?: return@let null
+        val of = on.tally("tries") ?: return@let null
+        if (at in 1..of && of <= 99) at.toInt() to of.toInt() else null
+    }
+
     fun option(id: String) = options.firstOrNull { it.id == id }
 }
 
@@ -589,6 +602,12 @@ class ChatLine(
     suspend fun carry(profile: String, go: Boolean): JSONObject = ask(JSONObject().put("do", "carry").put("profile", profile).apply { if (go) put("go", true) })
     /** It stays here after all; and once more, where it did not get there. */
     suspend fun stays() = press(JSONObject().put("do", "carry").put("stay", true))
+    /** The conversations that this one is one with (0.52). Only read. */
+    suspend fun kin(): ChatKins = ask(JSONObject().put("do", "kin"), again = false).let { told ->
+        ChatKins(told.optJSONObject("from")?.let(ChatKin::of), told.optJSONArray("came").objects().mapNotNull(ChatKin::of))
+    }
+    /** What was said in the conversation [of], one of those that began from this one, since it began, in words for another agent (0.52). Only read. */
+    suspend fun brief(of: String): JSONObject = ask(JSONObject().put("do", "brief").put("since", true).put("of", of), again = false)
     /** What was said in it, in short; with what the agent said last and how the last tests ended (0.53). Only read. */
     suspend fun brief(): JSONObject = ask(JSONObject().put("do", "brief"), again = false)
     /** The plan of an item as a file in the chat's folder (0.53): its name and where, or that one of that name is there, which only [over] writes over. */
@@ -602,17 +621,17 @@ class ChatLine(
     /** One of the files it [ChatState.wants], as it is on the computer it was asked from; [failed]: why it could not be had. */
     suspend fun bring(path: String, bytes: ByteArray) =
         ask(JSONObject().put("do", "bring").put("path", path).put("data", Base64.getEncoder().encodeToString(bytes)), again = false)
-    /** The conversations that this one is one with (0.52). Only read. */
-    suspend fun kin(): ChatKins = ask(JSONObject().put("do", "kin"), again = false).let { told ->
-        ChatKins(told.optJSONObject("from")?.let(ChatKin::of), told.optJSONArray("came").objects().mapNotNull(ChatKin::of))
-    }
-    /** What was said in the conversation [of], one of those that began from this one, since it began, in words for another agent (0.52). Only read. */
-    suspend fun brief(of: String): JSONObject = ask(JSONObject().put("do", "brief").put("since", true).put("of", of), again = false)
     suspend fun bring(path: String, failed: String) = ask(JSONObject().put("do", "bring").put("path", path).put("failed", failed), again = false)
     /** This device changes a message that waits (0.50): nothing of the queue goes, and every other one shows it as being changed, until it was said anew or this
      * [end]s. It ends by itself when the connection does. */
     suspend fun change(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("by", by), again = false)
     suspend fun endChange(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("end", true), again = false)
+    /** The agent works on [words] until they hold; none ends that (0.53). */
+    suspend fun goal(words: String) = press(JSONObject().put("do", "goal").put("text", words))
+    /** Whether a long conversation is compacted before the next message, from now on (0.53). */
+    suspend fun shorten(first: Boolean) = press(JSONObject().put("do", "shorten").put("first", first))
+    /** Ends a server that the conversation started (0.53). */
+    suspend fun endServer(port: Int) = press(JSONObject().put("do", "end-server").put("port", port))
     suspend fun option(id: String, value: String) = press(JSONObject().put("do", "option").put("id", id).put("value", value))
     suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
     suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))

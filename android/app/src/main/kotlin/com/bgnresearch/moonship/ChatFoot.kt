@@ -261,14 +261,16 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
             }
         }
         if (finding == null && !room.kept.shows) {
+            GoalLine(room, line)
             FetchedLine(room, line)
             WaitsLines(room, line)
             CarryLine(room, line)
             HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }
             PullsLine(room, line) { opens(FootPage.Pulls) }
-            MemoryLine(room, line)
             SidesLine(state, room, line)
+            MemoryLine(room, line)
             AbreastLine(room, line)
+            ColdLine(room, line)
             // What its extensions say of themselves is the quietest of all: it stands where nothing else does.
             if (over == Over.Nothing && !live && room.quiet) StatusLine(room, line)
         }
