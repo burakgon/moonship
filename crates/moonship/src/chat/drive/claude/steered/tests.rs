@@ -87,7 +87,8 @@ fn a_command_makes_way_for_a_message_as_soon_as_it_can() {
     assert_eq!(asked(&mut claude), ["background_tasks toolu_1"], "not before a second is over");
     answers(&mut claude, true);
     send(&mut claude, "third");
-    claude.tick(Instant::now() + TRIES);
+    let now = Instant::now();
+    claude.tick(now + TRIES);
     assert_eq!((asked(&mut claude), claude.steered_wake()), (vec![], None));
 }
 

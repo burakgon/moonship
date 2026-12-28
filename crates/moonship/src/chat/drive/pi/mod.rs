@@ -286,6 +286,12 @@ impl Pi {
         self.had.knows(head);
     }
 
+    /// Opened again, Pi begins with the next message only: what it can is told
+    /// before.
+    pub fn opened(&mut self) {
+        self.events.push(Event::State(J::obj().with("can", self.can())));
+    }
+
     /// Starts Pi only once process `pid`, the Terminal's, is gone.
     pub fn after(&mut self, pid: Option<i32>) {
         self.after = pid;
@@ -710,8 +716,7 @@ impl Pi {
                 // extension ended, and woke it (T3 adapter.ts, "wake").
                 if !self.turn && self.ready {
                     self.own += 1;
-                    self.turn = true;
-                    self.end = None;
+                    self.begins();
                     if let Some(p) = self.process.as_mut() {
                         p.turn(true);
                     }
@@ -1043,6 +1048,14 @@ impl Pi {
         self.events.push(Event::Set(card));
     }
 
+    /// A turn begins: how one before it ended, or what failed between the two,
+    /// is not its.
+    fn begins(&mut self) {
+        self.turn = true;
+        self.end = None;
+        self.why = None;
+    }
+
     /// Ends the turn as `how`: what was open in it ends with it.
     fn finish(&mut self, how: &'static str) {
         if !self.turn {
@@ -1327,9 +1340,8 @@ impl Driver for Pi {
             let says = news.joined.joined("Pi");
             self.events.extend(news.events(message.id, says, None));
         }
-        self.turn = true;
+        self.begins();
         self.opening = true;
-        self.end = None;
         self.first = Some(message.id.to_owned());
         if let Some(p) = self.process.as_mut() {
             p.turn(true);
@@ -1370,8 +1382,7 @@ impl Driver for Pi {
         self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", crate::chat::js::now_ms())));
         self.events.push(Event::Set(step.clone()));
         self.bash = Some((id, step));
-        self.turn = true;
-        self.end = None;
+        self.begins();
         if let Some(p) = self.process.as_mut() {
             p.turn(true);
         }
@@ -1484,7 +1495,7 @@ impl Driver for Pi {
                 }
                 self.call(compact, "compact", false);
                 self.compacting = true;
-                self.turn = true;
+                self.begins();
                 self.events.push(Event::Set(J::obj().with("id", format!("t-{}-compact-{}", self.nonce, self.next)).with("kind", "turn").with("began", crate::chat::js::now_ms())));
                 self.events.push(Event::State(J::obj().with("phase", "compacting")));
                 Ok(())
@@ -1613,6 +1624,24 @@ mod tests {
             .collect();
         assert_eq!(told, ["sent i1", "sent i2", "unread i3", "ended stopped"]);
         assert!(!p.turn && p.given.is_empty());
+    }
+
+    /// What failed while no turn ran is none of the next one's reasons.
+    #[test]
+    fn a_turn_that_fails_says_no_reason_of_before_it() {
+        let mut p = pi();
+        p.ready = true;
+        let failed = |p: &mut Pi| {
+            p.finish("failed");
+            sets(&p.events()).iter().filter_map(|item| item.get("failure")?.str("kind").map(str::to_owned)).collect::<Vec<_>>()
+        };
+        let error = r#"{"type":"message_end","message":{"role":"assistant","content":[],"provider":"lab","stopReason":"error","errorMessage":"529 overloaded"}}"#;
+        p.line(error);
+        p.line(r#"{"type":"agent_start"}"#);
+        assert_eq!(failed(&mut p), Vec::<String>::new());
+        p.line(r#"{"type":"agent_start"}"#);
+        p.line(error);
+        assert_eq!(failed(&mut p).len(), 1);
     }
 
     #[test]

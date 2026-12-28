@@ -307,6 +307,8 @@ pub struct Talk {
     lost: lost::Lost,
     /// The note that has the button to go on.
     carries: Option<String>,
+    /// The failures that still have what helps.
+    helps: Vec<String>,
     /// When a long conversation has to be looked at again: it may have been
     /// left for an hour then.
     cools: Option<Instant>,
@@ -545,6 +547,7 @@ impl Talk {
             stop_holds: false,
             lost: lost::Lost::default(),
             carries: None,
+            helps: Vec::new(),
             cools: None,
             keys: VecDeque::new(),
             plan: None,
@@ -966,7 +969,7 @@ impl Talk {
         let item = self.accessed(item);
         let item = self.name_pictures(item);
         let Some(item) = self.normalize(item) else { return false };
-        let item = self.joined(item);
+        let item = self.joined(self.helped(item));
         let item = self.subagents.keeps(item);
         let item = self.came(item);
         let item = self.in_sight(item);
@@ -1263,6 +1266,7 @@ impl Talk {
         self.subagents.note(item, when);
         self.note_list(item, new);
         self.may_have_ended(item);
+        self.went_on(item);
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1361,11 +1365,6 @@ impl Talk {
                 Some("ask") if item.str("state") == Some("open") && end != "done" => {
                     item.set("state", "gone");
                     true
-                }
-                // It failed on the way and came to its end all the same:
-                // nothing is left to mend.
-                Some("note") if item.get("failure").is_some() && !matches!(end, "failed" | "unknown") => {
-                    item.remove("actions").is_some() | item.remove("action").is_some()
                 }
                 // A turn that ended by itself leaves the agent what it was
                 // given meanwhile: it may read it next. Any other end may

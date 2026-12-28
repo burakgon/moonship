@@ -22,6 +22,8 @@ pub const AT_RESET: &str = "continue-at-reset";
 /// What a client does by itself: it knows its accounts, its lists and the
 /// Terminal. One of before that sends such a press here reads `pressed`.
 pub const SIGN_IN: &str = "sign-in";
+/// `SIGN_IN` as clients of before 0.51 know it.
+pub const SIGNS_IN: &str = "signin";
 pub const ACCOUNT: &str = "other-account";
 pub const MODEL: &str = "other-model";
 pub const TERMINAL: &str = "terminal";
@@ -241,7 +243,12 @@ impl Failed {
         let action = |id: &str, name: &str| J::obj().with("id", id).with("name", name);
         let Some((first, name)) = self.actions.first() else { return note };
         // The one that clients of before know, where they know one.
-        note.set("action", action(if *first == GO_ON { AT_RESET } else { first }, name));
+        let before = match *first {
+            GO_ON => AT_RESET,
+            SIGN_IN => SIGNS_IN,
+            first => first,
+        };
+        note.set("action", action(before, name));
         note.set("actions", J::Arr(self.actions.iter().map(|(id, name)| action(id, name)).collect()));
         note
     }
@@ -252,8 +259,8 @@ impl Failed {
 pub fn pressed(action: &str, agent: &str) -> Option<String> {
     let title = || crate::agents::Agent::offered(agent).map_or("the agent", crate::agents::Agent::title);
     Some(match action {
-        SIGN_IN if agent == "pi" => "Type /login in Pi’s Terminal, then send again.".to_owned(),
-        SIGN_IN => format!("Sign in to {} in a Terminal, then send again.", title()),
+        SIGN_IN | SIGNS_IN if agent == "pi" => "Type /login in Pi’s Terminal, then send again.".to_owned(),
+        SIGN_IN | SIGNS_IN => format!("Sign in to {} in a Terminal, then send again.", title()),
         ACCOUNT => "Choose another agent for this conversation in its menu.".to_owned(),
         MODEL => "Choose another model beside the field, then send again.".to_owned(),
         TERMINAL => "Open its Terminal to see what stands there.".to_owned(),

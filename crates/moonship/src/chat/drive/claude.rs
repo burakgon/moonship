@@ -315,6 +315,12 @@ impl Claude {
         self.begun = begun;
     }
 
+    /// Opened again, its program begins with the next message only: what it
+    /// can is the same in every chat, and told before.
+    pub fn opened(&mut self) {
+        self.events.push(Event::State(J::obj().with("can", Self::can())));
+    }
+
     /// The conversation has begun at Claude's: kept in the journal's head.
     /// A copy it began as is made by now.
     fn taken(&mut self) {
@@ -1363,6 +1369,9 @@ impl Claude {
             self.window = window;
             self.room();
         }
+        // Whatever it ends, its reason was told by now or is told here: what
+        // fails after it has one of its own.
+        let told = std::mem::take(&mut self.told_why);
         if !self.working {
             // A notice Claude took in without a turn.
             return;
@@ -1403,7 +1412,9 @@ impl Claude {
         if self.stopping || frame.str("terminal_reason") == Some("aborted_streaming") {
             return self.end("stopped");
         }
-        self.failure(frame);
+        if !told {
+            self.failure(frame);
+        }
         self.end("failed");
     }
 
@@ -3229,6 +3240,30 @@ mod review_tests {
         claude.frame(&format!(r#"{{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","user_message_uuid":"{first}","session_id":"{session}"}}"#));
         let told = format!("{:?}", claude.events());
         assert!(told.contains(r#"Anew { cut: true, sent: ["i3"] }"#) && !told.contains("Ended"), "{told}");
+    }
+
+    /// The assistant's line says why first and the result once more; what
+    /// Claude began by itself has its own result, also inside of the
+    /// person's turn, and what fails after that a reason of its own.
+    #[test]
+    fn each_failure_is_told_once_and_with_its_own_reason() {
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", "6d9b5079-d021-4612-86e5-6ea0cd1f1b32", None, None, None);
+        claude.working = true;
+        claude.ours = vec!["u1".into()];
+        let said = |error: &str, status: u32| format!(r#""error":"{error}","api_error_status":{status}"#);
+        let line = |error: &str| format!(r#"{{"type":"assistant","message":{{"id":"m","content":[{{"type":"text","text":"API Error"}}]}},{error}}}"#);
+        let result = |uuid: &str, error: &str| format!(r#"{{"type":"result","subtype":"success","is_error":true,"user_message_uuids":["{uuid}"],{error}}}"#);
+        let mut told = |frames: [String; 2]| {
+            for frame in frames {
+                claude.frame(&frame);
+            }
+            let events = claude.events();
+            let why = events.iter().filter_map(|event| if let Event::Set(item) = event { item.get("failure")?.str("kind").map(str::to_owned) } else { None }).collect::<Vec<_>>();
+            (why, events.contains(&Event::Ended("failed")))
+        };
+        let (busy, gone) = (said("overloaded", 529), said("model_not_found", 404));
+        assert_eq!(told([line(&busy), result("another", &busy)]), (vec!["busy".to_owned()], false));
+        assert_eq!(told([line(&gone), result("u1", &gone)]), (vec!["model".to_owned()], true));
     }
 
     /// The real lab of 0.29: Claude Code 2.1.353 names its asking mode

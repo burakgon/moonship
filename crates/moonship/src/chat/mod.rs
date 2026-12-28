@@ -646,6 +646,8 @@ fn program(start: Start) -> Result<(), String> {
                     claude.knows(&talk.head);
                     if begins {
                         said(claude.start());
+                    } else {
+                        claude.opened();
                     }
                     Box::new(claude)
                 }
@@ -673,6 +675,8 @@ fn program(start: Start) -> Result<(), String> {
                     pi.knows(&talk.head);
                     if begins {
                         said(pi.start());
+                    } else {
+                        pi.opened();
                     }
                     Box::new(pi)
                 }

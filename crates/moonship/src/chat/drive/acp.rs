@@ -283,7 +283,7 @@ impl Acp {
     /// ACP agent has no Terminal form to sign in from.
     fn signed_out(&mut self) {
         let words = format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name());
-        self.failure(&Failed::new(Kind::SignIn, words));
+        self.failure(&Failed::new(Kind::SignIn, words).helps(&[failed::ACCOUNT]));
     }
 
     /// Why a turn failed.
@@ -1316,6 +1316,19 @@ mod tests {
         // Its model from its newer options, in groups.
         let options = a.options();
         assert_eq!(options.as_arr().first().and_then(|o| o.str("value")), Some("a"));
+    }
+
+    /// Its chat has no Terminal to go to: a press that leads there would do
+    /// nothing.
+    #[test]
+    fn one_that_is_not_signed_in_offers_what_a_chat_without_a_terminal_can_do() {
+        let mut a = acp("gemini");
+        a.signed_out();
+        let note = a.events().into_iter().find_map(|event| if let Event::Set(item) = event { Some(item) } else { None }).unwrap();
+        assert_eq!(note.get("failure").and_then(|failure| failure.str("kind")), Some("signin"));
+        assert!(note.str("text").is_some_and(|text| text.ends_with("in a Terminal, then send again.")), "{}", note.text());
+        assert_eq!(note.arr("actions").iter().chain(note.get("action")).filter_map(|action| action.str("id")).collect::<Vec<_>>(), ["other-account", "other-account"]);
+        assert!(a.terminal().is_err());
     }
 
     #[test]

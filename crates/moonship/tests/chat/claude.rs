@@ -623,7 +623,8 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     assert!(signin.contains("Claude Code is not signed in on this computer.") && signin.contains(r#""signin":true"#), "{signin}");
     // Said once, though the turn tells it twice, with Claude's own words.
     assert_eq!(signin.matches(r#""more":"Invalid API key · Please run /login""#).count(), 1, "{signin}");
-    assert!(signin.contains(r#""failure":{"kind":"signin"},"action":{"id":"sign-in","name":"Sign In"}"#), "{signin}");
+    // `action` as an app of 0.50 knows it, which leads to the Terminal at it.
+    assert!(signin.contains(r#""failure":{"kind":"signin"},"action":{"id":"signin","name":"Sign In"},"actions":[{"id":"sign-in","name":"Sign In"},"#), "{signin}");
     client.ask(r#"{"do":"go"}"#);
     assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
     let compacted = quiet(&mut client);

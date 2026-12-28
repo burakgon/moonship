@@ -550,6 +550,29 @@ fn a_codex_that_does_not_tell_has_a_chat_only_where_it_is_certain_what_it_shows(
     silent(&ms, &shell);
 }
 
+/// Whoever opens a conversation reads how it went, and finds a button where
+/// one is of use: not under what failed last week.
+#[test]
+fn of_the_failures_a_conversation_is_read_in_with_only_the_last_offers_what_helps() {
+    let ms = agents();
+    let (id, mut client) = joined(&ms);
+    for words in ["fail now", "fail again", "fail once more"] {
+        send(&mut client, words);
+        turn(&mut client, "failed");
+    }
+    let counts = |lines: Vec<String>| {
+        let told = lines.concat();
+        let after = told.split(r#""text":"fail once more""#).nth(1).unwrap_or_default().to_owned();
+        (told.matches(r#""failure":{"kind":"other"}"#).count(), told.matches(r#""actions":["#).count(), after.matches(r#""actions":[{"id":"carry-on""#).count())
+    };
+    let (mut client, first) = anew(&ms, &id, client);
+    assert_eq!(counts(first), (3, 1, 1));
+    send(&mut client, "hello again");
+    turn(&mut client, "done");
+    let (_client, first) = anew(&ms, &id, client);
+    assert_eq!(counts(first), (3, 0, 0));
+}
+
 #[test]
 fn a_long_conversation_with_codex_is_told_from_its_end() {
     let ms = agents();

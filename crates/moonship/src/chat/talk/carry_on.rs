@@ -52,8 +52,11 @@ impl Talk {
         };
         self.carries = item.str("id").map(str::to_owned);
         if item.get("failure").is_some() {
-            // It has what helps already, but for what this agent cannot do.
-            if !self.compacts()
+            // It has what helps already, but for what this agent cannot do,
+            // once it said what it can: in a chat that is opened again some
+            // say so with the next message only.
+            if self.told.get("can").is_some()
+                && !self.compacts()
                 && let Some(item) = without_compact(item)
             {
                 self.put(item);
@@ -132,12 +135,63 @@ impl Talk {
         None
     }
 
+    /// A failure as it is kept and told: without what helps, where that is
+    /// over, as it is of all but the last where a conversation is read in.
+    pub(super) fn helped(&self, mut item: J) -> J {
+        if helps(&item) && self.over(&item) {
+            item.remove("action");
+            item.remove("actions");
+        }
+        item
+    }
+
+    /// Whether the failure `note` tells of is over: its turn came to a good
+    /// end all the same, or something was said or begun since. What waits was
+    /// not said yet.
+    fn over(&self, note: &J) -> bool {
+        let (at, turn) = (note.num("at").unwrap_or(0.0), note.str("turn"));
+        if turn.and_then(|turn| self.item(turn)).is_some_and(|turn| turn.str("end").is_some_and(|end| !matches!(end, "failed" | "unknown"))) {
+            return true;
+        }
+        self.entries.iter().rev().take_while(|entry| entry.at > at).any(|entry| match entry.kind.as_str() {
+            "turn" => Some(entry.id.as_str()) != turn,
+            "user" => (turn.is_none() || entry.turn.as_deref() != turn) && self.item(&entry.id).is_none_or(|item| item.str("state") != Some("waiting")),
+            _ => false,
+        })
+    }
+
+    /// Takes what helps from the failures that are over with `item`, a turn or
+    /// a message: whoever reads of one of last week mends nothing with it.
+    pub(super) fn went_on(&mut self, item: &J) {
+        match item.str("kind") {
+            Some("note") if helps(item) => {
+                let id = item.str("id").unwrap_or_default();
+                if !self.helps.iter().any(|known| known == id) {
+                    self.helps.push(id.to_owned());
+                }
+            }
+            Some("turn" | "user") => {
+                for id in std::mem::take(&mut self.helps) {
+                    let Some(note) = self.item(&id).filter(helps) else { continue };
+                    if self.over(&note) {
+                        self.put(note);
+                    } else {
+                        self.helps.push(id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// What a press on the button asks for, in place of `request`: a message,
     /// or that the conversation is compacted. None where it is no such press.
+    /// It counts for as long as the note has the button.
     pub(super) fn carries_on(&mut self, request: &J) -> Option<Result<J, String>> {
         let action = request.str("action").filter(|action| request.str("do") == Some("act") && [GO, COMPACT].contains(action))?;
-        if self.carries.is_none() || self.carries.as_deref() != request.str("id") {
-            return (action == GO).then(|| Err("It went on already.".to_owned()));
+        let note = request.str("id").and_then(|id| self.item(id)).unwrap_or_default();
+        if !note.arr("actions").iter().chain(note.get("action")).any(|offered| offered.str("id") == Some(action)) {
+            return Some(Err("It went on already.".to_owned()));
         }
         let asks = if action == GO { J::obj().with("do", "send").with("text", self.words()) } else { J::obj().with("do", "compact") };
         Some(Ok(asks.with("key", request.str("key").unwrap_or_default())))
@@ -154,10 +208,13 @@ impl Talk {
         }
     }
 
-    /// The one that a program before this one offered.
+    /// What a program before this one offered, after the last turn.
     pub(super) fn find_carried(&mut self) {
         let last = self.entries.iter().rev().take_while(|entry| entry.kind != "turn").filter(|entry| entry.kind == "note");
-        self.carries = last.filter_map(|entry| self.item(&entry.id)).find(offers).and_then(|item| item.str("id").map(str::to_owned));
+        let last: Vec<J> = last.filter_map(|entry| self.item(&entry.id)).collect();
+        let ids = |of: fn(&J) -> bool| last.iter().filter(|item| of(item)).filter_map(|item| item.str("id").map(str::to_owned)).collect::<Vec<_>>();
+        self.carries = ids(offers).into_iter().next();
+        self.helps = ids(helps);
     }
 }
 
@@ -176,6 +233,11 @@ fn without_compact(mut item: J) -> Option<J> {
     item.set("action", left[0].clone());
     item.set("actions", J::Arr(left));
     Some(item)
+}
+
+/// Whether a note tells why a turn failed, with what helps.
+fn helps(item: &J) -> bool {
+    item.get("failure").is_some() && (item.get("action").is_some() || item.get("actions").is_some())
 }
 
 /// Whether a note has a button of ours, or tells why a turn failed with what
@@ -266,6 +328,110 @@ mod tests {
         d.sent.clear();
         assert!(t.request(&person(), &request(r#"{"key":"k2","do":"act","id":"n1","action":"carry-on"}"#), &mut d).contains(r#""ok":true"#));
         assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// The failures there, by their notes, and what each offers.
+    fn helps_of(t: &Talk) -> Vec<(String, Vec<String>)> {
+        let ids = |item: &J| item.arr("actions").iter().chain(item.get("action")).filter_map(|action| action.str("id").map(str::to_owned)).collect();
+        t.recent(40).iter().filter(|item| item.get("failure").is_some()).map(|item| (item.str("id").unwrap().to_owned(), ids(item))).collect()
+    }
+
+    /// A conversation read in, as the readers of the agents' records tell it:
+    /// each turn over from the first word of it (Codex), or once what was said
+    /// in it was told (Pi, Antigravity).
+    #[test]
+    fn of_the_failures_a_conversation_is_read_in_with_only_the_last_offers_what_helps() {
+        let read = |t: &mut Talk, d: &mut Taker, n: usize, end: &str, over: bool| {
+            let turn = J::obj().with("id", format!("t{n}")).with("kind", "turn").with("began", 1000.0 * n as f64);
+            let ended = turn.clone().with("end", end).with("ms", 900.0);
+            t.apply(Event::Set(J::obj().with("id", format!("u{n}")).with("kind", "user").with("text", "Mend it").with("state", "sent")), d);
+            t.apply(Event::Set(if over { ended.clone() } else { turn }), d);
+            // One that did it all the same tells of what went wrong on the way.
+            t.apply(Event::Set(Failed::new(Kind::Busy, "It takes no more requests.").on(J::obj().with("id", format!("n{n}")).with("turn", format!("t{n}")))), d);
+            t.apply(Event::Set(J::obj().with("id", format!("w{n}")).with("kind", "text").with("text", "Well.").with("turn", format!("t{n}"))), d);
+            if !over {
+                t.apply(Event::Set(ended), d);
+            }
+        };
+        for over in [true, false] {
+            let (mut t, mut d) = (talk(&format!("read-in-{over}")), Taker::default());
+            for n in 1..4 {
+                read(&mut t, &mut d, n, "failed", over);
+            }
+            t.publish_state();
+            let none = |id: &str| (id.to_owned(), Vec::new());
+            let all = ["carry-on", "other-model", "carry-on"].map(str::to_owned).to_vec();
+            assert_eq!(helps_of(&t), [none("n1"), none("n2"), ("n3".to_owned(), all)], "{over}");
+            read(&mut t, &mut d, 4, "done", over);
+            t.publish_state();
+            assert_eq!(helps_of(&t), [none("n1"), none("n2"), none("n3"), none("n4")], "{over}");
+        }
+    }
+
+    /// Two that say why one turn failed: a press on either goes on with it,
+    /// once, and neither offers anything after that.
+    #[test]
+    fn a_failure_with_another_remark_under_it_offers_nothing_once_it_went_on() {
+        let (mut t, mut d) = (talk("helps-two"), Taker::default());
+        d.turns = true;
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+        t.apply(Event::Set(Failed::new(Kind::Long, "It is too long.").on(J::obj().with("id", "n1"))), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"n2","kind":"note","tone":"warn","text":"A server went."}"#)), &mut d);
+        t.told.set("can", J::Arr(vec!["compact".into()]));
+        t.apply(Event::Ended("failed"), &mut d);
+        t.publish_state();
+        assert_eq!((helps_of(&t)[0].1.as_slice(), note(&t).unwrap().1.as_str()), (["compact".to_owned(), "compact".to_owned()].as_slice(), "Continue"));
+        d.sent.clear();
+        let press = |key: &str, id: &str, action: &str| request(&format!(r#"{{"key":"{key}","do":"act","id":"{id}","action":"{action}"}}"#));
+        assert!(t.request(&person(), &press("k2", "n1", "compact"), &mut d).contains(r#""ok":true"#));
+        assert!(t.request(&person(), &press("k3", "n2", "carry-on"), &mut d).contains(r#""ok":true"#));
+        assert_eq!(d.sent, [WORDS]);
+        t.publish_state();
+        assert_eq!((helps_of(&t)[0].1.len(), note(&t).unwrap().1.as_str()), (0, "none"));
+        for (key, id, action) in [("k4", "n1", "compact"), ("k5", "n2", "carry-on"), ("k6", "n1", "carry-on")] {
+            assert!(t.request(&person(), &press(key, id, action), &mut d).contains("It went on already."), "{id} {action}");
+        }
+        assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// What a program before this one offered is known to the next, also
+    /// under a later remark.
+    #[test]
+    fn a_program_that_begins_again_takes_what_helped_away_as_well() {
+        let (mut t, mut d) = (talk("helps-again"), Taker::default());
+        d.turns = true;
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+        t.apply(Event::Set(Failed::new(Kind::Access, "It is not allowed.").on(J::obj().with("id", "n1"))), &mut d);
+        t.apply(Event::Set(request(r#"{"id":"n2","kind":"note","tone":"bad","text":"A server went."}"#)), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        t.publish_state();
+        let mut t = t.again();
+        assert_eq!(helps_of(&t)[0].1.len(), 2);
+        t.request(&person(), &request(r#"{"key":"k2","do":"send","text":"Go on"}"#), &mut d);
+        t.publish_state();
+        assert_eq!(helps_of(&t)[0].1.len(), 0);
+    }
+
+    /// The next program knows what its agent can once that said so, which some
+    /// do with the next message only.
+    #[test]
+    fn compact_is_there_again_as_the_chat_is_opened_again() {
+        let (mut t, mut d) = (talk("helps-compact"), Taker::default());
+        d.turns = true;
+        t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+        t.apply(Event::Set(Failed::new(Kind::Long, "It is too long.").on(J::obj().with("id", "n1"))), &mut d);
+        t.apply(Event::State(J::obj().with("can", J::Arr(vec!["compact".into()]))), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        t.publish_state();
+        let mut t = t.again();
+        assert_eq!(offered(&t), ["compact"]);
+        t.apply(Event::State(J::obj().with("can", J::Arr(vec!["compact".into()]))), &mut d);
+        t.publish_state();
+        assert_eq!(offered(&t), ["compact"]);
+        // One that cannot is known to by then.
+        t.apply(Event::State(J::obj().with("can", J::Arr(vec!["queue".into()]))), &mut d);
+        t.publish_state();
+        assert_eq!(offered(&t), ["other-account"]);
     }
 
     #[test]
