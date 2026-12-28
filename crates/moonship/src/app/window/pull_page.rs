@@ -213,10 +213,10 @@ impl Viewer {
         pull_tabs::tab_of(self.connection.name(), &page.id)
     }
 
-    /// Whether what is typed goes to the page: not to what is over it, to a
-    /// field of the right panel, or to the chat beside it.
+    /// Whether what is typed goes to the page: not to what is over it, to the
+    /// list, to a field of the right panel, or to the chat beside it.
     pub(super) fn pull_has_keys(&self) -> bool {
-        self.pull_page.is_some() && self.pull_focus && !self.tool_in_front() && !self.panel_has_keys()
+        self.pull_page.is_some() && self.pull_focus && !self.tool_in_front() && !self.keys_beside()
     }
 
     /// Whether a press is on a Terminal's tab of the strip, or on a page's.

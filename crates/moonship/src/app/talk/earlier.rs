@@ -175,6 +175,12 @@ fn places(words: &str, width: f64) -> [(f64, f64); 2] {
     [(left, said), (left + said + GAP, button)]
 }
 
+/// Where the button stands in such a line, from its left and its top.
+pub(super) fn button_in(words: &str, width: f64) -> [f64; 4] {
+    let (left, wide) = places(words, width)[1];
+    [left, (DIVIDER - BUTTON) / 2., wide, BUTTON]
+}
+
 /// Whether a point of such a line, from its left and its top, is on the
 /// button.
 pub(super) fn on_button(words: &str, width: f64, (x, y): (f64, f64)) -> bool {
@@ -397,6 +403,14 @@ impl Talk {
         let r = self.earlier_place(frame, origin).filter(|_| self.earlier.stands == Stands::Failed)?;
         let at = ((x - f64::from(r.x)) / frame.scale, (y - f64::from(r.y)) / frame.scale);
         on_button(FAILED, f64::from(r.width) / frame.scale, at).then_some(Hit::Act(Act::Again(None)))
+    }
+
+    /// Where that button is, in pixels, while it stands there.
+    pub(super) fn earlier_button(&self, frame: &Frame, origin: f64) -> Option<Rect> {
+        let r = self.earlier_place(frame, origin).filter(|_| self.earlier.stands == Stands::Failed)?;
+        let px = |v: f64| (v * frame.scale).round() as i32;
+        let [x, y, wide, high] = button_in(FAILED, f64::from(r.width) / frame.scale);
+        Some(Rect { x: r.x + px(x), y: r.y + px(y), width: px(wide), height: px(high) })
     }
 
     pub(super) fn describe_earlier(&self, frame: &Frame, origin: f64, out: &mut String) {

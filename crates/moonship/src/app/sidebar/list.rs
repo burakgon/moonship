@@ -10,6 +10,7 @@ use crate::app::projects::{self, Arriving, Stage, Workspace};
 use crate::rows::{Mark as Placed, Place as Of, Put, Row};
 use std::fmt::Write as _;
 
+pub mod by_keys;
 #[cfg(test)]
 mod cases;
 mod drawers;
@@ -693,6 +694,12 @@ impl Kind {
         }
     }
 
+    /// Whether they are one row: it, or a button in it.
+    fn in_one_row(self, other: Kind) -> bool {
+        let row = |kind| Bar::quick_row(kind).unwrap_or(kind);
+        row(self) == row(other) || self.heading().is_some() && self.heading() == other.heading()
+    }
+
     /// The computer it is of, and the workspace, by their places.
     fn of(self) -> Option<(usize, usize)> {
         match self {
@@ -746,6 +753,8 @@ pub struct List {
     /// The projects for whose new work something waits that was never
     /// started, by their computer and their folder.
     unstarted: HashSet<(String, String)>,
+    /// Which of its rows has the keyboard.
+    pub(super) keyed: by_keys::Keyed,
 }
 
 impl Default for List {
@@ -770,6 +779,7 @@ impl Default for List {
             anchor: None,
             teams: Default::default(),
             unstarted: HashSet::new(),
+            keyed: Default::default(),
         }
     }
 }
@@ -2015,6 +2025,7 @@ impl Bar {
             return;
         }
         self.describe_windowed(out);
+        self.describe_keyed(out);
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
                 Action::Hide => ("sidebar", Cow::Borrowed("")),
@@ -2660,7 +2671,7 @@ mod tests {
     }
 
     /// A hundred projects, each with a shell, in a window that shows fewer.
-    fn long_list() -> Bar {
+    pub(super) fn long_list() -> Bar {
         let rows: Vec<(String, [u32; 1])> = (1..=100).map(|n| (format!("p{n}"), [n])).collect();
         let rows: Vec<(&str, &str, &str, &str, &[u32])> = rows.iter().map(|(name, id)| (name.as_str(), "", name.as_str(), "main", &id[..])).collect();
         listing(&rows)

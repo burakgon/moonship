@@ -181,7 +181,7 @@ impl Told {
 
     /// Its button, where one stands: from the row's left and top, and how
     /// wide and high it is.
-    fn button(&self) -> Option<(f64, f64, f64, f64, &'static str, &Act)> {
+    pub(super) fn button(&self) -> Option<(f64, f64, f64, f64, &'static str, &Act)> {
         self.button.as_ref().map(|(left, name, act)| (*left, (self.high() - BUTTON) / 2., button_wide(name), BUTTON, *name, act))
     }
 

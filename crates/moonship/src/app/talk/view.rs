@@ -467,6 +467,8 @@ pub struct Talk {
     /// tells, where it stands and its words.
     pub(super) notices_said: Vec<(&'static str, Rect, String)>,
     pub hover: Option<Hit>,
+    /// The keyboard in the conversation, and what it is at there.
+    pub(super) walk: super::stops::Walk,
     /// The item the pointer is over, where it can be copied; and what was
     /// copied last, which says so for a moment.
     pub over: Option<String>,
@@ -819,6 +821,7 @@ impl Talk {
             unapproved: false,
             notices_said: vec![],
             hover: None,
+            walk: super::stops::Walk::default(),
             over: None,
             copied: None,
             pressed_below: None,
@@ -1681,7 +1684,7 @@ impl Talk {
         true
     }
 
-    fn jump_shown(&self, end: f64) -> bool {
+    pub(super) fn jump_shown(&self, end: f64) -> bool {
         !self.follow && end - self.top > FAR
     }
 
@@ -2285,8 +2288,9 @@ impl Talk {
         let mut turns = false;
         let Some((_, built)) = &self.built else { return };
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
+        let walked = self.walked().map(str::to_owned);
         // The last answer can be copied at a glance, those before it once the
-        // pointer is over them.
+        // pointer is over them, or the keyboard at them.
         let newest = at_the_end(&built.rows, self.conv.running().is_some());
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
@@ -2323,7 +2327,7 @@ impl Talk {
                     _ => None,
                 },
                 stopped: if let Some(Hit::Web(id, page)) = &hover { (*id == row.id).then_some(page.at) } else { None },
-                over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
+                over: newest == Some(k) || [self.over.as_deref(), walked.as_deref(), copied].contains(&Some(row.id.as_str())),
                 copied,
                 lost: self.lost.is_some(),
                 now: self.conv.now(),
@@ -2371,6 +2375,7 @@ impl Talk {
         self.turns = turns | self.paint_earlier(frame, p, t, origin, spin);
         let rows_height = built.height;
         self.paint_slot(frame, p, t, px(origin + rows_height));
+        self.paint_walk(frame, p, t, origin);
         p.marks.push(Mark::Clip(None));
         self.paint_reading(frame, p, t, spin);
         if self.jump_shown(end) {
@@ -2378,7 +2383,8 @@ impl Talk {
         }
         let caret = self.paint_writing(frame, p, t);
         let named = self.paint_over(frame, p, t, spin);
-        self.caret = named.or(self.caret_on_card()).or(self.note_caret()).or(caret);
+        self.paint_beside(frame, p, t);
+        self.caret = named.or(self.caret_on_card()).or(self.note_caret()).or(caret).filter(|_| !self.walks());
         self.fetch();
     }
 
@@ -2443,6 +2449,8 @@ impl Talk {
         }
         self.describe_reading(frame, out);
         self.describe_read(frame, origin, out);
+        self.describe_walk(frame, origin, out);
+        self.describe_beside(frame, out);
         if self.marking.is_some() {
             self.describe_marking(&frame.usual().0, out);
             return;
@@ -2807,9 +2815,9 @@ pub(super) fn shift(line: &text::Line, pans: &[f64]) -> f64 {
 }
 
 /// The room between a note's buttons.
-const NOTE_GAP: f64 = 8.;
+pub(super) const NOTE_GAP: f64 = 8.;
 
-fn note_button_width(name: &str) -> f64 {
+pub(super) fn note_button_width(name: &str) -> f64 {
     text::wide(Style::Heading, name) + 26.
 }
 
@@ -2835,7 +2843,7 @@ const COPIES: std::time::Duration = std::time::Duration::from_secs(20);
 /// and how wide it is; `feed::FOOT` high. Under an answer from the left,
 /// Copy first; beside what a person said from its bubble leftwards, Copy
 /// nearest it.
-fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
+pub(super) fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
     let act = |a: &super::under::Action| Act::Under(row.id.clone(), a.id.clone());
     match &row.body {
         Body::Foot { actions } => {
@@ -2870,7 +2878,7 @@ fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
 /// Where the button that copies a step's command is, in points from the
 /// row's corner: after it, and none where the row has no room for it. It is
 /// `feed::FOOT` wide and high.
-fn copy_place(row: &Row) -> Option<(f64, f64)> {
+pub(super) fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
         // A line that stands for several has no command.
         Body::Step { .. } if matches!(row.act, Some(Act::Run(_))) => None,
@@ -2888,7 +2896,7 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
 
 /// Where the button that opens a sub-agent's conversation begins in its row,
 /// before how long that took; none where the row has no room for it.
-fn open_place(row: &Row) -> Option<f64> {
+pub(super) fn open_place(row: &Row) -> Option<f64> {
     let Body::Step { verb, right, stop, talks: true, .. } = &row.body else { return None };
     let (_, end) = feed::step_room(row.width, verb, right, *stop);
     Some(end - feed::STOP).filter(|at| *at >= feed::TOLD + 120.)
@@ -2916,6 +2924,25 @@ fn chips_of(row: &Row) -> Option<Vec<feed::Chip>> {
     }
 }
 
+/// Where a press on words of a text leads: to another part of it, to what
+/// they link to, or to the file that code names.
+pub(super) fn run_leads(row: &Row, laid: &text::Laid, run: &text::Run) -> Option<Hit> {
+    if let Some(link) = run.link.as_ref().filter(|l| l.len() > 1 && l.starts_with('#')) {
+        return Some(Hit::Part(row.id.clone(), super::parts::Press::new(super::parts::Does::Go, run.src, link)));
+    }
+    if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
+        return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
+    }
+    if !run.code {
+        return None;
+    }
+    let (path, line) = file_of(&run.text).filter(|_| !laid.told).or_else(|| {
+        let whole = run.text.trim();
+        (whole.starts_with('/') || whole.starts_with("~/") || whole.starts_with("file:///")).then(|| linked(whole)).flatten()
+    })?;
+    Some(Hit::File(path, line))
+}
+
 /// What a press at a point does with one of the files and pictures.
 fn chip_at(chips: &[feed::Chip], x: f64, y: f64) -> Option<Hit> {
     let chip = chips.iter().find(|c| x >= c.x && x <= c.x + c.width && y >= c.y && y <= c.y + c.height)?;
@@ -2926,7 +2953,7 @@ fn chip_at(chips: &[feed::Chip], x: f64, y: f64) -> Option<Hit> {
     }
 }
 
-fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
+pub(super) fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let Some((left, top)) = copy_place(row)
         && (left..=left + feed::FOOT).contains(&x)
         && (top..=top + feed::FOOT).contains(&y)
@@ -3043,21 +3070,8 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         if let Some(picture) = super::shown::at(laid, tx, ty) {
             return Some(picture);
         }
-        if let Some(run) = laid.run_at(tx, ty, pans) {
-            if let Some(link) = run.link.as_ref().filter(|l| l.len() > 1 && l.starts_with('#')) {
-                return Some(Hit::Part(row.id.clone(), super::parts::Press::new(super::parts::Does::Go, run.src, link)));
-            }
-            if let Some(link) = run.link.as_ref().filter(|l| !l.is_empty()) {
-                return Some(linked(link).map_or_else(|| Hit::Link(link.clone()), |(path, line)| Hit::File(path, line)));
-            }
-            if run.code
-                && let Some((path, line)) = file_of(&run.text).filter(|_| !laid.told).or_else(|| {
-                    let whole = run.text.trim();
-                    (whole.starts_with('/') || whole.starts_with("~/") || whole.starts_with("file:///")).then(|| linked(whole)).flatten()
-                })
-            {
-                return Some(Hit::File(path, line));
-            }
+        if let Some(leads) = laid.run_at(tx, ty, pans).and_then(|run| run_leads(row, laid, run)) {
+            return Some(leads);
         }
         if let Body::Note { actions, laid, .. } = &row.body
             && !actions.is_empty()

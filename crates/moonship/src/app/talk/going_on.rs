@@ -416,7 +416,7 @@ impl Talk {
         }
     }
 
-    fn going_press(&mut self, press: Press, under: Rect) {
+    pub(super) fn going_press(&mut self, press: Press, under: Rect) {
         match press {
             Press::At => {
                 self.ask(J::obj().with("do", "go-on").with("at", "reset"));

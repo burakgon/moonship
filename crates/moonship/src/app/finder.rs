@@ -2175,6 +2175,7 @@ fn aliases(command: Command) -> &'static str {
         Command::NewWorkWithoutProject => "no project loose temp temporary scratch home folder another folder agent chat question projesiz geçici",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::CopyTerminalNumber => "copy pane tab id @ ask agent clipboard numara kopyala",
+        Command::NextPart | Command::PreviousPart => "f6 focus keyboard move between regions areas list sidebar chat panel klavye odak bölüm",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         Command::AddWindow => "picture screenshot snapshot screen capture other app safari figma attach message ekran görüntüsü pencere resim ekle",
         _ => "",

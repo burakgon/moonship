@@ -56,8 +56,8 @@ enum Is {
 /// is said there of one that is none.
 #[derive(Debug, Clone)]
 pub struct Placed {
-    chip: Chip,
-    words: String,
+    pub(super) chip: Chip,
+    pub(super) words: String,
     not: Option<&'static str>,
 }
 

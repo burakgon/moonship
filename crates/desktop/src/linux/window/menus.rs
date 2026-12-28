@@ -44,7 +44,9 @@ const ACT_ZOOM: usize = 5;
 const ACT_FRONT: usize = 6;
 const ACT_ABOUT: usize = 7;
 
-/// The key of F11 as AppKit names it, beside the arrows the App's menus use.
+/// The keys of F6 and F11 as AppKit names them, beside the arrows the App's
+/// menus use.
+pub(super) const F6: &str = "\u{f709}";
 pub(super) const F11: &str = "\u{f70e}";
 
 const FULL_SCREEN: &str = "Enter Full Screen";
@@ -99,6 +101,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Next Waiting Agent", "Main Window", "Notifications", "Notification Settings…"],
             &["Back", "Forward", "Recent Conversations…", "Next Tab", "Previous Tab"],
+            &["Next Part of the Window", "Previous Part of the Window"],
             &["Pull Requests…", "Scheduled Tasks", "New Scheduled Task…"],
             &["Go to Line…", "Go to Heading, Definition or Message…", "Next Change", "Previous Change", "Add Note…"],
         ],
@@ -284,6 +287,7 @@ fn gdk_key_name(key: &str) -> Option<&str> {
         "\u{f72b}" => Some("End"),
         "\u{f72c}" => Some("Page_Up"),
         "\u{f72d}" => Some("Page_Down"),
+        F6 => Some("F6"),
         F11 => Some("F11"),
         "," => Some("comma"),
         "." => Some("period"),
@@ -409,6 +413,7 @@ fn key_label(key: &str, flags: usize, browser: bool) -> String {
         "\u{f72b}" => "End",
         "\u{f72c}" => "PgUp",
         "\u{f72d}" => "PgDn",
+        F6 => "F6",
         F11 => "F11",
         key => key,
     };

@@ -275,13 +275,17 @@ pub enum Command {
     /// The page of new work for what is to have no project: in the home
     /// folder of a computer, or in another of its folders.
     NewWorkWithoutProject = 350,
+    /// The keyboard goes round the window: the list, what was said in the
+    /// chat in front, the middle and the right panel.
+    NextPart = 351,
+    PreviousPart = 352,
 }
 
 impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 152] = [
+    const ALL: [Command; 154] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -433,6 +437,8 @@ impl Command {
         Command::MainWindow,
         Command::AddRepository,
         Command::NewWorkWithoutProject,
+        Command::NextPart,
+        Command::PreviousPart,
         Command::SwitchConversation,
     ];
 
@@ -466,6 +472,7 @@ impl Command {
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | NewWorkWithoutProject | NewHomeTerminal | ShowWaitingAgent | SwitchConversation | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
                 | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow | AddWindow
+                | NextPart | PreviousPart
         )
     }
 
@@ -482,7 +489,7 @@ impl Command {
             WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber | NextPart | PreviousPart => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
@@ -525,6 +532,11 @@ pub enum Reach {
     /// comes back unless that led somewhere.
     Front,
 }
+
+/// What is held with F6 to go round the window: Command, which a Linux
+/// keyboard's Control and Shift stand for elsewhere, so that both ways would
+/// have the same keys there.
+const ROUND: usize = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
 
 const MOONSHIP: Menu = Menu {
     title: "Moonship",
@@ -779,6 +791,11 @@ pub const APP: [Menu; 7] = [
             Do("Pane on the Right", Command::PaneRight as isize, "\u{f703}", COMMAND | OPTION),
             Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
+            Separator,
+            // F6 alone goes round as well, but in a Terminal it is the
+            // program's.
+            Do("Next Part of the Window", Command::NextPart as isize, "\u{f709}", ROUND),
+            Do("Previous Part of the Window", Command::PreviousPart as isize, "\u{f709}", ROUND | SHIFT),
             Separator,
             Do("Scheduled Tasks", Command::ScheduledTasks as isize, "k", COMMAND | OPTION),
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),

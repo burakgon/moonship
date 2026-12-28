@@ -50,7 +50,7 @@ impl Viewer {
             front: self.bar.as_ref().and_then(Bar::selection),
             document: self.active_document(),
             pages: [self.starting.writing(), self.tasks_page.is_some(), self.pulls_page.is_some(), self.desk.page.is_some()],
-            panel: self.panel_has_keys(),
+            panel: self.keys_beside(),
         }
     }
 

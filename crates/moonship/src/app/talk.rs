@@ -9,6 +9,7 @@ pub(crate) mod aloud;
 mod anew;
 mod answers;
 mod apart;
+mod around;
 mod arriving;
 mod asked;
 mod asking;
@@ -104,6 +105,7 @@ mod tables;
 pub(crate) mod slash;
 mod standing;
 mod stepping;
+mod stops;
 pub(crate) mod takeback;
 pub(crate) mod kin;
 mod taken;
@@ -912,6 +914,17 @@ impl Talks {
         let scale = frame.scale;
         let mut focus = None;
         let by_control = if cfg!(target_os = "linux") { of_the_menu(event) } else { None };
+        // What is typed, dropped or pressed takes the keyboard from the
+        // conversation back to the field.
+        let writes = match event {
+            Event::Text(_) | Event::Paste(_) | Event::Drop { .. } => true,
+            Event::Marked { text, .. } => !text.is_empty(),
+            Event::Mouse(m) => m.kind == MouseKind::Down,
+            _ => false,
+        };
+        if writes && talk.walk_off() {
+            view.request_frame();
+        }
         match by_control.as_ref().unwrap_or(event) {
             Event::Mouse(m) => {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
@@ -1164,6 +1177,13 @@ impl Talks {
             }
             // What is typed on a card for a key is not for the clipboard.
             Event::Copy if talk.types_on_card() => return Some(None),
+            Event::Copy if talk.walks() && talk.selection.is_none() => {
+                if let Some(text) = talk.copied_there() {
+                    let _ = view.set_pasteboard_text(&text);
+                }
+                Self::hand_over(view, talk, &mut self.wants);
+                return Some(None);
+            }
             Event::Copy => {
                 let line = talk.line_written().and_then(|line| line.selected_text().map(str::to_owned));
                 let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned));
@@ -1206,6 +1226,7 @@ impl Talks {
             },
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.reading.renaming.is_some() => talk.rename_key(view, k),
             Event::Key(k) if k.kind == Some(KeyKind::Down) && talk.messages.sought() => talk.message_key(&frame, view, k),
+            Event::Key(k) if talk.walk_key(&frame, k, desktop::window::less_motion()) => {}
             Event::Key(k) if talk.page_key(&frame, k, scale, desktop::window::less_motion()) => {}
             Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && talk.reading.card_open() => talk.reading.close(),
             // The card about the conversation, open: a number pressed for it
@@ -1233,9 +1254,14 @@ impl Talks {
             }
             // So have the lines of a plan that a press goes on to choose.
             Event::Key(k) if k.kind == Some(KeyKind::Down) && k.code == 0x35 && !k.composing && talk.choosing_lines() => talk.choose_no_lines(),
+            // Any other key is the field's, and the keyboard with it; and
+            // where that has nothing for Tab, it goes on to the buttons.
             Event::Key(k) if k.kind == Some(KeyKind::Down) => {
                 talk.selection = None;
-                talk.key(view, k, scale);
+                talk.walk_off();
+                if !talk.key(view, k, scale) && stops::goes_on(k) {
+                    talk.tab_on(&frame);
+                }
             }
             Event::Text(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
             Event::Paste(text) if talk.reading.renaming.is_some() => talk.rename_type(text),
@@ -1308,6 +1334,24 @@ impl Talks {
     /// The way to file `n` of those a turn changed, and whether it is there.
     pub fn file_of_turn(&self, route: &Connection, terminal: u32, turn: &str, n: usize) -> Option<(String, bool)> {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.file_of_turn(turn, n)
+    }
+
+    /// The keyboard goes to the conversation of the chat in front, or back to
+    /// its field; whether there is one to go to.
+    pub fn walk(&mut self, view: View, route: &Connection, bar: &Bar, scale: f64, on: bool) -> bool {
+        let Some(shown) = self.target(route, bar, None).copied() else { return false };
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == shown.id && t.route.same(route)) else { return false };
+        let frame = Self::frame(talk, &shown, scale);
+        let _size = size::held();
+        view.request_frame();
+        if on { talk.walk(&frame) } else { talk.walk_off() }
+    }
+
+    /// Whether the conversation of the chat in front has the keyboard; none
+    /// where no chat is in front.
+    pub fn walks(&self, route: &Connection, bar: &Bar) -> Option<bool> {
+        let id = self.target(route, bar, None)?.id;
+        self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).map(Talk::walks)
     }
 
     /// The whole path of a file the agent of `terminal` named, and whether a

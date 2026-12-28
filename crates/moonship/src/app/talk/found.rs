@@ -664,13 +664,13 @@ impl Talk {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::feed::{Built, Cache, Opened as Shown, build};
     use super::super::find::Find;
     use super::*;
     use std::collections::{HashMap, HashSet};
 
-    fn conversation(items: &[&str]) -> Conversation {
+    pub(in crate::app::talk) fn conversation(items: &[&str]) -> Conversation {
         let mut c = Conversation::default();
         c.apply(&J::parse(r#"{"hello":1,"epoch":"e","name":"Claude Code"}"#).unwrap());
         c.apply(&J::parse(&format!(r#"{{"n":1,"set":[{}]}}"#, items.join(","))).unwrap());
@@ -678,7 +678,7 @@ mod tests {
     }
 
     /// A conversation of every kind of item, each of which says "frame".
-    fn every_kind() -> Conversation {
+    pub(in crate::app::talk) fn every_kind() -> Conversation {
         let long = "and then the frame goes on, ".repeat(12);
         let many = (1..=40).map(|n| if n % 13 == 0 { format!("src/frame_{n}.rs:{n}: the frame") } else { format!("line {n}") }).collect::<Vec<_>>().join("\\n");
         let said = (1..=40).map(|n| format!("Line {n}, with a frame.")).collect::<Vec<_>>().join("\\n\\n");
@@ -715,7 +715,7 @@ mod tests {
     }
 
     /// Its rows with every run of steps open.
-    fn all_runs(c: &Conversation, opened: &mut Shown, width: f64) -> Built {
+    pub(in crate::app::talk) fn all_runs(c: &Conversation, opened: &mut Shown, width: f64) -> Built {
         let mut cache = Cache::default();
         loop {
             let built = build(c, &mut cache, opened, width, 0.);

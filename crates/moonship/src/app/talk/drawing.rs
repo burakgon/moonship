@@ -750,6 +750,11 @@ impl Set {
         }
     }
 
+    /// Where the Copy of each formula is.
+    pub(super) fn copies(&self) -> impl Iterator<Item = [f64; 4]> {
+        self.copies.iter().map(|(at, _)| *at)
+    }
+
     /// The Copy of a formula at a place in the text.
     pub fn copy_at(&self, x: f64, y: f64) -> Option<&String> {
         let within = |[left, top, width, height]: &[f64; 4]| (*left..=left + width).contains(&x) && (*top..=top + height).contains(&y);

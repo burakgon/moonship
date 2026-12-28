@@ -145,10 +145,14 @@ impl Bar {
         // its row with it.
         let opener = self.list.places.iter().find(|place| crate::app::look::opened(place.rect));
         let hovered = opener.or_else(|| self.pointer.and_then(|(x, y)| self.place_at(x, y))).map(|place| place.kind);
+        // So does the row that has the keyboard, beside the one the pointer
+        // rests on.
+        let keyed = self.keyed_kind();
         for place in &self.list.places {
             if place.rect.y < bottom && place.rect.y + place.rect.height > top {
                 let from = marks.len();
-                self.place_marks(place, hovered, theme, marks);
+                let near = keyed.filter(|keyed| keyed.in_one_row(place.kind)).or(hovered);
+                self.place_marks(place, near, theme, marks);
                 if self.list.entry(place.kind).is_some_and(|(group, _)| group.lost()) {
                     faint(&mut marks[from..], LOST, theme.chrome.window);
                 }
@@ -163,6 +167,7 @@ impl Bar {
         marks.push(filled(Rect { x: 0, y: bottom, width, height: self.above() - bottom }, 0., self.scale, [r, g, b, 255]));
         self.box_marks(theme, marks);
         self.fixed_marks(theme, marks);
+        self.keyed_marks(theme, marks);
     }
 
     fn place_marks(&self, place: &Place, hovered: Option<Kind>, theme: &Theme, marks: &mut Vec<Mark<'_>>) {

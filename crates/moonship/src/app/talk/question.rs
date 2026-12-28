@@ -995,6 +995,8 @@ impl Talk {
             // Typed on to the field's own words, it is theirs, a space and a
             // number too, and the caret moves in them.
             _ if stands && (matches!(key.code, SPACE | LEFT | RIGHT) || text_keys::types(key)) => return false,
+            // Tab goes on to all else that is pressed around it.
+            _ if super::stops::goes_on(key) => return false,
             LEFT | RIGHT if !command && !shift && held & modifiers::OPTION == 0 => {
                 if !key.repeat && !self.words_first(super::said::Asked::Turn(key.code == RIGHT)) {
                     self.turn_question(key.code == RIGHT);

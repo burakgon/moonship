@@ -27,6 +27,8 @@ mod beginning;
 mod behind;
 #[path = "bell.rs"]
 mod bell;
+#[path = "by_keyboard.rs"]
+mod by_keyboard;
 #[path = "closing.rs"]
 mod closing;
 #[path = "code_blocks.rs"]

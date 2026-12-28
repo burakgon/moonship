@@ -844,6 +844,11 @@ impl Editor {
         }
         primary || ctrl || self.insert(&key.text)
     }
+    /// Whether the caret is in an item of a list, whose tabs are its own also
+    /// where it goes no further in.
+    pub fn in_item(&self) -> bool {
+        self.prose() && lists::inside(&self.field.value, self.field.cursor)
+    }
     /// What a key does that a text has a rule of its own for, and whether
     /// what came of it fits.
     fn ruled(&mut self, key: &Key) -> Option<bool> {
@@ -854,7 +859,7 @@ impl Editor {
             // pad's Enter too, whose own character is none that is written.
             0x24 | 0x4c if shift || held & (modifiers::CONTROL | modifiers::COMMAND) == 0 => Some(self.new_line()),
             // A tab is no blank among the words of an item.
-            0x30 if held & !modifiers::SHIFT == 0 && (self.tab(shift) || self.prose() && lists::inside(&self.field.value, self.field.cursor)) => Some(true),
+            0x30 if held & !modifiers::SHIFT == 0 && (self.tab(shift) || self.in_item()) => Some(true),
             // From wherever it is on the row that closes the block.
             0x7c | 0x7d if held == 0 && self.under_block(key.code == 0x7d) => {
                 self.field.set_cursor(self.field.value.len(), false);

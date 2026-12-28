@@ -353,6 +353,27 @@ pub fn at(lines: &[Line], x: f64, y: f64) -> Option<Act> {
     Some(Act::Pull(line.url.clone(), button.unwrap_or(Does::Open)))
 }
 
+/// Where each line of the box stands that is `(wide, high)` with `left` more
+/// than it shows, and each button in it: with a point of it alone, and what
+/// it is called.
+pub(super) fn places(lines: &[Line], left: usize, (wide, high): (f64, f64)) -> Vec<([f64; 4], (f64, f64), String)> {
+    let mut all = Vec::new();
+    for line in lines {
+        all.push(([0., line.y, wide, line.height], (1., line.y + 1.), line.told()));
+        for part in &line.parts {
+            if let Said::Button(_, name) = &part.said {
+                let at = [part.x, line.y + part.y, part.width, BUTTON];
+                all.push((at, (at[0] + at[2] / 2., at[1] + at[3] / 2.), name.to_string()));
+            }
+        }
+    }
+    let end = lines.last().map_or(PAD, |line| line.y + line.height);
+    if left > 0 {
+        all.push(([0., end, wide, high - end], (1., (end + high) / 2.), more(left)));
+    }
+    all
+}
+
 /// The box, `r`, with the lines in it, and the one that shows the rest where
 /// `left` are left out. Its buttons are `off` while the computer cannot be
 /// reached.

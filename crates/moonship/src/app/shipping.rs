@@ -1807,12 +1807,23 @@ impl Shipping {
 
     /// Whether a message is written that has the keys.
     pub fn typing(&self) -> bool {
-        self.keys && self.work().is_some_and(|work| work.form.is_some())
+        self.keys && self.can_type()
     }
 
     /// The keys go somewhere else. What was written stays.
     pub fn let_go(&mut self) {
         self.keys = false;
+    }
+
+    /// Whether a message can be written there.
+    pub fn can_type(&self) -> bool {
+        self.work().is_some_and(|work| work.form.is_some())
+    }
+
+    /// The message has the keys, where one can be written; whether it has.
+    pub fn take_keys(&mut self) -> bool {
+        self.keys = self.can_type();
+        self.keys
     }
 
     pub fn turns(&self) -> bool {

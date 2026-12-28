@@ -195,6 +195,11 @@ fn places(ways: &[(String, String)]) -> Vec<(&str, &str, f64, f64)> {
         .collect()
 }
 
+/// Where each button stands in its row, and its name: none for the dots.
+pub(super) fn buttons(ways: &[(String, String)]) -> Vec<([f64; 4], &str)> {
+    places(ways).into_iter().map(|(_, name, left, wide)| ([left, OVER, wide, HIGH], name)).collect()
+}
+
 /// The button of the row of `note` at a point of it.
 pub fn at(note: &str, ways: &[(String, String)], x: f64, y: f64) -> Option<Hit> {
     let over = |left: f64, wide: f64| (left..=left + wide).contains(&x) && (OVER..=OVER + HIGH).contains(&y);

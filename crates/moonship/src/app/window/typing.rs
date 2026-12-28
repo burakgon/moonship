@@ -67,7 +67,7 @@ impl Viewer {
     /// Whether text has the keyboard. It asks what is in front in the order
     /// [`Viewer::handle`] gives it a key.
     pub(super) fn typing(&self) -> bool {
-        if self.confirmation.is_some() || self.notes.is_some() || self.opening() || self.setting_up.is_some() {
+        if self.confirmation.is_some() || self.notes.is_some() || self.opening() || self.setting_up.is_some() || self.list_has_keys() {
             return false;
         }
         if let Some(screen) = &self.screen {
@@ -120,13 +120,13 @@ impl Viewer {
     }
 
     /// Whether the keyboard moves through what nothing is typed in: What's
-    /// New, the files of the right panel, a preview, or a Terminal in copy
-    /// mode.
+    /// New, the list, the files of the right panel, a preview, or a Terminal
+    /// in copy mode.
     fn reading(&self) -> bool {
         if self.notes.is_some() {
             return self.confirmation.is_none();
         }
-        if self.explorer.focused && self.panel_has_keys() && !self.card_in_front() {
+        if self.list_has_keys() || self.explorer.focused && self.panel_has_keys() && !self.card_in_front() {
             return true;
         }
         match self.file_with_keys() {

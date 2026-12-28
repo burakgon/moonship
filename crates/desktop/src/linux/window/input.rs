@@ -1103,6 +1103,7 @@ fn item_target(item: &MenuItem, strict_linux: bool, browser: bool) -> Option<(&'
 /// What a key is called in the App's menus when it types no character.
 fn key_label(code: u16, held: usize) -> &'static str {
     match code {
+        0x61 => menus::F6,
         0x67 => menus::F11,
         code => special_char(code, held),
     }

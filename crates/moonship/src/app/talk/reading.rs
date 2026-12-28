@@ -480,10 +480,36 @@ impl Talk {
         Some((card, places.into_iter().map(|r| Rect { x: card.x + r.x, y: card.y + r.y, ..r }).collect()))
     }
 
+    /// What can be pressed in that card while it is open, from the top, each
+    /// where it is; and where the card is.
+    pub(super) fn about_parts(&self, frame: &Frame) -> Option<(Rect, Vec<(Rect, Spot)>)> {
+        self.reading.about?;
+        let lines = self.about_lines();
+        let (card, places) = self.about_place(frame, &lines)?;
+        let mut parts = vec![];
+        for (line, r) in lines.into_iter().zip(places) {
+            // Of a line what lies between two distances from its end.
+            let end = |from: f64, to: f64| Rect { x: r.x + r.width - frame.px(from), width: frame.px(from) - frame.px(to), ..r };
+            match line {
+                Line::Title => parts.push((end(30., 0.), Spot::Rename)),
+                Line::Running { id, address, stop, .. } => {
+                    parts.extend(address.map(|url| (if stop { end(112., 54.) } else { end(54., 0.) }, Spot::Open(url))));
+                    parts.extend(stop.then(|| (end(54., 0.), Spot::Halt(id))));
+                }
+                Line::Pull(_, url) => parts.push((r, Spot::Pull(url))),
+                Line::File(path, ..) => parts.push((r, Spot::File(path))),
+                Line::More(_) => parts.push((r, Spot::Changes)),
+                Line::Kin(other) if !other.gone => parts.push((r, Spot::Kin(other))),
+                _ => {}
+            }
+        }
+        Some((card, parts))
+    }
+
     /// The head's parts: the name, and "…", which also holds how much of
     /// the work shows and the agent's panels. In a split the Pane's mark
     /// stands before the name and its cross after the "…".
-    fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
+    pub(super) fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect)> {
         if frame.head.height == 0 {
             return None;
         }
@@ -538,36 +564,8 @@ impl Talk {
             return None;
         }
         let has = |r: Rect| r.contains(x, y);
-        if self.reading.about.is_some() {
-            let lines = self.about_lines();
-            if let Some((card, places)) = self.about_place(frame, &lines)
-                && has(card)
-            {
-                for (line, r) in lines.iter().zip(&places) {
-                    if !has(*r) {
-                        continue;
-                    }
-                    return Some(match line {
-                        Line::Title if x >= f64::from(r.x + r.width - frame.px(30.)) => Spot::Rename,
-                        Line::Running { id, address, stop, .. } => {
-                            let right = f64::from(r.x + r.width);
-                            if *stop && x >= right - f64::from(frame.px(54.)) {
-                                Spot::Halt(id.clone())
-                            } else if let Some(url) = address.as_ref().filter(|_| x >= right - f64::from(frame.px(if *stop { 112. } else { 54. }))) {
-                                Spot::Open(url.clone())
-                            } else {
-                                Spot::Card
-                            }
-                        }
-                        Line::Pull(_, url) => Spot::Pull(url.clone()),
-                        Line::File(path, ..) => Spot::File(path.clone()),
-                        Line::More(_) => Spot::Changes,
-                        Line::Kin(other) if !other.gone => Spot::Kin(other.clone()),
-                        _ => Spot::Card,
-                    });
-                }
-                return Some(Spot::Card);
-            }
+        if let Some((_, parts)) = self.about_parts(frame).filter(|(card, _)| has(*card)) {
+            return Some(parts.into_iter().find(|(r, _)| has(*r)).map_or(Spot::Card, |(_, spot)| spot));
         }
         if let Some(spot) = self.listed_at(frame, x, y) {
             return Some(spot);

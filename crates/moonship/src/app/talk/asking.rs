@@ -647,7 +647,7 @@ impl Talk {
 
     /// The card as it is shown: with notes that wait on its plan, how many go
     /// along and by which answer.
-    fn ask_shown(&self) -> Option<Cow<'_, super::model::Item>> {
+    pub(super) fn ask_shown(&self) -> Option<Cow<'_, super::model::Item>> {
         let ask = self.open_ask()?;
         let mut shown = match self.notes_with(ask) {
             0 => Cow::Borrowed(ask),

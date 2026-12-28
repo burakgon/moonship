@@ -290,6 +290,7 @@ impl Bar {
             place.rect.y -= offset;
         }
         self.list.places = places;
+        self.keyed_follows();
     }
 
     /// What is pressed by itself in a project's heading: its tile, which opens

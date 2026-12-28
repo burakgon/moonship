@@ -1340,6 +1340,28 @@ impl Viewer {
         }
     }
 
+    /// The keyboard leaves the tree, as with a press outside it: a name that
+    /// is written there is the file's, and its search goes.
+    pub(super) fn tree_lets_go(&mut self, view: View) {
+        if self.explorer.manage.naming() {
+            self.commit_name(view);
+        }
+        self.explorer.filter = None;
+        self.explorer.focused = false;
+    }
+
+    /// The tree has the keyboard, at the row that had it last or else at its
+    /// first; whether it takes it.
+    pub(super) fn tree_takes_keys(&mut self) -> bool {
+        let tree = &mut self.explorer;
+        let stands = tree.cursor.as_ref().is_some_and(|path| tree.rows.iter().any(|row| &row.path == path));
+        if !stands && let Some(first) = tree.rows.first().map(|row| row.path.clone()) {
+            tree.select_only(&first);
+        }
+        tree.focused = !tree.rows.is_empty();
+        tree.focused
+    }
+
     /// As the pointer goes over the panel's edge, what it was on at the side
     /// it leaves is lit no more, and its tip goes: the side it comes to
     /// takes every move from there on.

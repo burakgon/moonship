@@ -118,6 +118,7 @@ mod teams;
 mod cut;
 mod called;
 mod kin;
+mod round;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -2416,7 +2417,7 @@ impl Viewer {
             return;
         }
         self.tree_pointed(view, &event);
-        if self.voice_input(view, &event) || self.aloud_input(view, &event) {
+        if self.voice_input(view, &event) || self.aloud_input(view, &event) || self.goes_round(view, &event) {
             return;
         }
         // A field out of sight, as its tab can go behind the dots, would
@@ -2446,7 +2447,7 @@ impl Viewer {
             return;
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
-        if self.chrome_input(view, &event) { return; }
+        if self.list_keys(view, &event) || self.chrome_input(view, &event) { return; }
         if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         self.step_from_pull(&event);
         if self.document_input(view,&event) {return;}
@@ -2740,6 +2741,8 @@ impl Viewer {
                         }
                         Command::NavigateBack => self.navigate(view, -1),
                         Command::NavigateForward => self.navigate(view, 1),
+                        // Taken before anything that is in front: see `goes_round`.
+                        Command::NextPart | Command::PreviousPart => {}
                         Command::NextPane => self.step_pane(view, 1),
                         Command::PreviousPane => self.step_pane(view, -1),
                         Command::PaneLeft => self.focus_pane(view, Side::Left),
@@ -4644,7 +4647,7 @@ impl Viewer {
         self.tell_chats_of_link();
         self.tell_chats_of_hook();
         let page = self.review_area();
-        let reads = !self.panel_has_keys();
+        let reads = !self.keys_beside();
         let behind = self.behind();
         let marks = self.bar.as_ref().map(|bar| bar.marks(&self.theme)).unwrap_or_default();
         // In a narrow window the panel lies over everything the card shows.

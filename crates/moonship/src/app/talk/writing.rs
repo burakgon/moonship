@@ -409,8 +409,14 @@ impl Talk {
         // The field shows the caret where the keys write in it: one's own
         // answer takes them once it is written in, or is the row the arrows
         // are at; and a note that is written has them.
-        // Nor has it them while a field over the conversation does.
-        let caret_here = !self.writes_note() && !self.types_on_card() && (!own || self.own_has_keys()) && self.reading.renaming.is_none() && !self.messages.sought();
+        // Nor has it them while a field over the conversation does, or the
+        // conversation itself.
+        let caret_here = !self.writes_note()
+            && !self.types_on_card()
+            && (!own || self.own_has_keys())
+            && self.reading.renaming.is_none()
+            && !self.messages.sought()
+            && !self.walks();
         let stop = self.stops() && self.can("stop");
         // What is being said is sent by it too, but not where Stop stands: no
         // button takes another's place for that.
@@ -552,8 +558,8 @@ impl Talk {
         if !self.fieldless() {
             let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
         }
-        // Its caret, where it has the keys.
-        if self.focused && !self.fieldless() {
+        // Its caret, where it has the keys and the conversation has not.
+        if self.focused && !self.fieldless() && !self.walks() {
             let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
         }
         if self.own_field().is_none() && !self.fieldless() {
@@ -1712,6 +1718,8 @@ impl Talk {
                 }
                 TAB if shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.next_access() => return true,
                 TAB | RIGHT if !shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.takes_proposed() => return true,
+                // It goes on to the buttons then.
+                TAB if super::stops::goes_on(key) && !self.composer.editor.in_item() => return false,
                 UP | DOWN if option && !primary && !shift && self.moves_what_waits(key.code == UP) => {
                     let count = self.queued().len();
                     if let Some(id) = self.composer.changes().map(str::to_owned) {

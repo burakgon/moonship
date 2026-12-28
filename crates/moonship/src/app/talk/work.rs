@@ -255,6 +255,30 @@ impl Talk {
         Some(row.map_or(Spot::Card, |((_, stop), work)| if stop.as_ref().is_some_and(has) { Spot::Halt(work.id.clone()) } else { Spot::Work(work.id.clone()) }))
     }
 
+    /// What can be pressed in it, from the top, each where it is: also in the
+    /// rows that are scrolled away.
+    pub(super) fn listed_parts(&self, frame: &Frame) -> Vec<(Rect, Spot)> {
+        let Some(list) = self.list_place(frame) else { return vec![] };
+        let mut parts = vec![];
+        for ((row, stop), work) in list.rows.iter().zip(self.listed()) {
+            parts.push((*row, Spot::Work(work.id.clone())));
+            parts.extend(stop.map(|stop| (stop, Spot::Halt(work.id.clone()))));
+        }
+        parts.extend(list.all.map(|all| (all, Spot::HaltAll)));
+        parts
+    }
+
+    /// Scrolls its rows as far as they must for the one of `id` to be seen
+    /// whole.
+    pub(super) fn list_to(&mut self, frame: &Frame, id: &str) {
+        let Some(list) = self.list_place(frame) else { return };
+        let Some((row, _)) = list.rows.iter().zip(self.listed()).find(|(_, work)| work.id == id).map(|(row, _)| *row) else { return };
+        let (over, under) = (list.inside.y - row.y, row.y + row.height - list.inside.y - list.inside.height);
+        if over > 0 || under > 0 {
+            self.list_by(list.most, f64::from(if over > 0 { over } else { -under }) / frame.scale);
+        }
+    }
+
     /// Moves its rows by `dy` points, down where that is more than nothing,
     /// where the point is on it: whether they moved, or none where the wheel
     /// is not the list's.

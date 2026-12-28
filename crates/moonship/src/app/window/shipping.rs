@@ -234,13 +234,13 @@ impl Viewer {
         self.writing_message() || files && (self.explorer.focused || self.explorer.searching())
     }
 
-    /// Whether the Pane in front has them, its Terminal or its chat: no
-    /// panel, no card or page in front, no document but one beside it that
-    /// left them there, no search over it.
+    /// Whether the Pane in front has them, its Terminal or its chat: not the
+    /// list, no panel, no card or page in front, no document but one beside
+    /// it that left them there, no search over it.
     pub(super) fn pane_has_keys(&self) -> bool {
         let covered = self.starting.writing() || self.tool_in_front() || self.middle_open();
         let document = self.has_dialog() && !self.for_terminal(&Event::Key(native::Key::default()));
-        !self.panel_has_keys()
+        !self.keys_beside()
             && !covered
             && !document
             && self.panes.get(self.focused).and_then(Pane::says).is_none_or(|says| says.text.is_none())
