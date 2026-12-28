@@ -88,6 +88,10 @@ impl Viewer {
                     menu.add("Show in Changes", Offer::Said(terminal, Hit::Act(Does::FileThere(turn, n))));
                 }
             }
+            Some(Hit::Load(address)) => {
+                menu.add("Load Image", Offer::Said(terminal, Hit::Load(address.clone())));
+                self.link_items(&mut menu, terminal, address);
+            }
             Some(Hit::Picture(id, n)) => {
                 for (words, key) in self.talks.picture_offers(&self.connection, terminal, &id, n) {
                     menu.add(words, Offer::Pick(terminal, key));
@@ -97,13 +101,13 @@ impl Viewer {
         }
         if let Some(message) = item.and_then(|item| self.talks.message(&self.connection, terminal, item)) {
             menu.rule();
+            if let Some((words, key)) = self.talks.quote_of(&self.connection, terminal, &message.item) {
+                menu.add(words, Offer::Pick(terminal, key));
+            }
             self.message_items(&mut menu, terminal, &message);
         }
         self.offer_at(view, menu, None);
     }
-            if let Some((words, key)) = self.talks.quote_of(&self.connection, terminal, &message.item) {
-                menu.add(words, Offer::Pick(terminal, key));
-            }
 
     /// Whether the pull request at `url` is one of the chat's, to be changed.
     fn keeps_item(&self, menu: &mut Menu, terminal: u32, url: &str) {

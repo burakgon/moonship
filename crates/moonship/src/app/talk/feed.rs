@@ -1048,6 +1048,14 @@ impl Cache {
         self.get(item, part, how, opened)
     }
 
+    /// A picture of the web came, or is asked for: what shows such a one is
+    /// laid out again.
+    pub fn web_came(&mut self) {
+        let shows = |laid: &Laid| laid.shown.iter().any(|one| one.web.is_some());
+        self.laid.retain(|_, (_, _, laid)| !shows(laid));
+        self.noted.retain(|_, spread| !shows(&spread.alone));
+    }
+
     /// Lets go of a row's words, keeping how high and wide they are.
     pub fn far(&mut self, id: &str, part: u8) -> Option<Rc<Laid>> {
         if part == 0 && self.noted.contains_key(id) {

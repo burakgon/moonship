@@ -108,7 +108,7 @@ impl Talk {
 /// The computer a page is on, with its port: what stands in its address before
 /// an "@" is a name to sign in with, whatever it looks like, and a browser
 /// takes a backslash for a slash.
-fn place(url: &str) -> String {
+pub(super) fn place(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest).trim_start_matches(['/', '\\']);
     let named = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let place = named.rsplit_once('@').map_or(named, |(_, place)| place);

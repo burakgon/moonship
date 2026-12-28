@@ -165,7 +165,9 @@ pub(super) fn spots(row: &Row, pans: &[f64]) -> Vec<Spot> {
             };
             let (left, top) = (text_left(row), text_top(row));
             let mut all: Vec<([f64; 4], String)> = laid.decos.iter().filter_map(deco).map(|([x, y, wide, high], name)| ([left + x, top + y, wide, high], name)).collect();
-            all.extend(laid.shown.iter().filter(|one| one.chip.of.is_some()).map(|one| {
+            // One on the web that is not here: what loads it.
+            all.extend(laid.shown.iter().filter_map(|one| one.web.as_ref()?.does).map(|(does, [x, y, wide, high])| ([left + x, top + y, wide, high], does.title().to_owned())));
+            all.extend(laid.shown.iter().filter(|one| one.not.is_none()).map(|one| {
                 let name = if one.words.is_empty() { named(&one.chip) } else { one.words.to_string() };
                 ([left + one.chip.x, top + one.chip.y, one.chip.width, one.chip.height], name)
             }));

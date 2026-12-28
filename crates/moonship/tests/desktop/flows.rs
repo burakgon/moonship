@@ -105,6 +105,8 @@ mod mcp_page;
 mod menus;
 #[path = "named_files.rs"]
 mod named_files;
+#[path = "over_chat.rs"]
+mod over_chat;
 #[path = "named_rows.rs"]
 mod named_rows;
 #[path = "new_work_page.rs"]

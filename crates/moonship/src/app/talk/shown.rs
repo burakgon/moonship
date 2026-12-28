@@ -3,10 +3,12 @@
 //! more under the answer. Its room is there from the first moment, as the
 //! chat's program says how large it is, so that nothing moves as its bytes
 //! come; one that is none says so in its place. Those in a line of words or
-//! in a table stay links, with their tile under the answer.
+//! in a table stay links, with their tile under the answer. One on the web
+//! is there once somebody loads it (`from_web`).
 
 use super::drawing::Drawn;
 use super::feed::{self, Chip, Picture};
+use super::from_web::{self, Stands};
 use super::markdown::{Block, PICTURE, Span};
 use super::model::Item;
 use super::text::{self, BODY, Deco, Ink, Laid, Line, Look, Run};
@@ -26,11 +28,11 @@ use std::rc::Rc;
 /// two beside or under each other.
 const MOST: f64 = 480.;
 const LEAST: f64 = 16.;
-const APART: f64 = 8.;
+pub(super) const APART: f64 = 8.;
 /// The room of the sign before the words of one that is none, and how high
 /// what is said under them is.
-const SIGN: f64 = 23.;
-const SAYS: f64 = 18.;
+pub(super) const SIGN: f64 = 23.;
+pub(super) const SAYS: f64 = 18.;
 
 /// A picture as an answer shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +52,8 @@ enum Is {
     There(Picture),
     /// None, and why.
     Not(&'static str),
+    /// On the web, at this address.
+    Web(String),
 }
 
 /// A picture where it is laid out: what is drawn and pressed there, or what
@@ -58,7 +62,16 @@ enum Is {
 pub struct Placed {
     pub(super) chip: Chip,
     pub(super) words: String,
-    not: Option<&'static str>,
+    pub(super) not: Option<&'static str>,
+    pub(super) web: Option<Web>,
+}
+
+/// Of one on the web: its address, and where what a press does stands while
+/// it is not here.
+#[derive(Debug, Clone)]
+pub struct Web {
+    pub(super) address: String,
+    pub(super) does: Option<(from_web::Does, [f64; 4])>,
 }
 
 /// What is said of a picture that is none, by what the chat's program found.
@@ -85,6 +98,9 @@ fn leads(target: &str, path: &str) -> bool {
 /// What the picture is that `item` shows by `target`; none where nothing is
 /// known of it, as of a file that is no picture by its name.
 fn known(item: &Item, target: &str) -> Option<Is> {
+    if let Some(address) = from_web::address(target) {
+        return Some(Is::Web(address));
+    }
     let pictures = item.j.arr("pictures");
     let at = pictures.iter().position(|picture| picture.str("as") == Some(target));
     let at = at.or_else(|| pictures.iter().position(|picture| picture.str("as").is_none() && picture.str("file").is_some_and(|path| leads(target, path))))?;
@@ -119,7 +135,7 @@ fn alone(spans: &[Span], source: &str, item: &Item) -> Option<Vec<Shown>> {
 
 /// Whether the chat's program has told of pictures in the answer `item`.
 pub fn among(item: &Item) -> bool {
-    item.kind == "text" && item.j.get("pictures").is_some()
+    item.kind == "text" && (item.j.get("pictures").is_some() || from_web::may_be(item.str("text")))
 }
 
 /// Puts the pictures of the answer `item`, whose blocks these are, in the
@@ -174,9 +190,26 @@ pub fn put(all: &[Shown], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &m
         }
     };
     for one in all {
-        let picture = match &one.is {
-            Is::There(picture) => picture,
-            Is::Not(why) => {
+        let stands = if let Is::Web(address) = &one.is { Some((address, from_web::stands(address))) } else { None };
+        let mut chip = match (&one.is, &stands) {
+            (Is::There(picture), _) => Chip { name: picture.name.clone(), of: Some((picture.id.clone(), picture.n)), width: picture.width, height: picture.height, ..Chip::default() },
+            (_, Some((_, Stands::There { file, width, height }))) => Chip { path: file.clone(), width: *width, height: *height, ..Chip::default() },
+            (_, Some((address, not))) => {
+                full(&mut line, y, laid);
+                *y += if first { 0. } else { APART };
+                first = false;
+                let top = *y;
+                let (x_in, room_in) = from_web::beside(x, room);
+                // Its words lead to it in the browser, as a link's do.
+                let span = Span { text: one.words.clone(), src: one.at, end: one.at + one.words.len(), link: Some((*address).clone()), ..Span::default() };
+                *y += text::paragraph(&[span], Look { ink, ..BODY }, room_in, x_in, top, &mut laid.lines);
+                let (at, high) = from_web::under(not, (x_in, room_in), *y, laid);
+                *y += high;
+                let does = if let Stands::Not { does, .. } = not { does.zip(at) } else { None };
+                laid.shown.push(Placed { chip: Chip { x, y: top, width: room, height: *y - top, ..Chip::default() }, words: one.words.clone(), not: Some(""), web: Some(Web { address: (*address).clone(), does }) });
+                continue;
+            }
+            (Is::Not(why), _) => {
                 full(&mut line, y, laid);
                 *y += if first { 0. } else { APART };
                 first = false;
@@ -185,11 +218,12 @@ pub fn put(all: &[Shown], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &m
                 *y += text::paragraph(&[span], Look { ink, ..BODY }, room - SIGN, x + SIGN, top, &mut laid.lines);
                 laid.decos.push(Deco::Word { x: x + SIGN, y: *y, width: room - SIGN, height: SAYS, text: (*why).to_owned(), style: Style::Note, ink: Ink::Secondary, align: Align::Start });
                 *y += SAYS;
-                laid.shown.push(Placed { chip: Chip { x, y: top, width: room, height: *y - top, ..Chip::default() }, words: one.words.clone(), not: Some(why) });
+                laid.shown.push(Placed { chip: Chip { x, y: top, width: room, height: *y - top, ..Chip::default() }, words: one.words.clone(), not: Some(why), web: None });
                 continue;
             }
+            (Is::Web(_), None) => continue,
         };
-        let (width, height) = size(picture.width, picture.height, room);
+        let (width, height) = size(chip.width, chip.height, room);
         if line.is_some() && wide + APART + width > room {
             full(&mut line, y, laid);
         }
@@ -209,8 +243,8 @@ pub fn put(all: &[Shown], (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &m
         into.height = into.height.max(height);
         let drawn = Some(Rc::new(Drawn::room(width, height, one.end)));
         into.runs.push(Run { width, text: one.words.clone(), src: one.from, drawn, ..blank(wide) });
-        let chip = Chip { name: picture.name.clone(), picture: true, of: Some((picture.id.clone(), picture.n)), x: x + wide, y: into.y, width, height, thumb: true, ..Chip::default() };
-        laid.shown.push(Placed { chip, words: one.words.clone(), not: None });
+        chip = Chip { picture: true, x: x + wide, y: into.y, width, height, thumb: true, ..chip };
+        laid.shown.push(Placed { chip, words: one.words.clone(), not: None, web: stands.map(|(address, _)| Web { address: address.clone(), does: None }) });
         wide += width;
     }
     full(&mut line, y, laid);
@@ -270,8 +304,20 @@ fn gone(p: &mut Paint<'_, '_>, t: &Theme, r: Rect) {
 /// The picture that a point of a text that is laid out is on.
 pub fn at(laid: &Laid, x: f64, y: f64) -> Option<Hit> {
     let on = |chip: &Chip| (chip.x..=chip.x + chip.width).contains(&x) && (chip.y..=chip.y + chip.height).contains(&y);
-    let (id, n) = laid.shown.iter().map(|one| &one.chip).find(|chip| on(chip))?.of.clone()?;
-    Some(Hit::Picture(id, n))
+    let one = laid.shown.iter().find(|one| on(&one.chip))?;
+    let Some(Web { address, does }) = &one.web else {
+        let (id, n) = one.chip.of.clone()?;
+        return Some(Hit::Picture(id, n));
+    };
+    // One that is here leads to its address, as its words did.
+    match does {
+        _ if one.not.is_none() => Some(Hit::Link(address.clone())),
+        Some((does, [left, top, wide, high])) if (*left..=left + wide).contains(&x) && (*top..=top + high).contains(&y) => Some(match does {
+            from_web::Does::Browser => Hit::Link(address.clone()),
+            _ => Hit::Load(address.clone()),
+        }),
+        _ => None,
+    }
 }
 
 /// The pictures in item `id`'s words, for the control channel: where each
@@ -279,8 +325,13 @@ pub fn at(laid: &Laid, x: f64, y: f64) -> Option<Hit> {
 /// one that is none.
 pub fn describe(laid: &Laid, id: &str, (x, y): (i32, i32), scale: f64, out: &mut String) {
     let px = |v: f64| (v * scale).round() as i32;
-    for Placed { chip, words, not } in &laid.shown {
+    for Placed { chip, words, not, web } in &laid.shown {
         let place = format!("{} {} {} {}", x + px(chip.x), y + px(chip.y), px(chip.width), px(chip.height));
+        if let Some(Web { address, does }) = web {
+            let does = does.map_or_else(|| if not.is_none() { "there".to_owned() } else { "comes".to_owned() }, |(does, [left, top, wide, high])| format!("{} {} {}", x + px(left + wide / 2.), y + px(top + high / 2.), does.title()));
+            let _ = writeln!(out, "talk-picture-web {id} {place} {words} | {address} | {does}");
+            continue;
+        }
         let _ = match (&chip.of, not) {
             (Some((id, n)), _) => writeln!(out, "talk-picture {id}/{n} {place} {} in its place: {words}", chip.name),
             (None, why) => writeln!(out, "talk-picture-not {id} {place} {words} | {}", why.unwrap_or_default()),

@@ -94,7 +94,7 @@ fn a_picture_stands_in_what_is_set_apart_and_where_html_shows_it() {
 /// by its name, one on the web, and all of a program that says less.
 #[test]
 fn what_is_not_known_stays_a_link() {
-    for (text, pictures) in [("![Chart](chart.svg)", there("a.png", 9, 9)), ("![Web](https://example.com/a.png)", there("a.png", 9, 9)), ("![Before](a.png) ![Chart](chart.svg)", there("a.png", 9, 9)), ("`![Before](a.png)`", there("a.png", 9, 9)), ("![Before](a.png)", String::new())] {
+    for (text, pictures) in [("![Chart](chart.svg)", there("a.png", 9, 9)), ("And ![Web](https://example.com/a.png)", there("a.png", 9, 9)), ("![Before](a.png) ![Chart](chart.svg)", there("a.png", 9, 9)), ("`![Before](a.png)`", there("a.png", 9, 9)), ("![Before](a.png)", String::new())] {
         let item = answer(text, &pictures);
         assert!(stands(&item, 700.).is_empty(), "{text}");
     }
@@ -166,4 +166,23 @@ fn a_picture_stands_there_as_soon_as_it_is_told_while_the_answer_goes_on() {
     let mut blocks = markdown::parse("![Before](a.png)", true);
     place(&mut blocks, &half("![Before](a.png)", &there("a.png", 100, 50)));
     assert!(matches!(&blocks[..], [Block::Pictures(all)] if all.len() == 1));
+}
+
+/// One on the web says whose it is and waits for a press, whatever its chat
+/// told of pictures; one that is not to be had over https leads to the browser.
+#[test]
+fn a_picture_on_the_web_says_whose_it_is_and_waits() {
+    let item = Item::of(J::obj().with("id", "a").with("kind", "text").with("text", "![Plan](https://img.example.com/plan.png)\n\n![Old](http://img.example.com/old.png)"), 1).unwrap();
+    for room in [700., 200.] {
+        let laid = lay(&item, Lay::Markdown(room), &Parts::default());
+        let all: Vec<_> = laid.shown.iter().map(|one| (one.words.as_str(), one.web.as_ref().unwrap().does.unwrap())).collect();
+        assert_eq!(all.iter().map(|(words, (does, _))| (*words, *does)).collect::<Vec<_>>(), [("Plan", from_web::Does::Load), ("Old", from_web::Does::Browser)]);
+        let at = |n: usize| {
+            let (_, (_, [x, y, wide, high])) = all[n];
+            assert!(x + wide <= room, "{room}");
+            super::at(&laid, x + wide / 2., y + high / 2.)
+        };
+        assert_eq!(at(0), Some(Hit::Load("https://img.example.com/plan.png".into())));
+        assert_eq!(at(1), Some(Hit::Link("http://img.example.com/old.png".into())));
+    }
 }

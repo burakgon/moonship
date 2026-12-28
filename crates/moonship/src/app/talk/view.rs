@@ -265,6 +265,8 @@ pub enum Hit {
     Copy(String),
     /// A picture of an item, by its number there.
     Picture(String, usize),
+    /// The picture on the web at this address, to load it (0.53).
+    Load(String),
     /// A word over or under a drawing in an item.
     Drawing(String, super::drawing::Press),
     /// A part of an item's text, as the head of a block of code has it.
@@ -288,9 +290,9 @@ impl Hit {
     pub fn elsewhere(self) -> Hit {
         match self {
             Hit::Act(Act::File(turn, n)) => Hit::Act(Act::FileThere(turn, n)),
+            Hit::File(path, line) => Hit::InFiles(path, line),
             other => other,
         }
-            Hit::File(path, line) => Hit::InFiles(path, line),
     }
 }
 
@@ -529,6 +531,11 @@ pub struct Talk {
     /// The picture shown large in the chat's place, and what of it the
     /// pointer is over and pressed.
     pub(super) looking: Option<super::looking::Which>,
+    /// The file that is looked at over the chat, or on its way there.
+    pub(super) glance: Option<super::glance::Glance>,
+    /// What of the web's pictures this chat is laid out with.
+    pub(super) web_seen: u64,
+    pub(super) other: super::other_branch::OtherBranch,
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     /// How close it is looked at, and where.
@@ -617,6 +624,8 @@ pub enum Want {
     Menu(u32, String, Rect),
     /// A file of the folder of the chat in a Terminal, at a line.
     File(u32, String, usize),
+    /// The same, over the chat (`glance`).
+    Glance(u32, String, usize),
     /// A file elsewhere on this computer, shown in its folder.
     Show(String),
     Changes,
@@ -624,8 +633,6 @@ pub enum Want {
     Sleep(u32),
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
-    /// The same, over the chat (`glance`).
-    Glance(u32, String, usize),
     /// Another conversation of this chat's computer, by its Terminal.
     Visit(u32),
     Clipboard(String),
@@ -855,6 +862,9 @@ impl Talk {
             pictures: Default::default(),
             drawings: Default::default(),
             looking: None,
+            glance: None,
+            web_seen: 0,
+            other: super::other_branch::OtherBranch::default(),
             look_hover: None,
             look_pressed: None,
             look_lens: Default::default(),
@@ -1051,7 +1061,7 @@ impl Talk {
         if drawn {
             self.look_came();
         }
-        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() || again || drawn;
+        let made = self.pictures.poll() | self.marking_poll() | self.planning_tick() | self.jpegs_came() | self.elsewhere_came() | self.number_waits() | self.web_came() || again || drawn;
         let heard = self.line.as_ref().map(Line::take).unwrap_or_default();
         let told = if heard.is_empty() { made } else { self.hear(heard) };
         self.code_comes();
@@ -1986,8 +1996,13 @@ impl Talk {
                 let (path, line) = (path.clone(), *line);
                 self.press_file(&path, line);
             }
+            Hit::InFiles(path, line) => {
+                let (path, line) = (path.clone(), *line);
+                self.press_file_there(&path, line);
+            }
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
+            Hit::Load(address) => self.load_picture(address),
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Part(id, press) => self.part_pressed(id, press),
             Hit::Page(id, page) => self.open_drawn(id, page),
@@ -1996,10 +2011,6 @@ impl Talk {
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
             Hit::Text(_) => {}
-            Hit::InFiles(path, line) => {
-                let (path, line) = (path.clone(), *line);
-                self.press_file_there(&path, line);
-            }
         }
     }
 
@@ -2264,6 +2275,12 @@ impl Talk {
         self.plans.begin();
         self.cache.pace.seen.set(false);
         p.fill(frame.room, 0., tint(t.background, 0xff));
+        if self.glance_stands() {
+            let (frame, _size) = &frame.usual();
+            self.paint_glance(frame, &mut Paint { marks: p.marks, scale: frame.scale }, t);
+            self.fetch();
+            return;
+        }
         if self.marking.is_some() || self.looks() {
             let (frame, _size) = &frame.usual();
             let p = &mut Paint { marks: p.marks, scale: frame.scale };
@@ -2275,12 +2292,6 @@ impl Talk {
             self.caret = None;
             self.fetch();
             return;
-        if self.glance_stands() {
-            let (frame, _size) = &frame.usual();
-            self.paint_glance(frame, &mut Paint { marks: p.marks, scale: frame.scale }, t);
-            self.fetch();
-            return;
-        }
         }
         self.earlier_stands();
         self.turns_stand();
@@ -2472,6 +2483,10 @@ impl Talk {
         self.describe_read(frame, origin, out);
         self.describe_walk(frame, origin, out);
         self.describe_beside(frame, out);
+        self.describe_glance(frame, out);
+        if self.glance_stands() {
+            return;
+        }
         if self.marking.is_some() {
             self.describe_marking(&frame.usual().0, out);
             return;
@@ -2483,10 +2498,6 @@ impl Talk {
         self.describe_writing(out);
         self.describe_slot(out);
         self.describe_cards(out);
-        self.describe_glance(frame, out);
-        if self.glance_stands() {
-            return;
-        }
         self.describe_notes(frame, origin, out);
         self.describe_earlier(frame, origin, out);
         let Some((_, built)) = &self.built else { return };

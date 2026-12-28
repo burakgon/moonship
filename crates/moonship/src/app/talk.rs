@@ -38,6 +38,8 @@ mod find;
 pub(crate) mod footnotes;
 mod found;
 mod forms;
+mod from_web;
+pub(crate) mod glance;
 mod goes_with;
 mod going_on;
 mod growing;
@@ -49,9 +51,9 @@ mod in_place;
 mod in_turn;
 mod landed;
 mod leads;
+mod led_back;
 mod lead;
 mod left_off;
-mod led_back;
 mod let_go;
 mod looks;
 pub(crate) mod pictures;
@@ -73,9 +75,9 @@ mod notices;
 mod now;
 mod of_turn;
 mod once_ready;
+mod other_branch;
 pub(crate) mod others;
 mod drafts;
-mod other_branch;
 pub(crate) mod panel;
 mod parts;
 mod paths;
@@ -206,16 +208,16 @@ fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
     Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left, said })
 }
 
-/// Copy and Select All by Control alone, as in every program on Linux: the
-/// menus' own keys have Shift there, and these come as any other.
-fn of_the_menu(event: &Event) -> Option<Event> {
-    let Event::Key(key) = event else { return None };
-    let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
 /// What a press finds, with the key held that opens elsewhere as that asks.
 fn with_key(hit: view::Hit, held: usize) -> view::Hit {
     if held & super::window::LINK_MODIFIERS != 0 { hit.elsewhere() } else { hit }
 }
 
+/// Copy and Select All by Control alone, as in every program on Linux: the
+/// menus' own keys have Shift there, and these come as any other.
+fn of_the_menu(event: &Event) -> Option<Event> {
+    let Event::Key(key) = event else { return None };
+    let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
     if key.kind != Some(KeyKind::Down) || key.composing || held != modifiers::CONTROL {
         return None;
     }
@@ -622,14 +624,14 @@ impl Talks {
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             talk.even = visible && self.even;
-            if visible && (talk.moves_on() | talk.side_moves()) {
-                view.request_frame();
             redraw |= talk.glance_goes_on(view, visible) && visible;
             if visible {
                 let ws = bar.projects.workspace(talk.terminal);
                 let busy = ws.is_some_and(|ws| !bar.at_work_in(&ws.folder).is_empty());
                 redraw |= talk.follow_branch(route, ws, busy);
             }
+            if visible && (talk.moves_on() | talk.side_moves()) {
+                view.request_frame();
                 redraw = true;
             }
             if talk.poll() | talk.sends_once_ready() {
@@ -920,6 +922,14 @@ impl Talks {
             talk.files = files;
             talk.knows_names();
         }
+        if talk.glance.is_some() {
+            let frame = Self::frame(talk, &shown, scale);
+            if talk.glance_input(view, &frame, event) {
+                let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+                Self::hand_over(view, talk, &mut self.wants);
+                return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+            }
+        }
         if let Some(took) = talk.side_input(view, &shown, scale, event) {
             if took.draws || !talk.wants.is_empty() {
                 Self::hand_over(view, talk, &mut self.wants);
@@ -931,14 +941,6 @@ impl Talks {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
             return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
-        if talk.glance.is_some() {
-            let frame = Self::frame(talk, &shown, scale);
-            if talk.glance_input(view, &frame, event) {
-                let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
-                Self::hand_over(view, talk, &mut self.wants);
-                return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
-            }
-        }
         }
         let _size = size::held();
         let scale = frame.scale;
@@ -1019,7 +1021,7 @@ impl Talks {
                         (None, Some(Hit::Read(reading::Spot::Card | reading::Spot::Messages))) => Pointer::Arrow,
                         (None, Some(Hit::Read(reading::Spot::Sought))) => Pointer::Text,
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
-                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
+                        (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::InFiles(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Load(_) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Web(id, page))) => if talk.page_ended(id, page) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Text(_))) => Pointer::Text,
@@ -1137,7 +1139,7 @@ impl Talks {
                         // link, a file or a picture what can be done with
                         // that first.
                         let item = talk.message_at(&frame, m.x, m.y);
-                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
+                        let over = talk.hit(&frame, m.x, m.y).filter(|hit| matches!(hit, Hit::Link(_) | Hit::File(..) | Hit::Picture(..) | Hit::Load(_) | Hit::Act(Does::Pull(..) | Does::File(..) | Does::FileThere(..))));
                         if item.is_some() || over.is_some() {
                             talk.wants.push(Want::Message(talk.terminal, item, over));
                         }
@@ -1220,6 +1222,7 @@ impl Talks {
                 return Some(None);
             }
             Event::Copy => {
+                talk.copies_over();
                 let line = talk.line_written().and_then(|line| line.selected_text().map(str::to_owned));
                 let text = line.or_else(|| talk.field().field.selected_text().map(str::to_owned));
                 if let Some(copied) = text.map(Copied::from).or_else(|| talk.copied()) {
@@ -1230,7 +1233,6 @@ impl Talks {
             Event::Command(n) => match Command::numbered(*n)? {
                 Command::SelectAll if let Some(line) = talk.line_written() => {
                     line.select_all();
-                talk.copies_over();
                     talk.selection = None;
                 }
                 Command::SelectAll => {
@@ -1426,18 +1428,6 @@ impl Talks {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.file_named(path))
     }
 
-    /// The last turn of the chat of `terminal` that changed the file at a
-    /// whole path, and which of its files that is.
-    pub fn changed_last(&self, route: &Connection, terminal: u32, whole: &str) -> Option<(String, usize)> {
-        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.changed_last(whole)
-    }
-
-    /// The same path from the chat's folder, where it lies in that.
-    pub fn path_within(&self, route: &Connection, terminal: u32, whole: &str) -> Option<String> {
-        let talks = self.talks.borrow();
-        let folder = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?.folder();
-        whole.strip_prefix(folder)?.strip_prefix('/').filter(|short| !short.is_empty() && !folder.is_empty()).map(str::to_owned)
-    }
     /// Whether Files can open a file the agent of `terminal` named.
     pub fn opens_in_files(&self, route: &Connection, terminal: u32, path: &str) -> bool {
         self.talks.borrow().iter().any(|t| t.terminal == terminal && t.route.same(route) && t.opens_in_files(path))
@@ -1464,11 +1454,28 @@ impl Talks {
         }
     }
 
+    /// The last turn of the chat of `terminal` that changed the file at a
+    /// whole path, and which of its files that is.
+    pub fn changed_last(&self, route: &Connection, terminal: u32, whole: &str) -> Option<(String, usize)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.changed_last(whole)
+    }
+
+    /// The same path from the chat's folder, where it lies in that.
+    pub fn path_within(&self, route: &Connection, terminal: u32, whole: &str) -> Option<String> {
+        let talks = self.talks.borrow();
+        let folder = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?.folder();
+        whole.strip_prefix(folder)?.strip_prefix('/').filter(|short| !short.is_empty() && !folder.is_empty()).map(str::to_owned)
+    }
 
     /// What a menu over a picture of the chat of `terminal` offers, each with
     /// its key for `picked`.
     pub fn picture_offers(&self, route: &Connection, terminal: u32, id: &str, n: usize) -> Vec<(&'static str, String)> {
         self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route)).map(|talk| talk.offers_of(id, n)).unwrap_or_default()
+    }
+
+    /// What the menu of a message there offers of what it quotes.
+    pub fn quote_of(&self, route: &Connection, terminal: u32, id: &str) -> Option<(&'static str, String)> {
+        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.quote_of(id)
     }
 
     /// A choice of an option's menu, for the chat in Terminal `terminal`.
@@ -1480,11 +1487,6 @@ impl Talks {
 
     /// Files chosen for the chat in front.
     pub fn attach(&mut self, route: &Connection, bar: &Bar, paths: &[String]) {
-    /// What the menu of a message there offers of what it quotes.
-    pub fn quote_of(&self, route: &Connection, terminal: u32, id: &str) -> Option<(&'static str, String)> {
-        self.talks.borrow().iter().find(|t| t.terminal == terminal && t.route.same(route))?.quote_of(id)
-    }
-
         let Some(id) = bar.selection() else { return };
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.attach(paths);
@@ -1677,6 +1679,7 @@ impl Talks {
                 let from = p.marks.len();
                 talk.paint(&frame, &mut Paint { marks: p.marks, scale: frame.scale }, theme, spin);
                 talk.paint_side(&s, p.scale, (&mut *p.marks, from), theme, spin);
+                talk.paint_coming(&frame, &mut Paint { marks: &mut *p.marks, scale: frame.scale }, theme);
                 if talk.says_away() {
                     self.said_away.set(true);
                 }
@@ -1694,7 +1697,6 @@ impl Talks {
                 if talk.focused {
                     caret = talk.caret;
                 }
-                talk.paint_coming(&frame, &mut Paint { marks: &mut *p.marks, scale: frame.scale }, theme);
             }
         }
         caret

@@ -1644,9 +1644,9 @@ impl Talk {
         if super::panels::key(self, key) {
             return true;
         }
+        self.copies_by_key(key);
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
-        self.copies_by_key(key);
         let option = held & modifiers::OPTION != 0;
         let primary = sending::primary(key);
         let by_command = matches!(key.code, RETURN | ENTER) && sending::held_in(&self.composer.editor);
@@ -2673,12 +2673,12 @@ impl Talk {
                 self.choose("mode", &id);
             }
             ("look", _) => self.look_offer(key),
+            ("over", _) => self.glance_picked(key),
+            ("quote-from" | "quoted-in", _) => self.leads_back(key),
             ("mend", _) => self.mend(key),
             ("going", _) => self.going_picked(key),
             ("aloud", _) => self.read_speed(key),
             ("named", _) => self.which(key),
-            ("over", _) => self.glance_picked(key),
-            ("quote-from" | "quoted-in", _) => self.leads_back(key),
             ("spell", _) => self.spelled(key),
             ("park", _) => self.park(),
             ("parked", Some(n)) => self.take_parked(n),
