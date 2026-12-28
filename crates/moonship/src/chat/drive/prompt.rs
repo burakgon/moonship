@@ -445,6 +445,35 @@ pub fn access(screen: &Screen) -> Option<&'static str> {
     first.map(|(_, mode)| mode).or_else(|| said.trim_start().starts_with("? for shortcuts").then_some("default"))
 }
 
+/// Why Claude Code asks its servers again, as it says itself, which try that
+/// is of how many, and in how many seconds: `✻ API error · retrying in 1s ·
+/// attempt 2/3`, over the line a message is typed on (2.1.358).
+pub fn retries(screen: &Screen) -> Option<(&'static str, u32, u32, f64)> {
+    const LINES: usize = 12;
+    let (above, _) = rules(screen)?;
+    let rows: Vec<String> = (above.saturating_sub(LINES)..above).map(|at| row(screen, at, 0).0).collect();
+    // The last that begins with its sign: what stands higher is of before.
+    let begins = rows.iter().rposition(|row| row.chars().next().is_some_and(|sign| !sign.is_alphanumeric() && !sign.is_whitespace() && sign != '⎿') && row.chars().nth(1) == Some(' '))?;
+    let said = joined(rows[begins..].iter().take(4).map(String::as_str), screen.size().0 as usize);
+    let (why, rest) = said.split_once("retrying in ")?;
+    let (wait, tries) = rest.split_once("attempt ")?;
+    let number = |words: &str| words.chars().take_while(char::is_ascii_digit).collect::<String>().parse::<u32>().ok();
+    let (tried, of) = tries.split_once('/')?;
+    let seconds: u32 = wait.split([' ', '·']).filter_map(|part| Some(number(part)? * if part.ends_with('m') { 60 } else { 1 })).sum();
+    let why = why.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| why.contains(word));
+    let why = if has(&["rate limit", "429"]) {
+        "rate_limit"
+    } else if has(&["overloaded", "529"]) {
+        "overloaded"
+    } else if has(&["connect", "network", "offline", "timed out"]) {
+        "no_connection"
+    } else {
+        ""
+    };
+    Some((why, number(tried)?, number(of)?, f64::from(seconds)))
+}
+
 /// Whether Claude Code says under its line that it goes on by itself once its
 /// plan starts anew, and that Esc keeps it from that (2.1.358).
 pub fn goes_on_by_itself(screen: &Screen) -> bool {
@@ -717,6 +746,17 @@ mod tests {
     }
 
     const RULE: &str = "────────────────────────────────────────────────────────────────────────────────";
+
+    #[test]
+    fn which_try_at_an_answer_it_is_is_read_in_the_line_that_works_alone() {
+        let rule = format!("\x1b[37m{RULE}");
+        let of = |line: &str| retries(&screen(&["● retrying in 9s · attempt 1/9 stood in an answer", "", line, "", &rule, "❯ ", &rule, "  ⏸ manual mode on"]));
+        assert_eq!(of("✻ API error · retrying in 1s · attempt 2/3"), Some(("", 2, 3, 1.)));
+        assert_eq!(of("✻ 429 Rate limited by the service · retrying in 1m 5s · attempt 3/10"), Some(("rate_limit", 3, 10, 65.)));
+        assert_eq!(of("✻ 529 Overloaded. · retrying in 12s · attempt 10/10"), Some(("overloaded", 10, 10, 12.)));
+        assert_eq!(of("✻ Connection error. · retrying in 4s · attempt 1/10"), Some(("no_connection", 1, 10, 4.)));
+        assert_eq!(of("✻ Baking… (12s · esc to interrupt)"), None);
+    }
 
     #[test]
     fn left_leaves_for_the_list_only_where_nothing_is_typed_and_nothing_asked() {

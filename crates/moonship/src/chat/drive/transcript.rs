@@ -562,6 +562,11 @@ impl Transcript {
         self.turn.is_some()
     }
 
+    /// Whether the model is what the turn waits for: no tool runs in it.
+    pub fn waits_for_answer(&self) -> bool {
+        self.steps.values().all(|step| step.behind) && self.asked.is_empty()
+    }
+
     /// A client's message `item`, typed into the Terminal as `words`, the
     /// paths of `files` among them: what Claude makes of it is told of that
     /// item.
@@ -1159,14 +1164,14 @@ impl Transcript {
             }
             item.remove("diff");
         }
+        let app = (how.is_none() && !block.flag("is_error") && !self.lean && !self.side).then(|| Call::of_claude(&open.name, &open.input, block.get("content"), record.get("mcpMeta"))).flatten();
         self.set(item.with(ENDED, when));
+        self.events.extend(app.map(|call| Event::App { step: id, call }));
         self.events.extend(words.map(Event::Set));
     }
 
     /// The step `item`, begun with `input` at `began`, is work of the sub-agent
-        let app = (how.is_none() && !block.flag("is_error") && !self.lean && !self.side).then(|| Call::of_claude(&open.name, &open.input, block.get("content"), record.get("mcpMeta"))).flatten();
     /// Claude calls `task`: it says what its `result` tells of that one, and of
-        self.events.extend(app.map(|call| Event::App { step: id, call }));
     /// one that had ended and works again what was known.
     fn knows(&mut self, task: &str, item: &mut J, result: &J, input: &J, began: f64) {
         if task.is_empty() || item.str("verb") != Some("agent") {

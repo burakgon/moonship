@@ -771,7 +771,8 @@ Terminal's Status stays working, in the words of the newest of those steps. It e
 `since`, which stays for as long as the same goes on. It is there whenever the agent works, and gone while a card asks,
 while the conversation is compacted (that has a line of its own) and at rest. What it says, the first that holds:
 "Stopping…"; "Starting Claude Code"; what the agent waits for or tries again, as it says itself ("Claude is overloaded,
-retrying (3 of 10)"); the main agent's newest step under way, by its `about`, else as in `turn.doing`, with "and 2 more"
+retrying (3 of 10)", also in a followed chat since 0.53, where it is read off the screen of its Terminal while Claude Code
+shows it there); the main agent's newest step under way, by its `about`, else as in `turn.doing`, with "and 2 more"
 where others run beside it, or "Waiting for 3 agents" where all of them are sub-agents; "Thinking", "Writing"; "Waiting for
 Claude" until the first word, thought or step of the turn; "Working" where the Terminal says so and no turn is known. At
 rest, while sub-agents still work in the background: "Waiting for 3 agents", since the first of them began; a server left
@@ -1833,7 +1834,6 @@ restart of the program too. Answers: `{"re":KEY,"ok":true,…}` or `{"re":KEY,"e
 request changed is told before its answer.
 
 A Terminal may show another conversation by the time a request comes there, as after a lost connection. Where one goes on
-in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 **The page of an MCP server's tool** (0.53). A server may have a page for what a tool of its answers (MCP Apps: `_meta.ui`
 with `resourceUri` on the tool, `text/html` as the resource). Moonship reads it as the server is tried in Settings › MCP, or
 signed in to there, keeps it by its hash beside its own list, and the tool in that list has `"app":"HASH.app"`. As such a tool
@@ -1844,6 +1844,7 @@ Linux, sealed as it says there. It is told its tool's input and result, and the 
 it calls no tool, reads nothing of the server and opens no link by itself. A page that names other places than those above is
 not kept, and a server that was never tried here has none.
 
+in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
 A conversation may work in another folder by the time a message comes there (0.50), as a window that was away still shows

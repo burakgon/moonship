@@ -2947,16 +2947,20 @@ fn since(items: &[J], after: &str) -> Option<Vec<J>> {
 /// That Claude Code asks its servers again, why where it says so, and how
 /// often it does.
 fn retries(frame: &J) -> String {
-    let why = match frame.str("error") {
-        Some("rate_limit") => "Rate limited, retrying",
-        Some("overloaded") => "Claude is overloaded, retrying",
-        _ if frame.get("error_status") == Some(&J::Null) => "No connection to Claude, retrying",
+    let why = if frame.get("error_status") == Some(&J::Null) { "no_connection" } else { frame.str("error").unwrap_or_default() };
+    let tried = frame.num("attempt").zip(frame.num("max_retries")).map(|(tried, of)| (tried as u32, of as u32));
+    tries(why, tried)
+}
+
+/// The same in words, of which try it is.
+pub(super) fn tries(why: &str, tried: Option<(u32, u32)>) -> String {
+    let why = match why {
+        "rate_limit" => "Rate limited, retrying",
+        "overloaded" => "Claude is overloaded, retrying",
+        "no_connection" => "No connection to Claude, retrying",
         _ => "Retrying",
     };
-    match (frame.num("attempt"), frame.num("max_retries")) {
-        (Some(attempt), Some(all)) => format!("{why} ({attempt} of {all})"),
-        _ => why.to_owned(),
-    }
+    tried.map_or_else(|| why.to_owned(), |(tried, of)| format!("{why} ({tried} of {of})"))
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in

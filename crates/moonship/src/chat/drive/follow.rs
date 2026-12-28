@@ -40,6 +40,7 @@ pub mod line;
 mod measured;
 mod raced;
 mod rests;
+mod retried;
 mod shows;
 pub use shows::untouched;
 mod typed;
@@ -213,6 +214,8 @@ pub struct Follow {
     /// The line to Moonship's mod in this Claude Code, and what it measured.
     line: line::Line,
     measured: measured::Measured,
+    /// Which try at an answer it is, where it asks again.
+    retried: retried::Retried,
     /// What stands in its prompt and was not sent.
     left: left::Left,
     /// The version of this Claude Code, where it says, when it began, in
@@ -238,6 +241,7 @@ impl Follow {
             beside: Vec::new(),
             line: line::Line::new(pid),
             measured: measured::Measured::default(),
+            retried: retried::Retried::default(),
             left: left::Left::default(),
             told,
             served: Vec::new(),
@@ -1058,7 +1062,7 @@ impl Follow {
         // None takes away what was told before.
         state.set("back", self.never_back().map_or(J::Null, |why| why.json()));
         state.set("context", self.room().unwrap_or_default());
-        for (name, said) in self.left_state(phase) {
+        for (name, said) in self.left_state(phase).into_iter().chain(self.retries_state()) {
             state.set(name, said);
         }
         if state.text() != self.state.text() {
@@ -1332,7 +1336,7 @@ impl Driver for Follow {
         let left = self.left.wake().filter(|_| self.chosen.seen());
         let line = self.line.wake().filter(|_| self.chosen.seen());
         let going = self.going.as_ref().map(shows::Going::wake);
-        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.hard.wake(), self.live.wake()].into_iter().flatten().min()
+        [Some(self.watch.wake()), typing, self.chosen.wake(), going, left, line, self.back_at(), self.retries_wake(), self.hard.wake(), self.live.wake()].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1352,6 +1356,7 @@ impl Driver for Follow {
         }
         self.look_inside(now);
         self.look_live(now);
+        self.looks_whether_it_retries(now);
         if self.chosen.seen() {
             self.looks_at_prompt(now);
         }

@@ -54,6 +54,7 @@ impl Follow {
                         self.grow();
                     }
                     self.reader.flows(&at, &pieces, now_ms());
+                    self.stirs();
                     self.tell();
                 }
                 Said::Proposes(words) => self.proposed(words),
