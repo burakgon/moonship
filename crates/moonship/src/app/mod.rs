@@ -11,6 +11,7 @@ mod browser_elements;
 pub mod glyphs;
 mod kept;
 mod lens;
+mod models_used;
 mod line_notes;
 mod keys;
 mod look;

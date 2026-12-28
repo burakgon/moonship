@@ -76,6 +76,7 @@ use super::{
     icons::Icon,
     marks::{self, Tone},
     menus::Command,
+    models_used,
     new_tab::{self, Profile, Told, start_words},
     new_workspace::Adds,
     renderer::{Align, Mark},
@@ -403,6 +404,19 @@ enum Column {
     Effort,
 }
 
+/// The model chosen last in a picker, told as that closes: the arrows go
+/// through others on the way to it.
+#[derive(Debug, Default)]
+struct Took(Option<(Agent, String)>);
+
+impl Drop for Took {
+    fn drop(&mut self) {
+        if let Some((agent, model)) = self.0.take() {
+            models_used::took(agent, &model);
+        }
+    }
+}
+
 /// One value a column offers: what it says, what follows in the tertiary
 /// colour, what it is, and whether it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -704,6 +718,10 @@ pub struct AgentPicker {
     /// which it has back once the tick is taken off; none where it has.
     ticked: Option<(String, Option<(String, String)>)>,
     column: Column,
+    /// The models used last as it opened; and the one a person chose here,
+    /// which is one of them once it closes.
+    used: models_used::Used,
+    took: Took,
     /// In *fixed*, the value the arrows show in the column they move in,
     /// until Return takes it: the chat is told nothing before.
     lit: Option<String>,
@@ -880,6 +898,8 @@ impl AgentPicker {
             effort: String::new(),
             ticked: None,
             column: Column::Agent,
+            used: models_used::now(),
+            took: Took::default(),
             lit: None,
             find: TextField::default(),
             found: vec![],
@@ -1013,6 +1033,9 @@ impl AgentPicker {
         *sent = Some((value.clone(), was));
         option.value.clone_from(&value);
         option.hold();
+        if at == 0 && let Some(agent) = self.held.get_mut().as_ref().and_then(|held| held.agent) {
+            self.took.0 = Some((agent, value.clone()));
+        }
         Outcome::Talk(HELD[at].to_owned(), value, last)
     }
 
@@ -1351,10 +1374,15 @@ impl AgentPicker {
     /// The models of the account highlighted, and the efforts of its model.
     fn model_choices(&self) -> Vec<Choice> {
         if self.use_ == Use::Fixed {
-            return self.held_choices(0);
+            let agent = self.held.borrow().as_ref().and_then(|held| held.agent);
+            let choices = self.held_choices(0);
+            return match agent {
+                Some(agent) => self.used.first(agent, choices),
+                None => choices,
+            };
         }
         let Some(profile) = self.account(self.at) else { return vec![] };
-        self.models(profile.agent).map(|models| model_choices(&models, &self.model)).unwrap_or_default()
+        self.models(profile.agent).map(|models| self.used.first(profile.agent, model_choices(&models, &self.model))).unwrap_or_default()
     }
 
     fn effort_choices(&self) -> Vec<Choice> {
@@ -1477,6 +1505,7 @@ impl AgentPicker {
         let agent = profile.agent;
         let models = self.models(agent);
         self.effort = models.map(|models| effort_after(&models, agent, &value, &self.effort)).unwrap_or_default();
+        self.took.0 = Some((agent, value.clone()));
         self.model = value;
     }
 
