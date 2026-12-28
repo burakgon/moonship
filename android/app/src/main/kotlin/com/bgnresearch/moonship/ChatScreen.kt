@@ -162,7 +162,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 row is ChatRow.Thought && row.item.grows -> row.copy(item = room.live(row.item))
                 else -> row
             }
-        }, lights = { room.lights }) { row ->
+        }, lights = { room.lights }, aloud = { room.aloud }) { row ->
             // Of a thought that is folded nobody sees that it is marked.
             if (row is ChatRow.Thought && room.opened[row.item.id] != true) emptyList() else ChatPiece.of(row, told) }
     }
@@ -367,6 +367,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         room.goTo = null
     }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
+    AloudFollows(room, list, marking, { stand.follows = false }) { brings(it) }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current

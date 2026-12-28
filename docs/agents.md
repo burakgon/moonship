@@ -418,6 +418,8 @@ Each sentence is read in its own language. A link is read by its words and not b
 
 Look at something else and it reads on. A sign where that of talking stands has pause, the name of the conversation, which leads there, and stop. It ends as you begin to talk, as you have another answer read, in any window, and as you close its tab.
 
+On an Android phone **Read Aloud** is in the **…** under the answer, and the voices are the phone's own. There it pauses when you leave the chat or lock the phone.
+
 ## Set your agents up
 
 Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts.

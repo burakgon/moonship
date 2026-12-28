@@ -82,6 +82,14 @@ class Preferences(context: Context) {
         file.edit { putString("chatSteps", value) }
     }
 
+    /** How fast an answer is read aloud. */
+    internal var aloudRate by mutableFloatStateOf(file.getFloat("aloudRate", 1f).takeIf { it in AloudReading.RATES } ?: 1f)
+        private set
+    internal fun aloudRate(value: Float) {
+        aloudRate = value
+        file.edit { putFloat("aloudRate", value) }
+    }
+
     internal fun chatOpens(value: String) {
         if (value !in CHAT_OPENS) return
         chatOpens = value

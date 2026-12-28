@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- An answer that is read aloud, by the voices of the phone. -->
+    <string name="aloud_read">Sesli Oku</string>
+    <string name="aloud_stop">Okumayı Durdur</string>
+    <string name="aloud_resume">Okumaya Devam Et</string>
+    <string name="aloud_pause">Okumayı Duraklat</string>
+    <string name="aloud_reads">Sesli okunuyor</string>
+    <string name="aloud_paused">Duraklatıldı</string>
+    <string name="aloud_prepares">Okumaya hazırlanıyor…</string>
+    <string name="aloud_line">Okunan Satıra Git</string>
+    <string name="aloud_rate">Okuma hızı: %1$s</string>
+    <string name="aloud_failed">Sesli okunamadı.</string>
+    <string name="aloud_failed_why">Sesli okunamadı: %1$s</string>
+    <string name="aloud_no_voice">Bu telefonun kendi sesi yok</string>
+</resources>

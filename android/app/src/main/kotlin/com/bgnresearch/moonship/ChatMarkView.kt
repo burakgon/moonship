@@ -183,7 +183,37 @@ internal class ChatPieceNode(private var spot: ChatSpot, private var lines: Text
         return list.localPositionOf(at, Offset(0f, (laid.getLineTop(line) + laid.getLineBottom(line)) / 2)).y
     }
 
+    /** What is read aloud, where it is in this text or beside it in one row. */
+    private fun light(): AloudReading.Light? = spot.marks.aloud()?.takeIf { it.row == key.row }?.light?.takeIf { key.path in it.block }
+
+    /** The middle of the line that is read aloud, as the [list] has it; none where that is in another text. */
+    fun aloudAt(list: LayoutCoordinates): Float? {
+        val at = at?.takeIf { it.isAttached } ?: return null
+        val place = light()?.places?.firstOrNull()?.takeIf { it.path == key.path } ?: return null
+        val laid = lines?.laid ?: return list.localPositionOf(at, Offset(0f, at.size.height / 2f)).y
+        val line = laid.getLineForOffset(place.from.coerceIn(0, laid.layoutInput.text.length))
+        return list.localPositionOf(at, Offset(0f, (laid.getLineTop(line) + laid.getLineBottom(line)) / 2)).y
+    }
+
+    /** Whether a press at a point of the [list] is one on a link in it, or on a file. */
+    fun leads(point: Offset, list: LayoutCoordinates): Boolean {
+        val text = lines?.laid?.layoutInput?.text ?: return false
+        val near = offset(point, list)
+        return text.leads(max(0, near - 1), minOf(near + 1, text.length))
+    }
+
+    private fun ContentDrawScope.aloud(light: AloudReading.Light) {
+        val marks = spot.marks
+        drawRect(marks.block)
+        val laid = lines?.laid ?: return
+        val length = laid.layoutInput.text.length
+        for (place in light.places) if (place.path == key.path && place.from < length)
+            // A sentence is lit less than a word is.
+            drawPath(laid.getPathForRange(place.from, minOf(place.to, length)), marks.word, if (light.word) 1f else .5f)
+    }
+
     override fun ContentDrawScope.draw() {
+        light()?.let { aloud(it) }
         lines?.laid?.let(::lit)?.let { drawPath(it, FOUND_TINT) }
         val laid = if (marked == null) null else lines?.laid
         if (laid != null) ground(laid)?.let { drawPath(it, spot.marks.ground) }
@@ -413,12 +443,28 @@ internal class ChatMarking(
     /** A tap while something is marked: on that the tools come or go, beside it the mark goes. What is there is pressed then as ever. */
     private fun tapped(up: PointerInputChange) {
         val box = box ?: return
-        if (!marks.stands) return
+        if (!marks.stands) return reads(up)
         val near = with(density) { NEAR.toPx() }
         if (marks.views.none { it.marked(box)?.inflate(near)?.contains(up.position) == true }) return marks.clear()
         up.consume()
         if (tools == null) showTools() else hideTools()
     }
+
+    /** A tap on a word of the answer that is read aloud: it goes on from there. */
+    private fun reads(up: PointerInputChange) {
+        val reading = marks.aloud() ?: return
+        val (text, box) = on(up.position) ?: return
+        if (text.key.row != reading.row || text.leads(up.position, box)) return
+        val word = text.word(up.position, box) ?: return
+        if (reading.press(text.key.path, word.min)) up.consume()
+    }
+
+    /** How far from the top of the list the line is that is read aloud; none where no row of it is there. */
+    fun aloud(): Float? {
+        val box = box?.takeIf { it.isAttached } ?: return null
+        return marks.views.firstNotNullOfOrNull { it.aloudAt(box) }
+    }
+    val high: Int get() = box?.takeIf { it.isAttached }?.size?.height ?: 0
 
     private fun take(end: End, point: Offset) {
         val (first, last) = marks.span ?: return
@@ -587,8 +633,12 @@ internal fun rememberMarking(marks: ChatMarks, list: LazyListState, quotes: (() 
     val feels = prefs.haptics
     val ground = LocalTextSelectionColors.current.backgroundColor
     val marking = remember(marks, list, density, view) { ChatMarking(marks, list, scope, density, view) }
+    val tint = ink.tint
+    val dark = ink.dark
     SideEffect {
         marks.ground = ground
+        marks.block = tint.copy(alpha = if (dark) .22f else .09f)
+        marks.word = tint.copy(alpha = if (dark) .55f else .32f)
         marking.says = says
         marking.quotes = quotes
         marking.feels = { if (feels) haptic.performHapticFeedback(it) }

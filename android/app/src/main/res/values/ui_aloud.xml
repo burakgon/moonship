@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- An answer that is read aloud, by the voices of the phone. -->
+    <string name="aloud_read">Read Aloud</string>
+    <string name="aloud_stop">Stop Reading</string>
+    <string name="aloud_resume">Resume Reading</string>
+    <string name="aloud_pause">Pause Reading</string>
+    <string name="aloud_reads">Reading aloud</string>
+    <string name="aloud_paused">Paused</string>
+    <string name="aloud_prepares">Preparing to read…</string>
+    <string name="aloud_line">Go to Current Line</string>
+    <string name="aloud_rate">Reading speed: %1$s</string>
+    <string name="aloud_failed">This could not be read aloud.</string>
+    <string name="aloud_failed_why">This could not be read aloud: %1$s</string>
+    <string name="aloud_no_voice">This phone has no voice of its own</string>
+</resources>

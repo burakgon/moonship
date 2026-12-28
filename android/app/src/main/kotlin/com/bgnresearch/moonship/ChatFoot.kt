@@ -266,6 +266,8 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
         }
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         if (finding == null) TalkLine(talker, margins)
+        // The lowest of them, so that no button of it moves.
+        room.aloud?.let { AloudBar(it, margins) }
         // What is written stays in sight also where the conversation takes no words any more.
         // What waits for an agent that is to start in the Terminal can be changed here, and nothing else written: that has its own prompt.
         val takes = finding == null && if (room.state?.standsIn == true) writing.editing != null else room.writes || writing.unsaid

@@ -77,6 +77,8 @@ internal class ChatMarks(
     private val live: (ChatRow) -> ChatRow = { it },
     /** What lights up in one of its rows, as it was looked for. */
     val lights: () -> Lights? = { null },
+    /** What is read aloud of it. */
+    val aloud: () -> AloudReading? = { null },
     private val read: (ChatRow) -> List<ChatPiece> = { ChatPiece.of(it) },
 ) {
     /** A text of the chat: its row, and where in that it stands. */
@@ -94,6 +96,9 @@ internal class ChatMarks(
     /** The texts on the screen, and the ground of what is marked of them. */
     val views = HashSet<ChatPieceNode>()
     var ground = Color.Unspecified
+    /** That of a word that is read aloud, and of the block it is in. */
+    var word = Color.Unspecified
+    var block = Color.Unspecified
 
     /** The rows of the chat now, the newest first, and the number of each by its key. */
     private var rows = emptyList<ChatRow>()

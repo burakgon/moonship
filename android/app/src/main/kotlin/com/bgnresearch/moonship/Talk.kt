@@ -124,6 +124,8 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
     fun start(ear: Ear, language: String, names: List<String> = emptyList()) {
         if (busy) return
         now?.takeIf { it !== this }?.finish()
+        // It would hear that too.
+        AloudReading.ends()
         now = this
         note = null
         landing = TalkLanding(field)
@@ -228,6 +230,8 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
     companion object {
         /** The field that listens now. */
         private var now: Talk? = null
+        /** Somebody is to be heard no longer: what they said stands in their field. */
+        fun ends() { now?.finish() }
         /** So long the last words may take after it was stopped. */
         const val LATE = 6_000L
         /** After so long without a word it stops by itself. */

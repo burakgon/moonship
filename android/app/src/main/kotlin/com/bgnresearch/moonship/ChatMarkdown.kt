@@ -17,10 +17,12 @@ internal data class MdSpan(
     val link: String? = null,
     /** The formula it is, without its signs: its text has them, for where nothing draws it. */
     val formula: String? = null,
+    /** What a picture is called, which stands for it. */
+    val picture: Boolean = false,
 ) {
     /** Whether the two are read as one. A formula is always one of its own. */
     fun sameStyle(other: MdSpan) = bold == other.bold && italic == other.italic && strike == other.strike && code == other.code &&
-        link == other.link && formula == null && other.formula == null
+        link == other.link && picture == other.picture && formula == null && other.formula == null
 }
 
 /** One that says what it said is not drawn again, though the answer it is of was read anew. */
@@ -675,6 +677,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
         val strike: Boolean = false,
         val code: Boolean = false,
         val link: String? = null,
+        val picture: Boolean = false,
     )
 
     private fun Style.tagged(tag: String) = when (tag) {
@@ -693,7 +696,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
 
     private fun emit(text: CharSequence, style: Style) {
         if (text.isEmpty()) return
-        out.add(MdSpan(text.toString(), style.bold, style.italic, style.strike, style.code, style.link))
+        out.add(MdSpan(text.toString(), style.bold, style.italic, style.strike, style.code, style.link, picture = style.picture))
     }
 
     private fun isPunct(c: Char) = c.code in 33..47 || c.code in 58..64 || c.code in 91..96 || c.code in 123..126
@@ -749,7 +752,7 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                     val labelStart = if (image) i + 2 else i + 1
                     if (image) {
                         val alt = src.substring(labelStart, labelEnd)
-                        emit(alt.ifEmpty { target }, style.copy(link = target))
+                        emit(alt.ifEmpty { target }, style.copy(link = target, picture = true))
                     } else parse(labelStart, labelEnd, style.copy(link = target), links = false, depth = depth + 1)
                     i = after
                     continue

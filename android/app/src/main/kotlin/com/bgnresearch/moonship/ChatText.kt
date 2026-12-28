@@ -136,6 +136,9 @@ internal fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
     }
 }
 
+/** Whether a press on one of these letters leads somewhere. */
+internal fun AnnotatedString.leads(from: Int, to: Int) = hasLinkAnnotations(from, to) || getStringAnnotations(FILE, from, to).isNotEmpty()
+
 /** The room beside code on its tile. */
 private val TILE = 3.dp
 

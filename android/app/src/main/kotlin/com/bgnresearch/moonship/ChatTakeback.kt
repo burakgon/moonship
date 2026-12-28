@@ -240,18 +240,29 @@ internal fun SaidMenu(room: ChatRoom, message: ChatItem, open: Boolean, dismiss:
 internal fun AnswerMore(state: WorkspaceState, room: ChatRoom, answer: ChatItem, tint: Color, at: Long?) {
     val ways = if (room.endsTurn(answer)) room.ways else emptyList()
     val replies = room.writes && !room.over && answer.copied.isNotEmpty()
-    if (ways.isEmpty() && !replies) return
+    val app = LocalContext.current.applicationContext
+    val voiced = remember(app) { PhoneVoice.there(app) }
+    val reads = voiced && !answer.open && answer.copied.isNotEmpty()
+    if (ways.isEmpty() && !replies && !reads) return
     var open by remember(answer.id) { mutableStateOf(false) }
     var picking by remember(answer.id) { mutableStateOf(false) }
     val agent = room.agentName()
+    val rate = prefs.aloudRate
     Box {
         AnswerButton(G.Ellipsis, "", t(R.string.more), Modifier.testTag("answer-more-${answer.id}"), tint) { open = true }
         val said = if (open && at != null) saidWhen(room, at) else null
+        // It is known once it is asked for: one that is a picture alone says nothing.
+        val reading = room.aloud?.takeIf { it.item == answer.id }
+        val speech = remember(answer.id, answer.text, open) { if (open && reads) AloudSpeech.of(answer.answerBlocks) else null }
         MenuPopup(open, { open = false }) {
             if (replies) group(said, quiet = true) { item(t(R.string.chat_reply), G.Reply, "answer-reply") { room.writing.quote(agent, replyTo(answer.copied)) } }
             group(said.takeIf { !replies }, quiet = true) {
                 if (GoOn.Fork in ways) item(t(R.string.fork_here), G.GitBranch, "fork-here") { state.host.goOnFrom(room, answer.turn, GoOn.Fork) }
                 if (GoOn.Continue in ways) item(t(R.string.continue_with), G.Bot, "continue-with") { picking = true }
+                if (reading != null) {
+                    if (reading.stands == AloudReading.Stands.Paused) item(t(R.string.aloud_resume), G.Play, "aloud-resume") { reading.goOn() }
+                    item(t(R.string.aloud_stop), G.Square, "aloud-end") { reading.end() }
+                } else if (speech?.empty == false) item(t(R.string.aloud_read), G.Volume2, "aloud-read") { room.readAloud(answer, speech, rate) }
             }
         }
         if (picking) ContinuePicker(room, answer.turn) { picking = false }

@@ -555,7 +555,22 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** How many screens draw this chat now. */
     var drawn = 0
 
+    /** The answer of it that is read aloud. */
+    var aloud by mutableStateOf<AloudReading?>(null)
+        private set
+
+    /** Reads [answer] aloud, and nothing else any more. */
+    fun readAloud(answer: ChatItem, speech: AloudSpeech, rate: Float) {
+        aloud = AloudReading.begins {
+            AloudReading(answer.id, speech, rate, host.scope, { PhoneVoice(host.app, it) }) { why ->
+                aloud = null
+                if (why != null) problem = if (why.isEmpty()) app(R.string.aloud_failed) else app(R.string.aloud_failed_why, why)
+            }
+        }.takeIf { !it.ended }
+    }
+
     fun close() {
+        aloud?.end()
         attaches = false
         line.close()
         parted()
