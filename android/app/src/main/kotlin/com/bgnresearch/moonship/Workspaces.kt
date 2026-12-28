@@ -469,7 +469,7 @@ internal fun Computer.tabs(say: (String) -> String) = sessions.values.filterNot 
 
 /** What a Terminal is as the list tells it, in this phone's words. */
 private fun Session.tab(say: (String) -> String): Tab =
-    Tab.told(shownFacts, signal, visibleText(tabTitle), say.takeIf { id in host.sidebar.chats }, ended, id in host.sidebar.unseen, plan, wasThere) { line ->
+    Tab.told(shownFacts, signal, visibleText(tabTitle), say.takeIf { id in host.sidebar.chats }, ended, id in host.sidebar.unseen, plan, wasThere, Tab.wanted(facts, say)) { line ->
         RepositoryWords.ofSetup(line) { host.projects.listing.workspaces.firstOrNull { id in it.terminals }?.repositories.orEmpty().map { it.name } }
     }
 

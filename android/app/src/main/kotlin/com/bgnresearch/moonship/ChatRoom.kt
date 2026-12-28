@@ -174,6 +174,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
     /** What the agent asks, and what is given for an answer here. */
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
+    /** What waits for the person elsewhere, and what the agents that its agent began ask. */
+    val around = ChatAround(line, host.scope, { app(R.string.chat_not_sent) }) { problem = it }
     /** Talking into the field instead of typing. */
     val talk = Talk(writing.field, host.scope, takes = asks::speaks).also { asks.talk = it }
     /** What the program in its Terminal is had to show, where the conversation goes on there. */
@@ -470,6 +472,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         state?.now?.let { now -> if (now.item != null && now.since != null) seen[now.item!!] = now.since!! }
         taken.told()
         asks.told(change)
+        around.told()
         inTerminal.told()
         brings.told()
         if (over) asks.end()

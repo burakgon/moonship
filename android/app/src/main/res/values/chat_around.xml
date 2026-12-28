@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Over the field: what the agent waits for that a person does elsewhere. "Waits for you: Sign in at App Store Connect". -->
+    <string name="waits_for">Waits for you: %1$s</string>
+    <!-- The last of those there is room for, with how many others there are. -->
+    <string name="waits_for_more">Waits for you: %1$s (and %2$d more)</string>
+    <string name="waits_open">Open</string>
+    <!-- Over the field: what an agent asks that the chat's own agent began. "Codex asks: Which colour?". -->
+    <string name="helper_asks">%1$s asks: %2$s</string>
+    <!-- Several ask: "Codex and 1 more ask: Which colour?". -->
+    <string name="helpers_ask">%1$s and %2$d more ask: %3$s</string>
+    <!-- What it was begun for; a press leads to its own chat. -->
+    <string name="helper_works_on">Works on: %1$s</string>
+    <string name="helper_answer">Answer %1$s in your own words</string>
+    <string name="helper_answer_it">Answer it in your own words</string>
+    <!-- Ends the turn that asks: "Stop Codex". -->
+    <string name="helper_stop">Stop %1$s</string>
+</resources>

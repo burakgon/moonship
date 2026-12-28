@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="waits_for">Sizi bekliyor: %1$s</string>
+    <string name="waits_for_more">Sizi bekliyor: %1$s (ve %2$d tane daha)</string>
+    <string name="waits_open">Aç</string>
+    <string name="helper_asks">%1$s soruyor: %2$s</string>
+    <string name="helpers_ask">%1$s ve %2$d ajan daha soruyor: %3$s</string>
+    <string name="helper_works_on">Üzerinde çalıştığı: %1$s</string>
+    <string name="helper_answer">%1$s için kendi sözlerinizle yanıt</string>
+    <string name="helper_answer_it">Kendi sözlerinizle yanıtlayın</string>
+    <string name="helper_stop">Durdur: %1$s</string>
+</resources>

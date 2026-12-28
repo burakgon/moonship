@@ -34,6 +34,21 @@ class ProtocolTest {
         assertEquals("working", facts(0, 3, 42, 0).status)
     }
 
+    /** The words of what is asked come behind the number, and nothing of them from a computer of before. */
+    @Test fun whatAnAgentAsksBesideItsWorkIsToldInWords() {
+        fun facts(tail: Writer.() -> Unit) = (Reply.decode(Writer().apply {
+            tag(14, 7)
+            string("work"); string("claude"); flag(false); int(0)
+            string("working"); string(""); string("claude"); string("busy"); long(9)
+            flag(false); string("/project"); string("Test"); flag(true); int(1); long(42)
+            tail()
+        }.data()) as Reply.Info).facts
+        assertEquals("" to false, facts {}.let { it.asksFor to it.elsewhere })
+        assertEquals("Asks for npm token" to false, facts { int(0); string("Asks for npm token") }.let { it.asksFor to it.elsewhere })
+        assertEquals("Sign in at App Store Connect" to true, facts { int(1); string("Sign in at App Store Connect") }.let { it.asksFor to it.elsewhere })
+        assertThrows(LinkException::class.java) { facts { int(1); int(400) } }
+    }
+
     @Test fun askAndStartTabsUseTheSameQuestionPayloadButDistinctCommands() {
         assertArrayEquals(byteArrayOf(5, 0, 0, 0, 40, 14, 0, 0, 0), Request.overview().frame)
         val helper = Request.ask(7, "codex", "model", false, "question", "receipt").frame

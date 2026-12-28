@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -59,7 +61,10 @@ internal fun SessionFoot(state: WorkspaceState, session: Session) {
     // the history lie over the work without it.
     val over = host.fullScreen && !up
     val hidden = hiddenIn(session)
-    FootSlot(host.fullScreen, over, line = { BesideHinge { SessionLine(state, session, resting, hidden = hidden) } }, beside = {
+    FootSlot(host.fullScreen, over, line = { BesideHinge { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Measure.gap)) {
+        AskedLine(state, session)
+        SessionLine(state, session, resting, hidden = hidden)
+    } } }, beside = {
         when {
             // The way through the history has no place while its row is taken, and one leads back to the live screen all the same.
             session.field != null -> if (session.history != null) RoundControl(G.ArrowDown, t(R.string.terminal_live), tag = "field-live") {

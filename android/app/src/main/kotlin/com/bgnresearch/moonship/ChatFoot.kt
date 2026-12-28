@@ -38,6 +38,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.bgnresearch.moonship.bridge.ChatHelper
 import com.bgnresearch.moonship.kit.AnswerPair
 import com.bgnresearch.moonship.kit.MainAnswer
 import com.bgnresearch.moonship.kit.Measure
@@ -144,12 +145,14 @@ internal sealed interface FootCard {
     /** An approval, or a question: [turn] tells each from the one before it, and each question of a card that asks several. */
     data class Asks(val ask: ChatAsk, val turn: Int) : FootCard { override val key get() = "ask $turn" }
     /** What keeps it from going on: its plan ran out, or it is not signed in. */
+    /** What an agent asks that the chat's own agent began, once one wants to see it. */
+    data class Helps(val helper: ChatHelper) : FootCard { override val key get() = "helper ${helper.ask}" }
     data class Stopped(val by: Hindrance) : FootCard { override val key get() = by.name }
 }
 
 /** Of all that waits what the person is asked comes first. What this phone kept of the conversation says nothing of what it waits on now. */
 private val ChatRoom.card: FootCard?
-    get() = if (kept.shows) null else asks.card?.let { FootCard.Asks(it, asks.turn) } ?: hindrance?.let(FootCard::Stopped)
+    get() = if (kept.shows) null else asks.card?.let { FootCard.Asks(it, asks.turn) } ?: around.front?.let(FootCard::Helps) ?: hindrance?.let(FootCard::Stopped)
 
 /** What becomes of what is written in [room] now. */
 private fun saying(room: ChatRoom): Saying {
@@ -184,7 +187,9 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     // The keyboard is up for this field, and for no other.
     val typing = focused && up && finding == null
     // Neither a letter that is typed nor a step that is told makes the foot anew, but what becomes of the words by it.
-    val card by remember(room) { derivedStateOf { room.card } }
+    val held by remember(room) { derivedStateOf { room.card } }
+    // What another agent asks stands in one line again while one writes to the chat's own.
+    val card = held.takeUnless { it is FootCard.Helps && (typing || finding != null) }
     val saying by remember(room) { derivedStateOf { saying(room) } }
     KeepsNames(room, session)
     // A line for the shell names its files as that does.
@@ -254,6 +259,10 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
                 Over.Ways -> WaysOn(room, saying, does, line)
                 Over.Nothing -> Unit
             }
+        }
+        if (finding == null && !room.kept.shows) {
+            WaitsLines(room, line)
+            HelpersLine(room, line, shown = card is FootCard.Helps) { focuses.clearFocus() }
         }
         if (finding == null) FootNotes(room, margins) { state.fleet.openUpdates(session.host) }
         if (finding == null) TalkLine(talker, margins)
@@ -406,6 +415,7 @@ private fun CardSlot(room: ChatRoom, card: FootCard, folded: Boolean, keys: Card
                 is ChatAsk.Secret -> SecretCard(room, ask, folded, keys, modifier, unfold)
             }
         }
+        is FootCard.Helps -> key(card.key) { HelperCard(room, card.helper, keys, modifier) }
         is FootCard.Stopped -> when (card.by) {
             Hindrance.SignIn -> NotSignedIn(room, modifier.yields())
             Hindrance.Plan -> GoingOn(room, folded, modifier.yields(), unfold)

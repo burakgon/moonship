@@ -87,6 +87,8 @@ internal class Tab(
     private val translated: Boolean = false,
     /** When it was in front here last, in seconds of this phone's clock; 0 where it was not. */
     val used: Long = 0,
+    /** What it asks beside its work, in this phone's words; "" where its computer does not tell. */
+    private val wants: String = "",
 ) {
     val id get() = facts.id
     val maker get() = AgentProgram.told(facts.app, facts.program)
@@ -118,7 +120,7 @@ internal class Tab(
         val blocked = f.status == "blocked"
         // A question it asked and went on from comes before what it is at now, and after what it cannot go on without.
         if (f.openAsyncQuestions > 0 && !(blocked && (f.kind == "permission" || f.kind == "auth")))
-            return Said(word = if (f.openAsyncQuestions == 1) R.string.space_question else R.string.home_questions)
+            return if (wants.isNotEmpty()) Said(wants) else Said(word = if (f.openAsyncQuestions == 1) R.string.space_question else R.string.home_questions)
         // Its plan's stop says the way it waits, whatever its agent said.
         if (plan != null && f.status == "error") return Said(plan = plan)
         if (f.message == TRUST) return Said(word = R.string.home_trust)
@@ -146,17 +148,20 @@ internal class Tab(
 
         /** As the computer's messages alone tell it, without a conversation read on the phone; [plan] at [now]. */
         fun of(facts: Facts, unseen: Boolean = false, plan: PlanStop? = null, now: Long = 0) =
-            Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan)
+            Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan, wants = wanted(facts))
+
+        /** What an agent asks beside its work, as its computer words it: these words are its own, whoever is asked and wherever. */
+        fun wanted(facts: Facts, say: (String) -> String = { it }): String = visibleText(facts.asksFor.summaryLine()).let { if (it.isEmpty()) "" else say(if (facts.elsewhere) "Waits for you: $it" else it) }
 
         /** As its row on this phone tells it: what its computer says of it, its agent's own last message or what that asks. [say] puts the engine's words into
          * the phone's language; it is given for a chat, which asks in them, and not for a Terminal, whose words are all its agent's. [cut] makes room in a
          * line for what a long name in it would push out. */
         fun told(facts: Facts, signal: Signal, name: String, say: ((String) -> String)?, ended: Boolean, unseen: Boolean, plan: PlanStop?,
-            used: Long = 0, cut: (String) -> String = { it }): Tab {
+            used: Long = 0, wants: String = "", cut: (String) -> String = { it }): Tab {
             val line = cut(facts.message.summaryLine())
             // At work on the first thing another agent asked, it is called by that already.
             val here = if (facts.conversation && facts.status == "working" && repeats(name, line)) "" else say?.invoke(line) ?: line
-            return Tab(facts, signal, name, visibleText(here), facts.exitStatus != null || ended, unseen, plan, translated = here != line, used)
+            return Tab(facts, signal, name, visibleText(here), facts.exitStatus != null || ended, unseen, plan, translated = here != line, used, wants)
         }
     }
 }

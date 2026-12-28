@@ -270,6 +270,9 @@ data class Facts(
     val conversation: Boolean = false,
     val openAsyncQuestions: Int = 0,
     val questionRevision: Long = 0,
+    /** What is asked is done [elsewhere] than in its chat, or answered there; and what it is, in its computer's words. */
+    val elsewhere: Boolean = false,
+    val asksFor: String = "",
     val sleep: Sleep = Sleep.None,
     /** What goes with [sleep]: what a sleeper said last, or why one did not wake or cannot sleep now. */
     val sleepSays: String = "",

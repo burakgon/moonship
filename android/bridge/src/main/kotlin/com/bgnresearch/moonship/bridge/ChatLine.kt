@@ -174,6 +174,11 @@ class ChatState internal constructor(val json: JSONObject) {
     /** Where its agent works now, where that is told (0.50): it can change, as the conversation becomes a project. */
     val folder: String? = json.folder("folder").ifEmpty { null }
 
+    /** What its agent waits for that a person does elsewhere, the oldest first (0.52). */
+    val waits: List<ChatWait> = json.optJSONArray("waits").objects().mapNotNull(ChatWait::of)
+    /** The agents its own agent began, as long as their Terminals are there, the first begun first (0.52). */
+    val helpers: List<ChatHelper> = json.optJSONArray("helpers").objects().mapNotNull(ChatHelper::of)
+
     fun option(id: String) = options.firstOrNull { it.id == id }
 }
 
@@ -555,6 +560,8 @@ class ChatLine(
     suspend fun fill(ask: String, form: JSONObject) = ask(JSONObject().put("do", "answer").put("ask", ask).here().put("form", form))
     /** The keys an agent asked for, each by its field (0.52). They go once over this line and are kept nowhere on this side. */
     suspend fun give(ask: String, keys: Map<String, String>) = ask(JSONObject().put("do", "answer").put("ask", ask).here().put("secret", JSONObject().apply { for ((field, value) in keys) put(field, value) }))
+    /** What the agent waited for was done (0.52): a person's word alone. */
+    suspend fun waited(id: String) = press(JSONObject().put("do", "waited").put("id", id))
     private fun Map<String, List<String>>.lists() = JSONObject().also { all -> for ((name, list) in this) all.put(name, JSONArray(list)) }
     /** The folder the screen shows as this is said (0.50): where the conversation works in another once it comes there, a message waits for a person to send it. */
     private fun JSONObject.here() = apply { folder?.let { put("in", it) } }
