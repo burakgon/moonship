@@ -17,8 +17,8 @@ import org.junit.rules.TemporaryFolder
 class ChatCopiesTest {
     @get:Rule val folder = TemporaryFolder()
     private val root get() = File(folder.root, "chats")
-    private fun copies(key: Int = 1, most: Long = ChatCopies.BYTES, seen: Long = ChatCopies.PICTURES) =
-        ChatCopies(root, { SecretKeySpec(ByteArray(32) { key.toByte() }, "AES") }, Dispatchers.IO, most, seen)
+    private fun copies(key: Int = 1, most: Long = ChatCopies.BYTES, seen: Long = ChatCopies.PICTURES, drawn: Long = ChatCopies.PAGES) =
+        ChatCopies(root, { SecretKeySpec(ByteArray(32) { key.toByte() }, "AES") }, Dispatchers.IO, most, seen, drawn)
 
     /** A conversation of so [many] answers, as its program told it. */
     private fun held(many: Int, words: (Int) -> String = { "Answer $it about the harbour" }): ChatHeld {
@@ -101,6 +101,44 @@ class ChatCopiesTest {
         assertEquals(listOf("said"), files().map { it.name })
         assertNull(copies.read("ada", "talk-1"))
         assertEquals(2, copies.read("bob", "talk-1")!!.held.items.size)
+    }
+
+    /** A page of an answer lies with its conversation, sealed as that is, and comes back as it was given. */
+    @Test fun thePagesOfAConversationStayWithIt() = runBlocking {
+        val page = "<p>The harbour</p>".repeat(400).encodeToByteArray()
+        copies().write("ada", "talk-1", held(3), 1)
+        copies().keepPage("ada", "talk-1", "a.html", page)
+        assertArrayEquals(page, copies().page("ada", "talk-1", "a.html"))
+        for (file in files()) assertFalse(file.path, "harbour" in file.readBytes().toString(Charsets.ISO_8859_1))
+        assertEquals(listOf(null, null, null), listOf(copies().page("ada", "talk-1", "b.html"), copies().page("ada", "talk-2", "a.html"), copies().page("bob", "talk-1", "a.html")))
+        // One that was put in another's place is not taken for it, nor one of which only a part is there.
+        copies().keepPage("ada", "talk-2", "a.html", page)
+        val (one, other) = listOf("talk-1", "talk-2").map { chat -> File(root, "ada/$chat/pages").listFiles()!!.single() }
+        other.copyTo(one, overwrite = true)
+        assertNull(copies().page("ada", "talk-1", "a.html"))
+        assertFalse(one.exists())
+        other.writeBytes(other.readBytes().copyOf(40))
+        assertNull(copies().page("ada", "talk-2", "a.html"))
+        // What was left half written goes, and all of it with its computer.
+        val half = File(root, "ada/talk-1/pages/x.new").apply { writeBytes(byteArrayOf(1)) }
+        val again = copies()
+        again.keepPage("ada", "talk-1", "a.html", page)
+        assertFalse(half.exists())
+        again.forget("ada")
+        assertEquals(emptyList<File>(), files())
+    }
+
+    /** Those that were not seen for longest make room. */
+    @Test fun thePagesOfAConversationHaveSoMuchRoom() = runBlocking {
+        fun page(of: Int) = ByteArray(1_000).also { java.util.Random(of.toLong()).nextBytes(it) }
+        val copies = copies(drawn = 3_300)
+        for (n in 1..3) {
+            copies.keepPage("ada", "talk-1", "$n.html", page(n))
+            File(root, "ada/talk-1/pages").listFiles()!!.filter { it.lastModified() > 1_000_000 }.forEach { it.setLastModified(n * 1_000L) }
+        }
+        assertNotNull(copies.page("ada", "talk-1", "1.html"))
+        copies.keepPage("ada", "talk-1", "4.html", page(4))
+        assertEquals(listOf(true, false, true, true), (1..4).map { copies.page("ada", "talk-1", "$it.html") != null })
     }
 
     /** What was not looked at for longest goes first, and never the one that was written just now. */

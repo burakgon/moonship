@@ -121,15 +121,17 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
     /** The turns that were told folded: one that is opened shows its steps once all of them are here. */
     val turns = ChatTurns(line, host.scope, opened) { stand.presses("f$it", true) }
-    /** The copy of the conversation on this phone, with its pictures. Nothing is kept of a computer that is not on it, nor of what goes on in the Terminal once its list names another
+    /** The copy of the conversation on this phone, with its pictures and pages. Nothing is kept of a computer that is not on it, nor of what goes on in the Terminal once its list names another
      * conversation for that. */
-    private inner class Stays(private val copies: ChatCopies) : ChatKept.Store, ChatShelf.Kept {
+    private inner class Stays(private val copies: ChatCopies) : ChatKept.Store, ChatShelf.Kept, ChatVisualShelf.Kept {
         private val may get() = host.app.has(host.id) && host.sidebar.named(terminal) == chat
         override suspend fun read() = copies.read(host.id, chat)
         override suspend fun write(held: ChatHeld, at: Long) = may && copies.write(host.id, chat, held, at)
         override suspend fun same(at: Long) { if (may) copies.same(host.id, chat, at) }
         override suspend fun find(id: String, into: File) = copies.picture(host.id, chat, id, into)
         override suspend fun keep(id: String, called: String, picture: ByteArrayOutputStream) { if (may) copies.keep(host.id, chat, id, called, picture) }
+        override suspend fun page(name: String) = copies.page(host.id, chat, name)
+        override suspend fun keepPage(name: String, page: ByteArray) { if (may) copies.keepPage(host.id, chat, name, page) }
     }
     private val stays = if (host.app.has(host.id)) Stays(host.app.copies) else null
     /** The pictures of the conversation, as far as they are on this phone. */
@@ -141,7 +143,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         ChatShelf.Part(data, part.optInt("bytes"), part.optString("type"))
     }
     /** The pages that its answers show. */
-    val visuals = ChatVisualShelf(host.scope, null) { line.ask(it) }
+    val visuals = ChatVisualShelf(host.scope, stays) { line.ask(it) }
     /** The one that was pressed, while it is looked at. */
     var looking by mutableStateOf<ChatPicture?>(null)
     /** The diagram that was pressed, while it is looked at. */
@@ -380,6 +382,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         }
         asks.onAnswer = leftOff::reads
         line.onChange = ::changed
+        visuals.begins()
         kept.read {
             if (kept.shows) leftOff.kept(items)
             if (attaches) attach()

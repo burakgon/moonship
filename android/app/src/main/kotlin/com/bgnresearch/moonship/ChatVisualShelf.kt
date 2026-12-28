@@ -40,8 +40,8 @@ internal class ChatVisualShelf(private val scope: CoroutineScope, private val ke
      * yet is asked for again, in ms. */ private val later: List<Long> = listOf(1_500, 4_000, 10_000), private val ask: suspend (JSONObject) -> JSONObject) {
     /** Where what belongs to the pages of one conversation stays on this phone ([ChatCopies]), each by a name. */
     interface Kept {
-        suspend fun read(name: String): ByteArray?
-        suspend fun write(name: String, bytes: ByteArray)
+        suspend fun page(name: String): ByteArray?
+        suspend fun keepPage(name: String, page: ByteArray)
     }
 
     private class One(val shown: ShownPage) {
@@ -72,7 +72,7 @@ internal class ChatVisualShelf(private val scope: CoroutineScope, private val ke
 
     /** What stays of the conversation's pages in all is read: how high each is, so that its row has that height from the first. */
     fun begins(): Job = began ?: scope.launch {
-        val told = kept?.read(HIGH)?.let { try { JSONObject(it.decodeToString()) } catch (_: JSONException) { null } } ?: return@launch
+        val told = kept?.page(HIGH)?.let { try { JSONObject(it.decodeToString()) } catch (_: JSONException) { null } } ?: return@launch
         // What was measured meanwhile is newer.
         highs = LinkedHashMap<String, Int>().apply { for (key in told.keys()) put(key, told.optInt(key)); putAll(highs) }
     }.also { began = it }
@@ -141,7 +141,7 @@ internal class ChatVisualShelf(private val scope: CoroutineScope, private val ke
         if (kept == null || writes?.isActive == true) return
         writes = scope.launch {
             delay(1_500)
-            kept.write(HIGH, JSONObject(highs as Map<*, *>).toString().encodeToByteArray())
+            kept.keepPage(HIGH, JSONObject(highs as Map<*, *>).toString().encodeToByteArray())
         }
     }
 
@@ -152,7 +152,7 @@ internal class ChatVisualShelf(private val scope: CoroutineScope, private val ke
             begins().join()
             if (one.shown.page == null && !one.looked) {
                 one.looked = true
-                kept?.read(one.shown.file)?.let { bytes -> withContext(Dispatchers.Default) { unpacked(bytes) } }?.let { one.shown.page = it }
+                kept?.page(one.shown.file)?.let { bytes -> withContext(Dispatchers.Default) { unpacked(bytes) } }?.let { one.shown.page = it }
             }
             // It is asked once its program says that it knows what that is.
             when (knows) {
@@ -172,7 +172,7 @@ internal class ChatVisualShelf(private val scope: CoroutineScope, private val ke
                 one.shown.page = page
                 one.shown.why = null
                 one.shown.said = null
-                if (page !== before) kept?.let { it.write(one.shown.file, withContext(Dispatchers.Default) { packed(page) }) }
+                if (page !== before) kept?.let { it.keepPage(one.shown.file, withContext(Dispatchers.Default) { packed(page) }) }
                 return
             }
             // Its line may come before its file, while its agent is at it.

@@ -18,11 +18,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The conversations of which this phone keeps a copy: one stands there as it is opened, before its computer has said a word, and also where that is not reached. A copy is the last part of a
- * conversation, in a folder of its own in [root], by computer and conversation, and with it are the pictures of it that were seen; no backup takes any of it along. All of it is sealed with a
- * [key] that this phone alone has. A copy that can't be read goes without a word: its computer has the conversation. */
+ * conversation, in a folder of its own in [root], by computer and conversation, and with it are the pictures and the pages of it that were seen; no backup takes any of it along. All of it is
+ * sealed with a [key] that this phone alone has. A copy that can't be read goes without a word: its computer has the conversation. */
 internal class ChatCopies(private val root: File, private val key: suspend () -> SecretKey, private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
-    /** So much all of them take at most, and the pictures of one. */
-    private val most: Long = BYTES, private val seen: Long = PICTURES) {
+    /** So much all of them take at most, and the pictures of one, and its pages. */
+    private val most: Long = BYTES, private val seen: Long = PICTURES, private val drawn: Long = PAGES) {
     /** What was [held] of a conversation, and since [at], in ms, nothing more of it is known here. */
     class Copy(val held: ChatHeld, val at: Long)
 
@@ -118,15 +118,40 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
 
     /** Keeps the picture [id] of [chat], which came whole and is [called] so; not where it is too large for that, or can't be written. Those that came before it go once there are too many. */
     suspend fun keep(computer: String, chat: String, id: String, called: String, picture: ByteArrayOutputStream): Unit = if (picture.size() > PICTURE) Unit else withContext(io) {
-        val own = picturePlace(computer, chat, id)
+        val plain = ByteArrayOutputStream(picture.size() + 200)
+        plain.write((called + "\n").encodeToByteArray())
+        picture.writeTo(plain)
+        puts(computer, chat, picturePlace(computer, chat, id), plain.toByteArray(), id, seen)
+    }
+
+    /** What stays of the pages of [chat] by the name [called], as it was given; nothing where that isn't here, or can't be read. */
+    suspend fun page(computer: String, chat: String, called: String): ByteArray? = withContext(io) {
+        val own = pagePlace(computer, chat, called)
+        if (!own.isFile) return@withContext null
+        try {
+            InflaterInputStream(own.opens(name(computer, chat, "page $called")).inputStream()).readBytes().also { own.setLastModified(System.currentTimeMillis()) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            own.delete()
+            null
+        }
+    }
+
+    /** Keeps [page] as what is [called] so of the pages of [chat]; not where it is too large for that, or can't be written. Those that were seen before it go once they are too many. */
+    suspend fun keepPage(computer: String, chat: String, called: String, page: ByteArray): Unit = if (page.size > PAGE) Unit else withContext(io) {
+        val plain = ByteArrayOutputStream()
+        DeflaterOutputStream(plain, Deflater(Deflater.BEST_SPEED)).use { it.write(page) }
+        puts(computer, chat, pagePlace(computer, chat, called), plain.toByteArray(), "page $called", drawn)
+    }
+
+    /** Seals [plain] as what is [called] so of [chat] in the file [own]. All that lie there have so much [space]. */
+    private suspend fun puts(computer: String, chat: String, own: File, plain: ByteArray, called: String, space: Long) {
         val part = File(own.path + PART)
         try {
-            val plain = ByteArrayOutputStream(picture.size() + 200)
-            plain.write((called + "\n").encodeToByteArray())
-            picture.writeTo(plain)
-            part.seals(plain.toByteArray(), name(computer, chat, id))
+            part.seals(plain, name(computer, chat, called))
             check(part.renameTo(own))
-            var room = seen
+            var room = space
             for (one in own.parentFile?.listFiles().orEmpty().sortedByDescending { if (it == own) Long.MAX_VALUE else it.lastModified() }) {
                 room -= bytes(one)
                 if (room < 0) one.deleteRecursively()
@@ -145,7 +170,7 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
     /** Those of the longest ago go once there are too many of a computer, or all take too much, but never the [last] one; and what the app left half written as it was ended. */
     private fun letGo(last: File) {
         val all = root.listFiles().orEmpty().flatMap { computer -> computer.listFiles().orEmpty().toList() }
-        if (first) for (one in all) (one.listFiles().orEmpty().toList() + File(one, SEEN).listFiles().orEmpty()).filter { it.name.endsWith(PART) }.forEach(File::deleteRecursively)
+        if (first) for (one in all) for (place in listOf(one, File(one, SEEN), File(one, DRAWN))) place.listFiles().orEmpty().filter { it.name.endsWith(PART) }.forEach(File::deleteRecursively)
         first = false
         fun at(one: File) = if (one == last) Long.MAX_VALUE else File(one, SAID).lastModified()
         val count = HashMap<File?, Int>()
@@ -163,8 +188,9 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
     private fun place(computer: String, chat: String) = File(File(root, plain(computer)), plain(chat))
     private fun said(computer: String, chat: String) = File(place(computer, chat), SAID)
     private fun picturePlace(computer: String, chat: String, id: String) = File(File(place(computer, chat), SEEN), hash(id))
-    /** What a copy is of, or a picture: that of another conversation is not taken for it, wherever it lies. */
-    private fun name(computer: String, chat: String, picture: String? = null) = "$computer/$chat" + if (picture == null) "" else "/$picture"
+    private fun pagePlace(computer: String, chat: String, called: String) = File(File(place(computer, chat), DRAWN), hash(called))
+    /** What a copy is of, or [what] is with it, a picture or a page: that of another conversation is not taken for it, wherever it lies. */
+    private fun name(computer: String, chat: String, what: String? = null) = "$computer/$chat" + if (what == null) "" else "/$what"
 
     companion object {
         /** So many of the last items of a conversation are kept, and so many letters of them. */
@@ -176,12 +202,16 @@ internal class ChatCopies(private val root: File, private val key: suspend () ->
         /** So large a picture at most, and so much of those of one conversation. */
         const val PICTURE = 8 shl 20
         const val PICTURES = 64L shl 20
+        /** So large a page at most, with its own pictures in it, and so much of those of one conversation as they lie here. */
+        const val PAGE = 32 shl 20
+        const val PAGES = 48L shl 20
         /** No copy is as large: that is none. */
         private const val LARGEST = 32L shl 20
         private const val FORM: Byte = 1
         private const val SEAL = "AES/GCM/NoPadding"
         private const val SAID = "said"
         private const val SEEN = "pictures"
+        private const val DRAWN = "pages"
         private const val PART = ".new"
 
         private fun hash(name: String) = MessageDigest.getInstance("SHA-256").digest(name.encodeToByteArray()).joinToString("") { "%02x".format(it) }.take(32)

@@ -24,8 +24,8 @@ class ChatVisualShelfTest {
 
     private class Phone : ChatVisualShelf.Kept {
         val files = HashMap<String, ByteArray>()
-        override suspend fun read(name: String) = files[name]
-        override suspend fun write(name: String, bytes: ByteArray) { files[name] = bytes }
+        override suspend fun page(name: String) = files[name]
+        override suspend fun keepPage(name: String, page: ByteArray) { files[name] = page }
     }
 
     private var time = 0L
