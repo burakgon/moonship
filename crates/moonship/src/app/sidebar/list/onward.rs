@@ -29,18 +29,32 @@ impl Bar {
         let mut stops = Vec::new();
         for drawer in self.list.drawers.iter().filter(|drawer| self.stands_open(drawer)) {
             for (_, kind) in self.under(drawer).rows.into_iter().flat_map(|kind| self.list.rows_of(kind)) {
-                let Some((group, entry)) = self.list.entry(kind).filter(|(group, entry)| !group.lost() && entry.elsewhere.is_none()) else { continue };
-                let agent = match kind {
-                    Kind::Entry(..) => entry.one(),
-                    Kind::Agent(_, _, at) => entry.agents.get(at),
-                    _ => None,
-                };
-                if let Some(agent) = agent.filter(|agent| !agent.rings) {
+                if let Some((group, entry, agent)) = self.talk_of_row(kind).filter(|(group, entry, _)| !group.lost() && entry.elsewhere.is_none()) {
                     stops.push(Stop { computer: &group.name, workspace: &entry.workspace, terminal: agent.terminal });
                 }
             }
         }
         stops
+    }
+
+    /// The conversation a row is of: a program that is no agent and only
+    /// wants the person is none.
+    fn talk_of_row(&self, kind: Kind) -> Option<(&Group, &Entry, &Agent)> {
+        let (group, entry) = self.list.entry(kind)?;
+        let agent = match kind {
+            Kind::Entry(..) => entry.one(),
+            Kind::Agent(_, _, at) => entry.agents.get(at),
+            _ => None,
+        };
+        Some((group, entry, agent.filter(|agent| !agent.rings)?))
+    }
+
+    /// The conversation whose row is at a point, by its computer and its
+    /// Terminal.
+    pub fn conversation_at(&self, x: f64, y: f64) -> Option<(String, u32)> {
+        let kind = self.place_at(x, y)?.kind;
+        let (group, _, agent) = self.talk_of_row(Bar::quick_row(kind).unwrap_or(kind))?;
+        Some((group.name.clone(), agent.terminal))
     }
 
     /// The conversation that is next in the list once the rows `leaving` are

@@ -600,6 +600,9 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 - **Rename…** in the menu of a row changes its name, on its tab and over its chat
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.
+- Files or words dropped on the row of a conversation open it with them in its
+  field, on another computer too, for you to write what they are for. Nothing is
+  sent, and an agent that sleeps sleeps on.
 - **Pin to Top** keeps a project at the top of the list, and work at the top of
   its project. A small pin after its name says that you put it there, and
   **Unpin** in the menu of its row lets it go.

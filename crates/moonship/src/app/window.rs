@@ -104,6 +104,7 @@ mod unread;
 mod kept;
 mod behind;
 mod recents;
+mod row_drops;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -668,6 +669,7 @@ fn open(
         kept: Default::default(),
         behind: Default::default(),
         recents: Default::default(),
+        row_drops: Default::default(),
         sign_due: Default::default(),
         dropping: Default::default(),
         stopping: None,
@@ -1437,6 +1439,7 @@ pub(super) struct Viewer {
     /// What was started behind the page of new work.
     behind: behind::Behind,
     recents: recents::Recents,
+    row_drops: row_drops::RowDrops,
     /// When the wake comes that a page whose signs turn asked for.
     sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,
@@ -2333,7 +2336,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.recents_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.recents_input(view, &event) || self.list_takes(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2416,6 +2419,7 @@ impl Viewer {
                 self.tend_project_flags(view);
                 self.tend_repositories(view);
                 self.tend_drops(view);
+                self.tend_row_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
                 if self.main() {

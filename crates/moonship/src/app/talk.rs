@@ -1119,20 +1119,7 @@ impl Talks {
                 field.composing = text.clone();
                 field.composing_cursor = *selected;
             }
-            Event::Drop { items, .. } => {
-                let paths: Vec<String> = items.iter().filter_map(|i| if let Dropped::File(p) = i { Some(p.clone()) } else { None }).collect();
-                // An answer in one's own words takes no files, as a paste of
-                // them does not: attaching would put its words out of sight
-                // while the keys still write in them.
-                if !talk.writing_own() {
-                    talk.attach(&paths);
-                }
-                for item in items {
-                    if let Dropped::Text(t) = item {
-                        talk.insert(t);
-                    }
-                }
-            }
+            Event::Drop { items, .. } => talk.take_dropped(items),
             // Nothing else reaches the Terminal under it.
             _ => return Some(None),
         }
@@ -1183,6 +1170,19 @@ impl Talks {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {
             talk.attach(paths);
         }
+    }
+
+    /// What was dropped on the row of the chat of `id`, into its field; or
+    /// why that does not take it now.
+    pub fn dropped(&mut self, view: View, route: &Connection, id: u32, items: &[Dropped]) -> Result<(), &'static str> {
+        let talk = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)).filter(|talk| !talk.fieldless());
+        let Some(talk) = talk else { return Err("This chat takes nothing now. It goes on in its Terminal.") };
+        if talk.writing_own() {
+            return Err("Finish your answer in the chat first, then drop it again.");
+        }
+        talk.take_dropped(items);
+        Self::hand_over(view, talk, &mut self.wants);
+        Ok(())
     }
 
     /// What the clipboard holds, for the chat that asked for it: its words

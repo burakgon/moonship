@@ -14,7 +14,7 @@ use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
 use crate::review::files::Call;
-use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
+use desktop::window::{Dropped, Key, Mouse, MouseKind, View, modifiers};
 use std::time::{Duration, Instant};
 
 /// What the feed keeps of the height when much stands at the foot, and the
@@ -824,6 +824,22 @@ impl Talk {
             match File::of(path) {
                 Some(file) if !helper => self.attach_file(file),
                 file => self.attach_no_file(path, file.is_some()),
+            }
+        }
+    }
+
+    /// What is dropped here: files go along, words are written.
+    pub fn take_dropped(&mut self, items: &[Dropped]) {
+        let paths: Vec<String> = items.iter().filter_map(|i| if let Dropped::File(p) = i { Some(p.clone()) } else { None }).collect();
+        // An answer in one's own words takes no files, as a paste of them
+        // does not: attaching would put its words out of sight while the
+        // keys still write in them.
+        if !self.writing_own() {
+            self.attach(&paths);
+        }
+        for item in items {
+            if let Dropped::Text(text) = item {
+                self.insert(text);
             }
         }
     }
