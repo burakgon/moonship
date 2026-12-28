@@ -36,6 +36,10 @@ impl Item {
     pub(super) fn of(mut j: J, rev: u64) -> Option<Item> {
         let id = j.str("id")?.to_owned();
         let kind = j.str("kind")?.to_owned();
+        // The window says that over the field itself (`other_branch`).
+        if kind == "note" && j.str("of") == Some("other-branch") {
+            return None;
+        }
         if kind == "ask" {
             super::server_asks::heard(&mut j);
         }

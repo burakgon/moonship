@@ -905,6 +905,13 @@ impl Talk {
         })
     }
 
+    /// The branch its folder was on as its last turn ended (0.53).
+    pub fn last_branch(&self) -> Option<String> {
+        let last = self.entries.iter().rfind(|e| e.kind == "turn")?;
+        let item = last.item.clone().or_else(|| self.journal.read(last.place?))?;
+        item.get(CHECKPOINT)?.str("branch").filter(|branch| !branch.is_empty()).map(str::to_owned)
+    }
+
     /// The agent goes on as its own program in the Terminal.
     fn in_terminal(&self) -> bool {
         self.told.str("form") == Some("terminal")

@@ -19,6 +19,9 @@ use crate::projects::turning::{self as worker, STARTING, ask, waits};
 use std::ffi::CString;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+/// Of a plan: the folder of before is gone, and the person chose this one. No
+/// list of this computer knows of it, and nothing leads back.
+pub(super) const LOST: &str = "lost";
 /// How long the agent may take to begin in the other folder.
 const BEGINS: Duration = Duration::from_secs(40);
 /// How often something under way is looked at.
@@ -99,7 +102,7 @@ impl Turning {
     }
 }
 
-fn answer(key: &str, result: Result<J, String>) -> String {
+pub(super) fn answer(key: &str, result: Result<J, String>) -> String {
     match result {
         Ok(told) => told.with("re", key).with("ok", true),
         Err(why) => J::obj().with("re", key).with("error", why),
@@ -140,7 +143,7 @@ impl Host {
     }
 
     /// It sets out, or comes back, where nothing keeps it here.
-    fn sets_out(&mut self, fd: RawFd, key: &str, value: &J, back: bool) -> Result<(), String> {
+    pub(super) fn sets_out(&mut self, fd: RawFd, key: &str, value: &J, back: bool) -> Result<(), String> {
         if let Some(going) = &mut self.turning.going {
             if going.key != key {
                 return Err(ON_ITS_WAY.into());
@@ -334,6 +337,13 @@ impl Host {
     /// This computer's list is told, on a thread: nothing waits for it here.
     fn goes(&mut self) {
         let Some(going) = &mut self.turning.going else { return };
+        if going.plan.flag(LOST) {
+            self.has_another_place();
+            self.went(J::obj());
+            self.talk.settle_moved();
+            self.talk.take_settled();
+            return;
+        }
         let Some(terminal) = held::terminal() else { return self.stays_here(crate::projects::UPDATE) };
         let (key, plan) = (going.key.clone(), going.plan.clone().with("chat", true));
         going.step = Step::Goes(tell(move || {
