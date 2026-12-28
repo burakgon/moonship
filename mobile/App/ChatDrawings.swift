@@ -1,11 +1,19 @@
 import MoonshipBridge
 import SwiftUI
 
+/// What stands in an answer and may take another height as it is drawn.
+@MainActor protocol ChatGrows: AnyObject {
+    /// Counted up as the room it takes in an answer may change.
+    var turn: Int { get }
+    /// It is known what comes of it.
+    var settled: Bool { get }
+}
+
 /// A diagram or a formula of an answer, wherever it stands in this app's
 /// chats (ADR-0054): what is drawn of it, or why nothing is. Until either is
 /// known, its text stands as it was written.
 @MainActor @Observable
-final class ChatDrawing: Identifiable {
+final class ChatDrawing: Identifiable, ChatGrows {
     /// A diagram, a formula on lines of its own, or one in a line.
     enum What: String, Sendable { case diagram, block, line }
 
@@ -190,7 +198,7 @@ final class ChatDrawing: Identifiable {
     /// Counted up as some are drawn, and which are under way.
     private var last = 0
     private var under: Int?
-    private var noted: [ChatDrawing]?
+    private var noted: [any ChatGrows]?
     /// The pixels of all pictures that are kept.
     fileprivate(set) var painted: CGFloat = 0
 
@@ -202,9 +210,12 @@ final class ChatDrawing: Identifiable {
         one.used = CACurrentMediaTime()
         if kept[key] == nil { kept[key] = one }
         if one.colors == nil { ask(for: one, in: colors) }
-        noted?.append(one)
+        note(one)
         return one
     }
+
+    /// This stands in what is laid out now.
+    func note(_ one: any ChatGrows) { noted?.append(one) }
 
     /// Has one drawn, where it is not in these colours yet. The picture it
     /// has stays until then.
@@ -226,10 +237,10 @@ final class ChatDrawing: Identifiable {
         changed()
     }
 
-    fileprivate func changed() { for list in lists.allObjects { list.redraw() } }
+    func changed() { for list in lists.allObjects { list.redraw() } }
 
     /// Those that stand in what `then` lays out.
-    func noting(_ then: () -> Void) -> [ChatDrawing] {
+    func noting(_ then: () -> Void) -> [any ChatGrows] {
         noted = []
         defer { noted = nil }
         then()

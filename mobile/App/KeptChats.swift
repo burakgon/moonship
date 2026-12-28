@@ -4,8 +4,9 @@ import MoonshipBridge
 
 /// The last of each conversation that was open on this device: it stands there at once, also after a restart
 /// and while its computer is away. Each has a folder of its own, by its computer and by what names it, with
-/// its words, sealed as those are that were not sent (`DraftArchive`), and the pictures seen in it. All of it
-/// is readable only while the device is unlocked, is in no backup, and goes with the computer.
+/// its words, sealed as those are that were not sent (`DraftArchive`), and the pictures and the pages seen in
+/// it (`KeptPages.swift`). All of it is readable only while the device is unlocked, is in no backup, and goes
+/// with the computer.
 actor KeptChats {
     static let shared = KeptChats(folder: home)
     /// So many of one computer: what was not looked at for longest goes first.
@@ -18,8 +19,8 @@ actor KeptChats {
     /// So much of all is kept.
     private let room: Int
     private var key: SymmetricKey?
-    private var forgotten = Set<UUID>()
-    /// How much came to the pictures since it was looked how much there is of all.
+    private(set) var forgotten = Set<UUID>()
+    /// How much came to the pictures and the pages since it was looked how much there is of all.
     private var came = 0
 
     init(folder: URL, keyName: String = "chats-key.v1", room: Int = 384 << 20) {
@@ -37,12 +38,12 @@ actor KeptChats {
         SHA256.hash(data: Data(chat.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
-    nonisolated private func place(_ chat: String, on host: UUID) -> URL {
+    nonisolated func place(_ chat: String, on host: UUID) -> URL {
         folder.appending(path: host.uuidString, directoryHint: .isDirectory)
             .appending(path: Self.name(chat), directoryHint: .isDirectory)
     }
 
-    private func seal(making: Bool = false) throws -> SymmetricKey? {
+    func seal(making: Bool = false) throws -> SymmetricKey? {
         if key == nil { key = try Vault.seal(keyName, making: making) }
         return key
     }
@@ -73,7 +74,7 @@ actor KeptChats {
         guard let plain = kept.written() else { return false }
         let place = place(chat, on: host)
         do {
-            // Its pictures may have been there before its words.
+            // Its pictures and its pages may have been there before its words.
             let isNew = !holds(chat, on: host)
             if isNew { try make(place) }
             guard let sealed = try AES.GCM.seal(plain, using: key, authenticating: Data(chat.utf8)).combined else {
@@ -91,7 +92,7 @@ actor KeptChats {
         try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
     }
 
-    private func make(_ place: URL) throws {
+    func make(_ place: URL) throws {
         try FileManager.default.createDirectory(
             at: place, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         var (root, values) = (folder, URLResourceValues())
@@ -127,8 +128,13 @@ actor KeptChats {
             room -= one.holds.bytes
             if room < 0 { try? files.removeItem(at: one.place) }
         }
-        came += Self.holds(own).bytes
-        if came > min(Self.seldom, self.room / 8) { tidy() }
+        grows(by: Self.holds(own).bytes)
+    }
+
+    /// So much more is kept: now and then it is looked how much that is of all.
+    func grows(by bytes: Int) {
+        came += bytes
+        if came > min(Self.seldom, room / 8) { tidy() }
     }
 
     func forget(_ host: UUID) throws {
@@ -153,12 +159,12 @@ actor KeptChats {
         }
     }
 
-    nonisolated private static func inside(_ url: URL) -> [URL] {
+    nonisolated static func inside(_ url: URL) -> [URL] {
         (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
     }
 
     /// How much lies under a folder, and when the newest of it was written.
-    nonisolated private static func holds(_ url: URL) -> (bytes: Int, at: Date) {
+    nonisolated static func holds(_ url: URL) -> (bytes: Int, at: Date) {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
         var (bytes, at) = (0, Date.distantPast)
         for case let file as URL in FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys)) ?? .init() {

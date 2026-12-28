@@ -8,11 +8,14 @@ import Synchronization
 public enum PageWay: Sendable {
     case itself(Passage)
     case through(ThroughComputer)
+    /// From this phone itself, and to these places alone.
+    case here(Set<FarPlace>)
 
     fileprivate var active: Bool {
         switch self {
         case .itself(let passage): passage.active
         case .through(let computer): computer.active
+        case .here: true
         }
     }
 
@@ -309,6 +312,9 @@ public final class PageRoad {
 
     private nonisolated static func open(_ way: PageWay, _ place: FarPlace) async throws -> PageLink {
         switch way {
+        case .here(let places):
+            guard places.contains(place) else { throw PageTrouble.refused }
+            return .here(try await NWConnection.open(place, within: .seconds(15)))
         case .itself(.ssh(let session)):
             guard place.isOwn || place.host == "::1" else { return .pipe(try await session.open(.reach(place))) }
             let port = Int(place.port)
@@ -415,9 +421,12 @@ private enum PageLink: Sendable {
     case stream(DirectStream)
     /// The same with the length before each piece, as an older Mac has it.
     case preview(DirectStream)
+    /// This phone's own.
+    case here(NWConnection)
 
     func close() {
         switch self {
+        case .here(let wire): wire.cancel()
         case .pipe(let pipe): pipe.close()
         case .stream(let stream), .preview(let stream): stream.close()
         }
@@ -469,6 +478,7 @@ private enum PageLink: Sendable {
 
     private func send(_ bytes: Data) async throws {
         switch self {
+        case .here(let wire): try await wire.write(bytes)
         case .pipe(let pipe): try await pipe.send(bytes)
         case .stream(let stream), .preview(let stream): try await stream.send(bytes)
         }
@@ -493,6 +503,11 @@ private enum PageLink: Sendable {
             }
         case .stream(let stream), .preview(let stream):
             while let bytes = try? await stream.receive(maximum: 65536) { try await each(bytes) }
+        case .here(let wire):
+            while let (bytes, last) = try? await wire.some() {
+                if let bytes, !bytes.isEmpty { try await each(bytes) }
+                if last { break }
+            }
         }
     }
 }
@@ -582,6 +597,33 @@ private final class Gate {
 }
 
 extension NWConnection {
+    /// One that stands, or why there is none.
+    fileprivate static func open(_ place: FarPlace, within time: Duration) async throws -> NWConnection {
+        let wire = NWConnection(host: .init(place.host), port: .init(rawValue: place.port) ?? .any, using: .tcp)
+        let (states, tells) = AsyncStream.makeStream(of: NWConnection.State.self)
+        wire.stateUpdateHandler = { tells.yield($0) }
+        let late = Task {
+            try await Task.sleep(for: time)
+            tells.yield(.failed(.posix(.ETIMEDOUT)))
+        }
+        defer { late.cancel() }
+        wire.start(queue: .global(qos: .userInitiated))
+        for await state in states {
+            switch state {
+            case .ready:
+                wire.stateUpdateHandler = nil
+                return wire
+            // Without a network it would wait for one.
+            case .failed(let error), .waiting(let error):
+                wire.cancel()
+                throw error
+            default: break
+            }
+        }
+        wire.cancel()
+        throw CancellationError()
+    }
+
     /// So many bytes, and no more.
     fileprivate func read(_ count: Int) async throws -> Data {
         guard count > 0 else { return Data() }

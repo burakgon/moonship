@@ -164,6 +164,8 @@ public struct ChatHello: Sendable, Equatable {
     public var paths = false
     /// Whether it finds words in all of the conversation (0.49).
     public var find = false
+    /// Whether it gives the pages that an answer shows (0.51).
+    public var visuals = false
 
     init(told line: [String: ChatValue]) {
         self.init(
@@ -171,16 +173,17 @@ public struct ChatHello: Sendable, Equatable {
             name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
             version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool,
             ahead: Self.ahead(line["clock"]?.number), paths: line["paths"]?.bool ?? false,
-            find: line["find"]?.bool ?? false)
+            find: line["find"]?.bool ?? false, visuals: line["visuals"]?.bool ?? false)
     }
 
     init(
         chat: String, epoch: String, agent: String, name: String, folder: String, version: String,
-        from: ChatFrom? = nil, git: Bool? = nil, ahead: Double = 0, paths: Bool = false, find: Bool = false
+        from: ChatFrom? = nil, git: Bool? = nil, ahead: Double = 0, paths: Bool = false, find: Bool = false,
+        visuals: Bool = false
     ) {
         (self.chat, self.epoch, self.agent, self.name) = (chat, epoch, agent, name)
         (self.folder, self.version, self.from, self.git) = (folder, version, from, git)
-        (self.ahead, self.paths, self.find) = (ahead, paths, find)
+        (self.ahead, self.paths, self.find, self.visuals) = (ahead, paths, find, visuals)
     }
 
     static func ahead(_ clock: Double?, at now: Date = .now) -> Double {

@@ -30,8 +30,10 @@ public enum ChatVisual {
         return reading.blocks(of: text, open: open)
     }
 
-    /// The pages `text` shows, in their order.
-    public static func pages(_ text: String) -> [DrawnPage] { placed(text[...]).map(\.page) }
+    /// The pages `text` shows, in their order; `open` while it still streams.
+    public static func pages(_ text: String, open: Bool = false) -> [DrawnPage] {
+        placed(open ? coming(text) : text[...]).map(\.page)
+    }
 
     /// `text` without the lines that show a page, each with a blank line beside it: how an answer is
     /// copied and quoted.

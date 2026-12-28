@@ -53,6 +53,7 @@ final class ChatKeeping {
         (self.chat, written) = (chat, nil)
         due?.task.cancel()
         due = nil
+        feed.visuals.goes(on: chat, home: feed.home)
         guard let home = feed.home else { return }
         feed.shelf.kept = (chat, home)
         // It is of another one, which stood in this Terminal before. A stream that is open by now was asked for
@@ -67,6 +68,8 @@ final class ChatKeeping {
         guard feed.session.hello == nil, KeptChats.shared.holds(chat, on: home) else { return }
         reading = Task { [weak self, weak feed] in
             let kept = await KeptChats.shared.read(chat, on: home)
+            // How high its pages are is known before the first of them is laid out.
+            await feed?.visuals.readHeights()
             guard let self, self.chat == chat else { return }
             reading = nil
             guard let feed, let kept, feed.session.hello == nil else { return }

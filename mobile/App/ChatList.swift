@@ -644,9 +644,11 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// sight, as what is marked was drawn last.
     private var marked: (rows: CGFloat, held: CGFloat) = (0, 0)
     private let sizer = ChatListCell()
-    /// The diagrams and formulas of the rows that were measured, and how far
-    /// they were then.
-    private var drawings: [String: (ones: [ChatDrawing], turn: Int)] = [:]
+    /// Where pages are drawn that are not in sight yet.
+    private let ahead = UIView()
+    /// The diagrams, formulas and pages of the rows that were measured, and how
+    /// far they were then.
+    private var drawings: [String: (ones: [any ChatGrows], turn: Int)] = [:]
     /// Counted up after each row with any: its views measure no other, for
     /// they may not have heard yet of what changed in them.
     private var sized = 0
@@ -713,7 +715,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             cell.contentConfiguration = UIHostingConfiguration {
                 ChatListRow(store: store, id: id, shown: row, host: host, terminal: terminal, feed: feed)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
-                    .environment(feed.drawings).environment(\.chatMarks, .together(marks))
+                    .environment(feed.drawings).environment(feed.visuals).environment(\.chatMarks, .together(marks))
             }
             .margins(.all, 0).minSize(height: 0)
         }
@@ -741,6 +743,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         #if DEBUG
             if ChatListMeter.on { meter = ChatListMeter(list: self) }
         #endif
+        feed.visuals.opens = { [weak self] page in
+            guard let self else { return }
+            self.fleet.open(.visual(page), of: self.terminal.id, on: self.host)
+        }
         observe()
         observeGrowth()
         ChatDrawings.shared.lists.add(self)
@@ -767,6 +773,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         stopped = true
         opening?.cancel()
         rise?.stop()
+        VisualPool.shared.leaves(ahead)
         feed.isScrolled = false
         control.toEnd = nil
         if feed.stand.leaves(self) { feed.hide(.list, true) }
@@ -941,6 +948,27 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             for case .text(let item, _) in rows { answers.append(item) }
         }
         feed.linked.near(answers, running: running)
+        feed.visuals.near(answers, running: running)
+        readies()
+    }
+
+    /// The pages of those answers are drawn under the list before they are in sight: once they are, each
+    /// is as high as it stays.
+    private func readies() {
+        let pages = feed.visuals.nearPages
+        // Hardly any conversation has one.
+        guard !pages.isEmpty || ahead.superview != nil else { return }
+        if ahead.superview == nil {
+            (ahead.alpha, ahead.isUserInteractionEnabled, ahead.accessibilityElementsHidden) = (0, false, true)
+            ahead.frame = bounds
+            insertSubview(ahead, at: 0)
+        }
+        let letters = UIFontMetrics(forTextStyle: .body).scaledValue(for: ChatType.text, compatibleWith: traitCollection)
+        let measure = UIFontMetrics(forTextStyle: .body).scaledValue(for: ChatType.measure, compatibleWith: traitCollection)
+        let contrast: ColorSchemeContrast = traitCollection.accessibilityContrast == .high ? .increased : .standard
+        VisualPool.shared.readies(
+            pages, look: .of(theme, contrast: contrast, letters: letters / ChatType.text),
+            width: ChatType.room(collection.bounds.width, measure: measure), for: feed.visuals, in: ahead)
     }
 
     /// Rows take their new heights where a diagram or a formula was drawn
@@ -1129,7 +1157,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 ChatListColumn { ChatRowView(host: host, terminal: terminal, feed: feed, row: row) }
                     .id(sized)
                     .environment(\.theme, theme).environment(fleet).environment(\.chatWidth, width)
-                    .environment(feed.drawings).environment(\.chatMarks, .never)
+                    .environment(feed.drawings).environment(feed.visuals).environment(\.chatMarks, .never)
+                    .environment(\.isMeasured, true)
             }
             .margins(.all, 0).minSize(height: 0)
             // The size of a cell in the list: what is laid out relative to its container sees the same.
@@ -1615,6 +1644,8 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
                 follow()
             }
         }
+        // Pages that are drawn before they are in sight look as the others do.
+        readies()
     }
 
     private func laidOut() {
@@ -1675,6 +1706,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         }
         report()
         loadIfNearTop()
+        VisualPool.shared.scrolls()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -1694,6 +1726,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func rests() {
         marking.rests()
         feed.isScrolled = false
+        VisualPool.shared.weigh()
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {

@@ -475,6 +475,15 @@
 "Not drawn: it is too large." = "Çizilmedi: çok büyük.";
 "Not drawn: this formula could not be read." = "Çizilmedi: bu formül okunamadı.";
 "Not drawn." = "Çizilmedi.";
+"This page is not there any more." = "Bu sayfa artık yok.";
+"This page is too large to show." = "Bu sayfa gösterilemeyecek kadar büyük.";
+"This page cannot be read." = "Bu sayfa okunamıyor.";
+"This page stopped." = "Bu sayfa durdu.";
+"Update Moonship on %@ to see this page." = "Bu sayfayı görmek için %@ üzerindeki Moonship’i güncelleyin.";
+"This page comes once %@ is reached." = "Bu sayfa, %@ bağlanınca gelir.";
+"Show Page" = "Sayfayı Göster";
+"Share Page…" = "Sayfayı Paylaş…";
+"Share Picture…" = "Resmini Paylaş…";
 "1 more picture" = "1 resim daha";
 "%lld more pictures" = "%lld resim daha";
 "Loaded" = "Yüklendi";

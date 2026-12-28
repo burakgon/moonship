@@ -159,6 +159,8 @@ import Testing
         var more = (earlier ?? answers[what]).map { "," + $0 } ?? "", told = [String]()
         switch what {
         case "draft": told = [keep(line, by: UIDevice.current.name)]
+        // Each page by its file: "visual a.html".
+        case "visual": if let page = answers["visual \(line["file"] ?? "")"] { more = "," + page }
         case "send":
             let instead = line["instead"] as? String
             if let instead, !notSent(instead) { return [refusal(key, "It was sent again already, or dismissed.")] }

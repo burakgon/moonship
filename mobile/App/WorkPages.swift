@@ -37,10 +37,13 @@ enum WorkPage: Hashable {
     case agents
     /// A conversation in no project goes on in one.
     case project
+    /// A page that an agent drew into its answer, large.
+    case visual(DrawnPage)
 
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
         switch self {
+        case .visual: .about
         case .changes, .turn, .diff: .changes
         case .pull: .pull
         case .folder: .files
@@ -64,7 +67,8 @@ struct AboutAsked: Hashable {
 
     /// The page over it.
     func over(_ terminal: TerminalID) -> WorkPage? {
-        if self.terminal == terminal, case .agents = page { page } else { nil }
+        if case .about = page { return nil }
+        return self.terminal == terminal ? page : nil
     }
 }
 
@@ -275,6 +279,7 @@ struct WorkPageView: View {
                     ChatAboutPage(host: host, terminal: terminal, feed: terminal.chatFeed(), at: part)
                 case .agents: ChatAgentsPage(host: host, terminal: terminal, feed: terminal.chatFeed())
                 case .project: TurnIntoProject(host: host, terminal: terminal)
+                case .visual(let page): ChatVisualPage(host: host, terminal: terminal, page: page)
                 }
             } else {
                 ContentUnavailableView("This session is no longer available", systemImage: "apple.terminal")

@@ -350,6 +350,20 @@ gelmediğini söyler. Ajan izin veriyorsa her biri oradan açılıp kapatılır.
 Sunucuyu bilgisayarda, Settings › MCP Servers’da ekler, dener ve oturumunu
 açarsınız.
 
+Ajanın yanıtına çizdiği bir sayfa, örneğin bir grafik, sıralanan bir tablo ya da
+bir taslak, yanıtın içinde adıyla, altında da kendi yüksekliğinde ve sizin
+renklerinizle durur; bilgisayarı uzaktayken de oradadır. Üzerinde yukarı ya da
+aşağı giden parmak sohbeti kaydırır, yana giden parmak sayfanın içinde geniş
+olanı. Adına dokununca bütün ekranda, yer varsa sohbetin yanında açılır. Orada
+iki parmakla yaklaşır; **…** içindeki **Sayfayı Paylaş…** onu her tarayıcının
+açtığı bir dosya olarak, **Resmini Paylaş…** o anki hâliyle baştan sona bir resim
+olarak gönderir. Sayfa ne telefonunuza ne bilgisayarlarınıza ulaşır; yalnızca
+herkes için kod, biçim ve yazı tipi tutan altı yerden bir şey yükler. Ama içinde
+kod çalışan bir sayfa, üzerinde yazanı birine söyleyebilir: ajanın tam erişimi
+yoksa böyle bir sayfa **Sayfayı Göster**’i bekler, bu da uygulama kapanana kadar
+o konuşmanın sayfalarını çizer. **Kopyala** ve **Yanıtla** yalnızca çevresindeki
+sözleri alır. Bunun için bilgisayarda Moonship 0.51 gerekir.
+
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Büyüt** düğmesine dokununca bütün ekranda açılır, iki parmakla yaklaşır,

@@ -303,6 +303,7 @@ final class ChatFeed {
             session.disconnect()
             ready = false
             keeping.told(self)
+            visuals.goes(by: visualTerms)
             return
         }
         begins()
@@ -635,6 +636,7 @@ final class ChatFeed {
         stand.heard(items, renewed: session.hello?.epoch != hello?.epoch)
         if session.hello?.epoch != hello?.epoch {
             linked.forget()
+            visuals.askAnew()
             began = nil
             openBefore = []
             if !rests.isEmpty { rests = [:] }
@@ -668,6 +670,15 @@ final class ChatFeed {
         stands()
         complete()
         keeping.told(self)
+        visuals.goes(by: visualTerms)
+    }
+
+    private var visualTerms: VisualPages.Terms {
+        let access = ChatAccess(state)
+        // While it plans its agent asks, whatever it goes back to.
+        return .init(
+            full: access?.current == "full" && access?.plan?.on != true, older: ready && hello?.visuals != true,
+            away: !ready && !reaches)
     }
 
     /// What is shown apart from the conversation, each told on only where it is another.
@@ -692,6 +703,8 @@ final class ChatFeed {
     @ObservationIgnored private var leftOff = ChatLeftOff()
     /// The files its answers name in plain words.
     @ObservationIgnored private(set) lazy var linked = ChatLinked(session)
+    /// The pages its answers show.
+    @ObservationIgnored private(set) lazy var visuals = VisualPages(session)
     @ObservationIgnored let read = ChatRead()
     /// The words after which the line "New" stands.
     private(set) var newAfter: ChatLeftOff.Place?
@@ -701,11 +714,13 @@ final class ChatFeed {
             hidden.insert(by)
             leftOff.leaves(items, sleeps: by == .app)
             keeping.leaves(self, sleeps: by == .app)
+            visuals.keepHeights()
         } else {
             hidden.remove(by)
             if hidden.isEmpty { leftOff.comes() }
         }
         linked.inFront = hidden.isEmpty
+        visuals.inFront = hidden.isEmpty
         newer()
     }
 

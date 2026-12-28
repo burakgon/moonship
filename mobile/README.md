@@ -340,8 +340,17 @@ fingers and with **Share**; **Show Text** brings its text. What cannot be
 drawn stays text and says why.
 
 A page an agent drew into its answer, as a chart, stands there by its name
-and says on which computer you see it. Copy and Reply take the words around
-it alone.
+and under that as high as it is and in your colours, also while its computer is
+away. A finger that goes up or down over it moves the chat; one that goes across
+moves what is wide in it. Tap its name to see it over the whole screen, or beside
+the chat where there is room: two fingers bring it closer, and **…** has **Share
+Page…**, a file that any browser opens, and **Share Picture…**, all of it as it
+stands. A page reaches neither your phone nor your computers, and loads from six
+places alone, which keep scripts, styles and fonts for everybody. But a script
+could tell somebody what stands in its page: where the agent has no full access,
+one with a script waits for **Show Page**, which draws those of its conversation
+until the app is closed. Copy and Reply take the words around it alone. The
+computer needs Moonship 0.51 for this.
 
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the
