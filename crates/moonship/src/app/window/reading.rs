@@ -1,6 +1,6 @@
 //! What reading a conversation asks of the window: the chat head's "…",
-//! which holds how much of an agent's work chats show and the agent's
-//! panels, and a conversation's new name.
+//! which holds how chats show it, how much of an agent's work, how wide and
+//! how large, and the agent's panels; and a conversation's new name.
 use super::*;
 use super::menu::{Menu, Offer, TalkDo};
 use crate::app::talk::Read;
@@ -109,14 +109,25 @@ impl Viewer {
         self.head_subs(menu, id);
     }
 
-    /// The head's "…" ends with two menus beside their rows: how much of
-    /// the work shows, ticked, and the agent's panels.
+    /// The head's "…" ends with menus beside their rows: how much of the
+    /// work shows, how wide the column is and how large its words are, as
+    /// they are for every chat, and the agent's panels.
     fn head_subs(&self, menu: &mut Menu, id: u32) {
         let mut steps = Menu::new();
         for shows in crate::settings::Steps::ALL {
             steps.choose(shows.name(), shows == self.settings.steps, Offer::Setting("chat-steps", shows.word().into()));
         }
         menu.sub("Steps", steps);
+        let mut width = Menu::new();
+        for (name, wide) in crate::settings::CHAT_WIDTHS {
+            width.choose(crate::app::settings_screen::chat_width_label(name), wide == self.settings.chat_width, Offer::Setting("chat-width", name.into()));
+        }
+        menu.sub("Width", width);
+        let mut size = Menu::new();
+        for (name, by, command) in [("Bigger", 1, Command::Bigger), ("Smaller", -1, Command::Smaller), ("Actual Size", 0, Command::ActualSize)] {
+            size.keyed(name, Offer::TalkDo(id, TalkDo::Size(by)), command);
+        }
+        menu.sub("Text Size", size);
         let panels = self.talks.panels(&self.connection, id);
         if !panels.is_empty() {
             let mut agent = Menu::new();

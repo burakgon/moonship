@@ -234,6 +234,9 @@ pub(super) enum TalkDo {
     Clear,
     /// A panel of the agent's own (0.29, `window/parity.rs`).
     Panel(&'static str),
+    /// The words of the chats larger or smaller by so many points, or as
+    /// large as the settings say for none.
+    Size(i8),
 }
 
 #[derive(Default)]
@@ -1483,6 +1486,7 @@ impl Viewer {
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),
             TalkDo::Clear => self.talks.act(&self.connection, id, crate::app::talk::Act::Clear),
             TalkDo::Panel(of) => self.open_panel(view, id, of),
+            TalkDo::Size(by) => drop(crate::app::talk::zoom(by)),
         }
         view.request_frame();
     }

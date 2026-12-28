@@ -1155,11 +1155,11 @@ fn writer_label(writer: &str) -> String {
 }
 
 /// What the chat width's menu calls a width the settings name.
-fn chat_width_label(name: &str) -> &'static str {
+pub(super) fn chat_width_label(name: &str) -> &'static str {
     match name {
         "narrow" => "Narrow",
         "wide" => "Wide",
-        "full" => "Full width",
+        "full" => "Full Width",
         _ => "Medium",
     }
 }

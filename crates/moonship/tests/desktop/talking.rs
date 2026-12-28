@@ -1377,11 +1377,46 @@ fn the_chats_more_menu_finds_and_holds_the_steps_and_the_agents_panels() {
     let (menu, scene) = (app.menu_from(&format!("talk-more {chat}")), app.scene());
     assert!(menu.first().is_some_and(|row| row == "Find…") && ["Compact", "New Conversation"].iter().all(|row| menu.iter().any(|m| m == row)), "{menu:?}");
     let subs: Vec<&str> = scene.lines().filter_map(|l| l.strip_prefix("context-heading ")).map(|l| l.splitn(6, ' ').nth(5).unwrap_or_default()).collect();
-    assert!(subs.first() == Some(&"Steps") && subs.iter().all(|sub| ["Steps", "Agent"].contains(sub)), "{scene}");
+    assert!(subs.starts_with(&["Steps", "Width", "Text Size"]) && subs[3..].iter().all(|sub| *sub == "Agent"), "{scene}");
     app.choose("Find…");
     see(&mut app, "\nfind bar ");
     let (more, card) = (rect_of(&app.scene(), "talk-more "), rect_of(&app.scene(), "find bar "));
     assert!(card[1] >= more[1] + more[3], "{}", app.scene());
+}
+
+/// How wide the column of the chats is and how large their words are can be
+/// chosen in the chat itself, where one sees it.
+#[test]
+fn the_chats_more_menu_makes_its_column_wider_and_its_words_larger() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("resize 1700 900");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-text i5 ");
+    let chat = app.scene().lines().find_map(|l| l.strip_prefix("talk-more ")).and_then(|l| l.split(' ').next()).unwrap_or_default().to_owned();
+    let choose = |app: &mut App, of: &str, row: &str| {
+        app.menu_from(&format!("talk-more {chat}"));
+        for row in [of, row] {
+            let is = |line: &&str| line.starts_with("menu-row ") && (line.ends_with(&format!(" {row}")) || line.contains(&format!(" {row} | ")));
+            until(|| app.scene().lines().any(|line| is(&line)));
+            let scene = app.scene();
+            let place: Vec<i32> = scene.lines().find(is).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+            app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
+        }
+        until(|| !app.scene().contains("\nmenu-row "));
+    };
+    let wide = |app: &mut App| rect_of(&app.scene(), "talk-composer ")[2];
+    let high = |app: &mut App| rect_of(&app.scene(), "talk-text i5 ")[3];
+    let (narrow, small) = (wide(&mut app), high(&mut app));
+    choose(&mut app, "Width", "Wide");
+    until(|| wide(&mut app) > narrow);
+    // Every other chat is as wide from then on, as by the settings.
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).unwrap_or_default().contains("chat-width = wide\n"));
+    choose(&mut app, "Text Size", "Bigger");
+    until(|| high(&mut app) > small);
+    choose(&mut app, "Text Size", "Actual Size");
+    until(|| high(&mut app) == small);
 }
 
 #[test]
