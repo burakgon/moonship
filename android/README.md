@@ -144,6 +144,20 @@ A diagram an agent writes in Mermaid and a formula it writes in TeX stand in its
 
 A page an agent drew for its answer, such as a chart, a table that sorts or a mock-up, stands in the answer in the chat's own colours, as high as it is. A finger that goes up or down over it moves the chat, one that goes across moves what is wide in it. Tap its name to see it over the whole screen, closer with two fingers, with **Share Page…** and **Share Picture…** in its **…** menu. One with a script in it is drawn by itself only where the agent has full access; else **Show Page** draws those of that conversation until the app is closed, for a script could tell the web what stands in the page. A page reaches nothing of the app, your phone or your computers: what it is built with comes from six places that keep code and fonts for everybody, and a link in it opens only when you tap it. One you saw stays on the phone with the conversation, so it stands there at once, also while its computer is away. It needs Moonship 0.52 on that computer.
 
+The pull request of a conversation stands in a line over its field, with how it is and the one step that is next: **Fix** and **Resolve** put the task into the field for you to read and send, **Ready** is done at once, and **Merge** asks first. A sub-agent opens as a conversation of its own that is only read, with its Stop; those of a workflow open each by itself.
+
+A side question that is open stands as a small capsule over the field of the chat it was asked beside: tap it to go there, **X** closes it. **About** has where a conversation came from and what began there, and **Bring Back** puts what was said in one of those into the field here.
+
+What Claude Code works on until it holds stands over the field, with why it does not yet and **End Goal**. Of a long conversation that would be read again as a whole, **Compact 240K** has it compacted before your next message goes, and **Keep 240K** takes that back. **About** lists the servers a conversation started that still listen, each with **Open** and **Stop**.
+
+Two fingers on a chat make its words larger or smaller. **About** has the same as **Text Size**, and the size of code, the space between lines, the typeface and **Wrap Code**; the sign in the head of a block of code turns that for this block alone.
+
+Touch and hold a step to copy its command, its output or its change. A step that read a file opens to those lines with their numbers, one of a tool to what the tool was given, and a search of the web to the pages it found. Touch and hold a file or a link in an answer for what else can be done with it.
+
+Touch and hold the tab of a conversation to pin it, to put it off with **Snooze** or to mark it as done; its chat says so at its end, with **Bring Back**. **Mark as Unread** in the menu of its row leaves it unread on all your devices until you open it, and a pencil in the row says that words wait there that you did not send.
+
+Touch and hold the round button of new work for **Start and Stay Here**: the agent starts, and the page is empty for the next. Touch and hold the app’s icon for new work and your last three conversations; with **Lock Moonship** on, it names none.
+
 The page an agent works with in its computer’s browser stands small in a corner of the chat while its turn goes on. Drag it to any corner, where it stays from then on; tap it to open the computer’s browser there; **X** puts it away until the agent works in the browser in another turn. It is the last picture the agent took of the page, or the page’s address where it took none. HTML that an answer has as code, if it is a whole page, has **Show Preview** in its head: no script of it runs and nothing is loaded for it. (0.53)
 
 New work starts its agent as a chat; choose **Terminal** beside the agent if you want that, and the phone remembers it once it starts. The round button left of the field, or of the keys, shows a conversation in its other form, also one typed in a shell. It asks first while the agent works.
