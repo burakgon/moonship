@@ -603,7 +603,8 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
         if (item.text.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val sending = item.state == "sending"
             val quotes = remember(item.text) { quotesOf(item.text) }
-            val words = quotes?.own ?: item.text
+            val called = byNames(quotes?.own ?: item.text, room.host)
+            val words = called.text
             val spoken = t(R.string.said_by_you, words)
             val lines = remember { TextLines() }
             val most = maxWidth * .84f
@@ -617,7 +618,7 @@ private fun Said(room: ChatRoom, item: ChatItem, spot: ChatSpot?, link: (String)
                 }
                 Box {
                     // A press offers Copy and Edit from Here (0.29); a long press marks words, as in all that was said.
-                    Text(if (whole) words else first ?: words, Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
+                    Text(if (whole || first == null) called else called.subSequence(0, first.length), Modifier.widthIn(max = most).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { menu = true }.background(Plane.field)
                         .rings(room, "u" + item.id, 20.dp)
                         .semantics { contentDescription = spoken }.padding(horizontal = 15.dp, vertical = 10.dp).testTag("said-${item.id}").markable(spot, lines),
                         color = ink.text.copy(alpha = if (sending) .6f else 1f), style = SAID, onTextLayout = lines, overflow = TextOverflow.Ellipsis,

@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import com.bgnresearch.moonship.bridge.ChatPipe
+import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
@@ -115,6 +117,19 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var n = 0
     private val hello = JSONObject().put("hello", 1).put("version", version).put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
         .put("find", version >= "0.49")
+    /** The files of its folder, as its computer would tell them for an "@". */
+    @Suppress("UNCHECKED_CAST")
+    fun files(vararg paths: String) {
+        val named = ChatRoom::class.java.getDeclaredField("named").apply { isAccessible = true }.get(room) as ReadOnce<NamedFiles>
+        (ReadOnce::class.java.getDeclaredField("value\$delegate").apply { isAccessible = true }.get(named) as MutableState<NamedFiles?>).value = NamedFiles.of(paths.toList())
+    }
+    /** The conversations its computer keeps, as one told them that was asked. */
+    @Suppress("UNCHECKED_CAST")
+    fun talks(vararg rows: Conversation) {
+        fun <T : Any> of(name: String) = ConversationBook::class.java.getDeclaredField("$name\$delegate").apply { isAccessible = true }.get(host.conversations) as T
+        of<MutableState<List<Conversation>?>>("told").value = rows.toList()
+        of<MutableLongState>("link").longValue = host.connectionId
+    }
     /** Which part of the conversation it tells by itself, as its next line begins with it. */
     fun tellsPart(part: JSONObject) { hello.put("part", part) }
 
@@ -263,7 +278,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
                 say(numbered().put("gone", JSONArray(gone)))
                 answer.put("text", message.getString("text"))
             }
-            "commands" -> answer.put("commands", JSONArray())
+            "commands" -> if (!answer.has("commands")) answer.put("commands", JSONArray())
             "picture" -> picture?.let { all ->
                 val from = request.getInt("from")
                 val part = all.copyOfRange(from, minOf(all.size, from + 192 * 1024))

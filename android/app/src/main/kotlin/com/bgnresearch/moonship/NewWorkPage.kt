@@ -472,7 +472,7 @@ private val LOW = 400.dp
 @Composable
 private fun StartNames(draft: StartDraft, named: Suggestions) =
     SuggestionList(named) { one ->
-        val (words, caret) = inPlace(draft.words, named.sought, one.value)
+        val (words, caret) = inPlace(draft.words, named.sought, one.puts)
         draft.write(words, caret)
     }
 
@@ -527,6 +527,8 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
     val asks = sent?.order?.asks ?: (!now.known || now.asks)
     val none = remember { TextFieldState() }
     val field = if (sent == null) draft.field else none
+    val pieces = remember(draft, field) { if (sent == null) draft.pieces else FieldPieces(field) }
+    val drawn = rememberDrawn(pieces)
     val program = now.program
     // "@" names what is in a folder: there has to be one, and nothing in the way of it.
     val files = now.files != null && view.step == null
@@ -553,21 +555,23 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
             pressed()
         } }
     }
+    var looked by remember(draft) { mutableStateOf<ChatFile?>(null) }
+    looked?.let { file -> AttachedLook(draft.files, file) { looked = null } }
     Column {
         TalkLine(talker, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp))
         ChatPill(field, said, typing, Modifier,
             files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
                 // Those that lie on the computer already, of a clone that did not come.
                 EnclosedThere(draft.there, draft::remove)
-                EnclosedFiles(draft.files, draft.reading, draft::remove)
+                EnclosedFiles(draft.files, draft.reading, draft::remove) { looked = it }
             } },
             add = { if (talk.busy) TalkCancel(talk) else AddFiles(page.fleet, draft, enabled = sent == null && asks, talker) },
             talk = { if (sent == null && !talk.busy && talker.there) TalkButton(talker) },
             listens = if (talk.busy) ({ TalkStrip(talker) }) else null,
             act = { StartButton(page, view, go) },
             // Large words leave room for what stands over them.
-            share = if (largeText) .25f else .4f, under = named) {
-            BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
+            share = if (largeText) .25f else .4f, under = named, pieces = pieces) {
+            CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
                 focused = it
                 page.fields(StartFront.Field.Words, it)
             }.onPreviewKeyEvent { key ->
@@ -577,15 +581,19 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
                 if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0) go()
                 true
             }.semantics { contentDescription = hints.first() }.tagged(if (sent == null) "new-workspace-task" else ""), enabled = sent == null,
-                inputTransformation = remember { InputTransformation { goOnInList() } },
+                inputTransformation = remember(pieces) { InputTransformation {
+                    goOnInList()
+                    pieces.hold(this)
+                } },
+                outputTransformation = drawn.output, onTextLayout = { drawn.laid = it }, scrollState = drawn.scroll,
                 textStyle = Type.body.copy(color = ink.text), cursorBrush = SolidColor(Brand.blue), lineLimits = TextFieldLineLimits.MultiLine(1, LINES),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 decorator = { words ->
                     Box(Modifier.padding(vertical = AROUND)) {
                         if (field.text.isEmpty()) PillHint(said)
-                        words()
+                        PieceSigns(drawn, opens = { null }, words)
                     }
-                })
+                }) }
         }
     }
 }

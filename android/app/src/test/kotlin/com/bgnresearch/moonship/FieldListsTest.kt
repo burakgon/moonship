@@ -108,6 +108,8 @@ class FieldListsTest {
         assertEquals("1. a\n2. \n3. b" to 8, field("1. a\n2. b", 4) { type("\n") })
         // A line that was pasted, one taken away and a caret that is moved are none.
         assertEquals("- a b\n" to 6, field("- a") { type(" b\n") })
+        assertEquals("- a\n" to 4, field("- ") { type("a\n") })
+        assertEquals("the end of a word that the keyboard still had", "- the\n- " to 8, field("- th") { type("e\n") })
         assertEquals("- a\n" to 4, field("- a\nb") { type("", over = 1) })
         assertEquals("- a\n- b" to 4, field("- a\n- b") { selection = TextRange(4) })
         assertEquals("a\n" to 2, field("a") { type("\n") })

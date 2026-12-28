@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.kit.AtFirstLine
+import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.TurningRing
@@ -43,29 +44,35 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/** What is being looked for while one types: a command, by the [word] the field begins with, or a file of the workspace, by what follows an
- * "@". What is chosen takes the place of the words [from] … [to]. */
-internal data class Sought(val file: Boolean, val from: Int, val to: Int, val word: String)
+/** What is being looked for while one types: a command, by the [word] the field begins with or by one [within] the words, or by what follows an "@" a file of the workspace and what else goes by a
+ * name. What is chosen takes the place of the words [from] … [to]. */
+internal data class Sought(val file: Boolean, val from: Int, val to: Int, val word: String, val within: Boolean = false)
 
-/** By the word the [caret] stands in. */
-internal fun sought(text: String, caret: Int): Sought? {
+/** By the word the [caret] stands in. A name after an "@" goes on past its blanks as long as anything is called so, which [goesOn] tells of the words of it that are finished. */
+internal fun sought(text: String, caret: Int, goesOn: (String) -> Boolean = { false }): Sought? {
     val first = text.indexOfFirst(Char::isWhitespace).let { if (it < 0) text.length else it }
-    if (text.startsWith('/')) return Sought(false, 0, first, text.substring(0, first)).takeIf { caret in 1..first }
+    if (text.startsWith('/') && caret in 1..first) return Sought(false, 0, first, text.substring(0, first))
     val here = caret.coerceIn(0, text.length)
+    val end = (here until text.length).firstOrNull { text[it].isWhitespace() } ?: text.length
+    val start = text.substring(0, here).indexOfLast(Char::isWhitespace) + 1
+    if (start in 1 until here && text[start] == '/') return Sought(false, start, end, text.substring(start, here), within = true).takeIf { end == here && it.word.drop(1).all { letter -> letter.isLetterOrDigit() || letter in "-_:." } }
     val at = text.lastIndexOf('@', here - 1)
-    if (at < 0 || at > 0 && !text[at - 1].isWhitespace()) return null
-    val word = text.substring(at + 1, here)
-    if (word.any(Char::isWhitespace)) return null
-    return Sought(true, at, (here until text.length).firstOrNull { text[it].isWhitespace() } ?: text.length, word)
+    if (at < 0 || at > 0 && !text[at - 1].let { it.isWhitespace() || it in PieceNames.OPENS }) return null
+    val word = nameWritten(text, at, here)?.removePrefix("\"") ?: return null
+    if (word.any(Char::isWhitespace) && !goesOn(finished(word))) return null
+    return Sought(true, at, end, word)
 }
 
 /** The files of a workspace that a field offers after "@", and the folders they are in, each by its path with a "/" at its end. Each stands beside itself as every
  * search of the app compares names ([fileFold]), made once as the list comes and not at each letter. */
-internal class NamedFiles private constructor(private val all: List<Named>) : AbstractList<String>() {
+internal class NamedFiles private constructor(private val all: List<Named>, private val there: Set<String>) : AbstractList<String>() {
     private class Named(val path: String) {
         val folded = path.fileFold()
         /** Where its own name begins in that. */
         val name = nameIn(folded)
+
+        /** Whether it has these letters somewhere. */
+        fun has(typed: String) = typed in folded
 
         /** How near it is to what was [typed]; none where it is not meant. */
         fun rank(typed: String): Int? {
@@ -78,7 +85,7 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
                 at == name -> folded.substring(at + typed.length).let { rest -> if (rest.isEmpty() || rest == "/" || rest.startsWith('.')) 0 else 1 }
                 at > 0 -> 2
                 typed in folded -> 3
-                typed.length > 2 && inOrder(typed, if ('/' in typed) 0 else name) -> 4
+                typed.length > 2 && inOrder(typed, if ('/' in typed) 0 else name) -> LETTERS
                 else -> null
             }
         }
@@ -93,10 +100,19 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
 
     override val size get() = all.size
     override fun get(index: Int) = all[index].path
+    override fun contains(element: String) = element in there
+
+    /** Whether what [path] names is a folder; null where nothing is called so. A folder is meant with its "/" and without. */
+    fun holds(path: String): Boolean? = if (path.isEmpty()) null else if (path in there) path.endsWith('/') else if ("$path/" in there) true else null
+
+    fun mentioned(word: String, lately: List<String> = emptyList(), most: Int = MOST): List<String> = ranked(word, lately, most).map { it.second }
+
+    /** Whether a name goes on from the words that are [finished] of it. */
+    fun goOn(finished: String): Boolean = finished.fileFold().let { words -> all.any { it.has(words) } }
 
     /** The first of those that [word] may mean, however it is written: what is called so, then names that begin so, names that have it, what lies in such a folder,
-     * and names that have its letters in their order. Among each those used [lately] are first, the newest before the others. */
-    fun mentioned(word: String, lately: List<String> = emptyList(), most: Int = FILES): List<String> {
+     * and names that have its [LETTERS] in their order. Among each those used [lately] are first, the newest before the others. */
+    fun ranked(word: String, lately: List<String> = emptyList(), most: Int = MOST): List<Pair<Int, String>> {
         val typed = word.fileFold()
         val places = lately.withIndex().reversed().associate { (at, path) -> path to at }
         val used = List(RANKS) { ArrayList<Pair<Int, String>>() }
@@ -106,11 +122,15 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
             val at = places[one.path]
             if (at != null) used[rank] += at to one.path else if (found[rank].size < most) found[rank] += one.path
         }
-        return (0 until RANKS).flatMap { rank -> used[rank].sortedBy { it.first }.map { it.second } + found[rank] }.take(most)
+        return (0 until RANKS).flatMap { rank -> (used[rank].sortedBy { it.first }.map { it.second } + found[rank]).map { rank to it } }.take(most)
     }
 
     companion object {
+        /** The last rank: such a name only has the letters in their order. */
+        const val LETTERS = 4
         private const val RANKS = 5
+        /** More of them is found sooner by another letter than by scrolling. */
+        const val MOST = 12
 
         /** Where the name begins in a [path], a folder's with the "/" at its end. */
         private fun nameIn(path: String) = path.lastIndexOf('/', path.length - 2) + 1
@@ -126,7 +146,8 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
                 var end = path.lastIndexOf('/')
                 while (end > 0 && !path.startsWith("..", end - 2) && folders.add(path.substring(0, end + 1))) end = path.lastIndexOf('/', end - 1)
             }
-            return NamedFiles((paths.toSet() + folders).sortedWith(compareBy({ it.startsWith("../") }, { it.endsWith('/') }, { it.length }, { it })).map(::Named))
+            val all = paths.toSet() + folders
+            return NamedFiles(all.sortedWith(compareBy({ it.startsWith("../") }, { it.endsWith('/') }, { it.length }, { it })).map(::Named), all)
         }
     }
 }
@@ -154,7 +175,7 @@ internal class OpenedFiles {
 internal fun usedIn(items: List<ChatItem>): List<String> {
     val used = ArrayList<String>()
     for (item in items.asReversed().take(LOOKED_THROUGH)) {
-        if (item.kind == "user") used += item.text.split(SPACES).asReversed().filter { it.startsWith('@') }.map { it.drop(1).trimEnd(',', ';', ':', ')', '?', '!') }.filter(String::isNotEmpty)
+        if (item.kind == "user") used += namesIn(item.text).asReversed()
         else if (item.kind == "step" && item.json.optString("verb") in READS) used += item.json.optString("what")
         if (used.size >= LATELY) break
     }
@@ -176,7 +197,7 @@ internal data class Shut(val at: Int, val words: String) {
 /** The field once [chosen] stands where [sought] was, and where the caret is then: after it and one space, in its own line. */
 internal fun inPlace(text: String, sought: Sought, chosen: String): Pair<String, Int> {
     val rest = text.substring(sought.to)
-    val before = text.substring(0, sought.from) + (if (sought.file) "@" else "") + chosen
+    val before = text.substring(0, sought.from) + chosen
     return before + (if (rest.startsWith(' ')) rest else " $rest") to before.length + 1
 }
 
@@ -223,9 +244,19 @@ internal class ReadOnce<T : Any>(private val scope: CoroutineScope) {
 }
 
 /** One line of what is offered. [command] where it is one of Moonship's own; [elsewhere] where only the computer's window has it. */
-internal class Suggestion(val value: String, val about: String, val command: Slash? = null, val elsewhere: Boolean = false, val name: String = value) {
+internal class Suggestion(val value: String, val about: String, val command: Slash? = null, val elsewhere: Boolean = false, val name: String = value,
+    /** What stands in the words for it. */
+    val puts: String = value,
+    val kind: Kind = Kind.Command,
+    /** The conversation it is, with when that was used last. */
+    val talk: OtherTalk? = null) {
+    enum class Kind { Command, File, Folder, Talk, Project, Agent }
+
     companion object {
-        fun file(path: String) = NamedFiles.parts(path).let { (name, folder) -> Suggestion(path, folder, name = name) }
+        fun file(path: String) = NamedFiles.parts(path).let { (name, folder) -> Suggestion(path, folder, name = name, puts = namedAt(path), kind = if (path.endsWith('/')) Kind.Folder else Kind.File) }
+        fun talk(one: OtherTalk) = one.reached.let { Suggestion("talk/${it.agent}/${it.session}", visibleText(one.project), name = it.name, puts = it.words, kind = Kind.Talk, talk = one) }
+        fun project(name: String, folder: String) = Suggestion("project/$folder", folder, name = visibleText(name), puts = namedAt(folder), kind = Kind.Project)
+        fun agent(one: Reached) = Suggestion("agent/${one.agent}", "", name = one.name, puts = one.words, kind = Kind.Agent)
     }
 }
 
@@ -239,27 +270,35 @@ internal class Suggestions(val sought: Sought, val rows: List<Suggestion>, val r
 @Composable
 internal fun suggestions(room: ChatRoom, session: Session): Suggestions? {
     val field = room.writing.field
+    val others by remember(room, session) { derivedStateOf { room.host.otherNames(session.id, room.host.projects.listing.workspace(session.id)?.root) } }
     val sought by remember(room) {
-        derivedStateOf { if (field.selection.collapsed) sought(field.text.toString(), field.selection.start)?.takeIf { room.writing.shut?.at != it.from } else null }
+        derivedStateOf {
+            val (text, chosen) = field.text.toString() to field.selection
+            // What stands there as one thing already is looked for no more.
+            if (!chosen.collapsed) null else sought(text, chosen.start) { words -> others.goOn(words) || room.paths?.goOn(words) ?: room.readsPaths }
+                ?.takeIf { room.writing.shut?.at != it.from && !room.writing.pieces.stands(text, chosen.start, it.from) }
+        }
     }
     val here = sought
     val file = here?.file == true
-    // Also for one that was put there whole, "/" and what follows it: what goes on from here depends on whose it is.
-    val command by remember(room) { derivedStateOf { field.text.firstOrNull { !it.isWhitespace() } == '/' } }
     // Another conversation goes on here with an agent and a folder of its own.
     val chat = room.hello?.chat
     LaunchedEffect(file, room.connected, chat) { if (file) room.readPaths(session) }
-    LaunchedEffect(command, room.ready, chat) { if (command) room.readCommands() }
+    LaunchedEffect(file, room.host.connectionId) { if (file) room.host.conversations.freshen() }
     if (here == null) return null
     if (file) {
         // The rows stay as they are while the same word stands there, whatever the agent opens meanwhile.
-        val rows = remember(room.paths, here.word) { room.paths?.mentioned(here.word, room.lately(session)).orEmpty().map(Suggestion::file) }
-        return Suggestions(here, rows, reads = room.readsPaths, failed = room.pathsFailed && room.paths == null)
+        val rows = remember(room.paths, here.word, others) { named(room.paths, here.word, room.lately(session), others) }
+        // The files stand first: the others come under them.
+        val reads = room.readsPaths && room.paths == null
+        return Suggestions(here, if (reads) emptyList() else rows, reads, failed = room.pathsFailed && room.paths == null && rows.isEmpty())
     }
     val resources = LocalResources.current
-    val rows = remember(room.commands, room.hello, room.state, here.word, resources) {
-        Slash.offered(room.commands.orEmpty(), room.hello?.agent.orEmpty(), room.state, here.word) { resources.getString(it) }.take(COMMANDS)
-            .map { (name, about, own) -> Suggestion(name, if (about == Slash.COMPUTER_ONLY) "" else about, own, about == Slash.COMPUTER_ONLY) }
+    val rows = remember(room.commands, room.hello, room.state, here, resources) {
+        val agent = room.hello?.agent.orEmpty()
+        val commands = room.commands.orEmpty()
+        val all = if (here.within) Slash.within(commands, agent, room.state, here.word) { resources.getString(it) } else Slash.offered(commands, agent, room.state, here.word) { resources.getString(it) }
+        all.take(COMMANDS).map { (name, about, own) -> Suggestion(name, if (about == Slash.COMPUTER_ONLY) "" else about, own, about == Slash.COMPUTER_ONLY) }
     }
     return Suggestions(here, rows, reads = false, failed = false)
 }
@@ -280,31 +319,57 @@ internal fun SuggestionList(all: Suggestions, modifier: Modifier = Modifier, cho
                 Text(t(if (all.reads) R.string.foot_reading_files else R.string.foot_no_files), color = ink.muted, style = Type.row)
             }
         }
-        items(all.rows, key = { it.value }) { one -> SuggestionRow(one, all.sought.file, row) { choose(one) } }
+        items(all.rows, key = { it.value }) { one -> SuggestionRow(one, row) { choose(one) } }
     }
 }
 
 @Composable
-private fun SuggestionRow(one: Suggestion, file: Boolean, high: Dp, choose: () -> Unit) {
+private fun SuggestionRow(one: Suggestion, high: Dp, choose: () -> Unit) {
+    val command = one.kind == Suggestion.Kind.Command
+    val size = 18.dp.grown()
     Row(Modifier.fillMaxWidth().heightIn(min = high).clickable(enabled = !one.elsewhere, role = Role.Button, onClick = choose)
         .testTag("suggest-${one.value}").padding(horizontal = Measure.inset, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (file) AtFirstLine(Type.row) { Glyph(if (one.value.endsWith('/')) G.Folder else G.FileText, tint = ink.muted, size = 18.dp.grown()) }
-        // The name is whole wherever a line holds it; what it is about has the rest.
-        Text(one.name, color = if (one.elsewhere) ink.muted else ink.text,
-            style = if (file) Type.row else Type.code, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        val about = when { one.elsewhere -> t(R.string.slash_on_computer); file -> one.about; else -> said(one.about) }
-        if (about.isNotEmpty()) Text(about, Modifier.weight(1f), color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        when (one.kind) {
+            Suggestion.Kind.Command -> Unit
+            Suggestion.Kind.File -> AtFirstLine(Type.row) { Glyph(G.FileText, tint = ink.muted, size = size) }
+            Suggestion.Kind.Folder, Suggestion.Kind.Project -> AtFirstLine(Type.row) { Glyph(G.Folder, tint = ink.muted, size = size) }
+            Suggestion.Kind.Talk -> AtFirstLine(Type.row) { AgentMark(one.talk?.reached?.agent.orEmpty(), size, ink.muted) }
+            Suggestion.Kind.Agent -> AtFirstLine(Type.row) { AgentMark(one.value.substringAfter('/').substringBefore('@'), size, ink.muted) }
+        }
+        // What is no file says at its end what it is, and a conversation when it was used last: that is never cut, and the name has what it is about give way first.
+        val end = when (one.kind) {
+            Suggestion.Kind.Talk -> one.talk?.let { if (it.open) t(R.string.resume_open) else agoShort(it.used / 1000, minutes()) }
+            Suggestion.Kind.Project -> t(R.string.start_folder_project)
+            Suggestion.Kind.Agent -> t(R.string.about_agent)
+            else -> null
+        }
+        val about = when { one.elsewhere -> t(R.string.slash_on_computer); command -> said(one.about); else -> one.about }
+        if (end == null) {
+            // The name is whole wherever a line holds it; what it is about has the rest.
+            Text(one.name, color = if (one.elsewhere) ink.muted else ink.text,
+                style = if (command) Type.code else Type.row, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (about.isNotEmpty()) Text(about, Modifier.weight(1f), color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            NameAndAbout(one.name, about, Modifier.weight(1f))
+            Text(end, color = if (one.talk?.open == true) Brand.word else ink.quiet, style = Type.second, maxLines = 1, softWrap = false)
+        }
     }
+}
+
+/** A name, and [about] behind it in the room that leaves. */
+@Composable
+private fun NameAndAbout(name: String, about: String, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    Text(name, color = ink.text, style = Type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (about.isNotEmpty()) Text(about, Modifier.weight(1f), color = ink.muted, style = Type.second, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
 }
 
 private const val SHARE = .4f
 private const val ROWS = 4.5f
-/** More of either is found sooner by another letter than by scrolling. */
-private const val FILES = 12
+/** More of them is found sooner by another letter than by scrolling. */
 private const val COMMANDS = 60
 /** How far back a conversation is looked through for the files it is about, and how many of them are enough. */
 private const val LOOKED_THROUGH = 400
 private const val LATELY = 24
 private val READS = setOf("read", "edit")
-private val SPACES = Regex("\\s+")
+

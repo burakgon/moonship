@@ -98,8 +98,9 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
             who = { if (!listens) WhoAnswers(room, opens = opens) },
             talk = { if (!listens && talker.there) TalkButton(talker) },
             listens = if (listens) ({ TalkStrip(talker) }) else null,
-            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.waits || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } }) {
-            ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, focused)
+            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.waits || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
+            pieces = writing.pieces) {
+            ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, opensPieces(state, session, room), focused)
         }
     }
 }
@@ -158,8 +159,11 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     fun choose(all: Suggestions, one: Suggestion) {
         val own = one.command
         if (own != null && own.hint == null && writing.alone && writing.draft.trim() == all.sought.word) return run(own, "", all.sought.word)
-        val (words, caret) = inPlace(writing.draft, all.sought, one.value)
-        writing.fill(words, caret)
+        val (words, caret) = inPlace(writing.draft, all.sought, one.puts)
+        if (own == null || !all.sought.within) return writing.fill(words, caret)
+        // One of Moonship's within a message is done at once, and the message goes on without its word.
+        writing.fill(writing.draft.removeRange(all.sought.from, all.sought.to), all.sought.from)
+        run(own, "", "")
     }
 
     /** Runs [slash] with the words after it. Only what it takes leaves the field: [typed], which names it, and those words where it is for
@@ -243,18 +247,25 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
 /** The words of the field, over its [hints], or over what is [proposed] to be said, with the way to do so; it is [named] the same whatever those say. A line for the shell has letters of one width,
  * and the keyboard changes nothing in it. */
 @Composable
-private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, focused: (Boolean) -> Unit) {
+private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, named: String, focus: FocusRequester, does: ChatDoes, says: Saying, opens: (WordPiece) -> (() -> Unit)?, focused: (Boolean) -> Unit) {
     val writing = room.writing
     val field = writing.field
+    val pieces = writing.pieces
+    val drawn = rememberDrawn(pieces)
+    var writes by remember { mutableStateOf(false) }
     val line = says.line
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
-    BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus, told = focused).onPreviewKeyEvent { keys.key(it) }
+    CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
+        writes = it
+        focused(it)
+    }.onPreviewKeyEvent { keys.key(it) }
         .semantics { contentDescription = named }.testTag("chat-field"),
         inputTransformation = remember(writing) { InputTransformation {
             if (writing.pasted(this)) return@InputTransformation
             if (!writing.runs) goOnInList()
+            writing.pieces.hold(this)
             writing.typed(asCharSequence().toString())
         } },
         textStyle = Type.body.copy(color = ink.text, fontFamily = if (line) FontFamily.Monospace else null), cursorBrush = SolidColor(Brand.blue),
@@ -262,16 +273,18 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
         keyboardOptions = if (line) KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Go) else KeyboardOptions(KeyboardCapitalization.Sentences),
         // Of a line Return is its end, as in a shell.
         onKeyboardAction = if (line) KeyboardActionHandler { keys.send(now = true) } else null,
+        outputTransformation = drawn.output, onTextLayout = { drawn.laid = it }, scrollState = drawn.scroll,
         decorator = { words ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).padding(vertical = AROUND)) {
                     if (proposed != null) Hint(oneLine(proposed)) else if (field.text.isEmpty()) PillHint(hints)
-                    words()
+                    // Where nobody writes yet a tap is for that, wherever it is.
+                    PieceSigns(drawn, { piece -> if (writes) opens(piece) else null }, words)
                 }
                 if (proposed != null) RoundTarget(G.ArrowUpLeft, t(R.string.foot_use), Color.Transparent, ink.muted, Modifier.semantics { stateDescription = visibleText(proposed) },
                     "chat-proposed", enabled = true, chosen = null, onClick = room::useProposed)
             }
-        })
+        }) }
 }
 
 /** Brings the keyboard up for a field where something was put into it to go on with: a waiting message, a turn gone back to, an "@"; or as its page opens to be

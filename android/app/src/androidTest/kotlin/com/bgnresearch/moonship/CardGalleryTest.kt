@@ -51,8 +51,8 @@ internal class CardGalleryTest(private val look: Look) {
     @get:Rule(order = 1) val ui = createAndroidComposeRule<ComponentActivity>()
     private val wrong = mutableListOf<String>()
 
-    /** What a chat [tells], what is [pressed] then, and what [comes] of either. While one is [writing] only its title stands. */
-    private class Shown(val pressed: String? = null, val comes: String? = null, val writing: Boolean = false, val tells: ToldChat.() -> Unit)
+    /** What a chat [tells], what is [pressed] then, and what [comes] of either. While one is [writing] only its title stands. One that [says] something has no answers: here is no other agent to go on with. */
+    private class Shown(val pressed: String? = null, val comes: String? = null, val writing: Boolean = false, val says: Boolean = false, val tells: ToldChat.() -> Unit)
     private class Page(val shown: Shown, val size: DpSize, val chat: ToldChat)
     private var page by mutableStateOf<Page?>(null)
 
@@ -96,8 +96,8 @@ internal class CardGalleryTest(private val look: Look) {
         "used-up" to Shown { stopped("used-up", 2) },
         "goes-on" to Shown { stopped("goes-on", 2) },
         "anew" to Shown { stopped("used-up", -1) },
-        "passed" to Shown { stopped("passed", -1) },
-        "will-not" to Shown { stopped("will-not-terminal", 2) },
+        "passed" to Shown(says = true) { stopped("passed", -1) },
+        "will-not" to Shown(says = true) { stopped("will-not-terminal", 2) },
         "limit" to Shown { tells(more = JSONObject().put("limit", JSONObject().put("name", "weekly limit").put("until", System.currentTimeMillis() + 7_200_000))) },
         "sign-in" to Shown { tells(more = JSONObject().put("signin", true)) },
         "long-writing" to Shown(writing = true) { asks(approval("a", 40, always)) },
@@ -156,7 +156,7 @@ internal class CardGalleryTest(private val look: Look) {
         // Of a folder's long path the middle goes, where its words are not large.
         for (words in ui.cutIn(card)) if (look.text != "1.0" || words !in FOLDERS) wrong += "$at: “${words.take(40)}” is cut"
         val answers = ui.answersOf(card)
-        if (answers.isEmpty() && card != "chat-limit") wrong += "$at: it has no answers"
+        if (answers.isEmpty() && card != "chat-limit" && !one.says) wrong += "$at: it has no answers"
         try {
             ui.stands(card, *answers.toTypedArray())
             // The arrow that folds a question is as small as it looks, and a finger finds it around that as well.

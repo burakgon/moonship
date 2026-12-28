@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What stands in a message by its name: a tap on a conversation leads there. -->
+    <string name="piece_talk_gone">This conversation is not there any more.</string>
+    <string name="piece_no_computer">This phone has no computer of that name.</string>
+</resources>

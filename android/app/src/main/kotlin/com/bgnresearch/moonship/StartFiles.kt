@@ -56,23 +56,33 @@ internal suspend fun List<StartFiles>.named(there: ProjectDirectory, soon: (Name
 @Composable
 internal fun startSuggestions(draft: StartDraft, now: StartNow, host: Computer): Suggestions? {
     val field = draft.field
-    val sought by remember(field) { derivedStateOf { if (field.selection.collapsed) sought(field.text.toString(), field.selection.start)?.takeIf { it.file } else null } }
     val of = now.files
     // Another place, tick or branch has other files.
     val named = remember(host, of) { ReadOnce<NamedFiles>(host.scope) }
+    val others by remember(draft, host) { derivedStateOf { host.otherNames(own = null, root = draft.source?.root) } }
+    val sought by remember(draft, named) {
+        derivedStateOf {
+            val (text, chosen) = field.text.toString() to field.selection
+            if (!chosen.collapsed) null else sought(text, chosen.start) { words -> others.goOn(words) || named.value?.goOn(words) ?: named.reads }
+                ?.takeIf { it.file && !draft.pieces.stands(text, chosen.start, it.from) }
+        }
+    }
     val link = host.connectionId.takeIf { host.interactive }
     val asks = sought != null
     // Anew for each "@": who is at work in the project makes files meanwhile.
     LaunchedEffect(named, link, asks) { if (asks && link != null && of != null) named.read(anew = true) { soon -> of.named(ProjectDirectory(host::request), soon) } }
+    LaunchedEffect(host, link, asks) { if (asks) host.conversations.freshen() }
+    KeepsNames(draft, named)
     val here = sought ?: return null
     val files = named.value
-    val rows = remember(files, here.word) { files?.mentioned(here.word).orEmpty().map(Suggestion::file) }
-    return Suggestions(here, rows, reads = named.reads, failed = named.failed && files == null)
+    val rows = remember(files, here.word, others) { named(files, here.word, emptyList(), others) }
+    val reads = named.reads && files == null
+    return Suggestions(here, if (reads) emptyList() else rows, reads, failed = named.failed && files == null && rows.isEmpty())
 }
 
-/** The names after "@" in [text], without what ends a sentence behind one. */
-internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].trimEnd('.', ',', ';', ':', '!', '?', ')') }.filter(String::isNotEmpty).distinct().toList()
-private val NAMED = Regex("(?<!\\S)@(\\S+)")
+/** The names after "@" in [text], those in quotes too, without what ends a sentence behind one. */
+internal fun namesIn(text: String): List<String> = NAMED.findAll(text).map { it.groupValues[1].ifEmpty { it.groupValues[2].trimEnd('.', ',', ';', ':', '!', '?', ')') } }.filter(String::isNotEmpty).distinct().toList()
+private val NAMED = Regex("(?<!\\S)@(?:\"([^\"\n]+)\"|(\\S+))")
 
 /** Those of [names] that are not in [folder]. [list]: what a folder has in it; null where that is not known, and then nothing is said of what would be there. */
 internal suspend fun lost(names: List<String>, folder: String, list: suspend (String) -> Set<String>?): List<String> {
@@ -84,6 +94,11 @@ internal suspend fun lost(names: List<String>, folder: String, list: suspend (St
         there != null && path.substringAfterLast('/') !in there
     }
 }
+
+/** The field's words name these files, as they were read last. */
+@Composable
+private fun KeepsNames(draft: StartDraft, files: ReadOnce<NamedFiles>) =
+    LaunchedEffect(draft, files.value) { files.value?.let { draft.pieces.names = PieceNames(it, "", emptyMap(), emptyList()) } }
 
 /** What a [folder] has in it: nothing where it is none. */
 private suspend fun Computer.lies(folder: String): Set<String>? = try { files().list(folder).files.mapTo(HashSet()) { it.name } }
@@ -107,6 +122,7 @@ internal fun startNamesGone(draft: StartDraft, view: StartView, host: Computer?)
     val scope = rememberCoroutineScope()
     val files = remember(host, of) { ReadOnce<NamedFiles>(scope) }
     LaunchedEffect(files, link) { if (link != null && of != null) files.read { soon -> of.named(ProjectDirectory(host::request), soon) } }
+    KeepsNames(draft, files)
     var gone by remember(draft) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(files.value, aim, link, names) {
         val there = files.value

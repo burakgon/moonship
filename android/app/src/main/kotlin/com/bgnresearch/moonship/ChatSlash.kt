@@ -85,7 +85,34 @@ internal class Slash(
 
         /** The word after "/" that [text] begins with. */
         private fun named(text: String): String? = text.trimStart().takeWhile { !it.isWhitespace() }.takeIf { it.length > 1 && it.startsWith("/") }
-        private fun nameOf(command: JSONObject) = command.optString("name").let { if (it.startsWith("/")) it else "/$it" }
+        fun nameOf(command: JSONObject) = command.optString("name").let { if (it.startsWith("/")) it else "/$it" }
+
+        /** Every command there is by its name, with whether the agent is told of it within a message too: one that it was given by a file is read wherever it stands, by its name. */
+        fun known(agentCommands: List<JSONObject>, agent: String, state: ChatState?): Map<String, Boolean> {
+            val ours = ALL.filter { state != null && it.here(agent, state, agentCommands) }.associate { it.name to false }
+            return ours + agentCommands.map { nameOf(it) to given(it) }.filter { (name, _) -> name.length > 1 && name !in ours && name !in ELSEWHERE }
+        }
+
+        /** Those of Moonship's that are done within a message, their word taken out of it: none that ends or clears something. */
+        private val WITHIN = setOf("/model", "/plan")
+
+        /** What the list offers for a "/" within a message, by the first letters of a name or of a part of it: what the agent was given by files, written there by its name, and what is done at once and
+         * leaves the message as it is. */
+        fun within(agentCommands: List<JSONObject>, agent: String, state: ChatState?, typed: String, words: (Int) -> String): List<Triple<String, String, Slash?>> {
+            val sought = typed.trimStart('/').fileFold()
+            val given = agentCommands.filter(::given).map { Triple(nameOf(it), aboutOf(it), null as Slash?) }.filter { it.first.length > 1 }.distinctBy { it.first }
+            val done = ALL.filter { it.name in WITHIN && state != null && it.here(agent, state, agentCommands) }.map { Triple(it.name, words(it.about), it) }
+            fun begins(name: String) = name.trimStart('/').fileFold().let { bare -> bare.startsWith(sought) to PARTS.findAll(bare).any { bare.startsWith(sought, it.range.last + 1) } }
+            val (first, parts) = (given + done).map { it to begins(it.first) }.filter { (_, near) -> near.first || near.second }.partition { (_, near) -> near.first }
+            return (first + parts).map { it.first }
+        }
+        private val PARTS = Regex("[-_:.]")
+
+        /** What it does, in few words where its agent has such. */
+        fun aboutOf(command: JSONObject): String = command.optString("short").ifBlank { command.optString("about") }
+
+        /** Whether a file of the project, of the person or of a plugin gave the agent this command: a computer of before 0.51 does not tell. */
+        fun given(command: JSONObject) = command.optString("from").let { it == "project" || it == "you" || it.startsWith("plugin") }
 
         /** What the list offers for what was written after "/": Moonship's that the chat has, then the agent's own, those that
          * begin so first, then those that have it inside (their line too, for three letters or more); one name once. Each:
@@ -96,7 +123,7 @@ internal class Slash(
             val theirs = agentCommands.mapNotNull { command ->
                 val name = nameOf(command)
                 if (name.length < 2 || name in ELSEWHERE || ours.any { it.first == name }) null
-                else Triple(name, command.optString("about"), null as Slash?)
+                else Triple(name, aboutOf(command), null as Slash?)
             }.distinctBy { it.first }
             val dimmed = ON_COMPUTER.filter { name -> ours.none { it.first == name } && theirs.none { it.first == name } }
                 .map { Triple(it, COMPUTER_ONLY, null as Slash?) }

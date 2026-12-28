@@ -180,6 +180,7 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
     // Neither a letter that is typed nor a step that is told makes the foot anew, but what becomes of the words by it.
     val card by remember(room) { derivedStateOf { room.card } }
     val saying by remember(room) { derivedStateOf { saying(room) } }
+    KeepsNames(room, session)
     // A line for the shell names its files as that does.
     val found = if (focused && !saying.line && finding == null) suggestions(room, session) else null
     val ended = stood(room.ended)

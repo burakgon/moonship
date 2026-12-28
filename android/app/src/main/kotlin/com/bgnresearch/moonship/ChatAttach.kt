@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
@@ -13,7 +12,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -35,14 +33,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -212,7 +207,7 @@ internal fun ChatEnclosed(room: ChatRoom) {
     val here = writing.editing?.key
     val reading = writing.reading.filter { it.of == here }
     var read by remember(room) { mutableStateOf<ChatFile?>(null) }
-    read?.let { file -> PastedSheet(file, { writing.words(file) }) { read = null } }
+    read?.let { file -> if (file.isPicture) AttachedLook(writing.files, file) { read = null } else PastedSheet(file, { writing.words(file) }) { read = null } }
     if (writing.files.isEmpty() && reading.isEmpty() && writing.quotes.isEmpty() && writing.kept.isEmpty()) return
     val app = LocalContext.current
     EnclosedRow("chat-files") {
@@ -235,17 +230,18 @@ internal fun EnclosedRow(tag: String, content: @Composable () -> Unit) {
     OneRow {
         Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).clip(RoundedCornerShape(CORNER))
             .fades(16.dp, vertical = false, { if (scroll.canScrollBackward) 0f else 1f }, { if (scroll.canScrollForward) 0f else 1f }).horizontalScroll(scroll)
-            .testTag(tag), horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+            .testTag(tag), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) { content() }
     }
 }
 
-/** The files of this phone among them, and those that are still being read. A long text that was pasted can be [read] first. */
+/** The files of this phone among them, and those that are still being read. A picture can be seen whole first, and a long text that was pasted [read]. */
 @Composable
-internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit, read: (ChatFile) -> Unit = {}) {
+internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit, read: (ChatFile) -> Unit) {
     val app = LocalContext.current
     for (file in files)
-        if (file.pasted == null) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Thumb(file) }) { remove(file) }
-        else Enclosed(t(R.string.foot_pasted), linesSaid(file.pasted), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }, Modifier.testTag("pasted-chip"), { read(file) }) { remove(file) }
+        if (file.isPicture) AttachedPicture(file, { read(file) }) { remove(file) }
+        else if (file.pasted == null) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Glyph(G.File, tint = ink.muted, size = 18.dp) }) { remove(file) }
+        else Enclosed(t(R.string.foot_pasted), linesSaid(file.pasted), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }, Modifier.testTag("pasted-chip"), { read(file) }, t(R.string.foot_pasted_open)) { remove(file) }
     for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, remove = null)
 }
 
@@ -259,8 +255,7 @@ private fun named(file: JSONObject) = file.optString("name").ifEmpty { file.optS
 private fun size(app: Context, file: JSONObject) = file.optLong("bytes").takeIf { it > 0 }?.let { Formatter.formatShortFileSize(app, it) }
 
 @Composable
-private fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, modifier: Modifier = Modifier, open: (() -> Unit)? = null, remove: (() -> Unit)?) {
-    val opens = t(R.string.foot_pasted_open)
+internal fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, modifier: Modifier = Modifier, open: (() -> Unit)? = null, opens: String? = null, remove: (() -> Unit)?) {
     Row(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(CORNER)).background(ink.text.copy(alpha = .08f)), verticalAlignment = Alignment.CenterVertically) {
         Row(if (open == null) Modifier else Modifier.heightIn(min = Measure.target).clickable(onClickLabel = opens, role = Role.Button, onClick = open), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { sign() }
@@ -275,23 +270,6 @@ private fun Enclosed(name: String, note: String?, sign: @Composable () -> Unit, 
                 contentAlignment = Alignment.Center) { Glyph(G.X, tint = ink.muted, size = 16.dp) }
         }
     }
-}
-
-/** A picture as itself, small; any other file as a file. One that was chosen before the app ended is read again. */
-@Composable
-private fun Thumb(file: ChatFile) {
-    val picture by produceState(file.image, file) {
-        if (value == null && file.type.startsWith("image/")) value = withContext(Dispatchers.IO) {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.file.path, bounds)
-            var part = 1
-            while (minOf(bounds.outWidth, bounds.outHeight) / (part * 2) >= 160) part *= 2
-            BitmapFactory.decodeFile(file.file.path, BitmapFactory.Options().apply { inSampleSize = part })
-        }
-    }
-    val shown = picture
-    if (shown == null) Glyph(G.File, tint = ink.muted, size = 18.dp)
-    else Image(remember(shown) { shown.asImageBitmap() }, null, Modifier.size(44.dp), contentScale = ContentScale.Crop)
 }
 
 private val CORNER = 14.dp

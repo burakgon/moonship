@@ -415,6 +415,9 @@ internal object Darkroom {
         return read(file, max(1, (max(picture.wide, picture.high) * by).roundToInt()))
     }
 
+    /** Small, as a person's own that goes with their words: so many pixels at its longest side. */
+    suspend fun small(file: File, longest: Int): ImageBitmap? = read(file, longest)
+
     /** To be looked at: whole, but no larger than memory bears. */
     suspend fun large(file: File): ImageBitmap? = read(file, 4096)
 
@@ -439,9 +442,14 @@ internal object Darkroom {
         return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, to, true)
     }
 
+    private fun held(file: File) = try { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } catch (_: Exception) { 1 }
+
+    /** What is wide in its file is high as it was held. */
+    fun lies(file: File) = held(file) in 5..8
+
     /** A photograph stands as it was held. */
     private fun turned(file: File): Matrix = Matrix().apply {
-        when (try { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } catch (_: Exception) { 1 }) {
+        when (held(file)) {
             2 -> setScale(-1f, 1f)
             3 -> setRotate(180f)
             4 -> setScale(1f, -1f)

@@ -71,6 +71,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** The field itself: it is made here and not on the screen, so its words and its caret are there again after a fold. */
     val field = TextFieldState(keep.draft)
     val draft: String get() = this.field.text.toString()
+    /** The files, skills and conversations among them, each drawn as one thing. */
+    val pieces = FieldPieces(this.field)
     /** The field's words as they were last told of: it says a change before it holds it. */
     private var known = keep.draft
     /** The card the field's words were begun under ([ChatAsk.takes]): they are its "don't, do this instead", or the answer to its question,
@@ -251,13 +253,14 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     /** Names a [file] after all that is written, as "@" does. */
-    fun name(file: String) = follow("@$file ")
+    fun name(file: String) = follow(namedAt(file) + " ")
 
     private fun follow(word: String) =
         (draft + (if (draft.isEmpty() || draft.last().isWhitespace()) "" else " ") + word).let { fill(it, it.length) }
 
     private fun edit(change: TextFieldBuffer.() -> Unit) {
         field.edit(change)
+        pieces.put(draft)
         typed(draft)
     }
 
@@ -296,7 +299,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     fun apart() { if (card != null) changed(draft, null) }
 
     private fun show(text: String) {
-        if (draft != text) field.setTextAndPlaceCursorAtEnd(text)
+        if (draft == text) return
+        field.setTextAndPlaceCursorAtEnd(text)
+        pieces.put(text)
     }
 
     private fun changed(now: String, of: String?, runs: Boolean = false) {

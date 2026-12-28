@@ -21,6 +21,8 @@
     <string name="foot_pasted">Pasted text</string>
     <string name="foot_pasted_open">Opens it to be read</string>
     <string name="foot_pasted_words">Turn Into Words</string>
+    <!-- Said by TalkBack for a picture that goes with the words. -->
+    <string name="foot_picture_open">Shows it large</string>
     <plurals name="foot_lines">
         <item quantity="one">1 line</item>
         <item quantity="other">%d lines</item>

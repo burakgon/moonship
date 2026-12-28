@@ -143,7 +143,9 @@ class ChatFootTest {
         assertEquals(Sought(false, 0, 5, "/plan"), sought("/plan split it", 3))
         // Behind the command its words are written.
         assertNull(sought("/plan split it", 9))
-        assertNull(sought("a /plan", 7))
+        assertEquals("one stands within the words too", Sought(false, 2, 7, "/plan", within = true), sought("a /plan", 7))
+        assertEquals(Sought(false, 5, 6, "/", within = true), sought("then\n/", 6))
+        for ((words, caret) in listOf("a /plan" to 5, "a /plan" to 2, "see /usr/lo" to 11, "and/or" to 6, "a / b" to 5)) assertNull(words, sought(words, caret))
         assertNull("in front of it nothing is typed", sought("/plan", 0))
         assertEquals(Sought(true, 0, 1, ""), sought("@", 1))
         assertEquals(Sought(true, 8, 13, "Orb"), sought("Look at @Orbi!", 12)?.copy(to = 13))
@@ -260,9 +262,9 @@ class ChatFootTest {
     @Test fun whatIsChosenTakesThePlaceOfTheWordAndTheCaretStandsBehindIt() {
         assertEquals("/plan " to 6, inPlace("/pla", sought("/pla", 4)!!, "/plan"))
         assertEquals("/plan split it" to 6, inPlace("/pl split it", sought("/pl split it", 3)!!, "/plan"))
-        assertEquals("Look at @app/Row.kt " to 20, inPlace("Look at @ro", sought("Look at @ro", 11)!!, "app/Row.kt"))
-        assertEquals("Look at @app/Row.kt first" to 20, inPlace("Look at @ro first", sought("Look at @ro first", 11)!!, "app/Row.kt"))
-        assertEquals("in its own line", "Look at @app/Row.kt \nand say" to 20, inPlace("Look at @ro\nand say", sought("Look at @ro\nand say", 11)!!, "app/Row.kt"))
+        assertEquals("Look at @app/Row.kt " to 20, inPlace("Look at @ro", sought("Look at @ro", 11)!!, "@app/Row.kt"))
+        assertEquals("Look at @app/Row.kt first" to 20, inPlace("Look at @ro first", sought("Look at @ro first", 11)!!, "@app/Row.kt"))
+        assertEquals("in its own line", "Look at @app/Row.kt \nand say" to 20, inPlace("Look at @ro\nand say", sought("Look at @ro\nand say", 11)!!, "@app/Row.kt"))
     }
 
     // Through a chat's own line, as the app gets them.

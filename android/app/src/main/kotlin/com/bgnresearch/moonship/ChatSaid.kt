@@ -102,8 +102,8 @@ internal fun quotesOf(message: String): SaidQuotes? {
     }, message.substring(at))
 }
 
-/** The words of a message as its bubble has them: what it quotes stands over that. */
-internal val ChatItem.ownWords: String get() = quotesOf(text)?.own ?: text
+/** The words of a message as its bubble has them: what it quotes stands over that, and what it calls by its name has that alone. */
+internal val ChatItem.ownWords: String get() = namesAlone(quotesOf(text)?.own ?: text)
 
 /** What is quoted to reply to something that was said: its first lines with words. */
 internal fun replyTo(text: String): String {

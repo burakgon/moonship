@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatPipe
@@ -178,6 +179,17 @@ class ChatPicturesTest {
         until { !other.exists() }
         assertEquals(listOf<Byte>(1, 2), own.readBytes().toList())
         job.cancel()
+    }
+
+    @Test fun oneThatGoesAlongIsAsWideAsItIsWithinBounds() {
+        assertEquals(64.dp, attachedWidth(0, 0, 64.dp))
+        assertEquals("a photo", 85.dp, attachedWidth(4_000, 3_000, 64.dp).value.toInt().dp)
+        assertEquals("a long page is cut", 48.dp, attachedWidth(1_080, 24_000, 64.dp))
+        assertEquals("and so is a wide one", 96.dp, attachedWidth(5_120, 400, 64.dp))
+        val file = folder.newFile()
+        assertTrue(ChatFile("shot.png", "image/png", 1, file).isPicture)
+        assertFalse(ChatFile("notes.pdf", "application/pdf", 1, file).isPicture)
+        assertFalse(ChatFile(ChatPasted.NAME, "text/plain", 1, file, pasted = 60).isPicture)
     }
 
     @Test fun aHeavyOneComesOnceItIsPressed() = runBlocking {

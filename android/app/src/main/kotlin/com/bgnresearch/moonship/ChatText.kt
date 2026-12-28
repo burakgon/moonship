@@ -124,7 +124,7 @@ private val CODE_ROOM = SpanStyle(letterSpacing = androidx.compose.ui.unit.TextU
 
 /** Where the text [from] a letter [to] another stands, line by line: by its letters, as a place at the end of a line is that of the next one's beginning
  * where the line breaks within a word ("../" and under it "server/README.md"). */
-private fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
+internal fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
     if (to <= from || to > layoutInput.text.length) return emptyList()
     return (getLineForOffset(from)..getLineForOffset(to - 1)).mapNotNull { line ->
         val start = maxOf(from, getLineStart(line))

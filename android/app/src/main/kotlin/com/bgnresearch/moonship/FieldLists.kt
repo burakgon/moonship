@@ -207,6 +207,16 @@ internal object FieldLists {
     /** Whether what is written at [at] is code: its line lies between two rows of ticks, or of tildes, or after one that nothing closes yet. */
     fun inCode(text: String, at: Int): Boolean {
         if ("```" !in text && "~~~" !in text) return false
+        var code = false
+        lines(text) { _, end, here ->
+            if (at <= end) code = here
+            at > end
+        }
+        return code
+    }
+
+    /** Each line of [text], where it begins, where it ends, and whether it is code, as long as [goes] says so. The rows that open and close a block are none of it. */
+    fun lines(text: String, goes: (Int, Int, Boolean) -> Boolean) {
         var open: Row? = null
         var item = 0
         var start = 0
@@ -220,10 +230,10 @@ internal object FieldLists {
             if (here != null && code) {
                 val bare = line.trim(' ', '\t').let { words -> row(words)?.takeIf { it.second == words.length } }
                 val closes = bare != null && bare.first == here.sign && bare.second >= here.long && setIn <= maxOf(here.column, here.item + 3)
-                if (at <= end) return !closes
+                if (!goes(start, end, !closes)) return
                 if (closes) open = null
             } else {
-                if (at <= end) return false
+                if (!goes(start, end, false)) return
                 // It may stand behind the sign of an item.
                 val there = item(line)?.column
                 var words = line.trimStart(' ', '\t')
@@ -237,7 +247,7 @@ internal object FieldLists {
                 open = row(words)?.takeIf { (sign, long) -> column < item + 4 && !(sign == '`' && '`' in words.drop(long)) }?.let { (sign, long) -> Row(sign, long, column, item) }
             }
             start = end + 1
-            if (start > text.length) return false
+            if (start > text.length) return
         }
     }
 }
@@ -253,6 +263,8 @@ internal fun TextFieldBuffer.goOnInList() {
     val (before, head) = was.substring(0, was.length - behind) to now.substring(0, caret - 1)
     val same = before.commonPrefixWith(head).length
     if (before.drop(same).any(Char::isWhitespace) || head.drop(same).any(Char::isWhitespace)) return
+    // Where no word stood before the caret a keyboard has none to mend: a whole word that comes with its break was pasted.
+    if (head.length > same && (before.length == same && before.lastOrNull()?.isWhitespace() != false)) return
     val edit = FieldLists.goesOn(head + now.substring(caret), caret - 1) ?: return
     replace(edit.from, edit.to + 1, edit.text)
     selection = TextRange(edit.caret)

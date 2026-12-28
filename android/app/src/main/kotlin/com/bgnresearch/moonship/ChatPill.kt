@@ -65,10 +65,11 @@ internal fun PillHint(hints: List<String>) {
  * the same and keeps its keyboard. [hints] say what it is for while it is empty, the longest first; [brief], the shortest of them is enough where the word beside
  * who answers needs the room, and that word has none where the field says [more] in their place; [typing] while the keyboard is up for it; [share] is what of the
  * window over the keyboard its words may take. A button that says its name leaves the words no room beside it: they stand over the controls then, [under] which these are.
- * So they do while somebody talks: [listens] has the width between "+" and the button then. */
+ * So they do while somebody talks: [listens] has the width between "+" and the button then. The words are measured as they are drawn, with the [pieces] among them. */
 @Composable
 internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolean, modifier: Modifier, brief: Boolean = false, more: Boolean = false, files: @Composable () -> Unit, add: @Composable () -> Unit,
     who: @Composable () -> Unit = {}, talk: @Composable () -> Unit = {}, listens: (@Composable () -> Unit)? = null, act: @Composable () -> Unit, share: Float = SHARE, under: Boolean = false,
+    pieces: FieldPieces? = null,
     words: @Composable () -> Unit) {
     val measurer = rememberTextMeasurer()
     val window = LocalWindowInfo.current.containerSize.height
@@ -86,6 +87,7 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
         val end = button?.width ?: Measure.margin.roundToPx()
         val start = plus?.width ?: Measure.margin.roundToPx()
         val text = field.text
+        val drawn = pieces?.drawn() ?: text.toString()
         val line = Type.body.lineHeight.toPx()
         val around = AROUND.toPx() * 2
         val hinted = if (text.isEmpty()) widths(measurer, hints, least = true) else emptyList()
@@ -93,7 +95,7 @@ internal fun ChatPill(field: TextFieldState, hints: List<String>, typing: Boolea
             room <= 0 -> MANY
             text.isEmpty() -> if (hinted.any { it <= room }) 1 else 2
             text.length > LONG -> MANY
-            else -> measurer.measure(text.toString(), Type.body, constraints = Constraints(maxWidth = room)).lineCount
+            else -> measurer.measure(drawn, Type.body, constraints = Constraints(maxWidth = room)).lineCount
         }
         val wide = width >= WIDE.toPx()
         // Without its mode's word it is one touch target. What the agent proposes is read before who that is.

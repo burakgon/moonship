@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="piece_talk_gone">Bu konuşma artık orada değil.</string>
+    <string name="piece_no_computer">Bu telefonda o adda bir bilgisayar yok.</string>
+</resources>

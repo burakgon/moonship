@@ -16,6 +16,7 @@
     <string name="foot_pasted">Yapıştırılan metin</string>
     <string name="foot_pasted_open">Okumak için açar</string>
     <string name="foot_pasted_words">Metne Çevir</string>
+    <string name="foot_picture_open">Büyük gösterir</string>
     <plurals name="foot_lines">
         <item quantity="one">1 satır</item>
         <item quantity="other">%d satır</item>

@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.content.Context
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -127,6 +128,8 @@ internal class StartDraft(
     val field = TextFieldState(ask.words)
     // In a getter the bare name would be the property's own field.
     val words: String get() = this.field.text.toString()
+    /** The files and conversations among them, each drawn as one thing. */
+    val pieces = FieldPieces(this.field)
     /** Talking into it instead of typing. */
     val talk = Talk(field, scope)
     var files by mutableStateOf(ask.files)
@@ -202,16 +205,21 @@ internal class StartDraft(
 
     // The words and their files.
 
-    override fun insert(words: String) = field.edit {
+    override fun insert(words: String) = edit {
         val at = selection.min
         replace(at, selection.max, words)
         selection = TextRange(at + words.length)
     }
 
     /** Other words stand in the field, and the caret in them. */
-    fun write(words: String, caret: Int = words.length) = field.edit {
+    fun write(words: String, caret: Int = words.length) = edit {
         replace(0, length, words)
         selection = TextRange(caret)
+    }
+
+    private fun edit(change: TextFieldBuffer.() -> Unit) {
+        this.field.edit(change)
+        pieces.put(words)
     }
 
     /** The words were taken out of the field, by whichever way: those files that were missed for them are missed no more. */
@@ -702,4 +710,4 @@ internal class StartDrafts(private val shelf: StartShelf, private val folder: Fi
 }
 
 /** Puts [words] where nothing is written yet: those a person typed in the app of before, in its one field for all projects. */
-internal fun StartDraft.begin(words: String) { if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(words) }
+internal fun StartDraft.begin(words: String) { if (field.text.isEmpty()) write(words) }

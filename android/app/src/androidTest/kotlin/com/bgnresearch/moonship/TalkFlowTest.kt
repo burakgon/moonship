@@ -71,7 +71,8 @@ internal class TalkFlowTest {
         stage.tap("chat-send")
         assertEquals("it waits for the last words", 1, ear.finished)
         assertTrue(stage.chat.heard("send").isEmpty())
-        stage.shows("ends")
+        // One look: the last words are waited for some seconds, and no longer.
+        stage.shows("ends", ChatStage.Look())
         stage.main { ear.hears("Take the parser apart, and give each part a test of its own. Then run them all."); ear.hears(Heard.Ended) }
         ui.waitUntil("it is sent", 5_000) { stage.chat.heard("send").isNotEmpty() }
         assertEquals("Take the parser apart, and give each part a test of its own. Then run them all.", stage.chat.heard("send").single().getString("text"))
