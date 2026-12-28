@@ -271,7 +271,9 @@ impl Talk {
                     let why = self.conv.held().unwrap_or_default();
                     let count = self.queued().len();
                     let words = format!("{why} {count} waiting.");
-                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: &["Clear All", "Resume"], boxed: true };
+                    // The key that does it with nothing written, behind it.
+                    let resume = if self.goes_on().is_some() { format!("Resume {}", self.send_sign()) } else { "Resume".to_owned() };
+                    let n = Notice { tone: Tone::Warn, icon: Some(Icon::Warn), words: &words, buttons: &["Clear All", &resume], boxed: true };
                     let laid = page::notice_at(r, &n, scale);
                     let lit = Lit::hover(match self.dock_hover {
                         Some(Press::ClearAll) => Some(Part::NoticeButton(0)),

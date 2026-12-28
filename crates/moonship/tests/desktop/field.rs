@@ -3,7 +3,7 @@
 //! sends knows whether it stands in one of them.
 use super::send_key::set;
 use super::starting::{new_card, orbit, words};
-use super::talking::{COMMAND, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
+use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
 use super::*;
 
 const RETURN: u16 = 0x24;
@@ -293,4 +293,93 @@ fn a_message_goes_by_itself_once_its_file_got_there_after_all() {
     app.click("talk-dock try-file-0");
     until(|| said_so(&host, &id, "Add these up"));
     until(|| composer(&mut app).is_empty() && waits_for(&app.scene()).is_none());
+}
+
+/// Return with ⌥ and ⌘ sends and leads on to the conversation that waits for
+/// the person; where none does it sends, and stays.
+#[test]
+fn one_key_sends_and_leads_on_to_who_waits() {
+    let host = Client::new();
+    let other = agent_in(&host, "Atlas", &[("idle", "Ready", "First look"), ("blocked:kind=question", "Which port?", "First look")]);
+    let id = play(&host, RESTS);
+    host.ok(&["focus", &id]);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    until(|| agent_row(&mut app, &format!("local.{other}")).is_some());
+    app.ask("commit Mend the parser");
+    enter(&mut app, HELD | OPTION);
+    until(|| composer(&mut app).is_empty() && said_so(&host, &id, "Mend the parser"));
+    app.still();
+    assert!(app.scene().contains(&format!("\npane {id} ")), "{}", app.scene());
+    host.ok(&["write", &other, "\r"]);
+    agent_reads(&mut app, &format!("local.{other}"), "waiting back now First look | Which port?");
+    // Nothing went, so nothing moves.
+    enter(&mut app, HELD | OPTION);
+    app.still();
+    assert!(app.scene().contains(&format!("\npane {id} ")), "{}", app.scene());
+    app.ask("commit and the lexer");
+    enter(&mut app, HELD | OPTION);
+    see(&mut app, &format!("\npane {other} "));
+    until(|| said_so(&host, &id, "and the lexer"));
+}
+
+/// With nothing written the key that sends goes on with a turn that broke
+/// off, as its button does, and once.
+#[test]
+fn return_with_nothing_written_goes_on_with_a_turn_that_broke_off() {
+    let host = Client::new();
+    let id = play(&host, &RESTS.replace(r#""end":"done""#, r#""end":"failed""#));
+    let mut app = open(&host);
+    app.ask("focus in");
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-note-button ") && line.ends_with(" Continue")));
+    enter(&mut app, 0);
+    enter(&mut app, 0);
+    const GO_ON: &str = "Go on where you left off. Check first whether your last step was done, so that it is not done twice.";
+    until(|| said_so(&host, &id, GO_ON));
+    app.still();
+    assert_eq!(host.ok(&["chat", "read", &id, "--json"]).matches(GO_ON).count(), 1);
+}
+
+/// And it sends what is held since the turn before it failed.
+#[test]
+fn return_with_nothing_written_sends_what_is_held() {
+    let host = Client::new();
+    set(&host, "return-while-working = waits\n");
+    let id = play(&host, &RUNNING.replace(r#"{"after":60000,"set":[{"id":"i4","kind":"text","turn":"i2","text":"Done."}]}"#, r#"{"after":6000,"end":"failed"}"#));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    app.ask("commit Then the numbers");
+    enter(&mut app, 0);
+    let waits = || host.ok(&["chat", "read", &id, "--json"]).lines().any(|line| line.contains(r#""text":"Then the numbers""#) && line.contains(r#""state":"waiting""#));
+    until(waits);
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-dock go ")));
+    assert!(waits());
+    enter(&mut app, 0);
+    until(|| said_so(&host, &id, "Then the numbers") && !waits());
+}
+
+/// Where Return is for one line: it sends one, is a new line in a message
+/// that has more, and ⌘Return sends that; and it allows nothing by either.
+#[test]
+fn return_sends_one_line_and_is_a_new_line_in_a_longer_message() {
+    let host = Client::new();
+    set(&host, "send-with = return-for-one-line\n");
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("commit Mend the parser");
+    enter(&mut app, 0);
+    until(|| composer(&mut app).is_empty() && said_so(&host, &id, "Mend the parser"));
+    app.ask("commit Then");
+    enter(&mut app, SHIFT);
+    app.ask("commit the lexer");
+    enter(&mut app, 0);
+    app.ask("commit and the notes");
+    until(|| composer(&mut app) == "Then⏎the lexer⏎and the notes");
+    assert!(!said_so(&host, &id, "Then\\nthe lexer"));
+    enter(&mut app, HELD);
+    until(|| composer(&mut app).is_empty() && said_so(&host, &id, "Then\\nthe lexer\\nand the notes"));
 }

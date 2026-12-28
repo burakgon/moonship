@@ -64,6 +64,7 @@ mod preview;
 mod printed;
 mod question;
 mod ran;
+mod return_key;
 mod reading;
 pub(crate) mod under;
 mod queue;
@@ -87,7 +88,7 @@ mod work;
 mod writing;
 pub(crate) mod panels;
 
-pub(super) use sending::{held_in, key_named, key_signed, send_held, send_key, sends, set_send_held};
+pub(super) use sending::{held_in, key_named, key_signed, send_held, send_key, send_with, sends, set_send_with};
 #[cfg(test)]
 pub(super) use sending::ByCommandReturn;
 #[cfg(test)]
@@ -853,7 +854,8 @@ impl Talks {
                             (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
                             (Some(composer::Press::Send), _) => {
                                 let held = held_in(talk.field());
-                                Some(format!("Send ({})", if cfg!(target_os = "linux") { key_named(held) } else { key_signed(held) }))
+                                let (key, onward) = if cfg!(target_os = "linux") { (key_named(held), "Ctrl+Alt+Return") } else { (key_signed(held), "⌥⌘↩") };
+                                Some(format!("Send ({key}), or send and go to the next waiting agent ({onward})"))
                             }
                             (Some(composer::Press::Said), _) => talk.composer.said_in().map(|file| format!("Open {file} (→)")),
                             (Some(composer::Press::Stop), _) => Some(if talk.folded() { "Stop" } else { "Stop (Esc)" }.to_owned()),
@@ -865,7 +867,7 @@ impl Talks {
                             (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::Unquote(_)), _) => Some("Remove this quote".to_owned()),
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
-                            (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
+                            (Some(composer::Press::SendAll), _) => Some(talk.sends_all().to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;

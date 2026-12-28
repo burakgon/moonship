@@ -14,11 +14,12 @@ use super::composer::{Drag, Press};
 use super::feed::line_text;
 use super::text;
 use super::view::{Frame, Talk};
+use crate::chat::js::J;
 use crate::app::{
     card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
-    look,
+    look::{self, State},
     page,
     renderer::{Align, Mark},
     sidebar::Rect,
@@ -41,18 +42,22 @@ const HEADER_GAP: f64 = 4.;
 const BUBBLE: f64 = 42.;
 const GAP: f64 = 8.;
 const ACTS: f64 = 38.;
-const ACTS_LINE: f64 = 26.;
+const ACTS_LINE: f64 = 30.;
 /// A row of the two folders of one that was written for another.
 const FOLDERS: f64 = 20.;
 const MORE: f64 = 28.;
-/// Between two of the words under a message, in points.
-const ACTS_APART: f64 = 16.;
+/// How high what can be done with a message is, as every small button, and
+/// the room between two of them, in points.
+const ACT: f64 = 24.;
+const ACTS_APART: f64 = 6.;
 /// The line under all of them that says what they wait for, and the room
 /// over it.
 const ENDS: f64 = 24.;
 const ENDS_GAP: f64 = 14.;
 /// Said there while nothing of the queue goes for the one in the field.
 const FOR_IT: &str = "Waits for the one you are changing.";
+/// In a chat's `can`: all that waits can go as one message (0.51).
+const TOGETHER: &str = "together";
 /// A quote's chip, and the widest it is.
 const QUOTE: f64 = 44.;
 const QUOTE_WIDEST: f64 = 340.;
@@ -329,6 +334,29 @@ impl Talk {
         TOP + if self.slot_header(queued) { HEADER + HEADER_GAP } else { 0. } + each.sum::<f64>() + shown.saturating_sub(1) as f64 * GAP + if more { MORE } else { 0. } + if self.waits_for_it() { ENDS_GAP + ENDS } else { 0. }
     }
 
+    /// Sends all that waits, now: as one message where the chat's program can
+    /// (0.51), each under the one before it, so that the agent answers the
+    /// whole of it once; else one after the other.
+    pub(super) fn send_all(&mut self) {
+        if self.can(TOGETHER) {
+            if !self.asked.iter().any(|(_, asked)| asked.str("do") == Some("go")) {
+                self.ask(J::obj().with("do", "go").with("as", "one"));
+            }
+        } else {
+            for (id, _) in self.queued() {
+                if !self.asked_about(&id, &["drop", "edit", "now"]) {
+                    self.ask(J::obj().with("do", "now").with("id", id));
+                }
+            }
+        }
+        self.follow_end();
+    }
+
+    /// What a press on Send All Now does, for its tip.
+    pub fn sends_all(&self) -> &'static str {
+        if self.can(TOGETHER) { "Send all that waits now, as one message" } else { "Send every waiting message now, in their order" }
+    }
+
     fn can_steer(&self) -> bool {
         self.conv.state.arr("can").iter().any(|c| c.as_str() == Some("steer"))
     }
@@ -400,13 +428,9 @@ impl Talk {
         if self.slot_header(queued) {
             let line = Rect { x: column.x, y, width: column.width, height: px(HEADER) };
             let all = "Send All Now";
-            let aw = px(text::wide(Style::Message, all));
-            let b = Rect { x: right - aw - px(6.), y: line.y - px(3.), width: aw + px(12.), height: line.height + px(6.) };
-            let on = hover == Some(Press::SendAll);
-            if on {
-                p.fill(b, 6., tint(c.label, 0x10));
-            }
-            p.text(Rect { x: b.x + px(6.), width: aw + 2, ..line }, all, Style::Message, Align::Start, if on { c.label } else { c.secondary });
+            let aw = look::small_wide(all, scale);
+            let b = Rect { x: right - aw, y: line.y + (line.height - px(ACT)) / 2, width: aw, height: px(ACT) };
+            look::small(p, b, all, State::hover(hover == Some(Press::SendAll)), t);
             slot.hits.push((Press::SendAll, b));
             let count = format!("{queued} waiting");
             let cw = px(text::wide(Style::Message, &count));
@@ -511,11 +535,11 @@ impl Talk {
                 if !under {
                     lines.truncate(1);
                 }
-                let mut line = if under { Rect { x: column.x, y: y + px(9.), width: column.width, height: px(20.) } } else { Rect { x: column.x, y: home.y + (home.height - px(20.)) / 2, width: column.width, height: px(20.) } };
+                let mut line = Rect { x: column.x, y: if under { y + px(8.) } else { home.y + (home.height - px(ACT)) / 2 }, width: column.width, height: px(ACT) };
                 if !under && !beside {
                     p.fill(Rect { x: column.x, y: line.y - px(4.), width: column.width - px(arrow), height: line.height + px(8.) }, 6., tint(t.background, 0xff));
                 }
-                let start = if under || !beside { right - px(2.) - px(arrow) } else { home.x - px(10.) };
+                let start = if under || !beside { right - px(arrow) } else { home.x - px(10.) };
                 let (mut far, mut last) = (start, (start, line));
                 for acts in &lines {
                     let mut at = start;
@@ -525,15 +549,11 @@ impl Talk {
                             "Send Now" | "Send" => Press::SendNow(id.to_owned()),
                             _ => Press::Unqueue(id.to_owned()),
                         };
-                        let w = px(text::wide(Style::Message, words));
-                        let b = Rect { x: at - w - px(6.), y: line.y - px(3.), width: w + px(12.), height: line.height + px(6.) };
-                        let on = hover.as_ref() == Some(&press) && !asked;
-                        if on {
-                            p.fill(b, 6., tint(c.label, 0x10));
-                        }
-                        p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else if asked { c.tertiary } else { c.secondary });
+                        let w = look::small_wide(words, scale);
+                        let b = Rect { x: at - w, width: w, ..line };
+                        look::small(p, b, words, State::hover(hover.as_ref() == Some(&press)).off(asked), t);
                         slot.hits.push((press, b));
-                        at = b.x + px(6.) - px(ACTS_APART);
+                        at = b.x - px(ACTS_APART);
                     }
                     far = far.min(at);
                     last = (at, line);
@@ -550,6 +570,7 @@ impl Talk {
                 }
                 let why = why.filter(|_| folders.is_empty());
                 let (at, line) = last;
+                let at = at - px(4.);
                 let room = at - line.x;
                 if let Some(why) = why.filter(|_| under && room > px(60.)) {
                     let why = page::cut(Style::Message, &why, room, scale);
@@ -581,13 +602,9 @@ impl Talk {
             };
             let line = Rect { x: column.x, y: y + px(8.), width: column.width, height: px(MORE - 8.) };
             let words = if self.composer.queue_open { "Show Fewer" } else { "Show All" };
-            let w = px(text::wide(Style::Message, words));
-            let b = Rect { x: right - w - px(6.), y: line.y - px(3.), width: w + px(12.), height: line.height + px(6.) };
-            let on = hover == Some(Press::MoreQueued);
-            if on {
-                p.fill(b, 6., tint(c.label, 0x10));
-            }
-            p.text(Rect { x: b.x + px(6.), width: w + 2, ..line }, words, Style::Message, Align::Start, if on { c.label } else { c.secondary });
+            let w = look::small_wide(words, scale);
+            let b = Rect { x: right - w, y: line.y + (line.height - px(ACT)) / 2, width: w, height: px(ACT) };
+            look::small(p, b, words, State::hover(hover == Some(Press::MoreQueued)), t);
             slot.hits.push((Press::MoreQueued, b));
             if !more.is_empty() {
                 let mw = px(text::wide(Style::Message, &more));
@@ -639,7 +656,12 @@ fn rows_of(words: &str, room: f64) -> Vec<String> {
 
 /// How wide what can be done with a message is on one line, in points.
 fn acts_wide(acts: &[&str]) -> f64 {
-    acts.iter().map(|w| text::wide(Style::Message, w) + ACTS_APART).sum::<f64>() - ACTS_APART + 8.
+    acts.iter().map(|words| act_wide(words) + ACTS_APART).sum::<f64>() - ACTS_APART
+}
+
+/// How wide the button for one of these is, in points.
+fn act_wide(words: &str) -> f64 {
+    f64::from(look::small_wide(words, 1.))
 }
 
 /// How wide a message that waits gets in a column, in points: beside another
@@ -656,8 +678,8 @@ fn act_lines(acts: &[&'static str], width: f64) -> Vec<Vec<&'static str>> {
     let mut lines: Vec<Vec<&str>> = vec![];
     let mut used = 0.;
     for &words in acts {
-        let wide = text::wide(Style::Message, words);
-        if lines.is_empty() || used + wide + 8. > width {
+        let wide = act_wide(words);
+        if lines.is_empty() || used + wide > width {
             lines.push(vec![]);
             used = 0.;
         }
@@ -888,15 +910,33 @@ mod tests {
         assert_eq!([widest(1000., 100.), widest(500., 200.), widest(260., 200.)], [800., 288., 208.]);
         let all = ["Don’t Send", "Edit", "Send Now"];
         assert_eq!(act_lines(&all, 400.), [all.to_vec()]);
-        assert_eq!(act_lines(&all, 150.), [vec!["Don’t Send", "Edit"], vec!["Send Now"]]);
-        for width in (80..400).step_by(9).map(f64::from) {
+        assert_eq!(act_lines(&all, 160.), [vec!["Don’t Send", "Edit"], vec!["Send Now"]]);
+        for width in (90..400).step_by(9).map(f64::from) {
             let lines = act_lines(&all, width);
             assert_eq!(lines.concat(), all, "{width}");
             for line in &lines {
-                let used = line.iter().map(|words| text::wide(Style::Message, words)).sum::<f64>() + ACTS_APART * (line.len() - 1) as f64;
-                assert!(used + 8. <= width, "{width}: {line:?}");
+                assert!(acts_wide(line) <= width, "{width}: {line:?}");
             }
         }
+    }
+
+    /// All that waits goes as one message where the chat's program makes one
+    /// of it, asked for once however often it is pressed; else one by one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn all_that_waits_is_sent_as_one_message_where_the_program_can() {
+        use super::super::asking::tests::heard::{chat, hears};
+        let sent = |can: &str| {
+            let mut talk = chat();
+            let waits = |id: &str| format!(r#"{{"id":"{id}","kind":"user","text":"Look at {id}","state":"waiting"}}"#);
+            hears(&mut talk, &[format!(r#"{{"set":[{},{}]}}"#, waits("w1"), waits("w2")), format!(r#"{{"state":{{"can":{can},"queue":["w1","w2"]}}}}"#)]);
+            talk.send_all();
+            talk.send_all();
+            let asked: Vec<String> = talk.asked.iter().map(|(_, asked)| format!("{} {}", asked.str("do").unwrap_or_default(), asked.str("as").or(asked.str("id")).unwrap_or_default())).collect();
+            (asked, talk.sends_all())
+        };
+        assert_eq!(sent(r#"["queue","steer","together"]"#), (vec!["go one".to_owned()], "Send all that waits now, as one message"));
+        assert_eq!(sent(r#"["queue","steer"]"#), (vec!["now w1".to_owned(), "now w2".to_owned()], "Send every waiting message now, in their order"));
     }
 
     #[test]

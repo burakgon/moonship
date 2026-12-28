@@ -7,6 +7,7 @@
 
 use super::shortcuts::{self, Chord, Keymap};
 use super::voice::{self, KeyMode};
+use crate::settings::SendWith;
 use desktop::window::Key as Pressed;
 use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
 
@@ -53,15 +54,15 @@ pub struct Row {
     /// What the place's handler asks for, where it reads the table.
     pub act: &'static str,
     pub over: Over,
-    /// Whether it is so only while ⌘Return sends what is written in a chat,
-    /// or only while Return does, as Settings say.
-    pub held: Option<bool>,
+    /// What sends what is written in a chat, as Settings say, where it is so
+    /// only with that.
+    pub with: Option<&'static [SendWith]>,
     /// The ways of the talk key it is so by, of a key for talking.
     pub talks: Option<&'static [KeyMode]>,
 }
 
 const fn row(mac: &'static [K], does: &'static str) -> Row {
-    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No, held: None, talks: None }
+    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No, with: None, talks: None }
 }
 
 impl Row {
@@ -91,12 +92,17 @@ impl Row {
     }
     /// Only while Return sends.
     const fn return_sends(mut self) -> Row {
-        self.held = Some(false);
+        self.with = Some(&[SendWith::Return, SendWith::OneLine]);
         self
     }
     /// Only while ⌘Return sends.
     const fn command_return_sends(mut self) -> Row {
-        self.held = Some(true);
+        self.with = Some(&[SendWith::Held]);
+        self
+    }
+    /// Only while Return sends one line alone.
+    const fn one_line_sends(mut self) -> Row {
+        self.with = Some(&[SendWith::OneLine]);
         self
     }
 
@@ -114,7 +120,7 @@ impl Row {
             let known = voice::known();
             known.possible && ways.contains(&known.key) && (self.over == Over::No || voice::holds())
         };
-        self.held.is_none_or(|held| held == super::talk::send_held()) && self.talks.is_none_or(talks)
+        self.with.is_none_or(|with| with.contains(&super::talk::send_with())) && self.talks.is_none_or(talks)
     }
 
     /// The keys on this computer, as a menu names them: none where it has
@@ -266,6 +272,11 @@ pub static PLACES: [Place; 36] = [
             row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl().return_sends(),
             row(&[k(RETURN, COMMAND)], "Send; while the agent works, wait its turn or go at once, as Settings say").ctrl().command_return_sends(),
             row(&[RET, k(RETURN, SHIFT)], "Begin a new line").command_return_sends(),
+            row(&[k(RETURN, COMMAND | OPTION)], "Send, and go to the next waiting agent").ctrl(),
+            row(&[RET], "Send what is held, or go on with a turn that broke off").when("with nothing written").return_sends(),
+            row(&[k(RETURN, COMMAND)], "Send what is held, or go on with a turn that broke off").when("with nothing written").ctrl().command_return_sends(),
+            row(&[RET], "Begin a new line").when("with more than one line written").one_line_sends(),
+            row(&[k(RETURN, COMMAND)], "Send").when("with more than one line written").ctrl().one_line_sends(),
             row(&[RET], "Begin a line of code; behind ```, a block").when("in a block of code").return_sends(),
             row(&[k(RETURN, COMMAND)], "Send").when("in a block of code").ctrl().return_sends(),
             row(&TABS, "Set an item or a line of code in, or out").when("in a list or a block of code"),

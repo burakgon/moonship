@@ -79,9 +79,34 @@ pub const CHAT_TEXT_SIZES: std::ops::RangeInclusive<u8> = 11..=20;
 /// file brought from the other is read too.
 const HELD_RETURN: [&str; 2] = if cfg!(target_os = "linux") { ["control-return", "command-return"] } else { ["command-return", "control-return"] };
 
-/// The name the settings give the key that sends what is written in a chat.
-pub fn send_with_name(held: bool) -> &'static str {
-    if held { HELD_RETURN[0] } else { "return" }
+/// What sends what is written in a chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SendWith {
+    /// Return.
+    #[default]
+    Return,
+    /// ⌘Return, and Return is a new line.
+    Held,
+    /// Return while one line is written; once there are more it is a new line,
+    /// and ⌘Return sends.
+    OneLine,
+}
+
+impl SendWith {
+    pub const ALL: [SendWith; 3] = [SendWith::Return, SendWith::Held, SendWith::OneLine];
+
+    /// Its name in the settings.
+    pub fn word(self) -> &'static str {
+        match self {
+            SendWith::Return => "return",
+            SendWith::Held => HELD_RETURN[0],
+            SendWith::OneLine => "return-for-one-line",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<SendWith> {
+        SendWith::ALL.into_iter().find(|with| with.word() == word).or_else(|| HELD_RETURN.contains(&word).then_some(SendWith::Held))
+    }
 }
 
 /// The words of the named rows under the list, in their order, as the
@@ -193,9 +218,8 @@ pub struct Settings {
     /// How large a chat's words are, in points: all of the chat grows with
     /// them, its column too.
     pub chat_text_size: u8,
-    /// Whether ⌘Return sends what is written in a chat, and Return is a new
-    /// line there; else Return sends.
-    pub send_held: bool,
+    /// What sends what is written in a chat.
+    pub send_with: SendWith,
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
@@ -249,7 +273,7 @@ impl Default for Settings {
             new_work_place: String::new(),
             chat_width: 720.,
             chat_text_size: 14,
-            send_held: false,
+            send_with: SendWith::Return,
             return_waits: false,
             keybinds: Vec::new(),
             ghostty_keys: false,
@@ -456,11 +480,10 @@ impl Settings {
                 self.chat_text_size = value.parse().ok().filter(|size| CHAT_TEXT_SIZES.contains(size)).ok_or_else(|| format!("chat-text-size is a whole number of points from {least} to {most}, not {value:?}"))?;
             }
             "send-with" => {
-                self.send_held = match value {
-                    "return" => false,
-                    _ if HELD_RETURN.contains(&value) => true,
-                    _ => return Err(format!("send-with is return or {}, not {value:?}", HELD_RETURN[0])),
-                };
+                self.send_with = SendWith::named(value).ok_or_else(|| {
+                    let [first, second, third] = SendWith::ALL.map(SendWith::word);
+                    format!("send-with is {first}, {second} or {third}, not {value:?}")
+                })?;
             }
             "return-while-working" => {
                 self.return_waits = match value {
@@ -516,7 +539,7 @@ impl Settings {
             "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
             "chat-width" => self.chat_width = now.chat_width,
             "chat-text-size" => self.chat_text_size = now.chat_text_size,
-            "send-with" => self.send_held = now.send_held,
+            "send-with" => self.send_with = now.send_with,
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
@@ -562,7 +585,7 @@ impl fmt::Display for Settings {
         if self.new_work_place.is_empty() { writeln!(f, "new-work-place =")?; } else { writeln!(f, "new-work-place = {}", self.new_work_place)?; }
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
         writeln!(f, "chat-text-size = {}", self.chat_text_size)?;
-        writeln!(f, "send-with = {}", send_with_name(self.send_held))?;
+        writeln!(f, "send-with = {}", self.send_with.word())?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
         write!(f, "{}", self.rings)?;
@@ -1141,18 +1164,21 @@ mod tests {
 
     #[test]
     fn return_sends_until_it_is_set_to_need_command_held() {
-        assert!(!Settings::default().send_held);
+        assert_eq!(Settings::default().send_with, SendWith::Return);
         assert!(Settings::default().to_string().contains("\nsend-with = return\n"));
         let own = if cfg!(target_os = "linux") { "control-return" } else { "command-return" };
         // A file of the other kind of computer says the same.
         for name in ["command-return", "control-return"] {
             let (settings, problems) = Settings::parse(&format!("send-with = {name}\n"), &Settings::default());
-            assert!(problems.is_empty() && settings.send_held, "{problems:?}");
+            assert!(problems.is_empty() && settings.send_with == SendWith::Held, "{problems:?}");
             assert!(settings.to_string().contains(&format!("\nsend-with = {own}\n")));
             let (kept, problems) = Settings::parse("send-with = space\n", &settings);
-            assert!(problems.len() == 1 && problems[0].1 == format!("send-with is return or {own}, not \"space\"") && kept.send_held, "{problems:?}");
-            assert!(!Settings::parse("send-with = return\n", &settings).0.send_held);
+            assert!(problems.len() == 1 && problems[0].1 == format!("send-with is return, {own} or return-for-one-line, not \"space\"") && kept.send_with == SendWith::Held, "{problems:?}");
+            assert_eq!(Settings::parse("send-with = return\n", &settings).0.send_with, SendWith::Return);
         }
+        // Or while one line is written alone.
+        let (settings, problems) = Settings::parse("send-with = return-for-one-line\n", &Settings::default());
+        assert!(problems.is_empty() && settings.send_with == SendWith::OneLine && settings.to_string().contains("\nsend-with = return-for-one-line\n"), "{problems:?}");
     }
 
     #[test]

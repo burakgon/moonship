@@ -2122,11 +2122,11 @@ impl Voice {
 
 /// Whether a press while talking finishes it, and then whether the words are
 /// sent once they land. Return finishes; the key that sends in a chat sends
-/// too, where that is ⌘Return as where it is Return.
+/// too, where that is or can be ⌘Return as where it is Return.
 fn finishes(key: &Key) -> Option<bool> {
     let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
     let command = held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
-    (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_held())).then(|| super::talk::sends(key, super::talk::send_held()))
+    (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_with() != crate::settings::SendWith::Return)).then(|| super::talk::sends(key, super::talk::send_held()))
 }
 
 /// A hearing with no microphone: a recording kept, heard again.

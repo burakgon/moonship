@@ -320,6 +320,8 @@ pub struct Talk {
     pub(super) dock_hits: Vec<(super::composer::Press, Rect)>,
     /// Since when Stop stands where Send stood.
     pub(super) turned: Option<Instant>,
+    /// When a message last went from the field.
+    pub(super) went: Option<Instant>,
     /// When Esc last closed something over the field.
     pub(super) closed: Option<Instant>,
     pub(super) dock_hover: Option<super::composer::Press>,
@@ -589,6 +591,8 @@ pub enum Want {
     /// What was sent from the chat of a Terminal out of sight has not gone:
     /// a file of it did not get there.
     Stays { computer: String, terminal: u32, why: String },
+    /// What was sent went: on to the next waiting agent.
+    Onward,
 }
 
 impl Talk {
@@ -618,6 +622,7 @@ impl Talk {
             dock: Default::default(),
             dock_hits: vec![],
             turned: None,
+            went: None,
             closed: None,
             dock_hover: None,
             dock_pressed: None,

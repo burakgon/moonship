@@ -1,10 +1,12 @@
 //! The key that sends what is written: Return, or ⌘Return where the person
-//! chose that in Settings, and Return is a new line then. In a block of code
-//! Return is a line of it whatever they chose, and ⌘Return sends. A chat's
-//! field, the cards over it and the page that starts work ask here, and so
-//! does every sentence that names the key.
+//! chose that in Settings, and Return is a new line then; or, as they may
+//! choose too, Return for one line and ⌘Return for several. In a block of
+//! code Return is a line of it whatever they chose, and ⌘Return sends. A
+//! chat's field, the cards over it and the page that starts work ask here,
+//! and so does every sentence that names the key.
 
 use crate::app::multiline::Editor;
+use crate::settings::SendWith;
 use desktop::window::{Key, modifiers};
 use std::cell::Cell;
 
@@ -13,25 +15,29 @@ const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
 
 thread_local! {
-    /// Whether Return sends only with ⌘ held, as the settings' `send-with`
-    /// says.
-    static HELD: Cell<bool> = const { Cell::new(false) };
+    /// What sends, as the settings' `send-with` says.
+    static WITH: Cell<SendWith> = const { Cell::new(SendWith::Return) };
 }
 
-/// Return sends with ⌘ held alone from now on, or by itself.
-pub fn set_send_held(held: bool) {
-    HELD.set(held);
+/// What sends from now on.
+pub fn set_send_with(with: SendWith) {
+    WITH.set(with);
 }
 
-/// Whether it is ⌘Return that sends, and Return a new line.
+pub fn send_with() -> SendWith {
+    WITH.get()
+}
+
+/// Whether it is ⌘Return that sends, and Return a new line, whatever is
+/// written.
 pub fn send_held() -> bool {
-    HELD.get()
+    send_with() == SendWith::Held
 }
 
 /// Whether it is ⌘Return that sends what stands in this field, with the
 /// caret where it is.
 pub fn held_in(field: &Editor) -> bool {
-    send_held() || field.keeps_return()
+    send_held() || send_with() == SendWith::OneLine && field.field.value.contains('\n') || field.keeps_return()
 }
 
 /// Whether a key is held with ⌘, or on Linux with Ctrl.
@@ -69,15 +75,19 @@ pub fn key_signed(held: bool) -> &'static str {
     }
 }
 
-/// For tests: ⌘Return is what sends until this is dropped, whatever becomes
-/// of the test.
+/// For tests: something else than Return is what sends until this is
+/// dropped, whatever becomes of the test.
 #[cfg(test)]
 pub struct ByCommandReturn;
 
 #[cfg(test)]
 impl ByCommandReturn {
     pub fn new() -> ByCommandReturn {
-        set_send_held(true);
+        ByCommandReturn::set(SendWith::Held)
+    }
+
+    pub fn set(with: SendWith) -> ByCommandReturn {
+        set_send_with(with);
         ByCommandReturn
     }
 }
@@ -85,7 +95,7 @@ impl ByCommandReturn {
 #[cfg(test)]
 impl Drop for ByCommandReturn {
     fn drop(&mut self) {
-        set_send_held(false);
+        set_send_with(SendWith::Return);
     }
 }
 
@@ -126,5 +136,16 @@ mod tests {
         assert!(!held_in(&Editor::chat("```\nlet a;\n```".into())));
         let _held = ByCommandReturn::new();
         assert!(held_in(&Editor::chat("let a;".into())));
+    }
+
+    /// Return sends one line; with a line more it makes lines, and the key
+    /// that sends is named by what stands in the field.
+    #[test]
+    fn return_sends_one_line_and_makes_lines_in_several_where_that_was_chosen() {
+        let _one = ByCommandReturn::set(SendWith::OneLine);
+        let sent_by = |words: &str| key_signed(held_in(&Editor::chat(words.into())));
+        let command = key_signed(true);
+        assert_eq!(["", "Look at the bench", "Look at the bench\n", "Look at the bench\nand mend it"].map(sent_by), ["↩", "↩", command, command]);
+        assert!(!send_held() && send_key() == "Return");
     }
 }

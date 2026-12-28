@@ -509,7 +509,7 @@ fn open(
     let (settings, problems) = if begins { read_settings(&Settings::default()).unwrap_or_default() } else { (windows::settings(), Vec::new()) };
     super::talk::set_widest(settings.chat_width);
     super::talk::set_text_size(settings.chat_text_size);
-    super::talk::set_send_held(settings.send_held);
+    super::talk::set_send_with(settings.send_with);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar && begins;
         bar.named.shown = settings.sidebar_rows;
@@ -2203,6 +2203,7 @@ impl Viewer {
                 super::talk::Want::Turn(id, folder) => self.turn_into_project(view, id, Some(folder)),
                 super::talk::Want::Run(id, command) => self.put_in_terminal(view, id, command),
                 super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
+                super::talk::Want::Onward => self.sent_onward(view),
                 super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
             }
         }
@@ -3143,7 +3144,7 @@ impl Viewer {
         }
         super::talk::set_widest(settings.chat_width);
         super::talk::set_text_size(settings.chat_text_size);
-        super::talk::set_send_held(settings.send_held);
+        super::talk::set_send_with(settings.send_with);
         let updates = (settings.agent_updates == updater::Mode::Off) != (self.settings.agent_updates == updater::Mode::Off);
         // The Core of here does of itself what these say.
         let itself = crate::updates::itself::Itself::of(&settings) != crate::updates::itself::Itself::of(&self.settings);

@@ -91,7 +91,7 @@ impl Talk {
         }
         if let Some(why) = self.composer.holds_up() {
             let told = self.composer.once.as_mut().is_none_or(|once| std::mem::replace(&mut once.told, true));
-            if !told && !self.is_looked_at() {
+            if !told {
                 self.wants.push(Want::Stays { computer: self.route.name().to_owned(), terminal: self.terminal, why });
             }
             return !told;

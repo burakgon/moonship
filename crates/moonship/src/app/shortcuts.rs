@@ -1448,7 +1448,7 @@ mod tests {
                 for (at, row) in place.rows.iter().enumerate() {
                     // Two that never stand together share what they like.
                     let together = |other: &&place_keys::Row| {
-                        row.held.zip(other.held).is_none_or(|(a, b)| a == b) && row.talks.zip(other.talks).is_none_or(|(a, b)| a.iter().any(|way| b.contains(way)))
+                        row.with.zip(other.with).is_none_or(|(a, b)| a.iter().any(|way| b.contains(way))) && row.talks.zip(other.talks).is_none_or(|(a, b)| a.iter().any(|way| b.contains(way)))
                     };
                     for other in place.rows[at + 1..].iter().filter(together) {
                         if row.when == other.when && keys(row).iter().any(|key| keys(other).contains(key)) {

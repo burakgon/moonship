@@ -258,7 +258,7 @@ impl Talk {
 
     /// Whether Return adds what is written to the turn that runs now: as
     /// the settings say, where the agent reads a message meanwhile.
-    fn return_adds(&self) -> bool {
+    pub(super) fn return_adds(&self) -> bool {
         !self.composer.return_waits && self.can("steer")
     }
 
@@ -365,7 +365,8 @@ impl Talk {
             () if self.can("shell") => "Ask anything · @ files · / commands · ! run a line",
             () => "Ask anything · @ files · / commands",
         };
-        let proposed = self.proposed().map(|words| format!("{}  ⇥", words.split_whitespace().collect::<Vec<_>>().join(" ")));
+        let goes = self.goes_on().and_then(|goes| if let super::return_key::GoesOn::Turn { name, .. } = goes { Some(format!("{name}  {}", self.send_sign())) } else { None });
+        let proposed = goes.or_else(|| self.proposed().map(|words| format!("{}  ⇥", words.split_whitespace().collect::<Vec<_>>().join(" "))));
         let placeholder = if own {
             self.own_hint()
         } else if approval && self.refusable() && !self.a_message() {
@@ -718,6 +719,9 @@ impl Talk {
                 if let Some(error) = error {
                     let what = if given.is_some() { "Your message was not sent: " } else { "" };
                     let on_the_card = format!("{what}{error}");
+                    if given.is_some() {
+                        self.wants.push(Want::Stays { computer: self.route.name().to_owned(), terminal: self.terminal, why: error.clone() });
+                    }
                     self.did_not_go(error, &on_the_card, given.as_ref());
                 } else {
                     // A new conversation has another name in a Terminal.
@@ -1019,6 +1023,7 @@ impl Talk {
         self.composer.keep();
         self.say_draft(true);
         self.follow_end();
+        self.went = Some(Instant::now());
         true
     }
 
@@ -1502,12 +1507,16 @@ impl Talk {
                 RETURN | ENTER if !shift && (sending::sends(key, by_command) || self.composer.row_lit()) => {
                     if !primary && self.composer.row_lit() {
                         self.take_row(false, key.repeat);
-                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
+                    } else if primary && !option && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() && !self.folded() {
                         // ⌘Return with nothing written: the first waiting
                         // message goes now. Not past a question that is
                         // folded: the agent would drop that unanswered.
                         self.send_first_now();
-                    } else if !key.repeat {
+                    } else if primary && option {
+                        if !key.repeat {
+                            self.send_onward();
+                        }
+                    } else if !key.repeat && !self.return_goes_on() {
                         // Return as the settings say while it works; ⌘Return
                         // the other way, but where it is what sends.
                         let adds = self.return_adds() || !self.working();
@@ -2303,14 +2312,7 @@ impl Talk {
                 self.composer.queue_open = !self.composer.queue_open;
                 self.composer.keep();
             }
-            Press::SendAll => {
-                for (id, _) in self.queued() {
-                    if !self.asked_about(&id, &["drop", "edit", "now"]) {
-                        self.ask(J::obj().with("do", "now").with("id", id));
-                    }
-                }
-                self.follow_end();
-            }
+            Press::SendAll => self.send_all(),
             Press::Unfile(n) => {
                 if n < self.composer.files.len() {
                     // What was said of it goes with it.

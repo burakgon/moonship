@@ -30,7 +30,7 @@ use super::{
 };
 use crate::agents;
 use crate::letters::folded;
-use crate::settings::{self, Problem, Settings};
+use crate::settings::{self, Problem, SendWith, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -789,8 +789,8 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
-            Row::SendWith => send_with_line(settings.send_held).into(),
-            Row::Return => return_line(settings.return_waits, settings.send_held),
+            Row::SendWith => send_with_line(settings.send_with).into(),
+            Row::Return => return_line(settings.return_waits, settings.send_with == SendWith::Held),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
@@ -1191,7 +1191,7 @@ pub fn choice_line(part: Part, value: &str) -> Option<String> {
         Part::OpenAs => open_as_line(value == "chat").into(),
         Part::Option => option_line(settings::OPTION_KEYS.iter().find(|(_, name)| *name == value)?.0),
         Part::Steps => settings::Steps::ALL.into_iter().find(|steps| steps.word() == value)?.about().into(),
-        Part::SendWith => send_with_line(value != settings::send_with_name(false)).into(),
+        Part::SendWith => send_with_line(SendWith::named(value)?).into(),
         Part::Return => return_line(value == "waits", talk::send_held()),
         Part::PullTell => pull_tell_covers(value).into(),
         Part::After => after_line(if value == "off" { None } else { Some(value.parse().ok()?) }),
@@ -1309,7 +1309,7 @@ fn voice_line(row: Row, settings: &Settings) -> String {
         },
         Row::TalkKey => voice.key.line(),
         Row::Sends if voice.sends => "What you said is sent once it stands in a chat, or starts the new work. Never in a Terminal.".into(),
-        Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_held)),
+        Row::Sends => format!("Your words wait in the field for you to read and send. {} while you talk stops and sends them.", talk::key_named(settings.send_with == SendWith::Held)),
         Row::Silence if voice.silence == 0 => "Listening goes on until you stop it.".into(),
         Row::Silence => "Talking you started with a press stops after this long without a word. A hold never does.".into(),
         _ => "Names and words to hear as you write them, a comma between each. Project and workspace names are known already.".into(),
@@ -1341,13 +1341,20 @@ fn language_label(id: &str) -> String {
 }
 
 /// What each key does in a chat, by the one that sends.
-fn send_with_line(held: bool) -> &'static str {
-    match held {
-        false if cfg!(target_os = "linux") => "Return sends, Shift+Return makes a new line.",
-        false => "Return sends, ⇧Return makes a new line.",
-        true if cfg!(target_os = "linux") => "Return makes a new line, Ctrl+Return sends.",
-        true => "Return makes a new line, ⌘Return sends.",
+fn send_with_line(with: SendWith) -> &'static str {
+    match with {
+        SendWith::Return if cfg!(target_os = "linux") => "Return sends, Shift+Return makes a new line.",
+        SendWith::Return => "Return sends, ⇧Return makes a new line.",
+        SendWith::Held if cfg!(target_os = "linux") => "Return makes a new line, Ctrl+Return sends.",
+        SendWith::Held => "Return makes a new line, ⌘Return sends.",
+        SendWith::OneLine if cfg!(target_os = "linux") => "Return sends while one line is written. With more it makes a new line, and Ctrl+Return sends.",
+        SendWith::OneLine => "Return sends while one line is written. With more it makes a new line, and ⌘Return sends.",
     }
+}
+
+/// What sends, as its menu says it.
+fn send_with_label(with: SendWith) -> &'static str {
+    if with == SendWith::OneLine { "Return for One Line" } else { talk::key_named(with == SendWith::Held) }
 }
 
 /// What a message sent while its agent works does, as the menu says it.
@@ -1936,10 +1943,7 @@ impl SettingsScreen {
             Part::PullTell => PULL_TELL.into_iter().map(|(value, name)| (name.to_owned(), value == settings.pull_tell, "pull-tell", value.to_owned())).collect(),
             Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
-            Part::SendWith => [false, true]
-                .into_iter()
-                .map(|held| (talk::key_named(held).to_owned(), held == settings.send_held, "send-with", settings::send_with_name(held).to_owned()))
-                .collect(),
+            Part::SendWith => SendWith::ALL.into_iter().map(|with| (send_with_label(with).to_owned(), with == settings.send_with, "send-with", with.word().to_owned())).collect(),
             Part::Return => [(false, "adds"), (true, "waits")]
                 .into_iter()
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
@@ -2072,7 +2076,7 @@ impl SettingsScreen {
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
             Part::ChatSmaller | Part::ChatLarger => settings.chat_text_size.to_string(),
             Part::Section(section) => section.title().into(),
-            Part::SendWith => talk::key_named(settings.send_held).into(),
+            Part::SendWith => send_with_label(settings.send_with).into(),
             Part::Return => return_label(settings.return_waits).into(),
             Part::Shortcuts => "Show".into(),
             Part::Browser => "Show".into(),
@@ -4356,18 +4360,23 @@ mod tests {
     fn the_key_that_sends_is_chosen_and_each_sentence_names_it() {
         let (command, sign) = if cfg!(target_os = "linux") { ("Ctrl+Return", "Ctrl+↩") } else { ("⌘Return", "⌘↩") };
         let card = on(Section::Chat);
-        for held in [false, true] {
-            let settings = Settings { send_held: held, ..Settings::default() };
+        for with in SendWith::ALL {
+            let (held, one) = (with == SendWith::Held, with == SendWith::OneLine);
+            let settings = Settings { send_with: with, ..Settings::default() };
             let form = card.form(&now(&settings), (1360, 3000), 1.);
             let rows: Vec<Row> = form.rows.iter().map(|laid| laid.row).collect();
             assert!(rows.starts_with(&[Row::Steps, Row::SendWith, Row::Return]), "{rows:?}");
             let said = |row: Row| form.feet.iter().find(|(_, of, _)| *of == row).map(|(.., lines)| lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" "));
             let line = said(Row::SendWith).unwrap();
-            assert_eq!(line, if held { format!("Return makes a new line, {command} sends.") } else { format!("Return sends, {} makes a new line.", if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" }) });
-            assert_eq!(SettingsScreen::shows(Part::SendWith, &now(&settings)), if held { command } else { "Return" });
+            assert_eq!(line, match with {
+                SendWith::Return => format!("Return sends, {} makes a new line.", if cfg!(target_os = "linux") { "Shift+Return" } else { "⇧Return" }),
+                SendWith::Held => format!("Return makes a new line, {command} sends."),
+                SendWith::OneLine => format!("Return sends while one line is written. With more it makes a new line, and {command} sends."),
+            });
+            assert_eq!(SettingsScreen::shows(Part::SendWith, &now(&settings)), if one { "Return for One Line" } else if held { command } else { "Return" });
             // Its menu ticks it, and each choice says the same in it.
             let choices = SettingsScreen::new().menu(Part::SendWith, &now(&settings));
-            assert_eq!(choices.iter().map(|(title, holds, name, _)| (title.as_str(), *holds, *name)).collect::<Vec<_>>(), [("Return", !held, "send-with"), (command, held, "send-with")]);
+            assert_eq!(choices.iter().map(|(title, holds, name, _)| (title.as_str(), *holds, *name)).collect::<Vec<_>>(), [("Return", !held && !one, "send-with"), (command, held, "send-with"), ("Return for One Line", one, "send-with")]);
             assert_eq!(choices.iter().find(|(_, holds, ..)| *holds).and_then(|(.., value)| choice_line(Part::SendWith, value)), Some(line));
             // What does the other while the agent works: that key, or its
             // button where the key sends.
