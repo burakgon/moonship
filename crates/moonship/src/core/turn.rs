@@ -801,7 +801,7 @@ impl Core {
 
     /// The folder that what is in Terminal `id` works in: as the program that
     /// has it stands now, a chat's or an agent's own behind a shell too.
-    fn works_at(&self, id: u32) -> Option<String> {
+    pub(super) fn works_at(&self, id: u32) -> Option<String> {
         if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) {
             return Some(sleeper.folder.clone());
         }

@@ -73,6 +73,7 @@ mod mcp_more;
 mod parity;
 mod takeback;
 mod carried;
+mod crossing;
 mod shortcut_card;
 mod notes_menu;
 mod carry_on;

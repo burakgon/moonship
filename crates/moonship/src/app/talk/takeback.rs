@@ -320,7 +320,7 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             }
             Some(true)
         }
-        "carry" => Some(super::carried::answered(talk, answer)),
+        "carry" => Some(super::carried::answered(talk, request, answer)),
         _ => None,
     }
 }

@@ -23,7 +23,7 @@ impl Viewer {
         match read {
             Read::More(id, under) => {
                 let mut menu = Menu::new();
-                self.head_items(&mut menu, id);
+                self.head_items(view, &mut menu, id);
                 menu.end();
                 self.offer_at(view, menu, Some(under));
             }
@@ -59,7 +59,7 @@ impl Viewer {
     /// What the chat head's "…" offers (0.30): Find, what goes on from the
     /// chat, and what its program does to the conversation, each only
     /// where its agent can.
-    fn head_items(&self, menu: &mut Menu, id: u32) {
+    fn head_items(&self, view: View, menu: &mut Menu, id: u32) {
         use crate::app::menus::Command;
         use super::menu::TalkDo;
         let route = &self.connection;
@@ -77,6 +77,7 @@ impl Viewer {
                 menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
             }
             self.account_items(menu, id);
+            self.computer_items(view, menu, id);
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
         }
         // The same conversation in the agent's own program, where it has one,

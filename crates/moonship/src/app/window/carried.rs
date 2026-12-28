@@ -36,12 +36,12 @@ pub(super) struct Asked {
 
 /// What a plan has left, as a row says it and as a sentence does; nothing
 /// where its computer did not read it.
-struct Left {
-    row: String,
+pub(super) struct Left {
+    pub(super) row: String,
     said: String,
 }
 
-fn left_of(route: &Connection, profile: &Profile) -> Option<Left> {
+pub(super) fn left_of(route: &Connection, profile: &Profile) -> Option<Left> {
     let told = route.reading(&profile.id)?;
     let now = new_tab::now();
     if let Some(until) = new_tab::used_up(&told, now) {
@@ -56,7 +56,7 @@ fn left_of(route: &Connection, profile: &Profile) -> Option<Left> {
 
 /// Whose account it is and what that has left, in a sentence: nothing where
 /// neither is known.
-fn whose(name: &str, account: Option<&str>, left: Option<&Left>) -> Option<String> {
+pub(super) fn whose(name: &str, account: Option<&str>, left: Option<&Left>) -> Option<String> {
     let said = left.map(|left| left.said.as_str());
     match (account, said) {
         (_, Some("")) => Some(format!("{name} is not signed in: its Terminal asks for that first.")),
@@ -131,7 +131,7 @@ impl Viewer {
     /// told what was said, in its place.
     pub(super) fn ask_carry(&mut self, view: View, id: u32, to: &str, go: bool, brief: Option<Vec<String>>) {
         let route = self.connection.clone();
-        let (Some(to), Some(stands)) = (self.listed_profiles(&route).into_iter().find(|profile| profile.id == to), self.talks.before_carry(&route, id)) else { return };
+        let (Some(to), Some(stands)) = (self.listed_profiles(&route).into_iter().find(|profile| profile.id == to), self.talks.before_carry(&route, id, ACCOUNT)) else { return };
         let name = to.called().to_owned();
         let words = Words { card: "carry question", cancel: "cancel", accept: "carry" };
         let lines = costs(&name, &stands, route.account(&to.id).as_deref(), left_of(&route, &to).as_ref());
@@ -162,7 +162,7 @@ impl Viewer {
     /// it, and is in the list for one who went elsewhere.
     pub(super) fn carried_there(&mut self, view: View, route: &Connection, terminal: u32, there: u32, session: &str) {
         if let Some(bar) = self.bar.as_ref().filter(|_| route.same(&self.connection)) {
-            self.talks.shows_as(route, bar, terminal, session);
+            self.talks.shows_as(route, bar, terminal, (route.name(), session));
         }
         let Some(at) = self.takeback.carrying.iter().position(|asked| asked.route.same(route) && asked.terminal == terminal) else { return };
         let asked = self.takeback.carrying.remove(at);
@@ -179,6 +179,8 @@ impl Viewer {
         match ask {
             Ask::Open(terminal) => self.open_carried(view, terminal),
             Ask::Send { terminal, after } => self.ask_send_here(view, terminal, after),
+            Ask::Again { terminal, to } => self.ask_crossing(view, terminal, &to, "", false),
+            Ask::Choose { terminal, to } => self.choose_computer(view, terminal, &to),
         }
     }
 
@@ -187,6 +189,9 @@ impl Viewer {
     fn open_carried(&mut self, view: View, terminal: u32) {
         let route = self.connection.clone();
         let Some(there) = self.talks.carried_to(&route, terminal) else { return };
+        if there.computer.is_some() {
+            return self.open_across(view, there);
+        }
         let mut args = vec!["resume".to_owned(), there.agent, there.session];
         if there.own {
             args.push("chat".into());
@@ -200,7 +205,7 @@ impl Viewer {
         let route = self.connection.clone();
         let Some(to) = self.talks.carried_as(&route, terminal) else { return self.talks.send_here(&route, terminal, after) };
         let words = Words { card: "carried question", cancel: "cancel", accept: "send-here" };
-        let lines = vec![(Tone::Plain, format!("This conversation goes on {to}. What you send here goes on from here alone: the other one does not hear of it."))];
+        let lines = vec![(Tone::Plain, format!("This conversation {to}. What you send here goes on from here alone: the other one does not hear of it."))];
         let question = Question::new(words, "Send it here?".to_owned(), lines, "Send Here").with_other("Open the Other", "open-other");
         self.set_aside();
         self.ask(view, Matter::SendHere { route, terminal, after, other: false }, question);

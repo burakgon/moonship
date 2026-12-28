@@ -184,6 +184,18 @@ pub(crate) fn begun_in(path: &Path, folder: &str) -> bool {
     path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).is_some_and(|name| turns_into(folder, name))
 }
 
+/// What Claude Code names the folder of those that were begun in `folder`. A
+/// long name has a mark of its own at its end, which is another there: it finds
+/// one by its id all the same.
+pub(crate) fn place(folder: &str) -> String {
+    let turned: String = folder.chars().flat_map(|c| if c.is_ascii_alphanumeric() { std::iter::repeat_n(c, 1) } else { std::iter::repeat_n('-', c.len_utf16()) }).collect();
+    if turned.len() <= NAME {
+        return turned;
+    }
+    let mark: String = crate::sys::sha256(folder.as_bytes()).iter().take(4).map(|byte| format!("{byte:02x}")).collect();
+    format!("{}-{mark}", &turned[..NAME])
+}
+
 /// Whether Claude Code names the folder of `cwd` `name`: each character but
 /// a letter or a digit of ASCII a `-`, one for each half of a character
 /// written with two (as JavaScript counts), or one for each; a long name cut

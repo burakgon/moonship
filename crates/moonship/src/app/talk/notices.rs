@@ -3,11 +3,13 @@
 //! done about it. The agent signed out, the plan's stop, the queue held,
 //! the line to the chat lost, a word on what was just done: each is one
 //! line, and where more than one holds they stand one over another, in
-//! that order from the top. Two take more lines where they need them, for
-//! they are said nowhere else: why something was not done, and what is
-//! said of a computer that does not answer.
+//! that order from the top. Some take more lines where they need them, for
+//! they are said nowhere else: why something was not done, what is said of
+//! a computer that does not answer, and what became of a chat on its way to
+//! another one.
 
 use super::asking::Pick;
+use super::carried::Does;
 use super::composer::Press;
 use super::view::{Talk, Want};
 use crate::app::{
@@ -96,13 +98,9 @@ fn once_button(press: &Press) -> &'static str {
     if *press == Press::TryFiles { "Try Again" } else { "Don’t Send" }
 }
 
-/// Words laid out in `r` beside their button, and the lines they take: one
+/// Words laid out in `r` beside their buttons, and the lines they take: one
 /// where that has room for all.
-fn in_lines(words: &str, button: Option<&'static str>, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-    lines_beside(words, button.as_slice(), r, scale)
-}
-
-pub(super) fn lines_beside(words: &str, buttons: &[&str], r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+pub(super) fn in_lines(words: &str, buttons: &[&str], r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
     let laid = page::notice_at(r, &Notice { words, buttons, boxed: true, ..Notice::default() }, scale);
     if laid.shown == words {
         return (laid, vec![words.to_owned()]);
@@ -134,7 +132,7 @@ const APPROVE: &str = "Approve in Codex…";
 const BRING_BACK: &str = "Bring Back";
 
 fn said_of_hook(r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-    in_lines(UNAPPROVED, Some(APPROVE), r, scale)
+    in_lines(UNAPPROVED, &[APPROVE], r, scale)
 }
 
 impl Talk {
@@ -219,6 +217,7 @@ impl Talk {
             Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
             Of::Anew => self.said_anew(r, scale).1.len() - 1,
             Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
+            Of::Carried => self.said_carried(r, scale).1.len() - 1,
             _ => 0,
         };
         of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
@@ -227,7 +226,7 @@ impl Talk {
     /// The warning laid out in `r`, with the button that helps where its
     /// answer named one, and its lines: one where that has room for all.
     pub(super) fn warned(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-        in_lines(self.composer.warning.as_deref().unwrap_or_default(), self.offer().map(offered), r, scale)
+        in_lines(self.composer.warning.as_deref().unwrap_or_default(), self.offer().map(offered).as_slice(), r, scale)
     }
 
     /// That the chat does not answer, laid out as `warned` is: in the
@@ -257,25 +256,32 @@ impl Talk {
 
     pub(super) fn said_lost(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.lost_words();
-        in_lines(words, button, r, scale)
+        in_lines(words, button.as_slice(), r, scale)
+    }
+
+    /// Where it goes on, laid out as `warned` is: why it could not get to
+    /// another computer, or what is another there, is said nowhere else.
+    fn said_carried(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        let (words, buttons) = self.carried_line().unwrap_or_default();
+        in_lines(&words, &buttons.into_iter().map(Does::says).collect::<Vec<_>>(), r, scale)
     }
 
     /// That Stop is not heard, laid out as `warned` is: what ends with the
     /// agent is read whole before it is ended.
     fn said_unheard(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.unheard().unwrap_or_default();
-        in_lines(&words, Some(button), r, scale)
+        in_lines(&words, &[button], r, scale)
     }
 
     /// That a message goes once its files are there, or what holds it up,
     /// laid out as `warned` is.
     fn said_once(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.composer.once_says().unwrap_or((String::new(), Press::DontSend));
-        in_lines(&words, Some(once_button(&button)), r, scale)
+        in_lines(&words, &[once_button(&button)], r, scale)
     }
 
     fn said_anew(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
-        in_lines(&self.anew_words().unwrap_or_default(), Some(BRING_BACK), r, scale)
+        in_lines(&self.anew_words().unwrap_or_default(), &[BRING_BACK], r, scale)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -370,13 +376,14 @@ impl Talk {
                     said.push((of, r, words));
                 }
                 Of::Carried => {
-                    let (words, button) = self.carried_line().unwrap_or_default();
-                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Fork), words: &words, buttons: button.as_slice(), boxed: true };
-                    let laid = page::notice_at(r, &n, scale);
-                    let lit = Lit::hover((self.dock_hover == Some(Press::Carried)).then_some(Part::NoticeButton(0)));
-                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
-                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Carried, b)));
-                    said.push((of, r, words));
+                    let (words, does) = self.carried_line().unwrap_or_default();
+                    let labels: Vec<&str> = does.iter().map(|does| does.says()).collect();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Fork), words: &words, buttons: &labels, boxed: true };
+                    let lit = Lit::hover(does.iter().position(|does| self.dock_hover == Some(Press::Carried(*does))).map(Part::NoticeButton));
+                    let laid = paint_lines(p, t, self.said_carried(r, scale), &n, lit, |r| self.said_carried(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(does.into_iter().enumerate().filter_map(|(i, does)| Some((Press::Carried(does), laid.spots.rect(Part::NoticeButton(i))?))));
+                    said.push((of, laid.rect, words));
                 }
                 Of::Undo => {
                     let words = self.undo_words().unwrap_or_default();

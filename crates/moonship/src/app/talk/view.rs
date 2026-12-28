@@ -308,6 +308,9 @@ pub struct Talk {
     /// When it went on elsewhere, where the person said since to send here all
     /// the same.
     pub(super) here: Option<f64>,
+    /// The computer it is to go on on, as its person said so just now and its
+    /// program has yet to say.
+    pub(super) leaving: Option<String>,
     /// The session of one that is followed, as its computer tells of it now:
     /// what is asked is meant for it, and for none shown there later.
     pub session: Option<String>,
@@ -689,6 +692,7 @@ impl Talk {
             stays: false,
             rests: None,
             here: None,
+            leaving: None,
             session: name.filter(|_| followed).map(str::to_owned),
             route: route.clone(),
             line: None,

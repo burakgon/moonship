@@ -220,6 +220,9 @@ pub(super) enum Offer {
     /// All of the chat of a Terminal is to go on as another account of its
     /// agent, by that profile's id (0.51).
     CarryAs(u32, String),
+    /// All of it is to go on on another computer, by its name, through that
+    /// profile there (0.51).
+    CarryTo(u32, String, String),
 }
 
 /// What a chat's menu does.
@@ -1318,6 +1321,7 @@ impl Viewer {
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),
             Offer::CarryAs(id, to) => self.ask_carry(view, id, &to, false, None),
+            Offer::CarryTo(id, to, profile) => self.ask_crossing(view, id, &to, &profile, false),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::Voice(writes) => {

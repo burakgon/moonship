@@ -258,18 +258,39 @@ pub(super) fn made_alone(source: &str, title: &str, folder: &str, trees: &[Sough
     if warning.is_empty() { told } else { told.with("warning", warning) }
 }
 
-/// Takes a branch away that [`alone`] made and nobody went to, with its
-/// folder: one in which something is by now stays.
-pub(super) fn unmake(made: &J) {
+/// The same for one that comes from another computer with its code: at
+/// `commit`, on `branch` where that is said, called by `words`.
+pub(super) fn arrived(core: UnixStream, id: &str, words: &str, branch: Option<&str>, commit: &str) -> Result<J, String> {
+    let made = created(core, id, "", Options { task: Some(words), branch, commit: Some(commit), alone: true, ..Options::default() })?;
+    J::parse(&made).ok_or_else(|| super::CHECK.into())
+}
+
+/// The worktrees that `made` tells of, as [`made_alone`] does.
+fn trees_of(made: &J) -> Vec<Sought> {
     let place = made.str("place").map(PathBuf::from);
     let trees = made.arr("trees").iter().filter_map(|tree| {
         let path = |key: &str| tree.str(key).filter(|path| path.starts_with('/')).map(PathBuf::from);
         Some(Sought { dir: path("dir")?, path: path("path")?, work: place.clone(), branch: tree.str("branch")?.to_owned(), head: tree.str("head")?.to_owned(), base: None })
     });
+    trees.collect()
+}
+
+/// Takes one away that [`arrived`] made and that nobody went to, with all that
+/// was laid in it: it is where it came from.
+pub(super) fn take_away(made: &J) {
+    for tree in trees_of(made) {
+        making::unmake(&tree);
+    }
+}
+
+/// Takes a branch away that [`alone`] made and nobody went to, with its
+/// folder: one in which something is by now stays.
+pub(super) fn unmake(made: &J) {
+    let place = made.str("place").map(PathBuf::from);
     let as_made = |it: &Sought| super::tools::git(&it.path, &["status", "--porcelain"], std::time::Duration::from_secs(20)).is_some_and(|said| said.trim().is_empty());
     let mut stays = false;
     // One that lies inside another goes before that one.
-    let mut trees: Vec<Sought> = trees.collect();
+    let mut trees = trees_of(made);
     trees.sort_by_key(|it| std::cmp::Reverse(it.path.components().count()));
     for tree in trees {
         if as_made(&tree) {

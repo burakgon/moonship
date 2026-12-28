@@ -72,6 +72,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | See its MCP servers, turn one off or sign in to one | `/mcp`, or **MCP Servers** among its panels, in the chat of every agent. **Edit…** and **Add a Server…** there lead to [your list](#mcp-servers-for-every-agent) |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
 | Go on with all of it under another account | **Continue as Work…** in the **…** of the chat's head, or in the line that says the plan is used up. [What goes along](#a-conversation-under-another-account) |
+| Go on with it and its code on another computer | **Continue on studio…** in the same menu. [What goes along](#a-conversation-on-another-computer) |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux. It looks through the whole conversation, however long, and opens the turn, step or thought that has the words |
 | Read further up while you write | **Page Up** and **Page Down** move the conversation while the field has the keys, once what you write has no more lines that way, and **Home** and **End** do while nothing is written. Sending takes you to the end, to see the answer come. **After you send** in Settings › Chat leaves you where you read instead |
 | Go back to something you said | The marks at the right, one for each message you wrote: point at them to read those around that place, turn the wheel for the ones before, and press one to go there |
@@ -174,6 +175,25 @@ A question comes first: whose account it is and what it has left, that the whole
 The one you leave stays as it is, with its row, its files and what it runs in the background. Over its field stands “Goes on as Work.”, with **Open**. It does not go on by itself at the reset any more, and before the first thing you send there Moonship asks whether you mean the other one. Messages that waited there go along: they stand in the copy as not sent, to send again or dismiss.
 
 This works with Claude Code, as a chat and in a terminal. Codex seals what it thought for the account it thought under, so with Codex, as with another agent, **Continue with Another Agent…** starts a chat that is told what was said. Nothing of an account goes along: no sign-in, no settings, no memory of the project.
+
+#### A conversation on another computer
+
+All of a conversation with Claude Code can go on on another computer that is connected, with its code as it stands: start at the desk, and go on where the build is faster, on the Mac that has the simulator, or on the laptop you take along. **Continue on studio…** stands in the **…** of the chat's head, below the accounts. With more than one computer, or more than one account there, the row is **Continue on** and lists them, each with what it has left. One that is not connected says so.
+
+Moonship looks first, on both computers, and then asks. The question says which branch goes, with how many commits that no server has and how many changed files, and in which folder it is there. A project that computer does not have yet is made. It names the account that is signed in there, what runs in the background and stays, and each file that may hold a key, such as `.env`: those stay unless you tick them. If it cannot go, it says why: Claude Code is not installed there, a merge is under way here, the work is in several repositories.
+
+After **Continue** it goes as soon as the turn that runs is over. The line over the field says how far it is, with **Keep It Here**. A message you send keeps it here, too. If the way there breaks, Moonship looks for it for a minute and then says so, with **Try Again**. You can close the window meanwhile.
+
+- **The code is there as you left it**: the branch with its commits, also those you have not pushed, what is staged, changed and new. No server is asked, nothing is pushed, and neither computer has to be signed in to GitHub for it.
+- **Nothing there is written over.** Where the folder has other work, the conversation gets a workspace of its own, and where the branch has other commits there, the new one has another name. The line over the field then says which.
+- **Claude knows all that was said and done**, and is told which folder it is in now and what stayed.
+- **Never your sign-in**, no key you did not tick, nothing that Git ignores and nothing that runs.
+
+An agent that finds that it needs another computer can ask for it, as for a Mac with the simulator. Over the field stands “Claude Code asks to continue on studio: this needs a Mac.”, with **Not Now** and **Continue…**, which leads to the same question and to your other computers. It moves nothing by itself.
+
+The one you leave stays to be read. Over its field stands “Continues on studio.”, with **Open**. It can come back the same way: if nothing was done here meanwhile, its code goes back into the same folder. The files of a turn before it went cannot be taken back on the other computer.
+
+Both computers need Moonship 0.51 or later. Work in several repositories at once stays where it is, as does a conversation with another agent: **Continue with Another Agent…** starts a chat that is told what was said.
 
 #### The same accounts on another computer
 

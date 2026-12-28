@@ -10,9 +10,11 @@
 //! not sent goes along ([`along`]); the program of the conversation does the
 //! work (`host::carrying`), as a person asked for it.
 
+pub mod across;
 pub mod along;
 pub mod claude;
 pub mod kept;
+pub mod parcel;
 
 use super::js::{self, J};
 use crate::agents::Agent;
@@ -181,10 +183,10 @@ impl Goes {
         if !how.told() {
             return Err(crate::projects::UNKNOWN.into());
         }
-        let made = claude::copy(&from, &to).map_err(|error| format!("The conversation could not be copied ({error}). Nothing was changed."))?;
+        let made = claude::copy(&from, &to, None).map_err(|error| format!("The conversation could not be copied ({error}). Nothing was changed."))?;
         opens();
         let at = js::now_ms();
-        let of = |profile: &Profile, session: &str| Carried { to: called(profile), of: "account".into(), profile: profile.id(), session: session.to_owned(), at };
+        let of = |profile: &Profile, session: &str| Carried { to: called(profile), of: "account".into(), profile: profile.id(), session: session.to_owned(), at, said: String::new() };
         let (here, there) = (of(&self.own_profile(&from.home), &self.session), of(&self.to, &to.id));
         let agent = self.agent.chat_name();
         // Its chat finds what goes along, and where it is from, as it opens.

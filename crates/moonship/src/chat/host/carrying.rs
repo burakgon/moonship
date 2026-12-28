@@ -40,6 +40,10 @@ enum Told {
 }
 
 impl Carrying {
+    pub(super) fn busy(&self) -> bool {
+        self.going.is_some()
+    }
+
     /// The client is gone: what it asked goes on all the same.
     pub(super) fn left(&mut self, fd: RawFd) {
         if let Some(going) = self.going.as_mut().filter(|going| going.client == Some(fd)) {
@@ -95,6 +99,9 @@ impl Host {
         self.talk.rests()?;
         if self.busy() || self.turning.busy() || self.reading.is_some() || self.holding.is_some() {
             return Err(Refusal::new("It changes now: a moment."));
+        }
+        if self.crossing.busy() {
+            return Err(Refusal::new("It goes on elsewhere already: a moment."));
         }
         let follows = self.driver.follows();
         let own = if follows { self.driver.profile() } else { Some(crate::profiles::told(agent).profile) };

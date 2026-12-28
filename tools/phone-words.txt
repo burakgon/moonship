@@ -412,6 +412,7 @@ A request needs a key: 1 to 96 letters, digits, dots, dashes or underscores.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back.
 Take it back in a window or on a phone.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can have a conversation go on under another account.
+Moonship cannot tell a person from a program inside a Terminal, so nothing there can have a conversation go on on another computer. `moonship chat carry --ask` asks the person.
 Do it in a window or on a phone.
 Name %s alone, or with --model, --effort, --mode, --resume and --first and the first words.
 %s takes a value
@@ -858,3 +859,20 @@ Do not bypass the check by splitting the removal, putting it in a script, or usi
 If the warning below supplies a safe rewrite, use it and let the same check evaluate it.
 Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why.
 Warning: %s
+
+# Between the conversation and whoever carries it to another computer.
+It stays here.
+It went on here since it was packed.
+
+# To the agent, as its conversation begins on another computer.
+This conversation went on here from %s.
+Its folder there was
+Paths in what was said
+These files stayed there: %s
+These kept running there and are not here: %s
+
+# To an agent that asks whether the conversation may go on on another computer.
+Name the computer: `moonship bridge list` tells which there are.
+Run this in the Terminal of the conversation that is to go on there.
+The person sees it in this conversation, chooses the computer, and may say no.
+Nothing moves until they say yes, and then only once this turn is over: do what needs no other computer, or end the turn.

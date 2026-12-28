@@ -206,6 +206,41 @@ fn before(record: impl Read, file: &str) -> Vec<String> {
     found
 }
 
+/// The folders with the pages of the conversation `session` of `agent`: its
+/// own, and those of what it was before, which its `record` names.
+pub fn folders(agent: &str, session: &str, record: &Path) -> Vec<PathBuf> {
+    let mut of = vec![format!("{agent}-{session}")];
+    let mark = format!("/{FOLDER}/");
+    let mut lines = File::open(record).map(|record| std::io::BufReader::with_capacity(256 << 10, record)).ok();
+    let mut line = Vec::new();
+    while lines.as_mut().is_some_and(|lines| lines.read_until(b'\n', &mut line).is_ok_and(|read| read > 0)) {
+        let text = String::from_utf8_lossy(&line);
+        for (at, _) in text.match_indices(&mark) {
+            let named = text[at + mark.len()..].split_once('/').map(|(named, _)| named).unwrap_or_default();
+            if plain(named) && !of.iter().any(|known| known == named) {
+                of.push(named.to_owned());
+            }
+        }
+        line.clear();
+    }
+    let states = states();
+    of.iter().filter(|of| plain(of)).flat_map(|of| states.iter().map(move |state| state.join(FOLDER).join(of))).filter(|folder| own(folder)).collect()
+}
+
+/// Has the conversation `session` of `agent` the pages that are in the folder
+/// `from`: it goes on here from another computer.
+pub fn brings(agent: &str, session: &str, from: &Path) -> std::io::Result<()> {
+    let files: Vec<_> = std::fs::read_dir(from)?.flatten().filter(|file| file.file_type().is_ok_and(|kind| kind.is_file())).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let folder = super::state_folder().and_then(|state| made(&state, agent, session)).ok_or(std::io::ErrorKind::NotFound)?;
+    for file in files {
+        std::fs::copy(file.path(), folder.join(file.file_name()))?;
+    }
+    Ok(())
+}
+
 /// What a client asks for.
 struct Asked {
     file: String,

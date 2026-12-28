@@ -27,8 +27,8 @@ const EVENT_MAX: usize = 64 * 1024;
 /// hook runs for, if it runs in a Moonship Terminal. Claude Code takes
 /// what a hook prints into its conversation, so it prints only where
 /// Moonship's skill is set up for Claude Code, and only what a claude in
-/// a Moonship Terminal is to know: that it is, and which; else nothing,
-/// whatever happens.
+/// a Moonship Terminal is to know: that it is, and which; and, once, that a
+/// conversation came from another computer. Else nothing, whatever happens.
 pub fn hook() {
     if agents::Agent::Claude.has_skill() {
         agents::tell_context(agents::Agent::Claude);
@@ -46,6 +46,9 @@ fn tell(deadline: Instant) -> Option<()> {
     let token = std::env::var("OSC7577_TOKEN").ok()?;
     let event = event(deadline)?;
     let (session, cwd) = (event.get("session_id")?.as_str()?, event.get("cwd")?.as_str()?);
+    if let Some(words) = crate::chat::carry::kept::told("claude", session) {
+        print!("{words}");
+    }
     let pid = agent()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let body = resume::signed(pid, now, &["claude", "--resume", session], Some(cwd), &token);

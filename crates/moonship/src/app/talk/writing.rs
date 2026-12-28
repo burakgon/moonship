@@ -607,7 +607,7 @@ impl Talk {
                 Press::WaitDone(id) => format!("wait-done-{id}"),
                 Press::Helper(id) => format!("helper-{id}"),
                 Press::Aloud(bar) => format!("aloud-{}", bar.name()),
-                Press::Carried => "carried".to_owned(),
+                Press::Carried(does) => does.named().to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -2542,7 +2542,7 @@ impl Talk {
                 let under = self.hit_place(&Press::Aloud(bar));
                 self.read_bar(bar, under);
             }
-            Press::Carried => self.wants.push(Want::Carried(super::carried::Ask::Open(self.terminal))),
+            Press::Carried(does) => self.carried_press(does),
         }
     }
 

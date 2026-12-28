@@ -596,10 +596,12 @@ STATE:
                                           another folder" below. `left` names the files that stayed, as a sentence
                                           does ("a.py and b.py", "a.py and 3 other files"), and `loose` each
      "carry":{"to":"Work","of":"account","profile":"claude@work","at":"packs|opens"}?,   a copy of all of it is on its
-                                          way to go on elsewhere (0.51): "Going on elsewhere" below
+                                          way to go on elsewhere (0.51): "Going on elsewhere" below. To another
+                                          computer it says more: "Going on on another computer"
      "carried":{"to":"Work","of":"account","profile":"claude@work","session":UUID,"at":1797…}?,   where such a copy goes
                                           on, until something is said here again (0.51): a client says so over its
-                                          field, with a way there, and asks once before it sends anything here
+                                          field, with a way there, and asks once before it sends anything here. `of`
+                                          is "computer" where it goes on on the one called `to`
      "can":["images","steer","queue","terminal","compact","clear","stop","move","change","draft","instead"],   "hard" too, ten
                                           seconds into a stop; "move" and "draft": it takes the requests of 0.29 below;
                                           "instead" (0.48): `drop` takes a message that was not sent, and `send` puts
@@ -607,6 +609,7 @@ STATE:
                                           Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
                                           that nothing goes while somebody edits one that waits;
                                           "account" (0.51): all of it can go on under another account of its agent;
+                                          "computer" (0.51): and on another computer, with its code;
                                           "anew" (0.51): `send` takes `anew`, so that a message can begin a new
                                           conversation, wherever "clear" is;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
@@ -1337,6 +1340,86 @@ its Terminal where it has one, and opens it anew where that was closed, since a 
 - The copy tells nothing of a plan's stop until a turn of its own: that was the first account's. The note of a failure
   that was that account's, a plan used up or a sign-in, has Continue (`carry-on`) there for what would have helped the
   first one.
+
+### Going on on another computer
+
+A conversation can go on on another computer too, with its code (0.51, ADR-0084). `can` has "computer". A client does not
+ask the conversation for it but a Moonship that has the way to both computers: a window its own one, a phone the one it
+is connected to. Both are Projects requests, the second a person's alone:
+
+    projects carry-look ORDER      what would go and where to, for the question before
+    projects carry KEY ORDER       has it go. KEY is 32 hexadecimal digits of the client's own: the same again is the same
+
+    ORDER  {"from":{"on":"","terminal":7},"to":{"on":"studio","profile":"claude@work"},"private":[".env"]?,"go":true?}
+
+`on` is the name of a computer connected to the one that is asked, and "" that one itself. `profile` is the account it
+goes on through there, one of that computer's list; with none it is the one of the same id there, else the plain one.
+`private` are the files with a key in them that the person said go along, by the paths `carry-look` gave. `go`:
+"continue" is said there at once, where a limit had stopped it and the person said so.
+
+    {"version":1,"agent":"claude","folder":"/…/orbit","size":81234567,"behind":["npm run dev"],
+     "code"?:{"name":"orbit","branch":"feature/login","commits":2,"changed":5,"private":[{"path":".env","size":312}]},
+     "place"?:{"how":"in|made","name":"orbit","folder":"~/Developer/orbit"},"why"?:SENTENCE}
+
+    behind    what runs in the background here: it stays
+    code      none where its folder is in no repository: then the conversation goes alone. `commits` that no server has,
+              `changed` files that are not committed: both go along as they are
+    private   files with a key in them that Git ignores, or would take into the next commit. They stay unless they are named
+    place     `in` the project there that is this repository, or `made` there, in that folder
+    why       it cannot go, and why: "Claude Code is not installed there."
+
+`carry` answers `{"version":1}` once the conversation itself says that it is on its way, or with the reason why it is
+not. From then on all of it is in the conversation's STATE, which every client has:
+
+    "carry":{"to":"studio","of":"computer","way":KEY,"at":"waits|packs|sends|opens","part":0.4?,"failed":SENTENCE?,"again":true?}
+
+    waits     a turn runs or something is asked: it goes once that is over. A message a person sends has it stay, as do
+              Compact, a new conversation and going back
+    packs     its record, what waits in it and its code are put together
+    sends     they go there: `part` of all of it, from 0 to 1
+    opens     all of it is there and is laid out: it cannot be taken back now
+    failed    it did not go on, and why. With `again` a client offers Try Again, which is the request below; without,
+              whoever carried it is gone, and the client asks its person anew as at the first time
+
+    {"key","do":"carry","stay":true}      it stays here: at any time but `opens`
+    {"key","do":"carry","again":true}     try again what failed
+
+An agent that needs another computer asks its person for it, with `moonship chat carry --ask studio --why "this needs a
+Mac"` in its Terminal, or as a request of its own, which a program inside may send:
+
+    {"key","do":"carry","ask":"studio","why":"this needs a Mac"?}
+
+Nothing moves by that. STATE has it until the person answers, also after a restart:
+
+    "carry":{"to":"studio","of":"computer","at":"asked","why":"this needs a Mac"}
+
+A client says who asks for what and offers two things: the question as after its own Continue on, for that computer and
+with the way to the others, and Not Now, which is `"stay":true`. The name is the agent's: it may be of no computer that
+is connected.
+
+Afterwards STATE has `carried` with `of` "computer", `to` as that computer is called, the `session` and `profile` there
+and, where not all is as it was here, `said` with a sentence: "main has other work on that computer, so it continues
+on main-2." A client opens it with `resume claude SESSION`, asked of the computer `to`, with `chat` behind it where this is a
+chat. Its field, and what is said of a message sent here after all, are as after going on under another account.
+
+What goes along and what does not:
+
+- **The conversation is the same one there**, with its sub-agents' records, its plan, its tasks and its pages. Its folder
+  is the other one, in every line that tells where it is; what was said is not touched, and the agent is told once, as it
+  begins there, which folder it was and what stayed.
+- **Its code is as it was**: the branch with its commits, also those no server has, what is staged, changed and new.
+  Nothing there is written over. A folder there that has the branch and nothing else takes it; one with other work leaves
+  it to a new workspace, whose branch has another name where that name has other commits there.
+- **No login goes along, no key** that was not named, no file that Git ignores, and nothing that runs.
+- **What waited goes along** as after going on under another account, without its files.
+
+Whoever carries it speaks with the conversation by these, which are no client's: `{"do":"carry","look":true}` →
+`{"look":{…}}`; `{"do":"carry","to","way","has":[COMMIT],"private","go"}` →
+`{"parts":{"told","talk","code"},"at":MS,"session"}` once it is packed; `{"way","read":PART,"from":BYTE}` →
+`{"data":BASE64}`; `{"way","opens":true}`; `{"way","went":{…}}`, which names that session as `of`;
+`{"way","failed":SENTENCE}`, which is answered as its person says. And with the other computer by `carry-fits`,
+`carry-part`, `carry-open` and `carry-over`. Another conversation that begins in its place, as by `/clear` in its
+Terminal, goes nowhere: then it stays.
 
 ### What ran in a turn
 

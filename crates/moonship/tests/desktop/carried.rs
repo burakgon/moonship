@@ -28,7 +28,7 @@ fn two(host: &Client) {
 
 /// Says `words` in the chat in front, and waits for what it is answered.
 #[track_caller]
-fn says(app: &mut App, words: &str, answered: &str) {
+pub(super) fn says(app: &mut App, words: &str, answered: &str) {
     app.ask(&format!("commit {words}"));
     press(app, 0x24, 0, ["\r"; 3]);
     see(app, answered);
@@ -36,14 +36,14 @@ fn says(app: &mut App, words: &str, answered: &str) {
 }
 
 /// The Terminals there are, in the order they came.
-fn tabs(host: &Client) -> Vec<String> {
+pub(super) fn tabs(host: &Client) -> Vec<String> {
     let layout = host.ok(&["layout"]);
     let ids: std::collections::BTreeSet<u32> = layout.lines().filter_map(|line| line.strip_prefix("tab ")?.split(' ').next()?.parse().ok()).collect();
     ids.iter().map(u32::to_string).collect()
 }
 
 /// The line over the field that says where the chat in front goes on.
-fn over_the_field(app: &mut App) -> Option<String> {
+pub(super) fn over_the_field(app: &mut App) -> Option<String> {
     app.scene().lines().find(|line| line.starts_with("talk-notice ") && line.contains(" carried | ")).and_then(|line| line.split_once(" | ")).map(|(_, words)| words.to_owned())
 }
 

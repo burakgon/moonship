@@ -658,6 +658,9 @@ mod coming;
 #[path = "projects/waiting.rs"]
 mod waiting;
 
+#[path = "projects/carried.rs"]
+mod carried;
+
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

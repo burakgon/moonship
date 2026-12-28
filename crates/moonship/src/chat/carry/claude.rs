@@ -10,12 +10,33 @@
 //! new id in the place of its `sessionId`, which is what Claude Code itself
 //! does as it forks one. All else in it stays, also what was thought, which is
 //! signed: the model takes it from whichever account it comes.
+//!
+//! One that comes from another computer has its folder elsewhere here
+//! ([`Moves`]): its lines say that one, in the place of its `cwd`, and it lies
+//! where Claude Code keeps those that were begun there. So it is one of that
+//! folder like any other.
 
 use crate::json::{self, Value};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+
+/// The folder that a conversation worked in, and the one it works in from now
+/// on: what was in the one is by the same name in the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moves {
+    pub from: String,
+    pub to: String,
+}
+
+impl Moves {
+    /// Where `folder` is by now: none that never was in it.
+    pub fn there(&self, folder: &str) -> Option<String> {
+        let below = folder.strip_prefix(self.from.as_str()).filter(|below| below.is_empty() || below.starts_with('/'))?;
+        Some(format!("{}{below}", self.to))
+    }
+}
 
 /// Where Claude Code has a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +63,12 @@ impl Lies {
         Self { home, place: self.place.clone(), id: crate::chat::new_session() }
     }
 
+    /// The same as a copy in `home`, of a conversation that was begun in
+    /// `folder`.
+    pub fn anew_in(&self, home: PathBuf, folder: &str) -> Self {
+        Self { place: crate::conversations::claude::place(folder), ..self.anew(home) }
+    }
+
     fn folder(&self) -> PathBuf {
         self.home.join("projects").join(&self.place)
     }
@@ -51,11 +78,11 @@ impl Lies {
     }
 
     /// The folders beside its record that are its own.
-    fn beside(&self) -> [PathBuf; 3] {
+    pub fn beside(&self) -> [PathBuf; 3] {
         [self.folder().join(&self.id), self.home.join("file-history").join(&self.id), self.home.join("tasks").join(&self.id)]
     }
 
-    fn plan(&self, slug: &str) -> PathBuf {
+    pub fn plan(&self, slug: &str) -> PathBuf {
         self.home.join("plans").join(format!("{slug}.md"))
     }
 }
@@ -78,22 +105,28 @@ impl Drop for Made {
     }
 }
 
-/// Copies all of the conversation `from` to where `to` says. Nothing that is
-/// there is written over, and what is `from` is only read. Its record comes
-/// last, and whole: nobody finds a part of a conversation.
-pub fn copy(from: &Lies, to: &Lies) -> io::Result<Made> {
+/// Takes a copy away that nobody went to.
+pub fn take_away(copy: &Lies) {
+    drop(Made(copy.beside().into_iter().chain([copy.record()]).filter(|path| path.exists()).collect()));
+}
+
+/// Copies all of the conversation `from` to where `to` says, which works in
+/// another folder from now on where it `moves`. Nothing that is there is
+/// written over, and what is `from` is only read. Its record comes last, and
+/// whole: nobody finds a part of a conversation.
+pub fn copy(from: &Lies, to: &Lies, moves: Option<&Moves>) -> io::Result<Made> {
     let mut made = Made::default();
     folder(&to.folder())?;
     for (of, into) in from.beside().iter().zip(to.beside()) {
         if of.is_dir() {
             folder(into.parent().unwrap_or(&to.home))?;
             made.0.push(into.clone());
-            all(of, &into, &to.id)?;
+            all(of, &into, &to.id, moves)?;
         }
     }
     let (record, part) = (to.record(), to.record().with_extension("part"));
     made.0.push(part.clone());
-    let slug = records(&from.record(), &part, &to.id)?;
+    let slug = records(&from.record(), &part, &to.id, moves)?;
     // The plan it wrote last lies by a name of its own, for all of them.
     if let Some((of, into)) = slug.map(|slug| (from.plan(&slug), to.plan(&slug))).filter(|(of, into)| of.is_file() && !into.exists()) {
         folder(into.parent().unwrap_or(&to.home))?;
@@ -115,15 +148,15 @@ fn folder(folder: &Path) -> io::Result<()> {
 
 /// All that is in the folder `from`, into a new one; the records in it under
 /// the id `id`.
-fn all(from: &Path, to: &Path, id: &str) -> io::Result<()> {
+fn all(from: &Path, to: &Path, id: &str, moves: Option<&Moves>) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(to)?;
     for one in std::fs::read_dir(from)? {
         let one = one?;
         let (of, into, kind) = (one.path(), to.join(one.file_name()), one.file_type()?);
         if kind.is_dir() {
-            all(&of, &into, id)?;
+            all(&of, &into, id, moves)?;
         } else if kind.is_file() && of.extension().is_some_and(|ending| ending == "jsonl") {
-            records(&of, &into, id)?;
+            records(&of, &into, id, moves)?;
         } else if of.is_file() {
             std::fs::copy(of, into)?;
         }
@@ -131,10 +164,10 @@ fn all(from: &Path, to: &Path, id: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The records in `from` into the new file `to`, each under the id `id`, and
-/// the name of the plan that the last of them tells of. A last line that is
-/// still being written is left.
-fn records(from: &Path, to: &Path, id: &str) -> io::Result<Option<String>> {
+/// The records in `from` into the new file `to`, each under the id `id` and of
+/// the folder it `moves` to, and the name of the plan that the last of them
+/// tells of. A last line that is still being written is left.
+fn records(from: &Path, to: &Path, id: &str, moves: Option<&Moves>) -> io::Result<Option<String>> {
     let mut lines = BufReader::with_capacity(1 << 20, File::open(from)?);
     let mut to = BufWriter::with_capacity(1 << 20, OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?);
     let (mut line, mut slug) = (Vec::new(), None);
@@ -146,15 +179,23 @@ fn records(from: &Path, to: &Path, id: &str) -> io::Result<Option<String>> {
         if let Some(named) = record.as_ref().and_then(|record| record.get("slug")).and_then(Value::as_str).filter(|slug| plain(slug)) {
             slug = Some(named.to_owned());
         }
-        match record.as_ref().and_then(|record| record.get("sessionId")) {
-            Some(own) => {
-                for part in [&line[..own.start], id.as_bytes(), &line[own.end..]] {
-                    to.write_all(part)?;
-                }
-            }
-            None if whole || record.is_some() => to.write_all(&line)?,
-            None => break,
+        if !whole && record.is_none() {
+            break;
         }
+        let own = record.as_ref().and_then(|record| record.get("sessionId")).map(|own| (own.start..own.end, id.clone()));
+        let cwd = moves.and_then(|moves| {
+            let cwd = record.as_ref()?.get("cwd")?;
+            Some((cwd.start..cwd.end, json::quoted(&moves.there(cwd.as_str()?)?)))
+        });
+        let mut others: Vec<(std::ops::Range<usize>, String)> = own.into_iter().chain(cwd).collect();
+        others.sort_by_key(|(at, _)| at.start);
+        let mut from = 0;
+        for (at, other) in others {
+            to.write_all(&line[from..at.start])?;
+            to.write_all(other.as_bytes())?;
+            from = at.end;
+        }
+        to.write_all(&line[from..])?;
         if !whole {
             to.write_all(b"\n")?;
         }
@@ -162,6 +203,19 @@ fn records(from: &Path, to: &Path, id: &str) -> io::Result<Option<String>> {
     }
     to.into_inner().map_err(io::IntoInnerError::into_error)?.sync_all()?;
     Ok(slug)
+}
+
+/// The plan that the conversation in `lies` wrote last, where it has one.
+pub fn plan(lies: &Lies) -> Option<PathBuf> {
+    let mut lines = BufReader::with_capacity(1 << 20, File::open(lies.record()).ok()?);
+    let (mut line, mut slug) = (String::new(), None);
+    while lines.read_line(&mut line).ok()? > 0 {
+        if let Some(named) = Some(&line).filter(|line| line.contains("\"slug\"")).and_then(|line| json::parse_lenient(line)?.get("slug")?.as_str().map(str::to_owned)).filter(|slug| plain(slug)) {
+            slug = Some(named);
+        }
+        line.clear();
+    }
+    slug.map(|slug| lies.plan(&slug)).filter(|plan| plan.is_file())
 }
 
 /// Whether `slug` is the bare name of a file.
@@ -247,7 +301,7 @@ mod tests {
         let was = homes.all("first");
         let to = from.anew(homes.of("work"));
         assert!(to.id != OLD && crate::resume::uuid(&to.id));
-        copy(&from, &to).unwrap().stays();
+        copy(&from, &to, None).unwrap().stays();
         let text = std::fs::read_to_string(homes.of("work").join("projects/-dev-orbit").join(format!("{}.jsonl", to.id))).unwrap();
         // Nothing but the record's own member is another.
         let own = format!(r#""sessionId":"{OLD}""#);
@@ -289,7 +343,7 @@ mod tests {
             homes.put(&first.join(path), &text);
         }
         let to = from.anew(homes.of("work"));
-        copy(&from, &to).unwrap().stays();
+        copy(&from, &to, None).unwrap().stays();
         let id = &to.id;
         let there = homes.all("work");
         let mut expected = vec![
@@ -316,19 +370,19 @@ mod tests {
         homes.put(&homes.of("first").join(format!("file-history/{OLD}/ab@v1")), "as it was");
         let was = homes.all("work");
         let to = from.anew(homes.of("work"));
-        let made = copy(&from, &to).unwrap();
+        let made = copy(&from, &to, None).unwrap();
         // A line that was still being written is left.
         assert_eq!(std::fs::read_to_string(to.record()).unwrap(), format!("{{\"type\":\"user\",\"uuid\":\"u1\",\"sessionId\":\"{}\",\"slug\":\"calm-otter\"}}\n", to.id));
         drop(made);
         assert_eq!(homes.all("work"), was);
         // One of that id is there already: it stays as it is.
         homes.put(&to.record(), "theirs");
-        assert!(copy(&from, &to).is_err());
+        assert!(copy(&from, &to, None).is_err());
         assert_eq!(std::fs::read_to_string(to.record()).unwrap(), "theirs");
         assert!(!to.home.join("file-history").join(&to.id).exists());
         // Nor is anything made of one that is not there.
         let gone = Lies { id: "306505f1-ed48-4685-bd9d-5cff75e4f1e3".into(), ..from.clone() };
-        assert!(copy(&gone, &from.anew(homes.of("work"))).is_err());
+        assert!(copy(&gone, &from.anew(homes.of("work")), None).is_err());
     }
 
     /// The same account's folder takes one as well: an account may be told
@@ -338,9 +392,36 @@ mod tests {
         let homes = Homes::new("same");
         let from = homes.kept(&format!("{{\"type\":\"user\",\"uuid\":\"u1\",\"sessionId\":\"{OLD}\"}}\n"));
         let to = from.anew(from.home.clone());
-        copy(&from, &to).unwrap().stays();
+        copy(&from, &to, None).unwrap().stays();
         assert_eq!(homes.all("first").len(), 2);
         assert!(std::fs::read_to_string(from.record()).unwrap().contains(OLD));
+    }
+
+    /// One of another computer is of the folder it works in here, wherever in
+    /// it that was, and lies with those that were begun there. A folder beside
+    /// that one, and what was said of any, are as they were.
+    #[test]
+    fn one_whose_folder_is_another_here_is_of_that_one() {
+        let homes = Homes::new("moves");
+        let line = |id: &str, cwd: &str, said: &str| format!(r#"{{"cwd":"{cwd}","sessionId":"{id}","type":"user","message":{{"content":"{said}"}}}}"#);
+        let lines = |id: &str, root: &str| [
+            line(id, root, "/home/ada/orbit is the one"),
+            line(id, &format!("{root}/crates/feed"), "go on"),
+            line(id, "/home/ada/orbit-notes", "another"),
+            line(id, "/home/ada", "above"),
+        ];
+        let from = homes.kept(&(lines(OLD, "/home/ada/orbit").join("\n") + "\n"));
+        homes.put(&from.beside()[0].join("subagents/agent-a1.jsonl"), &(line(OLD, "/home/ada/orbit", "Look") + "\n"));
+        let moves = Moves { from: "/home/ada/orbit".into(), to: "/Users/ada/Projects/orbit “2”".into() };
+        let to = from.anew_in(homes.of("there"), &moves.to);
+        assert_eq!(to.place, "-Users-ada-Projects-orbit--2-");
+        copy(&from, &to, Some(&moves)).unwrap().stays();
+        assert_eq!(std::fs::read_to_string(to.record()).unwrap(), lines(&to.id, &moves.to).join("\n") + "\n");
+        assert_eq!(std::fs::read_to_string(to.beside()[0].join("subagents/agent-a1.jsonl")).unwrap(), line(&to.id, &moves.to, "Look") + "\n");
+        assert!(crate::conversations::claude::begun_in(&to.record(), &moves.to));
+        let long = format!("/Users/ada/{}", "long name/".repeat(30));
+        let to = from.anew_in(homes.of("there"), &long);
+        assert!(to.place.len() < 255 && crate::conversations::claude::begun_in(&to.record(), &long));
     }
 
     #[test]

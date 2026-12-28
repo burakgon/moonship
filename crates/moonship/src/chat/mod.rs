@@ -41,6 +41,9 @@ pub(crate) use drive::socket::Socket;
 mod holds;
 mod host;
 pub use host::session_of;
+/// What a conversation says that goes on on another computer to whoever carries
+/// it there (0.51).
+pub(crate) use host::{MOVED_ON, STAYS};
 pub mod failed;
 mod form;
 mod lost;
@@ -59,6 +62,7 @@ pub(crate) mod several;
 mod show;
 /// Why a message was not sent, as it is shown (0.29).
 pub use show::refusal;
+pub(crate) mod spoken;
 mod talk;
 mod telling;
 pub mod checkpoint;
@@ -74,7 +78,7 @@ mod unsent;
 pub(crate) mod visuals;
 mod went;
 mod brief;
-mod carry;
+pub(crate) mod carry;
 /// How a conversation goes on where the Core opens a copy of it (0.51).
 pub(crate) use carry::{As as CarriedAs, already as carried_already};
 mod copy;
@@ -102,7 +106,7 @@ const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL | keep AGENT SESSION
-       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID
+       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID | carry --ask COMPUTER [--why TEXT]
        moonship chat show FILE|- [--title WORDS] [--json]";
 
 /// The agents a chat can be held with, by the names clients use: those of
@@ -500,6 +504,9 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
             person()?;
             simple(id, J::obj().with("do", "undo"))
         }
+        // In the Terminal of an agent that needs another computer (0.51).
+        ["carry", "--ask", to] => asks_to_go(to, ""),
+        ["carry", "--ask", to, "--why", why] | ["carry", "--why", why, "--ask", to] => asks_to_go(to, why),
         ["turns", id] => turns(id).map(|()| 0),
         ["brief", id] => print_brief(id).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
@@ -1930,6 +1937,16 @@ fn continue_as_chat(id: &str) -> Result<u8, String> {
 
 fn simple(id: &str, request: J) -> Result<u8, String> {
     connect(id, 0)?.ask(request)?;
+    Ok(0)
+}
+
+/// Asks the person of the conversation this runs in whether it may go on on
+/// the computer `to`, where that has what its agent lacks here. They say so in
+/// a window or on a phone, or do not: nothing moves by this.
+fn asks_to_go(to: &str, why: &str) -> Result<u8, String> {
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|id| id.parse::<u32>().is_ok()).ok_or("Run this in the Terminal of the conversation that is to go on there.")?;
+    simple(&terminal, J::obj().with("do", "carry").with("ask", to).with("why", why))?;
+    println!("Asked. The person sees it in this conversation, chooses the computer, and may say no. Nothing moves until they say yes, and then only once this turn is over: do what needs no other computer, or end the turn.");
     Ok(0)
 }
 

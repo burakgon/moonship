@@ -347,6 +347,12 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
     line(Request::PROJECTS_TAG, &["left-file"], 1, Need::Person("send files to another computer")),
+    // All of a conversation with its code: an agent may ask its person for it.
+    line(Request::PROJECTS_TAG, &["carry-access"], 1, Need::Person(CARRY)),
+    line(Request::PROJECTS_TAG, &["carry"], 1, Need::Person(CARRY)),
+    line(Request::PROJECTS_TAG, &["carry-part"], 1, Need::Person(CARRY)),
+    line(Request::PROJECTS_TAG, &["carry-open"], 1, Need::Person(CARRY)),
+    line(Request::PROJECTS_TAG, &["carry-over"], 1, Need::Person(CARRY)),
     // A project is made, brought or added for anyone. That a program ordered it
     // goes with it: what is private on another computer it cannot offer.
     Line { tag: Request::PROJECTS_TAG, words: &["begin"], least: 3, only: Some(begun), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
@@ -521,6 +527,9 @@ const JOIN: &str = "give a workspace another repository";
 
 /// What the refusal of a conversation's going to a project says it was.
 const TURN: &str = "turn a conversation into a project";
+
+/// The same for one that goes on on another computer.
+const CARRY: &str = "have a conversation go on on another computer";
 
 /// What the refusal of a pull request's act says it was.
 const PULL_PERSON: &str = "act on a pull request in your name";

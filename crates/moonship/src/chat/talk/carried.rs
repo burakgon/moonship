@@ -1,6 +1,7 @@
-//! All of a conversation goes on under another account of its agent (0.51), as
-//! a client sees it: whether it can, how far that is while it is under way, and
-//! afterwards where it went. The program does the work (`host::carrying`). The
+//! All of a conversation goes on under another account of its agent or on
+//! another computer (0.51), as a client sees it: whether it can, how far that is
+//! while it is under way, and afterwards where it went. The program does the
+//! work (`host::carrying`, `host::crossing`). The
 //! conversation itself is as it was: it is read, searched and copied from as
 //! any other, and one more message in it is one more message.
 use super::*;
@@ -19,6 +20,8 @@ pub struct Onward {
     /// Where the conversation `of` went last, and where it is from itself.
     went: Option<Carried>,
     came: Option<Carried>,
+    /// Its agent asks for it to go on on another computer, as the state has it.
+    wants: Option<J>,
     of: String,
     /// When its last turn began, by that turn's id, as it was read last.
     began: std::cell::RefCell<Option<(String, f64)>>,
@@ -40,6 +43,24 @@ impl Talk {
     /// What its program asks once its plan stopped it is about that alone.
     pub fn rests(&self) -> Result<(), crate::chat::drive::open::Refusal> {
         if self.running.is_none() && self.state().get("usedUp").is_some() { Ok(()) } else { self.at_rest() }
+    }
+
+    /// What runs in the background of it, by its words: that stays where it is.
+    pub fn left_behind(&self) -> Vec<String> {
+        let stays = |item: &&J| item.flag("background") && item.str("state") == Some("doing") && item.get("in").is_none();
+        let name = |item: &J| ["what", "title"].into_iter().filter_map(|key| item.str(key)).find(|name| !name.is_empty()).map(str::to_owned);
+        self.entries.iter().filter(|entry| entry.kind == "step").filter_map(|entry| entry.item.as_ref()).filter(stays).filter_map(name).take(50).collect()
+    }
+
+    /// Whether it is on its way to another computer: what waits in it goes
+    /// along, and nothing of that is sent here meanwhile.
+    pub(super) fn crosses(&self) -> bool {
+        self.onward.under_way.as_ref().is_some_and(|under_way| under_way.str("of") == Some("computer") && under_way.get("failed").is_none())
+    }
+
+    /// Whether something was said or done in it since `at`, or is now.
+    pub fn moved_on(&self, at: f64) -> bool {
+        self.went_on_since(at) || self.rests().is_err()
     }
 
     /// How far it is, for the state; none once it is over.
@@ -82,6 +103,24 @@ impl Talk {
         self.look_onward();
         self.onward.under_way = None;
         self.onward.went = Some(there);
+        let _ = self.wants_to_go(None);
+    }
+
+    /// Its agent asks its person for it to go on on the computer it names, and
+    /// why; or that was answered, which is none. It moves nothing by that.
+    pub fn wants_to_go(&mut self, asks: Option<(&str, &str)>) -> Result<(), String> {
+        self.look_onward();
+        let asks = asks.map(|(to, why)| J::obj().with("to", to).with("of", "computer").with("at", "asked").with("why", why));
+        if asks.is_some() || self.onward.wants.is_some() {
+            kept::wants(self.head.str("agent").unwrap_or_default(), &self.onward.of, asks.as_ref())?;
+        }
+        self.onward.wants = asks;
+        Ok(())
+    }
+
+    /// Whether it does.
+    pub fn wants(&self) -> bool {
+        self.onward.wants.is_some()
     }
 
     /// What it was to do by itself once its plan starts anew it does not do
@@ -102,7 +141,7 @@ impl Talk {
         let session = self.head.str("session").unwrap_or_default();
         if session != self.onward.of {
             let (agent, session) = (self.head.str("agent").unwrap_or_default(), session.to_owned());
-            (self.onward.went, self.onward.came) = (kept::went(agent, &session), kept::came(agent, &session));
+            (self.onward.went, self.onward.came, self.onward.wants) = (kept::went(agent, &session), kept::came(agent, &session), kept::wanted(agent, &session));
             self.onward.of = session;
         }
     }
@@ -147,10 +186,10 @@ impl Talk {
             can.retain(|can| can.as_str() != Some("go-on"));
         }
         if self.can_carry() {
-            can.push(J::from("account"));
+            can.extend(["account", "computer"].map(J::from));
         }
         state.set("can", J::Arr(can));
-        if let Some(under_way) = &self.onward.under_way {
+        if let Some(under_way) = self.onward.under_way.as_ref().or(self.onward.wants.as_ref()) {
             state.set(UNDER_WAY, under_way.clone());
         }
         if let Some(went) = self.onward.went.as_ref().filter(|went| !self.went_on_since(went.at)) {
@@ -203,7 +242,7 @@ mod tests {
         said(&mut talk, "t1", 10.0);
         talk.under_way(Some(J::obj().with("to", "Work").with("of", "account").with("at", "packs")));
         assert_eq!(talk.state().get("carry").and_then(|carry| carry.str("at")), Some("packs"));
-        let there = Carried { to: "Work".into(), of: "account".into(), profile: "claude@work".into(), session: "306505f1-ed48-4685-bd9d-5cff75e4f1e3".into(), at: 20.0 };
+        let there = Carried { to: "Work".into(), of: "account".into(), profile: "claude@work".into(), session: "306505f1-ed48-4685-bd9d-5cff75e4f1e3".into(), at: 20.0, said: String::new() };
         talk.carried_to(there.clone(), &[]);
         let state = talk.state();
         assert!(state.get("carry").is_none());
@@ -230,7 +269,7 @@ mod tests {
         talk.told.set("limit", J::obj().with("until", 9e15));
         talk.told.set("can", J::Arr(vec![J::from("go-on"), J::from("queue")]));
         assert!(talk.state().get("limit").is_some());
-        let of = |session: &str, at: f64| Carried { to: "Claude Code".into(), of: "account".into(), profile: "claude".into(), session: session.into(), at };
+        let of = |session: &str, at: f64| Carried { to: "Claude Code".into(), of: "account".into(), profile: "claude".into(), session: session.into(), at, said: String::new() };
         kept::comes("claude", &of("ff23b1e0-d7dd-4d69-8522-9e47431abb38", 20.0), &of(HERE, 20.0)).unwrap();
         talk.head.set("session", HERE);
         talk.look_onward();
@@ -259,7 +298,7 @@ mod tests {
         };
         let mut limit = stopped("carry-ways", Kind::Limit);
         assert_eq!(ways(&limit), [failed::ACCOUNT]);
-        let of = |session: &str| Carried { to: "Claude Code".into(), of: "account".into(), profile: "claude".into(), session: session.into(), at: 20.0 };
+        let of = |session: &str| Carried { to: "Claude Code".into(), of: "account".into(), profile: "claude".into(), session: session.into(), at: 20.0, said: String::new() };
         kept::comes("claude", &of("ff23b1e0-d7dd-4d69-8522-9e47431abb39"), &of(HERE)).unwrap();
         limit.head.set("session", HERE);
         limit.look_onward();
@@ -301,7 +340,7 @@ mod tests {
         assert_eq!(along.draft.as_ref().and_then(|draft| draft.str("text")), Some("One more"));
         // The second went while the copy was made: it is not taken away here.
         talk.user_state(&ids[1], "sent", None);
-        let there = Carried { to: "Work".into(), of: "account".into(), profile: "claude@work".into(), session: "306505f1-ed48-4685-bd9d-5cff75e4f1e3".into(), at: 20.0 };
+        let there = Carried { to: "Work".into(), of: "account".into(), profile: "claude@work".into(), session: "306505f1-ed48-4685-bd9d-5cff75e4f1e3".into(), at: 20.0, said: String::new() };
         talk.carried_to(there, &ids);
         assert!(talk.item(&ids[0]).is_none() && talk.item(&ids[1]).is_some());
         assert_eq!(talk.draft.as_ref().and_then(|draft| draft.str("text")), Some("One more"));

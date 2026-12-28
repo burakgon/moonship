@@ -1334,6 +1334,18 @@ sub turn {
             close $to;
         }
     }
+    # `runs COMMAND`: it does run that, in its Terminal, and says what was printed.
+    if ($text =~ /^runs (.+)$/) {
+        my $command = $1;
+        begin_message($msg);
+        tool_use($msg, "toolu_x$messages", 'Bash', { command => $command });
+        open my $from, '-|', '/bin/sh', '-c', "$command 2>&1 </dev/null" or die "sh: $!";
+        my $printed = join '', <$from>;
+        close $from;
+        tool_result("toolu_x$messages", $printed, { stdout => $printed, stderr => '', interrupted => JSON::PP::false });
+        stream_text("${msg}b", 0, 'text', "It said: $printed");
+        return finish($uuid);
+    }
     # `makes FOLDER [FILE]`: it makes a folder with Git in it, and a file beside that.
     if ($text =~ /^makes (\S+)(?: (\S+))?$/) {
         my ($folder, $beside) = ($1, $2);

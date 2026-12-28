@@ -6,7 +6,7 @@
 
 use super::asking::CLICK;
 use super::composer::Press;
-use super::notices::{lines_beside, paint_lines};
+use super::notices::{in_lines, paint_lines};
 use super::secret::site;
 use super::text;
 use super::view::{Talk, Want};
@@ -70,13 +70,13 @@ impl Talk {
         }
         let whole = vec![format!("Open {}", site(&strip.url)), "Done".to_owned()];
         let labels: Vec<&str> = whole.iter().map(String::as_str).collect();
-        if lines_beside(&strip.words, &labels, r, scale).1.len() == 1 { whole } else { vec!["Open".to_owned(), "Done".to_owned()] }
+        if in_lines(&strip.words, &labels, r, scale).1.len() == 1 { whole } else { vec!["Open".to_owned(), "Done".to_owned()] }
     }
 
     fn laid(strip: &Strip, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let buttons = Self::buttons(strip, r, scale);
         let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-        lines_beside(&strip.words, &labels, r, scale)
+        in_lines(&strip.words, &labels, r, scale)
     }
 
     /// The lines the one `n` from the field takes in `r`.

@@ -70,6 +70,9 @@ pub(super) enum Matter {
     /// `to`, called `name`; or, where `short`, the new chat `brief` starts, which
     /// is told what was said (0.51).
     Carry { route: Connection, terminal: u32, to: String, name: String, brief: Vec<String>, short: bool },
+    /// All of the chat of a Terminal goes on on another computer, once that and
+    /// its own one said what that takes (0.51).
+    Cross(Box<super::crossing::Crossing>),
     /// What is written in the chat of a Terminal that goes on elsewhere is to
     /// be sent there all the same; or the `other` one is to be opened.
     SendHere { route: Connection, terminal: u32, after: bool, other: bool },
@@ -312,6 +315,9 @@ impl Viewer {
         if let Some(Asked { matter: Matter::Carry { short: other, .. } | Matter::SendHere { other, .. }, .. }) = &mut self.confirmation {
             *other = answer == Part::Other;
         }
+        if let Some(Asked { matter: Matter::Cross(crossing), .. }) = &mut self.confirmation {
+            crossing.another = answer == Part::Other;
+        }
         if let Some(asked) = self.confirmation.take() {
             if let Matter::Mcp(of) = asked.matter {
                 // Its button says no, and that is kept. Esc says nothing.
@@ -368,6 +374,7 @@ impl Viewer {
                 }
             }
             Matter::Carry { route, terminal, to, name, .. } => self.carry_now(view, (route, terminal), &to, name, matches!(question.check, Some((_, true)))),
+            Matter::Cross(crossing) => self.cross_now(view, *crossing, matches!(question.check, Some((_, true)))),
             Matter::SendHere { route, terminal, after, other } => self.send_here_answered(view, &route, terminal, after, other),
             // Of the MCP Servers page the answers are its own.
             Matter::Mcp(_) | Matter::Told => {}

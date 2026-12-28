@@ -39,6 +39,8 @@ pub(super) struct Taking {
     checking: Vec<Checking>,
     /// Copies of all of a chat that go on under another account, asked for.
     pub(super) carrying: Vec<super::carried::Asked>,
+    /// Chats told to go on on another computer (0.51).
+    pub(super) crossing: Vec<super::crossing::Sent>,
 }
 
 /// A copy asked about: of the chat of `terminal` on `route`, after `at`,
@@ -68,12 +70,12 @@ impl Taking {
     /// agent picker does not go: it closed.
     pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Taking {
         let checking = self.checking.extract_if(.., |one| one.route.same(route) && goes.has(one.terminal)).collect();
-        Taking { continuing: None, checking, carrying: Vec::new() }
+        Taking { continuing: None, checking, carrying: Vec::new(), crossing: Vec::new() }
     }
 
     pub(super) fn join(&mut self, part: Taking) {
         // A copy of all of one opens behind where that went.
-        let Taking { continuing: _, checking, carrying: _ } = part;
+        let Taking { continuing: _, checking, carrying: _, crossing: _ } = part;
         self.checking.extend(checking);
     }
 }
@@ -426,6 +428,7 @@ impl Viewer {
                 Answered::Carried(there, session) => self.carried_there(view, &route, terminal, there, &session),
             }
         }
+        self.tend_crossings(view);
         // Those that open behind: one that does not is told of in the chat
         // it was asked in.
         let mut failed = Vec::new();

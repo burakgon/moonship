@@ -1604,7 +1604,7 @@ impl Talk {
     /// The waiting messages that wait for the agent, or for a turn, alone:
     /// none while somebody changes one of them.
     fn unheld(&self) -> impl Iterator<Item = String> {
-        let lined = if self.leaves() || self.is_edited() { Vec::new() } else { self.lined() };
+        let lined = if self.leaves() || self.is_edited() || self.crosses() { Vec::new() } else { self.lined() };
         lined.into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
     }
 

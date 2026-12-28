@@ -412,7 +412,7 @@ fn in_the_list(core: &mut UnixStream, folder: &str) -> bool {
 
 /// Adds the folder as a project, or finds the one it is: its id and the
 /// folder as the list has it.
-fn add(core: &mut UnixStream, folder: &str) -> Result<(String, String), String> {
+pub(super) fn add(core: &mut UnixStream, folder: &str) -> Result<(String, String), String> {
     let path = Path::new(folder);
     if path.symlink_metadata().is_err() {
         return Err(format!("{} is not there any more.", tilde(path)));

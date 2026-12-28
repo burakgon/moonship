@@ -185,10 +185,10 @@ impl Forms {
         }
     }
 
-    /// A conversation shown as a chat goes on in the copy `session`, which
-    /// shows as one, too.
-    pub fn goes_on(&mut self, route: &Connection, session: &str) {
-        self.chosen(route.name(), session, true, false);
+    /// A conversation shown as a chat goes on in the copy `session` on that
+    /// computer, which shows as one, too.
+    pub fn goes_on(&mut self, computer: &str, session: &str) {
+        self.chosen(computer, session, true, false);
     }
 
     fn chosen(&mut self, name: &str, session: &str, chat: bool, helper: bool) {

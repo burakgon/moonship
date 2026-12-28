@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
+use super::{Route, across, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
 use crate::tasks::BY_PROGRAM;
 use std::os::unix::net::UnixStream;
 
@@ -15,9 +15,9 @@ pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
 }
 
 /// The words of this part, the first of a request.
-const WORDS: [&str; 25] = [
+const WORDS: [&str; 31] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove", "places", "check", "left",
-    "left-file", "look", "begin", "begin-file", "coming", "coming-stop", "coming-done",
+    "left-file", "look", "begin", "begin-file", "coming", "coming-stop", "coming-done", "carry", "carry-look", "carry-fits", "carry-part", "carry-open", "carry-over",
 ];
 
 /// Whether `args` are of this part: each word in the very shapes this part
@@ -43,6 +43,9 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["coming" | "coming-stop" | "coming-done", _]
             | ["publish", _, _] | ["publish", _, _, _]
             | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
+            // A conversation that goes on on another computer: what a window or
+            // a phone asks of its own one, and that one of the other.
+            | ["carry-look" | "carry-fits" | "carry-over", _] | ["carry" | "carry-open", _, _] | ["carry-part", _, _, _, _]
             // `--look` tells what goes, and the key of it then takes it out.
             | ["remove", _, _]
     )
@@ -57,8 +60,10 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
     Some(match args[0] {
         // It may make a new branch of a large project.
         "cleanup" | "cleanup-auto" | "begin" => 150,
-        "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
-        "clone" | "clone-stop" | "coming-stop" | "coming-done" => 40,
+        // It lays out all of a project.
+        "carry-open" => 200,
+        "about" | "new" | "publish" | "repositories" | "relocate" | "locate" | "carry" | "carry-look" | "carry-part" => 75,
+        "clone" | "clone-stop" | "coming-stop" | "coming-done" | "carry-fits" | "carry-over" => 40,
         "left" | "left-file" => 20,
         "look" => 40,
         _ => 15,
@@ -109,6 +114,10 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     if changes && let Err(refused) = person(stream, remote) {
         return Some(Err(refused));
     }
+    // All of a conversation goes there for a person alone, with its code.
+    if matches!(args, ["carry" | "carry-part" | "carry-open" | "carry-over", ..]) && let Err(refused) = super::granted_here(stream, remote, "carry-access") {
+        return Some(Err(refused));
+    }
     // A key goes to another computer as any other file does.
     if args[0] == "left-file" && let Err(refused) = super::granted_here(stream, remote, "upload-access") {
         return Some(Err(refused));
@@ -151,6 +160,12 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["check", folder] => places::check(stream, folder),
         ["left", folder] => root(stream, folder).and_then(|root| left::answer(&root)),
         ["left-file", folder, path] => root(stream, folder).and_then(|root| left::file(&root, path)),
+        ["carry-look", order] => across::way::look(order),
+        ["carry", key, order] => across::way::carry(key, order),
+        ["carry-fits", facts] => across::comes::fits(stream, facts),
+        ["carry-part", key, name, from, data] => across::comes::part(key, name, from, data),
+        ["carry-open", key, order] => across::comes::open(stream, key, order),
+        ["carry-over", key] => across::comes::over(key),
         ["locate", folder] => root(stream, folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
         ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => root(stream, folder).and_then(|root| making::relocate(stream, &root, to.trim_end_matches('/'), !anyway.is_empty())),
         ["remove", folder] => root(stream, folder).and_then(|root| leaving::leave_unseen(stream, &root)),

@@ -6,6 +6,7 @@
 mod agent_tab;
 mod around;
 mod begin;
+mod carried;
 mod conversations;
 mod far;
 mod files;

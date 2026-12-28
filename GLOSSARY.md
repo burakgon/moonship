@@ -323,8 +323,8 @@ A new **Chat** in which another Agent, or a plan's **Fallback**, goes on from a 
 _Avoid_: handoff (the Core's), transfer
 
 **Goes on elsewhere**:
-All of a conversation as a copy under another account of the same Agent, in a tab of its own: Continue as Work… (ADR-0083). The one it left stays, says over its field where it goes on, and is asked about once before something is sent there.
-_Avoid_: moved, transferred, switched account
+All of a conversation as a copy in another place: under another account of the same Agent, in a tab of its own (Continue as Work…, ADR-0083), or on another computer with its code as it stands (Continue on studio…, ADR-0084). The one it left stays, says over its field where it goes on, and is asked about once before something is sent there.
+_Avoid_: moved, transferred, switched account, handed off
 
 **Agent Client Protocol** (ACP):
 The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Chat**, as Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid are.

@@ -26,6 +26,7 @@ pub(crate) mod started;
 mod theirs;
 mod shipping;
 pub(crate) mod address;
+pub(crate) mod across;
 mod asked;
 pub(crate) mod begin;
 pub(crate) mod bring;
@@ -373,6 +374,10 @@ fn typed(args: &[&str]) -> Result<(), String> {
     if let ["clone-run", id] = args {
         return cloning::run(id);
     }
+    // The one that carries a conversation to another computer.
+    if let ["carry-run", key] = args {
+        return across::way::run(key);
+    }
     let mut args = args.to_vec();
     let mut input = String::new();
     if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text, ..] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] | ["pull-do", _, _, "line", _, _, _, _, text, ..] = args.as_mut_slice() && *text == "-" {
@@ -486,7 +491,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "carried" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "conversation-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "carried" | "leaves" | "at-work" | "came" | "settings-access" | "clone-run" | "carry-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "conversation-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access" | "carry-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -936,7 +941,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;
@@ -1002,7 +1007,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "begin")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write" | "sleep-now" | "begin" | "carry-part")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

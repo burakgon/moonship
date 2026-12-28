@@ -26,21 +26,26 @@ const NONE: &str = "That file is none of those that stay behind.";
 
 /// A private file of a project: its path in it, how large it is, and whether
 /// Git ignores it.
-struct Private {
-    path: String,
-    size: u64,
-    ignored: bool,
+pub(super) struct Private {
+    pub path: String,
+    pub size: u64,
+    pub ignored: bool,
+}
+
+/// Whether the file at `path` is called as one with a key in it is.
+pub(super) fn secret(path: &str) -> bool {
+    called(SECRETS, path) && !called(SAMPLES, path)
 }
 
 /// The private files of the project at `root`: what Git ignores or does not
 /// know and is called as a file with a key in it is, those nearest to its top
 /// first. A folder that is left out whole is not looked through.
-fn private(root: &Path) -> Vec<Private> {
+pub(super) fn private(root: &Path) -> Vec<Private> {
     let mut all: Vec<Private> = Vec::new();
     for ignored in [true, false] {
         let args: &[&str] = if ignored { &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"] } else { &["ls-files", "-z", "--others", "--exclude-standard", "--directory"] };
         let names = git(root, args, WAIT).unwrap_or_default();
-        for path in names.split('\0').filter(|path| !path.is_empty() && !path.ends_with('/') && called(SECRETS, path) && !called(SAMPLES, path)) {
+        for path in names.split('\0').filter(|path| !path.is_empty() && !path.ends_with('/') && secret(path)) {
             let theirs = path.split('/').any(|part| OTHERS.contains(&part));
             let file = root.join(path).symlink_metadata().ok().filter(|meta| meta.is_file() && meta.len() <= LARGEST);
             if let Some(meta) = file.filter(|_| !theirs) {
@@ -81,7 +86,7 @@ pub(super) fn file(root: &str, path: &str) -> Result<String, String> {
 }
 
 /// The file at `path` in `root`, through no link that was put in its way.
-fn read(root: &Path, path: &str) -> std::io::Result<Vec<u8>> {
+pub(super) fn read(root: &Path, path: &str) -> std::io::Result<Vec<u8>> {
     let mut folder = document::folder(root)?;
     let mut parts = path.split('/');
     let name = parts.next_back().unwrap_or_default();

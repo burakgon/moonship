@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 mod back;
 mod named;
+pub mod far;
 pub use back::{TakingBack, Work};
 pub use named::Counts;
 #[cfg(test)]

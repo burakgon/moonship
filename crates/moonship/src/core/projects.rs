@@ -39,13 +39,17 @@ pub(super) fn keep_names(projects: &mut crate::projects::Catalog, layout: &mut L
 
 /// How a conversation is opened again.
 #[derive(Default)]
-struct Again<'a> {
-    chat: bool,
+pub(super) struct Again<'a> {
+    pub chat: bool,
     /// The profile whose own folder keeps it, where one does.
-    through: Option<&'a str>,
+    pub through: Option<&'a str>,
     /// The Terminal of the conversation it is a copy of, and how it goes on.
-    beside: Option<u32>,
-    how: crate::chat::CarriedAs,
+    pub beside: Option<u32>,
+    pub how: crate::chat::CarriedAs,
+    /// The row it is opened in, and what its Terminal is called, of one that
+    /// comes from another computer.
+    pub within: Option<&'a str>,
+    pub name: Option<&'a str>,
 }
 
 impl Core {
@@ -78,7 +82,7 @@ impl Core {
             // themselves, its settings and variables in every Terminal of
             // it, and files go to another computer: only a person's, by the
             // table beside `who`, which refused a program before this.
-            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access" | "publish-access" | "git-access" | "turn-access" | "conversation-access"] => Ok(Reply::Text { text: String::new() }),
+            ["setup-access" | "upload-access" | "settings-access" | "actions-access" | "pull-access" | "publish-access" | "git-access" | "turn-access" | "conversation-access" | "carry-access"] => Ok(Reply::Text { text: String::new() }),
             // Since 0.29 what a repository's own Git programs may run is
             // changed in the window alone: the App on this computer, or
             // another computer's App through this one's Bridge.
@@ -192,8 +196,13 @@ impl Core {
             ["carried", agent, id, folder, form @ ("chat" | "terminal"), profile, beside, model, effort, mode, first] => {
                 let of = |word: &&str| (*word).to_owned();
                 let how = crate::chat::CarriedAs { model: of(model), effort: of(effort), mode: of(mode), first: of(first) };
-                self.carry_conversation(agent, id, folder, &Again { chat: *form == "chat", through: Some(profile), beside: beside.parse().ok(), how })
+                self.carry_conversation(agent, id, folder, &Again { chat: *form == "chat", through: Some(profile), beside: beside.parse().ok(), how, ..Again::default() })
             }
+            // Between the program of a conversation that goes to another
+            // computer, or the worker that takes one in, and this Core (0.51).
+            ["leaves", terminal] => self.leaves(terminal),
+            ["at-work", folder] => Ok(self.works_in(folder)),
+            ["came", told] => self.came(told),
             ["resumed", agent, chat, folder, "journal", through @ ..] if matches!(through, [] | ["through", _]) => self.open_chat_again(agent, chat, folder, through.last().copied()),
             ["temp", folder] => startup("", "", None, &Default::default()).and_then(|program| self.temp_project(client, folder, program)),
             ["temp", folder, agent, executable, after @ ..] if crate::projects::first_after(after).is_some() => {
@@ -416,15 +425,22 @@ impl Core {
     /// first, where a person saved and ticked one, one after the other in
     /// its own folder, then its program, all in one Terminal.
     fn open_new_workspace(&mut self, client: RawFd, id: &str, program: Startup, title: &str) -> Result<u32, String> {
+        let folder = self.sets_up(id, title)?;
+        let opened = self.open_workspace(client, id, program);
+        self.begin.clear();
+        self.open_made_actions(id, &folder);
+        opened
+    }
+
+    /// What the next Terminal that opens in the new row `id` runs first: the
+    /// setups of its repositories. Its folder.
+    pub(super) fn sets_up(&mut self, id: &str, title: &str) -> Result<String, String> {
         let folder = self.projects.folder(id)?;
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
         let of = self.projects.repositories_of(id)?;
         let new = of.repositories.into_iter().filter(|one| one.source != one.folder);
         self.begin = new.filter_map(|one| Some([crate::projects::setup::runs(&one.source)?, one.source, one.folder, name.clone()])).collect();
-        let opened = self.open_workspace(client, id, program);
-        self.begin.clear();
-        self.open_made_actions(id, &folder);
-        opened
+        Ok(folder)
     }
 
     /// A repository joins a piece of work that is there. Its setup runs in a
@@ -517,8 +533,8 @@ impl Core {
     /// A conversation the worker found closed, resumed in a new Terminal in
     /// its own folder, of the workspace there or without a project: by the
     /// command ADR 0006 knows, or as a chat.
-    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, again: &Again) -> Result<Reply, String> {
-        let &Again { chat, through, beside, ref how } = again;
+    pub(super) fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, again: &Again) -> Result<Reply, String> {
+        let &Again { chat, through, beside, ref how, within, name } = again;
         let (Some(trusted), Some(agent)) = (crate::conversations::command(agent, id), crate::conversations::named(agent)) else {
             return Err(crate::conversations::GONE.into());
         };
@@ -547,7 +563,7 @@ impl Core {
             false => self.resumed([trusted, how.words()].concat(), &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
         let through = profile.filter(|_| !chat).map(|profile| profile.id());
-        let workspace = match beside.and_then(|beside| self.layout.workspaces.get(&beside)).cloned() {
+        let workspace = match within.map(str::to_owned).or_else(|| beside.and_then(|beside| self.layout.workspaces.get(&beside)).cloned()) {
             Some(its) => its,
             None => self.projects.at(folder)?,
         };
@@ -562,7 +578,7 @@ impl Core {
             self.layout.set_program(terminal, name.to_string_lossy().into_owned());
         }
         // Whatever its person called it, it is called that there as well.
-        if let Some(name) = beside.map(|beside| self.layout.name(beside).to_owned()).filter(|name| !name.is_empty()) {
+        if let Some(name) = name.map(str::to_owned).or_else(|| beside.map(|beside| self.layout.name(beside).to_owned())).filter(|name| !name.is_empty()) {
             let _ = self.layout.rename(terminal, &name);
         }
         self.keep_layout_now();
