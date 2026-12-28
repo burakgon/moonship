@@ -236,6 +236,19 @@ fn a_page_that_ends_twice_says_so_and_is_opened_again_by_a_press() {
     until(|| there(&mut app).is_some());
 }
 
+/// The system's own view keeps every script out of one that has none, and
+/// has it there all the same: it is as high as what is in it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_page_without_a_script_is_drawn_by_the_systems_own_view() {
+    let host = Client::new();
+    std::fs::write(drawn(&host), "<div style='height:230px'>Latency</div>").unwrap();
+    play(&host, &said(&[LINE], true));
+    let mut app = open(&host);
+    app.ask("web real");
+    until(|| app.scene().lines().any(|line| line.starts_with(DRAWN) && line.ends_with(" 230")));
+}
+
 /// What a script in a page knows it can tell any place: nobody has one run
 /// here unasked but an agent that does everything so.
 #[test]

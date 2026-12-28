@@ -40,7 +40,11 @@ fn page_by(view: View, id: u32, html: &str, beside: &str, runs: bool, door: u16)
     // In a frame that is no place of its own, as whoever draws one has it.
     let html = format!("<!doctype html><base href='about:srcdoc'><meta charset=utf-8><style>html{{background:#204060;color:#fff}}body{{margin:0}}</style>{html}");
     let html = html.replace('&', "&amp;").replace('"', "&quot;");
-    let html = format!("<!doctype html><style>html,body{{height:100%;margin:0}}iframe{{display:block;width:100%;height:100%;border:0}}</style><iframe sandbox='allow-scripts' srcdoc=\"{html}\"></iframe>");
+    // Where no script runs, WebKit takes the words of a frame out as it reads
+    // them: a script of ours makes the frame there.
+    let holds = if runs { "<iframe sandbox='allow-scripts' srcdoc" } else { "<body data-page" };
+    let html = format!("<!doctype html><style>html,body{{height:100%;margin:0}}iframe{{display:block;width:100%;height:100%;border:0}}</style>{holds}=\"{html}\">");
+    let beside = &format!("{beside}; if (self === top) addEventListener('DOMContentLoaded', () => {{ const page = document.body.dataset.page; if (page) document.body.append(Object.assign(document.createElement('iframe'), {{ sandbox: 'allow-scripts', srcdoc: page }})) }})");
     let made = Made { html: &html, runs, first: "window.first = 'first'", beside, door };
     Page::open(view, id, &made, (400., 240.), 1.).unwrap()
 }

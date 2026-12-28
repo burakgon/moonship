@@ -1021,7 +1021,7 @@ impl Webs {
         } else {
             self.door = way_out();
             let made = Made {
-                html: &large::around(&want.sheet.html),
+                html: &large::around(&want.sheet.html, want.sheet.runs),
                 runs: want.sheet.runs,
                 first: visuals::first(),
                 beside: &format!("{}({});", BESIDE.trim_end(), quoted(&colors)),

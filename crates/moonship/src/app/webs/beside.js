@@ -5,6 +5,19 @@
 // way what is under the pointer can be scrolled, whether something in it takes
 // what is typed, and which link somebody pressed.
 (theme => {
+    // The view's own document has the page in its one frame. Where no script
+    // may run, it has it in the words of its body instead (`large::around`),
+    // and the frame is made of them here.
+    if (self === top) addEventListener("DOMContentLoaded", () => {
+        const page = document.body.dataset.page;
+        if (page === undefined) return;
+        const frame = document.createElement("iframe");
+        frame.sandbox = "allow-scripts";
+        frame.srcdoc = page;
+        delete document.body.dataset.page;
+        document.body.append(frame);
+    }, { once: true });
+
     // It is said in every frame there is. The page stands in the one frame of
     // the view's own document, and what it has frames for is its own matter.
     if (self === top || parent !== top) return;

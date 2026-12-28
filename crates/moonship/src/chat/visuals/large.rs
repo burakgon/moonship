@@ -42,7 +42,7 @@ pub fn document(title: &str, html: &str, runs: bool, colours: &str) -> String {
     changes.sort_by_key(|(at, _)| at.start);
     let (title, more) = (escaped(title), changes.iter().map(|(_, with)| with.len()).sum::<usize>());
     let mut all = String::with_capacity(html.len() + html.len() / 16 + more + (2 << 10));
-    begins(&format!("<title>{title}</title>\n<style>{colours}html,body{{background:var(--background)}}"), &format!("title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\""), &mut all);
+    begins(&format!("<title>{title}</title>\n<style>{colours}html,body{{background:var(--background)}}"), &format!("<body><iframe title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\" srcdoc"), &mut all);
     let mut from = 0;
     for (at, with) in changes {
         all.push_str(&escaped(&html[from..at.start]));
@@ -57,27 +57,33 @@ pub fn document(title: &str, html: &str, runs: bool, colours: &str) -> String {
 /// The document that shows the page `html` in its answer, as large as the
 /// view it is given to. The frame lets a script in for the one of whoever
 /// draws it: one of the page's own runs where its policy says so.
-pub fn around(html: &str) -> String {
+///
+/// Where no script `runs`, the view keeps every one out, and WebKit then
+/// leaves out the words of a frame as it reads a document, as it does with a
+/// script. There the page is in the words of the body, and the script beside
+/// it makes the frame (`app/webs/beside.js`).
+pub fn around(html: &str, runs: bool) -> String {
     let mut all = String::with_capacity(html.len() + html.len() / 16 + (2 << 10));
-    begins("<style>:root{color-scheme:light dark}", "sandbox=\"allow-scripts\"", &mut all);
+    begins("<style>:root{color-scheme:light dark}", if runs { "<body><iframe sandbox=\"allow-scripts\" srcdoc" } else { "<body data-page" }, &mut all);
     let head = html.find("<head>").map_or(0, |at| at + "<head>".len());
     all.push_str(&escaped(&html[..head]));
     all.push_str(&escaped(HERE));
     all.push_str(&escaped(&html[head..]));
-    all.push_str(ENDS_FRAME);
+    all.push_str(if runs { ENDS_FRAME } else { ENDS_BODY });
     all
 }
 
-/// Such a document up to the words of its frame: `head` is what stands there
-/// beside what is there always and begins its style, `frame` what is said of
-/// the frame.
-fn begins(head: &str, frame: &str, all: &mut String) {
+/// Such a document up to the words of the page: `head` is what stands there
+/// beside what is there always and begins its style, `body` what it has from
+/// there to the name of what holds those words.
+fn begins(head: &str, body: &str, all: &mut String) {
     all.push_str("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
     all.push_str(&format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{AROUND}\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"));
-    all.push_str(&format!("{head}html,body{{height:100%;margin:0;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style>\n</head>\n<body><iframe {frame} srcdoc=\""));
+    all.push_str(&format!("{head}html,body{{height:100%;margin:0;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style>\n</head>\n{body}=\""));
 }
 
 const ENDS_FRAME: &str = "\"></iframe></body>\n</html>\n";
+const ENDS_BODY: &str = "\"></body>\n</html>\n";
 
 /// What makes each link of `page` open beside it, but those to a part of it.
 fn beside(page: &str) -> Vec<(std::ops::Range<usize>, String)> {
@@ -159,15 +165,23 @@ mod tests {
     #[test]
     fn a_page_stands_in_its_answer_in_a_frame_of_no_place_that_may_run_a_script_alone() {
         let html = document::whole(r##"<a href="#there">"there" & back</a><script>1 < 2</script>"##, &Pictures::of("", Path::new("/nowhere/visuals/claude-orbit"), None));
-        let all = around(&html);
-        let frame = markup::parts(&all).find_map(|part| if let Part::Tag(tag) = part { (tag.name == "iframe").then_some(tag) } else { None }).expect("a frame");
-        let value = |name: &str| frame.attributes.iter().find(|of| of.name == name).map(|of| markup::said(&all[of.value.clone()])).unwrap();
-        assert_eq!(value("sandbox"), "allow-scripts");
+        let value = |all: &str, tag: &str, name: &str| {
+            let tag = markup::parts(all).find_map(|part| if let Part::Tag(of) = part { (of.name == tag).then_some(of) } else { None }).expect(tag);
+            tag.attributes.iter().find(|of| of.name == name).map(|of| markup::said(&all[of.value.clone()]).to_string()).expect(name)
+        };
+        let all = around(&html, true);
+        assert_eq!(value(&all, "iframe", "sandbox"), "allow-scripts");
         // It is the page as its computer gave it, whose links to a part of it
         // are links from here on.
-        assert_eq!(value("srcdoc"), html.replacen("<head>", &format!("<head>{HERE}"), 1));
+        let page = html.replacen("<head>", &format!("<head>{HERE}"), 1);
+        assert_eq!(value(&all, "iframe", "srcdoc"), page);
         assert_eq!((all.matches("<iframe").count(), all.matches("<script").count()), (1, 0), "{all}");
         assert!(all.find(AROUND).unwrap() < all.find("<iframe").unwrap());
+        // Where no script runs the frame is made of the same words later.
+        let all = around(&html, false);
+        assert_eq!(value(&all, "body", "data-page"), page);
+        assert_eq!((all.matches("<iframe").count(), all.matches("<script").count()), (0, 0), "{all}");
+        assert!(all.find(AROUND).unwrap() < all.find("<body").unwrap());
     }
 
     #[test]

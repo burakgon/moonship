@@ -1800,6 +1800,8 @@ So who draws a page in its place goes by what its view can do, and by `runs`; an
   `srcdoc`, of a small document of the client's own that holds nothing else. So an empty frame that it makes is of another
   origin, and gives it nothing back of what was taken from its own window. The words of such a frame are at no address: where
   the client does not say `<base href="about:srcdoc">` before them, it goes to a `#part` of the page itself.
+  In a view that lets no script in (`allowsContentJavaScript`), WebKit leaves `srcdoc` out as it reads a document, and the frame
+  stays empty: there a script of the client's own makes it, once the document around it is read.
 - Opened large in a browser, every page runs what it has: a person has pressed Open, as they open a link. It stands there in a
   frame of no origin with the same policy, reads no file and nothing of another page, and a link in it opens beside it. What
   its script can tell a place it can tell from there as well.
