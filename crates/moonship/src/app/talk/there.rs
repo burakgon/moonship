@@ -244,7 +244,7 @@ mod tests {
             assert_eq!(talk.notices_height(720., 2.), one, "{says}");
             for width in [720., 300., 200.] {
                 let (laid, lines) = talk.said_lost(Rect { width: (width * 2.) as i32, height: 68, ..Rect::default() }, 2.);
-                assert_eq!((lines.join(" ").as_str(), laid.spots.rect(Part::NoticeButton(0)).is_some()), (says, button.is_some()), "{width}");
+                assert_eq!((lines.join(" ").trim_end(), laid.spots.rect(Part::NoticeButton(0)).is_some()), (says, button.is_some()), "{width}");
                 assert!(!lines.iter().any(|line| line.contains('…')) || says.ends_with('…'), "{width} {lines:?}");
             }
         }

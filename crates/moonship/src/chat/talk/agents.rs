@@ -399,7 +399,8 @@ mod tests {
         assert_eq!(t.within.others.wake(), None);
         t.looked_at(1);
         let mut there = There(&records);
-        let later = |seconds: u64| Instant::now() + Duration::from_secs(seconds);
+        let now = Instant::now();
+        let later = |seconds: u64| now + Duration::from_secs(seconds);
         looks(&mut t, &mut there, later(1));
         let flow = |t: &mut Talk| t.item("w").unwrap().get("agent").and_then(|agent| agent.get("flow")).map(J::text).unwrap_or_default();
         assert!(flow(&mut t).starts_with(r#"[{"name":"Review","had":1,"done":0,"failed":0,"members":[{"id":"flow-m1","what":"review:parser","state":"doing""#), "{}", flow(&mut t));
@@ -425,7 +426,8 @@ mod tests {
         let mut there = There(&records);
         asks(&mut t, &mut there, "k1", r#""do":"agents""#);
         assert_eq!(told_now(&mut t), [""; 0]);
-        let later = |seconds: u64| Instant::now() + Duration::from_secs(seconds);
+        let now = Instant::now();
+        let later = |seconds: u64| now + Duration::from_secs(seconds);
         assert_eq!(looks(&mut t, &mut there, later(3)), [""; 0]);
         records.write("b2", &says(20, "It reads lines."));
         note(&records, "b2", "n2", "a1", "Read the parser", true);
