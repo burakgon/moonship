@@ -49,7 +49,6 @@ impl Talk {
 mod tests {
     use super::super::asking::tests::heard::{chat, hears};
     use super::super::composer::Press;
-    use super::*;
 
     const WORKS: &str = r#"{"set":[{"id":"t","kind":"turn","at":1,"began":1000},{"id":"s1","kind":"step","turn":"t","at":2,"verb":"run","title":"Running","what":"npm run dev","state":"doing","background":true},{"id":"s2","kind":"step","turn":"t","at":3,"verb":"agent","title":"Sub-agent","what":"Survey the parser","state":"doing"}]}"#;
 

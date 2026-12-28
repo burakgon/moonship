@@ -190,7 +190,7 @@ impl Pace {
         let mut goes_on = false;
         let mut more = vec![];
         self.of.retain(|id, words| {
-            let Some(item) = conv.get(id).filter(&said) else { return false };
+            let Some(item) = conv.get(id).filter(said) else { return false };
             let (text, open) = (item.str("text"), item.open());
             // Another text than it was is there as it is.
             if text.len() < words.heard() {

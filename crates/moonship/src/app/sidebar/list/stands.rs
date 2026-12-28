@@ -103,7 +103,7 @@ mod tests {
         let told = |bar: &Bar| -> Vec<String> {
             bar.describe().lines().filter_map(|line| line.strip_prefix("row-draft ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
         };
-        let _ = bar.look_at(2);
+        bar.look_at(2);
         bar.lay_out(bar.size, bar.scale);
         assert_eq!(told(&bar), ["local.1"]);
         let tip = |bar: &mut Bar, name: &str| {

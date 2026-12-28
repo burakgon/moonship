@@ -55,7 +55,7 @@ fn file(line: &str) -> Option<J> {
     let name = Path::new(path).file_name()?.to_string_lossy().into_owned();
     let mut file = J::obj().with("name", name).with("path", path);
     // A picture that is still there can be shown, as one of a message.
-    if let Some(facts) = Some(Path::new(path)).filter(|_| picture).and_then(pictures::of_file) {
+    if let Some(facts) = picture.then(|| Path::new(path)).and_then(pictures::of_file) {
         file.set("type", facts.kind);
         file.set("w", u64::from(facts.width));
         file.set("h", u64::from(facts.height));
@@ -64,7 +64,7 @@ fn file(line: &str) -> Option<J> {
 }
 
 /// All the files of an answer, in the order its card has the questions in.
-pub fn files<'a>(card: &'a J) -> Vec<&'a J> {
+pub fn files(card: &J) -> Vec<&J> {
     let given = card.get("answer").and_then(|answer| answer.get("files"));
     card.arr("questions").iter().filter_map(|question| given?.get(question.str("id")?)).flat_map(J::as_arr).collect()
 }

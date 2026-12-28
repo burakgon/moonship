@@ -1852,7 +1852,7 @@ pub(super) mod tests {
                 hears(&mut talk, &tells("a1", &card(why, of), "open"));
                 talk.follow_ask();
                 let shown = talk.approval().unwrap();
-                assert_eq!((shown.whose, shown.says.join("|"), shown.why.len()), (Some(("For a sub-agent: Survey the parser".to_owned(), leads)), says.to_owned(), 0), "{why} {of}");
+                assert_eq!((shown.whose, shown.says.join("|"), shown.why.len()), (Some(("For a sub-agent: Survey the parser".to_owned(), leads, Icon::Agent)), says.to_owned(), 0), "{why} {of}");
             }
             hears(&mut talk, &tells("a1", &card("To see", "s1"), "open"));
             talk.card_press(&Pick::Whose);
