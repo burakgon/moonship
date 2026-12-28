@@ -47,7 +47,8 @@ impl Look {
     pub fn json(&self, c: &Conversation, others: &[Elsewhere]) -> String {
         let last: Vec<String> = self.last.iter().map(|said| format!(r#"{{"you":{},"text":{}}}"#, said.you, quoted(&said.text))).collect();
         let files: Vec<String> = self.files.iter().map(|file| quoted(file)).collect();
-        let mut text = format!(r#"{{"version":1,"first":{},"last":[{}],"files":[{}],"changed":{}"#, quoted(&self.first), last.join(","), files.join(","), self.changed);
+        let which = format!(r#""agent":"{}","id":{},"title":{}"#, c.agent, quoted(&c.id), quoted(&c.title));
+        let mut text = format!(r#"{{"version":1,{which},"first":{},"last":[{}],"files":[{}],"changed":{}"#, quoted(&self.first), last.join(","), files.join(","), self.changed);
         if let Some((you, agent)) = self.said {
             text += &format!(r#","said":[{you},{agent}]"#);
         }
@@ -70,8 +71,18 @@ pub fn record(c: &Conversation) -> Option<&Path> {
     if c.only_here() {
         return c.journal.as_deref();
     }
-    let own = READERS.iter().any(|reader| reader.agent == c.agent && !reader.shared);
-    Some(c.file.as_path()).filter(|file| own && file.is_absolute())
+    Some(c.file.as_path()).filter(|file| kept_apart(c.agent) && file.is_absolute())
+}
+
+/// Whether each conversation of this agent has a file of its own, which can be
+/// named and deleted: that of its chat, where only that is known.
+pub fn kept_apart(agent: &str) -> bool {
+    super::agent(agent).is_none() || READERS.iter().any(|reader| reader.agent == agent && !reader.shared)
+}
+
+/// Whether a command resumes a conversation of this agent in any terminal.
+pub fn by_command(agent: &str) -> bool {
+    super::agent(agent).is_some()
 }
 
 /// The command a person types in any terminal of that computer to go on with

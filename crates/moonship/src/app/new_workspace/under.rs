@@ -89,6 +89,11 @@ impl What {
 }
 
 impl NewWorkspace {
+    /// One was deleted: the page offers it no more.
+    pub fn conversation_gone(&mut self, computer: &Connection, conversation: &Conversation) {
+        self.recent.leave_out(computer, conversation);
+    }
+
     /// The conversations of the folders the work goes to, on their computer,
     /// the newest first: three at most.
     pub(super) fn recent(&self, world: &World<'_>) -> Vec<Conversation> {

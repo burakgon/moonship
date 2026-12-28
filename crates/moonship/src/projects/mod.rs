@@ -257,9 +257,12 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         those whose messages have WORDS ("two words"
                                         together), each with the lines that have them;
                                         read for a few seconds: --from READ for more
-  conversation AGENT ID                 a look at one: its first and last messages, the
-                                        files changed in it, where it is kept, and the
-                                        command that resumes it in any terminal here
+  conversation AGENT ID|TERMINAL        a look at one, or at the one a Terminal holds:
+                                        its first and last messages, the files changed
+                                        in it, where it is kept, and the command that
+                                        resumes it in any terminal here
+  conversation-delete AGENT ID          delete one for good: what is of it alone goes to
+                                        the Trash of its computer; not one that is open
   resume AGENT ID [chat]                resume one in its folder, or show its tab
   settings FOLDER|all [KEY VALUE]       a project's own settings, or those of all
                                         projects here, and change one; --follow
@@ -477,7 +480,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "repositories-gone" | "rows-seen" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "conversation-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke" | "begin-open" | "begin-here" | "begin-go" | "begin-add" | "begin-tab" | "begin-over" | "begin-says" | "turn-stands" | "turn-begins" | "turn-moves" | "turn-back" | "turn-warned" | "turn-settled" | "turn-made" | "turn-wakes" | "turn-waits" | "turn-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -633,8 +636,11 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["conversations"] = args {
         return resuming::list(stream);
     }
-    if !remote && let ["conversation", agent, id] = args {
-        return resuming::look(stream, agent, id);
+    if !remote && let ["conversation", which @ ..] = args {
+        return resuming::look(stream, which);
+    }
+    if !remote && let ["conversation-delete", agent, id] = args {
+        return resuming::delete(stream, agent, id);
     }
     if !remote && let ["resume", agent, id, how @ ..] = args
         && matches!(how, [] | ["chat"] | ["chat", "asleep"])
@@ -922,7 +928,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation", _, _] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -964,7 +970,7 @@ fn patience(remote: bool, args: &[&str]) -> Duration {
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "conversation" | "resume" | "tasks" | "issues", ..]) => 75,
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "conversation" | "conversation-delete" | "resume" | "tasks" | "issues", ..]) => 75,
         // It keeps the conversation of each agent first. To wake them is
         // only noted, and answered at once.
         (true, ["sleep", ..]) => crate::asleep::TAKES.as_secs(),

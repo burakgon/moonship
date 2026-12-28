@@ -13,7 +13,7 @@ mod large;
 mod manage;
 mod protocol;
 pub use large::{FIND_LONGEST, FIND_MOST, Found, Lines, MOST_SIZE, Mark, stopping};
-pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, wide};
+pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, throw_away, wide};
 pub use protocol::{Call, REQUEST_LIMIT, run, serve};
 #[cfg(test)]
 mod tests;

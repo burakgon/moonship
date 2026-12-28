@@ -364,7 +364,7 @@ fn a_look_at_one_tells_its_first_and_last_words_and_how_it_is_resumed_anywhere()
     let orbit = orbit.to_str().unwrap();
     claude_conversation(&host.0, orbit, ONE, "Which backoff for the bridge?", "The bridge", 1_797_000_900_000);
     let answer = host.ok(&["projects", "conversation", "claude", ONE]);
-    let expected = format!(r#"{{"version":1,"first":"Which backoff for the bridge?","last":[{{"you":true,"text":"Which backoff for the bridge?"}},{{"you":false,"text":"Done."}}],"files":[],"changed":0,"said":[1,1],"began":1797501600000,"record":""#);
+    let expected = format!(r#"{{"version":1,"agent":"claude","id":"{ONE}","title":"The bridge","first":"Which backoff for the bridge?","last":[{{"you":true,"text":"Which backoff for the bridge?"}},{{"you":false,"text":"Done."}}],"files":[],"changed":0,"said":[1,1],"began":1797501600000,"record":""#);
     assert!(answer.starts_with(&expected), "{answer}");
     assert!(answer.contains(&format!(r#"{ONE}.jsonl","resume":"cd "#)) && answer.ends_with(&format!(r#"Orbit && claude --resume {ONE}"}}"#)), "{answer}");
     // One of another computer is read there.
@@ -373,9 +373,79 @@ fn a_look_at_one_tells_its_first_and_last_words_and_how_it_is_resumed_anywhere()
     assert_eq!(here.ok(&["--on", "studio", "projects", "conversation", "claude", ONE]), answer);
     // None that is not there, and nothing that is no id of one.
     assert_eq!(host.fails(&["projects", "conversation", "claude", TWO]), "moonship: That conversation is no longer there.\n");
-    assert!(host.fails(&["projects", "conversation", "claude", "../../secrets"]).starts_with("moonship: Name claude, codex"));
+    assert_eq!(host.fails(&["projects", "conversation", "claude", "../../secrets"]), "moonship: That conversation is no longer there.\n");
+    assert!(host.fails(&["projects", "conversation", "nobody", ONE]).starts_with("moonship: Name claude, codex"));
     // It is only read.
     assert!(started(&host.0).is_empty());
+}
+
+/// The one a Terminal holds is looked at by the Terminal's number: in its
+/// agent's own program, in a chat, and in a chat with an agent that lists none.
+#[test]
+fn the_conversation_a_terminal_holds_is_looked_at_by_the_terminals_number() {
+    let host = Host::new();
+    claude(&host.0);
+    let (orbit, ..) = made_up(&host);
+    let look = |id: u64| host.ok(&["projects", "conversation", &id.to_string()]);
+    let one = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
+    until(|| host.ok(&["read", &one.to_string()]).contains("Stand-in Claude Code in a terminal"));
+    let told = format!(r#"{{"version":1,"agent":"claude","id":"{ONE}","title":"Flaky bridge test","first":"Fix the flaky bridge test","#);
+    until(|| host.run(&["projects", "conversation", &one.to_string()]).status.success());
+    assert!(look(one).starts_with(&told), "{}", look(one));
+    let two = integer(&host.ok(&["projects", "resume", "claude", TWO, "chat"]), "terminal");
+    until(|| host.run(&["projects", "conversation", &two.to_string()]).status.success());
+    assert!(look(two).contains(&format!(r#""id":"{TWO}","title":"Yeni seçici 🎨""#)), "{}", look(two));
+    agent(&host.0, "gemini");
+    chat_journal(&host.0, &orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change"), (false, "The backoff doubles.")], 1_797_000_500_000, "");
+    let three = integer(&host.ok(&["projects", "resume", "gemini", GEMINI, "chat"]), "terminal");
+    until(|| host.run(&["projects", "conversation", &three.to_string()]).status.success());
+    let told = look(three);
+    assert!(told.contains(&format!(r#""agent":"gemini","id":"{GEMINI}","title":"Review the retry change""#)) && told.contains(&format!("{GEMINI}.jsonl\"")) && !told.contains(r#""resume""#), "{told}");
+    // A Terminal with none, and what is no Terminal.
+    let shell = host.ok(&["open", "--", "cat"]);
+    assert_eq!(host.fails(&["projects", "conversation", &shell]), format!("moonship: Terminal {shell} holds no conversation.\n"));
+    assert!(host.fails(&["projects", "conversation", "orbit"]).starts_with("moonship: Give the number of a Terminal"));
+}
+
+/// Deleted for good, only by a person, and never one that is open or runs.
+#[test]
+fn one_is_deleted_by_a_person_alone_and_what_is_its_own_lies_in_the_trash() {
+    let host = Host::new();
+    claude(&host.0);
+    let (orbit, _, codex) = made_up(&host);
+    let trash = |name: &str| host.lab().join("trash").join(name).exists();
+    let gone = |agent: &str, id: &str| host.fails(&["projects", "resume", agent, id]) == "moonship: That conversation is no longer there.\n";
+    let listed = |id: &str| host.ok(&["projects", "conversations"]).contains(id);
+    // A program in a Terminal, an agent's too, is refused.
+    let said = host.0.join("said");
+    let line = format!("{} projects conversation-delete claude {ONE} > '{}' 2>&1; exec cat", super::list::inside(&host), said.display());
+    host.ok(&["open", "--", "sh", "-c", &line]);
+    until(|| fs::read_to_string(&said).is_ok_and(|said| said.ends_with('\n')));
+    let refused = fs::read_to_string(&said).unwrap();
+    assert!(refused.contains("delete a conversation") && listed(ONE), "{refused}");
+    // One that is open in a tab, until that closed.
+    let terminal = host.ok(&["projects", "resume", "claude", ONE, "chat"]);
+    let terminal = integer(&terminal, "terminal").to_string();
+    until(|| host.ok(&["projects", "conversations"]).contains(&format!(r#""terminal":{terminal}"#)));
+    assert_eq!(host.fails(&["projects", "conversation-delete", "claude", ONE]), "moonship: This conversation is open in a tab. Close that first.\n");
+    host.ok(&["close", &terminal]);
+    until(|| !host.ok(&["projects", "conversations"]).contains(r#""terminal":"#));
+    let chats = || fs::read_dir(host.0.join(CHATS)).map_or(0, |all| all.flatten().filter(|file| file.path().extension().is_some_and(|ending| ending == "jsonl")).count());
+    until(|| host.run(&["projects", "conversation-delete", "claude", ONE]).status.success());
+    assert!(trash(&format!("{ONE}.jsonl")) && !listed(ONE) && gone("claude", ONE));
+    // Its chat here went as well, and the others are there.
+    assert_eq!(chats(), 0);
+    assert!(listed(TWO) && listed(&codex) && listed(AGY));
+    assert_eq!(host.ok(&["projects", "conversation-delete", "codex", &codex]), r#"{"version":1,"deleted":"Rename the socket"}"#);
+    assert!(gone("codex", &codex));
+    // A chat that is known by its journal alone.
+    chat_journal(&host.0, &orbit, GEMINI, "gemini", "g-1", &[(true, "Review the retry change")], 1_797_000_500_000, "");
+    host.ok(&["projects", "conversation-delete", "gemini", GEMINI]);
+    assert!(trash(&format!("{GEMINI}.jsonl")) && gone("gemini", GEMINI));
+    // Antigravity keeps the words of all of its in one file.
+    assert_eq!(host.fails(&["projects", "conversation-delete", "antigravity", AGY]), "moonship: Antigravity keeps all its conversations in one file, so Moonship cannot delete one of them.\n");
+    assert!(listed(AGY) && listed(TWO));
+    assert_eq!(host.fails(&["projects", "conversation-delete", "claude", ONE]), "moonship: That conversation is no longer there.\n");
 }
 
 /// A large database of OpenCode's, or a cold disk, can take longer to list

@@ -151,6 +151,31 @@ pub fn before(agent: &str, id: &str) -> Vec<String> {
     there(agent, id).or_else(|| of(agent, id)).map(|moved| moved.of).unwrap_or_default()
 }
 
+/// The same of all it was, one after the other, of a conversation or a chat.
+pub fn was(agent: &str, id: &str) -> Vec<String> {
+    past(agent, id).into_iter().flat_map(|(_, moved)| moved.of).collect()
+}
+
+/// Lets go of what is kept of where it went on: it is deleted.
+pub fn forget(agent: &str, id: &str) {
+    for (path, _) in past(agent, id) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// What is kept of the conversation or the chat `id` of `agent` and of each
+/// that it was, once each.
+fn past(agent: &str, id: &str) -> Vec<(PathBuf, Moved)> {
+    let (mut all, mut next, mut past) = (all_in(place().as_slice()), vec![id.to_owned()], Vec::new());
+    while let Some(id) = next.pop() {
+        let (its, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, moved)| moved.agent == agent && !id.is_empty() && (moved.id == id || moved.chat == id));
+        next.extend(its.iter().flat_map(|(_, moved)| moved.of.iter().cloned()));
+        past.extend(its);
+        all = others;
+    }
+    past
+}
+
 /// The conversation in a Terminal that `agent` calls `id` was this one last.
 pub fn copied_from(agent: &str, id: &str) -> Option<String> {
     there(agent, id)?.of.pop()

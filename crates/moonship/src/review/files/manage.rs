@@ -107,6 +107,12 @@ pub(super) mod trash {
     pub fn forget(_: &Path) {}
 }
 
+/// Moves a file or a folder that is no project's to the Trash of this
+/// computer: an error means it did not move.
+pub fn throw_away(path: &Path) -> std::result::Result<(), String> {
+    trash::trash(path).map(drop)
+}
+
 /// The largest piece of a file read at once.
 pub const PIECE: usize = 4 << 20;
 /// The most entries of a folder, or of what Git ignores, listed.

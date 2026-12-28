@@ -154,6 +154,10 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// What one is called by, to be copied; and one to delete, once its
+    /// person said so (`window/kept.rs`).
+    CopyOf(Connection, Box<super::kept::Which>, super::kept::Part),
+    DeleteConversation(Connection, crate::app::conversations::Conversation),
     /// A choice of the Scheduled Tasks page's form.
     TaskChoice(crate::app::tasks_page::S, String),
     /// Of a scheduled task's row in the Sidebar, by the task's id
@@ -997,6 +1001,9 @@ impl Viewer {
         if shows == Some(true) {
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
         }
+        if let Some(agent) = bar.agent_in(id).filter(|_| bar.projects.conversations) {
+            self.copy_conversation_item(menu, &self.connection, &super::kept::Which::Open(id), agent.chat_name());
+        }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));
         }
@@ -1250,6 +1257,8 @@ impl Viewer {
                 }
                 self.resume_conversation(view, route, conversation, Some(chat));
             }
+            Offer::CopyOf(route, which, part) => self.copy_of(view, route, *which, part),
+            Offer::DeleteConversation(route, conversation) => self.ask_to_delete_conversation(view, route, conversation),
             Offer::Tab(Tab::Panes(ids)) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
                 if !ids.is_empty() && let Some(id) = self.bar.as_ref().map(|bar| bar.tab_choice(&ids)) {

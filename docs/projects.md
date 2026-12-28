@@ -753,7 +753,15 @@ until you type.
   **Agents open as** in Settings says **Chat**, else in a terminal with the
   agent's own command.
 - **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a
-  Terminal**, as far as the agent can.
+  Terminal**, as far as the agent can. **Copy Conversation** there copies its
+  **ID**, the **Resume Command** that goes on with it in any terminal of its
+  computer, in its folder and its profile, or the **Path of Its Record**, the
+  file its agent keeps it in. The menu of the tab of an open one has the same.
+- **Delete…** in that menu deletes one for good, once you say so: what its
+  agent and Moonship keep of it goes to the Trash of its computer. The files it
+  changed stay as they are. One that is open in a tab or runs elsewhere is not
+  deleted. OpenCode and Antigravity keep all their conversations in one file,
+  so none of theirs can be.
 - One open in a tab says **Open**, and leads to that tab: nothing starts twice.
   An agent that [sleeps](agents.md#put-to-sleep) there wakes.
 - One that runs outside Moonship, in another terminal or app, says
@@ -1063,7 +1071,8 @@ moonship projects remove FOLDER [--look | KEY]
   `"chats":true` only the chats had here are. A computer whose answer has no
   `agents` looks through those of Claude Code, Codex and Antigravity alone.
 - `conversation AGENT ID` (from 0.51) is a look at one of them before it goes
-  on: `{"version":1,"first":"…","last":[{"you":true,"text":"…"}],"files":["src/feed.rs"],"changed":7,"said":[12,31],"began":MS,"record":"PATH","resume":"cd … && claude --resume ID"}`.
+  on, and `conversation TERMINAL` at the one a Terminal there holds:
+  `{"version":1,"agent":"claude","id":"…","title":"…","first":"…","last":[{"you":true,"text":"…"}],"files":["src/feed.rs"],"changed":7,"said":[12,31],"began":MS,"record":"PATH","resume":"cd … && claude --resume ID"}`.
   `first` is the person's first message, `last` holds the last four messages in
   their order, whoever said them, each of at most 6,000 bytes. `files` are those
   changed last, at most 40 of the `changed`, the newest first, within its
@@ -1074,7 +1083,15 @@ moonship projects remove FOLDER [--look | KEY]
   since 1970. `record` is the file its agent keeps it in, where that file is of
   this conversation alone, and `resume` the command that goes on with it in any
   terminal of that computer, in its folder and with the folder of the profile
-  that keeps it.
+  that keeps it. Of a chat known from its journal alone, `record` is that and
+  there is no `resume`. A Terminal in which nothing was said yet has none.
+- `conversation-delete AGENT ID` (from 0.51) deletes one for good, which only a
+  person asks: it refuses one that is open in a Terminal there or runs
+  elsewhere. The file of `record` goes to the Trash of that computer, with what
+  is kept beside it of the same conversation, the chats that went on with it
+  and their checkpoints. It answers `{"version":1,"deleted":"TITLE"}`, with the
+  paths in `left` that could not go there. Where the record itself cannot,
+  nothing is changed.
 - `resume` opens a conversation in its own folder with its agent's own
   command, or as a chat with `chat`, and answers the Terminal as `open` does,
   with `"open":true` where it was open already. It refuses one that runs

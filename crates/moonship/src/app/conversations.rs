@@ -36,6 +36,11 @@ impl Conversation {
     pub fn elsewhere(&self) -> bool {
         self.running && self.terminal.is_none()
     }
+
+    /// Whether both are the same one of a computer, as told at two times.
+    pub fn is(&self, other: &Conversation) -> bool {
+        (&self.agent, &self.id) == (&other.agent, &other.id)
+    }
 }
 
 /// The conversations of an answer, and whose were looked through for them:
@@ -95,6 +100,14 @@ impl Conversations {
         self.pending.is_some()
     }
 
+    /// One of this computer's is there no more: whether it was listed.
+    pub fn leave_out(&mut self, route: &Connection, gone: &Conversation) -> bool {
+        let before = self.rows.len();
+        if self.route == *route {
+            self.rows.retain(|c| !c.is(gone));
+        }
+        self.rows.len() < before
+    }
 }
 
 #[cfg(test)]

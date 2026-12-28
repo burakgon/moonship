@@ -64,6 +64,8 @@ pub(super) enum Matter {
     Sleep { route: Connection, id: u32, lost: Vec<crate::asleep::Lost> },
     /// Moonship is to go out of the agents of a computer.
     TakeOut(String),
+    /// A conversation nobody has open goes for good.
+    DeleteConversation(Connection, crate::app::conversations::Conversation),
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -349,6 +351,7 @@ impl Viewer {
             Matter::Again(held) => self.again_answered(view, held),
             Matter::Sleep { route, id, lost } => self.put_to_sleep_knowing(view, route, id, lost),
             Matter::TakeOut(computer) => self.take_moonship_out(view, computer, matches!(question.check, Some((_, true)))),
+            Matter::DeleteConversation(route, conversation) => self.delete_conversation(view, route, conversation),
             // Of the MCP Servers page the answers are its own.
             Matter::Mcp(_) | Matter::Told => {}
         }

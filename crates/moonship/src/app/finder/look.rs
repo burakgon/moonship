@@ -42,6 +42,8 @@ const ROWS: usize = 5;
 /// What a computer told of a conversation (`projects conversation`, 0.51).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Told {
+    /// What its agent calls it by now.
+    pub id: String,
     /// The person's first message.
     pub first: String,
     /// The last messages, each with whether it is the person's.
@@ -67,6 +69,7 @@ impl Told {
         let text = |key: &str| told.str(key).unwrap_or_default().to_owned();
         let count = |n: &J| n.as_num().filter(|n| *n >= 0.).map(|n| n as usize);
         Some(Told {
+            id: text("id"),
             first: text("first"),
             last: told.arr("last").iter().filter_map(|said| Some((said.flag("you"), said.str("text")?.to_owned()))).collect(),
             said: match told.arr("said") {
@@ -314,7 +317,7 @@ impl Looks {
         if let Some((key, answer, since)) = &self.asked {
             let told = match answer.try_recv() {
                 Ok(told) => Some(told),
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err("This conversation could not be read.".into())),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(UNREAD.into())),
                 // It takes long by now, which is said.
                 Err(mpsc::TryRecvError::Empty) => {
                     news = since.elapsed() >= super::PATIENCE;
@@ -337,7 +340,7 @@ impl Looks {
         let (tx, rx) = mpsc::channel();
         let (route, waker, agent, id) = (at.route.clone(), view.waker(), at.conversation.agent.clone(), at.conversation.id.clone());
         let asked = std::thread::Builder::new().name("conversation-look".into()).spawn(move || {
-            if tx.send(ask(&route, &agent, &id)).is_ok() {
+            if tx.send(ask(&route, &[&agent, &id])).is_ok() {
                 waker.wake();
             }
         });
@@ -426,7 +429,7 @@ impl Looks {
     /// The card and its lines, as the window's tests read them.
     pub fn describe(&self, spot: Spot, scale: f64) -> String {
         let Some((card, lines)) = self.lay_out(spot, scale, now()) else { return String::new() };
-        let mut out = format!("look {card} {}\n", if spot.under { "under" } else { "beside" });
+        let mut out = format!("look card {card} {}\n", if spot.under { "under" } else { "beside" });
         for line in lines {
             out += &format!("look-line {} {}\n", line.at, line.words);
         }
@@ -434,15 +437,19 @@ impl Looks {
     }
 }
 
-/// Asks a conversation's computer for a look at it.
-pub fn ask(route: &Connection, agent: &str, id: &str) -> Read {
-    let answer = crate::app::projects::request(route, &["conversation", agent, id]);
+/// What is said where a computer could not read one.
+pub const UNREAD: &str = "This conversation could not be read.";
+
+/// Asks a conversation's computer for a look at it: by its agent and its id, or
+/// by the Terminal that holds it.
+pub fn ask(route: &Connection, which: &[&str]) -> Read {
+    let answer = crate::app::projects::request(route, &[&["conversation"], which].concat());
     let body = answer.map_err(|why| match (why.as_str(), route.name()) {
         (crate::projects::UNKNOWN, "local") => "Update Moonship on this computer to look into its conversations.".to_owned(),
         (crate::projects::UNKNOWN, name) => format!("Update Moonship on {name} to look into its conversations."),
         _ => why,
     })?;
-    Told::read(&body).ok_or_else(|| "This conversation could not be read.".into())
+    Told::read(&body).ok_or_else(|| UNREAD.into())
 }
 
 fn now() -> u64 {
@@ -485,8 +492,8 @@ mod tests {
 
     #[test]
     fn what_a_computer_tells_of_a_conversation_is_read_and_what_it_leaves_out_is_not_made_up() {
-        let body = r#"{"version":1,"first":"Hi","last":[{"you":true,"text":"Hi"},{"you":false,"text":"Hello"},{"text":7}],"files":["a.rs","b\u0007.rs"],"changed":3,"said":[1,2],"began":5,"record":"/w/a.jsonl","resume":"cd /w && claude --resume a","later":1}"#;
-        let expected = Told { first: "Hi".into(), last: vec![(true, "Hi".into()), (false, "Hello".into())], said: Some((1, 2)), began: 5, files: vec!["a.rs".into()], changed: 3, record: "/w/a.jsonl".into(), resume: "cd /w && claude --resume a".into() };
+        let body = r#"{"version":1,"agent":"claude","id":"a","title":"Hi","first":"Hi","last":[{"you":true,"text":"Hi"},{"you":false,"text":"Hello"},{"text":7}],"files":["a.rs","b\u0007.rs"],"changed":3,"said":[1,2],"began":5,"record":"/w/a.jsonl","resume":"cd /w && claude --resume a","later":1}"#;
+        let expected = Told { id: "a".into(), first: "Hi".into(), last: vec![(true, "Hi".into()), (false, "Hello".into())], said: Some((1, 2)), began: 5, files: vec!["a.rs".into()], changed: 3, record: "/w/a.jsonl".into(), resume: "cd /w && claude --resume a".into() };
         assert_eq!(Told::read(body), Some(expected));
         assert_eq!(Told::read(r#"{"version":1,"first":"","last":[],"files":[],"changed":0}"#), Some(Told::default()));
         assert_eq!((Told::read(r#"{"version":2}"#), Told::read("no")), (None, None));

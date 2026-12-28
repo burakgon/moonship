@@ -69,6 +69,11 @@ impl Gathered {
         true
     }
 
+    /// One of a computer's is there no more: whether it was listed.
+    pub fn leave_out(&mut self, route: &Connection, gone: &Conversation) -> bool {
+        self.of.iter_mut().fold(false, |any, of| of.leave_out(route, gone) | any)
+    }
+
     /// Asks again the computers that could not tell, once they are followed.
     pub fn forget_failed(&mut self) {
         self.of.retain(|of| of.error.is_none());

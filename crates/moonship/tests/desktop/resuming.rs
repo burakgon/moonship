@@ -22,6 +22,10 @@ const RIGHT: u16 = 0x7c;
 /// What the File menu's item is called and gives, with its key: ⌘Y.
 const MENU_ITEM: &str = "item Resume a Conversation…\tcommand:\ty\t100000\t83";
 
+/// What the menu of one offers besides going on with it, whose agent keeps it
+/// in a file of its own; what its submenu has stands at the end.
+const REST: [&str; 4] = ["Delete…", "ID", "Resume Command", "Path of Its Record"];
+
 /// The key Search names for it.
 const KEY: &str = if cfg!(target_os = "macos") { "⌘Y" } else { "Ctrl+Shift+Y" };
 
@@ -130,7 +134,7 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
     // → offers what can be: here as a chat or in a Terminal.
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
+    assert_eq!(app.menu(), [&["Resume as a Chat", "Resume in a Terminal"][..], &REST].concat());
     app.choose("Resume in a Terminal");
     until(|| started(&host.0).contains(&format!("codex resume {codex} in {orbit}\n")));
     // Its folder is no project, and is none by it.
@@ -140,7 +144,7 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
         send_key(&mut app, DOWN, 0);
     }
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
+    assert_eq!(app.menu(), [&["Resume as a Chat", "Resume in a Terminal"][..], &REST].concat());
     app.choose("Resume in a Terminal");
     until(|| started(&host.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
     until(|| app.scene().lines().any(|line| line.starts_with("temp local.Atlas ") && line.contains(" front ")));
@@ -156,10 +160,11 @@ fn a_conversation_is_found_from_the_plus_the_file_menu_and_search_and_goes_on_wh
         "Rename the socket | Codex · Orbit | Open",
     ];
     assert_eq!(listed(&mut app, 5), rows);
-    // Antigravity's goes on in its own program only: nothing else is offered.
+    // Antigravity's goes on in its own program only, and none of its has a
+    // file of its own: nothing else is offered.
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume in a Terminal"]);
+    assert_eq!(app.menu(), ["Resume in a Terminal", "ID", "Resume Command"]);
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, RETURN, 0);
     until(|| app.row("local.Orbit").is_some_and(|row| row.front) && app.scene().contains(&format!("\npane {chat} ")));
@@ -271,8 +276,10 @@ fn one_that_runs_elsewhere_says_so_and_starts_nothing_and_an_empty_home_says_so_
     fs::write(host.0.join(format!(".claude/sessions/{}.json", elsewhere.id())), format!(r#"{{"pid":{},"sessionId":"{HELD}","cwd":{orbit:?},"kind":"interactive"}}"#, elsewhere.id())).unwrap();
     app.ask("command 83");
     assert_eq!(listed(&mut app, 1), ["*Held elsewhere | Claude Code | Running"]);
+    // It can be named still, and why it is not deleted is said there.
     send_key(&mut app, RIGHT, 0);
-    assert!(app.menu().is_empty());
+    assert_eq!(app.menu(), REST);
+    assert!(app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" off Delete…")), "{}", app.scene());
     send_key(&mut app, RETURN, 0);
     see(&mut app, " This conversation is running outside Moonship. Resume it once it has ended there.\n");
     let _ = elsewhere.kill();
@@ -311,7 +318,7 @@ fn the_conversations_of_every_computer_are_in_one_list_and_each_goes_on_on_its_o
     app.ask("commit studio claude picker");
     until(|| app.picks() == ["*Picker drawing | Claude Code · Atlas · studio | 2d"]);
     send_key(&mut app, RIGHT, 0);
-    assert_eq!(app.menu(), ["Resume as a Chat", "Resume in a Terminal"]);
+    assert_eq!(app.menu(), [&["Resume as a Chat", "Resume in a Terminal"][..], &REST].concat());
     app.choose("Resume in a Terminal");
     until(|| started(&pair.there.0).contains(&format!("claude --resume {TWO} in {atlas}\n")));
     see(&mut app, "active-computer studio ");
@@ -331,6 +338,68 @@ fn the_conversations_of_every_computer_are_in_one_list_and_each_goes_on_on_its_o
     see(&mut app, "active-computer studio ");
     assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), tabs);
     assert_eq!(started(&pair.there.0).lines().count(), 1, "{}", started(&pair.there.0));
+}
+
+/// How it is called is copied from its row and from its tab, and one that is
+/// closed is deleted there, once its person said so.
+#[test]
+fn one_is_copied_by_its_id_its_command_and_its_record_and_deleted_once_it_is_said() {
+    let host = Client::new();
+    let (orbit, _, codex) = made_up(&host);
+    let mut app = window(&host);
+    app.ask("command 83");
+    listed(&mut app, 5);
+    let offers = |app: &mut App, offer: &str| {
+        send_key(app, RIGHT, 0);
+        until(|| !app.menu().is_empty());
+        app.choose(offer);
+    };
+    offers(&mut app, "ID");
+    until(|| app.ask("pasteboard").trim() == format!("ok {ONE}"));
+    offers(&mut app, "Resume Command");
+    until(|| app.ask("pasteboard").trim() == format!("ok cd {orbit} && claude --resume {ONE}"));
+    offers(&mut app, "Path of Its Record");
+    until(|| app.ask("pasteboard").trim().ends_with(&format!("/{ONE}.jsonl")));
+    // The same from the tab of one that is open; there is none to delete.
+    app.pick("Rename the socket");
+    until(|| open_in(&host, &codex).is_some());
+    let terminal = open_in(&host, &codex).unwrap();
+    until(|| app.scene().contains(&format!("\npane {terminal} ")));
+    let menu = app.menu_of(&format!("tab {terminal}"));
+    assert!(menu.ends_with(&REST[1..].iter().map(|item| (*item).to_owned()).collect::<Vec<_>>()) && !menu.contains(&"Delete…".to_owned()), "{menu:?}");
+    app.choose("Resume Command");
+    until(|| app.ask("pasteboard").trim() == format!("ok cd {orbit} && codex resume {codex}"));
+    app.ask("command 83");
+    listed(&mut app, 5);
+    send_key(&mut app, DOWN, 0);
+    send_key(&mut app, RIGHT, 0);
+    assert_eq!(app.menu()[..2], ["Show Its Tab", "Delete…"]);
+    maybe_save_frame(&mut app, &host.0, "conversation-menu");
+    send_key(&mut app, 0x7e, 0);
+    // Asked first, with its name; Escape keeps it.
+    offers(&mut app, "Delete…");
+    see(&mut app, " Delete “Flaky bridge test”?\n");
+    maybe_save_frame(&mut app, &host.0, "conversation-delete");
+    send_key(&mut app, ESCAPE, 0);
+    assert_eq!(listed(&mut app, 5)[0], "*Flaky bridge test | Claude Code | 12m");
+    offers(&mut app, "Delete…");
+    see(&mut app, "\nconversation confirm ");
+    app.click("conversation confirm");
+    // Its row leaves, the next one is gone to, and the list stays open.
+    until(|| app.picks().len() == 4);
+    assert_eq!(app.picks()[0], "*Rename the socket | Codex | Open");
+    see(&mut app, "Deleted “Flaky bridge test”");
+    assert!(host.lab().join("trash").join(format!("{ONE}.jsonl")).exists());
+    assert!(!host.ok(&["projects", "conversations"]).contains(ONE));
+    // One that was opened meanwhile is not deleted, and why is said.
+    app.ask("commit picker");
+    until(|| app.picks().len() == 1);
+    host.ok(&["projects", "resume", "claude", TWO, "chat"]);
+    offers(&mut app, "Delete…");
+    see(&mut app, "\nconversation confirm ");
+    app.click("conversation confirm");
+    see(&mut app, "This conversation is open in a tab. Close that first.");
+    assert!(host.ok(&["projects", "conversations"]).contains(TWO));
 }
 
 /// What the card of the look says, a line each, under where it stands.
@@ -377,7 +446,7 @@ fn a_look_at_the_one_gone_to_says_what_it_was_about_before_it_goes_on() {
     app.ask(&format!("mouse move 0 {} {}", n[0] + n[2] / 2, n[1] + n[3] / 2));
     until(|| look(&mut app).iter().any(|line| line == "Done."));
     assert_eq!(look(&mut app)[1..3], ["Draw the map", "Claude Code · Field · studio"]);
-    let [x, y, w, h] = rect_of(&app.scene(), "look ");
+    let [x, y, w, h] = rect_of(&app.scene(), "look card ");
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     app.ask(&format!("mouse down 0 {} {}", x + w / 2, y + h / 2));
     app.ask(&format!("mouse up 0 {} {}", x + w / 2, y + h / 2));
@@ -475,12 +544,12 @@ fn what_was_said_is_found_whoever_the_agent_was_and_a_press_opens_it_at_the_very
     let host = Client::new();
     talked(&host);
     let mut app = window(&host);
-    // The chat is one of the conversations; it opens as itself alone, so
-    // nothing else is offered.
+    // The chat is one of the conversations; it opens as itself alone, and no
+    // command resumes it.
     app.ask("command 83");
     assert_eq!(listed(&mut app, 2), ["*Quiet the import | Gemini CLI | 3m", "Flaky bridge test | Claude Code | 12m"]);
     send_key(&mut app, RIGHT, 0);
-    assert!(app.menu().is_empty(), "{:?}", app.menu());
+    assert_eq!(app.menu(), ["Resume as a Chat", "Delete…", "ID", "Path of Its Record"]);
     send_key(&mut app, ESCAPE, 0);
     // Found by what was said alone: under its head, each with who said it.
     app.search("jitter");

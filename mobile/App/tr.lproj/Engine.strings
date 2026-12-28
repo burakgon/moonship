@@ -2525,3 +2525,12 @@
 "Tried to list" = "Listelemeyi denedi";
 "Tried to fetch" = "Getirmeyi denedi";
 "Tried to search the web" = "Web’de aramayı denedi";
+"This conversation is open in a tab." = "Bu konuşma bir sekmede açık.";
+"Close that first." = "Önce onu kapatın.";
+"This conversation is running outside Moonship." = "Bu konuşma Moonship dışında çalışıyor.";
+"Delete it once it has ended there." = "Orada bittiğinde silin.";
+"%@ keeps all its conversations in one file, so Moonship cannot delete one of them." = "%@ tüm konuşmalarını tek dosyada tutuyor; Moonship aralarından birini silemez.";
+"It could not be moved to the Trash: %@." = "Çöp Sepeti’ne taşınamadı: %@.";
+"Terminal %@ holds no conversation." = "Terminal %@ içinde konuşma yok.";
+"Nothing was said in this conversation yet." = "Bu konuşmada henüz bir şey söylenmedi.";
+"Only a conversation at rest can be marked as unread." = "Yalnızca bekleyen bir konuşma okunmadı olarak işaretlenebilir.";

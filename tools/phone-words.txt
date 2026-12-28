@@ -101,6 +101,12 @@ This account has no home folder.
 # A program is told it that asks for a way to another computer in the wrong words.
 moonship bridge through NAME [files | web PORT | reach HOST PORT | servers] --phone ID is how a phone reaches another computer through this one.
 
+# What asks for a look at a conversation in the wrong words is told it.
+Give the number of a Terminal, or an agent and the id of one of its conversations.
+
+# Codex says it, and Moonship only reads it.
+Updated the following files
+
 # ssh says it, or the shell of another computer, and Moonship only reads it.
 Authenticated to
 For Moonship:

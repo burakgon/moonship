@@ -332,6 +332,9 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["turn"], 1, Need::Person(TURN)),
     line(Request::PROJECTS_TAG, &["turn-undo"], 1, Need::Person(TURN)),
     line(Request::PROJECTS_TAG, &["turn-access"], 1, Need::Person(TURN)),
+    // An old conversation goes for good, with all that was said in it.
+    line(Request::PROJECTS_TAG, &["conversation-delete"], 1, Need::Person("delete a conversation")),
+    line(Request::PROJECTS_TAG, &["conversation-access"], 1, Need::Person("delete a conversation")),
     line(Request::PROJECTS_TAG, &["awake"], 2, Need::Person("change when a computer is kept awake")),
     // What an agent asleep would lose is a person's to give up.
     line(Request::PROJECTS_TAG, &["sleep", "*", "knowing"], 3, Need::Person("put an agent to sleep that would lose something")),

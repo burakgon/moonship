@@ -75,17 +75,22 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
         }
         // Its checkpoints go with it (0.29), from the repository of the
         // folder its head names and from each other its turns tell of.
-        for repo in repositories(&entry.path()).iter().filter_map(|folder| super::checkpoint::Repo::of(folder)) {
-            let _ = repo.forget(chat);
-        }
+        forget_checkpoints(chat, &repositories(&entry.path()));
         let _ = std::fs::remove_dir_all(folder.join(chat));
         let _ = std::fs::remove_file(entry.path());
     }
 }
 
+/// Lets go of the checkpoints of `chat` in these [`repositories`] of its.
+pub fn forget_checkpoints(chat: &str, repositories: &[PathBuf]) {
+    for repo in repositories.iter().filter_map(|folder| super::checkpoint::Repo::of(folder)) {
+        let _ = repo.forget(chat);
+    }
+}
+
 /// The folders the conversation kept at `path` has checkpoints in: its own,
 /// and the repositories its turns tell of.
-fn repositories(path: &Path) -> Vec<PathBuf> {
+pub fn repositories(path: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
     let mut add = |told: &J| {
         if let Some(folder) = told.str("folder").map(PathBuf::from).filter(|folder| folder.is_absolute() && !all.contains(folder)) {
@@ -193,6 +198,21 @@ fn session_in(folders: &[PathBuf], chat: &str) -> Option<(String, String)> {
     })
     .ok()?;
     Some((agent?, session.filter(|session| !session.is_empty())?))
+}
+
+/// The chats kept here that go on with one of the `sessions` of `agent`, each
+/// with its journal.
+pub fn of_sessions(agent: &str, sessions: &[String]) -> Vec<(String, PathBuf)> {
+    let mut all = Vec::new();
+    for folder in folders() {
+        for path in std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+            let Some(chat) = path.file_name().and_then(|name| name.to_str()?.strip_suffix(".jsonl")).filter(|chat| valid(chat)) else { continue };
+            if session_in(std::slice::from_ref(&folder), chat).is_some_and(|(of, session)| of == agent && sessions.contains(&session)) {
+                all.push((chat.to_owned(), path.clone()));
+            }
+        }
+    }
+    all
 }
 
 /// Gives each whole line of the journal at `path` to `each`, with what it

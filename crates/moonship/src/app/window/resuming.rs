@@ -2,6 +2,7 @@
 //! computer: in the tab that has it, or in a new one in its own folder.
 use super::*;
 use crate::app::conversations::{Conversation, Conversations};
+use super::kept::Which;
 use super::menu::{Menu, Offer};
 use crate::app::finder::{Belongs, Known};
 use crate::app::projects;
@@ -88,14 +89,24 @@ impl Viewer {
         resuming.is_ok()
     }
 
-    /// What else can be done with one: go on with it as a chat, where its
-    /// agent can, or in a Terminal.
+    /// What can be done with one: to go on with it as a chat, where its
+    /// agent can, or in a Terminal, or to show its tab where it is open; to
+    /// copy what it is called by; and to delete it.
     pub(super) fn resume_menu(&mut self, view: View, route: Connection, conversation: Conversation, row: Rect) {
         let mut menu = Menu::new();
-        if conversation.chat {
-            menu.add("Resume as a Chat", Offer::Resume(route.clone(), conversation.clone(), true));
+        if conversation.terminal.is_some() {
+            menu.add("Show Its Tab", Offer::Resume(route.clone(), conversation.clone(), conversation.chat));
+        } else if !conversation.elsewhere() {
+            if conversation.chat {
+                menu.add("Resume as a Chat", Offer::Resume(route.clone(), conversation.clone(), true));
+            }
+            // A chat known from its journal opens in one way.
+            if !conversation.journal {
+                menu.add("Resume in a Terminal", Offer::Resume(route.clone(), conversation.clone(), false));
+            }
         }
-        menu.add("Resume in a Terminal", Offer::Resume(route, conversation, false));
+        self.copy_conversation_item(&mut menu, &route, &Which::Listed(conversation.clone()), &conversation.agent);
+        self.delete_conversation_item(&mut menu, &route, &conversation);
         self.offer_at(view, menu, Some(row));
     }
 }

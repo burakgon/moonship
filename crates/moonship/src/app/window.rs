@@ -101,6 +101,7 @@ mod onward;
 mod sending;
 mod talked;
 mod unread;
+mod kept;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -662,6 +663,7 @@ fn open(
         repositories: Default::default(),
         given: Default::default(),
         copying: None,
+        kept: Default::default(),
         sign_due: Default::default(),
         dropping: Default::default(),
         stopping: None,
@@ -1426,6 +1428,8 @@ pub(super) struct Viewer {
     given: given::Given,
     /// A picture on its way to the clipboard.
     copying: copying::Copying,
+    /// Conversations asked about, to be copied from or deleted.
+    kept: kept::Kept,
     /// When the wake comes that a page whose signs turn asked for.
     sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,
@@ -2400,6 +2404,7 @@ impl Viewer {
                 self.tend_starts(view);
                 self.tend_given(view);
                 self.tend_copying(view);
+                self.tend_kept(view);
                 self.tend_project_flags(view);
                 self.tend_repositories(view);
                 self.tend_drops(view);

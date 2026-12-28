@@ -46,19 +46,62 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))
 }
 
-/// `projects conversation AGENT ID`: a look at one before it goes on: its
-/// first message and the last ones, the files changed in it, since when it
-/// goes, how much was said, the file its agent keeps it in, and the command
-/// that resumes it in any terminal of this computer.
-pub(super) fn look(mut stream: UnixStream, agent: &str, id: &str) -> Result<String, String> {
+/// `projects conversation AGENT ID|TERMINAL`: a look at one before it goes on,
+/// or at the one a Terminal here holds: which it is, its first message and the
+/// last ones, the files changed in it, since when it goes, how much was said,
+/// the file its agent keeps it in, and the command that resumes it in any
+/// terminal of this computer.
+pub(super) fn look(mut stream: UnixStream, which: &[&str]) -> Result<String, String> {
+    let (held, others) = held(&mut stream)?;
+    let found = match which {
+        [agent, id] if conversations::can_be(agent, id) => {
+            let now = conversations::moved::now(agent, id);
+            conversations::find(agent, now.as_deref().unwrap_or(id), &others).ok_or(conversations::GONE)?
+        }
+        [terminal] => {
+            let terminal: u32 = terminal.parse().map_err(|_| "Give the number of a Terminal, or an agent and the id of one of its conversations.")?;
+            of_terminal(&held, terminal, &others)?
+        }
+        _ => return Err(NAME_ONE.into()),
+    };
+    Ok(conversations::look::look(&found).json(&found, &others))
+}
+
+/// The conversation Terminal `terminal` holds, as its agent keeps it, or as the
+/// journal of its chat has it where that agent's own records are not read.
+fn of_terminal(held: &[Held], terminal: u32, others: &[conversations::Elsewhere]) -> Result<conversations::Conversation, String> {
+    let mine: Vec<&Held> = held.iter().filter(|held| held.terminal == terminal).collect();
+    let agent = mine.iter().find(|held| !held.agent.is_empty()).ok_or_else(|| if mine.is_empty() { format!("Terminal {terminal} holds no conversation.") } else { NOTHING_SAID.into() })?.agent.as_str();
+    let find = |held: &&&Held| conversations::find(agent, &held.id, others);
+    mine.iter().find_map(|held| find(&held)).ok_or_else(|| NOTHING_SAID.into())
+}
+
+/// Why one that is open has nothing to be told of: its agent keeps it once
+/// something was said.
+const NOTHING_SAID: &str = "Nothing was said in this conversation yet.";
+
+/// `projects conversation-delete AGENT ID`: deletes one for good, which only a
+/// person does: not one that is open here, nor one that runs elsewhere. What is
+/// of it alone goes to the Trash of this computer.
+pub(super) fn delete(mut stream: UnixStream, agent: &str, id: &str) -> Result<String, String> {
     if !conversations::can_be(agent, id) {
         return Err(NAME_ONE.into());
     }
+    super::granted_here(&stream, false, "conversation-access")?;
     let now = conversations::moved::now(agent, id);
     let id = now.as_deref().unwrap_or(id);
-    let others = homes(&mut stream)?;
+    let (held, others) = held(&mut stream)?;
     let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
-    Ok(conversations::look::look(&found).json(&found, &others))
+    if there(&held, agent, id).is_some() {
+        return Err(conversations::deleting::OPEN.into());
+    }
+    if found.running {
+        return Err(conversations::deleting::RUNNING.into());
+    }
+    let left = conversations::deleting::delete(&found, &others, crate::review::files::throw_away)?;
+    let left: Vec<J> = left.iter().map(|path| J::from(&path.to_string_lossy().into_owned())).collect();
+    let told = J::obj().with("version", 1u64).with("deleted", found.title.as_str());
+    Ok(if left.is_empty() { told } else { told.with("left", J::Arr(left)) }.text())
 }
 
 /// What is said of an agent whose conversations are not kept here, or of an

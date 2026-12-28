@@ -991,6 +991,23 @@ impl Finder {
         }
     }
 
+    /// A conversation of this computer is there no more: it is neither listed
+    /// nor found by what was said in it, and the row after it is gone to.
+    pub fn gone(&mut self, route: &Connection, conversation: &Conversation) {
+        let near = self.near();
+        let mut any = self.conversations.leave_out(route, conversation);
+        for found in self.said.iter_mut().filter(|said| said.route() == route).filter_map(|said| said.found.as_mut()) {
+            let before = found.talks.len();
+            found.talks.retain(|(c, _)| !c.is(conversation));
+            any |= found.talks.len() < before;
+        }
+        if any {
+            self.take_talks();
+            self.take_hits();
+            self.find_again(near);
+        }
+    }
+
     /// The rows of the conversations that came, as they are listed.
     fn take_talks(&mut self) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -1323,7 +1340,7 @@ impl Finder {
         {
             return Outcome::Menu(goal, rect);
         }
-        // So can a conversation that is not open or running.
+        // What else is done with a conversation stands in its menu.
         let resumes = |row: Option<&Row>| match row {
             Some(Row::Conversation(talk)) => Some(self.talks[*talk].goal.clone()),
             Some(Row::Said(hit)) => match &self.hits[*hit].goal {
@@ -1334,11 +1351,6 @@ impl Finder {
         };
         if let Some(at) = asked
             && let Some(goal) = resumes(self.rows.get(at))
-            && let Goal::Resume(_, conversation, _) = &goal
-            && conversation.terminal.is_none()
-            && !conversation.elsewhere()
-            // A chat known from its journal opens in one way.
-            && !conversation.journal
             && let Some(rect) = layout.rect(at)
         {
             return Outcome::Menu(goal, rect);
@@ -2240,9 +2252,10 @@ mod tests {
         this
     }
 
+    /// All were used at one time, so that each stays where it was told.
     fn talk(title: &str, agent: &str, folder: &str, terminal: Option<u32>, running: bool) -> Conversation {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: now - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new() }
+        static NOW: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64);
+        Conversation { agent: agent.into(), id: title.into(), title: title.into(), folder: folder.into(), used: *NOW - 3 * 3_600_000, chat: true, running, terminal, profile: String::new(), journal: false, branch: String::new() }
     }
 
     impl Finder {

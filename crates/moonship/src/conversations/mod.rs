@@ -8,6 +8,7 @@
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
+pub mod deleting;
 mod journals;
 pub mod look;
 pub mod moved;
