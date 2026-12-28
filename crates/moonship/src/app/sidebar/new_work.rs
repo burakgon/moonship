@@ -65,6 +65,12 @@ impl Bar {
         self.projects.saved().filter(|ws| ws.root == root).flat_map(rows).filter_map(|row| self.sidebar.list.touched(&row)).max().unwrap_or(0)
     }
 
+    /// The conversation a person last wrote in, by its computer and its
+    /// Terminal: `List::last_written`.
+    pub fn last_written(&self) -> Option<(&str, u32)> {
+        self.list.last_written()
+    }
+
     /// The project of what is in front, by its folder: none for what is in
     /// no project.
     pub fn project_in_front(&self) -> Option<&str> {

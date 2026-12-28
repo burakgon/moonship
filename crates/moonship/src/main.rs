@@ -85,6 +85,7 @@ mod wire;
 #[cfg(test)]
 #[path = "../tests/harness/patience.rs"]
 mod patience;
+mod picture;
 #[cfg(test)]
 #[path = "../tests/harness/clocks.rs"]
 mod clocks;
@@ -232,6 +233,7 @@ fn main() -> ExitCode {
         ["bridge", args @ ..] => bridge::run(args),
         ["network", args @ ..] => network::run(args),
         ["browser", args @ ..] => browser::run(args),
+        ["picture"] => picture::run(),
         ["hear", args @ ..] => hear::run(args),
         ["settings"] => match settings::run() {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
@@ -547,6 +549,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship app [<id>]               open the App: the Sidebar, and the Terminal
                                          looked at beside it; with an id, a window
                                          onto that Terminal alone
+       moonship picture                  put a picture of a window, or of a part of
+                                         the screen, into your message in the App, as
+                                         its Add Window to Chat does; give it a key in
+                                         your desktop's settings (Linux)
        moonship render <id> <file.png> [--theme <name>]
                                          draw the Terminal's screen into a PNG,
                                          as the App shows it: in the settings'

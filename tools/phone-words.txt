@@ -83,6 +83,7 @@ file network/command.rs
 file network/joining.rs
 file palette.rs
 file phones.rs
+file picture.rs
 file profiles.rs
 file profiles/
 file questions/setup.rs

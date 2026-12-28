@@ -282,6 +282,10 @@ _Avoid_: permission, approval (an Agent asks for that)
 A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from, and in the words where words stand there already. Add to Chat makes one.
 _Avoid_: reference, mention
 
+**Picture of a window**:
+A picture of another app's window that goes with the next message as a file called by its app and its title, with the words in it as a second one where the user wants them. Add Window to Chat makes one.
+_Avoid_: screenshot, snapshot, capture
+
 **Access**:
 What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them, as **Next Access** does, and never lands on Full Access (ADR-0035).
 _Avoid_: permission mode, sandbox, YOLO

@@ -161,6 +161,9 @@ pub enum Command {
     /// Quote what is selected in front in the field of the chat it is
     /// about (0.29).
     AddToChat = 160,
+    /// A picture of the window in front, whichever app it is of, into one's
+    /// message; its keys work in every app of a Mac where Settings says so.
+    AddWindow = 410,
     /// A panel of the agent's own over the field of the chat in front
     /// (0.29, `app::talk::panels`).
     AgentStatus = 260,
@@ -278,7 +281,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 151] = [
+    const ALL: [Command; 152] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -373,6 +376,7 @@ impl Command {
         Command::PullRequest,
         Command::PullRequests,
         Command::AddToChat,
+        Command::AddWindow,
         Command::AgentStatus,
         Command::AgentContext,
         Command::McpServers,
@@ -461,7 +465,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | NewWorkWithoutProject | NewHomeTerminal | ShowWaitingAgent | SwitchConversation | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow | AddWindow
         )
     }
 
@@ -478,7 +482,7 @@ impl Command {
             WordWrap => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk | ReadAloud | CopyTerminalNumber => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | AddWindow | Welcome | Talk | ReadAloud | CopyTerminalNumber => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenTab | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
@@ -572,6 +576,11 @@ const EDIT: Menu = Menu {
         Do("Who Changed This Line", Command::BlameLine as isize, "", 0),
         Separator,
         Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
+        #[cfg(target_os = "macos")]
+        Do("Add Window to Chat", Command::AddWindow as isize, "p", COMMAND | OPTION | CONTROL),
+        // The desktop asks first what of the screen it is to be.
+        #[cfg(not(target_os = "macos"))]
+        Do("Add Window to Chat…", Command::AddWindow as isize, "p", COMMAND | OPTION | CONTROL),
         // Shown with its key; the view takes the key itself, held or not.
         Separator,
         Do("Start Talking", Command::Talk as isize, " ", COMMAND | SHIFT),

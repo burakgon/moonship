@@ -2532,6 +2532,14 @@ extern "C" fn bar_command(_: Id, _: Sel, sender: Id) {
     }
 }
 
+/// A command told to the window in front as one of the menu bar is, while
+/// another app has the keys.
+pub(crate) fn command_in_front(command: isize) {
+    if let Some(view) = front() {
+        deliver(view, Event::Command(command));
+    }
+}
+
 /// Some window of the application's got the keys. A page of the browser is
 /// a window of its own that hangs on the one it lies in, which comes in
 /// front with it and is not told itself.

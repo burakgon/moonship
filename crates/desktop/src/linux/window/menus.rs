@@ -76,7 +76,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
             &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find and Replace…"],
-            &["Add to Chat", "Start Talking", "Read Aloud"],
+            &["Add to Chat", "Add Window to Chat…", "Start Talking", "Read Aloud"],
             &["Who Changed This Line"],
             &["Clear Scrollback"],
         ],

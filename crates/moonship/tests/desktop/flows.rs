@@ -83,6 +83,8 @@ mod setting_up;
 mod setting_up_pictures;
 #[path = "sleeping.rs"]
 mod sleeping;
+#[path = "snapping.rs"]
+mod snapping;
 #[path = "sleeping_pictures.rs"]
 mod sleeping_pictures;
 #[path = "list.rs"]

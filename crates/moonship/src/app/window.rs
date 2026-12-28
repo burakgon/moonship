@@ -104,6 +104,7 @@ mod own;
 mod parts;
 mod apart;
 mod roads;
+mod snapping;
 mod onward;
 mod sending;
 mod talked;
@@ -423,6 +424,13 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             eprintln!("moonship: browser control unavailable: {reason}");
         }
     }
+    #[cfg(target_os = "linux")]
+    if let Err(reason) = crate::picture::listen({
+        let waker = waker.clone();
+        move || waker.wake()
+    }) {
+        eprintln!("moonship: moonship picture goes to no window of this one: {reason}");
+    }
     windows::come_back(connection.name());
     let line = connection.line(&waker);
     std::thread::spawn(move || sidebar::follow(&told, &line, true));
@@ -682,6 +690,7 @@ fn open(
         row_drops: Default::default(),
         sign_due: Default::default(),
         dropping: Default::default(),
+        snapping: Default::default(),
         stopping: None,
         helpers: Default::default(),
         talks: Default::default(),
@@ -1459,6 +1468,7 @@ pub(super) struct Viewer {
     /// When the wake comes that a page whose signs turn asked for.
     sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,
+    snapping: snapping::Snapping,
     /// An agent told to stop so that its conversation goes on as a chat.
     stopping: Option<forms::Stopping>,
     /// What the Helpers of the computers shown were asked and ask.
@@ -2326,6 +2336,11 @@ impl Viewer {
         if let Event::Command(number) = event && self.command_led_away(view, number) {
             return;
         }
+        // What is in front is another app's window: what stands here stays
+        // until there is a picture of that.
+        if matches!(event, Event::Command(number) if number == Command::AddWindow as isize) {
+            return self.add_window(view);
+        }
         // A press or a command can take the keys elsewhere: what a field
         // shows of a letter still being made goes first, or it would stay
         // behind where nothing is typed any more. A Terminal shows it where
@@ -2459,6 +2474,7 @@ impl Viewer {
                 self.tend_repositories(view);
                 self.tend_drops(view);
                 self.tend_row_drops(view);
+                self.tend_snapping(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
                 if self.main() {
@@ -2746,6 +2762,8 @@ impl Viewer {
                         Command::Smaller => self.size_text(view, -1),
                         Command::ActualSize => self.size_text(view, 0),
                         Command::Settings => {}
+                        // Taken before all of these.
+                        Command::AddWindow => {}
                     }
                 }
                 None => {}
@@ -4211,6 +4229,7 @@ impl Viewer {
         self.describe_link(&mut rows);
         self.describe_addresses(&mut rows);
         self.describe_drops(&mut rows);
+        self.describe_snapping(&mut rows);
         if let Some(bar) = &self.bar {
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }

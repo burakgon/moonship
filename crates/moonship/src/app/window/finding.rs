@@ -458,7 +458,7 @@ impl Viewer {
     }
 
     /// A setting found by its name: Settings opens there, the keyboard on it.
-    fn show_setting(&mut self, view: View, word: &str) {
+    pub(super) fn show_setting(&mut self, view: View, word: &str) {
         if !self.main() {
             let word = word.to_owned();
             return self.have_main(view, false, move |main, view| main.show_setting(view, &word));

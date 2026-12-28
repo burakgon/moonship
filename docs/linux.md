@@ -140,6 +140,22 @@ install a newer signed release. A download that broke off goes on from there
 the next time. Use `updates = off` in settings to stop automatic checks. A
 Handoff keeps existing programs running.
 
+## A picture of a window
+
+**Edit → Add Window to Chat…** in the main menu puts a picture into the message
+you are writing. The desktop itself asks what is to be on it: a window, a part
+of the screen or all of it. Moonship asks for that through the desktop's
+Screenshot portal, `org.freedesktop.portal.Screenshot`, which GNOME and KDE
+have with xdg-desktop-portal. Where a desktop has none, Moonship says so.
+
+No desktop lets an app hold a key of all the others. To ask for a picture from
+any of them, give a key to this command in the desktop's keyboard settings. It
+has the Moonship that is open do the same:
+
+```sh
+moonship picture
+```
+
 ## Build and test
 
 Use the Rust toolchain in Cargo.toml, a C++ compiler, GTK development

@@ -115,6 +115,11 @@ impl Chord {
         NAMED.iter().find(|named| named.key == self.key)
     }
 
+    /// The code of its key, where that types no character.
+    pub fn code(&self) -> Option<u16> {
+        self.named().map(|named| named.code).or_else(|| F.get(function(&self.key)? - 1).copied())
+    }
+
     /// The keys pressed for it on this computer: on a Mac as it says; on
     /// Linux as its menus give the keys a Mac's menus name, Command there
     /// being Ctrl and Shift.

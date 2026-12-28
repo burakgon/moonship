@@ -298,6 +298,7 @@ impl Viewer {
             Outcome::VoiceTest => self.voice_test(view),
             Outcome::VoiceModel => self.voice_model(view),
             Outcome::VoiceWants(under) => self.voice_wanted(view, under),
+            Outcome::Allow(access) => self.allow_windows(view, access),
             Outcome::VoiceForget(i) => self.voice_forget(view, i),
         }
         true
@@ -537,6 +538,10 @@ impl Viewer {
             _ => {}
         }
         self.tend_network(view);
+        // What a picture of a window still wants of macOS.
+        if self.screen.is_some() {
+            crate::app::snap::look(Duration::from_secs(1));
+        }
         // Updates, the same.
         self.tend_updates_page(view, place.filter(|_| shown == Some(Section::Updates)));
         // Browser Profiles, the same.

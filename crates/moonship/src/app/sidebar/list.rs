@@ -787,6 +787,16 @@ impl List {
         (self.scroll > 0.5, self.scroll + 0.5 < self.most)
     }
 
+    /// The conversation the person last wrote in, by its computer and its
+    /// Terminal, of all that are open where one can write to them; where they
+    /// wrote in none, the one they looked at last. What they put away comes
+    /// after everything else.
+    pub(super) fn last_written(&self) -> Option<(&str, u32)> {
+        let rows = self.groups.iter().filter(|group| !group.lost()).flat_map(|group| group.rows.iter().map(move |entry| (group, entry)));
+        let agents = rows.flat_map(|(group, entry)| entry.agents.iter().filter(|agent| !agent.rings).map(move |agent| (group, entry, agent)));
+        agents.max_by_key(|(_, entry, agent)| (entry.put_of(agent).is_none(), agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))).map(|(group, _, agent)| (group.name.as_str(), agent.terminal))
+    }
+
     pub(super) fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
         let (group, row) = kind.of()?;
         let group = self.groups.get(group)?;
@@ -2822,6 +2832,33 @@ mod tests {
         // The room at the left of a row is the row's.
         let agent = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Agent(..))).unwrap().rect;
         assert_eq!(bar.list_action_at(12., f64::from(agent.y + agent.height / 2)), goes_to(1));
+    }
+
+    /// Where a picture of another app's window goes while a shell is in
+    /// front. What was put away is of use only where there is nothing else.
+    #[test]
+    fn the_conversation_last_written_in_is_one_that_is_there_on_any_computer_that_answers() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
+        assert_eq!(bar.last_written(), None);
+        for id in [1, 2, 3] {
+            agent(&mut bar, id, "idle", "Ready");
+        }
+        bar.facts.insert(4, Facts { id: 4, program: "zsh".into(), ..Facts::default() });
+        wrote(&mut bar, &[(1, 600), (2, 60), (3, 7200), (4, 5)]);
+        shown(&mut bar);
+        assert_eq!(bar.last_written(), Some(("local", 2)));
+        let done = Placed { put: Put::Done, at: 100, why: crate::rows::Why::Person };
+        bar.sidebar.list = crate::rows::Told { marks: vec![(crate::rows::Row::Terminal(2), done)], ..Default::default() };
+        shown(&mut bar);
+        assert_eq!(bar.last_written(), Some(("local", 1)));
+        let mut there = listing(&[("ingest", "", "ingest", "main", &[7])]);
+        agent(&mut there, 7, "idle", "Ready");
+        wrote(&mut there, &[(7, 300)]);
+        for (way, last) in [("online", ("workbench", 7)), ("offline", ("local", 1))] {
+            let other = there.group("workbench", way, "");
+            bar.groups_changed("local", vec![Group::local(), other]);
+            assert_eq!(bar.last_written(), Some(last), "{way}");
+        }
     }
 
     #[test]

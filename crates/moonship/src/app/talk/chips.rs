@@ -247,24 +247,44 @@ pub fn keep_pasted(text: &str) -> Option<PathBuf> {
 /// (a long paste, a picture marked): this user's alone. Those nobody came
 /// back to for three months go, where no draft names them.
 pub fn kept_path(kind: &str, extension: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let folder = folder(kind)?;
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
-    sweep(&folder);
-    let mut mark = [0u8; 8];
-    crate::sys::random(&mut mark).ok()?;
-    let name: String = mark.iter().map(|b| format!("{b:02x}")).collect();
-    let path = folder.join(format!("{name}.{extension}"));
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = new_place(kind)?.with_extension(extension);
     std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
     Some(path)
 }
 
-/// Takes away the files of `folder` nobody came back to for three months
-/// that no field kept and no draft put aside names. Where one of those
-/// cannot be read, nothing goes.
+/// A new folder among the drafts, for a file a draft keeps under a name that
+/// says what it is, as the picture of a window: this user's alone, and gone
+/// as those of `kept_path` are.
+pub fn kept_folder(kind: &str) -> Option<PathBuf> {
+    let path = new_place(kind)?;
+    alone(&path, false).ok()?;
+    Some(path)
+}
+
+/// A place no draft has yet among those of a kind.
+fn new_place(kind: &str) -> Option<PathBuf> {
+    let folder = folder(kind)?;
+    alone(&folder, true).ok()?;
+    sweep(&folder);
+    let mut mark = [0u8; 8];
+    crate::sys::random(&mut mark).ok()?;
+    Some(folder.join(mark.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
+/// Makes a folder that nobody else on this computer looks into.
+fn alone(folder: &std::path::Path, whole: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(whole).mode(0o700).create(folder)
+}
+
+/// Takes away what nobody came back to for three months in `folder`, a file
+/// or a folder with one, and no field kept and no draft put aside names.
+/// Where one of those cannot be read, nothing goes.
 fn sweep(folder: &std::path::Path) {
-    let old = |meta: &std::fs::Metadata| meta.is_file() && meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400)));
-    let gone: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.metadata().is_ok_and(|m| old(&m))).map(|e| e.path()).collect();
+    let old = |path: &std::path::Path| std::fs::symlink_metadata(path).and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400)));
+    let within = |path: &std::path::Path| std::fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let gone: Vec<PathBuf> = within(folder).into_iter().filter(|path| old(path) && within(path).iter().all(|file| old(file))).collect();
     if gone.is_empty() {
         return;
     }
@@ -273,7 +293,7 @@ fn sweep(folder: &std::path::Path) {
         if let Some(name) = path.file_name().and_then(|n| n.to_str())
             && !named.iter().any(|draft| draft.contains(name))
         {
-            let _ = std::fs::remove_file(&path);
+            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
         }
     }
 }
@@ -305,7 +325,7 @@ fn drafts_kept() -> Option<Vec<String>> {
 /// A file a draft kept of its own, taken up again: it counts as come back
 /// to. Files of the person's own, dropped in, are never touched.
 pub fn come_back_to(path: &std::path::Path) {
-    let ours = ["pasted", "marked"].iter().filter_map(|kind| folder(kind)).any(|folder| path.starts_with(folder));
+    let ours = ["pasted", "marked", "window"].iter().filter_map(|kind| folder(kind)).any(|folder| path.starts_with(folder));
     if ours && let Ok(file) = std::fs::File::options().write(true).open(path) {
         let _ = file.set_modified(std::time::SystemTime::now());
     }

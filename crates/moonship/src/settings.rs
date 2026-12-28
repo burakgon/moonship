@@ -51,7 +51,7 @@ impl Awake {
 }
 
 /// Every setting, by name.
-pub const NAMES: [&str; 69] = [
+pub const NAMES: [&str; 71] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "unchecked-deletions", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
@@ -72,6 +72,9 @@ pub const NAMES: [&str; 69] = [
     // Whether somebody who reads further up in a chat stays there as they
     // send (0.51).
     "after-sending",
+    // A picture of the window in front, by keys that work in every app, and
+    // its words with it (0.52).
+    "window-picture", "window-picture-words",
 ];
 
 /// Those that are a list, with a line of the file for each thing in it: a
@@ -264,6 +267,10 @@ pub struct Settings {
     /// page into an answer (0.51). One that an answer shows is drawn either
     /// way.
     pub chat_pages: bool,
+    /// Whether the keys of Add Window to Chat work in every app of a Mac, and
+    /// whether what the window says goes along (0.52).
+    pub window_picture: bool,
+    pub window_words: bool,
     /// Whether the usage card and the bar say what is used of a limit
     /// rather than what is left (0.31).
     pub usage_used: bool,
@@ -307,6 +314,8 @@ impl Default for Settings {
             sidebar_rows: [true; 2],
             next_after_done: true,
             chat_pages: true,
+            window_picture: false,
+            window_words: false,
             usage_used: false,
             git: Default::default(),
         }
@@ -546,6 +555,14 @@ impl Settings {
                     _ => return Err(format!("chat-pages is on or off, not {value:?}")),
                 };
             }
+            "window-picture" | "window-picture-words" => {
+                let on = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("{name} is on or off, not {value:?}")),
+                };
+                *(if name == "window-picture" { &mut self.window_picture } else { &mut self.window_words }) = on;
+            }
             "usage-shows" => {
                 self.usage_used = match value {
                     "left" => false,
@@ -594,6 +611,8 @@ impl Settings {
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
             "next-after-done" => self.next_after_done = now.next_after_done,
             "chat-pages" => self.chat_pages = now.chat_pages,
+            "window-picture" => self.window_picture = now.window_picture,
+            "window-picture-words" => self.window_words = now.window_words,
             "usage-shows" => self.usage_used = now.usage_used,
             _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.keep(name, &now.git),
             "voice" | "voice-language" | "voice-english" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
@@ -655,6 +674,12 @@ impl fmt::Display for Settings {
         }
         if self.sending_stays {
             writeln!(f, "after-sending = stay")?;
+        }
+        // Off until somebody turns them on: likewise.
+        for (name, on) in [("window-picture", self.window_picture), ("window-picture-words", self.window_words)] {
+            if on {
+                writeln!(f, "{name} = on")?;
+            }
         }
         if self.usage_used {
             writeln!(f, "usage-shows = used")?;
@@ -1226,6 +1251,19 @@ mod tests {
         assert!(Settings::parse("chat-pages = on\n", &settings).0.chat_pages);
         let (kept, told) = Settings::parse("chat-pages = never\n", &settings);
         assert!(!kept.chat_pages && told[0].1 == "chat-pages is on or off, not \"never\"", "{told:?}");
+    }
+
+    #[test]
+    fn a_picture_of_a_window_is_off_until_it_is_turned_on() {
+        let default = Settings::default();
+        assert!(!default.window_picture && !default.window_words && !default.to_string().contains("window-picture"));
+        let (settings, told) = Settings::parse("window-picture = on\nwindow-picture-words = on\n", &default);
+        assert!(settings.window_picture && settings.window_words && told.is_empty(), "{told:?}");
+        assert!(settings.to_string().contains("\nwindow-picture = on\nwindow-picture-words = on\n"));
+        assert!(!Settings::parse("window-picture = off\n", &settings).0.window_picture);
+        let (kept, told) = Settings::parse("window-picture = yes\nwindow-picture-words = 1\n", &settings);
+        assert!(kept.window_picture && kept.window_words);
+        assert_eq!(told.iter().map(|(_, why)| why.as_str()).collect::<Vec<_>>(), ["window-picture is on or off, not \"yes\"", "window-picture-words is on or off, not \"1\""]);
     }
 
     #[test]

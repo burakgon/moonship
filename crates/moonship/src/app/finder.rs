@@ -2176,6 +2176,7 @@ fn aliases(command: Command) -> &'static str {
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::CopyTerminalNumber => "copy pane tab id @ ask agent clipboard numara kopyala",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
+        Command::AddWindow => "picture screenshot snapshot screen capture other app safari figma attach message ekran görüntüsü pencere resim ekle",
         _ => "",
     }
 }

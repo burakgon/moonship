@@ -77,6 +77,7 @@ mod awake_card;
 mod task_rows;
 mod pulls_page;
 mod sending;
+mod snap;
 mod servers;
 mod trail;
 pub mod updater;

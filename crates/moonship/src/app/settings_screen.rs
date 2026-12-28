@@ -17,10 +17,12 @@ use super::{
     glyphs::Style,
     icons::Icon,
     look::{self as the, Kind, State},
+    menus::Command,
     multiline,
     page::{self, Head},
     renderer::{Align, Mark},
     rings::{AFTER, RINGS, WAYS, after_words, quiet_words, ring_name},
+    shortcuts,
     sidebar::{Rect, named::Page as NamedPage},
     talk,
     text_field::{TextField, visible},
@@ -31,6 +33,7 @@ use super::{
 };
 use crate::agents;
 use crate::letters::folded;
+use crate::network::joining::Access;
 use crate::settings::{self, Problem, SendWith, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
 use std::fmt::Write as _;
@@ -97,6 +100,11 @@ pub enum Part {
     GoOn,
     /// What becomes of a deletion Claude Code cannot check.
     Unchecked,
+    /// Whether the keys of Add Window to Chat work in every app, and whether
+    /// the window's words go along; and what macOS has to allow for either.
+    WindowPicture,
+    WindowWords,
+    Allow(Access),
     /// The Shortcuts page, where each command's keys are changed; and
     /// whether the keys of Ghostty's own file are taken.
     Shortcuts,
@@ -209,6 +217,8 @@ pub enum Outcome {
     VoiceModel,
     /// What who hears still wants, asked for at the button pressed.
     VoiceWants(Rect),
+    /// macOS is to let Moonship see other windows, or read them.
+    Allow(Access),
     /// A service's key to forget, by its place in `voice::HEARS`, once
     /// the person said so.
     VoiceForget(u8),
@@ -266,6 +276,8 @@ enum Row {
     AfterSending,
     GoOn,
     Unchecked,
+    WindowPicture,
+    WindowWords,
     Writer,
     PullWatch,
     /// What the watcher tells a workspace's agent (0.31).
@@ -458,7 +470,7 @@ impl Section {
             Section::General => &[("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Conversations", &[Row::NextAfterDone]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn]), ("Claude Code", &[Row::Unchecked])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return, Row::AfterSending]), ("Answers", &[Row::AnswerPages]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn]), ("Pictures of Windows", &[Row::WindowPicture, Row::WindowWords]), ("Claude Code", &[Row::Unchecked])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::HeardBy, Row::TalkKey, Row::Language, Row::English, Row::Microphone]),
@@ -633,6 +645,9 @@ impl Row {
                 Some("computer") => !known.computers.is_empty(),
                 _ => true,
             },
+            // No desktop of Linux's lets an app hold a key of every other's,
+            // or read their windows.
+            Row::WindowPicture | Row::WindowWords => cfg!(target_os = "macos"),
             _ => true,
         }
     }
@@ -665,6 +680,8 @@ impl Row {
             Row::AfterSending => "After you send, a chat",
             Row::GoOn => "Chats go on at a reset",
             Row::Unchecked => "When it can’t check a deletion",
+            Row::WindowPicture => "Add a window from every app",
+            Row::WindowWords => "With the words in it",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
             Row::PullTell => "Tell the Agent",
@@ -738,6 +755,8 @@ impl Row {
             Row::AfterSending => "scroll to latest when sending follow end bottom stay keep place position",
             Row::GoOn => "continue reset plan limit quota go on resume stopped",
             Row::Unchecked => "claude code delete rm remove dangerous refuse ask permission full access auto unattended",
+            Row::WindowPicture => "window picture screenshot snapshot screen capture hotkey global keys any app safari figma add to chat screen recording permission",
+            Row::WindowWords => "window text words accessibility screen reader picture screenshot context permission",
             Row::Shortcuts => "keys keyboard shortcuts keybindings bindings hotkeys commands",
             Row::Ghostty => "ghostty keys keybind config terminal shared",
             Row::Ring(_) => "notification notifications notify alert banner dock badge count sound ring",
@@ -817,6 +836,8 @@ impl Row {
             Row::AfterSending => after_sending_line(settings.sending_stays).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Unchecked => unchecked_line(settings.refuses_unchecked).into(),
+            Row::WindowPicture => window_line(&shortcuts::now()),
+            Row::WindowWords => "What its app tells a screen reader goes along as a text file. Passwords stay out of it.".into(),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
             Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
             Row::Ring(_) => return None,
@@ -863,6 +884,8 @@ impl Row {
         let voice = &settings.voice;
         match self {
             Row::Hears(_) | Row::Sidebar(_) | Row::Setup => self.line(settings),
+            Row::WindowPicture => window_wants(Access::Screens, settings).map(|(says, _)| says),
+            Row::WindowWords => window_wants(Access::Input, settings).map(|(says, _)| says).or_else(|| self.line(settings)),
             Row::HeardBy => heard_by::state(&known, voice).0,
             Row::Microphone if known.testing || known.tested.is_some() => self.line(settings),
             Row::Language if voice.hears == crate::app::voice::APPLE && voice.language == crate::app::voice::KEYBOARD && known.languages.is_some() && known.keyboard.is_none() => self.line(settings),
@@ -874,7 +897,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Unchecked | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
+        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::WindowPicture | Row::Unchecked | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -947,6 +970,8 @@ impl Row {
             "ghostty-keys" => Row::Ghostty,
             "go-on-at-reset" => Row::GoOn,
             "unchecked-deletions" => Row::Unchecked,
+            "window-picture" => Row::WindowPicture,
+            "window-picture-words" => Row::WindowWords,
             "sound-file" => Row::SoundFile,
             "sound-volume" => Row::Volume,
             "quiet-hours" => Row::Quiet,
@@ -999,6 +1024,8 @@ impl Row {
             Part::AfterSending => Row::AfterSending,
             Part::GoOn => Row::GoOn,
             Part::Unchecked => Row::Unchecked,
+            Part::WindowPicture | Part::Allow(Access::Screens) => Row::WindowPicture,
+            Part::WindowWords | Part::Allow(Access::Input) => Row::WindowWords,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
             Part::PullTell => Row::PullTell,
@@ -1039,6 +1066,21 @@ impl Row {
             Part::Close | Part::Search | Part::Section(_) | Part::NewAgent | Part::NewPlace => return None,
         })
     }
+}
+
+/// What the keys of every app do, by the keys they are now.
+fn window_line(keys: &shortcuts::Keymap) -> String {
+    match keys.label(Command::AddWindow) {
+        none if none.is_empty() => "Add Window to Chat has no keys. Give it some under Keyboard Shortcuts, and they put a picture of the window in front into your message, whichever app it is of.".into(),
+        keys => format!("{keys} puts a picture of the window in front into your message, whichever app it is of. Nothing is sent."),
+    }
+}
+
+/// What macOS has to allow first for what is turned on here, in words and as
+/// its button says it.
+fn window_wants(access: Access, settings: &Settings) -> Option<(String, &'static str)> {
+    let on = if access == Access::Screens { settings.window_picture || settings.window_words } else { settings.window_words };
+    if on { crate::app::snap::wants(access) } else { None }
 }
 
 /// A path from the home folder, as ~/….
@@ -2145,6 +2187,7 @@ impl SettingsScreen {
             Part::Language if settings.voice.hears != crate::app::voice::APPLE && settings.voice.language == crate::app::voice::KEYBOARD => "The model's own guess".into(),
             Part::HeardBy => heard_by::name(&settings.voice),
             Part::Wants => heard_by::state(&crate::app::voice::known(), &settings.voice).1.map_or("", |wants| wants.words()).into(),
+            Part::Allow(access) => window_wants(access, settings).map_or("", |(_, does)| does).into(),
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
@@ -2166,7 +2209,7 @@ impl SettingsScreen {
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) | Part::Advanced => String::new(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::WindowPicture | Part::WindowWords | Part::Ghostty | Part::Way(..) | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -2325,7 +2368,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::English | Row::Sends | Row::Advanced)
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::PullWatch | Row::GoOn | Row::WindowPicture | Row::WindowWords | Row::Ghostty | Row::Merged | Row::NextAfterDone | Row::AnswerPages | Row::Voice | Row::English | Row::Sends | Row::Advanced)
                     || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
@@ -2372,6 +2415,15 @@ impl SettingsScreen {
                     Row::AgentUpdates => controls.push(pop(Part::AgentUpdates)),
                     Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
                     Row::GoOn => controls.push((Part::GoOn, the::switch_at(right, 0, scale))),
+                    Row::WindowPicture | Row::WindowWords => {
+                        let (part, access) = if row == Row::WindowPicture { (Part::WindowPicture, Access::Screens) } else { (Part::WindowWords, Access::Input) };
+                        let switch = the::switch_at(right, 0, scale);
+                        if window_wants(access, now.settings).is_some() {
+                            let allow = Part::Allow(access);
+                            controls.push((allow, at(switch.x - px(8.), the::button_wide(&self.button(allow, now), false, scale), CONTROL)));
+                        }
+                        controls.push((part, switch));
+                    }
                     Row::Ghostty => controls.push((Part::Ghostty, the::switch_at(right, 0, scale))),
                     Row::Merged => controls.push((Part::Merged, the::switch_at(right, 0, scale))),
                     Row::NextAfterDone => controls.push((Part::NextAfterDone, the::switch_at(right, 0, scale))),
@@ -2650,6 +2702,8 @@ impl SettingsScreen {
                     Row::AfterSending => vec![Part::AfterSending],
                     Row::Unchecked => vec![Part::Unchecked],
                     Row::GoOn => vec![Part::GoOn],
+                    Row::WindowPicture => std::iter::once(Part::WindowPicture).chain(window_wants(Access::Screens, now.settings).map(|_| Part::Allow(Access::Screens))).collect(),
+                    Row::WindowWords => std::iter::once(Part::WindowWords).chain(window_wants(Access::Input, now.settings).map(|_| Part::Allow(Access::Input))).collect(),
                     Row::Shortcuts => vec![Part::Shortcuts],
                     Row::Ghostty => vec![Part::Ghostty],
                     Row::Ring(4) => std::iter::once(Part::RenewedWhen).chain((0..WAYS.len() as u8).map(|way| Part::Way(4, way))).collect(),
@@ -2928,6 +2982,7 @@ impl SettingsScreen {
             }
             Part::Test => Outcome::VoiceTest.into(),
             Part::Wants => form.rect(part).map_or(Outcome::Stay, Outcome::VoiceWants).into(),
+            Part::Allow(access) => Outcome::Allow(access).into(),
             Part::Advanced => {
                 self.advanced = !self.advanced;
                 Answer::default()
@@ -2979,6 +3034,8 @@ impl SettingsScreen {
                 write(name, value)
             }
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
+            Part::WindowPicture => write("window-picture", if settings.window_picture { "off" } else { "on" }.into()),
+            Part::WindowWords => write("window-picture-words", if settings.window_words { "off" } else { "on" }.into()),
             Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
             Part::Merged => write("done-when-merged", if settings.rings.done_when_merged { "off" } else { "on" }.into()),
             Part::NextAfterDone => write("next-after-done", if settings.next_after_done { "off" } else { "on" }.into()),
@@ -3521,7 +3578,7 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, style, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
+            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::PullWatch | Part::GoOn | Part::WindowPicture | Part::WindowWords | Part::Ghostty | Part::Merged | Part::NextAfterDone | Part::AnswerPages | Part::Voice | Part::English | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
@@ -3530,6 +3587,8 @@ impl SettingsScreen {
                     Part::Sidebar(at) => self.row_stands(at, settings),
                     Part::PullWatch => settings.pull_watch,
                     Part::GoOn => settings.go_on,
+                    Part::WindowPicture => settings.window_picture,
+                    Part::WindowWords => settings.window_words,
                     Part::Ghostty => settings.ghostty_keys,
                     Part::Merged => settings.rings.done_when_merged,
                     Part::NextAfterDone => settings.next_after_done,
@@ -3546,7 +3605,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Mcp | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
+            Part::Agents | Part::Profiles | Part::Mcp | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Allow(_) | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Advanced => {
@@ -3656,6 +3715,10 @@ impl SettingsScreen {
                 Part::AfterSending => "after-sending".to_owned(),
                 Part::Unchecked => "unchecked-deletions".to_owned(),
                 Part::GoOn => "go-on-at-reset".to_owned(),
+                Part::WindowPicture => "window-picture".to_owned(),
+                Part::WindowWords => "window-picture-words".to_owned(),
+                Part::Allow(Access::Screens) => "allow-pictures".to_owned(),
+                Part::Allow(Access::Input) => "allow-words".to_owned(),
                 Part::Shortcuts => "shortcuts".to_owned(),
                 Part::Ghostty => "ghostty-keys".to_owned(),
                 Part::Way(at, way) => match (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) {
@@ -3708,6 +3771,8 @@ impl SettingsScreen {
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::Git(row) => row.value(&now.settings.git),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
+                Part::WindowPicture => (if now.settings.window_picture { "on" } else { "off" }).into(),
+                Part::WindowWords => (if now.settings.window_words { "on" } else { "off" }).into(),
                 Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
                 Part::Merged => (if now.settings.rings.done_when_merged { "on" } else { "off" }).into(),
                 Part::NextAfterDone => (if now.settings.next_after_done { "on" } else { "off" }).into(),
@@ -4257,7 +4322,7 @@ mod tests {
         for (section, _) in SECTIONS.into_iter().filter(|(section, _)| !section.page()) {
             let form = on(section).form(&now(&settings), (1360, 3000), 1.);
             for laid in &form.rows {
-                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::English | Row::Sidebar(_) | Row::Setup), "{:?}", laid.row);
+                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::English | Row::Sidebar(_) | Row::Setup | Row::WindowWords), "{:?}", laid.row);
             }
             for (_, row, lines) in &form.feet {
                 assert!(row.foots() && lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ") == row.line(&settings).unwrap(), "{row:?}");
