@@ -1,5 +1,13 @@
 # Moonship release notes
 
+## 0.53.1 · 2026-12-28
+
+### Mended
+
+- An agent that waits for a command it left running, such as a build, a test or a watch over one, shows as at work until that ends, and tells you once when all of it is over. Its row had the green check as soon as it had written that it waits, while it was still at it.
+- Where only a server is left running, one that listens on a port, the agent is done as before.
+- iPhone and iPad: under a last turn that was stopped before it said anything stands the card of the files it changed, where it came only with the next message.
+
 ## 0.53.0 · 2026-12-28
 
 ### Reading
