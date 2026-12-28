@@ -131,6 +131,12 @@ fn a_side_question_and_its_chat_lead_to_each_other_and_its_words_come_into_the_f
     let chat = field(&begun.join("\n"), "chat").unwrap();
     super::claude::send(&mut client, "hello there");
     let said = super::joined::turn(&mut client, "done");
+    // The answer, as Claude Code keeps it in its own record: what a copy goes
+    // on from.
+    let session = super::claude::log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let record = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let kept = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, format!("{kept}{{\"type\":\"assistant\",\"uuid\":\"a-1\",\"message\":{{\"content\":[]}}}}\n")).unwrap();
     let (mut side, mut told) = goes_on(&ms, "chat:claude", &chat, &answer(&said, "You said: hello there"), &["--as", "side", "--first", "is it safe"]);
     if !told.contains("You said: is it safe") {
         told += &side.until(|l| l.contains("You said: is it safe")).join("\n");

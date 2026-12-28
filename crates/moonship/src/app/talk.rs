@@ -614,7 +614,7 @@ impl Talks {
                 // where its person still has this chat there, and does not
                 // write: elsewhere it stands on its card.
                 let waits = visible && self.in_front && bar.focus() == Some(talk.terminal) && talk.typed.is_none_or(|at| at.elapsed() > asking::GUARD);
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::SavePicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::SavePicture(..) | Want::Bring { .. } | Want::Stays { .. } | Want::Open(..) | Want::Pull(..) | Want::Page(..) | Want::Exported(..) | Want::Takeback(takeback::Ask::Brought { .. }))).filter(|want| waits || !matches!(want, Want::Page(_, page) if page.late)));
                 if let Some(says) = talk.tip_anew().filter(|_| visible) {
                     view.tip_says(&says);
                 }
