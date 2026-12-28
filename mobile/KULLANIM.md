@@ -293,8 +293,10 @@ Claude Code’un kendi Terminal’ine yazılıp gönderilmeyen, alanın üstünd
 satırda durur; **Buraya Al** onu alana taşır. Boş alanda Claude Code’un sırada
 önerdiği söz görünür; sonundaki ok onu alana koyar. İkisi de bir şey göndermez.
 
-Biten bir yanıtın altında turun değiştirdiği dosyalar ve turda neyin
-çalıştığı yazar: **42 test geçti**, **43 testten 1’i başarısız** ya da
+Biten bir yanıtın altında turun değiştirdiği dosyalar, her biri adı, eklenen
+ve çıkarılan satırlarıyla durur: birine dokununca o turun dosyada ne
+değiştirdiğini, üstlerindeki satıra dokununca hepsini görürsünüz. Yanında turda
+neyin çalıştığı yazar: **42 test geçti**, **43 testten 1’i başarısız** ya da
 **Testler son değişiklikten önce geçti**. Dokununca **Neler Çalıştı** açılır:
 her test, derleme ve denetim nasıl bittiği ve ne kadar sürdüğüyle, öbür
 komutlar, resimler ve kayıtlar, bir de izin verdikleriniz. Birine dokununca

@@ -127,6 +127,37 @@ import UIKit
         }
     }
 
+    /// Several files stand under the answer by their names: each leads to its change in that very turn.
+    @Test func eachFileOfATurnLeadsToItsChange() async throws {
+        let (began, ended) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40))
+        let named: [[String: Any]] = (1...8).map { ["path": "src/f\($0).rs", "add": $0, "del": 1] } + [["path": "old.md", "how": "gone"]]
+        let turn: [String: Any] = [
+            "id": "t1", "kind": "turn", "end": "done", "ms": 9000, "files": 12, "add": 40, "del": 8, "named": named,
+            "checkpoint": ["before": began, "after": ended],
+        ]
+        let talk = try await chat(
+            in: "/shop",
+            with: [
+                ["id": "i1", "kind": "user", "text": "Draw it", "state": "sent"],
+                ["id": "i2", "kind": "text", "turn": "t1", "text": "Drawn.", "end": true], turn,
+            ])
+        defer { talk.end() }
+        let read = try #require(ChatItem(json: turn)).named
+        #expect(read.map(\.letter) == Array(repeating: "M", count: 8) + ["D"] && read[1].added == 2)
+        #expect(ChatTurnFiles.shown(Array(read.prefix(6)), open: false).count == 6)
+        // Five of them, and all that are named after a press.
+        #expect(talk.shows("chat-turn-file-src/f5.rs") && !talk.shows("chat-turn-file-src/f6.rs"))
+        try await talk.press("chat-turn-files-more")
+        try await talk.until { talk.shows("chat-turn-file-old.md") }
+        #expect(talk.reads(String(localized: "\(3) more in Changes")))
+        try await talk.press("chat-turn-file-src/f2.rs")
+        guard case .diff("src/f2.rs", let version)? = talk.fleet.openPages.last?.page else {
+            Issue.record("\(String(describing: talk.fleet.openPages.last?.page))")
+            return
+        }
+        #expect(version?.trees?.began.first == 0xaa && version?.trees?.ended.first == 0xbb)
+    }
+
     /// Its page has the files of each under its name. One that cannot be read
     /// says why, beside the others, and is read again by a press.
     @Test func thePageOfATurnHasTheFilesOfEachUnderItsName() async throws {

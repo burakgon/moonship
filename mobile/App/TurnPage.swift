@@ -23,23 +23,28 @@ extension ChatFeed {
     /// of its project now. Nothing where one of them did not keep both ends, or
     /// is no more of the project: then it could not be shown whole.
     func shown(_ turn: ChatItem, in repositories: [ProjectRepository]) -> TurnShown? {
-        let number = max(items.count { $0.kind == "turn" && $0.at <= turn.at }, 1)
-        func version(_ part: ChatTurnPart) -> ReviewRevision? {
-            guard let began = part.began, let ended = part.ended else { return nil }
-            // As a note on its lines tells an agent of it.
-            return ReviewRevision(began: began, ended: ended, name: "turn \(number) of the chat")
-        }
         let all = turn.parts
         // One that names no repository is of the folder the chat works in.
         let changed = all.allSatisfy(\.name.isEmpty) ? Array(all.prefix(1)) : all.filter { ($0.files ?? 0) > 0 }
         var parts = [TurnShown.Part]()
         for part in changed {
             let one = repositories.first { $0.id.word == part.id } ?? repositories.first { $0.folder == part.folder }
-            guard let version = version(part), part.name.isEmpty || one != nil else { return nil }
+            guard let version = version(part, of: turn), part.name.isEmpty || one != nil else { return nil }
             parts.append(.init(repository: part.name.isEmpty ? nil : one?.id.key, version: version))
         }
         guard !parts.isEmpty else { return nil }
-        return TurnShown(number: number, files: RepositoryWords.files(turn.changed), parts: parts)
+        return TurnShown(number: number(of: turn), files: RepositoryWords.files(turn.changed), parts: parts)
+    }
+
+    /// Which turn of the chat it is, from one.
+    private func number(of turn: ChatItem) -> Int { max(items.count { $0.kind == "turn" && $0.at <= turn.at }, 1) }
+
+    /// What a turn changed in one of its repositories: from the files that were kept there as it began to those as
+    /// it ended.
+    func version(_ part: ChatTurnPart, of turn: ChatItem) -> ReviewRevision? {
+        guard let began = part.began, let ended = part.ended else { return nil }
+        // As a note on its lines tells an agent of it.
+        return ReviewRevision(began: began, ended: ended, name: "turn \(number(of: turn)) of the chat")
     }
 }
 

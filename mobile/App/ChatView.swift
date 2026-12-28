@@ -719,7 +719,9 @@ private struct ChatAnswerFoot: View {
     /// It stands in the row.
     private var isTimed: Bool { newest && said != nil }
 
-    private var files: Int { made == nil ? turn.changed.files : 0 }
+    private var files: Int { made == nil && !names ? turn.changed.files : 0 }
+    /// Each file it changed stands by its name over the row.
+    private var names: Bool { made == nil && turn.named.count > 1 }
     /// The folder it made, as long as the conversation is in no project and
     /// nothing goes on in it: that may not be done with the folder.
     private var made: MadeFolder? {
@@ -731,8 +733,9 @@ private struct ChatAnswerFoot: View {
     private var isNamed: Bool { file != nil || made != nil }
 
     var body: some View {
-        Group {
-            if let ran = ChatRan(turn)?.line { beside(ran) } else { line(chevron: true) }
+        VStack(alignment: .leading, spacing: 9) {
+            if names { ChatTurnFiles(turn: turn, feed: feed, host: host, terminal: terminal) }
+            if let ran = ChatRan(turn)?.line { beside(ran) } else if !names || words != nil { line(chevron: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in

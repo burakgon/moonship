@@ -2572,6 +2572,8 @@
 "Copy Output" = "Çıktıyı Kopyala";
 "Copy Change" = "Değişikliği Kopyala";
 "Lines not shown" = "Gösterilmeyen satırlar";
+"Show %lld More" = "%lld Tane Daha Göster";
+"%lld more in Changes" = "Değişiklikler’de %lld dosya daha";
 "No lines changed" = "Değişen satır yok";
 "The Rest Is in Changes" = "Gerisi Değişiklikler’de";
 "Added" = "Eklendi";
