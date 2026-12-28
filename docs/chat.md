@@ -98,9 +98,10 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   the mod while an answer runs, too (0.52, below): an option says `why` it takes no choice until then, and shows one that is on its way. A draft in its prompt is put aside for
   a command and stands there again. One that Claude Code brings back only with Ctrl+S, a command half typed (`/hel`) or a
   line for the shell (`! ls`), stays where it is, and nothing is typed over it. While a command runs that it left in the
-  background it goes on reporting `working`, with "1 shell still running" for words. Its turn is over all the same: since
-  0.50.1 Moonship takes that for `done`, in the list, the chat and the files, and rings for it once, until somebody
-  writes to it or less is left running. A helper of its own that still works is work ("1 agent still running"). A Claude
+  background it goes on reporting `working`, with "1 shell still running" for words. Its turn is over all the same for
+  the chat and the files. In the list it works, as it says, and rings once all of it is over (0.53.1; from 0.50.1 to
+  0.53.0 it was `done` there). Where nothing is left but servers, commands that listen on a port, it is `done`. A chat
+  of Moonship's own reports the same words. A helper of its own that still works is work ("1 agent still running"). A Claude
   Code of before 2.1.336 does not go back, nor does a session in the background: which one it shows the program in the
   Terminal alone knows.
   The mod is a folder of Moonship's, `<state>/claude-mod`, put there once the person said yes. The Core names it, after

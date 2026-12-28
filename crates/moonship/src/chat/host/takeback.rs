@@ -663,7 +663,7 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Pa
     Ok(ids
         .into_iter()
         .filter_map(|id| facts.get(id))
-        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked"))
+        .filter(|f| Some(f.id) != own && f.exited.is_none() && (f.status == "blocked" || f.status == "working" && !crate::claude::left_running(&f.message)))
         .filter_map(|f| Some((f, works_in(Path::new(&f.folder))?)))
         .map(|(f, at)| {
             let agent = match f.app() {

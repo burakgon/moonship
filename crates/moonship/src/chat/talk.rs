@@ -983,6 +983,13 @@ impl Talk {
         turn.item.as_ref()?.str("end").map(str::to_owned)
     }
 
+    /// How many commands the agent began in the background go on. Those of its
+    /// sub-agents are theirs.
+    pub fn left_running(&self) -> usize {
+        let left = |item: &J| item.str("verb") == Some("run") && item.flag("background") && item.str("state") == Some("doing") && item.str("by") != Some("you") && item.get("in").is_none();
+        self.now.at_work().filter_map(|step| self.memory(step)).filter(|step| left(step)).count()
+    }
+
     /// What the last turn came to, for the row of the list: done, the
     /// first sentence of its last answer; failed, the reason it was told.
     pub fn last_words(&self) -> Option<String> {

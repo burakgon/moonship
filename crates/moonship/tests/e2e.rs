@@ -4930,11 +4930,10 @@ fn an_answer_read_on_a_phone_is_new_no_more_and_no_window_goes_there() {
 }
 
 /// Claude Code goes on saying that it works while a command runs that it left
-/// in the background. Its turn is over all the same: it is done, as its row
-/// says, and rings for what a person wrote and as less is left running, but not
-/// each time what it watches has it look again.
+/// in the background, and it does: it waits for a build or a test and goes on
+/// once that ends. It is done, and rings, as all of it is over, and not before.
 #[test]
-fn a_turn_that_left_a_command_running_is_done_and_rings_once_until_somebody_writes_or_less_is_left() {
+fn an_agent_that_waits_for_a_command_it_left_running_works_until_that_ends() {
     let ms = Moonship::new();
     let road = ms.dir.join("road");
     assert!(Command::new("mkfifo").arg(&road).status().unwrap().success());
@@ -4944,56 +4943,70 @@ fn a_turn_that_left_a_command_running_is_done_and_rings_once_until_somebody_writ
     let mut road = std::fs::File::create(&road).unwrap();
     let mut tells = |state: &str, status: &str, says: &str| {
         writeln!(road, "{state}").unwrap();
-        let deadline = patience();
-        let row = format!("{agent}\t{status}\t-\tclaude-code\t{says}");
-        while !ms.ok(&["status"]).lines().any(|line| line.trim_end() == row.trim_end()) {
-            assert!(Instant::now() < deadline, "not {row:?}: {:?}", ms.ok(&["status"]));
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        row_says(&ms, &agent, status, says);
     };
     let rang = || ms.ok(&["list", "notifications", "--json"]).matches("Claude Code finished").count();
     let unseen = || ms.ok(&["layout"]).contains(&format!("unseen {agent}\n"));
-    let left = |count: usize| {
-        let words = if count == 1 { "1 shell still running".to_owned() } else { format!("{count} shells still running") };
-        (format!("working:app=claude-code:msg={}", base64(words.as_bytes())), words)
-    };
-    // A person has it begin something that goes on after its answer.
-    let writes = || {
-        std::thread::sleep(Duration::from_millis(1100));
-        ms.ok(&["write", &agent, "Watch the build\r"]);
-    };
-    let works = "working:app=claude-code";
-    let mut stops = |count: usize, rings: usize| {
-        tells(works, "working", "");
-        assert!(!unseen());
-        let (state, words) = left(count);
-        tells(&state, "done", &words);
-        let deadline = patience();
-        while rang() != rings || !unseen() {
-            assert!(Instant::now() < deadline, "{} of {rings}: {}", rang(), ms.ok(&["list", "notifications", "--json"]));
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
-    writes();
-    stops(1, 1);
-    // What it watches has it look, and it ends its turn as before.
-    std::thread::sleep(Duration::from_millis(1100));
-    stops(1, 1);
-    stops(1, 1);
-    // They write to it, and have it begin one more.
-    writes();
-    stops(2, 2);
-    std::thread::sleep(Duration::from_millis(1100));
-    stops(2, 2);
-    // One of the two ended, and it said what came of it.
-    stops(1, 3);
-    stops(1, 3);
-    // The last one ended: it is done as any other is.
-    tells(works, "working", "");
+    let left = |words: &str| format!("working:app=claude-code:msg={}", base64(words.as_bytes()));
+    tells("working:app=claude-code", "working", "");
+    for words in ["2 shells still running", "1 shell still running", "1 shell, 1 monitor still running"] {
+        tells(&left(words), "working", words);
+        std::thread::sleep(Duration::from_millis(900));
+        row_says(&ms, &agent, "working", words);
+        assert!(rang() == 0 && !unseen());
+        // One of them ended, and it goes on.
+        tells("working:app=claude-code", "working", "");
+    }
+    // What it waited for is over, and what it says to that: it is done.
     tells("done:app=claude-code", "done", "");
     let deadline = patience();
-    while rang() != 4 {
+    while rang() != 1 || !unseen() {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A server that it left running is waited for by nobody: its turn is over as
+/// soon as nothing else goes on, also where the server listens a moment later,
+/// and rings once.
+#[test]
+fn an_agent_that_left_only_a_server_running_is_done() {
+    let ms = Moonship::new();
+    let (road, go) = (ms.dir.join("road"), ms.dir.join("go"));
+    assert!(Command::new("mkfifo").arg(&road).status().unwrap().success());
+    // As Claude Code begins one: in a shell with a session of its own.
+    let (serves, begins) = (ms.dir.join("serves.pl"), ms.dir.join("begins.pl"));
+    let listens = format!("use IO::Socket::INET; sleep 1 until -e '{}'; my $s = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1') or die; sleep 600;", go.display());
+    std::fs::write(&serves, listens).unwrap();
+    std::fs::write(&begins, format!("use POSIX; setsid(); exec 'sh', '-c', \"perl '{}'; :\";", serves.display())).unwrap();
+    let script = format!(r"perl '{}' & while read -r state; do printf '\033]7501;state=%s\033\\' $state; done < '{}'; kill $!", begins.display(), road.display());
+    let (agent, other) = (ms.open(&["sh", "-c", &script]), ms.open(&["sleep", "600"]));
+    ms.ok(&["focus", &other]);
+    let mut road = std::fs::File::create(&road).unwrap();
+    let mut tells = |state: &str, status: &str, says: &str| {
+        writeln!(road, "{state}").unwrap();
+        row_says(&ms, &agent, status, says);
+    };
+    let rang = || ms.ok(&["list", "notifications", "--json"]).matches("Claude Code finished").count();
+    let left = |words: &str| format!("working:app=claude-code:msg={}", base64(words.as_bytes()));
+    let one = "1 shell still running";
+    tells("working:app=claude-code", "working", "");
+    tells(&left(one), "working", one);
+    std::fs::write(&go, "").unwrap();
+    row_says(&ms, &agent, "done", one);
+    // A build beside it is waited for.
+    tells("working:app=claude-code", "working", "");
+    tells(&left("2 shells still running"), "working", "2 shells still running");
+    tells("working:app=claude-code", "working", "");
+    tells(&left(one), "done", one);
+    assert!(rang() >= 1);
+}
+
+fn row_says(ms: &Moonship, agent: &str, status: &str, says: &str) {
+    let deadline = patience();
+    let row = format!("{agent}\t{status}\t-\tclaude-code\t{says}");
+    while !ms.ok(&["status"]).lines().any(|line| line.trim_end() == row.trim_end()) {
+        assert!(Instant::now() < deadline, "not {row:?}: {:?}", ms.ok(&["status"]));
         std::thread::sleep(Duration::from_millis(10));
     }
 }

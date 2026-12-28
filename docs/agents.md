@@ -8,9 +8,9 @@ Every agent has a row in the list, under its project, by what its conversation i
 
 | You see | It means |
 |---|---|
-| A blue ring | The agent is at work |
+| A blue ring | The agent is at work, or waits for a command it left running, such as a build or a test: “1 shell still running” |
 | Amber, with a question | It waits for you: an answer, a permission or a login |
-| A green check | It is done, and you haven’t looked yet. A command it started may go on: the row says “1 shell still running” |
+| A green check | It is done, and you haven’t looked yet. A server it started may go on: the row says “1 shell still running” |
 | A red mark | It stopped with an error |
 | The same marks in grey | The program rang or sent a notification. It doesn’t say what it does |
 | How long ago | Nothing goes on: that is when you last wrote to it |

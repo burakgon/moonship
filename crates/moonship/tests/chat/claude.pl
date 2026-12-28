@@ -1487,6 +1487,16 @@ sub turn {
         stream_text("${msg}b", 0, 'text', 'Both are under way.');
         return finish($uuid);
     }
+    if ($word eq 'builds') {
+        # A command alone goes on past the end of the turn.
+        begin_message($msg);
+        tool_use($msg, "toolu_b$msg", 'Bash', { command => './tools/trial.sh', run_in_background => JSON::PP::true });
+        tool_result("toolu_b$msg", 'Command running in background with ID: b1.', { stdout => '', stderr => '', interrupted => JSON::PP::false, backgroundTaskId => 'b1' });
+        system_('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_bash', description => './tools/trial.sh' }]);
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'The trial is under way.');
+        return finish($uuid);
+    }
     if ($word eq 'behind') {
         # A sub-agent in the background asks while the main turn ends: the
         # answer comes after the turn's result.

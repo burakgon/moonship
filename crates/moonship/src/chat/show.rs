@@ -108,7 +108,7 @@ impl Show {
 
     /// Tells the Terminal's Status, when it changed: a chat that waits
     /// names what it is asked.
-    pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>, words: Option<&str>) {
+    pub fn status(&mut self, state: &J, last_end: Option<&str>, ask: Option<&J>, words: Option<&str>, left: usize) {
         if self.paused {
             return;
         }
@@ -142,6 +142,10 @@ impl Show {
             _ if state.flag("signin") => ("blocked", "auth", "Not signed in".to_owned()),
             // Quiet, but sub-agents still work in the background: not done.
             _ if state.num("background").is_some_and(|n| n > 0.0) => ("working", "", words.unwrap_or("Sub-agents work in the background").to_owned()),
+            // So it is with a build or a test it left running, whose end it
+            // waits for: in Claude Code's own words, as in its Terminal. Those
+            // who read them know a server from it.
+            _ if left > 0 && last_end == Some("done") && stop.is_none() => ("working", "", format!("{left} shell{} still running", if left == 1 { "" } else { "s" })),
             _ => match last_end {
                 // A plan's stop stands through a line the person ran after
                 // it (0.29): told as it was once the turn it stopped ended.

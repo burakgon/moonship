@@ -277,7 +277,7 @@ impl Core {
         let t = self.terminals.get(&id)?;
         let layout = &self.layout;
         let record = speaking(t.screen.records()).filter(|_| !layout.gone(id));
-        if record.is_some_and(|record| does(record) == vt::Status::Working) {
+        if record.is_some_and(in_turn) {
             return Some(asleep::WORKING);
         }
         let blocked = record.map(|record| record.status).or_else(|| layout.inferred(id).map(|(status, _)| status)) == Some(vt::Status::Blocked);
@@ -782,7 +782,7 @@ impl Core {
     pub(super) fn came_back(&mut self, id: u32) {
         let Some(t) = self.terminals.get(&id) else { return };
         let Some(sleeper) = t.rest.sleeper.as_deref().filter(|sleeper| !sleeper.sleeps()) else { return };
-        let works = speaking(t.screen.records()).is_some_and(|record| does(record) == vt::Status::Working);
+        let works = speaking(t.screen.records()).is_some_and(in_turn);
         let running = |pid: Pid, started: u64| sys::process(pid).is_some_and(|process| process.started == started);
         let tells = self.layout.resumes_by(id).any(|(pid, told)| running(pid, told.started) && resume::trusted(&told.argv).is_some_and(|command| command[0] == sleeper.command[0]));
         let shown = self.layout.conversation(id).is_some();

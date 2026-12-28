@@ -159,6 +159,8 @@ struct Terminal {
     typed: Typed,
     /// How its agent stands with sleep.
     rest: sleep::Rest,
+    /// What its agent left running as it ended its turn.
+    left: Option<Left>,
 }
 
 /// The program in front of a Terminal's shell, and the agent it is. One that
@@ -593,7 +595,7 @@ impl Core {
         }
         let (updates, signing) = (&self.updates, &self.signing);
         for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
-            self.layout.judge(id, speaks(id, t, &self.layout).map(does));
+            self.layout.judge(id, speaks(id, t, &self.layout).map(|record| does(record, t)));
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
@@ -612,6 +614,7 @@ impl Core {
             }
         }
         for &id in &ids {
+            self.look_served(id);
             self.check_left(id);
             self.find_shown(id);
             self.find_untold(id);
@@ -821,12 +824,12 @@ impl Core {
         // Its program ends for this: never in the middle of its work, nor
         // over what it asks.
         let status = self.terminals.get(&id).and_then(|t| agent(id, t, &self.layout)).map(|agent| agent.status).unwrap_or_default();
+        if self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout)).and_then(leaves).is_some() {
+            return Reply::Failed { reason: format!("A command that {name} started is still running, and would end: stop it first.") };
+        }
         match status.as_str() {
             "working" => return Reply::Failed { reason: format!("{name} is working: stop it first.") },
             "blocked" => return Reply::Failed { reason: format!("{name} asks something: answer it first.") },
-            _ if self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout)).and_then(leaves).is_some() => {
-                return Reply::Failed { reason: format!("A command that {name} started is still running, and would end: stop it first.") };
-            }
             _ => {}
         }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
@@ -1281,6 +1284,11 @@ impl Core {
         let agent = agent(id, terminal, &self.layout);
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
         let (mut status, mut kind, mut message) = agent.map(|a| (a.status, a.kind, a.message)).unwrap_or_default();
+        // Its turn is over where it waits for a command it left running: a
+        // message is written to it as to one at rest, and nothing is stopped.
+        if status == "working" && claude::left_running(&message) {
+            status = status_word(vt::Status::Done).into();
+        }
         // Its list has no Status: what the conversation does behind it, its
         // own process writes down.
         if self.layout.listed(id) {
@@ -1644,6 +1652,7 @@ impl Core {
                 let _ = self.kq.after(ev.ident, GRACE);
             }
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
+            (sys::EVFILT_TIMER, _) if ev.ident >= SERVED => self.look_served((ev.ident - SERVED) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= turn::TIMER => self.turn_timer((ev.ident - turn::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= sleep::TIMER => self.sleep_timer((ev.ident - sleep::TIMER) as u32),
             (sys::EVFILT_TIMER, _) if ev.ident >= gate::TIMER => self.gate_timer((ev.ident - gate::TIMER) as u32),
@@ -3060,9 +3069,11 @@ impl Core {
             return;
         }
         self.changed.insert(id);
-        let report = self.terminals.get(&id).and_then(|t| speaks(id, t, &self.layout));
-        let (status, kind) = (report.map(does), report.and_then(|r| r.kind));
-        let left = report.and_then(leaves);
+        self.count_served(id);
+        let there = self.terminals.get(&id);
+        let report = there.and_then(|t| speaks(id, t, &self.layout));
+        let (status, kind) = (report.zip(there).map(|(record, t)| does(record, t)), report.and_then(|r| r.kind));
+        let left = report.and_then(leaves).filter(|_| status == Some(vt::Status::Done));
         // What an Agent reports needs no guess.
         let uninferred = status.is_some() && self.layout.uninfer(id);
         let news = !self.waits_unread(id, status) && status != self.layout.judged(id);
@@ -3075,6 +3086,41 @@ impl Core {
         }
         if status == Some(vt::Status::Working) {
             self.came_back(id);
+        }
+    }
+
+    /// Looks which of the commands that the Agent in Terminal `id` left running
+    /// are servers, as it begins to tell of them and as their number changes,
+    /// and a few times after that: one takes a while until it listens.
+    fn count_served(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id) else { return };
+        let left = speaks(id, t, &self.layout).and_then(leaves);
+        if left == t.left.map(|left| left.told) {
+            return;
+        }
+        let (pid, tries) = (t.pid, 0);
+        let left = left.map(|told| Left { told, serve: served(pid, told), tries });
+        if left.is_some_and(|left| left.serve < left.told) {
+            let _ = self.kq.after(SERVED + id as usize, LISTENS[0]);
+        }
+        if let Some(t) = self.terminals.get_mut(&id) {
+            t.left = left;
+        }
+    }
+
+    /// The same once more, by its timer.
+    fn look_served(&mut self, id: u32) {
+        self.count_served(id);
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        let (pid, Some(left)) = (t.pid, t.left.as_mut()) else { return };
+        let before = std::mem::replace(&mut left.serve, served(pid, left.told));
+        left.tries += 1;
+        let (left, after) = (*left, LISTENS.get(left.tries).copied());
+        if let Some(after) = after.filter(|_| left.serve < left.told) {
+            let _ = self.kq.after(SERVED + id as usize, after);
+        }
+        if (before < left.told) != (left.serve < left.told) {
+            self.judge(id);
         }
     }
 
@@ -3547,6 +3593,7 @@ impl Core {
                 line_at: None,
                 typed: Typed::default(),
                 rest: sleep::Rest::default(),
+                left: None,
                 opened: None,
             };
             core.terminals.insert(t.id, terminal);
@@ -3662,6 +3709,7 @@ fn rebuild(held: Held) -> Terminal {
         line_at: None,
         typed: Typed::default(),
         rest: sleep::Rest::default(),
+        left: None,
         opened: None,
     }
 }
@@ -3685,16 +3733,60 @@ fn speaks<'a>(id: u32, t: &'a Terminal, layout: &Layout) -> Option<&'a vt::Recor
 
 /// How many commands the Agent of this record left running as it ended its
 /// turn, though it reports that it works: Claude Code goes on saying so until
-/// the last of them ends.
+/// the last of them ends, and so does a chat.
 fn leaves(record: &vt::Record) -> Option<usize> {
-    let claude = record.status == vt::Status::Working && record.app.as_deref() == Some("claude-code");
-    record.msg.as_deref().filter(|said| claude && claude::left_running(said)).map(claude::left)
+    let works = record.status == vt::Status::Working && matches!(record.app.as_deref(), Some("claude-code" | "claude" | "codex" | "pi" | "antigravity"));
+    record.msg.as_deref().filter(|said| works && claude::left_running(said)).map(claude::left)
 }
 
-/// What the Agent of this record does. One that ended its turn is done, also
-/// where a command goes on that it left running: its words say what.
-fn does(record: &vt::Record) -> vt::Status {
-    if leaves(record).is_some() { vt::Status::Done } else { record.status }
+/// What the Agent of this record does. One that ended its turn while a command
+/// goes on works still: it waits for that, as for a build or a test, and goes
+/// on once it ends (0.53.1; from 0.50.1 on it was done). It is done where
+/// nothing is left but servers, which nobody waits for.
+fn does(record: &vt::Record, t: &Terminal) -> vt::Status {
+    let serves = leaves(record).is_some_and(|told| t.left.is_some_and(|left| left.told == told && left.serve >= told));
+    if serves { vt::Status::Done } else { record.status }
+}
+
+/// Whether the Agent of this record is in the middle of its turn.
+fn in_turn(record: &vt::Record) -> bool {
+    record.status == vt::Status::Working && leaves(record).is_none()
+}
+
+/// Of the commands an Agent left running: how many it told of, how many of
+/// them serve others on a port, and how often that was looked at.
+#[derive(Debug, Clone, Copy)]
+struct Left {
+    told: usize,
+    serve: usize,
+    tries: usize,
+}
+
+/// How many of the commands under process `top` serve others on a port, `most`
+/// at most. Each is in a shell with a session of its own, as an agent begins
+/// it; a server of tools that the agent has for itself is in none.
+fn served(top: Pid, most: usize) -> usize {
+    let (mut found, mut seen, mut next) = (std::collections::HashSet::new(), std::collections::HashSet::new(), vec![(top, None)]);
+    while let Some((pid, command)) = next.pop() {
+        if pid <= 0 || !seen.insert(pid) || seen.len() > 2_000 {
+            continue;
+        }
+        let command = command.or_else(|| {
+            let shell = pid != top && sys::session(pid) == Some(pid) && sys::process(pid).is_some_and(|process| SHELLS.contains(&process.name.trim_start_matches('-')));
+            shell.then_some(pid)
+        });
+        if let Some(command) = command
+            && !found.contains(&command)
+            && sys::listens(pid)
+        {
+            found.insert(command);
+            if found.len() >= most {
+                break;
+            }
+        }
+        next.extend(sys::children(pid).into_iter().map(|child| (child, command)));
+    }
+    found.len()
 }
 
 /// Whether a title only repeats what every client knows of a Terminal: who
@@ -3769,7 +3861,7 @@ fn left(id: u32, t: &Terminal, layout: &Layout) -> bool {
 /// Whether an agent that is so is cut off in something where its program ends:
 /// not by that it only starts, as in a chat that came back.
 fn at_work(phase: Option<Phase>, t: &Terminal) -> bool {
-    matches!(phase, Some(Phase::Works | Phase::Asks)) && !speaking(t.screen.records()).is_some_and(|record| record.starts)
+    matches!(phase, Some(Phase::Works | Phase::Asks)) && !speaking(t.screen.records()).is_some_and(|record| record.starts || leaves(record).is_some())
 }
 
 /// Seconds since 1970, by this computer's clock.
@@ -3783,7 +3875,7 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     if let Some(sleeper) = t.asleep() {
         return Some(sleeper.phase());
     }
-    let status = speaks(id, t, layout).map(does).or_else(|| layout.inferred(id).map(|(status, _)| status));
+    let status = speaks(id, t, layout).map(|record| does(record, t)).or_else(|| layout.inferred(id).map(|(status, _)| status));
     let status = t.rest.unread_beside(status).map(|(unread, _)| *unread).or(status);
     let asks = layout.questions.count(id) > 0;
     if t.exit_status.is_some() {
@@ -3825,7 +3917,7 @@ fn status_word(status: vt::Status) -> &'static str {
 /// it slept until it tells more than that it stands at its prompt.
 fn agent(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
     let told = reported(id, t, layout);
-    let status = speaks(id, t, layout).map(does);
+    let status = speaks(id, t, layout).map(|record| does(record, t));
     if t.exit_status.is_some() || told.is_some() && status != Some(vt::Status::Idle) {
         return told;
     }
@@ -3849,7 +3941,7 @@ fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
         let (status, message) = (status_word(status).into(), asked.to_owned());
         return Some(wire::Agent { id, status, kind: String::new(), app: String::new(), message, inferred: true });
     };
-    let status = status_word(does(record));
+    let status = status_word(does(record, t));
     let kind = match record.kind {
         Some(vt::Kind::Permission) => "permission",
         Some(vt::Kind::Question) => "question",
@@ -4038,6 +4130,7 @@ impl Terminal {
             line_at: None,
             typed: Typed::default(),
             rest: sleep::Rest::default(),
+            left: None,
             opened: None,
         }
     }
@@ -4076,6 +4169,11 @@ const TAKEN: &[u8] = b"taken";
 /// The timers that look for what a Terminal shows: the first is this, then
 /// one for each Terminal, above every process's number.
 const LOOK: usize = 1 << 40;
+
+/// The timers that look whether what an agent left running serves others, one
+/// for each Terminal, above all others; and how long after one another.
+const SERVED: usize = 1 << 44;
+const LISTENS: [Duration; 5] = [Duration::from_millis(700), Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(60)];
 
 /// How long after a Terminal's title or Status changed it is looked for, and
 /// again while it isn't found: a session just begun has its name later.

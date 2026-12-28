@@ -871,7 +871,7 @@ impl Host {
             Some("quiet") => self.talk.last_words(),
             _ => None,
         };
-        self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
+        self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref(), self.talk.left_running());
     }
 
     /// Takes in all that the driver told.

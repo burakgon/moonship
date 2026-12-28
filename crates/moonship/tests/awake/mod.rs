@@ -143,7 +143,7 @@ fn a_command_that_an_agent_left_running_keeps_the_computer_awake_until_it_ends()
     // "1 shell still running"
     let left = r"printf '\033]7501;state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n\033\\'; read x; printf '\033]7501;state=done:app=claude-code\033\\'; read x";
     let agent = ms.open(&["sh", "-c", left]);
-    wait_for_status(&ms, &agent, "done");
+    wait_for_status(&ms, &agent, "working");
     let hold = holds(&held, 1).remove(0);
     std::thread::sleep(Duration::from_millis(1500));
     assert!(alive(&hold));

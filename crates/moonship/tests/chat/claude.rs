@@ -864,6 +864,27 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
     }
 }
 
+/// A chat whose agent waits for a command it left running is at work in the
+/// list, whatever that command is, and done once nothing goes on.
+#[test]
+fn a_chat_that_waits_for_a_command_in_the_background_works_in_the_list() {
+    let (ms, _terminal, mut client) = claude_chat();
+    let row = |status: &str, says: &str| {
+        let there = || ms.ok(&["status"]).lines().any(|line| line.contains(&format!("\t{status}\t")) && line.trim_end().ends_with(says));
+        assert!(crate::comes(there), "not {status} {says}: {}", ms.ok(&["status"]));
+    };
+    send(&mut client, "builds it");
+    assert!(quiet(&mut client).contains("The trial is under way."));
+    row("working", "1 shell still running");
+    send(&mut client, "hello");
+    quiet(&mut client);
+    row("working", "1 shell still running");
+    let pid = log(&ms).lines().rev().find_map(|line| line.strip_prefix("pid ")).unwrap().to_owned();
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    let still = || !ms.ok(&["status"]).contains("still running");
+    assert!(crate::comes(still), "{}", ms.ok(&["status"]));
+}
+
 /// What works in the background ends with the program that has it, and
 /// nobody waits for it any more: the chat names it, whether Claude Code went
 /// alone or with the chat's program, and Continue goes on with it.
