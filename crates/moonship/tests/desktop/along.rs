@@ -237,7 +237,10 @@ fn a_chat_goes_along_with_its_field_its_card_and_the_place_one_was_reading() {
     host.ok(&["write", &there, "ask one\r"]);
     see(&mut app, "\ntalk-ask ");
     until(|| app.scene().contains(" guarded false"));
-    press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
+    // None is lit before the keys go to one: the first press is for the first.
+    for _ in 0..2 {
+        press(&mut app, 0x7d, 0, ["\u{f701}"; 3]);
+    }
     let choice = chosen(&mut app).unwrap();
     assert!(choice.starts_with("1 "), "{choice}");
     let own = open(&mut app, &workspace(&host, "Orbit"));
