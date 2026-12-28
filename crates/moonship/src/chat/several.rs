@@ -191,6 +191,16 @@ pub fn changed_in(item: &J) -> Option<String> {
     (!names.is_empty()).then(|| named(names))
 }
 
+/// The files the turn of `item` names, each as a path in its repository, and
+/// behind that one's name where it tells of several.
+pub fn files_named(item: &J) -> Vec<String> {
+    let others = others(item);
+    let own = item.get(super::talk::CHECKPOINT).filter(|_| !others.is_empty()).and_then(|told| told.str("name"));
+    let all = std::iter::once((own, item)).chain(others.iter().map(|told| (told.str("name"), told)));
+    let paths = |(name, of): (Option<&str>, &J)| of.arr("named").iter().filter_map(|file| file.str("path")).map(|path| name.map_or_else(|| path.to_owned(), |name| format!("{name}/{path}"))).collect::<Vec<_>>();
+    all.flat_map(paths).collect()
+}
+
 /// What taking files back did in each repository, as they were asked: no
 /// place is told of the only one a project has.
 #[derive(Clone, Debug, Default)]

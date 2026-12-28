@@ -7,6 +7,9 @@ use super::js::J;
 use std::collections::HashMap;
 use std::io::{self, Write};
 
+/// How many of the files a turn changed are named.
+const NAMED: usize = 4;
+
 #[derive(Debug, Default)]
 pub struct Show {
     /// The line being typed, when the Terminal is one.
@@ -84,13 +87,17 @@ impl Show {
     /// Whether `item`, printed as `lines`, says something new since it was
     /// printed last (parity). A turn's fold says so by how the turn ended,
     /// never by the files counted once it was over and by what ran in it,
-    /// which come later: each fold is printed once.
+    /// which come later: each fold is printed once. Nor does a step for what
+    /// a later one says of it.
     fn says_new(&mut self, item: &J, lines: &str) -> bool {
-        let said = if item.str("kind") == Some("turn") {
+        let later: &[&str] = match item.str("kind") {
+            Some("turn") => &["files", "add", "del", "ran"],
+            Some("step") => &["mended", "agent"],
+            _ => &[],
+        };
+        let said = if later.iter().any(|told| item.get(told).is_some()) {
             let mut ended = item.clone();
-            for counted in ["files", "add", "del", "ran"] {
-                ended.remove(counted);
-            }
+            later.iter().for_each(|told| drop(ended.remove(told)));
             render(&ended).unwrap_or_default()
         } else {
             lines.to_owned()
@@ -377,6 +384,12 @@ fn render_alone(item: &J) -> Option<String> {
             if let Some(exit) = item.num("exit").filter(|e| *e != 0.0) {
                 line += &format!(" · exit {exit}");
             }
+            if item.get("mended").is_some() {
+                line += " · done again later";
+            }
+            if let Some(agent) = item.get("agent") {
+                ["type", "model"].iter().filter_map(|key| agent.str(key)).for_each(|said| line += &format!(" · {}", clean(said)));
+            }
             dim(&line)
         }
         "ask" => {
@@ -435,7 +448,7 @@ fn render_alone(item: &J) -> Option<String> {
             let line = match super::several::sums(item) {
                 [Some(files), Some(add), Some(del)] if files > 0 => {
                     let within = super::several::changed_in(item).map(|names| format!(" in {}", clean(&names))).unwrap_or_default();
-                    format!("{line} · {files} {}{within} +{add} −{del}", if files == 1 { "file" } else { "files" })
+                    format!("{line} · {files} {}{within} +{add} −{del}{}", if files == 1 { "file" } else { "files" }, which(item, files))
                 }
                 _ => line,
             };
@@ -447,6 +460,17 @@ fn render_alone(item: &J) -> Option<String> {
         "text" | "thought" | "step" => return None,
         _ => dim(&format!("  {}", clean(item.str("title")?))),
     })
+}
+
+/// Which of the `files` a turn changed, by their names: the first few, and how
+/// many more there are.
+fn which(turn: &J, files: u64) -> String {
+    let named = super::several::files_named(turn);
+    let (first, more) = (&named[..named.len().min(NAMED)], files.saturating_sub(named.len().min(NAMED) as u64));
+    if first.is_empty() {
+        return String::new();
+    }
+    format!(": {}{}", clean(&first.join(", ")), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 /// The first sentence of Markdown, as plain text of at most 120
@@ -556,6 +580,28 @@ mod tests {
         assert!(!says(&counted) && !says(&ended));
         // How it ended is news.
         assert!(says(&counted.with("end", "stopped")));
+        // A step that a later one put right went as it went.
+        let step = J::obj().with("id", "s1").with("kind", "step").with("title", "Ran").with("what", "make").with("state", "done").with("exit", 1.0);
+        assert!(says(&step) && !says(&step.clone().with("mended", "s2")) && says(&step.with("exit", 2.0)));
+    }
+
+    #[test]
+    fn a_step_says_that_it_was_put_right_and_which_agent_a_sub_agent_was() {
+        let read = |more: &str| render(&J::parse(&format!(r#"{{"id":"s1","kind":"step","title":"Ran","what":"make"{more}}}"#)).unwrap()).unwrap();
+        assert_eq!(read(r#","state":"done","exit":2,"mended":"s4""#), "\x1b[2m  Ran make · exit 2 · done again later\x1b[0m");
+        assert_eq!(read(r#","state":"failed","mended":"s4""#), "\x1b[2m  Ran make · failed · done again later\x1b[0m");
+        assert_eq!(read(r#","state":"done","agent":{"type":"Explore","model":"Haiku 5.5","tokens":9,"task":"Look"}"#), "\x1b[2m  Ran make · Explore · Haiku 5.5\x1b[0m");
+        assert_eq!(read(r#","state":"done","agent":{"opens":true}"#), read(r#","state":"done""#));
+    }
+
+    #[test]
+    fn a_turn_names_the_first_files_it_changed_and_how_many_more() {
+        let read = |more: &str| render(&J::parse(&format!(r#"{{"id":"t1","kind":"turn","end":"done","ms":2000{more}}}"#)).unwrap()).unwrap();
+        let named = |names: &[&str]| J::Arr(names.iter().map(|name| J::obj().with("path", *name)).collect()).text();
+        assert_eq!(read(&format!(r#","files":1,"add":2,"del":0,"named":{}"#, named(&["src/a.rs"]))), "\x1b[2m  Worked for 2 s · 1 file +2 −0: src/a.rs\x1b[0m");
+        assert_eq!(read(&format!(r#","files":14,"add":2,"del":0,"named":{}"#, named(&["a", "b", "c", "d", "e", "f"]))), "\x1b[2m  Worked for 2 s · 14 files +2 −0: a, b, c, d and 10 more\x1b[0m");
+        let others = format!(r#""checkpoint":{{"name":"orbit","others":[{{"name":"web","files":1,"add":1,"del":1,"named":{}}}]}}"#, named(&["c.ts"]));
+        assert_eq!(read(&format!(r#","files":1,"add":2,"del":0,"named":{},{others}"#, named(&["a.rs"]))), "\x1b[2m  Worked for 2 s · 2 files in orbit and web +3 −1: orbit/a.rs, web/c.ts\x1b[0m");
     }
 
     /// A Terminal draws no page: the words name it, as in an export.
