@@ -20,7 +20,7 @@ internal class ChatVisualTest {
 
     @Test fun aPageStandsWhereItsLineDoes() {
         lateinit var chat: ToldChat
-        ui.runOnUiThread { chat = ToldChat(ui.activity, version = "0.51.0").apply { knows["visual"] = { DrawnPages.told(it.getString("file"), DrawnPages.bars) } } }
+        ui.runOnUiThread { chat = ToldChat(ui.activity, version = "0.52.0").apply { knows["visual"] = { DrawnPages.told(it.getString("file"), DrawnPages.bars) } } }
         val settings = Preferences(ui.activity)
         ui.setContent { MoonTheme(settings) { chat.Screen() } }
         ui.waitForIdle()
