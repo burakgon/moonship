@@ -2463,3 +2463,8 @@ Searched the web %s	Web’de aradı: %s
 Asked a sub-agent: %s	Alt ajana sordu: %s
 Called %s	Çağırdı: %s
 Used %s	Kullandı: %s
+What %1$s had at work in the background ended with it: %2$s.	%1$s arka planda şunları yürütüyordu, onlar da onunla birlikte sona erdi: %2$s.
+%s more ended too.	%s tane daha sona erdi.
+This computer restarted before the turn ended.	Bu bilgisayar tur bitmeden yeniden başladı.
+This computer restarted.	Bu bilgisayar yeniden başladı.
+Its Terminal was closed.	Terminal’i kapatıldı.

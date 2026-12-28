@@ -1554,9 +1554,18 @@ impl Claude {
         }
     }
 
-    /// The process is gone: what it was doing is said, and nothing it was
-    /// given is sent again.
+    /// The process is gone: what it was doing is said, and what ended with it
+    /// in the background, and nothing it was given is sent again.
     fn lost(&mut self) {
+        let mut behind: Vec<(Instant, String)> = self.behind.iter().map(|(id, behind)| (behind.began, id.clone())).collect();
+        behind.sort();
+        self.is_gone();
+        if !behind.is_empty() {
+            self.events.push(Event::Lost(behind.into_iter().map(|(_, id)| id).collect()));
+        }
+    }
+
+    fn is_gone(&mut self) {
         if self.lost_over_servers() {
             return self.begin_again_without_servers();
         }
@@ -2663,7 +2672,7 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
     let mut lines = text.lines().filter_map(J::parse_agent);
     lines.by_ref().find(|e| e.str("type") == Some("user") && e.str("uuid") == Some(opener.as_str()))?;
     let known_texts: Vec<&str> = known.iter().filter_map(|i| i.str("text")).collect();
-    let (mut items, mut steps): (Vec<J>, HashMap<String, usize>) = (Vec::new(), HashMap::new());
+    let (mut items, mut steps): (Vec<J>, HashMap<String, (usize, String)>) = (Vec::new(), HashMap::new());
     let mut finished = false;
     for entry in lines {
         let message = entry.get("message").cloned().unwrap_or_default();
@@ -2682,13 +2691,15 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
                         Some("tool_use") => {
                             let name = block.str("name").unwrap_or_default();
                             let input = block.get("input").cloned().unwrap_or_default();
-                            if matches!(name, "AskUserQuestion" | "ExitPlanMode") || tools::Tasks::keeps(name) {
+                            let id = block.str("id").unwrap_or_default();
+                            // The chat knows more of what it was told.
+                            if matches!(name, "AskUserQuestion" | "ExitPlanMode") || tools::Tasks::keeps(name) || known.iter().any(|item| item.str("id") == Some(id)) {
                                 continue;
                             }
-                            let step = tools::begun(block.str("id").unwrap_or_default(), name, &input, folder);
+                            let step = tools::begun(id, name, &input, folder);
                             let title = tools::done(&step, name, &input, folder);
                             let step = step.with("title", title).with("state", "stopped");
-                            steps.insert(block.str("id").unwrap_or_default().to_owned(), items.len());
+                            steps.insert(id.to_owned(), (items.len(), name.to_owned()));
                             items.push(step);
                         }
                         _ => {}
@@ -2702,11 +2713,16 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
                     // The next message of the person: this turn is over.
                     break;
                 }
+                let told = entry.get("toolUseResult").cloned().unwrap_or_default();
                 for result in results {
-                    if let Some(&at) = steps.get(result.str("tool_use_id").unwrap_or_default()) {
-                        let state = if result.flag("is_error") { "failed" } else { "done" };
-                        items[at].set("state", state);
+                    let Some((at, name)) = steps.get(result.str("tool_use_id").unwrap_or_default()) else { continue };
+                    if tools::goes_on(name, &told).is_some() {
+                        // It went on past its result, in the background.
+                        let began = entry.str("timestamp").and_then(iso_ms).unwrap_or_else(js::now_ms);
+                        items[*at] = tools::on(items[*at].clone().with("state", "doing"), name, began);
+                        continue;
                     }
+                    items[*at].set("state", if result.flag("is_error") { "failed" } else { "done" });
                 }
             }
             _ => {}

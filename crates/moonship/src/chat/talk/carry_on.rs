@@ -13,7 +13,7 @@ use crate::chat::failed::{COMPACT, Failed, GO, Kind};
 /// the same.
 const WORDS: &str = "Go on where you left off. Check first whether your last step was done, so that it is not done twice.";
 /// The note of a turn that ended without a word, and what it is of.
-const CUT: &str = "The turn was cut off before it ended.";
+pub(super) const CUT: &str = "The turn was cut off before it ended.";
 const OF: &str = "cut-off";
 /// The note of a conversation left for so many ms that holds so many tokens
 /// or more.
@@ -45,7 +45,10 @@ impl Talk {
         let Some((turn, note)) = cut else { return };
         let item = match note {
             Some(id) => self.item(&id).unwrap_or_default(),
-            None => J::obj().with("id", self.new_id()).with("kind", "note").with("turn", turn).with("tone", "plain").with("of", OF).with("text", CUT),
+            None => {
+                let text = self.lost.cause.map_or(CUT, |cause| cause.words(true));
+                J::obj().with("id", self.new_id()).with("kind", "note").with("turn", turn).with("tone", "plain").with("of", OF).with("text", text)
+            }
         };
         self.carries = item.str("id").map(str::to_owned);
         if item.get("failure").is_some() {
@@ -94,13 +97,14 @@ impl Talk {
     /// The last turn, where it came to no good end and nothing was said
     /// since, and the note that says why. None where that has a way out of
     /// its own, as signing in, or where its plan stopped it, unless the note
-    /// tells its kind: what helps then is taken away with the rest.
+    /// tells its kind: what helps then is taken away with the rest. However
+    /// it ended, where what went on after it was lost.
     fn cut_off(&self) -> Option<(String, Option<String>)> {
         if self.helper || self.running.is_some() {
             return None;
         }
         let quiet = self.phase() == "quiet" && self.lined().is_empty();
-        let (mut why, mut told) = (None, false);
+        let (mut why, mut told, mut lost) = (None, false, false);
         for entry in self.entries.iter().rev() {
             match entry.kind.as_str() {
                 "note" if why.is_none() => {
@@ -109,6 +113,7 @@ impl Talk {
                         continue;
                     }
                     told = item.get("failure").is_some();
+                    lost = item.str("of") == Some(crate::chat::lost::OF);
                     if item.get("action").is_some() && !offers(&item) {
                         return None;
                     }
@@ -119,7 +124,7 @@ impl Talk {
                 "turn" => {
                     let item = self.item(&entry.id)?;
                     let bad = matches!(item.str("end"), Some("failed" | "unknown")) && (told || quiet && item.str("by") != Some("plan"));
-                    return bad.then(|| (entry.id.clone(), why));
+                    return (bad || lost && quiet && item.get("end").is_some()).then(|| (entry.id.clone(), why));
                 }
                 _ => {}
             }
@@ -134,8 +139,19 @@ impl Talk {
         if self.carries.is_none() || self.carries.as_deref() != request.str("id") {
             return (action == GO).then(|| Err("It went on already.".to_owned()));
         }
-        let asks = if action == GO { J::obj().with("do", "send").with("text", WORDS) } else { J::obj().with("do", "compact") };
+        let asks = if action == GO { J::obj().with("do", "send").with("text", self.words()) } else { J::obj().with("do", "compact") };
         Some(Ok(asks.with("key", request.str("key").unwrap_or_default())))
+    }
+
+    /// The words that go on with it: they name what ended with it, unfinished.
+    fn words(&self) -> String {
+        let note = self.carries.as_deref().and_then(|id| self.item(id)).unwrap_or_default();
+        let ended: Vec<J> = note.arr("lost").iter().filter_map(J::as_str).filter_map(|id| self.item(id)).collect();
+        match crate::chat::lost::names(&ended) {
+            (names, _) if names.is_empty() => WORDS.to_owned(),
+            (names, 0) => format!("{WORDS} These ended unfinished in the background: {names}."),
+            (names, more) => format!("{WORDS} These ended unfinished in the background: {names} and {more} more."),
+        }
     }
 
     /// The one that a program before this one offered.

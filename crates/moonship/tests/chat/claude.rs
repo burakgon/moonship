@@ -758,6 +758,62 @@ fn a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_s
     }
 }
 
+/// What works in the background ends with the program that has it, and
+/// nobody waits for it any more: the chat names it, whether Claude Code went
+/// alone or with the chat's program, and Continue goes on with it.
+#[test]
+fn what_worked_in_the_background_as_its_program_ended_is_named_and_a_press_goes_on_with_it() {
+    let (ms, mut terminal, mut client) = claude_chat();
+    let exe = ms.dir.join("moonship");
+    let exe = exe.to_str().unwrap();
+    let mut program = format!("{exe} chat --agent claude");
+    let ended = |first: &str| format!(r#""of":"lost","text":"{first}What Claude Code had at work in the background ended with it: Survey the parser, npm run dev.""#);
+    let leaves = |client: &mut Client, words: &str| {
+        send(client, words);
+        let turn = quiet(client);
+        assert!(turn.contains("Both are under way.") && turn.contains(r#""end":"done""#) && !turn.contains(r#""of":"lost""#), "{turn}");
+    };
+    leaves(&mut client, "leaves work behind");
+    let pid = log(&ms).lines().rev().find_map(|line| line.strip_prefix("pid ")).unwrap().to_owned();
+    Command::new("kill").args(["-9", &pid]).status().unwrap();
+    let note = client.until(|l| l.contains(&ended("")) && l.contains(r#""action":{"id":"carry-on","name":"Continue"}"#));
+    let all = note.join("\n");
+    assert_eq!(all.lines().filter(|l| l.contains(r#""kind":"step""#) && l.contains(r#""state":"stopped""#)).count(), 2, "{all}");
+    // It names them to Claude, too.
+    let id = field(note.last().unwrap(), "id").unwrap();
+    assert!(client.ask(&format!(r#"{{"do":"act","id":"{id}","action":"carry-on"}}"#)).contains(r#""ok":true"#));
+    let went = client.until(|l| l.contains(r#""end":"done""#)).join("\n");
+    assert!(went.contains("You said: Go on where you left off.") && went.contains("These ended unfinished in the background: Survey the parser, npm run dev."), "{went}");
+    // The chat's program killed, and its Terminal closed: opened again it says
+    // the same, once, and what ended it where it knows.
+    for (at, first) in ["", "Its Terminal was closed. "].iter().enumerate() {
+        leaves(&mut client, &format!("leaves work behind {at}"));
+        drop(client);
+        if at == 0 {
+            let pid = super::setup::process(&program).expect("the chat's program");
+            Command::new("kill").args(["-9", &pid]).status().unwrap();
+        } else {
+            ms.ok(&["close", &terminal]);
+        }
+        let deadline = patience();
+        while super::setup::process(&program).is_some() {
+            assert!(Instant::now() < deadline, "the chat's program never ended");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let chats = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap().flatten().map(|entry| entry.path());
+        let journal = chats.into_iter().find(|path| path.extension().is_some_and(|end| end == "jsonl")).unwrap();
+        let chat = journal.file_stem().unwrap().to_str().unwrap().to_owned();
+        terminal = ms.open(&[exe, "chat", "--open", &chat]);
+        program = format!("{exe} chat --open {chat}");
+        let (again, lines) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"test","last":60}"#);
+        client = again;
+        let lines = lines.join("\n");
+        assert_eq!(lines.matches(r#""of":"lost""#).count(), at + 2, "{lines}");
+        assert!(lines.contains(&ended(first)) && lines.matches(r#""id":"carry-on""#).count() == 1, "{lines}");
+        assert!(!lines.contains(r#""background":true,"began""#) || !lines.contains(r#""state":"doing""#), "{lines}");
+    }
+}
+
 /// A request of work in the background, still open when the main turn is
 /// done, keeps its card: the chat says it waits, and the answer goes to
 /// Claude like any other (review F14).

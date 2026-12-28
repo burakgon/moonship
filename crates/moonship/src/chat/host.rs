@@ -416,6 +416,7 @@ impl Host {
                     self.driver.clients(self.clients.len());
                 } else if fd == self.closing.as_raw_fd() {
                     // The agent's guard ends what is left here.
+                    self.talk.closes();
                     self.driver.closed();
                     self.let_go();
                     std::process::exit(129);

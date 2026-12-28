@@ -28,6 +28,8 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 
 An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi and Antigravity do. OpenCode does not, as of its version 2.6.7: its Terminal comes back as a shell in its folder, as any other does, and **Resume a Conversation…** opens its conversation again. [Without a project](projects.md#work-without-a-project) the tab of a shell does not come back, nor does OpenCode’s; its folder stays. An agent that comes back in its conversation does so there too, and where its folder is away it says so and starts in no other.
 
+What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
+
 An agent you [put to sleep](agents.md#put-to-sleep) sleeps on through all of these, and there the text is not gone: its last screen stands in its Terminal as before, with its history, and Return wakes it in its conversation. Both are kept on the disk while it sleeps. On a full disk an agent is not put to sleep, and Moonship says why.
 
 ## What is imitated

@@ -1363,6 +1363,19 @@ sub turn {
         }
         return;
     }
+    if ($word eq 'leaves') {
+        # A sub-agent and a command that go on past the end of the turn, for as long as this program does.
+        begin_message($msg);
+        tool_use($msg, "toolu_a$msg", 'Agent', { description => 'Survey the parser', prompt => 'Look at it', subagent_type => 'general-purpose', run_in_background => JSON::PP::true });
+        system_('task_started', task_id => 'a1', tool_use_id => "toolu_a$msg", is_backgrounded => JSON::PP::true, task_type => 'local_agent');
+        tool_result("toolu_a$msg", 'Async agent launched successfully.', { isAsync => JSON::PP::true, status => 'async_launched', agentId => 'a1', description => 'Survey the parser' });
+        tool_use($msg, "toolu_b$msg", 'Bash', { command => 'npm run dev', run_in_background => JSON::PP::true });
+        tool_result("toolu_b$msg", 'Command running in background with ID: b1.', { stdout => '', stderr => '', interrupted => JSON::PP::false, backgroundTaskId => 'b1' });
+        system_('background_tasks_changed', tasks => [{ task_id => 'a1', task_type => 'local_agent', description => 'Survey the parser' }, { task_id => 'b1', task_type => 'local_bash', description => 'npm run dev' }]);
+        begin_message("${msg}b");
+        stream_text("${msg}b", 0, 'text', 'Both are under way.');
+        return finish($uuid);
+    }
     if ($word eq 'behind') {
         # A sub-agent in the background asks while the main turn ends: the
         # answer comes after the turn's result.

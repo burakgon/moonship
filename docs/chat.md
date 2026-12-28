@@ -960,7 +960,15 @@ program's clock. One read back from a record that does not say has none.
             The last turn failed or was cut off and nothing was said since: the note that says why has the action
             `carry-on`, "Continue" (0.49), which sends the agent a message to go on where it left off; where the
             conversation is too long to be sent again, `compact`. A turn cut off with no word of why gets a note
-            `"of":"cut-off"` that has it. Both are taken away again as soon as anything is said.
+            `"of":"cut-off"` that has it. Both are taken away again as soon as anything is said. What cut it off is said
+            where it is known (0.51): "This computer restarted before the turn ended.", "Its Terminal was closed before the
+            turn ended."
+            `"of":"lost"` (0.51), `warn`: Claude Code's program ended, and with it what it had at work in the background:
+            "What Claude Code had at work in the background ended with it: Survey the parser, npm run dev.", with
+            `"lost":[STEP,…]`, those steps, which are `stopped` now. Where a turn was cut off with them this one says that
+            first, and there is no `cut-off`. It has `carry-on` however that turn ended, whose message names them too. In a
+            conversation that goes on in its Terminal it comes once Claude Code opens that again (id `lost-STEP`), which
+            tells its agent of them then.
             **Why a turn failed** (0.51): its note has
             `"failure":{"kind":"signin|limit|credit|busy|network|model|long|refused|server|access|files|other","status"?:529,
             "until"?:MS,"name"?:"5-hour limit"}`. `text` is one plain sentence, `more` the agent's own words where they say

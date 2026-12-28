@@ -543,6 +543,10 @@ pub enum Event {
     WaitsAgain,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
+    /// The agent's program is gone, and what it had at work in the background
+    /// with it (0.51): those steps, the oldest first, told as they ended
+    /// before.
+    Lost(Vec<String>),
     /// The agent took up the messages `sent` into the running turn (their
     /// ids, oldest first) as a turn of their own, as its record has them
     /// (0.29): the running turn ended there, cut short by them where `cut`,

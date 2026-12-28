@@ -25,6 +25,7 @@ pub(crate) use back::copied;
 mod folded;
 mod going_on;
 mod joins;
+mod lost;
 mod moved;
 pub use moved::{LEFT, ON_ITS_WAY, files_then};
 mod not_sent;
@@ -301,6 +302,9 @@ pub struct Talk {
     stuck: bool,
     /// What waits stays there after that stop, for the person's word.
     stop_holds: bool,
+    /// What works in the background, and what became of it where the agent's
+    /// program is gone.
+    lost: lost::Lost,
     /// The note that has the button to go on.
     carries: Option<String>,
     /// When a long conversation has to be looked at again: it may have been
@@ -539,6 +543,7 @@ impl Talk {
             stopping: None,
             stuck: false,
             stop_holds: false,
+            lost: lost::Lost::default(),
             carries: None,
             cools: None,
             keys: VecDeque::new(),
@@ -685,6 +690,7 @@ impl Talk {
 
     fn settle_after_open(&mut self) {
         self.find_carried();
+        let mut cut = None;
         let mut changes = Vec::new();
         for entry in &self.entries {
             let Some(item) = &entry.item else { continue };
@@ -698,7 +704,10 @@ impl Talk {
                     changes.push(item);
                 }
                 ("ask", Some("open")) => changes.push(item.clone().with("state", "gone")),
-                ("turn", _) if item.get("end").is_none() => changes.push(item.clone().with("end", "unknown")),
+                ("turn", _) if item.get("end").is_none() => {
+                    cut = item.num("began").or(cut);
+                    changes.push(item.clone().with("end", "unknown"));
+                }
                 _ => {}
             }
         }
@@ -712,6 +721,7 @@ impl Talk {
         if let Some(turn) = waited {
             self.put_made(turn);
         }
+        self.find_lost(cut);
         if !self.lined().is_empty() {
             self.hold(RESTARTED);
         }
@@ -970,7 +980,9 @@ impl Talk {
             "step" => item.str("state") == Some("doing"),
             _ => false,
         };
-        let place = if streams {
+        // What works in the background is kept as it begins: the program may
+        // end before anybody tells how it went.
+        let place = if streams && !self.begins_to_work(&item) {
             None
         } else {
             // What a person said is nowhere else once the field is empty.
@@ -1250,6 +1262,7 @@ impl Talk {
         let when = self.now.note(item);
         self.subagents.note(item, when);
         self.note_list(item, new);
+        self.may_have_ended(item);
         // A message of the person's that this chat sent after the draft
         // was kept, saying its words, took the draft along.
         if item.str("kind") == Some("user")
@@ -1800,6 +1813,7 @@ impl Talk {
                 }
             }
             Event::Ended(end) => self.settle(end),
+            Event::Lost(steps) => self.lose(&steps, false),
             Event::Anew { cut, sent } => self.anew(cut, &sent),
             Event::State(change) => {
                 for (key, value) in change.members() {
@@ -1873,6 +1887,7 @@ impl Talk {
     fn remove(&mut self, ids: &[String]) {
         let gone = self.take_out_of_it(ids);
         self.ran.gone(&gone);
+        self.works_no_more(&gone);
     }
 
     /// The same, but what is known of what ran in it stays: all that went.
@@ -2150,6 +2165,7 @@ impl Talk {
 
     /// Tells clients the state when it changed.
     pub fn publish_state(&mut self) {
+        self.keep_works();
         self.look_to_carry_on();
         self.look_inside();
         self.look_now();
@@ -3459,6 +3475,20 @@ mod tests {
     impl Drop for Tried {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.1);
+        }
+    }
+
+    impl Tried {
+        /// The same conversation in another program, as after one that did
+        /// not end by itself.
+        pub(in crate::chat::talk) fn again(mut self) -> Tried {
+            let (chat, dir) = (self.chat.clone(), std::mem::take(&mut self.1));
+            drop(self);
+            let (journal, head, seen) = Journal::open(&dir.join("c.jsonl")).unwrap();
+            let mut talk = Talk::with(&chat, head, journal, seen);
+            talk.settle_after_open();
+            talk.publish_state();
+            Tried(talk, dir)
         }
     }
 

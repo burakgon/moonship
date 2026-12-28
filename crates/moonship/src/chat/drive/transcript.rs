@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 mod flow;
 mod typed;
+mod lost;
 use flow::{Flow, Row};
 use typed::{Said, Typed};
 pub use typed::STOPPED;
@@ -783,7 +784,9 @@ impl Transcript {
             self.next(record);
             let (why, step) = (self.news(&words), self.told_of(&words));
             self.notice(&words, when);
-            self.goes_on(&uuid, &why, step, when);
+            if !lost::unfinished(&words) {
+                self.goes_on(&uuid, &why, step, when);
+            }
             return;
         }
         if origin.str("kind") == Some("peer") {
@@ -1154,6 +1157,9 @@ impl Transcript {
     /// sub-agent works again. It is told as it comes, while Claude works too,
     /// and once more as Claude reads it.
     fn notice(&mut self, words: &str, when: f64) {
+        if lost::unfinished(words) {
+            return self.loses();
+        }
         // A monitor says each thing it saw, and at last that its time is over.
         let timed: Vec<String> = self.steps.iter().filter(|(_, open)| open.until.is_some_and(|until| when >= until - 1000.0)).map(|(id, _)| id.clone()).collect();
         for id in timed {

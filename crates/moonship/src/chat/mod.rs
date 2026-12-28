@@ -37,6 +37,7 @@ mod holds;
 mod host;
 pub use host::session_of;
 pub mod failed;
+mod lost;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;

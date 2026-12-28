@@ -43,7 +43,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Add to what it is doing | Return, or **Send Now**, while it works: it reads your words at its next step |
 | Let a message wait | ⌘Return, Ctrl+Return on Linux, or **Queue**. It stands at the end of the conversation, with **Edit**, **Send Now** and **Don’t Send**. Settings › Chat lets Return do this instead. Where ⌘Return is what sends, it does the way you chose there, and the button beside Send the other |
 | Stop it | Esc, or the button. Where the agent does not hear it, the chat says so after ten seconds, and what another press does |
-| Go on after a turn that failed or was cut off | **Continue** under it, or **Compact** where the conversation got too long to go on. After an hour away from a conversation of 200,000 tokens or more, **Compact First** saves the next steps reading all of it again |
+| Go on after a turn that failed or was cut off | **Continue** under it, or **Compact** where the conversation got too long to go on. **Continue** is there too where sub-agents or commands in the background ended with Claude Code’s program, each named. After an hour away from a conversation of 200,000 tokens or more, **Compact First** saves the next steps reading all of it again |
 | Send pictures and files | **+**, or drop or paste them on the field. A picture that agents are not shown as it is, such as a HEIC photo from an iPhone, a TIFF or a BMP, goes from a Mac as a JPEG; from Linux the agent is given where it is |
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
