@@ -346,6 +346,8 @@ extension ChatFeed {
         ended = true
         talk.stop()
         detach()
+        fetched.end()
+        for one in inner { one.feed.fetched.end() }
         questionsEnd()
         session.giveUp(CancellationError())
     }

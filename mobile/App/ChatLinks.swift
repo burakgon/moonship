@@ -89,6 +89,11 @@ struct ChatLink: Equatable {
         line = items.first { $0.name == "line" }?.value.flatMap(Int.init)
     }
 
+    /// Its whole path, or that from the home folder. `folder`: where the conversation is.
+    func whole(from folder: String) -> String {
+        path.hasPrefix("/") || path.hasPrefix(Self.home) ? path : FolderPath.straight(FolderPath.join(folder, path))
+    }
+
     /// Its place in a project, when it is in it. `folder`: where the
     /// conversation is.
     func inside(_ root: String, from folder: String) -> String? {
@@ -176,6 +181,8 @@ extension Computer {
             file = try await read(path, in: files, of: terminal)
         } catch ProjectFileIssue.changed where !files.contains(path) {
             throw ChatLinkElsewhere()
+        } catch let issue as ProjectFileIssue where issue == .unsupported || issue == .large {
+            throw ChatLinkToSee(path: FolderPath.join(files.root, path))
         }
         try check(files, of: terminal)
         if let line = link.line { file.go(to: line) }
@@ -183,10 +190,11 @@ extension Computer {
     }
 }
 
-/// A file that is not in the project: the app shows no other.
-struct ChatLinkElsewhere: LocalizedError {
-    var errorDescription: String? { String(localized: "This file is not in the project.") }
-}
+/// A file that is not in the project: it is looked at, and not changed.
+struct ChatLinkElsewhere: Error {}
+
+/// A file that is no text to change here, as a PDF: it is looked at.
+struct ChatLinkToSee: Error { let path: String }
 
 extension Terminal {
     /// Where the agent of a conversation works, and names files from: this
@@ -229,7 +237,8 @@ private struct ChatCodeFiles: ViewModifier {
     }
 }
 
-/// What the links in a chat do: a file opens beside it, and any other does
+/// What the links in a chat do: a file opens beside it, or is brought here to
+/// be looked at where it is no text or outside the project, and any other does
 /// what a Terminal's does.
 struct ChatLinks: ViewModifier {
     let host: Computer
@@ -242,6 +251,7 @@ struct ChatLinks: ViewModifier {
     func body(content: Content) -> some View {
         content
             .modifier(ChatCodeFiles(host: host, terminal: terminal, feed: feed))
+            .modifier(ChatFetchedShown(files: feed.fetched, host: host))
             .environment(
                 \.openURL,
                 OpenURLAction { url in
@@ -251,7 +261,16 @@ struct ChatLinks: ViewModifier {
                     opening?.cancel()
                     opening = Task {
                         do {
-                            try await host.open(link, from: terminal.folder(of: feed), in: terminal)
+                            let folder = terminal.folder(of: feed)
+                            do {
+                                try await host.open(link, from: folder, in: terminal)
+                            } catch let to as ChatLinkToSee {
+                                try await feed.fetched.open(to.path)
+                            } catch is ChatLinkElsewhere {
+                                try await feed.fetched.open(link.whole(from: folder))
+                            }
+                        } catch ChatFailure.refused(let why) {
+                            if !Task.isCancelled { refused = why }
                         } catch {
                             if !Task.isCancelled { refused = ProjectCopy.message(error) }
                         }

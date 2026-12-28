@@ -50,11 +50,6 @@ struct ChatPicture: Hashable, Identifiable, Sendable {
         (self.item, self.n, self.name, self.size, self.bytes) = (item, n, name, size, bytes)
         (self.isAnswers, self.web) = (isAnswers, web)
     }
-
-    /// What was sent with a message and can't be shown: its name.
-    static func others(_ item: ChatItem) -> [String] {
-        (item["files"]?.array ?? []).filter { $0["w"] == nil || $0["h"] == nil }.compactMap { $0["name"]?.string }
-    }
 }
 
 /// Pictures side by side in one line, as many as have room, as in the
@@ -450,21 +445,6 @@ struct ChatTileView: View {
         .onAppear { shelf.want(picture) }
         .onDisappear { shelf.leave(picture) }
         .onChange(of: shelf.age) { shelf.want(picture) }
-    }
-}
-
-/// A file sent with a message that is no picture: its name.
-struct ChatFileChip: View {
-    let name: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc").chatFont(size: 13).foregroundStyle(Ink.secondary)
-            Text(verbatim: name).chatFont(size: ChatType.line).lineLimit(1).truncationMode(.middle)
-        }
-        .padding(.horizontal, 12).frame(minHeight: 36)
-        .background(Plane.field, in: .rect(cornerRadius: 10))
-        .accessibilityElement(children: .combine)
     }
 }
 

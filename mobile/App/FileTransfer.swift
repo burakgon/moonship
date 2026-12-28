@@ -43,7 +43,7 @@ final class FileTransfer {
     let name: String
     let way: Way
     /// Its size in bytes; 0 where the computer did not tell.
-    let total: Int
+    private(set) var total: Int
     private(set) var done = 0
     /// It has gone on long enough to be shown: most are over before.
     private(set) var shown = false
@@ -59,6 +59,7 @@ final class FileTransfer {
         }
     }
 
+    func sized(_ total: Int) { self.total = total }
     func reached(_ done: Int) { self.done = done }
     func cancel() { stop?() }
 

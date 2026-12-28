@@ -319,6 +319,16 @@ Claude Code’un kendi Terminal’ine yazılıp gönderilmeyen, alanın üstünd
 satırda durur; **Buraya Al** onu alana taşır. Boş alanda Claude Code’un sırada
 önerdiği söz görünür; sonundaki ok onu alana koyar. İkisi de bir şey göndermez.
 
+Bir yanıtın andığı dosyaya, örneğin `src/draw.rs:12`, dokununca dosya o
+satırında açılır. Birden çok deposu olan bir projede kendi deposunda açılır.
+Bir PDF, tablo ya da film ile projenin dışındaki bir dosya, bakmanız için
+telefona getirilir, en çok 64 MB; oradan paylaşabilir ya da kaydedebilirsiniz.
+
+Gönderdiğiniz bir dosya mesajınızla birlikte adı, türü ve boyutuyla durur.
+Açmak için dokunun; paylaşmak ya da yolunu kopyalamak için basılı tutun.
+Telefona bir kez getirilir, ne kadarının geldiğini söyler ve yeniden
+dokununca durur.
+
 Biten bir yanıtın altında turun değiştirdiği dosyalar, her biri adı, eklenen
 ve çıkarılan satırlarıyla durur: birine dokununca o turun dosyada ne
 değiştirdiğini, üstlerindeki satıra dokununca hepsini görürsünüz. Yanında turda

@@ -282,7 +282,7 @@ private final class SFTP {
         }
     }
 
-    private func attributes(_ path: String) async throws -> RemoteFile {
+    func attributes(_ path: String) async throws -> RemoteFile {
         let directory = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
         var args = Data()
@@ -492,10 +492,17 @@ extension FileSession {
         defer { sftp.pipe.close() }
         return try await sftp.list(path)
     }
-    public func download(_ path: String, limit: Int = 32 << 20, progress: TransferProgress? = nil) async throws -> Data
-    {
+    /// `sized` hears how large a file is before the first of it comes, where its computer tells. One that is larger
+    /// than `limit` is not begun then.
+    public func download(
+        _ path: String, limit: Int = 32 << 20, progress: TransferProgress? = nil, sized: TransferProgress? = nil
+    ) async throws -> Data {
         let sftp = try await SFTP(session: self)
         defer { sftp.pipe.close() }
+        if let sized, let file = try? await sftp.attributes(path), file.isRegular, let size = file.size {
+            guard Int(clamping: size) <= limit else { throw BridgeFailure.overflow }
+            await sized(Int(clamping: size))
+        }
         return try await sftp.readFile(path, limit: limit, progress: progress)
     }
     public func upload(_ bytes: Data, name: String, folder: String? = nil, progress: TransferProgress? = nil)

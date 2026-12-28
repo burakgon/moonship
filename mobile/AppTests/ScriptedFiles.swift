@@ -12,6 +12,8 @@ final class ScriptedFiles: FileSession {
     private let all = Mutex([String: Data]())
     /// The next ones do not go: why not.
     let refuses = Mutex<String?>(nil)
+    /// How often something of a file was read.
+    let reads = Mutex(0)
 
     init(home: String, _ files: [String: Data] = [:]) {
         self.home = home
@@ -57,7 +59,13 @@ final class ScriptedFiles: FileSession {
                 guard makes || files[path] != nil else { return status(2, "No such file") }
                 if makes { files.all.withLock { $0[path] = Data() } }
                 say(102, id + Self.field(path))
+            case 7:
+                guard let bytes = files[try asked.words()] else { return status(2, "No such file") }
+                // Its size, and that it is a file.
+                let size = Self.number(0) + Self.number(UInt32(bytes.count))
+                say(105, id + Self.number(5) + size + Self.number(0o100644))
             case 5:
+                files.reads.withLock { $0 += 1 }
                 let bytes = files[try asked.words()] ?? Data()
                 _ = try asked.number()
                 let from = Int(try asked.number())

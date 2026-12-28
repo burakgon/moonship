@@ -294,7 +294,13 @@ Neither sends anything.
 
 Tap a file that an answer names, `src/draw.rs:12`, to open it at that line. In
 a project with several repositories it opens in the one it is in, also where
-the agent names it from its own: `../server/src/draw.rs`.
+the agent names it from its own: `../server/src/draw.rs`. A PDF, a table, a
+film, or a file outside the project is brought here to be looked at, up to
+64 MB; from there it can be shared or saved.
+
+A file you sent stands with your message by its name, its kind and size. Tap
+it to open it; hold it to share it or copy its path. It is brought here once,
+says how far it is, and another tap stops it.
 
 Under a finished answer stand the files its turn changed, each by its name with
 the lines it added and took out: tap one to see what that turn changed in it,

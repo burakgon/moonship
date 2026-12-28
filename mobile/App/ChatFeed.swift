@@ -235,6 +235,8 @@ final class ChatFeed {
     @ObservationIgnored let shelf: ChatShelf
     /// The one that was pressed, until it is shown.
     var looking: ChatPicture?
+    /// The files of its computer that it brought to this phone.
+    @ObservationIgnored let fetched = ChatFetched()
     /// The run whose output is open in What Ran: where a Duo folds or opens,
     /// another view of that sheet shows it on.
     var ranPath: [ChatRan.Run] = []
@@ -655,6 +657,7 @@ final class ChatFeed {
             taken = ChatTaken()
             goingBack = nil
             leftOff.forget()
+            fetched.end()
             closeInner()
             (commands, commandsRead) = ([], false)
             (paths, pathsReader, pathsFailed) = (nil, nil, false)
@@ -690,6 +693,7 @@ final class ChatFeed {
         floor = session.floor
         began = began ?? floor
         if ready { denied = 0 }
+        if met { fetched.back() }
         if within != nil { return standsInside() }
         if let told = session.draft { draftArrived(told) }
         if ready { followQuestion() }

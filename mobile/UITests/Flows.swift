@@ -5711,7 +5711,7 @@ final class Flows: XCTestCase {
     }
 
     /// An answer's link to a file opens the file beside the chat, at its line;
-    /// one to a file elsewhere says that it is not in the project.
+    /// one to a file elsewhere, which is not there, says so.
     func testAFileAnAnswerLinksToOpensAtItsLine() throws {
         guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
@@ -5738,7 +5738,7 @@ final class Flows: XCTestCase {
         ).firstMatch.tap()
         XCTAssertTrue(said("Claude Code said, You said: Guide Notes").waitForExistence(timeout: 10), app.debugDescription)
         tap(154)
-        XCTAssertTrue(app.staticTexts["This file is not in the project."].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["There is no file at this path."].waitForExistence(timeout: 10), app.debugDescription)
         capture("A file elsewhere", fold: false)
         button("OK").tap()
     }
@@ -8386,7 +8386,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(asked.waitForNonExistence(timeout: 5), app.debugDescription)
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).firstMatch.tap()
         answered("../server/src/gone.py")
-        let refused = app.staticTexts["This file is not in the project."]
+        let refused = app.staticTexts["There is no file at this path."]
         XCTAssertTrue(refused.waitForExistence(timeout: 10), app.debugDescription)
         button("OK").tap()
     }

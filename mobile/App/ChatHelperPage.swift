@@ -19,6 +19,7 @@ extension ChatFeed {
     func closeInner(but most: Int = 0) {
         for one in inner.filter({ $0.feed.lookers == 0 }).dropLast(most) {
             session.leaves(one.place)
+            one.feed.fetched.end()
             inner.removeAll { $0.feed === one.feed }
         }
     }
@@ -164,11 +165,7 @@ struct ChatHelperPage: View {
             ChatList(host: host, terminal: terminal, feed: feed, control: list) {}
                 .overlay(alignment: .top) { ChatEdge(edge: .top) }
                 .overlay(alignment: .bottom) { ChatEdge(edge: .bottom) }
-                .overlay(alignment: .bottom) {
-                    if !list.atEnd {
-                        ChatToEnd(new: list.unseen) { list.toEnd?(true) }.padding(.bottom, 10)
-                    }
-                }
+                .overlay(alignment: .bottom) { ChatListFoot(list: list, files: feed.fetched) }
                 .overlay { nothing }
             foot.frame(maxWidth: measure)
                 .padding(.horizontal, Measure.edge).padding(.top, 6)

@@ -28,7 +28,7 @@ import UIKit
             ],
         ])
         #expect(ChatPicture.of(sent).map(\.name) == ["red.png"])
-        #expect(ChatPicture.others(sent) == ["notes.txt"])
+        #expect(ChatSentFile.of(sent).map(\.name) == ["notes.txt"])
         // What has no file's name is called as the step is.
         #expect(ChatPicture.of(looked("x", [(8, 8)], more: ["what": ""])).map(\.name) == [ChatWords.local("Read")])
     }

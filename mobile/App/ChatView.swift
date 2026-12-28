@@ -57,11 +57,7 @@ struct ChatView: View {
                 // What scrolls fades at the tabs and at the foot, never cut through its letters.
                 .overlay(alignment: .top) { ChatEdge(edge: .top) }
                 .overlay(alignment: .bottom) { ChatEdge(edge: .bottom) }
-                .overlay(alignment: .bottom) {
-                    if !list.atEnd {
-                        ChatToEnd(new: list.unseen) { list.toEnd?(true) }.padding(.bottom, 10)
-                    }
-                }
+                .overlay(alignment: .bottom) { ChatListFoot(list: list, files: feed.fetched) }
                 .overlay {
                     if let problem = feed.problem {
                         ContentUnavailableView(problem, systemImage: "bubble.left.and.exclamationmark.bubble.right")
@@ -1069,10 +1065,10 @@ struct ChatBubble: View {
         VStack(alignment: .trailing, spacing: 4) {
             // What went along stands over the words.
             let pictures = ChatPicture.of(item)
-            let others = ChatPicture.others(item)
+            let files = ChatSentFile.of(item)
             if !pictures.isEmpty { ChatStrip(pictures: pictures, feed: feed, share: 0.84).padding(.bottom, 4) }
-            ForEach(Array(others.enumerated()), id: \.offset) { _, name in
-                ChatFileChip(name: name)
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                ChatFileCard(file: file, feed: feed, widest: widest)
                     .frame(maxWidth: widest, alignment: .trailing)
             }
             let quoted = item.quoted
