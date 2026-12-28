@@ -193,14 +193,20 @@ private fun PageRoom(pages: ChatPages, file: String, seat: PageSeat, look: PageL
     }.testTag("page-room")) { content() }
 
 @Composable
-private fun PageStands(pages: ChatPages, one: ChatVisual, page: VisualPage, seat: PageSeat) {
-    val look = pageLook()
-    val context = LocalContext.current
-    SideEffect { pages.stands(seat, ChatPages.Here(one.file, page, look, context)) }
-    DisposableEffect(pages, seat) { onDispose { pages.leaves(seat) } }
+private fun PageStands(pages: ChatPages, one: ChatVisual, page: VisualPage, seat: PageSeat) =
     Column(Modifier.fillMaxWidth().testTag("chat-page")) {
         PageHeading(one.title) { pages.large(one) }
-        PageRoom(pages, one.file, seat, look, Modifier.onPlaced { pages.placed(seat, it) }) {
+        PageItself(pages, one.file, page, seat)
+    }
+
+/** The page itself, in its place among what is read. */
+@Composable
+internal fun PageItself(pages: ChatPages, file: String, page: VisualPage, seat: PageSeat) {
+    val look = pageLook()
+    val context = LocalContext.current
+    SideEffect { pages.stands(seat, ChatPages.Here(file, page, look, context)) }
+    DisposableEffect(pages, seat) { onDispose { pages.leaves(seat) } }
+    PageRoom(pages, file, seat, look, Modifier.onPlaced { pages.placed(seat, it) }) {
             val web = seat.web
             val runs = web != null && web.drawn && web.page.stamp == page.stamp
             if (!runs) seat.picture?.let { picture ->
@@ -209,11 +215,10 @@ private fun PageStands(pages: ChatPages, one: ChatVisual, page: VisualPage, seat
                 }
             } ?: PageComes()
             if (web != null) key(web) {
-                LaunchedEffect(web, look.letters) { snapshotFlow { web.high?.takeIf { web.settled }?.let { it to web.wide } }.collect { it?.let { (high, wide) -> pages.shelf.stands(one.file, wide, look.letters, high) } } }
+                LaunchedEffect(web, look.letters) { snapshotFlow { web.high?.takeIf { web.settled }?.let { it to web.wide } }.collect { it?.let { (high, wide) -> pages.shelf.stands(file, wide, look.letters, high) } } }
                 PageView(web, Modifier.fillMaxSize().alpha(if (runs) 1f else 0f).testTag(if (runs) "page-web" else "page-loads")) { pages.used(seat) }
             }
         }
-    }
 }
 
 /** The room of a page that is on its way. */

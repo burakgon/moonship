@@ -96,15 +96,19 @@ class ChatDrawingsTest {
         drawings.ask(next, dark)
         assertTrue(slow.drawn == null && slow.why == null)
         until { next.drawn != null }
-        assertEquals(NotDrawn.Large, slow.why)
+        assertEquals(NotDrawn.Slow, slow.why)
         // What it says at last is no answer any more, and nobody asks for it again.
         gates.getValue("slow").countDown()
         until { busy.get() == 0 }
         delay(30)
-        assertTrue(slow.drawn == null && slow.why == NotDrawn.Large)
+        assertTrue(slow.drawn == null && slow.why == NotDrawn.Slow)
         drawings.ask(slow, light)
         delay(30)
         assertEquals(listOf("slow", "next"), asked)
+        // A person may have that one tried again.
+        drawings.tryAgain(slow)
+        until { slow.drawn != null }
+        assertNull(slow.why)
     }
 
     @Test fun formulasAreDrawnManyAtATimeAndADiagramAlone() = lab {

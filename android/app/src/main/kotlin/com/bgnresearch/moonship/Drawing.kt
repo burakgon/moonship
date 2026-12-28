@@ -11,21 +11,24 @@ internal sealed interface Drawn
 
 /** Why a diagram or a formula is not drawn. */
 internal sealed interface NotDrawn : Drawn {
-    /** It could not be read, in this line where that is known. */
-    data class Line(val at: Int?) : NotDrawn
+    /** It could not be read, in this line where that is known, and what is wrong there in the reader's own words. */
+    data class Line(val at: Int?, val said: String = "") : NotDrawn
     /** Of a kind that is not drawn yet. */
     data object Kind : NotDrawn
     data object Large : NotDrawn
     data object Formula : NotDrawn
+    /** It took too long, which it may not do another time. */
+    data object Slow : NotDrawn
     /** What draws them failed. */
     data object Failed : NotDrawn
 
     companion object {
         fun of(said: JSONObject): NotDrawn = when (said.opt("no")) {
-            "line" -> Line(said.optInt("line").takeIf { it > 0 })
+            "line" -> Line(said.optInt("line").takeIf { it > 0 }, visible(said.optString("said"), breaks = false).trim().trimEnd('.'))
             "kind" -> Kind
             "large" -> Large
             "formula" -> Formula
+            "slow" -> Slow
             else -> Failed
         }
     }

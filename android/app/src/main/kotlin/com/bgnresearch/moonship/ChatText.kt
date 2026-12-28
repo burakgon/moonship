@@ -16,8 +16,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,8 +30,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -319,14 +322,21 @@ internal fun CodeBlock(block: MdBlock.Code, spot: ChatSpot?, link: (String) -> U
     val lines = remember { TextLines() }
     val palette = ink
     val code = remember(block, palette) { colored(block, palette) }
+    val shows = if (one == null) codePage(block, spot) else null
+    var seen by rememberSaveable(spot?.let { "${it.row} ${it.path}" }) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.text.copy(alpha = CARD))) {
         CardHead({ CodeTitle(block, link) }) {
             if (one?.drawn != null) AnswerButton(G.Image, t(R.string.drawing_show), t(R.string.drawing_show), Modifier.testTag("chat-diagram-show")) { one.asText = false }
+            if (shows != null) {
+                val word = t(if (seen) R.string.code_source else R.string.code_preview)
+                AnswerButton(if (seen) G.FileCode else G.Eye, word, word, Modifier.testTag("code-preview")) { seen = !seen }
+            }
             ChatCopyButton(block.text, label = t(R.string.agent_copy_code))
         }
+        if (shows != null && seen) return@Column CodePreview(shows)
         Text(code, Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 13.dp).markable(spot, lines), color = ink.text, style = CODE_TEXT, onTextLayout = lines)
         val why = one?.why
-        if (why != null && drawings != null) WhyNotDrawn(why, drawings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 13.dp))
+        if (why != null && drawings != null) WhyNotDrawn(why, one, drawings, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 13.dp))
     }
 }
 

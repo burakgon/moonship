@@ -764,6 +764,16 @@ private class Inline(val src: String, val open: Boolean, val pipes: Set<Int> = e
                     return
                 }
             }
+            // A badge in a link: its words stand for it, and lead where the link does.
+            if (!links && nests && c == '!' && i + 1 < end && src[i + 1] == '[') {
+                val badge = link(i + 1, end, ends)
+                if (badge != null) {
+                    emit(text, style); text.clear()
+                    emit(src.substring(i + 2, badge.first).trim().ifEmpty { placeOf(style.link.orEmpty()) }, style)
+                    i = badge.third
+                    continue
+                }
+            }
             if (links && c == '<') {
                 var close = i + 1
                 while (close < end && src[close] != '<' && src[close] != '>' && !src[close].isWhitespace()) close++
@@ -1008,3 +1018,6 @@ private class Formulas(private val src: String, private val pipes: Set<Int>) {
         val AFTER = setOf("", "th", "st", "nd", "rd", "s")
     }
 }
+
+/** The host a link leads to, as a person knows it; all of what it is written with where it has none. */
+internal fun placeOf(link: String): String = link.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@').removePrefix("www.").ifEmpty { link }

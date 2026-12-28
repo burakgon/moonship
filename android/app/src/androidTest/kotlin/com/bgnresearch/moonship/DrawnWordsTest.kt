@@ -305,7 +305,7 @@ internal class DrawnWordsTest {
     @Test fun whatIsNotDrawnSaysWhy() {
         val long = "flowchart LR\n" + (0 until 9000).joinToString("\n") { "  n$it --> n${it + 1}" }
         for ((what, text, why) in listOf(
-            Triple(ChatDrawing.What.Diagram, "flowchart LR\n  App --> Core\n  Core --> --> Keeper", NotDrawn.Line(3)),
+            Triple(ChatDrawing.What.Diagram, "flowchart LR\n  App --> Core\n  Core --> --> Keeper", NotDrawn.Line(3, "unexpected edge operator; expected node identifier, edge label")),
             Triple(ChatDrawing.What.Diagram, "zenuml\n  title Reach", NotDrawn.Kind),
             Triple(ChatDrawing.What.Diagram, "%%{init: {}}%%\nvenn-beta\n  set a", NotDrawn.Kind),
             Triple(ChatDrawing.What.Diagram, long, NotDrawn.Large), Triple(ChatDrawing.What.Block, "\\frac{a}{", NotDrawn.Formula),
@@ -319,7 +319,7 @@ internal class DrawnWordsTest {
         show(fence("flowchart LR\n  App --> --> Core") + "\n\n$$\\frac{a}{$$\n\n" + fence("\\frac{b}{", "math"))
         until("all three say why") { ui.onAllNodes(hasTestTag("chat-not-drawn")).fetchSemanticsNodes().size == 3 }
         val said = ui.onAllNodes(hasTestTag("chat-not-drawn")).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text)?.single()?.text }
-        assertEquals(listOf("Not drawn: line 2 could not be read.") + List(2) { "Not drawn: this formula could not be read." }, said)
+        assertEquals(listOf("Not drawn: line 2 could not be read: unexpected edge operator; expected node identifier, edge label.") + List(2) { "Not drawn: this formula could not be read." }, said)
         for (text in listOf("App --> --> Core", "$$\\frac{a}{$$", "\\frac{b}{")) ui.onNodeWithText(text, substring = true).assertExists()
         assertFalse(exists("chat-draw-again") || exists("chat-diagram") || exists("chat-formula"))
     }

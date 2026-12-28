@@ -125,6 +125,13 @@ internal class ChatDrawings(
         }
     }
 
+    /** Has [one] drawn again that took too long, and no other: that may take as long once more. */
+    fun tryAgain(one: ChatDrawing) {
+        val colors = one.colors?.takeIf { one.why == NotDrawn.Slow } ?: return tryAgain()
+        one.forget()
+        ask(one, colors)
+    }
+
     private fun next() {
         if (under != 0) return
         // One asked for in other colours since is drawn in those alone.
@@ -139,7 +146,7 @@ internal class ChatDrawings(
         // One that takes far longer than it may is given up, and the others go on beside it.
         if (alone) scope.launch {
             delay(patience)
-            done(mine, asks, listOf(NotDrawn.Large))
+            done(mine, asks, listOf(NotDrawn.Slow))
         }
     }
 

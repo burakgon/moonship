@@ -287,7 +287,7 @@ internal fun DrawnFormula(block: MdBlock.Formula, spot: ChatSpot?, words: @Compo
     if (one == null) return words()
     ChatFormula(answer, one, spot) {
         words()
-        one.why?.let { WhyNotDrawn(it, answer.draws.drawings, Modifier.padding(top = 4.dp)) }
+        one.why?.let { WhyNotDrawn(it, one, answer.draws.drawings, Modifier.padding(top = 4.dp)) }
     }
 }
 
@@ -390,19 +390,24 @@ private val FORMULA_COPY = 36.dp
 
 /** Why something is not drawn, and Try Again where that may help. */
 @Composable
-internal fun WhyNotDrawn(why: NotDrawn, drawings: ChatDrawings, modifier: Modifier = Modifier) {
+internal fun WhyNotDrawn(why: NotDrawn, one: ChatDrawing, drawings: ChatDrawings, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(why.words(), Modifier.weight(1f, fill = false).testTag("chat-not-drawn"), color = ink.muted, style = Type.second)
-        if (why == NotDrawn.Failed) WordButton(t(R.string.chat_try_again), "chat-draw-again", Modifier.padding(start = 14.dp)) { drawings.tryAgain() }
+        if (why == NotDrawn.Failed || why == NotDrawn.Slow) WordButton(t(R.string.chat_try_again), "chat-draw-again", Modifier.padding(start = 14.dp)) { drawings.tryAgain(one) }
     }
 }
 
 @Composable
 private fun NotDrawn.words(): String = when (this) {
-    is NotDrawn.Line -> if (at != null) t(R.string.drawing_not_line, at) else t(R.string.drawing_not_diagram)
+    is NotDrawn.Line -> when {
+        at == null -> t(R.string.drawing_not_diagram)
+        said.isEmpty() -> t(R.string.drawing_not_line, at)
+        else -> t(R.string.drawing_not_said, at, said(said))
+    }
     NotDrawn.Kind -> t(R.string.drawing_not_kind)
     NotDrawn.Large -> t(R.string.drawing_not_size)
     NotDrawn.Formula -> t(R.string.drawing_not_formula)
+    NotDrawn.Slow -> t(R.string.drawing_not_time)
     NotDrawn.Failed -> t(R.string.drawing_not)
 }
 
@@ -421,6 +426,19 @@ internal fun drawingKind(kind: String?): Int = when (kind) {
     "pie" -> R.string.drawing_pie
     "gitGraph" -> R.string.drawing_git
     "mindmap" -> R.string.drawing_mindmap
+    "timeline" -> R.string.drawing_timeline
+    "journey" -> R.string.drawing_journey
+    "quadrantChart" -> R.string.drawing_quadrant
+    "xychart" -> R.string.drawing_xy
+    "requirement" -> R.string.drawing_requirement
+    "c4" -> R.string.drawing_c4
+    "sankey" -> R.string.drawing_sankey
+    "block" -> R.string.drawing_block
+    "packet" -> R.string.drawing_packet
+    "kanban" -> R.string.drawing_kanban
+    "architecture" -> R.string.drawing_architecture
+    "radar" -> R.string.drawing_radar
+    "treemap" -> R.string.drawing_treemap
     else -> R.string.drawing_diagram
 }
 

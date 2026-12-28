@@ -69,7 +69,8 @@ class DrawingTest {
 
     @Test fun whyNothingIsDrawnIsRead() {
         for ((said, why) in listOf(
-            """{"no":"line","line":3}""" to NotDrawn.Line(3), """{"no":"line"}""" to NotDrawn.Line(null), """{"no":"kind"}""" to NotDrawn.Kind,
+            """{"no":"line","line":3}""" to NotDrawn.Line(3), """{"no":"line"}""" to NotDrawn.Line(null), """{"no":"slow"}""" to NotDrawn.Slow,
+            """{"no":"line","line":3,"said":"unexpected `]`"}""" to NotDrawn.Line(3, "unexpected `]`"), """{"no":"kind"}""" to NotDrawn.Kind,
             """{"no":"large"}""" to NotDrawn.Large, """{"no":"formula"}""" to NotDrawn.Formula, """{"no":"broken"}""" to NotDrawn.Failed,
             """{}""" to NotDrawn.Failed, """{"kind":"pie","w":0,"h":3,"items":[]}""" to NotDrawn.Failed, """{"kind":"pie","w":3,"h":3}""" to NotDrawn.Failed,
         )) assertEquals(said, why, read(said))
