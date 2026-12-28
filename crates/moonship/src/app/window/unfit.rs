@@ -8,10 +8,14 @@ impl Viewer {
         // A chat in front answers its own commands, once it has opened.
         let opening = self.bar.as_ref().is_some_and(|bar| !bar.file_replaces_terminal() && self.talks.typing(&self.connection, bar));
         let lineless = self.changes.is_none() && self.lineless();
+        let of_chats = matches!(
+            command,
+            Command::PreviousMessage | Command::NextMessage | Command::AboutConversation | Command::ChooseModel | Command::LessEffort | Command::MoreEffort | Command::ChooseAccess | Command::NextAccess
+        );
         let why = match command {
             _ if lineless && Self::of_lines(command) => "Open a text file first.",
-            Command::PreviousMessage | Command::NextMessage | Command::AboutConversation if opening => "This chat is still opening.",
-            Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => "Show a chat first.",
+            _ if of_chats && opening => "This chat is still opening.",
+            _ if of_chats => "Show a chat first.",
             Command::GoToLine
             | Command::FindAndReplace
             | Command::BlameLine

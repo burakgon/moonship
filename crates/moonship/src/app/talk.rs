@@ -88,6 +88,7 @@ pub(super) mod several;
 mod size;
 pub(crate) mod slash;
 mod standing;
+mod stepping;
 pub(crate) mod takeback;
 mod taken;
 pub(super) mod text;
@@ -637,6 +638,12 @@ impl Talks {
             talk.keep_asks();
             // What an earlier window sent and heard no answer to.
             talk.settle_sent();
+            // The effort a key stepped to, once no further step comes.
+            let (changed, next) = talk.settle_level(false);
+            redraw |= changed && visible;
+            if let Some(next) = next {
+                view.waker().wake_after(next + Duration::from_millis(5));
+            }
             // The notes on a plan: those another window wrote, and what
             // becomes of those whose plan is asked about no more.
             let (changed, next) = talk.follow_notes();
@@ -1110,6 +1117,7 @@ impl Talks {
                     talk.step_message(true);
                 }
                 Command::AboutConversation => talk.toggle_about(reading::Anchor::Head),
+                command @ (Command::ChooseModel | Command::LessEffort | Command::MoreEffort | Command::ChooseAccess | Command::NextAccess) if !talk.fieldless() => talk.by_key(command),
                 Command::ScrollToTop => talk.scroll_top(&frame),
                 Command::ScrollToBottom => talk.follow_end(),
                 Command::ClearScrollback | Command::CopyMode => {}

@@ -357,6 +357,8 @@ pub struct Talk {
     /// The thing in the field's words that was pressed.
     pub(super) thing_pressed: Option<(crate::app::multiline::pieces::Piece, usize)>,
     pub(super) dock_pressed: Option<super::composer::Press>,
+    /// The effort a key stepped to, until the agent has it.
+    pub(super) level: Option<super::stepping::Level>,
     /// When a key or a word was last typed in it.
     pub typed: Option<Instant>,
     /// Whether something is being said into it now.
@@ -683,6 +685,7 @@ impl Talk {
             dock_hover: None,
             thing_pressed: None,
             dock_pressed: None,
+            level: None,
             typed: None,
             asking: None,
             aside: vec![],

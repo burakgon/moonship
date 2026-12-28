@@ -2351,7 +2351,7 @@ fn a_large_picture_of_a_draft_put_aside_and_taken_up_goes_by_its_path() {
 
 /// The values of a column of the picker over a chat's model chip, a star
 /// before the one that holds, and what the agent says of a model after it.
-fn held_values(app: &mut App, name: &str) -> Vec<String> {
+pub(super) fn held_values(app: &mut App, name: &str) -> Vec<String> {
     let start = format!("picker-{name} ");
     app.scene()
         .lines()

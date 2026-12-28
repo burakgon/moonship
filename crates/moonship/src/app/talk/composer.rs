@@ -1063,6 +1063,9 @@ pub struct Shown<'a> {
     /// Who it is held by, where that is known: the model chip shows the
     /// agent's tile, and the account and what it has left.
     pub who: Option<Who<'a>>,
+    /// The effort a key stepped to just now, in place of the one that holds,
+    /// and whether it stands out still: it is seen then, whatever the room.
+    pub level: Option<(&'a str, bool)>,
     /// What the line of the agent's panels takes over the field, in
     /// points: the words said over the field stand above it (0.30).
     pub over: f64,
@@ -1162,8 +1165,9 @@ impl Composer {
         let access = super::access::Access::of(shown.options);
         let mode_o = option("mode").filter(|_| access.is_none());
         // An effort left as it is by default says nothing.
-        let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
+        let effort = option("effort").and_then(|e| shown.level.map(|(level, _)| level).or(e.str("shown")).filter(|s| !s.is_empty()).map(str::to_owned));
         let effort = super::panels::with_switches(effort, shown.options);
+        let stands_out = effort.is_some() && shown.level.is_some_and(|(_, out)| out);
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
@@ -1223,8 +1227,8 @@ impl Composer {
         if model_w(true, true) + 4. + mode_full > room {
             show_held = false;
             if model_w(true, false) + 4. + mode_full > room {
-                show_effort = false;
-                if model_w(false, false) + 4. + mode_full > room {
+                show_effort = stands_out;
+                if model_w(stands_out, false) + 4. + mode_full > room {
                     icon_mode = true;
                 }
             }
@@ -1235,10 +1239,16 @@ impl Composer {
         let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
         if folded {
             (model, mode, access_r) = (plus, plus, plus);
+            // The level a key steps to stands beside it for the moment.
+            if let Some(effort) = effort.as_deref().filter(|_| stands_out && room >= 40.) {
+                let r = Rect { x, width: px((16. + text::wide(Style::Quiet, effort)).min(room)), ..chip };
+                p.fill(r, 8., tint(c.label, 0x1c));
+                p.text(Rect { x: r.x + px(8.), width: r.width - px(15.), ..r }, effort, Style::Quiet, Align::Start, c.label);
+            }
         } else if let Some(o) = &model_o {
             let effort = effort.as_deref().filter(|_| show_effort);
             let r = Rect { x, width: px(model_chip_w(&model_name, effort, show_held).min(model_room)), ..chip };
-            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, super::access::shut(o), lit(Press::Model, r));
+            paint_model_chip(p, t, r, (&model_name, effort), who, show_held, super::access::shut(o), lit(Press::Model, r), stands_out);
             hits.push((Press::Model, r));
             model = r;
             x += r.width + px(4.);
@@ -1417,15 +1427,16 @@ fn quiet_stop(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lit: bool, stops: Optio
 /// known, the model, its effort in the secondary colour, the account and
 /// what it has left where `held`, and the chevron, each 7 points apart, on
 /// the face of a control. Where it is too narrow, the model's name is cut.
+/// An effort that was just stepped to `stands_out`, as bright as the name.
 #[allow(clippy::too_many_arguments)]
-fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (&str, Option<&str>), who: Option<Who<'_>>, held: bool, locked: bool, lit: bool) {
+fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (&str, Option<&str>), who: Option<Who<'_>>, held: bool, locked: bool, lit: bool, stands_out: bool) {
     let c = &t.chrome;
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
     // As wide as the chip's width counts them, so that a name that fits is
     // not cut; each drawn a pixel wider, so that no letter is.
     let wide = |style: Style, words: &str| px(text::wide(style, words));
-    p.fill(r, 8., if lit && !locked { tint(c.label, 0x1c) } else { c.tile });
+    p.fill(r, 8., if lit && !locked || stands_out { tint(c.label, 0x1c) } else { c.tile });
     let mut x = r.x + px(8.);
     if let Some(who) = who {
         let side = px(16.);
@@ -1450,7 +1461,7 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
         *x += w;
     };
     if let Some(effort) = effort {
-        word(p, effort, c.secondary, &mut x);
+        word(p, effort, if stands_out { c.label } else { c.secondary }, &mut x);
     }
     if account.is_some() {
         word(p, "·", c.tertiary, &mut x);
@@ -1783,7 +1794,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((left, crate::app::marks::Tone::Plain)) };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false, 0);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
@@ -1903,7 +1914,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account: "", left: None };
-            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), over: 0. };
+            let shown = Shown { thumbs: vec![], fresh: true, can_send: false, stop: false, stops: None, ways: None, field: None, options: &options, full: None, placeholder: "", who: Some(who), level: None, over: 0. };
             Composer::new(None).paint(&mut p, &crate::app::theme::DARK, Rect { x: 0, y: 0, width, height: 1000 }, 1000, &shown, None, false, 0).0
         };
         // Its model's chip stands where there is room and folds into "+"

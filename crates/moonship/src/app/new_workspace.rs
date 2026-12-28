@@ -1549,6 +1549,38 @@ impl NewWorkspace {
         self.setups && self.branch_there()
     }
 
+    /// The agents, with their models and efforts, as a press on their chip
+    /// opens them. A conversation that goes on has its own.
+    pub fn choose_agent(&mut self, world: &World<'_>, room: Room) -> Outcome {
+        if self.turns().is_some() || self.over() {
+            return Outcome::Stay;
+        }
+        self.held = None;
+        Outcome::Menu(Part::Agent, self.form(world, room).card.rect)
+    }
+
+    /// How hard the agent thinks, a level `up` or down: of the model chosen,
+    /// as the picker offers them. Where there is none, it is said under the
+    /// card.
+    pub fn step_effort(&mut self, up: bool) {
+        if self.turns().is_some() || self.agent.is_empty() || !self.models {
+            return;
+        }
+        let chosen = self.chosen();
+        let model = self.connection.models(&self.agent).and_then(|models| models.iter().find(|m| m.id == chosen.model).cloned());
+        let says = match model {
+            None => "Choose a model first: its effort goes with it.".to_owned(),
+            Some(model) if model.efforts.is_empty() => format!("{} has no levels of effort to choose.", model.label),
+            Some(model) => {
+                if let Some(level) = crate::models::stepped(&model.efforts, &chosen.effort, &model.default, up) {
+                    self.change(Change::Effort(level));
+                }
+                return;
+            }
+        };
+        self.says = Some((says, false));
+    }
+
     /// ⌘E: a new branch chosen, with the card of its details open and the
     /// keys in its name; and put away again. Nothing where there are no
     /// branches, or the work goes into a folder of other work. Of what is no
@@ -4314,6 +4346,37 @@ mod tests {
         // A computer before 0.19 is told none.
         card.models = false;
         assert_eq!((card.chip().says(), ordered(&card).choice.model), ("Antigravity".to_owned(), String::new()));
+    }
+
+    /// The keys of the agent: its picker under the card, and the efforts of
+    /// the model chosen one after the other.
+    #[test]
+    fn a_key_opens_the_picker_and_one_steps_through_the_efforts() {
+        use crate::models::{Choice, Model};
+        let (bar, mut card) = (bar(), card(true, true));
+        (card.agents, card.agent, card.models) = (vec!["claude".into()], "claude".into(), true);
+        let model = |id: &str, label: &str, efforts: &[&str]| Model { id: id.into(), label: label.into(), efforts: efforts.iter().map(|e| (*e).to_owned()).collect(), default: String::new() };
+        card.connection.listed("claude", vec![model("claude-haiku-5-5", "Haiku 5.5", &[]), model("claude-opus-5-6", "Opus 5.6", &["low", "medium", "high", "xhigh", "max"])]);
+        let all = alone(&card, &bar);
+        assert!(matches!(card.choose_agent(&all, room()), Outcome::Menu(Part::Agent, under) if under == card.form(&all, room()).card.rect));
+        // Of no model, and of one without levels, it says so.
+        let said = |card: &mut NewWorkspace, up: bool| {
+            card.step_effort(up);
+            (card.chip().says(), card.says.take().map(|(says, _)| says))
+        };
+        assert_eq!(said(&mut card, true), ("Claude Code".to_owned(), Some("Choose a model first: its effort goes with it.".to_owned())));
+        card.connection.choose("claude", Choice { model: "claude-haiku-5-5".into(), ..Default::default() });
+        assert_eq!(said(&mut card, true), ("Claude Code | Haiku 5.5".to_owned(), Some("Haiku 5.5 has no levels of effort to choose.".to_owned())));
+        // As its model has it, which is High, one goes on from there, and
+        // stops at the last.
+        card.connection.choose("claude", Choice { model: "claude-opus-5-6".into(), ..Default::default() });
+        for says in ["XHigh", "Max", "Max"] {
+            assert_eq!(said(&mut card, true), (format!("Claude Code | Opus 5.6 · {says}"), None));
+        }
+        assert_eq!((said(&mut card, false), ordered(&card).choice.effort), (("Claude Code | Opus 5.6 · XHigh".to_owned(), None), "xhigh".to_owned()));
+        // A plain Terminal has none.
+        card.agent.clear();
+        assert_eq!(said(&mut card, true).1, None);
     }
 
     #[test]

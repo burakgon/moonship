@@ -2605,7 +2605,12 @@ impl Viewer {
                         | Command::WordWrap
                         | Command::PreviousMessage
                         | Command::NextMessage
-                        | Command::AboutConversation => self.does_not_fit(view, command),
+                        | Command::AboutConversation
+                        | Command::ChooseModel
+                        | Command::LessEffort
+                        | Command::MoreEffort
+                        | Command::ChooseAccess
+                        | Command::NextAccess => self.does_not_fit(view, command),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),

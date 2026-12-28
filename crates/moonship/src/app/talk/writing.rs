@@ -424,6 +424,7 @@ impl Talk {
             full: self.full(),
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
+            level: self.level_shown(),
             over: self.line_room(),
         };
         let mut heading = None;
@@ -610,7 +611,8 @@ impl Talk {
                     if *press == Press::Model && let Some(held) = &self.held_by {
                         let account = if held.account.is_empty() { String::new() } else { format!(" · {}", held.account) };
                         let left = held.left.map_or_else(|| "-".to_owned(), |(left, tone)| format!("{left}% {}", format!("{tone:?}").to_lowercase()));
-                        said = format!("{said} | {} | {}{account} | {left}", shown("effort"), held.agent.title());
+                        let effort = self.level_shown().map_or_else(|| shown("effort"), |(level, _)| level.to_owned());
+                        said = format!("{said} | {effort} | {}{account} | {left}", held.agent.title());
                     }
                     said
                 }
@@ -632,6 +634,9 @@ impl Talk {
         }
         if let Some(why) = &self.composer.warning {
             let _ = writeln!(out, "talk-warning {} 0 0 0 0 {why}", self.terminal);
+        }
+        if let Some((level, out_still)) = self.level_shown() {
+            let _ = writeln!(out, "talk-level {} 0 0 0 0 {level}{}", self.terminal, if out_still { " | stands out" } else { "" });
         }
         self.describe_notices(out);
         if let Some(open) = &self.panel {
@@ -742,6 +747,7 @@ impl Talk {
             }
             "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" | "set-up" => {
                 if let Some(error) = error {
+                    self.level_refused(&key);
                     let what = if given.is_some() { "Your message was not sent: " } else { "" };
                     let on_the_card = format!("{what}{error}");
                     if given.is_some() {
@@ -1073,6 +1079,7 @@ impl Talk {
             self.composer.warning = Some(why);
             return false;
         }
+        self.settle_level(true);
         let text = self.composer.message();
         // An agent's own command never goes into a turn that runs: it is a
         // turn of its own and waits for it, as both peers have it.

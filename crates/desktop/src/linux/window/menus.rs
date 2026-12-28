@@ -66,6 +66,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         &[
             &["Resume a Conversation…", "Fork from the Last Answer", "Ask on the Side", "Continue with Another Agent…"],
             &["About This Conversation", "Previous Message", "Next Message"],
+            &["Choose Model…", "Less Effort", "More Effort", "Choose Access…", "Next Access"],
             &["Status", "Context", "MCP Servers", "Instructions", "Allowed Commands", "Sub-agents", "To-dos", "Review…"],
             &["Set Up Your Agents…"],
         ],
@@ -282,6 +283,7 @@ fn gdk_key_name(key: &str) -> Option<&str> {
         "\u{f72d}" => Some("Page_Down"),
         F11 => Some("F11"),
         "," => Some("comma"),
+        "." => Some("period"),
         "/" => Some("slash"),
         "+" => Some("plus"),
         "=" => Some("equal"),
@@ -341,6 +343,11 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("b", COMMAND) => ("b", CS | OPTION),
         ("b", COMMAND_OPTION) => return None,
         ("f", CONTROL_COMMAND) => (F11, 0),
+        // The list of models, beside the key of the browser's screenshot.
+        ("m", CONTROL_COMMAND) => (key, CS | OPTION),
+        // A level of effort less and more: Ctrl+Shift and a comma is Settings.
+        ("," | ".", CS) => (key, CONTROL | OPTION),
+        (".", COMMAND_SHIFT) => (key, CS),
         // The card that starts an agent: Ctrl+Shift+T is a plain new tab,
         // and with Alt it changes a conversation's form.
         ("t", CONTROL_COMMAND) => ("n", CS | OPTION),
@@ -1436,6 +1443,11 @@ mod tests {
         assert_eq!(accel("\r", COMMAND | SHIFT), "<Control><Shift>Return");
         assert_eq!(accel("\u{f702}", COMMAND | OPTION), "<Control><Shift>Left");
         assert_eq!(accel("\u{f702}", CONTROL | COMMAND), "<Shift><Alt>Left");
+        // The agent's model and effort, clear of Settings' comma.
+        assert_eq!(accel("m", CONTROL | COMMAND), "<Control><Shift><Alt>m");
+        assert_eq!(accel(",", CONTROL | SHIFT), "<Control><Alt>comma");
+        assert_eq!(accel(".", CONTROL | SHIFT), "<Control><Alt>period");
+        assert_eq!(accel(".", COMMAND | SHIFT), "<Control><Shift>period");
         // Keys the desktop keeps, or that only Chromium's commands use.
         assert_eq!(accel("m", COMMAND), "");
         assert_eq!(accel("=", CONTROL | COMMAND), "");

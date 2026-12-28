@@ -825,6 +825,22 @@ impl Viewer {
                             card.turn_details(&world, room);
                         }
                     }
+                    // The agent it starts with, from its picker, and how
+                    // hard that thinks. What it may do is chosen in its chat.
+                    Some(Command::ChooseModel) => {
+                        let room = self.page_room();
+                        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+                        if let (None, Some(card), Some(room)) = (&self.starting.folders, &mut self.starting.card, room) {
+                            let outcome = card.choose_agent(&world, room);
+                            self.new_work_outcome(view, outcome);
+                        }
+                    }
+                    Some(command @ (Command::LessEffort | Command::MoreEffort)) => {
+                        if let (None, Some(card)) = (&self.starting.folders, &mut self.starting.card) {
+                            card.step_effort(command == Command::MoreEffort);
+                        }
+                    }
+                    Some(command @ (Command::ChooseAccess | Command::NextAccess)) => self.does_not_fit(view, command),
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_some() => {}
                     // With nothing open there is only the window to close.
                     Some(Command::CloseTerminal) if self.starting.back.is_none() && self.nothing_behind() => self.close_empty(view),

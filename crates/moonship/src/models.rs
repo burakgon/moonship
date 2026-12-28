@@ -107,6 +107,22 @@ pub fn effort_label_of(agent: &str, level: &str) -> String {
     }
 }
 
+/// The level one step `up` or down leads to from `now`, of those a model has:
+/// none past the last of them. An agent may name them in any order; where one
+/// is not known here, theirs stands. Where it is not said which holds, the
+/// model's `own` does, else High, which most begin with, else the middle one.
+pub fn stepped(levels: &[String], now: &str, own: &str, up: bool) -> Option<String> {
+    let known = |level: &String| EFFORTS.iter().position(|effort| effort == level);
+    let mut levels: Vec<&String> = levels.iter().collect();
+    if levels.iter().all(|level| known(level).is_some()) {
+        levels.sort_by_key(|level| known(level));
+    }
+    let at = |level: &str| levels.iter().position(|of| *of == level);
+    let from = [now, own, "high"].into_iter().find_map(at).unwrap_or(levels.len() / 2);
+    let to = if up { from + 1 } else { from.checked_sub(1)? };
+    levels.get(to).map(|level| (*level).clone())
+}
+
 impl Model {
     fn valid(&self) -> bool {
         !self.id.is_empty()
@@ -474,6 +490,25 @@ mod tests {
         assert_eq!(decode(&sent).models, list);
         assert!(decode("sign-in").sign_in);
         assert!(decode("-flag\tBad\t\t\nok\tWords\tloud\tloud\n").models.is_empty());
+    }
+
+    #[test]
+    fn a_step_leads_to_the_next_level_and_stops_at_the_last() {
+        let levels = |said: &str| said.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let step = |said: &str, now: &str, own: &str, up: bool| stepped(&levels(said), now, own, up);
+        let claude = "low medium high xhigh max";
+        assert_eq!(step(claude, "medium", "", true).as_deref(), Some("high"));
+        assert_eq!(step(claude, "medium", "", false).as_deref(), Some("low"));
+        assert_eq!((step(claude, "max", "", true), step(claude, "low", "", false)), (None, None));
+        // The most first, as some agents name them; and names of their own.
+        assert_eq!(step("max high low", "high", "", true).as_deref(), Some("max"));
+        assert_eq!(step("brief deep endless", "deep", "", true).as_deref(), Some("endless"));
+        // Which holds is not said: the model's own does, or High, or the middle.
+        assert_eq!(step(claude, "", "medium", false).as_deref(), Some("low"));
+        assert_eq!(step(claude, "", "", true).as_deref(), Some("xhigh"));
+        assert_eq!(step("brief deep endless", "", "", false).as_deref(), Some("brief"));
+        // One level, or none, is nothing to step through.
+        assert_eq!((step("high", "high", "", true), stepped(&[], "", "", true), stepped(&[], "", "", false)), (None, None, None));
     }
 
     #[test]

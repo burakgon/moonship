@@ -4,7 +4,7 @@
 use super::pull_page::a_reply_begun;
 use super::send_key::set;
 use super::starting::{git, new_card, orbit, words};
-use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
+use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, held_values, open, play, press, takes_a_yes, waits_for, written};
 use super::*;
 use crate::made_up::{claude, claude_conversation, now};
 
@@ -43,6 +43,59 @@ fn said_so(host: &Client, id: &str, words: &str) -> bool {
 /// What the agent may do, as the chip under the field says it.
 fn access(app: &mut App) -> String {
     app.scene().lines().find(|line| line.starts_with("talk-dock access ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default()
+}
+
+/// What stands under the field is chosen with keys while one writes: two
+/// quick steps of the effort are one choice, which the chip says at once and
+/// for a moment after; the models open over their chip; and the next of what
+/// the agent may do is the one Shift+Tab goes to. On the page of new work
+/// the first opens its agents, and what is a chat's alone says so.
+#[test]
+fn keys_choose_the_model_its_effort_and_what_the_agent_may_do() {
+    const MODEL: &str = "command 268";
+    const LESS: &str = "command 269";
+    const MORE: &str = "command 270";
+    let host = Client::new();
+    orbit(&host);
+    let model = r#"{"id":"model","name":"Model","value":"opus","shown":"Opus 5.6","choices":[{"id":"opus","name":"Opus 5.6"},{"id":"sonnet","name":"Sonnet 5.6"}]}"#;
+    let effort = r#"{"id":"effort","name":"Effort","value":"low","shown":"Low","choices":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"},{"id":"max","name":"Max"}]}"#;
+    play(&host, &RESTS.replace(r#""options":["#, &format!(r#""options":[{model},{effort},"#)));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-dock model ");
+    until(|| access(&mut app).starts_with("Ask Before Edits"));
+    app.ask("commit Mend the parser");
+    let level = |app: &mut App| app.scene().lines().find(|line| line.starts_with("talk-level ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned());
+    app.ask(MORE);
+    app.ask(MORE);
+    until(|| level(&mut app).as_deref() == Some("High | stands out"));
+    // The agent has it, and the chip stands out no more.
+    until(|| level(&mut app).is_none());
+    app.ask(MODEL);
+    see(&mut app, "\nagent-picker fixed ");
+    until(|| held_values(&mut app, "effort") == ["Low", "Medium", "*High", "Max"]);
+    assert_eq!(held_values(&mut app, "model"), ["*Opus 5.6", "Sonnet 5.6"]);
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    // At the last one it stays, and stands out all the same.
+    for _ in 0..3 {
+        app.ask(MORE);
+    }
+    until(|| level(&mut app).as_deref() == Some("Max | stands out"));
+    app.ask(LESS);
+    until(|| level(&mut app).as_deref() == Some("High | stands out"));
+    app.ask("command 272");
+    until(|| access(&mut app).starts_with("Accept Edits"));
+    // What was written stands as it was.
+    assert_eq!(composer(&mut app), "Mend the parser");
+    new_card(&mut app);
+    app.ask(MODEL);
+    see(&mut app, "\nagent-picker choose ");
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    app.ask("command 271");
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.ends_with("Show a chat first.")));
+    assert!(app.scene().contains("new-workspace page "), "{}", app.scene());
 }
 
 /// Tab in an item sets it in under the one above it and the numbers go by

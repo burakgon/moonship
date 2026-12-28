@@ -279,7 +279,7 @@ A selection that goes with the next message as a quoted block, shown in the fiel
 _Avoid_: reference, mention
 
 **Access**:
-What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
+What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them, as **Next Access** does, and never lands on Full Access (ADR-0035).
 _Avoid_: permission mode, sandbox, YOLO
 
 **Drawing** (in a chat):

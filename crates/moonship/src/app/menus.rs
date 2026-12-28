@@ -171,6 +171,14 @@ pub enum Command {
     SubAgents = 265,
     AgentTodos = 266,
     AgentReview = 267,
+    /// Of the agent in front, in its chat or on the page of new work: the
+    /// list of models, a level of effort less or more, the list of what it
+    /// may do unasked, and the next of that (0.52).
+    ChooseModel = 268,
+    LessEffort = 269,
+    MoreEffort = 270,
+    ChooseAccess = 271,
+    NextAccess = 272,
     /// Of the chat in front (0.29): a new chat that goes on from its last
     /// answer, the same agent beside it for a question on the side, and
     /// another agent that continues it.
@@ -268,7 +276,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 145] = [
+    const ALL: [Command; 150] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -371,6 +379,11 @@ impl Command {
         Command::SubAgents,
         Command::AgentTodos,
         Command::AgentReview,
+        Command::ChooseModel,
+        Command::LessEffort,
+        Command::MoreEffort,
+        Command::ChooseAccess,
+        Command::NextAccess,
         Command::ForkConversation,
         Command::AskOnTheSide,
         Command::ContinueConversation,
@@ -480,6 +493,7 @@ impl Command {
             | Action5 | Action6 | Action7 | Action8 | Action9 => Reach::Front,
             OpenInEditor | OpenInMenu => Reach::Window,
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
+            ChooseModel | LessEffort | MoreEffort | ChooseAccess | NextAccess => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
             MarkDone | Snooze | Sleep | SleepQuiet | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | MarkUnread | NotificationSettings => Reach::Front,
             ScheduledTasks | NewScheduledTask => Reach::Front,
@@ -615,8 +629,14 @@ const APP_VIEW: Menu = view!(
     #[cfg(target_os = "macos")]
     Do("Import Cookies…", Command::ImportCookies as isize, "", 0),
     Separator,
-    // Under the heading "Agent" (`HEADINGS`), by the names the line
-    // above a chat's field gives them (0.30).
+    // Under the heading "Agent" (`HEADINGS`): what stands under its field,
+    // then its panels by the names the line above the field gives them (0.30).
+    // Shift+Tab in the field is the next access, a Terminal's own key.
+    Do("Choose Model…", Command::ChooseModel as isize, "m", CONTROL | COMMAND),
+    Do("Less Effort", Command::LessEffort as isize, ",", CONTROL | SHIFT),
+    Do("More Effort", Command::MoreEffort as isize, ".", CONTROL | SHIFT),
+    Do("Choose Access…", Command::ChooseAccess as isize, "", 0),
+    Do("Next Access", Command::NextAccess as isize, "", 0),
     Do("Status", Command::AgentStatus as isize, "", 0),
     Do("Context", Command::AgentContext as isize, "", 0),
     Do("MCP Servers", Command::McpServers as isize, "", 0),
@@ -634,7 +654,7 @@ const APP_VIEW: Menu = view!(
 
 /// Headings a menu shows over a command: what the items under it have in
 /// common (0.30, part `parity`).
-pub const HEADINGS: [(Command, &str); 1] = [(Command::AgentStatus, "Agent")];
+pub const HEADINGS: [(Command, &str); 1] = [(Command::ChooseModel, "Agent")];
 
 /// The heading over command `tag`, if a menu shows one.
 pub fn heading_over(tag: isize) -> Option<&'static str> {

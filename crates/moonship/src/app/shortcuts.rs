@@ -137,7 +137,7 @@ impl Chord {
         self.named().is_some() && !matches!(self.key.as_str(), " " | "\u{7f}" | "\u{f728}" | "\u{1b}")
             || function(&self.key) == Some(11)
             || self.key.len() == 1 && self.key.as_bytes()[0].is_ascii_alphanumeric()
-            || [",", "/", "+", "=", "-", "[", "]"].contains(&self.key.as_str())
+            || [",", ".", "/", "+", "=", "-", "[", "]"].contains(&self.key.as_str())
     }
 
     /// Whether the two are pressed the same on this computer.
