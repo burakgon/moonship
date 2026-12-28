@@ -59,6 +59,12 @@ pub enum High {
     Two,
 }
 
+/// How many rows a list with a band `band` points high under its field has
+/// room for in a window `high` points high.
+pub fn tabbed_rows(high: f64, band: f64) -> usize {
+    ((high - 16. - FIELD - band - 2. * PAD) / ROW).max(0.) as usize
+}
+
 /// Where a card of `height` points goes in a window: in the middle, a little
 /// below its top, and never over its edges.
 pub fn place(size: (usize, usize), scale: f64, height: i32) -> Rect {
@@ -162,6 +168,8 @@ pub struct Layout {
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
+    /// Where the card ends with the longest list it usually has.
+    deepest: i32,
     scale: f64,
 }
 
@@ -178,6 +186,23 @@ impl Picker {
     /// Starts on one of its rows: what holds now.
     pub fn on(at: usize) -> Self {
         Self { at, top: at.saturating_sub(2) as f64, ..Self::default() }
+    }
+
+    /// The row under the pointer.
+    pub fn hovered(&self) -> Option<usize> {
+        self.hover
+    }
+
+    /// The pointer went off it, to what its owner shows beside it.
+    pub fn left(&mut self) {
+        (self.hover, self.over_button) = (None, false);
+    }
+
+    /// The row Return takes of `count`: `names` tells one that only names
+    /// those under it, which is passed over.
+    pub fn taken(&self, count: usize, names: impl Fn(usize) -> bool) -> Option<usize> {
+        let at = self.at.min(count.checked_sub(1)?);
+        (at..count).find(|at| !names(*at)).or_else(|| (0..at).rev().find(|at| !names(*at)))
     }
 
     /// The row the user went to: none while the first is chosen as it came.
@@ -228,7 +253,7 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, band, list, rows, heads: vec![], fit: LIST, tops: None, button, button_off: false, empty: None, tallest, count, room: most, scale }
+        Layout { card, field, band, list, rows, heads: vec![], fit: LIST, tops: None, button, button_off: false, empty: None, tallest, count, room: most, deepest: tall.y + tall.height, scale }
     }
 
     /// Where everything goes for the rows found, as high as each is, where a
@@ -236,15 +261,15 @@ impl Picker {
     /// draws, as Search its tabs. As many rows as in any list, with the
     /// names over them where the window has room; the top stays where it is,
     /// and the list as tall as it began while it is gone through. No half
-    /// rows.
-    pub fn lay_out_tabbed(&self, size: (usize, usize), scale: f64, rows: &[High], band: f64) -> Layout {
+    /// rows. `spare` pixels under it stay free, for what its owner shows there.
+    pub fn lay_out_tabbed(&self, size: (usize, usize), scale: f64, rows: &[High], band: f64, spare: i32) -> Layout {
         let px = |n: f64| (n * scale).round() as i32;
         let (row, low, margin) = (px(ROW), px(TABBED.head), px(8.));
         let count = rows.len();
         let heads: Vec<usize> = (0..count).filter(|&at| rows[at] == High::Head).collect();
         let full = px(FIELD) + px(band) + 2 * px(PAD);
-        let tallest = ((size.1 as i32 - 2 * margin - full) / row).clamp(1, ROWS as i32) as usize;
-        let tall = place(size, scale, full + row * tallest as i32);
+        let tallest = ((size.1 as i32 - 2 * margin - full - spare) / row).clamp(1, ROWS as i32) as usize;
+        let tall = place(size, scale, full + row * tallest as i32 + spare);
         let mut tops = Vec::with_capacity(count + 1);
         tops.push(0);
         for (at, high) in rows.iter().enumerate() {
@@ -257,7 +282,7 @@ impl Picker {
         // The first rows and the names over them, down to the window's edge:
         // the name of a group with none of it in sight is left for later.
         let least = if rows.contains(&High::Two) { px(TALL) } else { row };
-        let deepest = (size.1 as i32 - margin - tall.y - full).max(low + least);
+        let deepest = (size.1 as i32 - margin - tall.y - full - spare).max(low + least);
         let mut first = 0;
         let mut taken = 0;
         while first < count && tops[first + 1] <= deepest && (heads.contains(&first) || taken < tallest) {
@@ -272,7 +297,8 @@ impl Picker {
         let field = Rect { height: px(FIELD), ..card };
         let band = Rect { y: field.y + field.height, height: px(band), ..card };
         let list = Rect { x: card.x + px(PAD), y: band.y + band.height + px(PAD), width: card.width - 2 * px(PAD), height: high };
-        let mut layout = Layout { card, field, band, list, rows: vec![], heads, fit: TABBED, tops: Some(tops), button: None, button_off: false, empty: None, tallest, count, room: 1, scale };
+        let longest = tall.y + full + row * tallest as i32;
+        let mut layout = Layout { card, field, band, list, rows: vec![], heads, fit: TABBED, tops: Some(tops), button: None, button_off: false, empty: None, tallest, count, room: 1, deepest: longest, scale };
         let top = self.top.clamp(0., layout.last_top() as f64).round() as usize;
         if let Some(tops) = &layout.tops {
             layout.rows = (top..count)
@@ -649,6 +675,11 @@ impl Layout {
         self
     }
 
+    /// Where the card ends with the longest list it usually has.
+    pub fn deepest(&self) -> i32 {
+        self.deepest
+    }
+
     /// The room under the field its owner draws in: none unless it was laid
     /// out with a band.
     pub fn band(&self) -> Rect {
@@ -790,7 +821,7 @@ mod tests {
             let px = |n: f64| (n * scale).round() as i32;
             let size = ((1280. * scale) as usize, (800. * scale) as usize);
             let picker = Picker::default();
-            let (plain, banded) = (picker.lay_out(size, scale, (3, usize::MAX), None), picker.lay_out_tabbed(size, scale, &[High::Row; 3], 40.));
+            let (plain, banded) = (picker.lay_out(size, scale, (3, usize::MAX), None), picker.lay_out_tabbed(size, scale, &[High::Row; 3], 40., 0));
             assert_eq!(plain.band().height, 0);
             let band = banded.band();
             // Right under the field, as wide as the card.
@@ -798,7 +829,7 @@ mod tests {
             assert_eq!(banded.rows[0].1.y - banded.card.y, plain.rows[0].1.y - plain.card.y + px(40.));
             assert_eq!(banded.card.height, plain.card.height + px(40.));
             // Fewer rows found: the top stays where it was.
-            assert_eq!(picker.lay_out_tabbed(size, scale, &[], 40.).card.y, banded.card.y);
+            assert_eq!(picker.lay_out_tabbed(size, scale, &[], 40., 0).card.y, banded.card.y);
         }
     }
 
@@ -812,7 +843,7 @@ mod tests {
                 let size = ((w * scale) as usize, (h * scale) as usize);
                 let px = |n: f64| (n * scale).round() as i32;
                 let mut picker = Picker::default();
-                let first = picker.lay_out_tabbed(size, scale, &rows, 40.);
+                let first = picker.lay_out_tabbed(size, scale, &rows, 40., 0);
                 // As many rows as any list has, the names over them besides
                 // where the window has room; never a name with none of its
                 // rows in sight.
@@ -822,9 +853,9 @@ mod tests {
                 assert!(first.card.y + first.card.height <= size.1 as i32, "{w}x{h}: {}", first.card);
                 // Down to the end a row at a time, then back up.
                 for by in std::iter::repeat_n(1, count).chain(std::iter::repeat_n(-1, count)) {
-                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
+                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40., 0);
                     picker.step(by, &layout);
-                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
+                    let layout = picker.lay_out_tabbed(size, scale, &rows, 40., 0);
                     // The card stays as it is while its rows go by.
                     assert_eq!((layout.card.y, layout.card.height), (first.card.y, first.card.height), "{w}x{h}");
                     let at = picker.chosen(&layout).unwrap();
@@ -841,10 +872,10 @@ mod tests {
                         assert_eq!(rect.height, px(match rows[*at] { High::Head => 26., High::Row => ROW, High::Two => 46. }), "{at} at {w}x{h}");
                     }
                 }
-                assert_eq!(picker.chosen(&picker.lay_out_tabbed(size, scale, &rows, 40.)), Some(1), "back at the first");
+                assert_eq!(picker.chosen(&picker.lay_out_tabbed(size, scale, &rows, 40., 0)), Some(1), "back at the first");
                 // Scrolled past its end, the last row is the last in sight.
                 picker.top = 1000.;
-                let layout = picker.lay_out_tabbed(size, scale, &rows, 40.);
+                let layout = picker.lay_out_tabbed(size, scale, &rows, 40., 0);
                 assert_eq!(layout.rows.last().unwrap().0, count - 1, "{w}x{h}");
             }
         }
@@ -856,7 +887,7 @@ mod tests {
         let item = |_: usize| Item { face: Face::Icon(Icon::Search), name: long.into(), aside: "You · Fix the flaky retry test".into(), end: "Running".into(), ink: None, state: None };
         for scale in [1., 1.5, 2.] {
             let px = |n: f64| (n * scale).round() as i32;
-            let layout = Picker::default().lay_out_tabbed(((560. * scale) as usize, (800. * scale) as usize), scale, &[High::Row, High::Two], 40.);
+            let layout = Picker::default().lay_out_tabbed(((560. * scale) as usize, (800. * scale) as usize), scale, &[High::Row, High::Two], 40., 0);
             let r = layout.rect(1).unwrap();
             let words = layout.words(r, &item(1));
             let (name, aside, end) = (words.name, words.aside.unwrap(), words.end.unwrap());
@@ -880,7 +911,7 @@ mod tests {
         for scale in [1., 2.] {
             let picker = Picker::default();
             let told = |width: f64| {
-                let layout = picker.lay_out_tabbed(((width * scale) as usize, (800. * scale) as usize), scale, &[High::Head, High::Row, High::Row, High::Row, High::Row], 40.);
+                let layout = picker.lay_out_tabbed(((width * scale) as usize, (800. * scale) as usize), scale, &[High::Head, High::Row, High::Row, High::Row, High::Row], 40., 0);
                 let tips: Vec<Option<String>> = layout.rows.iter().map(|(_, r)| layout.whole(f64::from(r.x + 40), f64::from(r.y + 4), item)).collect();
                 tips
             };

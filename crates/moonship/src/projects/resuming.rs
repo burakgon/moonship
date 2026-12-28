@@ -46,6 +46,25 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
     Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}],"agents":{}}}"#, searched.read, searched.of, told.join(","), agents.text()))
 }
 
+/// `projects conversation AGENT ID`: a look at one before it goes on: its
+/// first message and the last ones, the files changed in it, since when it
+/// goes, how much was said, the file its agent keeps it in, and the command
+/// that resumes it in any terminal of this computer.
+pub(super) fn look(mut stream: UnixStream, agent: &str, id: &str) -> Result<String, String> {
+    if !conversations::can_be(agent, id) {
+        return Err(NAME_ONE.into());
+    }
+    let now = conversations::moved::now(agent, id);
+    let id = now.as_deref().unwrap_or(id);
+    let others = homes(&mut stream)?;
+    let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
+    Ok(conversations::look::look(&found).json(&found, &others))
+}
+
+/// What is said of an agent whose conversations are not kept here, or of an
+/// id that is none.
+const NAME_ONE: &str = "Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.";
+
 /// `projects resume AGENT ID [chat [asleep]]`: the Terminal that has it, if
 /// one has it already, or a new one that resumes it, in its own folder. A
 /// chat known from its journal alone opens again as that chat, to be read
@@ -55,7 +74,7 @@ pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String
 /// looked up again, now.
 pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool, wakes: bool) -> Result<String, String> {
     if !conversations::can_be(agent, id) {
-        return Err("Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.".into());
+        return Err(NAME_ONE.into());
     }
     // One that went on in another folder as a copy is that copy.
     let now = conversations::moved::now(agent, id);

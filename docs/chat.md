@@ -351,6 +351,7 @@ step like any other. `usage_update` is its total, and its cost where that is in 
 `sqlite3`; OpenCode 2 keeps its own beside those of OpenCode 1 in `session_v2` and `session_message`, and both are
 read) with `"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `projects resume pi ID [chat]` and
 `projects resume opencode ID [chat]` open them as a chat or in a Terminal (`pi --session ID`, `opencode --session ID`).
+`projects conversation AGENT ID` looks into one of any agent before it goes on ([projects.md](projects.md#from-the-command-line)).
 
 What the agents of that table keep themselves is not read. A chat had here with one of them is listed and searched by
 its journal for as long as that is kept, 30 days after its tab closed, with `"journal":true` and the chat's own id.

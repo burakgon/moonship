@@ -76,7 +76,7 @@ pub const READERS: [Reader; 4] = [
     Reader { agent: "antigravity", shared: true, wanted: |_| true, said: antigravity_said },
 ];
 
-fn has(line: &[u8], what: &[u8]) -> bool {
+pub(super) fn has(line: &[u8], what: &[u8]) -> bool {
     line.windows(what.len()).any(|window| window == what)
 }
 
@@ -347,6 +347,19 @@ fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[
     searched
 }
 
+/// All that was said in a conversation of an agent that keeps every one in one
+/// file or in a database, or known from its journal: as far as that is read
+/// here.
+pub(super) fn all(c: &Conversation) -> Vec<Said> {
+    let talk = match c.agent {
+        _ if c.only_here() => None,
+        "opencode" => rows(c, &[], &mut opencode::Reading::default(), Instant::now() + FIRST).unwrap_or(None),
+        agent => READERS.iter().find(|reader| reader.agent == agent).and_then(|reader| lines(reader, &c.file)),
+    };
+    let ours = c.journal.as_deref().and_then(journal);
+    joined(&c.id, talk.as_deref(), ours.as_deref()).into_iter().map(|message| message.said.clone()).collect()
+}
+
 /// The messages of conversation `id`: of those its agent's file has, which
 /// may be of others too, and of the journal of its chat, where there is one.
 /// What a person typed in the chat is in both.
@@ -483,6 +496,12 @@ fn hit(said: &Said, at: usize, words: &Words) -> Option<Hit> {
     let (line, spots) = if said.you { (line.to_owned(), spots) } else { unsigned(line, spots) };
     let (line, spots) = cut(&line, &spots);
     Some(Hit { you: said.you, at, line, spots })
+}
+
+/// A line of a conversation without the signs of bold, of code and of a
+/// heading, for a place that draws none of them.
+pub(crate) fn plain(line: &str) -> String {
+    unsigned(line, Vec::new()).0
 }
 
 /// An agent's line without the signs of bold, of code and of a heading: a

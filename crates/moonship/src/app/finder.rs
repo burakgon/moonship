@@ -18,7 +18,9 @@ use super::{
 use super::conversations::{Conversation, Conversations};
 use super::looked;
 mod gathered;
+pub mod look;
 use gathered::Gathered;
+use look::Looks;
 use super::said::{Place, Saying};
 use super::servers::Servers;
 use crate::bridge::preview::Server;
@@ -427,6 +429,10 @@ pub struct Finder {
     slow: bool,
     /// The part of the row of tabs under the pointer.
     hover: Option<Spot>,
+    /// The look at the conversation of the row gone to; and whether it was
+    /// the pointer that went there last, and no key.
+    looks: Looks,
+    pointed: bool,
 }
 
 /// How long what was asked for may take, from the last letter typed, before
@@ -626,6 +632,8 @@ impl Finder {
             waited: None,
             slow: false,
             hover: None,
+            looks: Looks::default(),
+            pointed: false,
         };
         this.find();
         this
@@ -699,9 +707,12 @@ impl Finder {
         }
     }
 
-    /// Looks whether what was asked for takes long by now: whether that is
-    /// news. A quick answer says nothing on its way.
+    /// Looks whether what was asked for takes long by now, and at the
+    /// conversation gone to: whether either is news. A quick answer says
+    /// nothing on its way.
     pub fn tend_waiting(&mut self, view: View) -> bool {
+        self.aim(view);
+        let looked = self.looks.tend(view);
         if !self.waits() {
             self.waited = None;
         } else if self.waited.is_none() {
@@ -709,7 +720,41 @@ impl Finder {
             view.waker().wake_after(PATIENCE);
         }
         let slow = self.waited.is_some_and(|at| at.elapsed() >= PATIENCE);
-        std::mem::replace(&mut self.slow, slow) != slow
+        std::mem::replace(&mut self.slow, slow) != slow || looked
+    }
+
+    /// Looks at the conversation of the row under the pointer, else of the
+    /// one chosen; at none where that row is another kind. The pointer that
+    /// leaves the list, as for the card itself, leaves it as it is.
+    fn aim(&mut self, view: View) {
+        let row = match self.list.hovered() {
+            Some(at) => Some(at),
+            None if self.pointed && self.looks.any() => return,
+            None => self.list.taken(self.rows.len(), |at| matches!(self.rows[at], Row::Head(_) | Row::Computer(_))),
+        };
+        let goal = row.and_then(|at| match self.rows.get(at)? {
+            Row::Conversation(talk) => Some(&self.talks.get(*talk)?.goal),
+            Row::Said(hit) => Some(&self.hits.get(*hit)?.goal),
+            _ => None,
+        });
+        let of = goal.and_then(|goal| match goal {
+            Goal::Resume(route, conversation, _) | Goal::Said(route, conversation, _) => Some((route, conversation)),
+            _ => None,
+        });
+        let front = self.conversations.front().map(|of| &of.route).or_else(|| self.said.first().map(Saying::route));
+        self.looks.at(view, of, || {
+            let Some((route, c)) = of else { return String::new() };
+            let computer = route.name();
+            let mut place = vec![self.belongs.whose(computer, c), self.belongs.project(computer, &c.folder)];
+            place.extend(branch_told(&c.branch));
+            place.extend(front.is_none_or(|front| !front.same(route)).then(|| called(computer)));
+            place.join(" · ")
+        });
+    }
+
+    /// Where the look goes, beside the list or under it.
+    fn look_at(&self, layout: &super::picker::Layout, size: (usize, usize), scale: f64) -> Option<look::Spot> {
+        self.looks.any().then(|| look::place(layout.card, layout.deepest(), size, scale)).flatten()
     }
 
     /// Shows the tab, the first row chosen: whether it is another.
@@ -718,7 +763,7 @@ impl Finder {
             return false;
         }
         self.scope = scope;
-        self.hover = None;
+        (self.hover, self.pointed) = (None, false);
         self.list.reset();
         self.settle_talks();
         self.find();
@@ -961,9 +1006,9 @@ impl Finder {
             // Of the project in front it says that nowhere, nor of the
             // computer in front.
             let mut beside = vec![agent];
-            beside.extend(Some(project).filter(|_| at >= order.here));
+            beside.extend((at >= order.here).then_some(project));
             beside.extend(branch_told(&c.branch));
-            beside.extend(Some(called(computer)).filter(|_| *of > 0));
+            beside.extend((*of > 0).then(|| called(computer)));
             let mut place = beside.join(" ");
             if at < order.here {
                 place = format!("{place} {project}");
@@ -1194,7 +1239,8 @@ impl Finder {
         let rows: Vec<High> = self.rows.iter().map(high).collect();
         // The tabs under the field; nothing found is said as the window's
         // one empty state, or with what was searched under it.
-        self.list.lay_out_tabbed(size, scale, &rows, TABS_HIGH).with_empty(Icon::Search).with_told(&self.note(), &self.below(), size.1)
+        let spare = if self.scope == Scope::Conversations { look::spare(size, scale) } else { 0 };
+        self.list.lay_out_tabbed(size, scale, &rows, TABS_HIGH, spare).with_empty(Icon::Search).with_told(&self.note(), &self.below(), size.1)
     }
 
     /// Whether a key pressed does this here, as the table of each place's
@@ -1209,6 +1255,23 @@ impl Finder {
         // The row of tabs: a tab, the tabs with no room, and where
         // conversations are looked for.
         let tabs = self.tabs_laid(&layout, scale);
+        // A press on the look is none beside the card, which closes it.
+        let look = self.look_at(&layout, size, scale).and_then(|spot| self.looks.rect(spot, scale));
+        match event {
+            Event::Mouse(mouse) if look.is_some_and(|look| look.contains(mouse.x, mouse.y)) && mouse.kind != MouseKind::Up => {
+                if mouse.kind == MouseKind::Moved {
+                    desktop::window::set_pointer(desktop::window::Pointer::Arrow);
+                    view.tool_tip(None);
+                    self.hover = None;
+                    self.list.left();
+                }
+                return Outcome::Stay;
+            }
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Moved => self.pointed |= layout.row_at(mouse.x, mouse.y).is_some(),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.pointed = false,
+            Event::Text(_) | Event::Paste(_) => self.pointed = false,
+            _ => {}
+        }
         let mut chosen = None;
         match event {
             Event::Mouse(mouse) => {
@@ -1572,6 +1635,9 @@ impl Finder {
             }
         }
         self.draw_tabs(&layout, theme, &mut p);
+        if let Some(spot) = self.look_at(&layout, size, scale) {
+            self.looks.draw(spot, scale, theme, marks);
+        }
         caret
     }
 
@@ -1750,7 +1816,8 @@ impl Finder {
                 row.push_str(&format!("search-chip {} {rect}{on}\n", if here { "here" } else { "everything" }));
             }
         }
-        format!("search {} {}\n{note}{row}{}", self.scope.word(), layout.card, self.list.describe(&layout, |at| self.item(at, None)))
+        let look = self.look_at(&layout, size, scale).map_or(String::new(), |spot| self.looks.describe(spot, scale));
+        format!("search {} {}\n{note}{row}{look}{}", self.scope.word(), layout.card, self.list.describe(&layout, |at| self.item(at, None)))
     }
 }
 
@@ -2165,6 +2232,8 @@ mod tests {
             waited: None,
             slow: false,
             hover: None,
+            looks: Looks::default(),
+            pointed: false,
         };
         this.list.text = super::super::text_field::TextField::new(typed.into(), false);
         this.find();

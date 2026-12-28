@@ -9,6 +9,7 @@ pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
 mod journals;
+pub mod look;
 pub mod moved;
 mod opencode;
 mod pi;

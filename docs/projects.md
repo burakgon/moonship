@@ -759,6 +759,13 @@ until you type.
 - One that runs outside Moonship, in another terminal or app, says
   **Running**. It is resumed once it has ended there.
 
+Before one goes on, you can look into it. Stay on its row for a moment, with
+the arrow keys or the pointer, and a card beside the list says what it was
+about: your first message and your last one, the last answer, the files that
+were changed in it, when it was begun and last used, and how many messages it
+has. In a window with no room beside the list, the card stands under it.
+Nothing is started for it.
+
 What you said to Gemini CLI, Qwen Code, Auggie, Kimi, Cline or Droid in a
 terminal is neither listed nor found: of these, Moonship has only its own
 record of the chats you had here, and that goes 30 days after a chat's tab
@@ -1034,7 +1041,9 @@ moonship projects remove FOLDER [--look | KEY]
   two from 0.29) and `used` is in milliseconds
   since 1970. `"chat":true` is on one that can go on as a chat there,
   `"running":true` on one that a program has open, and
-  `"terminal"` on one open in a Terminal there. `"journal":true` is on a chat
+  `"terminal"` on one open in a Terminal there. `"branch"` (from 0.51) is the
+  branch it was on, where its agent wrote that down, as Claude Code and Codex
+  do. `"journal":true` is on a chat
   known only from Moonship's own journal of it (`gemini`, `qwen`, `auggie`,
   `kimi`, `cline`, `droid`): its `id` is the chat's, and it opens as a chat
   alone.
@@ -1053,6 +1062,19 @@ moonship projects remove FOLDER [--look | KEY]
   `"needs":"sqlite3"` could not be read for want of it, and of one with
   `"chats":true` only the chats had here are. A computer whose answer has no
   `agents` looks through those of Claude Code, Codex and Antigravity alone.
+- `conversation AGENT ID` (from 0.51) is a look at one of them before it goes
+  on: `{"version":1,"first":"…","last":[{"you":true,"text":"…"}],"files":["src/feed.rs"],"changed":7,"said":[12,31],"began":MS,"record":"PATH","resume":"cd … && claude --resume ID"}`.
+  `first` is the person's first message, `last` holds the last four messages in
+  their order, whoever said them, each of at most 6,000 bytes. `files` are those
+  changed last, at most 40 of the `changed`, the newest first, within its
+  folder as from there: Claude Code, Codex and Pi write down what they changed,
+  and a chat's journal does for the others. `said` counts the person's messages
+  and the agent's. It is left out of one whose file is larger than 64 MB, of
+  which only the beginning and the end are read. `began` is in milliseconds
+  since 1970. `record` is the file its agent keeps it in, where that file is of
+  this conversation alone, and `resume` the command that goes on with it in any
+  terminal of that computer, in its folder and with the folder of the profile
+  that keeps it.
 - `resume` opens a conversation in its own folder with its agent's own
   command, or as a chat with `chat`, and answers the Terminal as `open` does,
   with `"open":true` where it was open already. It refuses one that runs

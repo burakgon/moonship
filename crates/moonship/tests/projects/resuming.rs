@@ -356,6 +356,28 @@ fn what_was_said_is_found_whoever_the_agent_was_and_no_conversation_twice() {
     assert!(host.ok(&["projects", "conversations", "--with", "backoff"]).ends_with(r#"{"name":"antigravity","title":"Antigravity"},{"name":"gemini","title":"Gemini CLI","chats":true}]}"#));
 }
 
+#[test]
+fn a_look_at_one_tells_its_first_and_last_words_and_how_it_is_resumed_anywhere() {
+    let host = Host::new();
+    let orbit = host.0.join("Orbit");
+    fs::create_dir(&orbit).unwrap();
+    let orbit = orbit.to_str().unwrap();
+    claude_conversation(&host.0, orbit, ONE, "Which backoff for the bridge?", "The bridge", 1_797_000_900_000);
+    let answer = host.ok(&["projects", "conversation", "claude", ONE]);
+    let expected = format!(r#"{{"version":1,"first":"Which backoff for the bridge?","last":[{{"you":true,"text":"Which backoff for the bridge?"}},{{"you":false,"text":"Done."}}],"files":[],"changed":0,"said":[1,1],"began":1797501600000,"record":""#);
+    assert!(answer.starts_with(&expected), "{answer}");
+    assert!(answer.contains(&format!(r#"{ONE}.jsonl","resume":"cd "#)) && answer.ends_with(&format!(r#"Orbit && claude --resume {ONE}"}}"#)), "{answer}");
+    // One of another computer is read there.
+    let here = Host::new();
+    here.bridge_to(&host);
+    assert_eq!(here.ok(&["--on", "studio", "projects", "conversation", "claude", ONE]), answer);
+    // None that is not there, and nothing that is no id of one.
+    assert_eq!(host.fails(&["projects", "conversation", "claude", TWO]), "moonship: That conversation is no longer there.\n");
+    assert!(host.fails(&["projects", "conversation", "claude", "../../secrets"]).starts_with("moonship: Name claude, codex"));
+    // It is only read.
+    assert!(started(&host.0).is_empty());
+}
+
 /// A large database of OpenCode's, or a cold disk, can take longer to list
 /// than an ask reads for: what is listed is read all the same, at once.
 #[test]

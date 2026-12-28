@@ -333,6 +333,70 @@ fn the_conversations_of_every_computer_are_in_one_list_and_each_goes_on_on_its_o
     assert_eq!(started(&pair.there.0).lines().count(), 1, "{}", started(&pair.there.0));
 }
 
+/// What the card of the look says, a line each, under where it stands.
+fn look(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let place = scene.lines().filter_map(|line| line.strip_prefix("look ")).filter_map(|line| line.rsplit(' ').next());
+    let lines = scene.lines().filter_map(|line| line.strip_prefix("look-line ")).filter_map(|line| line.splitn(5, ' ').nth(4));
+    place.chain(lines).map(str::to_owned).collect()
+}
+
+#[test]
+fn a_look_at_the_one_gone_to_says_what_it_was_about_before_it_goes_on() {
+    let pair = Pair::new();
+    let (orbit, ..) = made_up(&pair.here);
+    let path = folder(&pair.there, "Field");
+    claude_conversation(&pair.there.0, &path, HELD, "Draw the map", "Draw the map", now() - 60 * MINUTE);
+    // More was said in the first, and a file was changed in it.
+    let more = [
+        format!(r#"{{"type":"assistant","cwd":{orbit:?},"message":{{"role":"assistant","content":[{{"type":"text","text":"The **timer** was too short."}},{{"type":"tool_use","id":"t1","name":"Edit","input":{{"file_path":"{orbit}/src/bridge.rs"}}}}]}}}}"#),
+        format!(r#"{{"type":"user","cwd":{orbit:?},"message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"t1","content":"ok"}}]}}}}"#),
+        format!(r#"{{"type":"user","cwd":{orbit:?},"message":{{"role":"user","content":"And the other one?"}}}}"#),
+    ];
+    let folder_name: String = orbit.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let file = pair.here.0.join(".claude/projects").join(folder_name).join(format!("{ONE}.jsonl"));
+    let had = fs::read_to_string(&file).unwrap();
+    fs::write(&file, had + &more.join("\n") + "\n").unwrap();
+    let mut app = window(&pair.here);
+    until(|| app.row("studio.Field").is_none() && app.scene().contains("computer-way studio online"));
+    app.ask("command 83");
+    listed(&mut app, 6);
+    // The one chosen as the list opens.
+    until(|| look(&mut app).iter().any(|line| line == "Changed Files"));
+    let says = look(&mut app);
+    assert_eq!(says[..3], ["beside", "Flaky bridge test", "Claude Code · Orbit"], "{says:#?}");
+    let after = |name: &str| says.iter().position(|line| line == name).map(|at| says[at + 1].as_str());
+    assert_eq!((after("First Message"), after("Last Answer")), (Some("Fix the flaky bridge test"), Some("The timer was too short.")), "{says:#?}");
+    assert_eq!((after("Your Last Message"), after("Changed Files")), (Some("And the other one?"), Some("src/bridge.rs")), "{says:#?}");
+    assert!(says[3].starts_with("Began ") && says[3..].join(" ").contains("4 messages"), "{says:#?}");
+    maybe_save_frame(&mut app, &pair.here.0, "look-beside");
+    // The one under the pointer, on its own computer; and it stays once the
+    // pointer is on the card, where a press does nothing.
+    let at = app.scene().lines().find(|line| line.starts_with("pick ") && line.contains("Draw the map")).unwrap().to_owned();
+    let n: Vec<i32> = at.split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("mouse move 0 {} {}", n[0] + n[2] / 2, n[1] + n[3] / 2));
+    until(|| look(&mut app).iter().any(|line| line == "Done."));
+    assert_eq!(look(&mut app)[1..3], ["Draw the map", "Claude Code · Field · studio"]);
+    let [x, y, w, h] = rect_of(&app.scene(), "look ");
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    app.ask(&format!("mouse down 0 {} {}", x + w / 2, y + h / 2));
+    app.ask(&format!("mouse up 0 {} {}", x + w / 2, y + h / 2));
+    assert_eq!(look(&mut app)[1], "Draw the map");
+    // A key goes on from the row chosen.
+    send_key(&mut app, DOWN, 0);
+    until(|| look(&mut app).get(1).is_some_and(|line| line == "Rename the socket"));
+    // Where there is no room beside the list it is under it; a row that is
+    // no conversation has none.
+    app.ask("resize 900 640");
+    until(|| look(&mut app).first().is_some_and(|place| place == "under"));
+    maybe_save_frame(&mut app, &pair.here.0, "look-under");
+    send_key(&mut app, ESCAPE, 0);
+    app.ask("resize 1280 860");
+    app.search("");
+    until(|| !app.picks().is_empty());
+    assert_eq!(look(&mut app), [""; 0]);
+}
+
 #[test]
 fn another_computer_lists_and_resumes_its_own_and_an_earlier_one_says_to_update() {
     let pair = Pair::new();

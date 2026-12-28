@@ -572,3 +572,164 @@ fn a_conversation_is_told_with_where_it_is_open() {
     assert_eq!(command("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1"), Some(vec!["opencode".into(), "--session".into(), "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1".into()]));
     assert_eq!(command("gemini", ONE), None);
 }
+
+/// What a look at the only conversation `agent` keeps in `home` tells.
+fn looked(name: &str, home: &Path) -> look::Look {
+    look::look(&read(name, home)[0])
+}
+
+/// Who said each of the last messages, and what.
+fn last(look: &look::Look) -> Vec<(bool, &str)> {
+    look.last.iter().map(|said| (said.you, said.text.as_str())).collect()
+}
+
+/// Claude Code's answer, with what it does beside it.
+fn answered(cwd: &str, words: &str, steps: &[(&str, &str, &str)]) -> String {
+    let steps: String = steps.iter().map(|(id, tool, input)| format!(r#",{{"type":"tool_use","id":"{id}","name":"{tool}","input":{input}}}"#)).collect();
+    record("assistant", cwd, &format!(r#","message":{{"role":"assistant","content":[{{"type":"text","text":{}}}{steps}]}},"timestamp":"2026-12-20T03:40:00.000Z""#, quoted(words)))
+}
+
+/// What a tool gave back.
+fn gave(cwd: &str, id: &str, more: &str) -> String {
+    record("user", cwd, &format!(r#","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{id}","content":"x"{more}}}]}}"#))
+}
+
+#[test]
+fn a_look_at_one_of_claude_codes_tells_its_first_and_last_messages_and_the_files_it_changed() {
+    let home = Home::new("look-claude");
+    let orbit = home.folder("Orbit");
+    let file = |name: &str| format!(r#"{{"file_path":{}}}"#, quoted(&format!("{orbit}/{name}")));
+    home.claude(&orbit, ONE, &[
+        record("user", &orbit, r#","message":{"role":"user","content":"Mend the parser\nIt drops the last row"},"timestamp":"2026-12-20T03:37:45.120Z""#),
+        answered(&orbit, "I look for it.", &[("t1", "Read", &file("src/read_only.rs")), ("t2", "Edit", &file("src/parse.rs"))]),
+        gave(&orbit, "t2", ""),
+        person(&orbit, "go on"),
+        // One was refused, one is made in another folder, one by a sub-agent.
+        answered(&orbit, "Now its tests.", &[("t3", "Write", &file("tests/rows.rs")), ("t4", "Write", r#"{"file_path":"/etc/hosts"}"#), ("t5", "NotebookEdit", r#"{"notebook_path":"/w/plot.ipynb"}"#), ("t6", "MultiEdit", &file("src/parse.rs"))]),
+        gave(&orbit, "t4", r#","is_error":true"#),
+        answered(&orbit, "A sub-agent's words", &[("t7", "Write", &file("by_another.rs"))]).replace(r#""isSidechain":false"#, r#""isSidechain":true"#),
+        person(&orbit, "go on"),
+        person(&orbit, "<command-name>/compact</command-name>"),
+        answered(&orbit, "All rows are read.\n\n::moonship-visual{file=\"rows-7c1e.html\" title=\"Rows\"}", &[]),
+    ]);
+    let look = looked("claude", &home.0.join("claude"));
+    assert_eq!(look.first, "Mend the parser\nIt drops the last row");
+    // The same words said twice are two messages.
+    assert_eq!(last(&look), [(true, "go on"), (false, "Now its tests."), (true, "go on"), (false, "All rows are read.\n\n[Page: Rows]")]);
+    assert_eq!(look.said, Some((3, 3)));
+    assert_eq!(look.began, 1_797_737_865_000);
+    // The one changed last is first, each once, from its own folder.
+    assert_eq!((look.files.iter().map(String::as_str).collect::<Vec<_>>(), look.changed), (vec!["src/parse.rs", "/w/plot.ipynb", "tests/rows.rs"], 3));
+}
+
+#[test]
+fn a_look_at_one_of_codexs_has_each_message_once_and_the_files_of_the_patches_that_went_in() {
+    let home = Home::new("look-codex");
+    let orbit = home.folder("Orbit");
+    let event = |kind: &str, words: &str| format!(r#"{{"timestamp":"2026-12-20T03:37:45Z","type":"event_msg","payload":{{"type":"{kind}","message":{}}}}}"#, quoted(words));
+    let sent = |role: &str, part: &str, words: &str| format!(r#"{{"type":"response_item","payload":{{"type":"message","role":"{role}","content":[{{"type":"{part}","text":{}}}]}}}}"#, quoted(words));
+    let patch = |call: &str, files: &[&str]| {
+        let body = files.iter().map(|file| format!("*** Update File: {file}\n@@\n-a\n+b\n")).collect::<String>();
+        format!(r#"{{"type":"response_item","payload":{{"type":"custom_tool_call","call_id":"{call}","name":"apply_patch","input":{}}}}}"#, quoted(&format!("*** Begin Patch\n{body}*** End Patch")))
+    };
+    let came = |call: &str, words: &str| format!(r#"{{"type":"response_item","payload":{{"type":"custom_tool_call_output","call_id":"{call}","output":{}}}}}"#, quoted(words));
+    let lines = [
+        format!(r#"{{"timestamp":"2026-12-20T03:37:44Z","type":"session_meta","payload":{{"id":"{ONE}","cwd":{}}}}}"#, quoted(&orbit)),
+        sent("user", "input_text", "<environment_context>x</environment_context>"),
+        sent("user", "input_text", "Mend the parser"),
+        event("user_message", "Mend the parser"),
+        patch("c1", &["src/parse.rs", "src/rows.rs"]),
+        came("c1", "Exit code: 0\nSuccess. Updated the following files:\nM src/parse.rs"),
+        patch("c2", &["src/refused.rs"]),
+        came("c2", "patch rejected by user"),
+        event("agent_message", "Done."),
+        sent("assistant", "output_text", "Done."),
+        event("user_message", "yes"),
+        event("agent_message", "Done."),
+    ];
+    let file = home.write("rollout.jsonl", &(lines.join("\n") + "\n"));
+    let one = Conversation { agent: "codex", id: ONE.into(), title: "T".into(), folder: orbit.clone(), branch: String::new(), used: 5, running: false, profile: String::new(), file, journal: None };
+    let look = look::look(&one);
+    assert_eq!((look.first.as_str(), look.said), ("Mend the parser", Some((2, 2))));
+    assert_eq!(last(&look), [(true, "Mend the parser"), (false, "Done."), (true, "yes"), (false, "Done.")]);
+    assert_eq!((look.files, look.began), (vec!["src/rows.rs".to_owned(), "src/parse.rs".to_owned()], 1_797_737_864_000));
+}
+
+#[test]
+fn a_look_at_one_of_pis_and_at_a_chat_that_no_agent_lists() {
+    let home = Home::new("look-others");
+    let orbit = home.folder("Orbit");
+    let message = |role: &str, more: &str| format!(r#"{{"type":"message","id":"a","timestamp":"2026-12-20T03:37:45Z","message":{{"role":"{role}",{more}}}}}"#);
+    let lines = [
+        message("user", r#""content":[{"type":"text","text":"Which one?"}]"#),
+        message("assistant", r#""content":[{"type":"text","text":"This one."},{"type":"toolCall","id":"p1","name":"edit","arguments":{"path":"src/one.rs"}},{"type":"toolCall","id":"p2","name":"write","arguments":{"path":"src/two.rs"}},{"type":"toolCall","id":"p3","name":"read","arguments":{"path":"src/three.rs"}}]"#),
+        message("toolResult", r#""toolCallId":"p1","isError":true,"content":[]"#),
+        message("toolResult", r#""toolCallId":"p2","isError":false,"content":[]"#),
+    ];
+    let file = home.write("pi.jsonl", &(lines.join("\n") + "\n"));
+    let one = Conversation { agent: "pi", id: ONE.into(), title: "T".into(), folder: orbit.clone(), branch: String::new(), used: 5, running: false, profile: String::new(), file, journal: None };
+    let look = look::look(&one);
+    assert_eq!((last(&look), look.said), (vec![(true, "Which one?"), (false, "This one.")], Some((1, 1))));
+    assert_eq!((look.files.as_slice(), look.changed), (["src/two.rs".to_owned()].as_slice(), 1));
+    // Of a chat known from its journal alone: its edits that went in.
+    let chat = format!("{:032x}", 1);
+    let path = journal(&home, &chat, J::obj().with("agent", "gemini").with("folder", orbit.as_str()), &[
+        r#"{"id":"u1","kind":"user","at":1,"text":"Hello there","state":"sent"}"#,
+        r#"{"id":"s1","kind":"step","at":2,"verb":"edit","title":"Editing","what":"src/a.rs","state":"doing"}"#,
+        r#"{"id":"s1","kind":"step","at":2,"verb":"edit","title":"Edited","what":"src/a.rs, src/b.rs","state":"done"}"#,
+        r#"{"id":"s2","kind":"step","at":3,"verb":"edit","title":"Edit","what":"src/c.rs","state":"refused"}"#,
+        r#"{"id":"s3","kind":"step","at":4,"verb":"run","title":"Ran","what":"make","state":"done"}"#,
+        r#"{"id":"t1","kind":"text","at":5,"text":"All is there."}"#,
+    ], 9_000);
+    let known = Conversation { agent: "gemini", id: chat, title: "T".into(), folder: orbit, branch: String::new(), used: 9_000, running: false, profile: String::new(), file: PathBuf::new(), journal: Some(path.clone()) };
+    let look = look::look(&known);
+    assert_eq!((last(&look), look.said, look.began), (vec![(true, "Hello there"), (false, "All is there.")], Some((1, 1)), 5));
+    assert_eq!(look.files, ["src/b.rs", "src/a.rs"]);
+    // It is that file's alone, and no program resumes it in a terminal.
+    assert_eq!((look::record(&known), look::resume(&known, &[])), (Some(path.as_path()), None));
+}
+
+#[test]
+fn a_look_at_a_very_large_one_reads_its_two_ends_and_counts_nothing() {
+    let home = Home::new("look-large");
+    let orbit = home.folder("Orbit");
+    let path = home.claude(&orbit, ONE, &[person(&orbit, "Profile the renderer")]);
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len(300 << 20).unwrap();
+    file.seek(SeekFrom::Start(100 << 20)).unwrap();
+    writeln!(file, "\n{}", person(&orbit, "In the middle of it")).unwrap();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "\n{}", answered(&orbit, "The glyphs take most of it.", &[("t1", "Edit", &format!(r#"{{"file_path":"{orbit}/glyphs.rs"}}"#))])).unwrap();
+    let look = looked("claude", &home.0.join("claude"));
+    assert_eq!((look.first.as_str(), last(&look), look.said), ("Profile the renderer", vec![(true, "Profile the renderer"), (false, "The glyphs take most of it.")], None));
+    assert_eq!(look.files, ["glyphs.rs"]);
+}
+
+#[test]
+fn a_look_says_the_command_that_resumes_it_in_any_terminal_and_the_file_that_is_its_own() {
+    let home = Home::new("look-resume");
+    let place = "/w/Ayşe's orbit";
+    let one = |agent: &'static str, id: &str, profile: &str| Conversation { agent, id: id.into(), title: "T".into(), folder: place.into(), branch: String::new(), used: 5, running: false, profile: profile.into(), file: home.0.join("file"), journal: None };
+    let other = |profile: &str, agent: &str, folder: &str| Elsewhere { profile: profile.into(), agent: agent.into(), folder: folder.into() };
+    let others = [other("claude@work", "claude", "/w/of work"), other("codex@work", "codex", "/w/codex"), other("pi@work", "pi", "/w/pi")];
+    let line = |c: &Conversation| look::resume(c, &others);
+    let there = r"cd '/w/Ayşe'\''s orbit' && ";
+    assert_eq!(line(&one("claude", ONE, "")), Some(format!("{there}claude --resume {ONE}")));
+    assert_eq!(line(&one("claude", ONE, "claude@work")), Some(format!("{there}CLAUDE_CONFIG_DIR='/w/of work' claude --resume {ONE}")));
+    assert_eq!(line(&one("codex", ONE, "codex@work")), Some(format!("{there}CODEX_HOME=/w/codex codex resume {ONE}")));
+    assert_eq!(line(&one("pi", ONE, "pi@work")), Some(format!("{there}PI_CODING_AGENT_DIR=/w/pi pi --session {ONE}")));
+    // Of a profile that is there no more nothing is said that would resume
+    // another.
+    assert_eq!(line(&one("claude", ONE, "claude@gone")), None);
+    // The file is told where it is that conversation's alone.
+    let mine = |c: &Conversation| look::record(c).map(Path::to_owned);
+    assert_eq!((mine(&one("claude", ONE, "")), mine(&one("antigravity", ONE, "")), mine(&one("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1", ""))), (Some(home.0.join("file")), None, None));
+    let look = look::Look { first: "Say \"hi\"".into(), last: vec![said::Said { you: false, text: "Hi".into(), of: String::new() }], said: Some((1, 1)), began: 7, files: vec!["a.rs".into()], changed: 41 };
+    assert_eq!(
+        look.json(&one("claude", ONE, ""), &others),
+        format!(r#"{{"version":1,"agent":"claude","id":"{ONE}","title":"T","first":"Say \"hi\"","last":[{{"you":false,"text":"Hi"}}],"files":["a.rs"],"changed":41,"said":[1,1],"began":7,"record":{},"resume":{}}}"#, quoted(home.0.join("file").to_str().unwrap()), quoted(&format!("{there}claude --resume {ONE}")))
+    );
+    // Of nothing said, nothing is told but where it is.
+    let nothing = format!(r#"{{"version":1,"agent":"antigravity","id":"{ONE}","title":"T","first":"","last":[],"files":[],"changed":0}}"#);
+    assert_eq!(look::Look::default().json(&one("antigravity", ONE, "antigravity@x"), &others), nothing);
+}
