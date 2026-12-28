@@ -150,6 +150,11 @@ impl Conversation {
         self.index.get(id).map(|&at| &self.items[at])
     }
 
+    /// Where an item is among those held.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.index.get(id).copied()
+    }
+
     fn reindex(&mut self) {
         self.index.clear();
         for (at, item) in self.items.iter().enumerate() {

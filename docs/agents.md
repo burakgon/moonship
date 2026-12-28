@@ -48,7 +48,9 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Name a file or use a command | **@** or **/** |
 | Choose model, effort or mode | Under the field |
 | See all it did in a finished turn | Press **Worked for…**. What you said meanwhile and its answer to that stay in sight without it |
-| See what a step did | Press it: a change shows its diff, a command its output, and itself where its line has no room for it. Of a long output the last lines stand there: the line over them opens more, up to all of it, and **Copy Output** takes it whole |
+| See what it did between two things it said | The line there says it, “Edited 3 files, ran 6 commands”, while it works and later. A press opens the steps; what it does right now stands under the line. What failed is counted there until the same goes well |
+| See what a step did | Press it. A change stands there whole, with the numbers of its lines and what differs in each marked; of one longer than 400 lines a press brings the rest. A file edited several times is one row, which opens to each change in order. A command shows its output, and itself where its line has no room for it. Of a long output the last lines stand there: the line over them opens more, up to all of it, and **Copy Output** takes it whole |
+| See what its sub-agents do | Each has a row where it was begun, by what it was given: what it does now, and once it is over what came of it. Three or more have a line over them, which opens and shuts them |
 | See whether the tests ran, and how they ended | The button beside the changed files under an answer: “42 tests passed”, “Tests passed before the last change”. A press opens **What Ran**: each run of tests, build and check, as “cargo test in web” where the project has several repositories, the other commands, pictures and recordings, and what you allowed. Press a run for what it printed |
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |

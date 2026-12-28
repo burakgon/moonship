@@ -1214,7 +1214,7 @@ impl Talk {
         // What a sub-agent did lies in its step, and that in a turn.
         let step = item.inside.clone();
         let outer = step.as_ref().and_then(|step| self.conv.get(step)).unwrap_or(item);
-        let (turn, thought) = (outer.turn.clone(), item.kind == "thought");
+        let (turn, thought, outer) = (outer.turn.clone(), item.kind == "thought", outer.id.clone());
         // A long message found is shown whole.
         if self.opened.whole.insert(id.clone()) {
             self.opened.rev += 1;
@@ -1228,28 +1228,29 @@ impl Talk {
         if thought && self.opened.thoughts.insert(id.clone()) {
             self.opened.rev += 1;
         }
-        let has = |t: &mut Self| t.rows(width).rows.iter().any(|r| r.id == id);
-        if !has(self) && let Some(turn) = turn {
+        let row = |t: &mut Self| {
+            t.rows(width);
+            let rows = &t.built.as_ref()?.1.rows;
+            feed::row_of(rows, &t.conv, &id).map(|at| rows[at].y)
+        };
+        let mut y = row(self);
+        if y.is_none() && let Some(turn) = turn {
             if self.opened.turns.insert(turn) {
                 self.opened.rev += 1;
             }
-            if !has(self) {
-                let runs: Vec<String> = self
-                    .rows(width)
-                    .rows
-                    .iter()
-                    .filter_map(|r| match (&r.act, &r.body) {
-                        (Some(Act::Run(run)), Body::Fold { open: false, .. } | Body::Step { open: false, .. }) => Some(run.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                for run in runs {
-                    self.opened.runs.insert(run);
-                    self.opened.rev += 1;
+            y = row(self);
+            // The line that stands for it opens, and no other.
+            let lines = if y.is_none() { feed::lines_near(&self.rows(width).rows.clone(), &self.conv, &outer) } else { Vec::new() };
+            for line in lines.into_iter().map(Act::Run) {
+                self.opened.toggle(&line);
+                y = row(self);
+                if y.is_some() {
+                    break;
                 }
+                self.opened.toggle(&line);
             }
         }
-        let Some(y) = self.rows(width).rows.iter().find(|r| r.id == id).map(|r| r.y) else { return };
+        let Some(y) = y else { return };
         self.follow = false;
         self.top = y - self.brought(frame);
     }

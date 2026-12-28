@@ -1,0 +1,200 @@
+//! The sub-agents an agent set to work: a row for each, by what it was given,
+//! and behind that what it does now or what came of it. Three or more begun
+//! one after another have a line over them, which is all that is left of them
+//! once all are over.
+
+use super::*;
+
+/// How many sub-agents begun in a row are one line, and how many of more are
+/// in sight under it while they work.
+const GROUP: usize = 3;
+const SEEN: usize = 5;
+
+/// The step of a sub-agent.
+pub(super) fn is_agent(item: &Item) -> bool {
+    item.kind == "step" && item.str("verb") == "agent"
+}
+
+/// Of what is left in sight under a folded turn: which of its sub-agents are.
+/// Those begun together stay together while one of them works.
+pub(super) fn stay<'b>(own: &[&'b Item]) -> HashSet<&'b str> {
+    let mut stay = HashSet::new();
+    for group in own.chunk_by(|one, next| is_agent(one) && is_agent(next)) {
+        if is_agent(group[0]) && group.iter().any(|agent| doing(agent)) {
+            stay.extend(group.iter().map(|agent| agent.id.as_str()));
+        }
+    }
+    stay
+}
+
+/// How many of a group did what: "1 done, 3 working"; nothing where its sign
+/// says it of all.
+fn states(group: &[&Item]) -> String {
+    let of = |state: &str| group.iter().filter(|agent| agent.str("state") == state).count();
+    let states = [(of("done"), "done"), (of("doing"), "working"), (of("failed"), "failed"), (of("stopped"), "stopped"), (of("refused"), "not allowed")];
+    let words: Vec<String> = states.iter().filter(|(n, _)| *n > 0).map(|(n, word)| format!("{n} {word}")).collect();
+    if words.len() == 1 && matches!(group[0].str("state"), "done" | "doing") { String::new() } else { words.join(", ") }
+}
+
+/// The sign of a sub-agent that is over, or of several.
+fn sign(failed: bool, stopped: bool) -> (Icon, Ink) {
+    match (failed, stopped) {
+        (true, _) => (Icon::Failed, Ink::Red),
+        (_, true) => (Icon::Unfinished, Ink::Tertiary),
+        _ => (Icon::Complete, Ink::Tertiary),
+    }
+}
+
+impl<'a> Builder<'a> {
+    /// Whether the agent waits for the person, for something sub-agent `item`
+    /// asked for.
+    pub(super) fn asks_for(&self, item: &Item) -> bool {
+        let asked = |id: &str| self.asked.as_deref() == Some(id);
+        doing(item) && (asked(&item.id) || self.asking.contains(item.id.as_str()) || self.children.get(item.id.as_str()).is_some_and(|kids| kids.iter().any(|kid| asked(&kid.id))))
+    }
+
+    /// The rows of `items`, sub-agents begun in a row under one line.
+    pub(super) fn each(&mut self, items: &[&'a Item]) {
+        for group in items.chunk_by(|one, next| is_agent(one) && is_agent(next)) {
+            if group.len() < GROUP {
+                group.iter().for_each(|item| self.item(item, 0));
+            } else {
+                self.group(group);
+            }
+        }
+    }
+
+    /// Three sub-agents or more: the line over them, and while one of them
+    /// works a row for each, so that one sees what they do. The person shuts
+    /// them, or opens them once they are over.
+    fn group(&mut self, group: &[&'a Item]) {
+        let first = group[0];
+        let works = group.iter().any(|agent| doing(agent));
+        let all = format!("{}/agents", first.id);
+        let key = if works { format!("{all}-shut") } else { all.clone() };
+        let open = self.opened.runs.contains(&key) != works;
+        let any = |state: &str| group.iter().any(|agent| agent.str("state") == state);
+        let (icon, ink) = sign(any("failed"), any("stopped") && !any("done"));
+        let began = group.iter().filter_map(|agent| agent.j.num("began")).filter(|began| *began > 1e12).fold(f64::INFINITY, f64::min);
+        let over = group.iter().filter_map(|agent| Some(agent.j.num("began")? + agent.j.num("ms")?)).fold(0., f64::max);
+        let took = Some(if works { self.now } else { over } - began).filter(|ms| ms.is_finite() && *ms >= 1000.);
+        let mut right: Vec<(String, Ink)> = took.map(|ms| (super::took(ms), Ink::Tertiary)).into_iter().collect();
+        if !open && group.iter().any(|agent| self.asks_for(agent)) {
+            right.insert(0, ("asks you".into(), Ink::Amber));
+        }
+        let verb = format!("{} sub-agents", group.len());
+        let body = Body::Step { icon, ink, verb, told: false, what: states(group), letters: letters("agent"), right, depth: 0, opens: true, open, spins: works, stop: false };
+        self.push(first, 12, Kind::Step, 28., 0., self.width, body, Some(Act::Run(key)));
+        // Of many, those that say most: one that asks, those at work, then
+        // the rest; each stays where it began.
+        let mut seen: Vec<usize> = (0..group.len()).collect();
+        if works && group.len() > SEEN + 1 && !self.opened.runs.contains(&all) {
+            seen.sort_by_key(|&k| (!self.asks_for(group[k]), !doing(group[k]), group[k].str("state") != "failed"));
+            seen.truncate(SEEN);
+            seen.sort_unstable();
+        }
+        for (k, agent) in group.iter().enumerate() {
+            // One that asks, or that the person opened, stays in sight.
+            if open && seen.contains(&k) || !open && (self.asks_for(agent) || self.opened.steps.contains(&agent.id)) {
+                self.grouped = true;
+                self.item(agent, 1);
+                self.grouped = false;
+            }
+        }
+        if open && seen.len() < group.len() {
+            let label = format!("{} more", group.len() - seen.len());
+            self.push(first, 16, Kind::Step, 28., 37.5, self.width - 37.5, Body::Fold { label, open: false, warn: false }, Some(Act::Run(all)));
+        }
+    }
+
+    /// What the row of a sub-agent says: its sign, what it was given, and what
+    /// it does now or what came of it. One that stands `alone` says what it is.
+    pub(super) fn of_agent(&self, item: &Item, alone: bool) -> (Icon, Ink, String, String) {
+        let state = item.str("state");
+        let (icon, ink) = if state == "refused" { (Icon::Unfinished, Ink::Tertiary) } else { sign(state == "failed", state == "stopped") };
+        let task = item.str("what").lines().map(str::trim).find(|line| !line.is_empty());
+        let does = || {
+            let told = item.j.get("does").and_then(|does| does.str("text")).map(str::to_owned);
+            // Else by its last step, where the program tells its steps.
+            told.or_else(|| {
+                let kids = self.children.get(item.id.as_str())?;
+                let last = kids.iter().rev().find(|kid| kid.kind == "step" && self.asked.as_deref() != Some(kid.id.as_str()))?;
+                let (words, own) = called(last);
+                Some(if own { words } else { format!("{} {words}", last.str("title")).trim().to_owned() })
+            })
+        };
+        let says = if state == "doing" { does() } else { item.j.str("came").map(str::to_owned) };
+        let says = says.map(|says| visible(says.trim())).filter(|says| !says.is_empty());
+        let what = if alone { std::iter::once("Sub-agent".to_owned()).chain(says).collect::<Vec<_>>().join(" · ") } else { says.unwrap_or_default() };
+        match task {
+            Some(task) => (icon, ink, visible(task), what),
+            None => (icon, ink, item.j.str("title").unwrap_or("Sub-agent").to_owned(), what),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{conversation, rows_of};
+    use super::*;
+
+    fn agent(task: &str, state: &str, more: &str) -> String {
+        format!(r#""verb":"agent","title":"Asking a sub-agent","what":"{task}","began":1999999940000,"state":"{state}"{more}"#)
+    }
+
+    fn rows(steps: &[String], end: &str, opened: &Opened) -> Vec<String> {
+        rows_of(&steps.iter().map(String::as_str).collect::<Vec<_>>(), end, opened)
+    }
+
+    #[test]
+    fn each_sub_agent_is_named_with_what_it_does_now_and_with_what_came_of_it() {
+        let does = |text: &str| format!(r#","does":{{"text":"{text}","since":1999999990000}}"#);
+        let (one, two) = (agent("Look at the cache", "doing", &does("Reading src/cache.ts")), agent("Look at the list", "done", r#","ms":30000,"came":"It is keyed by its place.""#));
+        let opened = Opened::default();
+        // Alone each says that it is one; its line has all there is to say.
+        assert_eq!(rows(&[one.clone(), two.clone()], "", &opened)[1..], ["Look at the cache Sub-agent · Reading src/cache.ts 1 m", "Look at the list Sub-agent · It is keyed by its place. 30 s"]);
+        // Of three or more a line over them does, and how many did what.
+        let three = [one.clone(), two.clone(), agent("Look at the phone", "doing", "")];
+        assert_eq!(rows(&three, "", &opened)[1..], ["3 sub-agents 1 done, 2 working 1 m", "Look at the cache Reading src/cache.ts 1 m", "Look at the list It is keyed by its place. 30 s", "Look at the phone  1 m"]);
+        // A press shuts them, and once all are over they are one line.
+        let shut = Opened { runs: ["s0/agents-shut".to_owned()].into(), ..Opened::default() };
+        assert_eq!(rows(&three, "", &shut)[1..], ["3 sub-agents 1 done, 2 working 1 m"]);
+        let over = [two.clone(), two.clone(), two.clone()];
+        assert_eq!(rows(&over, "", &opened)[1..], ["3 sub-agents  30 s"]);
+        let open = Opened { runs: ["s0/agents".to_owned()].into(), ..Opened::default() };
+        assert_eq!(rows(&over, "", &open).len(), 5);
+        // What went wrong is said.
+        let failed = [two.clone(), two, agent("Look at the phone", "failed", r#","ms":3000"#)];
+        assert_eq!(rows(&failed, "", &opened)[1], "3 sub-agents 2 done, 1 failed 30 s");
+    }
+
+    #[test]
+    fn of_many_sub_agents_those_at_work_are_in_sight_where_they_began() {
+        let steps: Vec<String> = (0..9).map(|n| agent(&format!("Part {n}"), if n % 2 == 0 { "done" } else { "doing" }, "")).collect();
+        let names = |opened: &Opened| rows(&steps, "", opened).iter().filter(|said| said.starts_with("Part") || said.ends_with("more")).map(|said| said.split(' ').take(2).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+        assert_eq!(names(&Opened::default()), ["Part 0", "Part 1", "Part 3", "Part 5", "Part 7", "4 more"]);
+        assert_eq!(names(&Opened { runs: ["s0/agents".to_owned()].into(), ..Opened::default() }).len(), 9);
+        // One more than fit is no line of its own.
+        assert_eq!(rows(&steps[..6], "", &Opened::default()).len(), 8);
+    }
+
+    #[test]
+    fn sub_agents_at_work_stay_under_a_turn_that_is_over_with_those_begun_beside_them() {
+        let steps = [agent("One", "done", r#","ms":9000"#), agent("Two", "doing", ""), agent("Three", "done", r#","ms":9000"#)];
+        let end = r#","ms":60000,"end":"done""#;
+        assert_eq!(rows(&steps, end, &Opened::default()), ["Worked for 1 m · 3 steps", "3 sub-agents 2 done, 1 working 1 m", "One  9 s", "Two  1 m", "Three  9 s"]);
+        let over = [steps[0].clone(), steps[2].clone(), steps[2].clone()];
+        assert_eq!(rows(&over, end, &Opened::default()), ["Worked for 1 m · 3 steps"]);
+    }
+
+    #[test]
+    fn a_sub_agent_that_asks_says_so_whatever_is_shut() {
+        let ask = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0},{"id":"a","kind":"step","turn":"t","at":2,"verb":"agent","what":"One","state":"doing"},{"id":"b","kind":"step","turn":"t","at":3,"verb":"agent","what":"Two","state":"doing"},{"id":"c","kind":"step","turn":"t","at":4,"verb":"agent","what":"Three","state":"doing"},{"id":"q","kind":"ask","turn":"t","in":"b","at":5,"of":"choose","state":"open"}],"state":{"asks":["q"]}}"#;
+        let opened = Opened { runs: ["a/agents-shut".to_owned()].into(), ..Opened::default() };
+        let built = build(&conversation(&[ask]), &mut Cache::default(), &opened, 600., 0.);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["3 sub-agents  asks you", "Two  asks you"]);
+        let wide = |width: f64| words(&build(&conversation(&[&ask.replace("Two", "Look at everything there is in this folder and its folders")]), &mut Cache::default(), &opened, width, 0.).rows[1]);
+        // A long one is cut before that.
+        assert!(wide(600.).ends_with("folders  asks you") && wide(300.).ends_with("…  asks you"), "{} {}", wide(600.), wide(300.));
+    }
+}

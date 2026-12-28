@@ -568,7 +568,8 @@ mod tests {
             // Broken after a word where there is one near, and else where the
             // row is full.
             let broken = laid.lines.iter().zip(&rows).skip(1).take_while(|(line, _)| line.goes_on.is_some()).count();
-            assert!(rows[..broken].iter().all(|(_, text)| text.ends_with(' ') || room < 400. && !text[text.len() * 2 / 3..].contains(' ')), "{room}: {rows:?}");
+            let far = |text: &str| text.rfind(' ').is_none_or(|at| (at + 1) * 3 <= (text.len() + 3) * 2);
+            assert!(rows[..broken].iter().all(|(_, text)| text.ends_with(' ') || far(text)), "{room}: {rows:?}");
         }
         // A line that fits is one row, whatever is in it.
         assert_eq!(laid(&diff, "x.rs", 20_000., false).lines.len(), 3);

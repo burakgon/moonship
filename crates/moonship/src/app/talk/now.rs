@@ -10,6 +10,9 @@ use super::model::{Conversation, Item};
 const HIGH: f64 = 24.;
 const APART: f64 = 4.;
 
+/// What a program says of an agent at work of which it knows no more.
+const WORKS: &str = "Working";
+
 /// The time since `since` in words, once there is some.
 pub(super) fn time(since: Option<f64>, now: f64) -> Option<String> {
     since.map(|since| now - since).filter(|time| *time >= 1000.).map(took)
@@ -52,7 +55,19 @@ pub(super) fn say(conv: &Conversation, built: &mut Built, width: f64, now: f64, 
         let of = conv.get(&row.id).and_then(|item| item.inside.as_deref()).unwrap_or(&row.id);
         told.str("item") == Some(of) && matches!(row.body, Body::Step { .. } | Body::Box { .. } | Body::Now { .. } | Body::Thought { .. })
     };
-    if last.is_some_and(|row| says(&row)) {
+    let since_said = built.rows.iter().rev().take_while(|row| !matches!(row.body, Body::Text { .. } | Body::Bubble { .. }));
+    let spins = |row: &Row| matches!(row.body, Body::Step { spins: true, .. });
+    if let Some(row) = since_said.clone().find(says) {
+        // Under a step the place of the line stays, so that nothing moves as
+        // it comes between one and the next.
+        if matches!(row.body, Body::Step { .. } | Body::Box { .. }) {
+            built.height += APART + HIGH;
+        }
+        return;
+    }
+    // That it works is told where what works is in sight, and while no turn
+    // runs it is that alone which works.
+    if text == WORKS && (since_said.clone().any(spins) || conv.running().is_none() && (chip || built.rows.iter().any(spins))) {
         return;
     }
     let y = built.height
@@ -113,5 +128,28 @@ mod tests {
         assert_eq!(shown(&[TURN, TEXT], &state(r#"{"text":"Waiting for 2 agents","since":9000,"agents":2}"#), Steps::Everything), ["I look."]);
         // An older program tells none.
         assert_eq!(shown(&[TURN, TEXT], r#"{"phase":"working"}"#, Steps::Everything), ["I look."]);
+        // One that says no more than that it works says it once.
+        let works = state(r#"{"text":"Working","since":9000}"#);
+        assert_eq!(shown(&[TURN, TEXT, STEP], &works, Steps::Everything), ["Working for 12 s", "I look.", "Reading a.rs"]);
+        assert_eq!(shown(&[TURN, STEP, &TEXT.replace(r#""at":2"#, r#""at":4"#)], &works, Steps::Everything).last().map(String::as_str), Some("Working 4 s"));
+        // With no turn that runs its sub-agents work, and the chip says that.
+        let over = TURN.replace(r#""began":1000"#, r#""began":1000,"ms":2000,"end":"done""#);
+        let said = shown(&[&over, TEXT], &works, Steps::Everything);
+        assert!(said[0] == "I look." && !said.iter().any(|said| said.starts_with("Working")), "{said:?}");
+    }
+
+    #[test]
+    fn nothing_moves_as_the_line_comes_between_one_step_and_the_next() {
+        let high = |steps: &str, now: &str| {
+            let mut conv = Conversation::default();
+            conv.apply(&J::parse(&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":1000}},{steps}],"state":{{"phase":"working","now":{now}}}}}"#)).unwrap());
+            let mut built = build(&conv, &mut Cache::default(), &Opened::default(), 600., 13_000.);
+            say(&conv, &mut built, 600., 13_000., false);
+            built.height
+        };
+        let step = |id: &str, at: u8, state: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t","at":{at},"verb":"read","title":"Read","what":"{id}.rs","state":"{state}"}}"#);
+        let (one, two) = (step("a", 2, "done"), step("b", 3, "doing"));
+        let goes_on = high(&[one.clone(), two].join(","), r#"{"text":"Reading b.rs","since":9000,"item":"b"}"#);
+        assert_eq!(goes_on, high(&[one, step("b", 3, "done")].join(","), r#"{"text":"Thinking","since":9000}"#));
     }
 }

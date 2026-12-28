@@ -249,7 +249,7 @@ mod tests {
         assert!(left.clone().seen(&conv.items).is_none());
         told(&mut conv, r#"{"id":"b","kind":"text","turn":"t","at":6,"text":"Found it."}"#);
         let after = left.clone().seen(&conv.items).unwrap();
-        assert_eq!(rows(&conv, &Opened::default(), &after), ["Mend it", "I look.", "New", "Read a.rs", "Read b.rs", "Found it."]);
+        assert_eq!(rows(&conv, &Opened::default(), &after), ["Mend it", "I look.", "New", "Read 2 files", "Found it."]);
         // The turn ends, and what was seen folds into its line: it is over
         // that. Opened, it is where it was.
         told(&mut conv, r#"{"id":"t","kind":"turn","at":2,"began":0,"ms":60000,"end":"done"}"#);
