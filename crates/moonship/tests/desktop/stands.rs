@@ -1,7 +1,9 @@
 //! What the row of a chat says of it: that words wait in its field, how many of
-//! its sub-agents are at work, and who they are.
+//! its sub-agents are at work, and who they are; and what a project says of new
+//! work that was never started.
 use super::onward::talk;
 use super::own_window::main_window;
+use super::starting::{ESCAPE, RETURN, new_card, orbit, words};
 use super::talking::{DONE, play, play_in};
 use super::temp::tip;
 use super::*;
@@ -47,6 +49,34 @@ fn words_never_sent_mark_the_row_of_their_chat() {
     see(&mut app, &format!("\npane {other} "));
     app.still();
     assert_eq!(say(&mut app, "row-draft"), [format!("studio.{there}")]);
+}
+
+/// New work that was written and not started marks its project once its page is
+/// away, in the next window too; on its page and started it does not.
+#[test]
+fn new_work_never_started_marks_its_project() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    new_card(&mut app);
+    app.ask("commit Draw only what changed");
+    app.still();
+    assert_eq!(say(&mut app, "project-draft"), Vec::<String>::new());
+    app.ask(ESCAPE);
+    until(|| say(&mut app, "project-draft") == ["local.Orbit"]);
+    until(|| tip(&mut app, "heading local.Orbit").contains("Draft of new work"));
+    maybe_save_frame(&mut app, host.0.as_path(), "project-draft");
+    drop(app);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| say(&mut app, "project-draft") == ["local.Orbit"]);
+    new_card(&mut app);
+    assert_eq!(words(&mut app), "Draw only what changed");
+    app.still();
+    assert_eq!(say(&mut app, "project-draft"), Vec::<String>::new());
+    app.ask(RETURN);
+    until(|| app.scene().lines().any(|line| line.starts_with("workspace local.Draw_only_what_changed ")));
+    app.still();
+    assert_eq!(say(&mut app, "project-draft"), Vec::<String>::new());
 }
 
 /// Two sub-agents at work and a question before one of them ends; the other

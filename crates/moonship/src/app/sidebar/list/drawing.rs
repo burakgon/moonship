@@ -416,17 +416,20 @@ impl Bar {
         let screen = p.px(if entry.temp { 0. } else { 16. });
         let least = computer.map_or(0, |name| p.px(8.) + screen + (wide(Style::Note, name, self.scale) + p.px(3.)).min(p.px(COMPUTER)));
         // Pinned it stands where its time does not put it: the pin says why.
-        let pinned = p.px(if entry.pinned { AFTER } else { 0. });
-        let mut room = end - x - least - pinned;
+        // And the pencil that new work for it was written and never started.
+        let signs = [(entry.pinned, Icon::Pin), (self.unstarted(at, first), Icon::Pencil)];
+        let signs = signs.into_iter().filter_map(|(told, icon)| told.then_some(icon));
+        let mut room = end - x - least - p.px(AFTER * signs.clone().count() as f64);
         if entry.project_windowed {
             room = self.beside_words(windowed::OWN, (Style::Name, entry.heading(), entry.shared), room, right - end);
         }
         let ink = if open || over || coming.is_some() { c.label } else { c.secondary };
-        let after = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..line }, Style::Name, ink, p);
-        if entry.pinned {
-            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..line }, Icon::Pin, 11., c.tertiary);
+        let mut after = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..line }, Style::Name, ink, p);
+        for icon in signs {
+            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..line }, icon, 11., c.tertiary);
+            after += p.px(AFTER);
         }
-        let mut x = after + pinned + p.px(8.);
+        let mut x = after + p.px(8.);
         if let Some(computer) = computer.filter(|_| end - x > p.px(30.)) {
             let said = cut_middle(computer, end - x - screen, self.scale);
             let width = wide(Style::Note, &said, self.scale) + 1;

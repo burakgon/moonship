@@ -1735,6 +1735,7 @@ impl Handler for Viewer {
         }
         self.tend_teams(view);
         self.tend_cut_offs(view);
+        self.tell_unstarted(view);
         // A picture that was to be opened before it was here.
         self.chat_wants(view);
         // What the chats' answers ask of the window (0.29, taking back).

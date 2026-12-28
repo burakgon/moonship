@@ -112,6 +112,9 @@ pub struct Drafts {
     /// The page put away last: where one goes back to it with nothing written
     /// there, it is the same draft again.
     left: Option<(Of, u64)>,
+    /// What a window of before left for a project, or for work without one,
+    /// looked for once: by what it is kept by.
+    found: HashMap<Of, Option<Of>>,
 }
 
 /// What was written for the projects that go to another window, with the
@@ -136,6 +139,14 @@ fn file_of(of: &Of) -> Option<PathBuf> {
 
 fn file_before() -> Option<PathBuf> {
     kept::path(KIND, &["new workspace"])
+}
+
+/// What a window of before left for a project, or, where its folder is empty,
+/// for work without one on that computer: none where there are no words.
+fn left_before((computer, root): &Of) -> Option<Of> {
+    let key = if root.is_empty() { format!("{LOOSE}{}", words_of(kept::path(KIND, &["no project", computer]).as_deref()).ok()?) } else { root.clone() };
+    let of = (computer.clone(), key);
+    words_of(file_of(&of).as_deref()).is_ok_and(|words| !words.trim().is_empty()).then_some(of)
 }
 
 /// The words of a file, none where there is none. One that is there and
@@ -185,8 +196,27 @@ impl Drafts {
         self.write(of);
     }
 
+    /// Whether something waits for the next page of a project that was written
+    /// there and never started, or, where `root` is empty, for that of work
+    /// without a project on a computer. What stands on the page now is in
+    /// front.
+    pub fn waits(&mut self, computer: &str, root: &str) -> bool {
+        let written = |shelf: &Shelf| shelf.drafts.iter().any(|(_, draft)| !draft.nothing());
+        if root.is_empty() && self.shelves.iter().any(|((of, key), shelf)| of == computer && key.starts_with(LOOSE) && written(shelf)) {
+            return true;
+        }
+        let of = (computer.to_owned(), root.to_owned());
+        if let Some(shelf) = self.shelves.get(&of) {
+            return written(shelf);
+        }
+        // Until its page opens here the file alone knows.
+        let left = self.found.entry(of).or_insert_with_key(left_before);
+        left.as_ref().is_some_and(|of| self.shelves.get(of).is_none_or(written))
+    }
+
     /// Takes out what goes to another window.
     pub fn part(&mut self, goes: impl Fn(&Of) -> bool) -> Drawer {
+        self.found.iter_mut().filter(|(of, _)| goes(of)).for_each(|(_, left)| *left = None);
         Drawer {
             shelves: self.shelves.extract_if(|of, _| goes(of)).collect(),
             page: self.page.take_if(|page| goes(&page.of)),
@@ -676,6 +706,46 @@ mod tests {
         drafts.follow("local", "/work/lumen", Draft::default);
         assert_eq!(drafts.follow("local", "/work/orbit", || words("Count the frames twice")), None);
         assert_eq!((next("/work/lumen"), next("/work/orbit")), (String::new(), "Count the frames twice".into()));
+    }
+
+    /// What a project's pencil in the list goes by: nothing on the page itself
+    /// waits, and what was left by a window of before does until it is taken
+    /// up.
+    #[test]
+    fn something_waits_for_a_project_until_it_is_on_the_page_or_was_started() {
+        let _home = Home::new("waits");
+        let mut before = Drafts::default();
+        for (computer, key) in [("local", "/work/orbit"), ("studio", "none:/Users/ada/notes")] {
+            before.open(computer, key);
+            before.close(words("Sort them"));
+        }
+        let mut drafts = Drafts::default();
+        assert!(drafts.waits("local", "/work/orbit") && drafts.waits("studio", ""), "the window of before left them");
+        assert!(!drafts.waits("studio", "/work/orbit") && !drafts.waits("local", "") && !drafts.waits("local", "/work/atlas"));
+        for (computer, key, root) in [("local", "/work/orbit", "/work/orbit"), ("studio", "none:/Users/ada/notes", "")] {
+            assert_eq!(drafts.open(computer, key).words, "Sort them");
+            assert!(!drafts.waits(computer, root), "it is on the page");
+            drafts.close(words("Sort them by day"));
+            assert!(drafts.waits(computer, root));
+            // A picture alone waits as well.
+            drafts.open(computer, key);
+            drafts.close(Draft { files: vec!["/tmp/a.png".into()], ..Draft::default() });
+            assert!(drafts.waits(computer, root));
+            drafts.open(computer, key);
+            drafts.sent();
+            drafts.going(vec![]);
+            assert!(!drafts.waits(computer, root), "it was started");
+        }
+        // Gone to another window it waits there.
+        let mut own = Drafts::default();
+        let mut main = Drafts::default();
+        before.open("local", "/work/lumen");
+        before.close(words("Count the frames"));
+        assert!(main.waits("local", "/work/lumen"));
+        main.open("local", "/work/lumen");
+        main.close(words("Count the frames"));
+        own.join(main.part(|of| of.1 == "/work/lumen"), None);
+        assert!(own.waits("local", "/work/lumen") && !main.waits("local", "/work/lumen"));
     }
 
     #[test]

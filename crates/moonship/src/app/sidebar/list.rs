@@ -743,6 +743,9 @@ pub struct List {
     pub(super) anchor: Option<(String, Row)>,
     /// The conversations whose sub-agents are shown.
     teams: stands::Shown,
+    /// The projects for whose new work something waits that was never
+    /// started, by their computer and their folder.
+    unstarted: HashSet<(String, String)>,
 }
 
 impl Default for List {
@@ -766,6 +769,7 @@ impl Default for List {
             picked: Vec::new(),
             anchor: None,
             teams: Default::default(),
+            unstarted: HashSet::new(),
         }
     }
 }
@@ -1806,9 +1810,9 @@ impl Bar {
                 let task = self.tasks.get(task)?;
                 together(&[&task.name, &task.count, &task.last])
             }
-            Kind::Project(at, _) => {
+            Kind::Project(at, first) => {
                 let (group, entry) = self.list.entry(kind)?;
-                let tip = together(&[&entry.tip(true), self.computer_of(at).unwrap_or_default(), held(entry.pinned)]);
+                let tip = together(&[&entry.tip(true), self.computer_of(at).unwrap_or_default(), held(entry.pinned), self.unstarted_tip(at, first)]);
                 // What it says while its computer does not answer, and while it
                 // is on its way.
                 let lost = group.state();

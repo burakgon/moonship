@@ -12,6 +12,9 @@ use std::collections::HashMap;
 /// What the pencil says.
 const UNSENT: &str = "Unsent draft";
 
+/// And what it says at a project.
+const UNSTARTED: &str = "Draft of new work";
+
 /// The room of the star before the number of sub-agents, with the gap before
 /// it and the one between the two.
 const STAR: f64 = 18.;
@@ -142,6 +145,36 @@ impl Bar {
         agent.stands.draft && !self.in_front(kind)
     }
 
+    /// Marks the projects for whose new work something waits that was written
+    /// and never started, as `waits` says of a computer and a folder there,
+    /// which is empty for work without a project. One whose project is in a
+    /// window of its own waits there. Whether anything is another now.
+    pub fn tell_unstarted(&mut self, mut waits: impl FnMut(&str, &str) -> bool) -> bool {
+        let mut told = HashSet::new();
+        for group in &self.list.groups {
+            let mut last = None;
+            for entry in group.rows.iter().filter(|entry| entry.coming.is_none() && !entry.project_windowed) {
+                let root = entry.root.as_str();
+                if last.replace(root) != Some(root) && waits(&group.name, root) {
+                    told.insert((group.name.clone(), root.to_owned()));
+                }
+            }
+        }
+        let changed = told != self.list.unstarted;
+        self.list.unstarted = told;
+        changed
+    }
+
+    /// Whether the heading of a project says so.
+    pub(super) fn unstarted(&self, at: usize, first: usize) -> bool {
+        let List { unstarted, groups, .. } = &self.list;
+        !unstarted.is_empty() && groups.get(at).and_then(|group| Some((group, group.rows.get(first)?))).is_some_and(|(group, entry)| unstarted.contains(&(group.name.clone(), entry.root.clone())))
+    }
+
+    pub(super) fn unstarted_tip(&self, at: usize, first: usize) -> &'static str {
+        if self.unstarted(at, first) { UNSTARTED } else { "" }
+    }
+
     /// What it says of itself in words, for the tip of its row.
     pub(super) fn stands_tip(&self, kind: Kind, agent: &Agent) -> String {
         let said = [if self.tells_draft(kind, agent) { UNSENT.to_owned() } else { String::new() }, team_words(agent.stands.agents)];
@@ -262,6 +295,12 @@ impl Bar {
     pub(super) fn describe_stands(&self, out: &mut String) {
         use std::fmt::Write as _;
         for place in &self.list.places {
+            if let Kind::Project(at, first) = place.kind
+                && self.unstarted(at, first)
+                && let Some((group, entry)) = self.list.entry(place.kind)
+            {
+                let _ = writeln!(out, "project-draft {}.{} {}", group.name, word(entry.heading()), place.rect);
+            }
             let Some((group, agent)) = self.list.stands_of(place.kind) else { continue };
             let row = format!("{}.{} {}", group.name, agent.terminal, place.rect);
             match place.kind {
@@ -313,6 +352,42 @@ mod tests {
         bar.facts.get_mut(&1).unwrap().exited = Some(0);
         bar.lay_out(bar.size, bar.scale);
         assert_eq!(told(&bar), Vec::<String>::new());
+    }
+
+    /// The pencil of a project stands behind its pin, says what it is under the
+    /// pointer, and is not told twice; one on its way or in a window of its
+    /// own has none.
+    #[test]
+    fn a_project_has_a_pencil_while_work_written_for_it_was_not_started() {
+        let theme = Theme::named("dark").unwrap();
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("notes", "", "notes", "main", &[2])]);
+        shown(&mut bar);
+        let told = |bar: &Bar| -> Vec<String> {
+            bar.describe().lines().filter_map(|line| line.strip_prefix("project-draft ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect()
+        };
+        let pencils = |bar: &Bar| {
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            marks.iter().filter(|mark| matches!(mark, Mark::Icon { icon: Icon::Pencil, .. })).count()
+        };
+        assert_eq!((told(&bar), pencils(&bar)), (vec![], 0));
+        let root = bar.list.groups[0].rows.iter().find(|entry| entry.heading() == "notes").unwrap().root.clone();
+        let mut asked = Vec::new();
+        assert!(bar.tell_unstarted(|computer, of| {
+            asked.push((computer.to_owned(), of.to_owned()));
+            of == root
+        }));
+        assert!(asked.len() == 2 && asked.iter().all(|(computer, _)| computer == "local"), "each project once: {asked:?}");
+        assert!(!bar.tell_unstarted(|_, of| of == root), "nothing is another now");
+        assert_eq!((told(&bar), pencils(&bar)), (vec!["local.notes".to_owned()], 1));
+        let tip = |bar: &mut Bar, name: &str| {
+            bar.pointer = middle(bar, name);
+            bar.tip().unwrap_or_default().into_owned()
+        };
+        let (notes, orbit) = (tip(&mut bar, "heading local.notes"), tip(&mut bar, "heading local.orbit"));
+        assert!(notes.contains(UNSTARTED) && !orbit.contains(UNSTARTED), "{notes:?} {orbit:?}");
+        assert!(bar.tell_unstarted(|_, _| false));
+        assert_eq!((told(&bar), pencils(&bar)), (vec![], 0));
     }
 
     /// Those at work stand under the row for as long as the person wants them

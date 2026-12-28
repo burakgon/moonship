@@ -661,6 +661,9 @@ another press puts them away; a press on one goes to its step in the chat. They
 stay as you left them for as long as the window is open. Of a conversation in its
 agent’s terminal all this is known once you had its chat open.
 
+The same pencil after a project’s name says that you wrote new work for it and did
+not start it. It waits on the project’s page of new work.
+
 All that is in a project stands one step in under its name. What stands before a
 name says what it is:
 

@@ -1365,6 +1365,15 @@ impl Viewer {
         }
     }
 
+    /// Has the list mark the projects for whose new work something waits that
+    /// was written and never started.
+    pub(super) fn tell_unstarted(&mut self, view: View) {
+        let drafts = &mut self.starting.drafts;
+        if self.bar.as_mut().is_some_and(|bar| bar.tell_unstarted(|computer, root| drafts.waits(computer, root))) {
+            view.request_frame();
+        }
+    }
+
     pub(super) fn bar_at(&self, route: &Connection) -> Option<&Bar> {
         if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) }
     }
