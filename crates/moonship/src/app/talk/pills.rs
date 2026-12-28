@@ -79,6 +79,8 @@ pub enum Opens {
     Talk(Talked),
     /// What goes with the message at this place, by the words of that.
     Placed(String),
+    /// The key of this name.
+    Key(String),
 }
 
 /// What is known, where a field stands, of what its words may name.
@@ -210,6 +212,9 @@ impl Known {
 
     /// What a press on the thing these words are opens.
     pub fn opens(&self, words: &str) -> Option<Opens> {
+        if let Some(name) = super::keyed::named(words) {
+            return Some(Opens::Key(name.to_owned()));
+        }
         match words.as_bytes().first()? {
             b'@' => {
                 let (_, file) = self.file(words)?;
@@ -319,12 +324,14 @@ fn tell_apart(found: &mut [Piece], text: &str) {
 
 impl Names for Known {
     fn pieces(&self, text: &str) -> Vec<Piece> {
-        const SIGNS: [char; 4] = ['@', '/', '“', '['];
+        const SIGNS: [char; 5] = ['@', '/', '“', '[', '⟦'];
         if text.len() > LONG || !text.contains(SIGNS) {
             return Vec::new();
         }
-        // Each has one place, also right behind a word.
-        let places: Vec<(usize, &Mark)> = self.marks.iter().filter_map(|mark| Some((text.find(&mark.words)?, mark))).collect();
+        // Each has one place, also right behind a word; a key may be named
+        // again.
+        let most = |mark: &Mark| if mark.sort == Sort::Key { MOST } else { 1 };
+        let places: Vec<(usize, &Mark)> = self.marks.iter().flat_map(|mark| text.match_indices(&mark.words).take(most(mark)).map(move |(at, _)| (at, mark))).collect();
         let mut found = Vec::new();
         for words in words_of(text) {
             let mut at = words.start;
@@ -484,6 +491,7 @@ pub fn describe(editor: &Editor, field: Rect, out: &mut String) {
             Sort::Picture => "picture",
             Sort::Quote => "quote",
             Sort::Terminal => "terminal",
+            Sort::Key => "key",
         };
         let words = editor.field.value.get(thing.at.clone()).unwrap_or_default();
         let _ = writeln!(out, "field-thing {sort} {} {} {} {} {} | {words}", r.x, r.y, r.width, r.height, thing.name);
@@ -588,6 +596,7 @@ impl Talk {
                 },
                 None => {}
             },
+            Some(Opens::Key(name)) => self.wants.push(Want::Pick(self.terminal, self.key_menu(&name), Some(place))),
             Some(Opens::Folder(_)) | None => {}
         }
     }

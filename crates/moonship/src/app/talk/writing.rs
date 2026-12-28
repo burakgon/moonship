@@ -1143,13 +1143,14 @@ impl Talk {
         let after = after || self.working() && self.agents_command(&text);
         let files = J::Arr(self.file_refs());
         let draft = self.composer.draft();
+        let told = |request: J| self.composer.gives_keys(request);
         let key = match self.composer.editing.clone() {
             Some(Editing { id: Some(id), .. }) => {
-                let request = self.with_its_choices(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files));
+                let request = self.with_its_choices(told(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)));
                 self.ask(request)
             }
             Some(Editing { id: None, place, was, .. }) => {
-                let mut request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place);
+                let mut request = told(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place));
                 if let Some(folder) = was.as_ref().and_then(|was| was.str("in")) {
                     request.set("in", folder);
                 }
@@ -1159,7 +1160,7 @@ impl Talk {
                 self.ask(request)
             }
             None => {
-                let request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" });
+                let request = told(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" }));
                 let request = self.sends_anew(request);
                 self.ask_in_turn(request)
             }
@@ -1852,7 +1853,10 @@ impl Talk {
         // What nobody sees in it never comes in, and the person hears of it
         // while they still know where the words are from.
         let (text, unseen) = crate::chat::unseen::without(told.as_deref().unwrap_or(text));
-        self.paste_seen(&text);
+        if self.pastes_key(&text) {
+        } else {
+            self.paste_seen(&text);
+        }
         if unseen > 0 {
             let what = if unseen > 1 { format!("{unseen} characters nobody sees were") } else { "A character nobody sees was".to_owned() };
             self.composer.warning = Some(format!("{what} left out of what you pasted."));
@@ -2004,7 +2008,7 @@ impl Talk {
         let since = self.composer.since.take();
         let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
         let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
-        for (key, told) in [("quotes", remote.arr("quotes").to_vec()), ("files", chips::files_told(&remote))] {
+        for (key, told) in [("quotes", remote.arr("quotes").to_vec()), ("files", chips::files_told(&remote)), ("secrets", remote.arr("secrets").to_vec())] {
             if !told.is_empty() {
                 theirs.set(key, J::Arr(told));
             }
@@ -2713,6 +2717,7 @@ impl Talk {
             ("look", _) => self.look_offer(key),
             ("over", _) => self.glance_picked(key),
             ("quote-from" | "quoted-in", _) => self.leads_back(key),
+            ("key-words" | "unkey", _) => self.key_picked(key),
             ("mend", _) => self.mend(key),
             ("going", _) => self.going_picked(key),
             ("aloud", _) => self.read_speed(key),

@@ -85,6 +85,8 @@ pub struct Composer {
     pub files: Vec<File>,
     /// What was selected elsewhere and goes first, as quoted blocks.
     pub quotes: Vec<Quote>,
+    /// The keys pasted in it, which stand in its words by their names.
+    pub(super) keys: Vec<super::keyed::Key>,
     pub editing: Option<Editing>,
     /// What was chosen for that one, where it goes with choices of its own
     /// (0.52, `goes_with`).
@@ -319,6 +321,7 @@ impl Composer {
             editor: Editor::chat(String::new()),
             files: vec![],
             quotes: vec![],
+            keys: vec![],
             editing: None,
             goes_with: None,
             rows: std::cell::Cell::new(*ROWS_MOST.start()),
@@ -405,7 +408,7 @@ impl Composer {
         if self.count() > 0 {
             draft.set("files", J::Arr(self.files.iter().map(File::j).chain(self.restore.iter().cloned()).collect()));
         }
-        self.marked(draft)
+        self.marked(self.with_keys(draft))
     }
 
     /// The draft and the one being changed out of the queue, as kept.
@@ -438,7 +441,7 @@ impl Composer {
         if !there.is_empty() {
             draft.set("files", J::Arr(there));
         }
-        self.marked(draft)
+        self.marked(self.with_keys(draft))
     }
 
     /// Where what was chosen and written for the agent's questions is kept
@@ -462,6 +465,8 @@ impl Composer {
         self.restore = draft.arr("files").iter().filter(|f| f.get("local").is_some()).cloned().collect();
         self.anew = draft.flag("anew");
         self.forget_places();
+        self.forget_keys();
+        self.takes_keys(draft);
         self.find_places();
         if let Some(e) = draft.get("editing") {
             let before = e.get("before").cloned().unwrap_or_else(J::obj);
@@ -675,6 +680,7 @@ impl Composer {
         self.quotes.clear();
         self.restore.clear();
         self.forget_places();
+        self.forget_keys();
         self.elsewhere.iter().for_each(Elsewhere::look_again);
         (self.editing, self.goes_with) = (None, None);
         self.recall = None;

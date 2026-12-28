@@ -352,7 +352,7 @@ pub fn together(first: &J, then: &J) -> J {
         (first, then) => format!("{}\n\n{}", first.trim_end(), then.trim()),
     };
     let mut both = J::obj().with("text", text);
-    for part in ["quotes", "files"] {
+    for part in ["quotes", "files", "secrets"] {
         let all: Vec<J> = first.arr(part).iter().chain(then.arr(part)).cloned().collect();
         if !all.is_empty() {
             both.set(part, J::Arr(all));

@@ -51,6 +51,7 @@ mod html;
 mod in_front;
 mod in_place;
 mod in_turn;
+mod keyed;
 mod landed;
 mod leads;
 mod led_back;

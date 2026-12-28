@@ -32,6 +32,8 @@ pub enum Sort {
     Picture,
     Quote,
     Terminal,
+    /// A key that goes beside the message.
+    Key,
 }
 
 /// A thing in the words.
@@ -81,6 +83,7 @@ impl Sort {
             Sort::Picture => Icon::Picture,
             Sort::Quote => Icon::Reply,
             Sort::Terminal => Icon::Prompt,
+            Sort::Key => Icon::Lock,
         })
     }
 
@@ -92,6 +95,7 @@ impl Sort {
             Sort::Computer => [0x3f, 0x9a, 0x4f],
             Sort::Quote => [0x8a, 0x70, 0xdd],
             Sort::Terminal => [0x00, 0x9f, 0x6e],
+            Sort::Key => [0xb8, 0x7a, 0x1e],
         }
     }
 }

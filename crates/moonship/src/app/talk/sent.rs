@@ -115,7 +115,7 @@ fn missing(given: &J, held: &J) -> J {
     if !super::answers::holds(held.str("text").unwrap_or_default(), text) {
         rest.set("text", text);
     }
-    for part in ["quotes", "files"] {
+    for part in ["quotes", "files", "secrets"] {
         let more: Vec<J> = given.arr(part).iter().filter(|one| !held.arr(part).iter().any(|there| there.text() == one.text())).cloned().collect();
         if !more.is_empty() {
             rest.set(part, J::Arr(more));

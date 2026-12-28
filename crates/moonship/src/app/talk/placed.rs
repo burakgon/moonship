@@ -27,12 +27,14 @@ pub struct Mark {
     pub sort: Sort,
     /// What is said of it to who points at it.
     pub whole: String,
+    /// What is drawn for it, where that is not its words.
+    pub shown: Option<String>,
 }
 
 impl Mark {
     /// What is drawn for it: its words without their brackets.
     pub fn name(&self) -> &str {
-        inner(&self.words)
+        self.shown.as_deref().unwrap_or_else(|| inner(&self.words))
     }
 }
 
@@ -193,13 +195,13 @@ impl Composer {
         let files = self.files.iter().filter_map(|file| {
             let sort = if file.picture() { Sort::Picture } else { Sort::File };
             let size = file.pasted.map_or_else(|| crate::app::attached::bytes(file.bytes), chips::pasted_lines);
-            Some(Mark { words: file.mark.clone()?, sort, whole: format!("{} · {size}", file.shown()) })
+            Some(Mark { words: file.mark.clone()?, sort, whole: format!("{} · {size}", file.shown()), shown: None })
         });
         let quotes = self.quotes.iter().filter_map(|quote| {
             let sort = if quote.from.starts_with("Terminal ") { Sort::Terminal } else { Sort::Quote };
-            Some(Mark { words: quote.mark.clone()?, sort, whole: format!("{} · {}", quote.from, chips::pasted_lines(quote.lines())) })
+            Some(Mark { words: quote.mark.clone()?, sort, whole: format!("{} · {}", quote.from, chips::pasted_lines(quote.lines())), shown: None })
         });
-        files.chain(quotes).collect()
+        files.chain(quotes).chain(self.key_marks()).collect()
     }
 
     /// Puts the place of the file that came last at the caret, where words

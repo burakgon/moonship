@@ -687,7 +687,9 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
             // What it quotes has a line of its own.
             let words = item.str("text");
             let own = quoted(words).map_or(0, |(_, at)| at);
-            drawing::said(&markdown::typed(words, own), most, parts)
+            let mut blocks = markdown::typed(words, own);
+            super::keyed::drawn(&mut blocks, item);
+            drawing::said(&blocks, most, parts)
         }
         Lay::Markdown(room) | Lay::Report(room) => {
             let mut blocks = super::visual::blocks(written(item), item.open());
