@@ -572,7 +572,7 @@ impl Claude {
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_SSE_PORT");
         self.begins_asking(&command);
-        let process = Process::start(command, &self.chat).map_err(|e| format!("Claude Code did not start ({e})."))?;
+        let process = Process::start(command, &self.chat).map_err(|e| super::unstarted::said("Claude Code", &e))?;
         self.process = Some(process);
         self.ready = false;
         self.booted = Some(Instant::now());
@@ -614,7 +614,8 @@ impl Claude {
         self.say(J::obj().with("type", "control_request").with("request_id", id).with("request", request));
     }
 
-    fn note(&mut self, tone: &str, text: &str, action: Option<(&str, &str)>) {
+    /// The start of a note of its own.
+    fn note_anew(&mut self) -> J {
         self.notes += 1;
         J::obj().with("id", format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]))
     }
@@ -1799,6 +1800,7 @@ impl Claude {
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
+        let mute = self.booted.is_some_and(|at| at.elapsed() >= BOOT);
         let said = String::from_utf8_lossy(&process.said).into_owned();
         let last = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
         self.ready = false;
@@ -1863,7 +1865,9 @@ impl Claude {
                 let note = J::obj().with("id", format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]));
                 self.events.push(Event::Set(crate::chat::failed::too_old("Claude Code", &last).on(note)));
             } else {
-                self.note("bad", &format!("Claude Code did not start ({}).{said}\nSend Again to try once more.", process.exit_words()), None);
+                let how = if mute { "Claude Code did not start. It said nothing for five minutes.".to_owned() } else { format!("Claude Code did not start ({}).", process.exit_words()) };
+                let helps = super::unstarted::helps("Claude Code", process.status, &last, &self.folder).map(|words| format!(" {words}")).unwrap_or_default();
+                self.note("bad", &format!("{how}{said}{helps}\nSend Again to try once more."), None);
             }
             if self.working {
                 self.end("failed");

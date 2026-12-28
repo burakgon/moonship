@@ -136,7 +136,7 @@ fn a_conversation_whose_folder_is_away_says_so_and_goes_on_in_no_other() {
     let [chat, codex] = back;
     // Asked to go on, each says it again.
     host.ok(&["chat", "send", &chat, "And the rest"]);
-    until(|| read(&host, &chat).contains("its folder is not there"));
+    until(|| read(&host, &chat).contains("Its folder is not there"));
     host.run(&["wake", &codex]);
     until(|| not_woken(&codex));
     assert_eq!(started(&host.0), before);

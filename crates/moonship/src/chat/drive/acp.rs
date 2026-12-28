@@ -236,7 +236,7 @@ impl Acp {
         for (name, value) in env {
             command.env(name, value);
         }
-        self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("{} did not start ({e}).", self.title()))?);
+        self.process = Some(Process::start(command, &self.chat).map_err(|e| super::unstarted::said(self.title(), &e))?);
         self.runs += 1;
         self.helpers.forget();
         self.ready = false;

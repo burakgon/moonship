@@ -365,7 +365,7 @@ impl Pi {
             .args(goes_back.iter().flat_map(|file| ["--extension", file]))
             .current_dir(&self.folder)
             .env("PWD", &self.folder);
-        self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("Pi did not start ({e}).")).inspect_err(|_| self.events.push(Event::State(J::obj().with("phase", J::Null))))?);
+        self.process = Some(Process::start(command, &self.chat).map_err(|e| super::unstarted::said("Pi", &e)).inspect_err(|_| self.events.push(Event::State(J::obj().with("phase", J::Null))))?);
         self.ready = false;
         self.booted = Some(Instant::now());
         self.events.push(Event::State(J::obj().with("phase", "starting")));
