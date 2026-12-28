@@ -202,7 +202,8 @@ Sohbet olarak çalışan bir ajan telefonda Terminal istemez: yanıtları
 metindir, biten bir turun adımları da dokununca açılan tek satırdır. Bir şey
 sorduğunda kart komutun veya değişikliğin tamamını gösterir; **İzin Ver**,
 sonunu gördükten sonra çalışır. Alana yazın, **+** ile fotoğraf ve dosya
-gönderin. Ajan çalışırken **Şimdi Gönder** sözünüzü o tura katar, yanındaki
+gönderin: bir resim sözlerinizin üstünde olduğu gibi durur, gitmeden önce
+dokununca büyür. Ajan çalışırken **Şimdi Gönder** sözünüzü o tura katar, yanındaki
 **Sıraya Al** turun bitmesini bekletir. O sırada söz okumayan bir ajanda
 yalnız Sıraya Al vardır. Bekleyen birkaç mesajdan birini basılı tutup
 sürükleyerek sırasını değiştirirsiniz; birine dokununca **Düzenle**,

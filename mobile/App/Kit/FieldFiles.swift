@@ -41,6 +41,8 @@ final class FilePicker {
     enum Source { case files, photos, camera }
     /// nil: none stands over the window.
     var source: Source?
+    /// One of the pictures that go with a field's words is looked at large.
+    var looked: AttachedLooked?
     /// The words it was opened for: by the time something is picked others
     /// may stand in the field.
     @ObservationIgnored fileprivate var words: FileTarget?
@@ -78,6 +80,9 @@ struct FilePickers: View {
             }
             .fullScreenCover(isPresented: shows(.camera)) {
                 ChatCamera { photo in picker.words?.take([{ try await Attachment.taken(photo) }]) }.ignoresSafeArea()
+            }
+            .background {
+                Color.clear.fullScreenCover(item: Bindable(picker).looked) { AttachedLook($0) }
             }
     }
 }
@@ -119,6 +124,8 @@ struct AddFiles<More: View>: View {
 struct AttachedChip: View {
     let symbol: String
     let name: String
+    /// What `open` does.
+    var hint: LocalizedStringKey = "Opens it to be read"
     /// Shows what it is, where that can be read here.
     var open: (() -> Void)?
     let remove: () -> Void
@@ -127,7 +134,7 @@ struct AttachedChip: View {
         HStack(spacing: 6) {
             if let open {
                 Button(action: open) { what.contentShape(.rect.inset(by: -8)) }
-                    .buttonStyle(.plain).accessibilityHint("Opens it to be read")
+                    .buttonStyle(.plain).accessibilityHint(hint)
                     .accessibilityIdentifier("attached-open")
             } else {
                 what
@@ -149,25 +156,32 @@ struct AttachedChip: View {
 }
 
 /// The pictures and files that go with a field's words, in one line over
-/// its row, each to be taken off again; last, while more are read, a sign
-/// that says so, to go on without them.
+/// its row, each to be taken off again: a picture as it is, a file by its
+/// name; last, while more are read, a sign that says so, to go on without
+/// them.
 struct FieldFiles: View {
     @Binding var files: [Attachment]
     /// Reads no more; nil where nothing is being read.
     let stop: (() -> Void)?
     /// Shows a long paste, which is a file of its own.
     var read: ((Attachment) -> Void)?
+    @Environment(Fleet.self) private var fleet
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 ForEach(files) { file in
-                    AttachedChip(
-                        symbol: file.lines == nil ? Self.symbol(file.name) : "text.alignleft",
-                        name: file.lines.map(ChatPasted.title) ?? file.name,
-                        open: file.lines == nil ? nil : read.map { read in { read(file) } }
-                    ) {
-                        files.removeAll { $0.id == file.id }
+                    let remove = { files.removeAll { $0.id == file.id } }
+                    // A phone that lies keeps its height for the words.
+                    if let size = file.size, height != .compact {
+                        AttachedPicture(file: file, size: size, open: { look(at: file) }, remove: remove)
+                    } else {
+                        AttachedChip(
+                            symbol: file.lines == nil ? Self.symbol(file.name) : "text.alignleft",
+                            name: file.lines.map(ChatPasted.title) ?? file.name,
+                            hint: file.lines == nil ? "Shows it large" : "Opens it to be read",
+                            open: opens(file), remove: remove)
                     }
                 }
                 if let stop {
@@ -184,6 +198,13 @@ struct FieldFiles: View {
             .padding(.horizontal, 8)
         }
         .padding(.top, 8)
+    }
+
+    private func look(at file: Attachment) { fleet.picker.looked = AttachedLooked(files, first: file.id) }
+
+    private func opens(_ file: Attachment) -> (() -> Void)? {
+        if file.size != nil { return { look(at: file) } }
+        return file.lines == nil ? nil : read.map { read in { read(file) } }
     }
 
     static func symbol(_ name: String) -> String {

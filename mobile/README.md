@@ -191,7 +191,8 @@ An agent that runs as a chat needs no Terminal on the phone: its answers
 are text, and a finished turn's steps one line that opens on a tap. When it
 asks, the card shows the whole command or change, and **Allow** works once
 you have seen its end. Write in the field and send photos and files with
-**+**. While the agent works, **Send Now** goes into its turn, and **Queue**
+**+**: a picture stands over your words as it is, and a tap shows it large
+before it goes. While the agent works, **Send Now** goes into its turn, and **Queue**
 beside it waits for the turn's end. An agent that reads nothing meanwhile has
 Queue alone. Hold one of several that wait and move it before another; tap one
 for **Edit**, **Copy** and **Don’t Send**. The last button stops the agent. The
