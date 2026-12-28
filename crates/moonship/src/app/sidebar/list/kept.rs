@@ -324,6 +324,7 @@ fn entry_from(fields: &mut Fields<'_>) -> Option<Entry> {
         whole,
         shells,
         last,
+        paged: false,
         own,
         archived,
         pinned,

@@ -66,9 +66,9 @@
 # Its mark, at the head of the row, says what it is: the mark of its agent, so
 # that every conversation has one; that of a branch on work in a folder of its
 # own that has several agents, or none; that of a shell for shells alone and
-# for a program that is no agent and wants the person; none where nothing is
-# open. A row of one agent on a branch of its own has its agent's, and the
-# branch's after its name. Here that is the agent's word for itself, with
+# for a program that is no agent and wants the person. So no row is without one.
+# A row of one agent on a branch of its own has its agent's, and the branch's
+# after its name. Here that is the agent's word for itself, with
 # +branch behind it for that; branch; shell; or -. What was asked for and is not
 # there yet, or could not be started, has the mark of the agent it is for (no
 # case says that: it is of the one window or phone that asked).
@@ -78,6 +78,11 @@
 # has another, or without a project; a helper; a folder without a project that
 # has shells alone; older, the line of what was not written in for long; or
 # coming, a project on its way.
+#
+# Work in the project's own folder has a row for as long as something is open in
+# it: closed, it leaves the list at once, also where it was put away before, and
+# holds its project up no more. A branch has one for as long as it is there,
+# since its files are.
 #
 # The name of a conversation is the one a person gave it: its Terminal's, or
 # its workspace's where it is the first agent there. Else it is the title it
@@ -100,7 +105,10 @@
 # never told. A project says that by which it stands (order.txt), only while it
 # has no sign, and where it is open only if no row in it was written in as late:
 # they gave a command to a shell since, which has none. The row of a branch
-# whose agents have rows of their own never says it.
+# whose agents have rows of their own never says it. One with a single agent was
+# written in when the last of what is open there was; what was written in what
+# they closed there since is none of it, nor is a Helper, which its agent wrote
+# to.
 #
 # The line of a row stands where something is said to the person: a question,
 # an answer nobody read, a failure, how a plan goes on, or how far a project on
@@ -274,6 +282,71 @@ row	1	agent	Make it a PDF	working	1m	-	claude-code	-
 row	1	agent	Fix the list	quiet	10m	-	claude-code	-
 row	1	agent	Look at the report	quiet	20m	-	claude-code	-
 press	agent	3	tab	3
+
+case	work in the project's own folder has a row for as long as something is open in it, a branch for as long as it is there
+workspace	w1	orbit	orbit	main	1
+workspace	w2	orbit	Look at the report	main	-
+beside	w2
+workspace	w3	orbit	Fix the login	ms/fix-the-login	-
+workspace	w4	atlas	atlas	main	2
+workspace	w5	notes	notes	main	-
+workspace	w6	notes	Write the notes	main	-
+beside	w6
+terminal	1	claude	claude-code	idle	-	Fix the list	-
+terminal	2	claude	claude-code	idle	-	Draw the maps	-
+wrote	1	7200	7200
+wrote	2	3600	3600
+wrote	w2	60	60
+wrote	w3	10800	10800
+wrote	w6	1800	1800
+front	2
+row	0	project	notes	-	30m	-	-	-	-	-
+row	0	project	atlas	-	-	open	-	-	-	-
+row	1	agent	Draw the maps	quiet	1h	-	claude-code	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	1	agent	Fix the list	quiet	2h	-	claude-code	-
+row	1	task	Fix the login	quiet	3h	-	branch	-
+press	project	notes	page	notes
+press	project	orbit	tab	1
+press	task	w3	folder	w3
+
+case	what an agent or a scheduled task began has its own time, and neither its project nor a press on that goes by it
+workspace	w1	orbit	orbit	main	1,2
+workspace	w2	atlas	atlas	main	3
+terminal	1	claude	claude-code	idle	-	Fix the list	-
+terminal	2	codex	codex	idle	-	Second opinion	-
+terminal	3	claude	claude-code	idle	-	Draw the maps	-
+wrote	1	7200	7200
+wrote	2	60	-
+wrote	orbit	7200	7200
+wrote	3	3600	3600
+front	3
+row	0	project	atlas	-	-	open	-	-	-	-
+row	1	agent	Draw the maps	quiet	1h	-	claude-code	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	1	agent	Second opinion	quiet	1m	-	codex	-
+row	1	agent	Fix the list	quiet	2h	-	claude-code	-
+press	project	orbit	tab	1
+
+case	a branch was written in when the last of what is open there was: not what was closed since, and not a helper
+workspace	w1	orbit	orbit	main	-
+workspace	w2	orbit	Try it on Linux	ms/try-it-on-linux	1,2
+workspace	w3	atlas	atlas	main	3
+terminal	1	claude	claude-code	idle	-	Try it on Linux	-
+terminal	2	codex	codex	working	Reading	Second opinion	-
+helper	2	1
+terminal	3	claude	claude-code	idle	-	Draw the maps	-
+since	2	120
+wrote	1	18000	18000
+wrote	2	120	-
+wrote	w2	60	60
+wrote	3	3600	3600
+front	3
+row	0	project	atlas	-	-	open	-	-	-	-
+row	1	agent	Draw the maps	quiet	1h	-	claude-code	-
+row	0	project	orbit	-	-	open	-	-	-	-
+row	1	task	Try it on Linux	quiet	5h	-	claude-code+branch	-
+row	2	helper	Second opinion	working	2m	-	codex	-
 
 case	a look is no use: neither where something stands nor how long ago it was goes by it
 workspace	w1	orbit	orbit	main	1

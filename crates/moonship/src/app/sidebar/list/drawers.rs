@@ -136,24 +136,32 @@ impl Bar {
         Times::guessed(self.sidebar.list.touched(&Row::Terminal(self.root(id))).or_else(since).unwrap_or(0))
     }
 
-    /// And of a workspace: at the latest when it was the last of its own.
+    /// And of a workspace: by what is open in it, or where nothing is by
+    /// itself. What was closed there counts for it as little as for its
+    /// project. What was written to a Helper was written to its agent too, and
+    /// one that nobody wrote to was begun by that.
     pub(super) fn workspace_times(&self, ws: &Workspace) -> Times {
-        let own = ws.terminals.iter().map(|&id| self.agent_times(id)).fold(Times::default(), Times::or_later);
+        let open = ws.terminals.iter().filter(|&&id| self.root(id) == id).map(|&id| self.agent_times(id)).fold(Times::default(), Times::or_later);
         if self.sidebar.tells_wrote {
-            return self.wrote(Of::Workspace, &ws.id).or_later(own);
+            let itself = self.wrote(Of::Workspace, &ws.id);
+            return if open.wrote > 0 { Times { looked: open.looked.max(itself.looked), ..open } } else { itself.or_later(open) };
         }
-        self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(own, Times::guessed)
+        self.sidebar.list.touched(&Row::Workspace(ws.id.clone())).map_or(open, Times::guessed)
     }
 
     /// Tells each row when a person last wrote anywhere in its project, also
-    /// in what was closed there since.
+    /// in what was closed there since. What an agent or a task began there is
+    /// later than that, and only where they never wrote is it by those. What
+    /// they have on its way there, as a chat that starts, no computer tells
+    /// yet.
     pub(super) fn tell_whole(&self, rows: &mut [Entry]) {
         let mut from = 0;
         while from < rows.len() {
             let root = rows[from].root.clone();
             let to = from + rows[from..].iter().take_while(|entry| entry.root == root).count();
-            let own = rows[from..to].iter().map(|entry| entry.times).fold(Times::default(), Times::or_later);
-            let whole = if self.sidebar.tells_wrote { self.wrote(Of::Project, &root).or_later(own) } else { own };
+            let of = |all: bool| rows[from..to].iter().filter(|entry| all || entry.start.is_some() || entry.coming.is_some()).map(|entry| entry.times).fold(Times::default(), Times::or_later);
+            let told = if self.sidebar.tells_wrote { self.wrote(Of::Project, &root) } else { Times::default() };
+            let whole = if told.wrote > 0 { told.or_later(of(false)) } else { of(true) };
             rows[from..to].iter_mut().for_each(|entry| entry.whole = whole);
             from = to;
         }
@@ -162,7 +170,9 @@ impl Bar {
     /// The rows of a project that stand in its drawer, or with `shelved` those
     /// that were put away, each as the order goes by it. What a scheduled
     /// task's row stands for has none (0.31), and what was archived has none
-    /// either.
+    /// either. Nor has work in the project's own folder of which nothing is
+    /// open any more: a person who closed it is through with it, and it has no
+    /// files of its own that a row would lead to, as a branch has.
     fn lines(&self, at: usize, first: usize, shelved: bool) -> Vec<(Kind, order::Line)> {
         let group = &self.list.groups[at];
         let hides_empty = self.list.seeing.hide_empty;
@@ -177,6 +187,9 @@ impl Bar {
             lines.push((kind, order::Line { key, wrote: times.wrote, alive, front: self.in_front(kind), pinned }));
         };
         for (row, entry) in (first..).zip(group.block(first)).filter(|(_, entry)| !self.task_hides(at, entry)) {
+            if entry.closed() {
+                continue;
+            }
             if !entry.each() || entry.temp && entry.agents.is_empty() {
                 let empty = !entry.temp && entry.start.is_none() && entry.agents.is_empty() && entry.state == State::Quiet;
                 if away(entry.put) && !(hides_empty && empty) {

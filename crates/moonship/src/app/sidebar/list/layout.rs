@@ -123,11 +123,12 @@ impl Bar {
             return Under { rows: drawer.rows[..upper].to_vec(), older: drawer.older, tasks: self.tasks_in(group, first), away };
         }
         let midnight = tidy::midnight(crate::core::seconds());
-        let touched = |kind: Kind| {
-            let (_, entry) = self.list.entry(kind)?;
-            if let Kind::Agent(_, _, at) = kind { entry.agents.get(at)?.touched } else { entry.touched }
+        let wrote = |kind: Kind| {
+            let Some((_, entry)) = self.list.entry(kind) else { return 0 };
+            let agent = if let Kind::Agent(_, _, at) = kind { entry.agents.get(at) } else { None };
+            agent.map_or(entry.times, |agent| agent.times).wrote
         };
-        let mut rows: Vec<Kind> = drawer.rows.iter().copied().filter(|&kind| seeing.filter.passes(self.list.state_of(kind), touched(kind), midnight)).collect();
+        let mut rows: Vec<Kind> = drawer.rows.iter().copied().filter(|&kind| seeing.filter.passes(self.list.state_of(kind), wrote(kind), midnight)).collect();
         // A question snoozed still needs the person: it stands with the rest.
         if seeing.filter == tidy::Filter::NeedsYou {
             rows.extend(self.put_away(group, first).into_iter().filter(|&kind| self.list.state_of(kind) == State::Waiting));
@@ -299,9 +300,11 @@ impl Bar {
 
     /// Whether a row is of what the Main area shows. That of an agent or of
     /// a Helper stands for itself; its workspace's does for everything else
-    /// there, as a page or a shell, and a shut project's for all of it.
+    /// there, as a page or a shell, and a shut project's for all of it. What
+    /// was put away is told by the line it is under, and what was archived,
+    /// which has no row, by its project's name.
     pub(in crate::app::sidebar) fn in_front(&self, kind: Kind) -> bool {
-        if !matches!(kind, Kind::Project(..) | Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..)) {
+        if !matches!(kind, Kind::Project(..) | Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Shelf(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -316,10 +319,23 @@ impl Bar {
             Kind::Helper(_, _, at) => entry.helpers.get(at).is_some_and(|helper| focus == Some(helper.terminal)),
             Kind::Agent(_, _, at) => entry.agents.get(at).is_some_and(|agent| focus == Some(agent.terminal)),
             Kind::Project(at, first) if !self.list.opened.contains(&(at, first)) => group.block(first).iter().any(|entry| self.shows(&entry.workspace)),
+            Kind::Shelf(_, first) => !self.shelf_open(&group.name, &entry.root) && self.front_put(group, first).is_some_and(|put| put != Put::Archived),
+            Kind::Project(_, first) if self.front_put(group, first) == Some(Put::Archived) => true,
             Kind::Project(_, first) if entry.temp => group.block(first).iter().any(|entry| !entry.agents.is_empty() && rest(entry)),
             Kind::Project(..) if !entry.own => false,
             _ => rest(entry),
         }
+    }
+
+    /// How what is in front was put away, where it was: by itself, or with the
+    /// work it is in.
+    fn front_put(&self, group: &Group, first: usize) -> Option<Put> {
+        let focus = self.selection().filter(|_| self.new_work.is_none());
+        let put = |entry: &Entry| {
+            let agent = entry.agents.iter().find(|agent| Some(agent.terminal) == focus);
+            entry.put.or_else(|| agent?.put)
+        };
+        group.block(first).iter().filter(|entry| self.shows(&entry.workspace)).find_map(put).map(|mark| mark.put)
     }
 
     /// Whether what is in front is in a row's workspace, whichever row of it

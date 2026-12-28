@@ -190,7 +190,7 @@ impl Viewer {
     pub(super) fn offer_led_away(&mut self, view: View, offer: Offer) -> Option<Offer> {
         let computer = self.connection.name().to_owned();
         let there = match &offer {
-            Offer::Shell(workspace) | Offer::CloseLoose(workspace) => self.window_of(&computer, workspace),
+            Offer::Shell(workspace) | Offer::CloseRow(workspace) => self.window_of(&computer, workspace),
             Offer::Close(id) | Offer::Detach(id) | Offer::MoveTab(id, _) | Offer::Show(id, _) | Offer::TalkDo(id, _) => self.window_with(&computer, *id),
             _ => None,
         };

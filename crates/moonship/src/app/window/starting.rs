@@ -1259,7 +1259,7 @@ impl Viewer {
     /// Tells each computer's list of those on their way to it.
     pub(super) fn list_starts(&mut self, view: View) {
         let mut starts = std::mem::take(&mut self.starting.starts);
-        starts.retain(|start| self.bar_of(&start.connection).is_none_or(|bar| !start.settled(&bar.projects)));
+        starts.retain(|start| self.bar_of(&start.connection).is_none_or(|bar| !start.settled(bar)));
         let mut landed = std::mem::take(&mut self.starting.landed);
         landed.retain(|(route, one, since)| {
             // One that the list does not have yet has said nothing either.
@@ -1272,7 +1272,7 @@ impl Viewer {
             let Some(bar) = self.bar_of(&route) else { continue };
             let rows: Vec<_> = starts
                 .iter()
-                .filter(|start| start.connection.same(&route) && !start.listed(&bar.projects))
+                .filter(|start| start.connection.same(&route) && !start.listed(bar))
                 .map(Start::row)
                 .collect();
             let quiet: Vec<_> = landed.iter().filter(|(of, ..)| of.same(&route)).map(|(_, one, _)| one.clone()).collect();

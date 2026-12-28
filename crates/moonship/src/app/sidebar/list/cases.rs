@@ -196,7 +196,7 @@ fn rows(bar: &Bar) -> Vec<String> {
                     }
                     Lead::Branch => "branch".into(),
                     Lead::Shell => "shell".into(),
-                    Lead::None => String::new(),
+                    Lead::Page => "page".into(),
                 };
                 vec![deep, what.into(), says.name.into(), state.into(), says.age.into(), says.line.unwrap_or_default().into(), mark, number(says.pull)]
             }

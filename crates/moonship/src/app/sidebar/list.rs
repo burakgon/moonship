@@ -16,6 +16,8 @@ mod drawers;
 mod drawing;
 pub mod kept;
 pub(in crate::app::sidebar) mod layout;
+#[cfg(test)]
+mod stays;
 mod windowed;
 pub(super) use drawers::Drawer;
 pub(super) use drawing::tile_marks;
@@ -221,6 +223,8 @@ pub struct Entry {
     shells: u64,
     /// The Terminal the user was in last.
     last: Option<u32>,
+    /// A page of the browser is open in it.
+    paged: bool,
     /// It is the project's own folder, which the project's heading stands
     /// for, and not made for one task.
     pub(super) own: bool,
@@ -294,6 +298,12 @@ impl Entry {
     /// there are several.
     pub(super) fn branches(&self) -> bool {
         self.apart && !self.own && self.several()
+    }
+
+    /// Whether it is work in the project's own folder, beside the project
+    /// itself, of which nothing is open any more.
+    pub fn closed(&self) -> bool {
+        !self.own && !self.apart && !self.temp && self.last.is_none() && !self.paged && self.start.is_none() && self.coming.is_none() && self.state == State::Quiet
     }
 
     /// Whether it has no row itself but where nothing is in it: what works in
@@ -439,18 +449,20 @@ impl Group {
 
     /// All that goes on in a project, told as one: by what asks most of the
     /// user. What was archived has no row and is not among them: once its
-    /// agent asks something, it is back.
+    /// agent asks something, it is back. Nor is what they marked as done or
+    /// put away for later, unless it asks: they are through with how it ended.
     fn sum(&self, first: usize) -> Sum {
         let mut sum = Sum { state: State::Asleep, inferred: false, wants: None };
         if self.lost() {
             return Sum { state: State::Quiet, ..sum };
         }
         let mut told = false;
-        let listed = |put: Option<Placed>| put.is_none_or(|mark| mark.put != Put::Archived);
-        for (at, entry) in (first..).zip(self.block(first)).filter(|(_, entry)| listed(entry.put)) {
-            let agents = entry.agents.iter().filter(|agent| listed(agent.put)).map(|agent| (agent.terminal, agent.state, agent.inferred));
-            let left = |under: Option<u32>| entry.agents.iter().any(|agent| Some(agent.terminal) == under && !listed(agent.put));
-            let helpers = entry.helpers.iter().filter(|helper| !left(helper.under)).map(|helper| (helper.terminal, helper.state, helper.inferred));
+        let listed = |put: Option<Placed>, state: State| put.is_none_or(|mark| mark.put != Put::Archived && state == State::Waiting);
+        for (at, entry) in (first..).zip(self.block(first)) {
+            let agents = entry.agents.iter().filter(|agent| listed(entry.put_of(agent), agent.state)).map(|agent| (agent.terminal, agent.state, agent.inferred));
+            // A Helper is put away with the one it works for.
+            let over = |under: Option<u32>| entry.put.or_else(|| entry.agents.iter().find(|agent| Some(agent.terminal) == under)?.put);
+            let helpers = entry.helpers.iter().filter(|helper| listed(over(helper.under), helper.state)).map(|helper| (helper.terminal, helper.state, helper.inferred));
             for (terminal, state, inferred) in agents.chain(helpers) {
                 told = true;
                 if state > sum.state {
@@ -459,7 +471,7 @@ impl Group {
                 }
             }
             // A shell at rest beside them says nothing.
-            if entry.agents.is_empty() && entry.state > sum.state.max(State::Quiet) {
+            if entry.agents.is_empty() && listed(entry.put, entry.state) && entry.state > sum.state.max(State::Quiet) {
                 told = true;
                 (sum.state, sum.inferred) = (entry.state, entry.inferred);
                 sum.wants = (entry.start.is_some() && entry.state == State::Failed).then_some((at, None));
@@ -485,14 +497,16 @@ impl Group {
     /// Where a press on a project's name leads: to the conversation the
     /// person last wrote in, or to the Terminal they last looked at where no
     /// agent is; to none where nothing of it is open. What was put away is
-    /// gone to only where there is nothing else.
+    /// gone to only where there is nothing else, and so is what an agent or a
+    /// scheduled task began, where they wrote nothing.
     fn last_of(&self, first: usize) -> Option<u32> {
         let agents = self.block(first).iter().flat_map(|entry| entry.agents.iter().map(move |agent| (entry, agent))).filter(|(_, agent)| !agent.rings);
         // A piece of work is as late as its row says; of several agents in it
         // each has its own time beside that.
         let last = agents.max_by_key(|(entry, agent)| {
             let row = if entry.each() { agent.times } else { entry.times.or_later(agent.times) };
-            (entry.put_of(agent).is_none(), row.wrote, row.looked, agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))
+            let theirs = row.wrote <= entry.whole.wrote;
+            (entry.put_of(agent).is_none(), theirs, row.wrote, row.looked, agent.times.wrote, agent.times.looked, std::cmp::Reverse(agent.terminal))
         });
         let open = || self.block(first).iter().rev().filter(|entry| entry.last.is_some()).max_by_key(|entry| (entry.put.is_none(), entry.times.looked, entry.times.wrote));
         last.map(|(_, agent)| agent.terminal).or_else(|| open()?.last)
@@ -1183,6 +1197,7 @@ impl Bar {
             whole: Times::default(),
             shells: 0,
             last: None,
+            paged: false,
             own: false,
             archived: false,
             pinned: !temp && self.projects.pinned(&start.root),
@@ -1250,6 +1265,7 @@ impl Bar {
             whole: times,
             shells: 0,
             last: terminal,
+            paged: false,
             own: true,
             archived: false,
             pinned: false,
@@ -1408,6 +1424,7 @@ impl Bar {
             whole: Times::default(),
             shells,
             last,
+            paged: self.browsers.keys().any(|key| self.workspace_id(key) == Some(ws.id.as_str())),
             // Without a project each agent has a row, as in a project's folder.
             own: own || ws.temp,
             archived: !ws.temp && self.projects.archived(&ws.root),
@@ -2350,10 +2367,10 @@ mod tests {
         bar.facts.get_mut(&1).unwrap().status = "done".into();
         bar.sidebar.unseen = vec![1];
         assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Done, "Asleep · Fixed the login test"));
-        assert!(Filter::NeedsYou.passes(bar.state(1), None, 0));
+        assert!(Filter::NeedsYou.passes(bar.state(1), 0, 1));
         bar.sidebar.unseen.clear();
         assert_eq!(bar.state(1), State::Asleep);
-        assert!(!Filter::NeedsYou.passes(State::Asleep, None, 0) && !Filter::Working.passes(State::Asleep, None, 0));
+        assert!(!Filter::NeedsYou.passes(State::Asleep, 0, 1) && !Filter::Working.passes(State::Asleep, 0, 1));
         // So does a failure: its Core tells an error until somebody read it.
         let failed = |bar: &mut Bar, status: &str| {
             let facts = bar.facts.get_mut(&1).unwrap();
@@ -2361,7 +2378,7 @@ mod tests {
         };
         failed(&mut bar, "error");
         assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Failed, "Asleep · API Error: 529"));
-        assert!(Filter::NeedsYou.passes(bar.state(1), None, 0) && !bar.guessed(1));
+        assert!(Filter::NeedsYou.passes(bar.state(1), 0, 1) && !bar.guessed(1));
         bar.looked = Some(1);
         assert_eq!(bar.state(1), State::Asleep);
         bar.looked = None;
@@ -2426,7 +2443,7 @@ mod tests {
 
     /// The mark a conversation will have stands at the head of its row from the
     /// moment it was asked for, also of one that could not be started; a
-    /// Terminal alone has none.
+    /// Terminal alone has that of a shell.
     #[test]
     fn what_is_starting_has_the_mark_of_its_agent_from_the_first_moment() {
         use super::drawing::Lead;
@@ -2447,7 +2464,7 @@ mod tests {
         assert_eq!(lead("claude", false), "claude Claude None");
         assert_eq!(lead("claude@work", false), "claude Claude Some(4)");
         assert_eq!(lead("codex", true), "codex Codex None");
-        assert_eq!(lead("", false), "None");
+        assert_eq!(lead("", false), "Shell");
     }
 
     /// A project that is a folder with several repositories is on the branch
@@ -3000,7 +3017,7 @@ mod tests {
             bar.sidebar.plans = vec![(2, stop(case, Some(now + 3600)))];
             assert_eq!(row(&bar), (Some(1), "Building".into(), State::Working, 0), "{case:?}");
             assert_eq!((bar.state(2), bar.says(2), bar.needs_reply(2), bar.alert_status(2)), (State::Plan, line, false, Some("limit")), "{case:?}");
-            assert!(super::super::tidy::Filter::Working.passes(State::Plan, None, 0) && !super::super::tidy::Filter::NeedsYou.passes(State::Plan, None, 0));
+            assert!(super::super::tidy::Filter::Working.passes(State::Plan, 0, 1) && !super::super::tidy::Filter::NeedsYou.passes(State::Plan, 0, 1));
         }
         // Where nothing goes on without the person, it needs them, and
         // speaks for the workspace over one at work.
@@ -3014,7 +3031,7 @@ mod tests {
             bar.sidebar.plans = vec![(2, stop(case, until))];
             assert_eq!(row(&bar), (Some(2), line.clone(), State::PlanNeedsYou, 1), "{case:?}");
             assert_eq!((bar.needs_reply(2), bar.alert_status(2)), (true, Some("limit")), "{case:?}");
-            assert!(super::super::tidy::Filter::NeedsYou.passes(State::PlanNeedsYou, None, 0) && !super::super::tidy::Filter::Working.passes(State::PlanNeedsYou, None, 0));
+            assert!(super::super::tidy::Filter::NeedsYou.passes(State::PlanNeedsYou, 0, 1) && !super::super::tidy::Filter::Working.passes(State::PlanNeedsYou, 0, 1));
         }
         // Once it works again, what was told of its plan is no more.
         agent(&mut bar, 2, "working", "Reading");

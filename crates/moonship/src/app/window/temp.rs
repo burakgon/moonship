@@ -72,7 +72,7 @@ impl Viewer {
         menu.rule();
         self.sleep_item(&mut menu, &self.row_agents(self.connection.name(), &crate::rows::Row::Workspace(ws.id.clone())), 1);
         // Its tabs close; the folder and what is in it stay.
-        menu.add("Close", Offer::CloseLoose(ws.id.clone()));
+        menu.add("Close", Offer::CloseRow(ws.id.clone()));
         let tabs = bar.tabs_in(&ws.id);
         if tabs > 1 {
             menu.key(&format!("{tabs} tabs"));
@@ -80,15 +80,19 @@ impl Viewer {
         menu
     }
 
-    /// Closes all that is open in a folder without a project, together as a
-    /// tab's Terminals do, after the question a running program asks for. Its
-    /// row leaves by itself with the last of them.
-    pub(super) fn close_loose(&mut self, view: View, workspace: &str) {
+    /// Closes all that is open in a row that leaves by itself with the last of
+    /// it, together as a tab's Terminals do, after the question a running
+    /// program asks for: in a folder without a project, or in a project's own.
+    pub(super) fn close_row(&mut self, view: View, workspace: &str) {
         let Some(bar) = &self.bar else { return };
-        if !bar.projects.workspaces.iter().any(|ws| ws.temp && ws.id == workspace) {
+        if !bar.projects.workspaces.iter().any(|ws| (ws.temp || ws.beside()) && ws.id == workspace) {
             return;
         }
         let ids: Vec<u32> = bar.ids().into_iter().filter(|&id| bar.has_terminal(id) && bar.workspace_id(id) == Some(workspace)).collect();
+        let pages: Vec<u32> = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(workspace)).collect();
+        for page in pages {
+            self.close_page(view, page);
+        }
         if !ids.is_empty() {
             self.ask_to_close(&ids);
         }

@@ -41,12 +41,14 @@ impl Filter {
         }
     }
 
-    pub(super) fn passes(self, state: State, touched: Option<u64>, midnight: u64) -> bool {
+    /// Whether a row that goes so, and in which the person last `wrote` then,
+    /// is one of these.
+    pub(super) fn passes(self, state: State, wrote: u64, midnight: u64) -> bool {
         match self {
             Filter::All => true,
             Filter::NeedsYou => matches!(state, State::Waiting | State::Failed | State::Done | State::PlanNeedsYou),
             Filter::Working => matches!(state, State::Working | State::Plan),
-            Filter::MineToday => touched.is_some_and(|at| at >= midnight),
+            Filter::MineToday => wrote >= midnight,
         }
     }
 }
@@ -528,6 +530,14 @@ pub struct Archived {
 }
 
 impl Bar {
+    /// Whether an agent is one of several on a branch, whose own row stands
+    /// over them: what is done with the branch is chosen there, and would be
+    /// taken for that one's alone in the menu of one of them.
+    pub fn one_of_a_branch(&self, computer: &str, id: u32) -> bool {
+        let group = self.list.groups.iter().find(|group| group.name == computer);
+        group.is_some_and(|group| group.rows.iter().any(|entry| entry.branches() && entry.agents().any(|agent| agent == id)))
+    }
+
     /// The row a menu of the list acts on for a workspace or an agent:
     /// none for a project's own folder, which is its heading; a task's
     /// agent goes with its task.

@@ -40,7 +40,7 @@ pub(super) enum Offer {
     Turn(u32),
     TurnThere(String, u32),
     /// Closes all that is open in a folder without a project: by its id.
-    CloseLoose(String),
+    CloseRow(String),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
     /// The same of a workspace on the computer named first.
@@ -1350,7 +1350,7 @@ impl Viewer {
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
             Offer::Turn(id) if there(&id) => self.turn_into_project(view, id, None),
             Offer::TurnThere(computer, id) => self.turn_there(view, computer, id),
-            Offer::CloseLoose(id) => self.close_loose(view, &id),
+            Offer::CloseRow(id) => self.close_row(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::DeleteThere(computer, id) => self.go_to_computer(view, computer, computers::Then::Delete(id)),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),

@@ -401,6 +401,10 @@ pub struct Told {
     changed: bool,
     /// By how many seconds the clock of its computer is before this one's.
     ahead: i64,
+    /// What that clock said last, and none on a link that told nothing yet.
+    clock: Option<u64>,
+    /// Since when it seems to be before this one's by less, and by how much.
+    less: Option<(u64, i64)>,
 }
 
 /// Two clocks this near to each other are one: what is told of the time
@@ -412,10 +416,23 @@ impl Told {
     /// with each one a time told twice would be another a second later, and
     /// somebody would seem to have written there: so what the clocks differ
     /// by is kept until they differ by more.
+    ///
+    /// One that waited, as while this computer slept, seems to be of a clock
+    /// that is less far ahead, by as long as it waited: all of it would be of
+    /// just now. So less counts at once only of the first on a link, which was
+    /// asked for just now, or of a clock that was set back, and else once it
+    /// is told again a while later.
     fn put_right(&mut self, sidebar: Sidebar, now: u64) -> Sidebar {
         let ahead = sidebar.clock as i64 - now as i64;
-        if (ahead - self.ahead).abs() > ONE_CLOCK {
-            self.ahead = ahead;
+        let near = |other: i64| (ahead - other).abs() <= ONE_CLOCK;
+        let asked = self.clock.replace(sidebar.clock).is_none_or(|last| sidebar.clock < last);
+        let again = self.less.is_some_and(|(since, less)| near(less) && now.saturating_sub(since) > ONE_CLOCK as u64);
+        if near(self.ahead) {
+            self.less = None;
+        } else if asked || again || ahead > self.ahead {
+            (self.ahead, self.less) = (ahead, None);
+        } else if self.less.is_none_or(|(_, less)| !near(less)) {
+            self.less = Some((now, ahead));
         }
         let here = sidebar.clock.saturating_add_signed(-self.ahead);
         sidebar.by_clock(here)
@@ -456,6 +473,7 @@ pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
     while let Some(mut stream) = next.take() {
         if !line.track(&stream) { return; }
         if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
+            lock(told).clock = None;
             while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
                 let mut told = lock(told);
                 match Reply::decode(&message) {
@@ -3217,6 +3235,18 @@ mod tests {
         // And one behind this one.
         let mut behind = Told::default();
         assert_eq!([(1400, 5000), (1410, 5009)].map(|(clock, now)| at(&mut behind, clock, 1300, now)), [4900; 2]);
+        // This computer slept for hours over what was told, and hears it as it
+        // wakes: nobody wrote there just now. Nor does it wake for a moment
+        // over the next one, hours later.
+        let mut slept = Told::default();
+        assert_eq!([(5000, 5000), (5100, 19_580), (5130, 19_600), (9000, 30_000), (30_010, 30_011)].map(|(clock, now)| at(&mut slept, clock, 4900, now)), [4900; 5]);
+        // The clock here is set an hour on: the next that says so is believed
+        // once some time went by, or the first on a new link at once.
+        assert_eq!([(30_100, 33_700), (30_130, 33_730), (30_200, 33_800)].map(|(clock, now)| at(&mut slept, clock, 30_000, now)), [30_000, 30_000, 33_600]);
+        slept.clock = None;
+        assert_eq!(at(&mut slept, 30_300, 30_000, 30_300), 30_000);
+        slept.clock = None;
+        assert_eq!(at(&mut slept, 30_400, 30_000, 37_600), 37_200);
     }
 
     #[test]

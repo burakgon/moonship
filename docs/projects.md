@@ -565,11 +565,12 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 
 ## Work in it
 
-- The row of an agent, or of a task, leads to its tab. A workspace whose
-  terminals are all closed stays in the list: choose it, and the page for new
-  work opens with its folder chosen. No press in the list starts a terminal by
-  itself. To open one, press **⌘T** (Ctrl+Shift+T on Linux), or choose **New
-  Tab** in the menu of a row.
+- The row of an agent, or of a task, leads to its tab. What you began in the
+  project’s own folder leaves the list as you close it. A branch stays, for its
+  files, also with nothing open: choose it, and the page for new work opens with
+  its folder chosen. No press in the list starts a terminal by itself. To open
+  one, press **⌘T** (Ctrl+Shift+T on Linux), or choose **New Tab** in the menu of
+  a row.
 - A project’s name leads back to your work in it: to the conversation you last
   wrote in, or, where no agent is, to the terminal you last looked at. With
   nothing open there it opens [its page](#start-a-workspace), as the **+** beside
@@ -581,10 +582,11 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
   back to the tab you used last there. With none open they open its page.
 - The **+** beside the tabs opens a terminal, an agent or the browser in the
   same workspace, in its folder, wherever a shell has gone since.
-- A tab you close can come back for eight seconds. **Undo** in the window's
-  corner, or **⇧⌘T**, puts it where it was, in its split and with its helpers:
-  its program went on until then. What you wrote in a chat and did not send
-  goes into the project's drafts, and the line in the corner says so.
+- **Close** in the menu of a conversation's row closes it, as the cross of its
+  tab does. A tab you close can come back for eight seconds: **Undo** in the
+  window's corner, or **⇧⌘T**, puts it where it was, in its split and with its
+  helpers. Its program went on until then. What you wrote in a chat and did not
+  send goes into the project's drafts, and the line in the corner says so.
 - **Rename…** in the menu of a row changes its name, on its tab and over its chat
   too. The folder and the branch keep theirs. The row of a branch with several
   conversations and each of those have a name of their own.
@@ -607,7 +609,9 @@ going to a project leaves it where it is.
 It goes by what is in it now. What you close, mark as done or put away in any
 other way counts no more, so that a project never stands on top for something
 you do not see there: it stands by the newest that is left, and with nothing left
-by when you last wrote in it.
+by when you last wrote in it. What you began and closed again before you said a
+word leaves it where it was. What an agent or a scheduled task began stands by
+when it did, and lifts nothing.
 
 There is nothing to arrange. Each computer keeps when you last wrote in its
 projects, and every window and phone goes by that. **Pin to Top** in a project’s

@@ -53,8 +53,8 @@ pub(super) enum Lead<'a> {
     Branch,
     /// Shells alone.
     Shell,
-    /// Nothing is open there, or is not yet.
-    None,
+    /// A page of the browser alone.
+    Page,
 }
 
 /// What a row under a project says.
@@ -195,13 +195,17 @@ impl Bar {
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Task(_, task) => self.task_marks(task, r, over, theme, &mut p),
-            Kind::Older(..) => self.quiet_line(r, &self.older_words(place.kind), Some(Icon::Right), over, theme, &mut p),
+            Kind::Older(..) => self.quiet_line(r, &self.older_words(place.kind), Some(Icon::Right), (over, false), theme, &mut p),
             Kind::Shelf(group, first) => {
                 let Some((g, entry)) = self.list.entry(place.kind) else { return };
                 let open = self.shelf_open(&g.name, &entry.root);
-                self.quiet_line(r, &self.shelf_words(group, first), Some(if open { Icon::Down } else { Icon::Right }), over, theme, &mut p);
+                let lit = self.in_front(place.kind);
+                if lit {
+                    self.face(place, over, theme, &mut p);
+                }
+                self.quiet_line(r, &self.shelf_words(group, first), Some(if open { Icon::Down } else { Icon::Right }), (over, lit), theme, &mut p);
             }
-            Kind::Archived(count) => self.quiet_line(r, &self.archived_words(count), None, over, theme, &mut p),
+            Kind::Archived(count) => self.quiet_line(r, &self.archived_words(count), None, (over, false), theme, &mut p),
             Kind::Folder => {
                 if over {
                     p.fill(r, 10., c.hover);
@@ -239,12 +243,12 @@ impl Bar {
 
     /// A line that holds others: what was not written in for long, what was
     /// put away, what is archived.
-    fn quiet_line(&self, r: Rect, words: &str, arrow: Option<Icon>, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
+    fn quiet_line(&self, r: Rect, words: &str, arrow: Option<Icon>, (over, lit): (bool, bool), theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
-        if over {
+        if over && !lit {
             p.fill(r, 9., c.hover);
         }
-        let ink = if over { c.secondary } else { c.tertiary };
+        let ink = if lit { c.label } else if over { c.secondary } else { c.tertiary };
         let (x, end) = (r.x + p.px(WORDS), r.x + r.width - p.px(10.));
         let width = wide(Style::Note, words, self.scale).min(end - x - p.px(15.));
         p.text(Rect { x, width: width + 1, ..r }, words, Style::Note, Align::Start, ink);
@@ -467,10 +471,10 @@ impl Bar {
                 let lead = match first {
                     Some(first) => lead(first),
                     // Not there yet, it has the mark it will have.
-                    None if entry.begins.is_some() => entry.begins.as_ref().map_or(Lead::None, |(who, icon, hue)| Lead::Agent(who, *icon, *hue)),
+                    None if entry.begins.is_some() => entry.begins.as_ref().map_or(Lead::Shell, |(who, icon, hue)| Lead::Agent(who, *icon, *hue)),
                     None if entry.apart => Lead::Branch,
-                    None if entry.last.is_some() => Lead::Shell,
-                    None => Lead::None,
+                    None if entry.last.is_none() && entry.paged => Lead::Page,
+                    None => Lead::Shell,
                 };
                 return Some(Said {
                     name: &entry.name,
@@ -537,14 +541,12 @@ impl Bar {
         let sign = put.or_else(|| said.state.icon(said.inferred, self.spin, theme).filter(|_| said.state.signed()).map(|(icon, ink)| (icon, 15., ink)));
         let quiet = if rests && !said.front { c.tertiary } else { c.secondary };
         let head = match said.lead {
-            Lead::Agent(_, icon, hue) => Some((icon, 15., hue.map_or(quiet, |hue| theme.hue(hue).0))),
-            Lead::Branch => Some((Icon::Branch, 14., quiet)),
-            Lead::Shell => Some((Icon::Prompt, 14., quiet)),
-            Lead::None => None,
+            Lead::Agent(_, icon, hue) => (icon, 15., hue.map_or(quiet, |hue| theme.hue(hue).0)),
+            Lead::Branch => (Icon::Branch, 14., quiet),
+            Lead::Shell => (Icon::Prompt, 14., quiet),
+            Lead::Page => (Icon::Browser, 14., quiet),
         };
-        if let Some((icon, side, ink)) = head {
-            p.sized(Rect { x: r.x + p.px(MIDDLE - 7.5), width: p.px(15.), ..upper }, icon, side, ink);
-        }
+        p.sized(Rect { x: r.x + p.px(MIDDLE - 7.5), width: p.px(15.), ..upper }, head.0, head.1, head.2);
         let drawn = p.marks.len();
         let mut end = right;
         if let Some((icon, side, ink)) = sign {

@@ -514,6 +514,11 @@ impl Viewer {
         let Some(bar) = &self.bar else { return false };
         menu.rule();
         let agent = matches!(row, Row::Terminal(_));
+        if let Row::Terminal(id) = row
+            && bar.one_of_a_branch(computer, id)
+        {
+            return false;
+        }
         let heading = (!agent).then(|| row.clone());
         let Some(row) = bar.row_for(computer, row) else {
             if let Some((title, offer)) = first {

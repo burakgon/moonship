@@ -1794,7 +1794,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
     let place = called(computer);
     let end = if several { place.to_owned() } else { String::new() };
     let here = bar.focus().and_then(|id| bar.projects.workspace(bar.root(id))).map(|ws| ws.id.clone());
-    let mut rows: Vec<_> = bar.entries().into_iter().filter(|row| row.start.is_none()).collect();
+    let mut rows: Vec<_> = bar.entries().into_iter().filter(|row| row.start.is_none() && !row.closed()).collect();
     if front {
         let used = |id: &str| bar.projects.workspaces.iter().find(|ws| ws.id == id).map_or(0, |ws| bar.projects.used(ws));
         rows.sort_by_key(|row| (here.as_ref() == Some(&row.workspace), std::cmp::Reverse(used(&row.workspace))));

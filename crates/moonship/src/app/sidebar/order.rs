@@ -20,7 +20,8 @@ pub struct Told {
     pub key: String,
     pub pinned: bool,
     /// When the person last wrote in it at all, by this computer's clock: 0
-    /// where they never did, or nobody knows.
+    /// where they never did, or nobody knows. What an agent or a scheduled
+    /// task began in it is later than that.
     pub wrote: u64,
     /// The same of what is open there and has no row: the shells in its own
     /// folder.
@@ -31,11 +32,18 @@ pub struct Told {
 impl Told {
     /// By what it stands: by the last they wrote in what is there. What was
     /// closed, or put away, holds it up no more, as nothing one sees there
-    /// would say why. Where it has no row, or nobody knows of any, it is by
-    /// when they last wrote in it at all.
+    /// would say why; nor does what they did not begin and never wrote in.
+    /// Where nothing else is left, or nobody knows of any, it is by when they
+    /// last wrote in it at all.
     fn stands(&self) -> u64 {
-        let rows = self.rows.iter().map(|row| row.wrote).max().unwrap_or(0);
+        let rows = self.rows.iter().map(|row| row.wrote).filter(|&wrote| self.theirs(wrote)).max().unwrap_or(0);
         if rows > 0 { rows.max(self.shells) } else { self.wrote }
+    }
+
+    /// Whether a row has its time by what the person did: a program that
+    /// begins one leaves the project's where it was.
+    fn theirs(&self, wrote: u64) -> bool {
+        self.wrote == 0 || wrote <= self.wrote
     }
 }
 
@@ -43,6 +51,7 @@ impl Told {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Line {
     pub key: String,
+    /// When they last wrote in it, or when it was begun, whoever did.
     pub wrote: u64,
     /// It works, asks, failed, or has an answer nobody read.
     pub alive: bool,
@@ -101,6 +110,14 @@ impl Line {
     fn older(&self, now: u64) -> bool {
         !self.alive && !self.front && !self.pinned && !since(self.wrote, now)
     }
+}
+
+/// Those of its rows that may go under the line, never all of them: the last
+/// written stays, also under pinned ones.
+fn older<'a>(now: u64, rows: &'a [&Line]) -> impl Iterator<Item = &'a Line> {
+    let last = rows.iter().map(|row| row.wrote).max();
+    let stays = rows.iter().position(|row| Some(row.wrote) == last);
+    rows.iter().enumerate().filter(move |(at, row)| Some(*at) != stays && row.older(now)).map(|(_, row)| *row)
 }
 
 /// The last written on top. Where two were written in at once the one their
@@ -170,7 +187,7 @@ impl Order {
             };
             let (rows, older) = drawer.shown(&rows);
             let wrote = one.stands();
-            let untold = one.rows.iter().all(|row| row.wrote < wrote);
+            let untold = one.rows.iter().all(|row| row.wrote != wrote);
             let shown = Shown { key: one.key.clone(), open: drawer.open, rows, older, wrote, untold };
             self.drawers.insert(one.key.clone(), drawer);
             shown
@@ -189,8 +206,7 @@ impl Order {
                 since(told.stands(), now) || rows.iter().any(|row| row.alive || row.front)
             }
         };
-        // Never all of them: the last written stays.
-        let older = rows.iter().skip(1).filter(|row| row.older(now)).map(|row| row.key.clone()).collect();
+        let older = older(now, rows).map(|row| row.key.clone()).collect();
         Drawer { open, wrote: told.wrote, known: rows.iter().map(|row| row.key.clone()).collect(), older, all: false }
     }
 
@@ -206,12 +222,9 @@ impl Order {
                 (drawer.open, drawer.all) = (true, false);
             }
         }
-        for row in rows.iter().filter(|row| row.older(now) && !drawer.known.contains(&row.key)) {
-            drawer.older.insert(row.key.clone());
-        }
+        drawer.older.extend(older(now, rows).filter(|row| !drawer.known.contains(&row.key)).map(|row| row.key.clone()));
         drawer.known = rows.iter().map(|row| row.key.clone()).collect();
-        let still = |key: &String| rows.iter().skip(1).any(|row| row.key == *key && row.older(now));
-        drawer.older.retain(still);
+        drawer.older.retain(|key| older(now, rows).any(|row| row.key == *key));
         drawer
     }
 }
@@ -249,6 +262,8 @@ mod tests {
                 "works" | "asks" | "failed" | "unread" => row.alive = true,
                 "front" => row.front = true,
                 "pin" => row.pinned = true,
+                // Its project does not have its time: nobody wrote there.
+                "begun" => {}
                 _ => panic!("{word}"),
             }
         }
@@ -283,7 +298,9 @@ mod tests {
                     let mut row = Line { key: key.into(), wrote: ago(wrote, now), ..Line::default() };
                     set(&mut row, what);
                     let one = find(&mut told, project);
-                    told[one].wrote = told[one].wrote.max(row.wrote);
+                    if !what.split(',').any(|word| word == "begun") {
+                        told[one].wrote = told[one].wrote.max(row.wrote);
+                    }
                     told[one].rows.push(row);
                 }
                 ["tells", project, key, wrote] => {

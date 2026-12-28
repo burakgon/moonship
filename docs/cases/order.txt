@@ -13,7 +13,8 @@
 # A time is 5m, 3h or 2d ago, or - where they never wrote or nobody knows. What
 # is so, with commas between: a project is "pin" (pinned); a row "works",
 # "asks", "failed", "unread" (an answer nobody read), "front" (it is the one in
-# front) or "pin".
+# front), "pin" or "begun" (an agent or a scheduled task began it then, and the
+# person wrote nothing in it: its project does not have that time).
 #
 # then what happens, one thing after the other. A case begins at the start of
 # the window, untouched:
@@ -43,6 +44,11 @@
 #   Where no row is left it stands by when they last wrote in it at all, and
 #   its heading says that. Two of the same second stand as their computers list
 #   them, and one nobody ever wrote in stands last.
+# - What an agent or a scheduled task began has its time by that, and stands by
+#   it in its project; the project does not stand by it. So a row with a later
+#   time than the person last wrote in the project at all counts for nothing
+#   there: it neither lifts it nor opens its drawer. Only of a project they
+#   never wrote in is it all there is to go by.
 # - Nothing else moves anything: neither what an agent does, nor a look, nor
 #   what is opened or shut.
 # - A drawer is open for twelve hours after they last wrote there, and while
@@ -115,6 +121,42 @@ list	a=a1	b=b1
 wait	2h
 is	b	b1	unread
 list	a=a1	b=b1
+
+case	what an agent or a task begins stands first in its project and leaves that where it is
+project	a	10m	-
+row	a	a1	10m	-
+project	b	2d	-
+row	b	b1	2d	-
+touch
+new
+row	b	b2	0m	begun
+list	a=a1	b=-
+open	b
+list	a=a1	b=b2,b1
+shut	b
+wait	1m
+new
+row	b	b3	0m	begun,works
+list	a=a1	b=-
+write	b	b1
+list	b=b1,b3,b2	a=a1
+
+case	with that alone left there a project stands by when they last wrote in it
+project	a	3h	-
+row	a	a1	3h	-
+project	b	5h	-
+row	b	b1	5h	-
+row	b	b2	1m	begun
+list	a=a1	b=b2,b1
+gone	b	b1
+list	a=a1	b=b2
+
+case	one they never wrote in stands by what was begun there
+project	a	3h	-
+row	a	a1	3h	-
+project	b	-	-
+row	b	b1	1m	begun
+list	b=b1	a=a1
 
 case	twelve hours after they last wrote there a drawer shuts where it stands
 project	a	11h	-
@@ -447,6 +489,14 @@ pin	b
 list	b=b1	c=c1	a=a1
 unpin	c
 list	b=b1	a=a1	c=c1
+
+case	the last written stays over the line under a pinned one as well
+project	a	2d	-
+row	a	a1	9d	pin,works
+row	a	a2	2d	-
+row	a	a3	3d	-
+row	a	a4	4d	-
+list	a=a1,a2,+2
 
 case	a pinned row stands first in its project and never under the line
 project	a	10m	-

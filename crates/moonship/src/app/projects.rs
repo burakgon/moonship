@@ -94,6 +94,13 @@ impl Workspace {
         self.own && self.folder == self.root
     }
 
+    /// Work of its own in the project's folder, beside what else goes on
+    /// there. It has no files that are not the project's: with its last tab
+    /// closed nothing is left of it that a list would lead to.
+    pub fn beside(&self) -> bool {
+        !self.temp && !self.main() && self.folder == self.root
+    }
+
     /// A checkout beside the project's own folder, with its own branch; of
     /// several repositories a folder with a checkout of each.
     pub fn linked(&self) -> bool {

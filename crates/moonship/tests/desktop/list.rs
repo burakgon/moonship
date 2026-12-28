@@ -143,6 +143,60 @@ fn a_row_whose_last_tab_was_closed_opens_its_page_and_a_shell_only_where_one_is_
     assert!(app.row("local.Orbit").is_some_and(|row| row.front && row.terminal == "3"), "{}", app.scene());
 }
 
+/// What a person began in a project's own folder leaves the list as they close
+/// it, also the last of it, and is there again with Undo. What is on a branch
+/// stays, for its files; and what is done with a branch that has several
+/// conversations is in the menu of its own row alone, since it takes them all.
+#[test]
+fn work_in_a_projects_folder_leaves_the_list_as_it_is_closed_and_a_branch_stays() {
+    let host = Client::new();
+    two_workspaces(&host);
+    let id = first_workspace(&host.ok(&["projects", "list"])).to_owned();
+    let terminal = |reply: &str| reply.split(r#""terminal":"#).nth(1).unwrap().chars().take_while(char::is_ascii_digit).collect::<String>();
+    // Each of their shells becomes an agent with a conversation.
+    let talks = |terminal: &str, title: &str| {
+        host.ok(&["write", terminal, &format!("printf '\\033]0;{title}\\007\\033]7501;state=idle:app=codex:msg=UmVhZHk=\\007'; exec cat\r")]);
+        until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{terminal}\t"))));
+    };
+    let list = host.ok(&["projects", "list"]);
+    let search = &list.split(r#"{"id":""#).find(|row| row.contains(r#""name":"Search""#)).unwrap()[..32];
+    let alone = terminal(&host.ok(&["projects", "share", &id, "Pick the colours"]));
+    let (one, two) = (terminal(&host.ok(&["projects", "open", search])), terminal(&host.ok(&["projects", "open", search])));
+    for (terminal, title) in [(&alone, "Pick the colours"), (&one, "Find faster"), (&two, "Second look")] {
+        talks(terminal, title);
+    }
+    host.ok(&["focus", &one]);
+    let mut app = window(&host, "1280 900");
+    let row = |app: &mut App| app.scene().contains("\nworkspace local.Pick_the_colours ");
+    until(|| row(&mut app) && agent_row(&mut app, &format!("local.{two}")).is_some() && app.scene().contains("\nprojects-ready\n"));
+    let menu = app.menu_of("workspace local.Pick_the_colours");
+    assert!(menu.last().is_some_and(|item| item == "Close") && !menu.contains(&"Delete…".to_owned()), "{menu:?}");
+    app.choose("Close");
+    // A program that runs is asked about first, as from its tab.
+    see(&mut app, "\nclose card ");
+    app.click("close confirm");
+    until(|| !row(&mut app));
+    super::closing::press_offer(&mut app);
+    until(|| row(&mut app));
+    host.ok(&["close", &alone]);
+    until(|| !row(&mut app));
+    // Search leads to none of it either, and to the project still.
+    app.search("orbit");
+    until(|| app.picks().iter().any(|pick| pick.contains("Draw")));
+    assert!(app.picks().iter().all(|pick| !pick.contains("Pick the colours")), "{:?}", app.picks());
+    // The first empties its field.
+    (0..2).for_each(|_| send_key(&mut app, 0x35, 0));
+    // Of the two on a branch.
+    let menu = app.menu_of(&format!("agent local.{two}"));
+    assert!(menu.contains(&"Close".to_owned()) && !menu.iter().any(|item| item == "Mark as Done" || item == "Archive" || item.starts_with("Snooze")), "{menu:?}");
+    let menu = app.menu_of("workspace local.Search");
+    assert!(["Mark as Done", "Snooze…", "Archive"].iter().all(|item| menu.contains(&(*item).to_owned())), "{menu:?}");
+    send_key(&mut app, 0x35, 0);
+    // With the shell it was made with closed as well.
+    [one.as_str(), &two, "2"].iter().for_each(|terminal| drop(host.ok(&["close", terminal])));
+    until(|| app.row("local.Search").is_some_and(|row| row.terminal == "0"));
+}
+
 /// News of a tab that was closed leads to what is left of its work, as the
 /// work's number does: to its page where no tab of it is open.
 #[test]

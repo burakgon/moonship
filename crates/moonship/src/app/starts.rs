@@ -6,7 +6,8 @@ use super::{
     connection::Connection,
     new_work::begin::{self, What},
     new_workspace::{self, Order, Place},
-    projects::{self, Projects},
+    projects::{self, Projects, Workspace},
+    sidebar::Bar,
 };
 use crate::{
     projects::{NAME_USED, first_line},
@@ -194,23 +195,26 @@ impl Start {
         }
     }
 
-    /// Whether the list has it by itself now.
-    pub fn listed(&self, projects: &Projects) -> bool {
+    /// Whether the list has it by itself now. What works in the project's own
+    /// folder is there with its first tab, which can be heard of last.
+    pub fn listed(&self, bar: &Bar) -> bool {
+        let projects = &bar.projects;
+        let there = |ws: &Workspace| !ws.beside() || ws.terminals.iter().any(|&id| bar.has_terminal(id));
         match self.state {
-            State::Made(terminal) => projects.workspace(terminal).is_some() || projects.offers.arriving.iter().any(|one| one.terminal == Some(terminal)),
+            State::Made(terminal) => projects.workspace(terminal).is_some_and(there) || projects.offers.arriving.iter().any(|one| one.terminal == Some(terminal)),
             State::Failed(_) => false,
             // The list can be faster than the answer.
             State::Underway(_) => {
                 let name = self.name();
                 let mut rows = projects.saved().filter(|ws| ws.root == self.order.source.root);
-                rows.any(|ws| !self.before.contains(&ws.id) && ws.name.starts_with(&name))
+                rows.any(|ws| !self.before.contains(&ws.id) && ws.name.starts_with(&name) && there(ws))
             }
         }
     }
 
     /// Whether it is over and the list tells the rest.
-    pub fn settled(&self, projects: &Projects) -> bool {
-        matches!(self.state, State::Made(_)) && self.listed(projects) && !self.files.load(Ordering::Relaxed)
+    pub fn settled(&self, bar: &Bar) -> bool {
+        matches!(self.state, State::Made(_)) && self.listed(bar) && !self.files.load(Ordering::Relaxed)
     }
 
     /// The agent it starts, by name: empty for a Terminal only.

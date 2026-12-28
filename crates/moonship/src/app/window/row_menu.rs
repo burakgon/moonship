@@ -158,14 +158,21 @@ impl Viewer {
         self.editor_items(menu, Self::folder_target(folder));
     }
 
-    /// What takes it away, as its page says it: a workspace is deleted,
-    /// one that shares a folder leaves the list, a project leaves
-    /// Moonship. Only what deletes is red.
+    /// What takes it away, as its page says it: a workspace is deleted, a
+    /// project leaves Moonship. Only what deletes is red. A conversation in the
+    /// project's own folder is closed, as from its tab and as every other one
+    /// there: nothing of it is deleted, and its row goes with it.
     fn remove_item(&self, menu: &mut Menu, ws: &Workspace) {
-        if !self.bar.as_ref().is_some_and(|bar| bar.projects.ready) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
+        menu.rule();
+        if ws.beside() {
+            let tabs = bar.tabs_in(&ws.id);
+            menu.add("Close", Offer::CloseRow(ws.id.clone()));
+            if tabs > 1 {
+                menu.key(&format!("{tabs} tabs"));
+            }
             return;
         }
-        menu.rule();
         let remove = match (ws.deletable, ws.main()) {
             (true, _) => "Delete…",
             (false, true) => "Remove from Moonship…",
