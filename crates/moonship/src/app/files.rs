@@ -18,7 +18,7 @@ pub mod notes;
 mod wrap;
 mod svg_safe;
 use crate::app::text_field::TextField;
-pub(super) mod syntax;
+pub(crate) mod syntax;
 use super::{
     connection::{Connection, Retry},
     lens::Zoom,

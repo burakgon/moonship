@@ -664,6 +664,10 @@ STATE:
                                           key or touch takes it
      "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
                                           does. Not told of a Helper
+     "came":{"side":2,"fork":1,"rev":7}?, how many conversations began from this one (0.52), by how they did ("side", "fork",
+                                          "own", "continue"): those that are open, and those in which something was said.
+                                          `rev` is another number once something of them changed, a name or an end: a
+                                          client asks for `kin` then, and not before. Absent where there are none
      "helper":true?,                      a Helper's, beside `follows`. It has messages, answers, questions and why one
                                           failed, and no steps, thoughts, tokens or times: `turn` has no `began`, the
                                           `turn` items neither `began` nor `ms`. Its options are "model", always
@@ -1098,6 +1102,10 @@ program's clock. One read back from a record that does not say has none.
             what the agent said the conversation stands at, as the person came back to it, in its own words behind
             "Recap: ". Claude Code's own words to the person, on a limit for one, are plain or warning notes in the turn
             they came in (0.48).
+            `"of":"from"` (0.52; since 0.29 its id begins with `from-`): what stands above it was said in the conversation
+            this one is a copy of, and it goes on by itself under it. `"as":"fork|own|side|continue"` is how, `chat`,
+            `session`? and `agent` which one that is, `name`? what it is called and `branch`? where this one works in a
+            folder of its own. A client leads there, and asks `kin` where that one is now.
             `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"pull"` (0.51): what came of a pull request ("The pull requests of a conversation" below).
             `"of":"clone"` (0.50), the first of a chat whose folder was cloned for it: "Cloned ada/orbit to
@@ -2141,10 +2149,45 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      where each is still as the going back left it: a
                                                                      file changed or made since stays, and a note
                                                                      `undone-…` names those it left as they are
-    {"key","do":"continued","chat":CHAT}                             (0.29) chat CHAT of this computer, begun with `--as
+    {"key","do":"continued","chat":CHAT,"ends"?:true}                (0.29) chat CHAT of this computer, begun with `--as
                                                                      continue` from this one, says so: a note
-                                                                     `continued-CHAT` names its agent, once. Checked
-                                                                     against CHAT's journal; any client may say it
+                                                                     `continued-CHAT` names its agent, once. Since 0.52
+                                                                     every copy of this one says so as it opens, as it is
+                                                                     called otherwise and as it `ends`, and `came`
+                                                                     follows. Checked against CHAT's journal; any client
+                                                                     may say it
+    {"key","do":"kin"}                                               (0.52, where `can` has "kin") the conversation this
+                                                                     one began from and those that began from it →
+                                                                     {"re","from"?:KIN,"came":[KIN]}, the newest first, at
+                                                                     most 60. KIN: {"chat","as":"fork|own|side|continue",
+                                                                     "at":ITEM,"agent","name"?,"folder"?,"profile"?,
+                                                                     "branch"?,"terminal"?,"when"?,"ended"?,"session"?,
+                                                                     "gone"?}: `at` is the answer it goes on from,
+                                                                     `terminal` the one here that has it now, `when` it was
+                                                                     used last. One that `ended` opens again by `agent` and
+                                                                     `session` (`moonship projects resume`); of one that is
+                                                                     `gone` its agent has no record any more. One in which
+                                                                     nothing was said is told only while it is open, and
+                                                                     kept for no more than a day after that
+    {"key","do":"brief","since"?:true,"of"?:CHAT}                    (0.52, where `can` has "brief") what was said in it, in
+                                                                     words for another agent, as `--as continue` gives them
+                                                                     along → {"re","text","turns","name","branch"?}:
+                                                                     Markdown of at most 48 KB, of how many messages of the
+                                                                     person's, and what the conversation is called. With
+                                                                     `since`, of a copy: what was said in it since it began,
+                                                                     for the one it is a copy of. `of` names one of `came`,
+                                                                     which may be closed. Nothing is sent by it: a client
+                                                                     puts the words in a field
+    {"key","do":"export","as":"page|markdown","from":0,              (0.52, where `can` has "export") all of it as one file
+     "stamp"?:STAMP,"thoughts"?:true}                                for a person → {"re","name","type","bytes","stamp",
+                                                                     "from","data":BASE64}, in pieces as `picture`: the next
+                                                                     is asked for with `from` where the last ended and with
+                                                                     its `stamp`, within a minute. A page is HTML with its
+                                                                     pictures in it and no script, which asks for nothing.
+                                                                     What was done is folded under what was said, as a chat
+                                                                     shows it, its thoughts only where they were asked for;
+                                                                     a home is `~` in it, and a key that was typed or
+                                                                     printed is hidden
     {"key","do":"fork-check","at":ITEM,"as"?:"side"}                 (0.29, where `can` has "fork-check") whether a
                                                                      chat can begin as a copy of this one after ITEM,
                                                                      as `--from` would begin it with the same agent:
@@ -2353,13 +2396,15 @@ A chat begun as a copy of another of this computer, up to the end of a turn (0.2
 (ITEM an answer, or a turn) forks it, the same agent going on from its own copy of the conversation (Claude Code
 `--resume --fork-session --resume-session-at`, Codex `thread/fork` with the turns after left out, Pi, since 0.38,
 `--fork FILE`); `--as side` makes it a side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
-told what was said with its first message (the first message whole, the last four turns whole, each turn between in a
-line with the files it changed, at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
+told what was said with its first message (a short conversation whole; of a long one the first message and the last turns,
+each turn between in a line; with each what it changed, how its tests ended and what the person decided in it, and with one
+that was cut off what it had done until then; at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
 `ms/fork-…` at the turn's commit with its files laid over, in a project with several repositories in each of them, as
 `moonship projects create` makes a piece of work; one that is in the project since that turn begins as it is committed. A copy the same agent goes on with has the model and the
 effort chosen in that chat, unless its start says others; its mode is that of every new chat (rule 7), not that chat's.
 `--draft TEXT` puts words in its field, unsent; `--first TEXT` sends them. Its hello has
-`"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
+`"from":{"chat","at","as","agent","name","session","title"?,"branch"?}`, the last three since 0.52, and `draft` until a
+message is sent in it. The two know of each other (0.52): `came`, `kin` and the note `from` above.
 A window goes to a copy only while the person is still where they asked for it as the answer to `fork-check` comes. Who
 went to another tab, page, computer or window meanwhile stays there: the copy opens all the same and is in the list, a side
 question beside its chat (0.42).
@@ -2371,9 +2416,11 @@ agent there may work on.
 Pi always copies all of a file, and closes the last line of the one it is given. So the conversation's own is only read:
 what is on the way to the answer goes into a file of the new chat's (`chats/CHAT/pi.jsonl`), of which Pi makes its copy as
 it starts, and which goes then. The head's `file` is where Pi said that it keeps the chat's conversation.
-Antigravity forks nothing: `--as continue` only. Its journal's `title` says where it comes from: "Fork of …",
-"Side question", "Continued: …". `moonship chat rewind ID MESSAGE [--files]`, `undo ID`, `turns ID` and `brief ID` do the
-same from a shell outside Moonship.
+Antigravity forks nothing: `--as continue` only. The journal's `title` of a copy says where it comes from: "Fork of …",
+"Continued: …", and "Side question" until something is said in one, which it is called by since 0.52, "Side: is it safe?".
+`moonship chat rewind ID MESSAGE [--files]`, `undo ID` and `turns ID` do the same from a shell outside Moonship. `brief ID
+[--since]` prints a brief, and `export ID [--as page|markdown] [--thoughts] [FILE]` writes the file (0.52): under its own
+name into the folder it is asked in, never over another, and to standard output for `-`.
 
 What one turn changed is reviewed as Changes reviews a commit (`Review`, tag 45): its source the byte 3 where a commit's
 is 2, then the two trees as byte strings (20 bytes each, or 32 where the repository names objects by SHA-256), `base` or `before` and `after`. A host

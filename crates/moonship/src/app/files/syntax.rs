@@ -3,7 +3,7 @@
 use crate::app::theme::{Rgb, Theme};
 use std::ops::Range;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum Tone {
+pub(crate) enum Tone {
     Plain,
     Comment,
     Value,
@@ -25,14 +25,14 @@ impl Tone {
     }
 }
 #[derive(Clone, Copy)]
-pub(in crate::app) enum Language {
+pub(crate) enum Language {
     Plain,
     Hash,
     Slash,
     Data,
     Markdown,
 }
-pub(in crate::app) fn language(path: &str) -> Language {
+pub(crate) fn language(path: &str) -> Language {
     use Language::*;
     match path
         .rsplit('.')
@@ -68,7 +68,7 @@ fn word(token: &str) -> Tone {
         _ => Plain,
     }
 }
-pub(in crate::app) fn lex(lang: Language, s: &str) -> Vec<(Range<usize>, Tone)> {
+pub(crate) fn lex(lang: Language, s: &str) -> Vec<(Range<usize>, Tone)> {
     use Tone::*;
     if matches!(lang, Language::Plain) {
         return vec![(0..s.len(), Plain)];

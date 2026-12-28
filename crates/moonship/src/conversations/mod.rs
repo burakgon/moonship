@@ -323,7 +323,7 @@ fn mark_running(homes: &[Place], all: &mut [&mut Conversation]) {
         return;
     }
     for c in all.iter_mut().filter(|c| c.only_here()) {
-        c.running = c.journal.as_deref().is_some_and(journals::held);
+        c.running = c.journal.as_deref().is_some_and(crate::chat::journal::held_at);
     }
     let folders: Vec<PathBuf> = homes.iter().filter_map(|(agent, home, _)| (agent.locks)(home.as_deref()?)).collect();
     let held = Held::look(&folders);

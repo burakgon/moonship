@@ -437,6 +437,7 @@ impl Host {
                 } else if fd == self.closing.as_raw_fd() {
                     // The agent's guard ends what is left here.
                     self.talk.closes();
+                    self.talk.leaves_kin();
                     self.driver.closed();
                     self.let_go();
                     std::process::exit(129);
@@ -474,6 +475,7 @@ impl Host {
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.
             if (self.yielded || self.driver.over()) && !self.taking.writes() {
+                self.talk.leaves_kin();
                 return Ok(());
             }
             self.idle = if passed && n == 0 && !self.stirred && turned.elapsed() < HELD_BACK { self.idle + 1 } else { 0 };

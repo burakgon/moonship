@@ -892,7 +892,7 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
 }
 
 /// The name a fence's language is shown by.
-pub(super) fn language_name(lang: &str) -> String {
+pub(crate) fn language_name(lang: &str) -> String {
     match lang.to_ascii_lowercase().as_str() {
         "" => "Code".into(),
         "rs" | "rust" => "Rust".into(),
@@ -916,7 +916,7 @@ pub(super) fn language_name(lang: &str) -> String {
     }
 }
 
-pub(super) fn extension(lang: &str) -> &str {
+pub(crate) fn extension(lang: &str) -> &str {
     match lang.to_ascii_lowercase().as_str() {
         "rust" => "rs",
         "python" => "py",

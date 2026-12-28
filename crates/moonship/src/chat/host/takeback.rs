@@ -214,10 +214,11 @@ impl Host {
         if matches!(what, "send" | "now") && !anew {
             self.ahead_of(who, value);
         }
-        // Another chat says it continues this one (0.29).
+        // Another chat says it continues this one (0.29), or that it came
+        // from it in any other way, and that it ends (0.52).
         if what == "continued" {
             let key = value.str("key").unwrap_or_default();
-            let line = match self.talk.continued(value.str("chat").unwrap_or_default()) {
+            let line = match self.talk.continued(value.str("chat").unwrap_or_default(), value.flag("ends")) {
                 Ok(()) => J::obj().with("re", key).with("ok", true),
                 Err(why) => J::obj().with("re", key).with("error", why),
             };

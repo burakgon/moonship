@@ -36,6 +36,31 @@ pub fn folders() -> Vec<PathBuf> {
     folders
 }
 
+/// Every conversation kept in `folders`, by its chat, with its journal and when
+/// that was written last: the newest first, and each once, as two of these
+/// folders may be one by a link.
+pub fn all(folders: &[PathBuf]) -> Vec<(String, PathBuf, std::time::SystemTime)> {
+    let mut all: Vec<(String, PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten() {
+        let name = entry.file_name();
+        let Some(chat) = name.to_str().and_then(|name| name.strip_suffix(".jsonl")).filter(|chat| valid(chat)) else { continue };
+        let Ok(written) = entry.metadata().and_then(|meta| meta.modified()) else { continue };
+        all.push((chat.to_owned(), entry.path(), written));
+    }
+    all.sort_by_key(|(.., written)| std::cmp::Reverse(*written));
+    let mut chats = std::collections::HashSet::new();
+    all.retain(|(chat, ..)| chats.insert(chat.clone()));
+    all
+}
+
+/// The first line of the journal at `path`: its head as it was made.
+pub fn head(path: &Path) -> Option<J> {
+    let mut first = String::new();
+    // It may have the words that went along with the conversation.
+    io::BufRead::read_line(&mut io::BufReader::new(File::open(path).ok()?.take(8 << 20)), &mut first).ok()?;
+    J::parse(first.trim_end())
+}
+
 /// The journal of `chat`, in whichever of `folders` has it.
 pub fn find(folders: &[PathBuf], chat: &str) -> Option<PathBuf> {
     folders.iter().map(|folder| folder.join(format!("{chat}.jsonl"))).find(|path| path.is_file())
@@ -43,16 +68,27 @@ pub fn find(folders: &[PathBuf], chat: &str) -> Option<PathBuf> {
 
 /// How long a conversation is kept after its tab closed.
 const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+/// How long a copy of another conversation is kept in which nothing came about
+/// since it began: there is nothing in it to go back to (0.52).
+const UNUSED: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// Lets go of conversations whose tab closed more than 30 days ago, with
 /// their files: never one a program holds (its lock), nor one `saved` names
 /// (the layout kept for a reboot, which may not be brought back yet). The
 /// last line written is when its tab last had it. Files that outlived theirs
-/// (`give_back`) go as long after it.
+/// (`give_back`) go as long after it. A copy that was opened and shut again
+/// goes after a day.
 pub fn sweep(saved: &[u8]) {
     for folder in folders() {
         sweep_in(&folder, saved);
     }
+}
+
+/// Whether the journal at `path` is one of a copy in which nothing came about
+/// since it began, with nothing in its field either, which is kept `beside` it.
+fn unused(path: &Path, beside: &Path) -> bool {
+    let copy = |head: J| matches!(head.get("from"), Some(J::Obj(_))) && head.str("draft").is_none_or(str::is_empty);
+    head(path).is_some_and(copy) && !beside.join("draft.json").exists() && super::kin::unused(path)
 }
 
 fn sweep_in(folder: &Path, saved: &[u8]) {
@@ -60,12 +96,14 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
     let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| now.duration_since(at).ok());
+        let old = age.is_some_and(|age| age > KEPT);
         if old && valid(&name) && !folder.join(format!("{name}.jsonl")).exists() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
         let Some(chat) = name.strip_suffix(".jsonl").filter(|c| valid(c)) else { continue };
-        if !old || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
+        let goes = old || age.is_some_and(|age| age > UNUSED) && unused(&entry.path(), &folder.join(chat));
+        if !goes || saved.windows(chat.len()).any(|w| w == chat.as_bytes()) {
             continue;
         }
         // In use: a program has it open.
@@ -122,6 +160,12 @@ pub fn exists(chat: &str) -> bool {
 pub fn held(chat: &str) -> bool {
     let file = Some(chat).filter(|chat| valid(chat)).and_then(|chat| find(&folders(), chat)).and_then(|path| File::open(path).ok());
     file.is_some_and(|file| !crate::sys::try_lock(&file).unwrap_or(false))
+}
+
+/// Whether one has the journal at `path` open, asked without being taken for
+/// one by whoever asks the same now.
+pub fn held_at(path: &Path) -> bool {
+    File::open(path).is_ok_and(|file| crate::sys::locked(&file))
 }
 
 /// What the person wrote in the chat `chat` that never went to its agent, in
@@ -325,44 +369,12 @@ impl Journal {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         // A line the last program did not finish writing is no line.
-        let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1);
+        let whole = whole_lines(&bytes).len();
         if whole < bytes.len() {
             file.set_len(whole as u64)?;
             file.seek(io::SeekFrom::End(0))?;
         }
-        let mut head = None;
-        let mut seen: Vec<Seen> = Vec::new();
-        let mut places = std::collections::HashMap::new();
-        let mut at = 0;
-        for line in bytes[..whole].split(|&b| b == b'\n') {
-            let start = at;
-            at += line.len() + 1;
-            if line.is_empty() {
-                continue;
-            }
-            let Some(found) = scan(line).or_else(|| full(line)) else { continue };
-            match found {
-                Line::Item { id, kind, at: order, turn } => {
-                    let entry = Seen { id: id.clone(), kind, at: order, turn, place: (start as u64, line.len() as u32) };
-                    match places.get(&id) {
-                        Some(&index) => seen[index] = entry,
-                        None => {
-                            places.insert(id, seen.len());
-                            seen.push(entry);
-                        }
-                    }
-                }
-                Line::Head(change) => match &mut head {
-                    None => head = Some(change),
-                    Some(head) => {
-                        for (key, value) in change.members() {
-                            head.set(key, value.clone());
-                        }
-                    }
-                },
-            }
-        }
-        let head = head.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a chat's journal begins with its head"))?;
+        let (head, seen) = laid_out(&bytes[..whole]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a chat's journal begins with its head"))?;
         Ok((Journal { file, end: whole as u64, nowhere: false }, head, seen))
     }
 
@@ -441,6 +453,65 @@ fn lock(file: &File) -> io::Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// The lines of a journal that were written to their end.
+fn whole_lines(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.iter().rposition(|&b| b == b'\n').map_or(0, |at| at + 1)]
+}
+
+/// The head of a journal of these `lines` with every later change to it, and
+/// where each item's last line is, in the order the file has them.
+fn laid_out(lines: &[u8]) -> Option<(J, Vec<Seen>)> {
+    let mut head = None;
+    let mut seen: Vec<Seen> = Vec::new();
+    let mut places = std::collections::HashMap::new();
+    let mut at = 0;
+    for line in lines.split(|&b| b == b'\n') {
+        let start = at;
+        at += line.len() + 1;
+        if line.is_empty() {
+            continue;
+        }
+        let Some(found) = scan(line).or_else(|| full(line)) else { continue };
+        match found {
+            Line::Item { id, kind, at: order, turn } => {
+                let entry = Seen { id: id.clone(), kind, at: order, turn, place: (start as u64, line.len() as u32) };
+                match places.get(&id) {
+                    Some(&index) => seen[index] = entry,
+                    None => {
+                        places.insert(id, seen.len());
+                        seen.push(entry);
+                    }
+                }
+            }
+            Line::Head(change) => match &mut head {
+                None => head = Some(change),
+                Some(head) => {
+                    for (key, value) in change.members() {
+                        head.set(key, value.clone());
+                    }
+                }
+            },
+        }
+    }
+    Some((head?, seen))
+}
+
+/// The conversation that the journal `of` keeps: its head as it is now, and its
+/// items as each stood last, in their order, without those that were taken out.
+pub fn read(mut of: impl Read) -> io::Result<(J, Vec<J>)> {
+    let mut bytes = Vec::new();
+    of.read_to_end(&mut bytes)?;
+    let lines = whole_lines(&bytes);
+    let (head, mut seen) = laid_out(lines).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a chat's journal begins with its head"))?;
+    seen.retain(|seen| seen.kind != "gone");
+    seen.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let item = |seen: &Seen| {
+        let (from, long) = (seen.place.0 as usize, seen.place.1 as usize);
+        J::parse(std::str::from_utf8(lines.get(from..from + long)?).ok()?)
+    };
+    Ok((head, seen.iter().filter_map(item).collect()))
 }
 
 /// A line of a journal: an item, as far as its beginning tells, or its
@@ -541,6 +612,47 @@ mod tests {
         let there = [&old, &new, &kept].map(|chat| all.join(chat).exists());
         let _ = std::fs::remove_dir_all(&all);
         assert_eq!(there, [false, true, true]);
+    }
+
+    #[test]
+    fn a_copy_that_was_opened_and_shut_again_goes_a_day_after_it() {
+        const ABOVE: &str = "{\"id\":\"i1\",\"kind\":\"user\",\"at\":1,\"text\":\"Hi\"}\n";
+        const BEGAN: &str = "{\"id\":\"from-i2\",\"kind\":\"note\",\"at\":2,\"text\":\"Forked\"}\n";
+        let all = std::env::temp_dir().join(format!("ms-journal-unused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&all);
+        std::fs::create_dir_all(&all).unwrap();
+        let copy = |chat: &str| J::obj().with("chat", chat).with("agent", "claude").with("folder", "/dev/orbit").with("from", J::obj().with("chat", "0".repeat(32)).with("as", "fork"));
+        let mut n = 0;
+        let mut keep = |head: &dyn Fn(&str) -> J, lines: &str, hours: u64| {
+            n += 1;
+            let chat = format!("{n:032x}");
+            let path = all.join(format!("{chat}.jsonl"));
+            std::fs::write(&path, format!("{}\n{lines}", head(&chat).text())).unwrap();
+            File::open(&path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3_600)).unwrap();
+            chat
+        };
+        let above = format!("{ABOVE}{BEGAN}");
+        let shut = keep(&copy, &above, 30);
+        let named = keep(&copy, &above, 30);
+        let typed = keep(&copy, &above, 30);
+        std::fs::create_dir_all(all.join(&typed)).unwrap();
+        std::fs::write(all.join(&typed).join("draft.json"), r#"{"text":"And the lexer"}"#).unwrap();
+        let stay = [
+            keep(&copy, &above, 20),
+            // Something was said in it, or run.
+            keep(&copy, &format!("{above}{{\"id\":\"i3\",\"kind\":\"user\",\"at\":3,\"text\":\"Why?\"}}\n"), 30),
+            keep(&copy, &format!("{above}{{\"id\":\"i3\",\"kind\":\"step\",\"at\":3,\"what\":\"ls\"}}\n"), 30),
+            // Words for its field came along.
+            keep(&|chat| copy(chat).with("draft", "Try it"), &above, 30),
+            // It does not say where it began, and one that is no copy.
+            keep(&copy, ABOVE, 30),
+            keep(&|chat| J::obj().with("chat", chat).with("agent", "claude"), "", 30),
+        ];
+        sweep_in(&all, format!("moonship chat --open {named}").as_bytes());
+        let there = |chat: &String| all.join(format!("{chat}.jsonl")).exists();
+        let (gone, others) = (!there(&shut), [&named, &typed].into_iter().chain(&stay).filter(|chat| !there(chat)).count());
+        let _ = std::fs::remove_dir_all(&all);
+        assert_eq!((gone, others), (true, 0));
     }
 
     #[test]

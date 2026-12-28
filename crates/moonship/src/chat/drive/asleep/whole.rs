@@ -15,7 +15,7 @@ const MOST: usize = 64 << 20;
 /// The note that says so, by this id; and the one of a follower that read
 /// no more, which sends to a Terminal that shows nothing of it now.
 pub const LEFT_OUT: &str = "asleep-left-out";
-const EARLIER: &str = "note-earlier";
+pub const EARLIER: &str = "note-earlier";
 
 /// What stands of a conversation after all its follower told.
 #[derive(Debug, Default)]

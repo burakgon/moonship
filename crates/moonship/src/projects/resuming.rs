@@ -205,6 +205,32 @@ fn held(stream: &mut UnixStream) -> Result<(Vec<Held>, Vec<conversations::Elsewh
     Ok((held, others.collect()))
 }
 
+/// The same for the program of a chat, which asks the Core beside it: nothing
+/// is known where that does not answer.
+#[derive(Debug, Default)]
+pub(crate) struct Here {
+    held: Vec<Held>,
+    pub(crate) others: Vec<conversations::Elsewhere>,
+}
+
+impl Here {
+    pub(crate) fn look() -> Here {
+        super::turning::with_core(held).map(|(held, others)| Here { held, others }).unwrap_or_default()
+    }
+
+    /// The Terminal that has the conversation `id` of `agent`, or the chat of
+    /// that id.
+    pub(crate) fn terminal(&self, agent: &str, id: &str) -> Option<u32> {
+        terminal_of(&self.held, agent, id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(held: &[(u32, &str, &str)]) -> Here {
+        let held = held.iter().map(|(terminal, agent, id)| Held { terminal: *terminal, agent: (*agent).to_owned(), id: (*id).to_owned(), asleep: false });
+        Here { held: held.collect(), others: Vec::new() }
+    }
+}
+
 fn there<'a>(held: &'a [Held], agent: &str, id: &str) -> Option<&'a Held> {
     held.iter().find(|held| held.id == id && (held.agent == agent || held.agent.is_empty()))
 }

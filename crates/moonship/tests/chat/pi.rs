@@ -34,7 +34,7 @@ fn a_conversation_goes_on_with_pi_with_what_was_said_in_it() {
     let id = ms.open(&["chat:pi", "--from", &from, "--at", &turn, "--as", "continue"]);
     let (mut client, hello) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
     let hello = hello.join("\n");
-    assert!(hello.contains("keep the port at 8080") && hello.contains("Continues a conversation with Claude Code."), "{hello}");
+    assert!(hello.contains("keep the port at 8080") && hello.contains("Continues “keep the port at 8080”, a conversation with Claude Code."), "{hello}");
     assert!(!log(&ms).contains("prompt"), "{}", log(&ms));
     send(&mut client, "which port was it");
     quiet(&mut client);

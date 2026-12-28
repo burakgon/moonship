@@ -70,6 +70,8 @@ pub mod checkpoint;
 mod tried;
 mod turns;
 mod kept;
+mod kin;
+pub(crate) use kin::began_at;
 pub mod mended;
 /// What the Core tells the program that keeps the files of agents at work in
 /// Terminals, and whether such work was left without an end.
@@ -78,11 +80,13 @@ mod unseen;
 mod unsent;
 pub(crate) mod visuals;
 mod went;
+mod whole;
 mod brief;
 pub(crate) mod carry;
 /// How a conversation goes on where the Core opens a copy of it (0.51).
 pub(crate) use carry::{As as CarriedAs, already as carried_already};
 mod copy;
+mod export;
 /// What a message, and a draft's words or quotes, may say (0.29: the
 /// window holds quotes to it).
 pub use talk::{PAGE_MAX, TEXT_MAX};
@@ -107,7 +111,8 @@ const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL | keep AGENT SESSION
-       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID | carry --ask COMPUTER [--why TEXT]
+       moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | carry --ask COMPUTER [--why TEXT]
+       moonship chat brief ID [--since] | export ID [--as page|markdown] [--thoughts] [FILE|-]
        moonship chat show FILE|- [--title WORDS] [--json]";
 
 /// The agents a chat can be held with, by the names clients use: those of
@@ -509,7 +514,10 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["carry", "--ask", to] => asks_to_go(to, ""),
         ["carry", "--ask", to, "--why", why] | ["carry", "--why", why, "--ask", to] => asks_to_go(to, why),
         ["turns", id] => turns(id).map(|()| 0),
-        ["brief", id] => print_brief(id).map(|()| 0),
+        ["brief", id] => print_brief(id, false).map(|()| 0),
+        // Of what was said in it since it began as a copy of another (0.52).
+        ["brief", id, "--since"] => print_brief(id, true).map(|()| 0),
+        ["export", id, rest @ ..] => export_to(id, rest).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
         ["follow", terminal] => follow(terminal).map(|()| 0),
         // Starts that program under nobody (`reach`).
@@ -965,12 +973,17 @@ fn said(began: Result<(), String>) {
     }
 }
 
+/// Where the program of a chat, which this is, is reached.
+fn own_socket() -> std::path::PathBuf {
+    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
+    host::socket_path(&terminal)
+}
+
 /// The conversation `talk` with its agent's `driver` in this Terminal, until
 /// it is over; `first` is said to it at once, or its agent's own program has
 /// the Terminal then.
 fn shown(talk: talk::Talk, mut driver: Box<dyn drive::Driver>, first: Option<String>, in_terminal: bool) -> Result<(), String> {
-    let terminal = std::env::var("MOONSHIP_TERMINAL").ok().filter(|t| t.parse::<u32>().is_ok()).unwrap_or_else(|| format!("p{}", std::process::id()));
-    let path = host::socket_path(&terminal);
+    let path = own_socket();
     let listener = host::listen(&path, true)?;
     let interactive = crate::sys::window_size(0).is_ok();
     let raw = if interactive { crate::sys::RawMode::editor(0).ok() } else { None };
@@ -1493,6 +1506,14 @@ fn connect(id: &str, last: usize) -> Result<Line, String> {
     hello(stream(id)?, last)
 }
 
+/// Connects to chat `chat` of this computer from the program of another, which
+/// is not asked whether it is that one: it may be about to end, and answers
+/// nobody then.
+fn connect_beside(chat: &str) -> Result<Line, String> {
+    let (path, _) = running(Some(own_socket())).find(|(_, hello)| hello.str("chat") == Some(chat)).ok_or_else(|| format!("chat {chat} is not open here"))?;
+    hello(UnixStream::connect(&path).map_err(|e| e.to_string())?, 0)
+}
+
 /// Connects to chat `chat` of this computer, which may be a conversation
 /// that goes on in a Terminal: read there anew where the program that read
 /// it ended meanwhile.
@@ -1517,7 +1538,7 @@ fn stream(id: &str) -> Result<UnixStream, String> {
         }
         None => {
             let path = if journal::valid(id) {
-                chats().into_iter().find(|(_, hello)| hello.str("chat") == Some(id)).map(|(path, _)| path).ok_or_else(|| format!("chat {id} is not open here"))?
+                running(None).find(|(_, hello)| hello.str("chat") == Some(id)).map(|(path, _)| path).ok_or_else(|| format!("chat {id} is not open here"))?
             } else if let Ok(terminal) = id.parse::<u32>() {
                 return reach(terminal).map_err(|_| format!("there is no chat in {id}"));
             } else {
@@ -1578,11 +1599,22 @@ impl Line {
     }
 
     /// Asks, and waits for the answer to this very request.
-    fn ask(&mut self, mut request: J) -> Result<J, String> {
+    fn ask(&mut self, request: J) -> Result<J, String> {
+        self.ask_for(request, Duration::from_secs(30))
+    }
+
+    /// The same for what takes longer than a look, as a file made of all of a
+    /// conversation: nothing may come of it for as long as `patience`.
+    fn ask_long(&mut self, request: J, patience: Duration) -> Result<J, String> {
+        self.writer.set_read_timeout(Some(patience)).map_err(|e| e.to_string())?;
+        self.ask_for(request, patience)
+    }
+
+    fn ask_for(&mut self, mut request: J, patience: Duration) -> Result<J, String> {
         let key = journal::new_id()?;
         request.set("key", key.as_str());
         self.writer.write_all(format!("{}\n", request.text()).as_bytes()).map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + patience;
         while Instant::now() < deadline {
             let value = self.next()?;
             if value.str("re") == Some(&key) {
@@ -1598,23 +1630,20 @@ impl Line {
 
 /// The chats of this computer that run now: their socket and first line.
 fn chats() -> Vec<(std::path::PathBuf, J)> {
-    let folder = crate::runtime::Runtime::locate().dir.join("chat");
-    let Ok(entries) = std::fs::read_dir(&folder) else { return Vec::new() };
-    let mut found = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "sock") {
-            continue;
-        }
-        let Ok(stream) = UnixStream::connect(&path) else { continue };
-        if let Ok(line) = hello(stream, 0) {
-            let mut first = line.hello;
-            first.set("phase", line.state.str("phase").unwrap_or_default());
-            found.push((path, first));
-        }
-    }
+    let mut found: Vec<_> = running(None).collect();
     found.sort_by(|a, b| a.0.cmp(&b.0));
     found
+}
+
+/// The same, each as it is asked, and without the one at `own`.
+fn running(own: Option<std::path::PathBuf>) -> impl Iterator<Item = (std::path::PathBuf, J)> {
+    let folder = crate::runtime::Runtime::locate().dir.join("chat");
+    let paths = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    paths.filter(move |path| path.extension().is_some_and(|e| e == "sock") && Some(path) != own.as_ref()).filter_map(|path| {
+        let line = hello(UnixStream::connect(&path).ok()?, 0).ok()?;
+        let phase = line.state.str("phase").unwrap_or_default().to_owned();
+        Some((path, line.hello.with("phase", phase)))
+    })
 }
 
 fn list() -> Result<(), String> {
@@ -1651,12 +1680,74 @@ fn turns(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What another agent continuing the conversation would be told of it.
-fn print_brief(id: &str) -> Result<(), String> {
-    let (line, items) = everything(id)?;
-    let hello = &line.hello;
-    let name = hello.str("name").unwrap_or("the agent");
-    print!("{}", brief::brief(name, hello.str("folder").unwrap_or_default(), &items));
+/// Whether a chat of before answered so: what is asked is not there yet.
+fn unknown(why: &str) -> bool {
+    why.contains("does not know")
+}
+
+/// How long a chat may take to make something of all of its conversation.
+const MAKES: Duration = Duration::from_secs(120);
+
+/// What another agent continuing the conversation would be told of it, or,
+/// where it began as a copy of another, that one of what was said `since`.
+fn print_brief(id: &str, since: bool) -> Result<(), String> {
+    match connect(id, 0)?.ask_long(J::obj().with("do", "brief").with("since", since), MAKES) {
+        Ok(told) => print!("{}", told.str("text").unwrap_or_default()),
+        // One of before: made here of what it told.
+        Err(why) if unknown(&why) && !since => {
+            let (line, items) = everything(id)?;
+            let hello = &line.hello;
+            let said = |key: &str| hello.str(key).unwrap_or_default();
+            print!("{}", brief::brief(&brief::Of { name: hello.str("name").unwrap_or("the agent"), folder: said("folder"), agent: said("agent"), session: "" }, &items));
+        }
+        Err(why) => return Err(why),
+    }
+    Ok(())
+}
+
+/// `moonship chat export ID [--as page|markdown] [--thoughts] [FILE|-]`: the
+/// conversation as one file (0.52), wherever it is held, written here. With no
+/// FILE it goes into this folder under the conversation's name, and never over
+/// another; `-` is standard output.
+fn export_to(id: &str, rest: &[&str]) -> Result<(), String> {
+    let (mut of, mut thoughts, mut file) = (None, false, None);
+    let mut rest = rest.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--as" => of = Some(rest.next().and_then(|word| export::As::named(word)).ok_or("--as is page or markdown.")?),
+            "--thoughts" => thoughts = true,
+            word if file.is_none() && (word == "-" || !word.starts_with("--")) => file = Some(word),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let of = of.or_else(|| export::As::of_file(file?)).unwrap_or(export::As::Page);
+    let mut line = connect(id, 0)?;
+    let ask = |from: usize, stamp: Option<&str>| {
+        let ask = J::obj().with("do", "export").with("as", of.word()).with("from", from).with("thoughts", thoughts);
+        stamp.map_or(ask.clone(), |stamp| ask.with("stamp", stamp))
+    };
+    let first = line.ask_long(ask(0, None), MAKES).map_err(|why| if unknown(&why) { "This chat was begun by an earlier Moonship. It exports once it goes on with this one.".to_owned() } else { why })?;
+    let (all, stamp) = (first.num("bytes").unwrap_or(0.0) as usize, first.str("stamp").map(str::to_owned));
+    let data = |part: &J| part.str("data").and_then(|data| crate::resume::base64(data.as_bytes())).ok_or("The chat said something unreadable.");
+    let mut bytes = data(&first)?;
+    while bytes.len() < all {
+        let part = data(&line.ask(ask(bytes.len(), stamp.as_deref()))?)?;
+        if part.is_empty() {
+            return Err("The chat did not tell all of it. Export it again.".into());
+        }
+        bytes.extend(part);
+    }
+    if file == Some("-") {
+        return std::io::stdout().lock().write_all(&bytes).map_err(|e| e.to_string());
+    }
+    let written = match file {
+        Some(file) => {
+            std::fs::write(file, &bytes).map_err(|e| format!("{file} could not be written ({e})."))?;
+            file.to_owned()
+        }
+        None => export::place(std::path::Path::new(""), first.str("name").unwrap_or("Conversation"), &bytes)?.display().to_string(),
+    };
+    println!("{written}");
     Ok(())
 }
 

@@ -11,7 +11,6 @@ use crate::chat::journal::{self, Line};
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// What a journal tells of its chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,6 +57,11 @@ fn read(path: &Path, told: fn(&str) -> Option<&'static str>) -> Option<Chat> {
             }
             Line::Item { id, kind, .. } => match kind.as_str() {
                 "gone" => drop(said.remove(&id)),
+                // What stands over this was said in the one it is a copy of.
+                "note" if crate::chat::began_at(&id) => {
+                    said.clear();
+                    first = None;
+                }
                 "user" | "text" => {
                     if kind == "user" && first.is_none() {
                         first = J::parse(text).and_then(|item| super::titled(item.str("text")?));
@@ -86,20 +90,9 @@ fn conversation(id: &str, chat: Chat, path: PathBuf, used: u64) -> Conversation 
 /// lists itself, at most the newest `MOST` of each agent, and to one that
 /// Antigravity lists its journal.
 pub(super) fn join(all: &mut Vec<Conversation>, folders: &[PathBuf], memo: &mut Kept<Chat>) {
-    let mut files: Vec<(String, PathBuf, SystemTime)> = Vec::new();
-    for entry in folders.iter().filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten() {
-        let name = entry.file_name();
-        let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".jsonl")).filter(|id| journal::valid(id)) else { continue };
-        let Ok(used) = entry.metadata().and_then(|meta| meta.modified()) else { continue };
-        files.push((id.to_owned(), entry.path(), used));
-    }
-    files.sort_by_key(|(.., used)| std::cmp::Reverse(*used));
-    // Two of these folders may be one, by a link.
-    let mut chats = HashSet::new();
-    files.retain(|(id, ..)| chats.insert(id.clone()));
     let mut listed: HashMap<(&str, String), usize> = all.iter().enumerate().filter(|(_, c)| told(c.agent).is_some()).map(|(at, c)| ((c.agent, c.id.clone()), at)).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
-    for (id, path, used) in files {
+    for (id, path, used) in journal::all(folders) {
         let Some(chat) = memo.of(&path, |_| read(&path, told)) else { continue };
         let used = super::ms(used);
         // One conversation may have been opened as a chat more than once:
@@ -128,11 +121,6 @@ pub(super) fn find(agent: &str, id: &str, folders: &[PathBuf], went: bool) -> Op
     let path = journal::find(folders, id)?;
     let used = std::fs::metadata(&path).and_then(|meta| meta.modified()).map_or(0, super::ms);
     read(&path, if went { super::named } else { told }).filter(|chat| chat.agent == agent).map(|chat| conversation(id, chat, path, used))
-}
-
-/// Whether a program has the chat whose journal is at `path` open.
-pub(super) fn held(path: &Path) -> bool {
-    std::fs::File::open(path).is_ok_and(|file| crate::sys::locked(&file))
 }
 
 /// What was said in the chat whose journal is at `path`, at most about

@@ -59,7 +59,11 @@ pub(super) fn cut(arguments: &str) -> (&str, &str) {
     (after("--resume "), after("--resume-session-at "))
 }
 
-const FORKED: &str = "Forked from a conversation with Claude Code after this answer. What is said here does not go there.";
+/// The name of the conversation that a chat says it was forked from.
+pub(super) fn forked_from(told: &str) -> Option<&str> {
+    let (_, rest) = told.split_once("Forked from “")?;
+    rest.split_once("” after this answer. What is said here does not go there.").map(|(name, _)| name).filter(|name| !name.contains('"'))
+}
 
 /// Whatever came after the answer: a message sent from the chat, which is
 /// Claude Code's own record under no key of ours, one typed there, nothing.
@@ -82,7 +86,7 @@ fn a_claude_code_in_its_terminal_is_forked_after_the_answer_it_was_asked_at() {
         let at = answer(&lines, &format!("Terminal answer to: {words}"));
         assert!(client.ask(&format!(r#"{{"do":"fork-check","at":"{at}"}}"#)).contains(r#""ok":true"#));
         let (_copy, told) = goes_on(&ms, "chat:claude", &chat, &at, &[]);
-        assert!(told.contains(&format!("Terminal answer to: {words}")) && told.contains(FORKED), "{told}");
+        assert!(told.contains(&format!("Terminal answer to: {words}")) && forked_from(&told) == Some("begun in the terminal"), "{told}");
         assert_eq!(["begun in the terminal", "sent from the chat", "typed after it"].iter().filter(|said| told.contains(&format!("Terminal answer to: {said}"))).count(), n + 1, "{told}");
         let arguments = copy(&ms, n);
         let (of, cut) = cut(&arguments);
@@ -116,7 +120,7 @@ fn an_earlier_answer_is_forked_while_the_terminal_works_and_goes_on_with_its_mod
     if !lines.contains("Running sleep 30") {
         lines += &client.until(|l| l.contains("Running sleep 30")).join("\n");
     }
-    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","anew","move","change","together","draft","instead","fork-check","status","memory","servers","agents","rules","account","computer"]"#), "{lines}");
+    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","anew","move","change","together","draft","instead","fork-check","status","kin","brief","export","memory","servers","agents","rules","name","account","computer"]"#), "{lines}");
     let chat = field(&lines, "chat").unwrap();
     let open = client.ask(r#"{"do":"fork-check","at":"toolu_run"}"#);
     assert!(open.contains(r#""error":"That answer is not whole yet: wait for the turn to end.""#), "{open}");
@@ -167,7 +171,7 @@ fn a_fork_goes_on_from_the_conversation_its_answer_is_in_and_with_the_reader_gon
     let ran = readers(&ms, &id);
     killed(&ms, &id);
     let (_copy, told) = goes_on(&ms, "chat:claude", &chat, &after, &[]);
-    assert!(told.contains("after clear") && told.contains(FORKED), "{told}");
+    assert!(told.contains("after clear") && forked_from(&told) == Some("after clear"), "{told}");
     assert_eq!(cut(&copy(&ms, 4)), cuts[3]);
     assert_ne!(readers(&ms, &id), ran);
     let (_, again) = Client::reach(&ms, &id);
@@ -258,7 +262,7 @@ fn a_codex_in_its_terminal_is_asked_on_the_side_and_forked_from_the_conversation
     lines += &begun;
     let last = answer(&lines, "You said: two");
     let (mut fork, told) = goes_on(&ms, "chat:codex", &chat, &last, &[]);
-    assert!(told.contains("You said: two") && told.contains("Forked from a conversation with Codex after this answer."), "{told}");
+    assert!(told.contains("You said: two") && forked_from(&told) == Some("one"), "{told}");
     answered(&mut fork, "on from two");
     let forked = forks(1);
     assert!(forked.contains(&old) && forked.contains(&of(&lines, &last)), "{forked}");
@@ -301,8 +305,11 @@ fn continues(ms: &Moonship, id: &str, name: &str, words: &str) {
     let (program, stand_in) = if name == "Claude Code" { ("bin/codex", include_str!("shared.pl")) } else { ("bin/claude", STAND_IN) };
     write_program(&ms.dir.join(program), stand_in.as_bytes());
     let (mut next, first) = goes_on(ms, agent, &field(&lines, "chat").unwrap(), &answer(&lines, words), &["--as", "continue"]);
-    assert!(first.contains(words) && first.contains(&format!("Continues a conversation with {name}. What was said there goes along with your first message here.")), "{first}");
+    assert!(first.contains(words) && first.contains("Continues “") && first.contains(&format!("”, a conversation with {name}. What was said there goes along with your first message here.")), "{first}");
     client.until(|l| l.contains(&format!("Continued with {other} in a chat of its own, with what was said here. What is said there does not come here.")));
+    // And which one that is.
+    let came = super::kin::kin(&mut client, r#""as":"continue""#);
+    assert!(came.contains(r#""name":"Continued: "#) && came.contains(&format!(r#""agent":"{}""#, &agent[5..])), "{came}");
     send(&mut next, "on from there");
     turn(&mut next, "done");
     // The agent has all of it in that one message.

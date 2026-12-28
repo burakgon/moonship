@@ -4,13 +4,12 @@
 //! (`pi.pl`, which tells what was said in that); the conversation it is of
 //! stays as it was, to the byte.
 use super::claude::{quiet, send};
-use super::copies::{answer, answered as goes, goes_on};
+use super::copies::{answer, answered as goes, forked_from, goes_on};
 use super::doors::{back, killed, message};
 use super::follow::say;
 use super::pi_there::{FIRST, Lab, answered, chat, file, lab, listing, over, page, page_state, pi, sessions, turned, typed, until};
 use super::*;
 
-const FORKED: &str = "Forked from a conversation with Pi after this answer. What is said here does not go there.";
 const SIDE: &str = "A side question: what is said here does not go into the conversation beside it.";
 
 /// The Pi of a Terminal and the one of a chat's own, each by its stand-in.
@@ -79,7 +78,7 @@ fn forked_after_each(extension: bool) {
         let told = checked(&mut client, &at);
         assert!(told.contains(r#""ok":true"#), "{told}");
         let (mut copy, told) = goes_on(&ms, "chat:pi", &chat, &at, &[]);
-        assert!(told.contains(FORKED) && journal(&ms, &told).contains(r#""title":"Fork of one""#), "{told}");
+        assert!(forked_from(&told) == Some("one") && journal(&ms, &told).contains(r#""title":"Fork of one""#), "{told}");
         assert_eq!(answered(&told, &all), all[..=n], "{told}");
         goes(&mut copy, "on from there");
         assert_eq!(copied(&ms, n), said(&all[..=n]));
@@ -178,7 +177,7 @@ fn a_fork_goes_on_from_the_conversation_of_pis_its_answer_is_in_and_with_the_rea
     let mut n = 0;
     let mut forked = |at: &str, way: &[&str]| {
         let (mut copy, told) = goes_on(&ms, "chat:pi", &chat_id, at, &[]);
-        assert!(told.contains(FORKED) && (way == ["anew"] || !told.contains("A new conversation began")), "{told}");
+        assert!(forked_from(&told).is_some() && (way == ["anew"] || !told.contains("A new conversation began")), "{told}");
         goes(&mut copy, "on from there");
         assert_eq!(copied(&ms, n), said(way));
         n += 1;
@@ -213,7 +212,7 @@ fn a_fork_of_another_accounts_pi_is_of_what_that_account_keeps() {
     let (mut client, first) = chat(&ms, &id);
     for (n, way) in [&["one", "two"][..], &["one"]].into_iter().enumerate() {
         let (_copy, told) = goes_on(&ms, "chat:pi", &field(&first, "chat").unwrap(), &answer(&first, &format!("You said: {}", way[way.len() - 1])), &[]);
-        assert!(told.contains(FORKED), "{told}");
+        assert!(forked_from(&told).is_some(), "{told}");
         assert_eq!(copied(&ms, n), said(way));
         let begun = client.ask_lines(r#"{"do":"clear"}"#).join("\n");
         assert!(n > 0 || begun.contains("A new conversation began in the Terminal."), "{begun}");
@@ -284,7 +283,7 @@ fn a_chat_with_pi_is_forked_and_asked_on_the_side_after_the_answer_it_was_asked_
         let at = answer(&lines, &format!("You said: {words}"));
         assert!(checked(&mut client, &at).contains(r#""ok":true"#));
         let (mut copy, told) = goes_on(&ms, "chat:pi", &chat, &at, if n == 1 { &["--as", "side"] } else { &[] });
-        assert!(told.contains(if n == 1 { SIDE } else { FORKED }), "{told}");
+        assert!(if n == 1 { told.contains(SIDE) } else { forked_from(&told) == Some("one") }, "{told}");
         assert_eq!(answered(&told, &all), all[..=n], "{told}");
         assert_eq!(copied(&ms, n), said(&all[..=n]));
         goes(&mut copy, "on from there");
@@ -369,7 +368,7 @@ fn a_copy_of_a_chat_with_pi_has_nothing_of_what_went_as_its_answer_ended_or_came
     let lines = done(&mut client, r#"{"do":"shell","command":"!ls -a"}"#, "ran ls -a");
     for (n, (words, had)) in [("asked", r#"["one","You said: one","ask first","You said: asked"]"#), ("and next", r#"["one","You said: one","ask first","You said: asked","and next","You said: and next"]"#)].into_iter().enumerate() {
         let (_copy, told) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &answer(&lines, &format!("You said: {words}")), &[]);
-        assert!(told.contains(FORKED) && !told.contains("ls -a"), "{told}");
+        assert!(forked_from(&told).is_some() && !told.contains("ls -a"), "{told}");
         assert_eq!(copied(&ms, n), had);
     }
 }
@@ -396,7 +395,7 @@ fn a_chat_with_pi_is_forked_from_what_was_said_before_in_and_after_its_terminal(
     let lines = page(&mut client);
     for (n, (words, way)) in [("one", &["one"][..]), ("anew", &["anew"]), ("after it", &["anew", "after it"])].into_iter().enumerate() {
         let (_copy, told) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &answer(&lines, &format!("You said: {words}")), &[]);
-        assert!(told.contains(FORKED), "{told}");
+        assert!(forked_from(&told).is_some(), "{told}");
         assert_eq!(copied(&ms, n), said(way), "{words}");
     }
 }

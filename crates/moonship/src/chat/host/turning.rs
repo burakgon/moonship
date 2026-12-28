@@ -28,8 +28,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 
 /// What a client may ask while the chat is on its way: what it reads, and what
 /// it writes for later.
-const MEANWHILE: [&str; 21] =
-    ["send", "instead", "answer", "stop", "edit", "change", "drop", "move", "now", "draft", "page", "item", "find", "commands", "picture", "paths", "visual", "file", "part", "look", "copy"];
+const MEANWHILE: [&str; 24] =
+    ["send", "instead", "answer", "stop", "edit", "change", "drop", "move", "now", "draft", "page", "item", "find", "commands", "picture", "paths", "visual", "file", "part", "look", "copy", "kin", "brief", "export"];
 
 /// What the program knows of a going to another folder.
 #[derive(Default)]

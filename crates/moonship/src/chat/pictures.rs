@@ -523,6 +523,12 @@ impl Loose {
         Ok((*number, at, bytes.len()))
     }
 
+    /// The same files, for one that reads from them alone.
+    fn apart(&self) -> Loose {
+        let files = self.files.iter().filter_map(|(number, file, len)| Some((*number, file.try_clone().ok()?, *len)));
+        Loose { path: self.path.clone(), files: files.collect() }
+    }
+
     fn picture(&self, (number, at, len): (u64, u64, usize)) -> Option<Vec<u8>> {
         let (_, file, _) = self.files.iter().find(|(n, _, _)| *n == number)?;
         let mut bytes = vec![0; len];
@@ -728,6 +734,20 @@ impl Shelf {
             }
         }
         Ok((part, all))
+    }
+
+    /// The same pictures, for one that reads many of them apart from the
+    /// program's loop and takes in none, as a file is made of the conversation.
+    pub fn apart(&self) -> Shelf {
+        Shelf { folder: self.folder.clone(), most: self.most, loose: self.loose.as_ref().map(Loose::apart), places: self.places.clone(), ..Shelf::default() }
+    }
+
+    /// All of picture `n` of item `id`, and what it is: one that was sent is the
+    /// file at `path`.
+    pub fn all(&self, id: &str, n: usize, path: Option<&str>) -> Option<(Vec<u8>, Facts)> {
+        let bytes = self.whole(id, n, path)?;
+        let facts = facts(&bytes)?;
+        Some((bytes, facts))
     }
 
     fn whole(&self, id: &str, n: usize, path: Option<&str>) -> Option<Vec<u8>> {

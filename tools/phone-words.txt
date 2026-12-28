@@ -29,6 +29,7 @@ file chat/drive/calls.rs
 file chat/drive/dialect.rs
 file chat/drive/prompt
 file chat/drive/socket.rs
+file chat/export/
 file chat/holds
 file chat/play.rs
 file chat/pulls/shell_cases.rs
@@ -885,3 +886,27 @@ Name the computer: `moonship bridge list` tells which there are.
 Run this in the Terminal of the conversation that is to go on there.
 The person sees it in this conversation, chooses the computer, and may say no.
 Nothing moves until they say yes, and then only once this turn is over: do what needs no other computer, or end the turn.
+
+# What stands in the file or the brief that is made of a conversation.
+Attached: %s
+A conversation
+%s to %s
+Worked for %s
+Said on the way
+Changed %s%s
+Asked and answered:
+%s- *Thought:* %s
+What was said before this is left out.
+
+# A chat that began as a copy is called so, before the name of the one it is of.
+Fork of
+
+# Who exports a conversation or asks for its brief in a Terminal is told it.
+The file has no name.
+%s could not be written (%s).
+There are too many files called %s here.
+This chat was begun by an earlier Moonship.
+It exports once it goes on with this one.
+The chat said something unreadable.
+The chat did not tell all of it.
+Export it again.

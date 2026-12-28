@@ -2645,3 +2645,15 @@
 "Something else goes into the Terminal now. Try again in a moment." = "Şu an Terminal’e başka bir şey yazılıyor. Birazdan yeniden deneyin.";
 "No agent on this computer can write a name. Write one yourself." = "Bu bilgisayarda ad yazabilen bir ajan yok. Kendiniz bir ad yazın.";
 "The agent wrote no name. Try again, or write one yourself." = "Ajan bir ad yazmadı. Yeniden deneyin ya da kendiniz bir ad yazın.";
+"Continues “%1$@”, a conversation with %2$@. What was said there goes along with your first message here." = "%2$@ ile “%1$@” konuşmasını sürdürür. Orada söylenenler buradaki ilk mesajınızla birlikte gider.";
+"Forked from “%@” after this answer. What is said here does not go there." = "“%@” konuşmasından bu yanıttan sonra çatallandı. Burada söylenenler oraya gitmez.";
+"Forked from “%1$@” after this answer, into a workspace of its own on branch %2$@, with the files as they were then. What is said here does not go there." = "“%1$@” konuşmasından, bu yanıttan sonra, %2$@ dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.";
+"Forked from “%1$@” after this answer, into a workspace of its own on branch %2$@ in %3$@, with the files as they were then. What is said here does not go there." = "“%1$@” konuşmasından, bu yanıttan sonra, %3$@ deposunun %2$@ dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.";
+"Forked from “%1$@” after this answer, into a workspace of its own on branch %2$@ in %3$@ and %4$@, with the files as they were then. What is said here does not go there." = "“%1$@” konuşmasından, bu yanıttan sonra, %3$@ ve %4$@ depolarının %2$@ dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez.";
+"Side: %@" = "Yan soru: %@";
+"That took too long. Export it again." = "Çok uzun sürdü. Yeniden dışa aktarın.";
+"Nothing was said in it yet." = "İçinde henüz bir şey söylenmedi.";
+"A conversation goes into a file as markdown or as a page." = "Bir konuşma dosyaya Markdown ya da sayfa olarak aktarılır.";
+"This conversation could not be read (%@)." = "Bu konuşma okunamadı (%@).";
+"That conversation is not there any more." = "O konuşma artık yok.";
+"This conversation did not begin from another one." = "Bu konuşma başka bir konuşmadan başlamadı.";

@@ -516,16 +516,20 @@ impl Talk {
         self.rewound().and_then(|r| r.str("note")) == Some(id)
     }
 
-    /// Chat `chat` of this computer says it continues this one: a note says
-    /// so, once, where its journal's head says it does.
-    pub fn continued(&mut self, chat: &str) -> Result<(), String> {
+    /// Chat `chat` of this computer says it began from this one, is called
+    /// otherwise since or `ends`: it is counted, and where it continues this
+    /// one a note says so, once, if its journal's head says it does.
+    pub fn continued(&mut self, chat: &str, ends: bool) -> Result<(), String> {
         if !journal::valid(chat) {
             return Err("There is no such chat.".into());
         }
         let head = head_of(chat).ok_or("That chat is not kept on this computer.")?;
-        let from = head.get("from").filter(|from| from.str("chat") == self.head.str("chat") && from.str("as") == Some("continue"));
-        if from.is_none() {
+        let Some(from) = head.get("from").filter(|from| from.str("chat") == self.head.str("chat")) else {
             return Err("That chat does not continue this one.".into());
+        };
+        self.looks_again_for_kin(ends.then(|| chat.to_owned()));
+        if from.str("as") != Some("continue") {
+            return Ok(());
         }
         let id = format!("continued-{chat}");
         if self.ids.contains_key(&id) {
@@ -607,11 +611,7 @@ fn went_text(message: &J, files: Option<&Files>) -> String {
 
 /// The first line of chat `chat`'s journal: its head as it was made.
 fn head_of(chat: &str) -> Option<J> {
-    use std::io::{BufRead, Read};
-    let path = kept(chat)?;
-    let mut first = String::new();
-    std::io::BufReader::new(std::fs::File::open(path).ok()?.take(256 << 10)).read_line(&mut first).ok()?;
-    J::parse(first.trim_end()).filter(|head| head.str("chat") == Some(chat))
+    journal::head(&kept(chat)?).filter(|head| head.str("chat") == Some(chat))
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -768,6 +768,8 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     if let Some(was) = ended {
         head.set("session", was.as_str());
         head.set("fork", J::Null);
+        // It is what the one is called that goes on.
+        head.set("title", J::Null);
     }
     let (after, begun) = if other.is_none() {
         (after, items.iter().filter(|i| i.num("at").is_some_and(|a| a > next)).find(is_turn))

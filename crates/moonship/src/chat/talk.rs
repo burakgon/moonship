@@ -29,7 +29,9 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod going_on;
+mod handed;
 mod helpers;
+mod kin;
 mod joins;
 mod lost;
 mod moved;
@@ -414,6 +416,8 @@ pub struct Talk {
     named: HashMap<String, Named>,
     /// The names given to an agent that has not answered yet, by the request.
     naming: Vec<(String, String)>,
+    /// What came from this conversation (`kin`).
+    kin: kin::Kin,
     /// Of what waits, the messages sent since the queue is held, which wait
     /// for the agent alone: what holds the others does not hold these.
     past: Vec<String>,
@@ -615,6 +619,7 @@ impl Talk {
             helper: false,
             named: HashMap::new(),
             naming: Vec::new(),
+            kin: kin::Kin::default(),
             past: Vec::new(),
             wrote: false,
             edited: Vec::new(),
@@ -954,6 +959,7 @@ impl Talk {
     /// did, else by the first thing a person said in it, which is kept until
     /// another begins in this chat. Nothing before that.
     pub fn title(&mut self) -> Option<&str> {
+        self.named_aside();
         if self.head.str("title").is_none()
             && let Some(said) = self.first_said()
         {
@@ -2028,7 +2034,7 @@ impl Talk {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
         let own = grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).chain(self.cools).chain(self.names.wake()).chain(self.joins.wake());
-        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).min()
+        own.chain(self.within.wake()).chain(self.pulls_wake()).chain(self.secrets_wake()).chain(self.kin_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -2059,6 +2065,7 @@ impl Talk {
         self.later.tick(now, agent);
         self.names.tick(now);
         self.joins.tick(now);
+        self.kin_tick();
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -2160,7 +2167,7 @@ impl Talk {
         // every chat tells of itself (0.29, `asked`). A Helper's agent is
         // told what it reads by Moonship, anew for each message.
         if !self.helper {
-            can.push(J::from("status"));
+            can.extend(["status", "kin", "brief", "export"].map(J::from));
         }
         let files = matches!(self.head.str("agent").filter(|_| !self.helper), Some("claude" | "codex"));
         if files {
@@ -2190,6 +2197,9 @@ impl Talk {
         }
         if let Some(pulls) = self.pulls_state() {
             state.set(pulls::PULLS, pulls);
+        }
+        if let Some(came) = self.kin_state() {
+            state.set("came", came);
         }
         if self.helper {
             state.set("helper", true);
@@ -2240,6 +2250,8 @@ impl Talk {
         self.look_inside();
         self.look_now();
         self.pulls_told();
+        self.kin_goes_on();
+        self.tells_kin();
         let state = self.state();
         let text = state.text();
         if text != self.state_text {
@@ -2260,6 +2272,10 @@ impl Talk {
     /// Every line of it carries the `n` it brings the client to.
     pub fn hello(&mut self, since: Option<(&str, u64)>, last: usize, around: bool, folded: bool) -> Vec<String> {
         self.flush_growth();
+        // Whoever only asks which chat this is sees none of it.
+        if last > 0 {
+            self.looks_for_kin();
+        }
         self.publish_state();
         let n = self.n;
         let head = J::obj()
@@ -2280,7 +2296,7 @@ impl Talk {
         if let Some(from) = self.head.get("from").filter(|from| matches!(from, J::Obj(_))) {
             head.set("from", from.clone());
             // Words for its field, until a message of the person went.
-            let since = self.entries.iter().rev().find(|e| e.id.starts_with("from-")).map_or(f64::MAX, |e| e.at);
+            let since = self.entries.iter().rev().find(|e| super::kin::began_at(&e.id)).map_or(f64::MAX, |e| e.at);
             if let Some(draft) = self.head.str("draft")
                 && !self.entries.iter().any(|e| e.kind == "user" && e.at > since)
             {
@@ -2431,11 +2447,11 @@ impl Talk {
         };
         let request = instead.as_ref().unwrap_or(request);
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "visual" | "look");
+        let reads = matches!(what, "page" | "item" | "find" | "commands" | "picture" | "visual" | "look" | "kin" | "brief" | "export");
         if what == "option" {
             self.asked_to_plan(who, &key, request);
         }
-        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret") {
+        let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "find" | "commands" | "picture" | "visual" | "file" | "part" | "secret" | "kin" | "brief" | "export") {
             Err(A_PERSONS.to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
@@ -2472,6 +2488,18 @@ impl Talk {
                 }
                 "option" => self.option(request, driver),
                 "name" => match self.name(&key, request, driver) {
+                    Some(result) => result,
+                    None => return String::new(),
+                },
+                "kin" if !self.helper => {
+                    self.kin(&key);
+                    return String::new();
+                }
+                "brief" if !self.helper => {
+                    self.brief(&key, request);
+                    return String::new();
+                }
+                "export" if !self.helper => match self.export(&key, request) {
                     Some(result) => result,
                     None => return String::new(),
                 },

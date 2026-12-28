@@ -333,6 +333,14 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
                 "Codex ile bir konuşmadan, bu yanıttan sonra, web ve server depolarının ms/fix dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez."
             ),
             (
+                "Forked from “Mend the parser” after this answer, into a workspace of its own on branch ms/fix in web and server, with the files as they were then. What is said here does not go there.",
+                "“Mend the parser” konuşmasından, bu yanıttan sonra, web ve server depolarının ms/fix dalında kendi çalışma alanına, dosyalar o zamanki hâlleriyle çatallandı. Burada söylenenler oraya gitmez."
+            ),
+            (
+                "Continues “Mend the parser. Then test it”, a conversation with Codex. What was said there goes along with your first message here.",
+                "Codex ile “Mend the parser. Then test it” konuşmasını sürdürür. Orada söylenenler buradaki ilk mesajınızla birlikte gider."
+            ),
+            (
                 "server has a branch ms/fix already. Write another name, or untick server.",
                 "server deposunda ms/fix dalı zaten var. Başka bir ad yazın ya da server deposunun işaretini kaldırın."
             ),

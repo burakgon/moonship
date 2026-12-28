@@ -20,7 +20,7 @@ mod tail;
 mod together;
 pub(crate) mod watch;
 pub(crate) mod writer;
-mod resuming;
+pub(crate) mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
 mod theirs;

@@ -10,19 +10,19 @@ use super::drive::back::Fork;
 use super::drive::claude::switches::ALL as SWITCHES;
 use super::js::J;
 use super::talk::{self, Copied, Talk};
+use std::sync::mpsc::{self, Receiver};
 
 mod work;
 
 pub struct Copy {
     copied: Copied,
-    /// As the head keeps it: `{"chat","at","as","agent","name"}`.
+    /// As the head keeps it: `{"chat","at","as","agent","name","session",
+    /// "title"?,"branch"?}`, the last three since 0.52: what it is found by
+    /// once that chat is closed, and what it was called.
     from: J,
     pub fork: Option<Fork>,
     /// What another agent is told with the first message.
     carry: Option<String>,
-    /// The branch of a workspace of its own, and in which repositories it
-    /// is where the project has several.
-    branch: Option<String>,
     /// Words its field begins with, unsent: told in the hello until the
     /// first message goes.
     pub draft: Option<String>,
@@ -69,22 +69,15 @@ impl Copy {
 
     /// What was said, into the new chat, and a note of where it came from.
     pub fn into(self, talk: &mut Talk) {
-        let name = self.from.str("name").unwrap_or("the agent").to_owned();
-        let text = match (self.from.str("as"), &self.branch) {
-            (Some("side"), _) => "A side question: what is said here does not go into the conversation beside it.".to_owned(),
-            (Some("continue"), _) => format!("Continues a conversation with {name}. What was said there goes along with your first message here."),
-            (_, Some(branch)) => format!("Forked from a conversation with {name} after this answer, into a workspace of its own on branch {branch}, with the files as they were then. What is said here does not go there."),
-            _ => format!("Forked from a conversation with {name} after this answer. What is said here does not go there."),
-        };
         talk.copies(self.copied.items);
-        // The chat it continues says so too, where it is open.
-        if self.from.str("as") == Some("continue")
-            && let (Some(from), Some(chat)) = (self.from.str("chat"), talk.head.str("chat"))
-        {
-            tell_continued(from.to_owned(), chat.to_owned());
+        let mut note = J::obj().with("id", format!("from-{}", talk.new_id())).with("kind", "note").with("tone", "plain").with("text", says(&self.from)).with("of", "from");
+        // Which one that is, for whoever leads there.
+        for (key, told) in [("as", "as"), ("chat", "chat"), ("session", "session"), ("agent", "agent"), ("title", "name"), ("branch", "branch")] {
+            if let Some(value) = self.from.str(key).filter(|value| !value.is_empty()) {
+                note.set(told, value);
+            }
         }
-        let id = format!("from-{}", talk.new_id());
-        talk.import(vec![J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text)]);
+        talk.import(vec![note]);
     }
 }
 
@@ -92,21 +85,45 @@ impl Copy {
 impl Copy {
     /// A fork of `copied` in the same workspace, as `of` begins one.
     pub fn fork(copied: Copied) -> Copy {
-        Copy { copied, from: J::obj().with("as", "fork").with("name", "the agent"), fork: None, carry: None, branch: None, draft: None, title: String::new() }
+        Copy { copied, from: J::obj().with("as", "fork").with("name", "the agent"), fork: None, carry: None, draft: None, title: String::new() }
+    }
+}
+
+/// What the note says under which a copy goes on by itself.
+fn says(from: &J) -> String {
+    let name = from.str("name").unwrap_or("the agent");
+    let title = from.str("title").filter(|title| !title.is_empty());
+    match (from.str("as"), title, from.str("branch")) {
+        (Some("side"), ..) => "A side question: what is said here does not go into the conversation beside it.".to_owned(),
+        (Some("continue"), Some(title), _) => format!("Continues “{title}”, a conversation with {name}. What was said there goes along with your first message here."),
+        (Some("continue"), None, _) => format!("Continues a conversation with {name}. What was said there goes along with your first message here."),
+        (_, Some(title), Some(branch)) => format!("Forked from “{title}” after this answer, into a workspace of its own on branch {branch}, with the files as they were then. What is said here does not go there."),
+        (_, None, Some(branch)) => format!("Forked from a conversation with {name} after this answer, into a workspace of its own on branch {branch}, with the files as they were then. What is said here does not go there."),
+        (_, Some(title), None) => format!("Forked from “{title}” after this answer. What is said here does not go there."),
+        (_, None, None) => format!("Forked from a conversation with {name} after this answer. What is said here does not go there."),
     }
 }
 
 /// Tells chat `from`, where it is open on this computer, that chat `chat`
-/// continues it: on a thread of its own, for a chat that answers late.
-fn tell_continued(from: String, chat: String) {
+/// began from it, is called otherwise since or `ends`: on a thread of its own,
+/// for a chat that answers late, which is over once what is given back is.
+pub(super) fn tell(from: &str, chat: &str, ends: bool) -> Option<Receiver<()>> {
     if cfg!(test) {
-        return;
+        return None;
     }
-    let _ = std::thread::Builder::new().name("continued".into()).spawn(move || {
-        if let Ok(mut line) = super::connect(&from, 0) {
-            let _ = line.ask(J::obj().with("do", "continued").with("chat", chat));
+    let (told, hears) = mpsc::channel();
+    let (from, chat) = (from.to_owned(), chat.to_owned());
+    let tells = std::thread::Builder::new().name("continued".into()).spawn(move || {
+        if let Ok(mut line) = super::connect_beside(&from) {
+            let mut says = J::obj().with("do", "continued").with("chat", chat);
+            if ends {
+                says.set("ends", true);
+            }
+            let _ = line.ask(says);
         }
+        let _ = told.send(());
     });
+    tells.ok().map(|_| hears)
 }
 
 /// The copy of chat `from` up to item `at` a new chat with `agent` begins
@@ -132,33 +149,47 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
         _ => fork_of(&copied, kind, agent, &name, None)?,
     };
     let place = copied.head.str("folder").unwrap_or(folder.as_str()).to_owned();
-    let carry = (kind == "continue").then(|| super::brief::brief(&name, &place, &copied.items));
-    let mut branch = None;
+    let carry = (kind == "continue").then(|| super::brief::brief(&super::brief::Of { name: &name, folder: &place, agent: &theirs, session: session_of(&copied) }, &copied.items));
+    let mut record = J::obj().with("chat", from).with("at", at).with("as", kind).with("agent", theirs.as_str()).with("name", name.as_str()).with("session", session_of(&copied));
+    let was = called(&copied);
+    if let Some(was) = &was {
+        record.set("title", was.as_str());
+    }
     if kind == "own" {
         // The files of what is said in a Terminal are kept by the agent's
         // own name of the conversation.
         let kept = if there { super::kept::name(&theirs, copied.head.str("session").unwrap_or_default()).unwrap_or_default() } else { from.to_owned() };
         let (made, named) = own_workspace(&kept, &copied, &place, chat).inspect_err(|_| super::drive::pi::copy::made(chat))?;
         *folder = made;
-        branch = Some(named);
+        record.set("branch", named);
     } else if !place.is_empty() && std::path::Path::new(&place).is_dir() {
         // The same workspace as the conversation it comes from.
         *folder = place;
     }
-    let record = J::obj().with("chat", from).with("at", at).with("as", kind).with("agent", theirs.as_str()).with("name", name.as_str());
     // Its row tells it from the conversation it comes from.
-    let was = copied.head.str("title").map(str::to_owned).or_else(|| {
-        copied.items.iter().filter(|i| i.str("kind") == Some("user")).find_map(|i| crate::conversations::titled(i.str("text")?))
-    });
     let title = match (kind, was) {
-        ("side", _) => "Side question".to_owned(),
+        ("side", _) => super::kin::SIDE.to_owned(),
         ("continue", Some(was)) => format!("Continued: {was}"),
         ("continue", None) => format!("Continued from {name}"),
-        (_, Some(was)) => format!("Fork of {was}"),
+        (_, Some(was)) => format!("Fork of {}", was.strip_prefix("Fork of ").unwrap_or(&was)),
         (_, None) => format!("Fork of a conversation with {name}"),
     };
     let title: String = title.chars().take(120).collect();
-    Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None, title }))
+    Ok(Some(Copy { copied, from: record, fork, carry, draft: None, title }))
+}
+
+/// What the conversation is called of which this is a copy: as it is named, or
+/// by the first that was said in the one its last answer is of.
+fn called(copied: &Copied) -> Option<String> {
+    let begun = copied.items.iter().rposition(talk::begins).map_or(0, |at| at + 1);
+    let first = || copied.items[begun..].iter().filter(|i| i.str("kind") == Some("user")).find_map(|i| crate::conversations::titled(i.str("text")?));
+    copied.head.str("title").map(str::to_owned).or_else(first)
+}
+
+/// The name its agent has for that conversation: gone back in, and with no
+/// message since, the one it is a copy of.
+fn session_of(copied: &Copied) -> &str {
+    copied.head.str("session").filter(|session| !session.is_empty()).or(copied.within.as_deref()).unwrap_or_default()
 }
 
 /// The copy of chat `from` up to item `at` where that chat is a conversation

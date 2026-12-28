@@ -519,8 +519,9 @@ fn a_pi_in_a_terminal_is_given_what_it_needs_from_the_pencil_on_and_goes_back() 
     until(|| host.ok(&["read", &id]).contains("back again"));
 }
 
-/// What the first line of a fork says, and that of a side question.
-const FORKED: &str = "Forked from a conversation with Pi after this answer. What is said here does not go there.";
+/// What the first line of a fork says behind the name of the one it is of, and
+/// that of a side question.
+const FORKED: &str = "” after this answer. What is said here does not go there.";
 const ASIDE: &str = "A side question: what is said here does not go into the conversation beside it.";
 
 /// The pointer over the answer that says `words`, once Fork is under it: its

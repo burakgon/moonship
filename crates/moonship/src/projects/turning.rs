@@ -491,7 +491,7 @@ pub(crate) fn made_in(terminal: u32, items: &[J], turn: &str, folder: &str) -> R
 
 /// Does `work` with this computer's Core, and once more where that went away
 /// in the middle of it: whatever is asked of it here is done once.
-fn with_core<T>(work: impl Fn(&mut UnixStream) -> Result<T, String>) -> Result<T, String> {
+pub(super) fn with_core<T>(work: impl Fn(&mut UnixStream) -> Result<T, String>) -> Result<T, String> {
     let until = Instant::now() + COMES_BACK;
     loop {
         let came = match crate::cli::local_connection(false) {
