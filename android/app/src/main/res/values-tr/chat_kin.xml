@@ -13,7 +13,7 @@
     <string name="kin_close">%1$s: Kapat</string>
     <string name="kin_gone">O konuşma artık yok.</string>
     <string name="kin_no_open">O konuşma açılamadı.</string>
-    <string name="put_snoozed">Şu zamana kadar ertelendi: %1$s</string>
+    <string name="put_snoozed">%1$s olana kadar ertelendi</string>
     <string name="put_done">Bitti</string>
     <string name="put_archived">Arşivlendi</string>
     <string name="put_back">Geri Getir</string>

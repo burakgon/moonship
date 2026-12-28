@@ -461,6 +461,7 @@ Ask what a plan has left with `moonship usage`.
 Ask for the versions of the agents with `moonship agents versions`.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can set what runs by itself.
 Use the App, or a shell outside Moonship.
+Use the default
 %s is no icon.
 Use one of %s.
 Use --key 1 to 9, or 0 for none.

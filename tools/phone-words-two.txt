@@ -32,3 +32,5 @@ The files of %s were not searched. | one repository is "deposunun", several are 
 Trusted %s | one folder is "klasörüne", several are "klasörlerine"
 Put %s on %s? | one computer is "bilgisayarına", several are "bilgisayarlarına"
 From %s | branches have their endings already, "main’den", an address is "deposundan"
+Archived | a state is "Arşivlendi", the rows that are archived are "Arşivlenenler"
+Resolve | conflicts and failed steps are mended with "Çöz", a remark is only marked so: "Çözüldü İşaretle"
