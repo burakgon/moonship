@@ -103,6 +103,8 @@ mod one_press;
 mod one_press_pictures;
 #[path = "onward.rs"]
 mod onward;
+#[path = "recents.rs"]
+mod recents;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

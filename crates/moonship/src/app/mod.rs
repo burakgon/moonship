@@ -19,6 +19,7 @@ pub(crate) mod page;
 mod pane;
 mod popup;
 mod picker;
+mod recents;
 pub mod renderer;
 mod card;
 mod changes;

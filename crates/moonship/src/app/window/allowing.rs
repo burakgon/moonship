@@ -208,6 +208,7 @@ impl Viewer {
             || self.setting_up.is_some()
             || self.notes.is_some()
             || self.finding.is_some()
+            || self.recents.card.is_some()
             || self.agent_picker.is_some()
             || self.pull_request.is_some()
             || self.starting.choosing()

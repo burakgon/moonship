@@ -41,6 +41,7 @@ impl Viewer {
             && let Some(terminal) = self.bar.as_ref().and_then(Bar::selection)
         {
             self.trail.visit(Spot { terminal, document });
+            self.tell_recent();
         }
     }
 
@@ -154,6 +155,7 @@ impl Viewer {
             || self.computers.is_some()
             || self.screen.is_some()
             || self.finding.is_some()
+            || self.recents.card.is_some()
             || self.agent_picker.is_some()
             || self.agents_card.is_some()
             || self.projects_page.is_some()

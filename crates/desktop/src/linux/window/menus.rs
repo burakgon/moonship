@@ -94,7 +94,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Go",
         &[
             &["Next Waiting Agent", "Main Window", "Notifications", "Notification Settings…"],
-            &["Back", "Forward", "Next Tab", "Previous Tab"],
+            &["Back", "Forward", "Recent Conversations…", "Next Tab", "Previous Tab"],
             &["Pull Requests…", "Scheduled Tasks", "New Scheduled Task…"],
             &["Go to Line…", "Go to Heading or Definition…", "Next Change", "Previous Change", "Add Note…"],
         ],

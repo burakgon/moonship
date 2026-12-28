@@ -246,14 +246,23 @@ impl Viewer {
                 false => drop(windows::tell(asked, Word::Do(Box::new(|asked, view| asked.does_not_fit(view, Command::ShowWaitingAgent))))),
             };
         };
+        self.lead_from(view, asked, route.name(), id);
+    }
+
+    /// Leads the window that `asked` to a Terminal of a computer, in
+    /// whichever window it is.
+    pub(super) fn lead_from(&mut self, view: View, asked: View, computer: &str, id: u32) {
         let show = move |there: &mut Viewer, view| {
             let route = there.connection.clone();
             there.visit_terminal(view, &route, id);
         };
-        match self.window_with(route.name(), id) {
-            Some(there) => self.pass(view, there, route.name(), show),
-            None if asked != view => self.pass(view, view, route.name(), show),
-            None => self.visit_terminal(view, &route, id),
+        match self.window_with(computer, id) {
+            Some(there) => self.pass(view, there, computer, show),
+            None if asked != view => self.pass(view, view, computer, show),
+            None => match self.route_of(computer) {
+                Some(route) => self.visit_terminal(view, &route, id),
+                None => self.no_answer(view, computer),
+            },
         }
     }
 }

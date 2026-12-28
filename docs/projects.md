@@ -685,6 +685,17 @@ back. The line is away while its agent works.
 without a word, mark a row as Done. A pinned row is kept from them as well. You
 mark it all the same.
 
+### Back to one of the last
+
+**Recent Conversations…** in the Go menu shows the eight conversations you used
+last, on every computer you have connected, with the one before the one in front
+chosen. It is made for keys, and has none until you give it some in **Keyboard
+Shortcuts…**, such as **⌃`**. Pressed and let go of, they lead to the conversation
+before, and once more back again. Hold **⌃** instead: each press goes one on, with
+**⇧** one back, and letting go of **⌃** opens the chosen one. **Esc** leaves you
+where you are. Opened from the menu, the card stays until you choose one. What you
+put away is not in it. **⌃Tab** still goes through the tabs.
+
 ### Read it again later
 
 **Mark as Unread** (**⇧⌘U** on a Mac), in the menu of a conversation or of the rows

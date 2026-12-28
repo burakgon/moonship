@@ -106,6 +106,10 @@ _Avoid_: caffeinated, no sleep
 The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer. A **Sign** typed first keeps it to one kind of thing.
 _Avoid_: quick open, command palette, switcher
 
+**Recent Conversations**:
+A card of the eight conversations used last on every connected computer, gone through with a key held: letting go opens the chosen one. It has no key until the person chooses one.
+_Avoid_: switcher, history, last used
+
 **Development server**:
 A program of the work on a computer that listens on one of its ports: one that runs in a Terminal there, or below one, or works in the folder of a project or workspace there. What a computer runs for itself, such as the build daemons of Gradle and Kotlin, is none.
 _Avoid_: listener, port

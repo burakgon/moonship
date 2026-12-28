@@ -22,6 +22,7 @@ impl Viewer {
             | Command::WordWrap => "Open a file first.",
             Command::OpenInNewWindow | Command::OpenInMainWindow => "Choose a project or a workspace in the list first.",
             Command::ShowWaitingAgent => "No agent waits.",
+            Command::SwitchConversation => "There is no other conversation to go to.",
             Command::ReopenTab => "There is no closed tab to bring back.",
             Command::PrivateBrowser => "A private page goes out from this computer: open one in a workspace of it.",
             Command::NavigateBack => "There is nothing to go back to.",

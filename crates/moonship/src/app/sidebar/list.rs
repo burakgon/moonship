@@ -17,11 +17,13 @@ mod drawing;
 pub mod kept;
 pub(in crate::app::sidebar) mod layout;
 mod onward;
+mod recent;
 #[cfg(test)]
 mod stays;
 mod windowed;
 pub(super) use drawers::Drawer;
 pub(super) use drawing::tile_marks;
+pub use recent::Recent;
 use drawers::{Times, ago};
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the

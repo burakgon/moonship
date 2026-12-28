@@ -261,7 +261,7 @@ const TALK: [K; 1] = [k(SPACE, COMMAND | SHIFT)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 36] = [
+pub static PLACES: [Place; 37] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
@@ -609,6 +609,17 @@ pub static PLACES: [Place; 36] = [
             row(&[k("#", 0)], "Find a tab by its number").when("typed first"),
             row(&[k(":", 0)], "Find a development server by its port").when("typed first"),
             row(&[k("?", 0)], "List what can be typed first").when("typed first"),
+        ],
+    },
+    Place {
+        word: "recent-conversations",
+        name: "Recent Conversations",
+        source: Source::Copied("app/window/recents.rs (recents_input)"),
+        rows: &[
+            row(&[k(TAB, 0), k(DOWN, 0)], "Choose the next, as pressing the command's keys again does"),
+            row(&[k(TAB, SHIFT), k(UP, 0)], "Choose the one before, as the command's keys do with Shift"),
+            row(&[RET], "Go to the chosen one, as letting go of what is held does"),
+            row(&[ESC], "Stay where you are"),
         ],
     },
     Place {

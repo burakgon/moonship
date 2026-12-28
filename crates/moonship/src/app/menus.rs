@@ -194,6 +194,9 @@ pub enum Command {
     MuteWorkspace = 305,
     /// The conversation in front, or those chosen, as if nobody had read it.
     MarkUnread = 311,
+    /// The conversations used last, over all computers: held, its keys go
+    /// through them.
+    SwitchConversation = 312,
     /// The agent in front, or those of the rows chosen, put to sleep; and
     /// every quiet one of the computer in front but the one in front.
     Sleep = 309,
@@ -265,7 +268,7 @@ impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 144] = [
+    const ALL: [Command; 145] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -410,6 +413,7 @@ impl Command {
         Command::MainWindow,
         Command::AddRepository,
         Command::NewWorkWithoutProject,
+        Command::SwitchConversation,
     ];
 
     /// Every command, in the order of their numbers.
@@ -440,7 +444,7 @@ impl Command {
         matches!(
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
-                | NewWorkspace | NewWorkWithoutProject | NewHomeTerminal | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
+                | NewWorkspace | NewWorkWithoutProject | NewHomeTerminal | ShowWaitingAgent | SwitchConversation | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
                 | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow
         )
     }
@@ -465,7 +469,7 @@ impl Command {
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
-            | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
+            | NavigateForward | SwitchConversation | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | BrowserProfiles | ImportCookies
             | AddRepository | Projects | CleanUpWorkspaces | Agents | NewHomeTerminal | NewWorkWithoutProject => Reach::Front,
             // Another window takes it along as it is, or comes forward.
@@ -718,6 +722,8 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
             Do("Forward", Command::NavigateForward as isize, "]", COMMAND | OPTION),
+            // The keys are each one's to choose: held, they go through them.
+            Do("Recent Conversations…", Command::SwitchConversation as isize, "", 0),
             Separator,
             Do("Next Tab", Command::NextTerminal as isize, "\t", CONTROL),
             Hidden(Command::NextTerminal as isize, "]", COMMAND | SHIFT),

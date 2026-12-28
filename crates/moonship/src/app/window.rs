@@ -103,6 +103,7 @@ mod talked;
 mod unread;
 mod kept;
 mod behind;
+mod recents;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -666,6 +667,7 @@ fn open(
         copying: None,
         kept: Default::default(),
         behind: Default::default(),
+        recents: Default::default(),
         sign_due: Default::default(),
         dropping: Default::default(),
         stopping: None,
@@ -1434,6 +1436,7 @@ pub(super) struct Viewer {
     kept: kept::Kept,
     /// What was started behind the page of new work.
     behind: behind::Behind,
+    recents: recents::Recents,
     /// When the wake comes that a page whose signs turn asked for.
     sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,
@@ -2276,6 +2279,7 @@ impl Viewer {
     }
 
     fn handle(&mut self, view: View, event: Event) {
+        self.recents.hear(&event);
         let Some(event) = self.meant(event) else { return };
         if let Event::Command(number) = event && self.command_led_away(view, number) {
             return;
@@ -2329,7 +2333,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.recents_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2588,6 +2592,7 @@ impl Viewer {
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
                         Command::ShowWaitingAgent => self.show_waiting(view),
+                        Command::SwitchConversation => self.open_recents(view),
                         // With a page in front: that tab's move (0.31).
                         Command::NewPaneRight if self.split_page_in_front(view, true) => {}
                         Command::NewPaneBelow if self.split_page_in_front(view, false) => {}
@@ -4227,6 +4232,7 @@ impl Viewer {
         if let Some(changes) = self.changes.as_ref().filter(|_| !middle) { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
         rows.push_str(&self.describe_allowing());
+        rows.push_str(&self.describe_recents());
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
@@ -4691,6 +4697,7 @@ impl Viewer {
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
+        self.draw_recents(&mut over);
         self.draw_floating(view, &mut over);
         if let Some(bar) = &self.bar {
             bar.cover_frame(&over[framed..]);
