@@ -9,6 +9,8 @@ mod awaited;
 pub mod cut;
 mod forms;
 mod guess;
+mod handed;
+mod judged;
 pub mod narration;
 mod nears;
 mod parity;
@@ -163,6 +165,9 @@ pub struct Claude {
     models: Vec<J>,
     commands: Vec<J>,
     current_mode: String,
+    /// The request for another one that it did not answer yet, with what it was
+    /// in before.
+    mode_asked: Option<(String, (Option<String>, String))>,
     /// The model Claude said answers, in its `system/init`.
     answering: Option<String>,
     before_plan: Option<String>,
@@ -299,6 +304,7 @@ impl Claude {
             sent: HashMap::new(),
             models: Vec::new(),
             commands: Vec::new(),
+            mode_asked: None,
             current_mode: String::new(),
             answering: None,
             before_plan: None,
@@ -659,7 +665,7 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) || self.heard_of_switches(&response) {
+        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) || self.heard_of_moving(&response) || self.heard_of_switches(&response) || self.heard_of_mode(&response) {
             return;
         }
         if response.str("request_id") != Some("initialize") {
@@ -683,6 +689,20 @@ impl Claude {
             self.let_go();
         }
         self.looks(None);
+    }
+
+    /// Whether it took the mode it was asked for: one it does not take it is
+    /// not in.
+    fn heard_of_mode(&mut self, response: &J) -> bool {
+        let Some((_, (mode, current))) = self.mode_asked.take_if(|(id, _)| response.str("request_id") == Some(id)) else { return false };
+        if response.str("subtype") == Some("error") {
+            (self.mode, self.current_mode) = (mode, current);
+            let said = response.str("error").unwrap_or_default().trim().trim_end_matches('.').to_owned();
+            let said = if said.is_empty() { String::new() } else { format!(" It said: {said}.") };
+            self.note("warn", &format!("Claude Code did not take these permissions, so those of before stand.{said}"), None);
+            self.events.push(Event::State(J::obj().with("options", self.options())));
+        }
+        true
     }
 
     /// It reads what it is given: what was held for that goes to it.
@@ -2089,6 +2109,7 @@ impl Driver for Claude {
                 if live {
                     let before = (self.mode.clone(), self.current_mode.clone());
                     self.control("set_permission_mode", J::obj().with("mode", value.as_str()));
+                    self.mode_asked = Some((format!("m{}", self.requests), before));
                 }
                 self.current_mode = value.clone();
                 self.mode = Some(value);
@@ -2477,6 +2498,9 @@ pub(super) fn step_end(mut item: J, name: &str, input: &J, block: &J, result: &J
     // is not for a person.
     if unchecked::was_refused(&content) {
         return item.with("state", "refused").with("by", "settings").with("title", "Not run").with("why", unchecked::WHY);
+    }
+    if let Some(why) = judged::refused(&content).filter(|_| block.flag("is_error")) {
+        return item.with("state", "refused").with("by", "auto").with("title", "Not run").with("why", why);
     }
     let how = how.or(no.then_some("refused"));
     let failed = block.flag("is_error");

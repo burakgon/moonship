@@ -1885,6 +1885,8 @@ impl<'a> Builder<'a> {
             "stopped" => right.push(("stopped".into(), Ink::Tertiary)),
             // Nobody said no: Claude Code could not check what it deletes.
             "refused" if item.str("by") == "settings" => right.push(("refused · could not be checked".into(), Ink::Tertiary)),
+            // Its automatic mode did, and why stands in the step.
+            "refused" if item.str("by") == "auto" => right.push(("refused by auto mode".into(), Ink::Tertiary)),
             "refused" => right.push(("not allowed".into(), Ink::Tertiary)),
             _ => {}
         }

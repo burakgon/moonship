@@ -1082,6 +1082,8 @@ program's clock. One read back from a record that does not say has none.
             "Claude Code could not check what this would delete, so it was refused, as your settings say." and no `out`: no
             card comes, and a client says "refused · could not be checked" where another refused step says "not allowed". In
             a followed conversation Moonship's mod does the same before anything is asked in the Terminal.
+            What Claude Code's automatic mode did not let run is `refused` too (0.53), with `"by":"auto"`, titled "Not run", its
+            reason as the `why` ("Auto mode: It would empty the folder of the backups."): a client says "refused by auto mode".
             A step Codex did not run is `refused` and titled "Not run", "Not made" for an edit (0.29), never "Ran" or
             "Edited". One its own reviewer judged under Auto says so: "Refused by Codex’s reviewer" (`refused`), "Not
             run, Codex’s review failed" (`failed`) or "Not run, its review was stopped" (`stopped`), "Not made" for an
