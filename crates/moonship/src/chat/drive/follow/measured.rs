@@ -37,6 +37,7 @@ impl Follow {
                     }
                     self.measured_anew();
                     self.may_stop_now();
+                    self.shows_forms(self.chosen.seen());
                 }
                 Said::Mode(mode) => self.is_in(mode),
                 Said::Context(context) => self.holds_now(&context),

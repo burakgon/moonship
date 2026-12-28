@@ -86,9 +86,13 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
     let (mut said, mut asked) = (Lines::default(), Lines::default());
     let mut reader: Option<UnixStream> = None;
     let mut kept = Kept::default();
+    let mut forms = served::Forms::default();
     loop {
         let input = |fd: RawFd| sys::PollFd { fd, events: sys::POLLIN, revents: 0 };
         let mut fds = vec![input(mods.as_raw_fd()), input(listener.as_raw_fd())];
+        let askers = fds.len();
+        fds.extend(forms.fds().map(input));
+        let read = fds.len();
         fds.extend(reader.iter().map(|reader| input(reader.as_raw_fd())));
         sys::poll(&mut fds, Duration::from_secs(3600)).ok()?;
         if fds[0].revents != 0 {
@@ -97,23 +101,33 @@ fn pass(path: &Path, terminal: &str) -> Option<()> {
                 reader = reader.filter(|mut reader| reader.write_all(&line).is_ok());
             }
         }
-        if fds.get(2).is_some_and(|fd| fd.revents != 0)
+        for said in forms.hear(fds[askers..read].iter().filter(|fd| fd.revents != 0).map(|fd| fd.fd)) {
+            reader = reader.filter(|mut reader| reader.write_all(said.as_bytes()).is_ok());
+        }
+        if fds.get(read).is_some_and(|fd| fd.revents != 0)
             && let Some(mut stream) = reader.take()
             && let Some(lines) = asked.read(&mut stream)
         {
-            for line in lines {
+            for line in lines.into_iter().filter(|line| !forms.takes(line)) {
                 std::io::stdout().write_all(&line).ok()?;
             }
             reader = Some(stream);
         }
-        if fds[1].revents != 0
-            && let Ok((mut stream, _)) = listener.accept()
-            && sys::peer_pid(stream.as_raw_fd()).is_some_and(|pid| reads(pid as sys::Pid, terminal))
+        // Nobody reads, or another does from now on: Claude Code asks there.
+        if reader.is_none() {
+            forms.let_go();
+        }
+        let came = (fds[1].revents != 0).then(|| listener.accept().ok()).flatten();
+        let Some((mut stream, pid)) = came.and_then(|(stream, _)| sys::peer_pid(stream.as_raw_fd()).map(|pid| (stream, pid as sys::Pid))) else { continue };
+        if served::asks(pid) && sys::parent(std::process::id() as sys::Pid).is_some_and(|code| below(pid, code)) {
+            forms.comes(pid, stream);
+        } else if reads(pid, terminal)
             && stream.set_nonblocking(false).is_ok()
             && stream.set_write_timeout(Some(TAKES)).is_ok()
             && stream.write_all(&kept.all()).is_ok()
         {
             // The one of before gave way.
+            forms.let_go();
             (reader, asked) = (Some(stream), Lines::default());
         }
     }
@@ -315,6 +329,13 @@ impl Line {
         let line = what.with("n", self.count).with("until", now_ms() + most.as_millis() as f64);
         stream.write_all(format!("{}\n", line.text()).as_bytes()).ok()?;
         Some(self.count)
+    }
+
+    /// Tells the program that holds the line something of its own, which it
+    /// answers with nothing: one of before gives it on to the mod, which knows
+    /// no such thing.
+    pub(super) fn tells(&mut self, what: &J) -> bool {
+        self.stream.as_mut().is_some_and(|stream| stream.write_all(format!("{}\n", what.text()).as_bytes()).is_ok())
     }
 }
 

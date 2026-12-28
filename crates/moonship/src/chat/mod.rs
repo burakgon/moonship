@@ -1029,6 +1029,12 @@ pub fn claude_line() {
     drive::follow::line::run();
 }
 
+/// `moonship hook claude-asks`: run by the same mod's hook, where an MCP server
+/// asks the person something.
+pub fn claude_asks() {
+    drive::follow::served::run();
+}
+
 /// `moonship hook unchecked MODE REASON`: asked by the same mod, whether a
 /// deletion Claude Code cannot check is refused.
 pub fn unchecked_deletion(args: &[&str]) {

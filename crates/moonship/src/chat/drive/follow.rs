@@ -1300,6 +1300,7 @@ impl Driver for Follow {
         self.looked_at(count > 0);
         self.looked_inside(count > 0);
         self.comes(Instant::now());
+        self.shows_forms(count > 0);
     }
 
     fn side(&mut self, step: &J, _member: Option<&str>) -> super::side::Lies {
@@ -1410,6 +1411,9 @@ impl Driver for Follow {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         if let Some(at) = self.raced_as(ask) {
             return self.gives(at, ask, answer);
+        }
+        if let Some(went) = self.fills_a_form(ask.str("id").unwrap_or_default(), answer) {
+            return went;
         }
         if let Some(asked) = self.shown.clone().filter(|_| self.card.as_ref().is_some_and(|c| c.str("id") == ask.str("id"))) {
             self.choose(&asked, answer)?;

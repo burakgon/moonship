@@ -1215,6 +1215,9 @@ program's clock. One read back from a record that does not say has none.
             for clients that know neither: a yes, a no, and what to do. What a chat could not show whole (a form in a
             form, a field that has to be given and is not there, an address of another kind) the program declines, with a
             note. In a conversation that goes on in its Terminal the card has the `action` `terminal` too.
+            Claude Code there tells it through a hook of Moonship's mod (0.53): the card stands in the chat while a client is
+            there, and is `gone` once none is, or once the turn was stopped: the Terminal asks from then on. What a chat could
+            not show whole the Terminal asks at once.
     ask     {"of":"secret","title":"npm token","fields":[{"id":"NPM_TOKEN","name":"npm token","secret"?:true,"needed"?:true}],
              "why"?,"url"?,"until":MS,"what":"Update Moonship on this device to give it here.",
              "answer"?:{"by","secret":["NPM_TOKEN"]|"choice":"decline"}, "state":"open|answered|gone"}

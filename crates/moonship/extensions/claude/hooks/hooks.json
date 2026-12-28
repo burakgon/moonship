@@ -1,3 +1,17 @@
 {
-  "modules": ["./register.js"]
+  "modules": ["./register.js"],
+  "hooks": {
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$MOONSHIP_EXE\" ] && exec \"$MOONSHIP_EXE\" hook claude-asks; true",
+            "statusMessage": "Asked in the chat",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
 }

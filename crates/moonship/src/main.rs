@@ -275,6 +275,10 @@ fn main() -> ExitCode {
             chat::claude_line();
             return ExitCode::SUCCESS;
         }
+        ["hook", "claude-asks"] => {
+            chat::claude_asks();
+            return ExitCode::SUCCESS;
+        }
         ["hook", "visuals", args @ ..] => return if chat::visuals::hook(args) { ExitCode::SUCCESS } else { ExitCode::FAILURE },
         ["hook", "unchecked", args @ ..] => {
             chat::unchecked_deletion(args);
