@@ -431,20 +431,31 @@ push @tells, "lastStart" if $version lt "0.27";
 # Before 0.28 a window is told no value of a profile's variables, and no
 # variable is called anew: those words are refused.
 my $before28 = $before27 || $version eq "0.27";
-# Before 0.50 none tells when its person wrote: what stands last in its
-# Sidebar, a reply 13, between two of its flags, is given a count that nothing
-# fits. Before 0.26 a Core tells not whether it keeps its computer awake: the
-# flag that ends its Sidebar while it does, and each before it that ends an
-# empty part, is told as not. Both in each channel's stream of replies.
+# Before 0.50 none tells when its person wrote, nor before 0.51 what else there
+# is to say of its rows: the last two lists of its Sidebar, a reply 13, each
+# between two of its flags. The first is given a count that nothing fits, and
+# what stands behind it is not read then. Before 0.26 a Core tells not whether
+# it keeps its computer awake: the flag that ends its Sidebar while it does, and
+# each before it that ends an empty part, is told as not. Both in each channel's
+# stream of replies.
 my $held = $version eq "0.24" || $version eq "0.25"; my (%head, %left, %size, %tag);
+# Where a list ends whose count is at $i: each of its parts takes $all bytes
+# and a word, whose length is told after $fore of them. Past the reply's end
+# where no list is there.
+sub behind {
+    my ($i, $fore, $all) = @_[1 .. 3]; my $end = length($_[0]) - 4;
+    my $n = unpack "V", substr($_[0], $i, 4); $i += 4;
+    return $end + 1 if $n * $all > $end - $i;
+    for (1 .. $n) { return $end + 1 if $i + $all > $end; $i += $all + unpack "V", substr($_[0], $i + $fore, 4) }
+    $i
+}
 sub unwritten {
     my $told = shift; my $end = length($told) - 4; my $flag = substr($told, -4);
-    for my $at (1 .. $end - 8) {
+    for my $at (1 .. $end - 16) {
         next if substr($told, $at, 4) ne $flag;
-        my ($n, $i) = (unpack("V", substr($told, $at + 4, 4)), $at + 8);
-        next if $n * 24 > $end - $i;
-        for (1 .. $n) { $i += 24 + ($i + 8 > $end ? $end : unpack "V", substr($told, $i + 4, 4)) }
-        if ($i == $end) { substr($told, $at + 4, 4) = "\xff" x 4; last }
+        my $i = behind($told, $at + 4, 4, 24);
+        next if $i > $end - 8 || substr($told, $i, 4) ne $flag || behind($told, $i + 4, 0, 4) != $end;
+        substr($told, $at + 4, 4) = "\xff" x 4; last
     }
     $told =~ s/((?:\x01\0{7}){2,}\x01\0{3})/"\0" x length $1/e if $held;
     $told
