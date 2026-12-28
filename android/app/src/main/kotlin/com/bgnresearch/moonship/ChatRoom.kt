@@ -165,12 +165,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     // Writing (CONTRACT §5, the composer).
     private val keep = ChatKeep.of(host.app, host.id, chat, keeper?.keeper)
     /** What is written here until the chat has it: it outlives the screen, the connection and the app. */
-    val writing: ChatWriting = ChatWriting(line, keep, by, follows, host.scope, { asks.taking }, { asks.written() }, { ours(it) != null || agents(it) }, ::answered,
+    val writing: ChatWriting = ChatWriting(line, keep, by, follows, host.scope, { asks.taking }, { asks.written(it) }, { ours(it) != null || agents(it) }, ::answered,
         { host.app.getString(R.string.chat_not_sent) }, { android.os.SystemClock.elapsedRealtime() })
     /** What the agent asks, and what is given for an answer here. */
     val asks: ChatAsking = ChatAsking(line, keep, writing, host.scope, { host.app.getString(R.string.chat_not_sent) }) { android.os.SystemClock.elapsedRealtime() }
     /** Talking into the field instead of typing. */
-    val talk = Talk(writing.field, host.scope, said = writing::typed)
+    val talk = Talk(writing.field, host.scope, takes = asks::speaks).also { asks.talk = it }
     /** What the program in its Terminal is had to show, where the conversation goes on there. */
     val inTerminal: ChatThere = ChatThere(line, keep, writing, host.scope)
     /** What is done with the messages that wait and those that were not sent, and what of them can be brought back. */

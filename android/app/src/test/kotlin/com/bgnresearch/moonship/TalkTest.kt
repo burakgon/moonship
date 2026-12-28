@@ -12,32 +12,32 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** One who hears what the test says. */
+internal class MadeUpEar : Ear {
+    val asked = ArrayList<String>()
+    var tell: (Heard) -> Unit = {}
+    var finished = 0
+    var cancelled = 0
+    override fun listen(language: String, names: List<String>, tell: (Heard) -> Unit): Hearing {
+        asked += language
+        this.tell = tell
+        return object : Hearing {
+            override fun finish() { finished++ }
+            override fun cancel() { cancelled++ }
+        }
+    }
+    fun hears(settled: String, open: String = "") = tell(Heard.Words(settled, open))
+}
+
 /** What a person says stands in a field as they say it, beside what they write there, and nothing of either is lost. */
 class TalkTest {
-    /** One who hears what the test says. */
-    private class MadeUpEar : Ear {
-        val asked = ArrayList<String>()
-        var tell: (Heard) -> Unit = {}
-        var finished = 0
-        var cancelled = 0
-        override fun listen(language: String, names: List<String>, tell: (Heard) -> Unit): Hearing {
-            asked += language
-            this.tell = tell
-            return object : Hearing {
-                override fun finish() { finished++ }
-                override fun cancel() { cancelled++ }
-            }
-        }
-        fun hears(settled: String, open: String = "") = tell(Heard.Words(settled, open))
-    }
-
     private val ear = MadeUpEar()
     private val said = ArrayList<String>()
 
     private fun talk(text: String = "", caret: Int = text.length, block: suspend Talk.(TextFieldState) -> Unit) = runBlocking<Unit> {
         val job = Job(coroutineContext[Job])
         val field = TextFieldState(text, TextRange(caret))
-        Talk(field, CoroutineScope(coroutineContext + job), { 0 }) { said += it }.block(field)
+        Talk(field, CoroutineScope(coroutineContext + job), { 0 }, { { said += it } }).block(field)
         job.cancelChildren()
         job.complete()
     }

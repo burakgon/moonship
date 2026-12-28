@@ -30,10 +30,13 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     val refused = ArrayList<String>()
     /** The agent's own commands, or null until it told them. */
     var commands: List<JSONObject>? = listOf(JSONObject().put("name", "/bench"))
-    val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { Slash.agents(it, commands) },
+    val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written(it) }, { Slash.agents(it, commands) },
         { away, why -> val card = away.card; if (card != null) asks.answered(card, why, away.request.optString("words")) else if (why != null) refused += why }, { "It was not sent." }, clock,
         pause = PAUSE, lull = LULL)
     val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)
+    /** What is said here instead of typed, as [ear] hears it. */
+    val talk = Talk(writing.field, scope, clock, asks::speaks).also { asks.talk = it }
+    val ear = MadeUpEar()
     /** What is done with those that wait and those that were not sent. */
     val taken = ChatTaken(line, writing, scope, clock)
     /** The files its answers name in plain words. */
@@ -66,9 +69,11 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     val words get() = writing.draft
     fun item(id: String) = line.item(id)!!
     /** Return, or the round button: what was written for the card over the field goes at once, and so does anything where none stands there. */
-    fun sends() = asks.send(now = writing.instead != null || asks.card == null)
+    fun sends() { if (!asks.waits(::sends)) asks.send(now = writing.instead != null || asks.card == null) }
     /** The no of the approval in sight is pressed. */
-    fun refuses() = asks.answer(asks.card!!.item, "deny", writing.instead)
+    fun refuses() = asks.deny(asks.card!!.item, "deny")
+    /** The person presses the microphone. */
+    fun talks() = talk.start(ear, "en-US")
 
     companion object {
         const val PAUSE = 60L

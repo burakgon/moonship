@@ -170,7 +170,7 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
         }
     }
     // A no is one at once. Only words written for this card go with it: others stay in the field.
-    fun refuse(id: String) { if (ready && asks.takesPress) asks.answer(card, id, room.instead) }
+    fun refuse(id: String) { if (ready && asks.takesPress) asks.deny(card, id) }
     val main = ask.main
     val no = ask.no
     val plan = asked.plan

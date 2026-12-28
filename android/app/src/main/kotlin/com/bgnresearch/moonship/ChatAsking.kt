@@ -50,6 +50,33 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     /** The person answers here. */
     var onAnswer: () -> Unit = {}
 
+    // Talking instead of typing.
+
+    /** What the person says into the field, while they do. */
+    var talk: Talk? = null
+    /** What is being said is for the card in front. */
+    val heard: Boolean get() = talk?.busy == true && writing.speaksFor(taking?.key)
+    /** A choice was pressed that ends what was being said: what still comes of that was said before it, and does not undo it. */
+    private var pressed = false
+
+    /** Somebody begins to talk into the field: what is told of it from then on ([ChatWriting.speaks]). */
+    fun speaks(): (String) -> Unit {
+        pressed = false
+        return writing.speaks()
+    }
+
+    /** What is being said is part of what [send] says: that is done once the last words are there. Those for the card in front go only while that is asked still: nobody said them to
+     * whatever stands there by then, and they stay in the field. Says whether anybody talks. */
+    fun waits(send: () -> Unit): Boolean {
+        val talk = talk?.takeIf { it.busy } ?: return false
+        val seen = turn.takeIf { heard }
+        talk.finish { if (seen == null || seen == turn) send() }
+        return true
+    }
+
+    /** What a press on the card in front does to it ([act]) is done with all that is being said for it. A message that is being said goes on meanwhile. */
+    private fun afterWords(act: () -> Unit) { if (!heard || !waits(act)) act() }
+
     /** The card in sight: the oldest that asks now, else the question that stays a moment longer. */
     var card by mutableStateOf<ChatAsk?>(null)
         private set
@@ -122,30 +149,39 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     /** Folds the question in sight, or opens it as it was left. The agent hears nothing of it. Words written for it are kept with it, and those that stand
      * in the field meanwhile are a message. */
     fun fold(folds: Boolean) {
-        going?.cancel()
+        stays()
         val card = card as? ChatAsk.Question ?: return
         if (!folds) {
             foldedCard = null
             showOwn()
-        } else if (foldedCard != card.item.id && card.item.id !in answering) {
-            keeps(card)
+        } else if (foldedCard != card.item.id && card.item.id !in answering) afterWords {
+            val now = this.card as ChatAsk.Question
+            keeps(now)
             writing.apart()
-            foldedCard = card.item.id
+            foldedCard = now.item.id
         }
     }
 
     /** The next question comes once the choice for this one was seen. */
     private var going: Job? = null
+    /** Bumps with all that has the question in front stay there. */
+    private var stays = 0
     /** When a choice was last made. */
     private var choseAt = Long.MIN_VALUE / 2
 
     /** Another choice pressed in that time is for the same question, and is seen as long. */
     private fun goesOn() {
         val seen = turn
+        val stood = stays
         going = scope.launch {
             delay(SEEN)
-            if (seen == turn) gives()
+            if (seen == turn) afterWords { if (stood == stays) gives() }
         }
+    }
+
+    private fun stays() {
+        going?.cancel()
+        stays++
     }
 
     /** To the question before, and to the one after. */
@@ -158,11 +194,14 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val from = card.at(draft(card))
         val at = if (by) from + to else to
         if (at == from || at !in card.all.indices || card.item.id in answering) return
-        going?.cancel()
-        keeps(card)
-        keeper.update(card.item.id, draft(card).copy(at = at))
-        turned()
-        showOwn()
+        stays()
+        afterWords {
+            val now = this.card as ChatAsk.Question
+            keeps(now)
+            keeper.update(now.item.id, draft(now).copy(at = at))
+            turned()
+            showOwn()
+        }
     }
 
     /** The field's words and files that are the answer to the question in front are kept with it, and leave the field. */
@@ -319,6 +358,11 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
      * folder, what of the files it lacks is to come along. */
     fun answer(card: ChatItem, choice: String, words: String? = null, copy: List<String> = emptyList()) {
         if (card.id in answering) return
+    /** The no to an approval, by its [choice], with what was written or is being said for it as what to do instead. */
+    fun deny(card: ChatItem, choice: String) {
+        if (card.id !in answering) afterWords { answer(card, choice, writing.instead) }
+    }
+
         val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
         writing.feels(Felt.Heard)
         answering.add(card.id)
@@ -381,7 +425,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
         writing.feels(Felt.Heard)
-        going?.cancel()
+        stays()
         val draft = draft(card)
         val front = card.front(draft)
         val question = front.optString("id")
@@ -397,12 +441,17 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
                 leaves(draft.own[question])
                 keeper.update(card.item.id, draft.copy(chosen = draft.chosen + (question to listOf(choice)), own = draft.own - question, skipped = skipped))
             }
-            // Where one can see what they would look like, each is looked at first.
-            if (!card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }) goesOn()
+            if (goes) goesOn()
         }
     }
 
     /** Words and files of one's own that the question in front holds are a message again, in the field. */
+            // Where one can see what they would look like, each is looked at first.
+            val goes = !card.last(draft) && choicesOf(front).all { ChatPreview.of(it) == null }
+            if (heard && (goes || !card.notes)) {
+                pressed = true
+                talk?.finish()
+            }
     fun takeBack() {
         val card = card as? ChatAsk.Question ?: return
         if (card.item.id in answering) return
@@ -412,9 +461,10 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         keeper.update(card.item.id, draft.without(question))
     }
 
-    /** What the person has written after a choice is the answer in its place, where there is only one and nothing goes beside it. */
-    fun written() {
-        going?.cancel()
+    /** What the person has written after a choice, or said ([voice]), is the answer in its place, where there is only one and nothing goes beside it. */
+    fun written(voice: Boolean = false) {
+        if (voice && pressed) return
+        stays()
         val card = card as? ChatAsk.Question ?: return
         if (card.notes) return
         val draft = draft(card)
@@ -427,22 +477,24 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
     /** Whether there is something to give for the question in front. */
     fun answers(card: ChatAsk.Question): Boolean {
         val draft = draft(card)
-        return draft.answers(card.front(draft).optString("id")) || writing.instead != null
+        return draft.answers(card.front(draft).optString("id")) || writing.instead != null || heard
     }
 
     /** The question in front is answered with its choice, or with what was written in the field for it; [skip] passes over it. Said from the
      * field ([words]) the words are the answer, whatever is chosen, unless they can stand beside that. Then the next comes that has none; once none is
      * left all are given. While the agent does not ask it, it takes no answer and keeps all. */
     fun finish(skip: Boolean = false, words: Boolean = false) {
-        if (card.let { it is ChatAsk.Question && it.item.id !in answering }) writing.feels(Felt.Heard)
-        gives(skip, words)
+        val card = (card as? ChatAsk.Question)?.takeIf { it.item.id !in answering } ?: return
+        writing.feels(Felt.Heard)
+        // Of what was said the person may have taken all away again.
+        if (!heard) gives(skip, words) else afterWords { if (skip || answers(this.card as ChatAsk.Question)) gives(skip, words) }
     }
 
     private fun gives(skip: Boolean = false, words: Boolean = false) {
         val card = card as? ChatAsk.Question ?: return
         val id = card.item.id
         if (id in answering) return
-        going?.cancel()
+        stays()
         var draft = draft(card)
         val at = card.at(draft)
         val next = card.left(draft)
@@ -528,7 +580,7 @@ internal class ChatAsking(private val line: ChatLine, private val keep: ChatKeep
         val question = card.front(draft).optString("id")
         val words = draft.own[question]?.trim().orEmpty()
         val files = draft.files[question].orEmpty()
-        if (words.isEmpty() && files.isEmpty() || !writing.clear) return
+        if (words.isEmpty() && files.isEmpty() || !writing.clear || talk?.busy == true) return
         writing.again(words, takes.key, files)
         keeper.update(card.item.id, draft.without(question))
     }

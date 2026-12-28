@@ -55,8 +55,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     private val scope: CoroutineScope,
     /** The card over the field that takes words, if any stands there. */
     private val taking: () -> Taking?,
-    /** The person changed the field's words. */
-    private val onTyped: () -> Unit,
+    /** The person changed the field's words: by hand, or by voice. */
+    private val onTyped: (Boolean) -> Unit,
     /** Whether words are a command, one of Moonship's or of the agent's own: those are no reason for a no. */
     private val command: (String) -> Boolean,
     /** An answer came to words that went with something else than a message; with why, where it was refused. */
@@ -172,8 +172,22 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (now != known) typed(now, of(now))
     }
 
-    /** The card the words are for once they are [now]: with a file beside them the one that is for, however often they are written anew. */
-    private fun of(now: String) = if (files.isEmpty() && !waits) wordsFor(card, known, now, taking()?.key) else card
+    /** The card the words are for once they are [now], by the one that takes those begun there: with a file beside them the one that is for, however often they are written anew. */
+    private fun of(now: String, takes: String? = taking()?.key) = if (files.isEmpty() && !waits) wordsFor(card, known, now, takes) else card
+
+    /** The card that stood as somebody began to talk into the empty field. */
+    private var spoken: String? = null
+
+    /** Somebody begins to talk into the field. What they say is for the card that stands now, and never for one that comes before the words do: those are there only a while after
+     * they were said. */
+    fun speaks(): (String) -> Unit {
+        val under = if (known.isBlank()) taking()?.key else card
+        spoken = under
+        return { now -> if (now != known) typed(now, of(now, under), voice = true) }
+    }
+
+    /** Whether what is being said is for the card that is kept by [key], also before its first words are there. */
+    fun speaksFor(key: String?) = key != null && key == (if (known.isBlank()) spoken else card)
 
     /** The person puts [words] in where the caret is: what was copied. */
     override fun insert(words: String) {
@@ -258,12 +272,12 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Whether somebody called since it was last asked. */
     fun called(): Boolean = (heeded != calls).also { heeded = calls }
 
-    private fun typed(now: String, of: String?) {
+    private fun typed(now: String, of: String?, voice: Boolean = false) {
         typedAt = clock()
         problem = null
         unqueued()
         changed(now, of, if (known.isEmpty()) now == "!" && of == null && alone else marked && commandIn(now) != null)
-        onTyped()
+        onTyped(voice)
     }
 
     /** Puts words into the field that were not typed there: a message of their own, whatever card stands over it. */

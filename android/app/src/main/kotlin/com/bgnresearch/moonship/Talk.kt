@@ -75,8 +75,8 @@ internal sealed interface TalkNote {
 /** Talking into one [field]. The words come while the person speaks, and they may write there meanwhile. Only one field of the app listens at a time. */
 @Stable
 internal class Talk(private val field: TextFieldState, private val scope: CoroutineScope, private val clock: () -> Long = SystemClock::elapsedRealtime,
-    /** The field has these words now, by the person's own voice. */
-    private val said: (String) -> Unit = {}) {
+    /** Asked as somebody begins to talk: what it gives is told what the field holds with all that comes there of it, by the person's own voice. */
+    private val takes: () -> (String) -> Unit = { {} }) {
     enum class Phase {
         Idle,
         /** The microphone is not on yet. */
@@ -111,6 +111,7 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
 
     /** Listens by [ear] in [language]. What listened elsewhere ends, and has its words. */
     fun start(ear: Ear, language: String, names: List<String> = emptyList()) {
+    private var said: (String) -> Unit = {}
         if (busy) return
         now?.takeIf { it !== this }?.finish()
         now = this
@@ -126,6 +127,7 @@ internal class Talk(private val field: TextFieldState, private val scope: Corout
         this.language = language
         this.names = names
         phase = Phase.Begins
+        said = takes()
         val mine = ++turn
         hearing = ear.listen(language, names) { heard -> if (mine == turn) hear(heard) }
     }

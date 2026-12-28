@@ -137,10 +137,10 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     private val opens: (FootPage) -> Unit) {
     private val writing = room.writing
 
-    /** Says what is written: [now], or after the turn. Where it names one of Moonship's own commands that is run. */
-    fun send(now: Boolean) {
-        // What is being said is part of it: it goes once the last words are there.
-        if (room.talk.busy) return room.talk.finish { send(now) }
+    /** Says what is written: [now], or after the turn, also where it could go at once ([after]). Where it names one of Moonship's own commands that is run. */
+    fun send(now: Boolean, after: Boolean = false) {
+        // What is being said is part of it: it goes once the last words are there, and only then they are the answer to the card they were said for.
+        if (room.asks.waits { send(now || !after && room.instead != null, after) }) return
         if (writing.empty || writing.waits || !room.writes || room.ended) return
         if (writing.runs) return room.runLine()
         val command = if (writing.alone) room.ours(writing.draft) else null
@@ -210,7 +210,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
                 val more = event.isCtrlPressed || event.isMetaPressed
                 // Held down it goes once.
                 if (held) return true
-                if (writing.clear && !room.talk.busy) (if (more) card.command else card.enter)?.invoke() else send(now = says.now && !more)
+                if (writing.clear && !room.talk.busy) (if (more) card.command else card.enter)?.invoke() else send(now = says.now && !more, after = more)
             }
             Key.DirectionUp -> {
                 if (writing.draft.isNotEmpty() || writing.editing != null) return false
@@ -324,7 +324,7 @@ internal fun hasCamera(): Boolean = LocalContext.current.let { app -> remember(a
 @Composable
 private fun RoundAct(room: ChatRoom, says: Saying, over: Over, enabled: Boolean, busy: Boolean, press: (Act) -> Unit) {
     // Beside the microphone that listens it sends what is said, and stops nobody else before there are words.
-    val act = says.act(over).let { if (room.talk.busy && says.empty) (if (says.now) Act.Send else Act.Queue) else it }
+    val act = says.act(over).let { if (room.talk.busy && says.empty) (if (says.now || room.asks.heard) Act.Send else Act.Queue) else it }
     val turned = remember { Turned() }
     turned.to(act, says.ends)
     val name = when (act) {

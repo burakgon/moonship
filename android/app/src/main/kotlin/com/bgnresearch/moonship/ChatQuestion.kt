@@ -65,8 +65,9 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
     val files = draft.files[question].orEmpty()
     val ready = settled(room, card)
     val can = asks.answers(ask)
-    // A file for it is still being read: it goes with it.
+    // A file for it is still being read, or the last words of what is said for it are on their way: they go with it.
     val waits = room.writing.waits
+    val ends = asks.heard && room.talk.sends
     val written = front.optString("title").ifEmpty { card.title }
     var wide by remember { mutableIntStateOf(0) }
     val least = leastTable()
@@ -94,7 +95,7 @@ internal fun QuestionCard(room: ChatRoom, ask: ChatAsk.Question, folded: Boolean
             // With nothing to go on to, passing it over stops the agent.
             val stops = (last || !several) && card.json.optString("skip") == "stop"
             AnswerPair(t(if (stops) R.string.chat_stop else R.string.card_skip), t(if (last) R.string.card_answer else R.string.next), { finish(skip = true) },
-                { finish(skip = false) }, plainEnabled = ready, mainEnabled = ready && can, busy = waits, plainTag = "question-skip", mainTag = "question-answer",
+                { finish(skip = false) }, plainEnabled = ready, mainEnabled = ready && can, busy = waits || ends, plainTag = "question-skip", mainTag = "question-answer",
                 onBack = asks::back.takeIf { at > 0 }, backTag = "question-back")
             ToTerminal(room, card, main = false)
         }) {
