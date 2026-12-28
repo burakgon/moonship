@@ -897,6 +897,8 @@ moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
 moonship projects create WORKSPACE "Search tests" --repositories ID,ID --from ID KEY
+moonship projects create WORKSPACE "Search tests · Codex" --agent codex --task - --with KEY < task.txt
+moonship projects abreast WORKSPACE [keep|apart|again]
 moonship projects join WORKSPACE REPOSITORY [--from KEY]
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
@@ -987,6 +989,21 @@ moonship projects remove FOLDER [--look | KEY]
   all. The reply adds the `workspace`’s id and
   `"repositories":[{"id","name","head","baseStatus"}]`. Without `--repositories`
   one that is ticked and can have no branch is left out, and `warning` names it.
+- `--with KEY` makes it one of several for one task (0.52), up to four: KEY is 8
+  to 64 letters and digits that whoever asks makes up, the same for each of
+  them. All begin at the commit the first of them began at, also when they are
+  asked for at once or one of them much later; one with `--commit` begins at
+  that. `list` then has `"abreast":"KEY"` on the row of each, until you choose
+  among them, and `"abreast":1` where the computer takes this.
+- `abreast ID` says who else was given the task of a workspace, and that
+  itself: `{"version":1,"workspaces":[{"id","name","folder","branch","added",
+  "removed","files"}],"kept":"ID"}`. The three numbers are what changed since
+  its branch began, committed or not, in all its repositories, and are left out
+  where that can’t be told, as where another branch is checked out there.
+  `keep` keeps the work of this one, and `cleanup` then proposes the others:
+  “Search tests · Codex” was kept. `apart` keeps all of them, each as work of
+  its own, and `again` takes either back. The answer names the `others`. Only a
+  person chooses, and none of the three deletes anything.
 - `join ID REPOSITORY` gives a workspace one more repository of its project, on
   a branch of the name its first one has: the reply has its new `id`, its
   `folder`, `branch` and `head`, and the `terminal` its setup runs in, or 0.
@@ -1436,7 +1453,10 @@ beside its own, each with its id, and the worktrees of a workspace that
 has several, and is not there until a repository is added or found. An
 earlier Moonship leaves it alone, takes such a workspace for a folder of
 yours and deletes nothing of it; one that cannot be read is left as it
-is, and each project goes on with one repository. `restore.setup` holds
+is, and each project goes on with one repository.
+`restore.projects.abreast` holds which workspaces were made for one task, by
+their folders, the commit they begin at and the one you kept, and forgets
+them with the last of those folders. `restore.setup` holds
 each project’s setup command, whether it is ticked, and the SHA-256 of
 what it was proposed from. `restore.actions` holds each project’s own
 actions, the SHA-256 of each repository action you allowed to run at its

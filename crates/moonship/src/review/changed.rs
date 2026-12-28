@@ -95,6 +95,27 @@ pub(crate) fn changes(root: &str, head: &str) -> Result<Changes> {
     Ok(Changes { files: files.into_values().collect(), added, removed, complete })
 }
 
+/// How many lines came and went in the checkout at `root` since commit
+/// `from`, committed or not, and in how many files, the new ones with them.
+pub(crate) fn since(root: &str, from: &str) -> Result<(usize, usize, usize)> {
+    if !history::oid(from) {
+        return Err(FAILED);
+    }
+    let args = ["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=all", from, "--"];
+    let diff = git(Path::new(root), &args, None, FAILED)?;
+    let (mut added, mut removed, mut files) = (0, 0, 0);
+    for (_, lines) in numbers(str::from_utf8(&diff).map_err(|_| UNSUPPORTED)?)? {
+        let (more, less) = lines.unwrap_or_default();
+        (added, removed, files) = (added + more, removed + less, files + 1);
+    }
+    let mut budget = 32 << 20;
+    for change in entries(root)?.1.values().filter(|change| change.file.status == '?') {
+        added += untracked(root, &change.file.path, &mut budget).flatten().unwrap_or(0);
+        files += 1;
+    }
+    Ok((added, removed, files))
+}
+
 /// How many lines came and went, where a file has any.
 type Lines = Option<(usize, usize)>;
 

@@ -2,7 +2,7 @@
 //! the project: its settings and variables, what it is, cloning, a new
 //! project, publishing, cleanup, and a project that moved or is removed.
 //! Moonship before 0.29 answers each with [`super::UNKNOWN`].
-use super::{Route, across, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
+use super::{Route, abreast, across, address::Protocol, begin, cleanup, cloning, leaving, left, look, making, places, repositories, settings, theirs};
 use crate::tasks::BY_PROGRAM;
 use std::os::unix::net::UnixStream;
 
@@ -15,9 +15,9 @@ pub(super) fn usage(args: &[&str]) -> Option<&'static str> {
 }
 
 /// The words of this part, the first of a request.
-const WORDS: [&str; 31] = [
+const WORDS: [&str; 32] = [
     "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "locate", "relocate", "remove", "places", "check", "left",
-    "left-file", "look", "begin", "begin-file", "coming", "coming-stop", "coming-done", "carry", "carry-look", "carry-fits", "carry-part", "carry-open", "carry-over",
+    "left-file", "look", "begin", "begin-file", "coming", "coming-stop", "coming-done", "carry", "carry-look", "carry-fits", "carry-part", "carry-open", "carry-over", "abreast",
 ];
 
 /// Whether `args` are of this part: each word in the very shapes this part
@@ -48,6 +48,7 @@ pub(super) fn ours(args: &[&str]) -> bool {
             | ["carry-look" | "carry-fits" | "carry-over", _] | ["carry" | "carry-open", _, _] | ["carry-part", _, _, _, _]
             // `--look` tells what goes, and the key of it then takes it out.
             | ["remove", _, _]
+            | ["abreast", _] | ["abreast", _, "keep" | "apart" | "again"]
     )
 }
 
@@ -65,7 +66,7 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
         "about" | "new" | "publish" | "repositories" | "relocate" | "locate" | "carry" | "carry-look" | "carry-part" => 75,
         "clone" | "clone-stop" | "coming-stop" | "coming-done" | "carry-fits" | "carry-over" => 40,
         "left" | "left-file" => 20,
-        "look" => 40,
+        "look" | "abreast" => 40,
         _ => 15,
     })
 }
@@ -117,6 +118,11 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
     // All of a conversation goes there for a person alone, with its code.
     if matches!(args, ["carry" | "carry-part" | "carry-open" | "carry-over", ..]) && let Err(refused) = super::granted_here(stream, remote, "carry-access") {
         return Some(Err(refused));
+    }
+    // Whose work is kept is the person's to say. This computer's Core tells
+    // a person from a program by a word it has.
+    if matches!(args, ["abreast", _, _]) && let Err(refused) = person(stream, remote) {
+        return Some(Err(refused.replace(crate::who::SETTINGS, crate::who::KEEP)));
     }
     // A key goes to another computer as any other file does.
     if args[0] == "left-file" && let Err(refused) = super::granted_here(stream, remote, "upload-access") {
@@ -171,6 +177,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["remove", folder] => root(stream, folder).and_then(|root| leaving::leave_unseen(stream, &root)),
         ["remove", folder, "--look"] => root(stream, folder).and_then(|root| leaving::look(stream, &root)),
         ["remove", folder, key] => root(stream, folder).and_then(|root| leaving::leave(stream, &root, key)),
+        ["abreast", id, choice @ ..] => abreast::answer(stream, id, choice.first().copied()),
         _ => Err(USAGE.into()),
     })
 }
@@ -203,4 +210,4 @@ fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> R
     making::new(stream, name, parent, github)
 }
 
-const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, begin, publish, places, check, look, left, left-file, locate, relocate or remove as projects help says.";
+const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, begin, publish, places, check, look, left, left-file, locate, relocate, remove or abreast as projects help says.";

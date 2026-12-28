@@ -92,7 +92,7 @@ impl Turn {
 }
 
 /// The folder Git keeps the repository of a checkout in.
-fn common(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn common(dir: &Path) -> Option<PathBuf> {
     let said = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"], None, FAILED).ok()?;
     said.strip_suffix(b"\n").map(|path| Path::new(OsStr::from_bytes(path)).to_path_buf())
 }

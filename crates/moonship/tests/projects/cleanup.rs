@@ -6,7 +6,7 @@ use super::*;
 
 /// The object of a workspace called `name` in a listing or a cleanup.
 #[track_caller]
-fn item<'a>(text: &'a str, name: &str) -> &'a str {
+pub(super) fn item<'a>(text: &'a str, name: &str) -> &'a str {
     let at = text.find(&format!(r#""name":"{name}""#)).unwrap_or_else(|| panic!("no {name} in {text}"));
     let start = text[..at].rfind('{').unwrap();
     let end = at + text[at..].find('}').unwrap();

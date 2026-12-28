@@ -1,5 +1,6 @@
 //! Projects live on the computer that runs the Terminals. Callers provide
 //! a fresh connection already pinned to that computer's Keeper.
+pub(crate) mod abreast;
 pub(crate) mod actions;
 mod catalog;
 mod checkout;
@@ -153,6 +154,12 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         the same in the project's own repository and
                                         in these alone, which stay ticked; --from
                                         says where one of them starts
+  create ID NAME --with KEY             one of several workspaces for one task: all made
+                                        with the same KEY, 8 to 64 letters and digits
+  abreast ID [keep|apart|again]         who else was given the task of this workspace,
+                                        and what each changed; keep has the others
+                                        proposed by cleanup, apart keeps them all, and
+                                        again takes either back
   join ID REPOSITORY [--from KEY]       one more repository of the project for a
                                         workspace that is there, on the same branch
   rename ID NAME                        change the workspace name, keeping folder and branch
@@ -944,7 +951,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     }
     let reads = matches!(args, ["ship" | "files", ..] | ["repositories", _] | ["conversations", "--with", ..] | ["conversation" | "conversation-read", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-temps" | "with-tasks" | "with-titles", "list"] | ["turn-look", _] | ["folder" | "place" | "repositories-of" | "ports-of" | "ports" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate" | "check" | "left" | "coming" | "carry-look" | "carry-fits" | "abreast", _] | ["clones" | "repositories" | "places"] | ["look", ..] | ["value" | "left-file" | "repositories", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     ready(stream, Some(patience(remote, args))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;

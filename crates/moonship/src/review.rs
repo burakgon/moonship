@@ -12,7 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod changed;
-pub(crate) use changed::{Changed, Changes, changes};
+pub(crate) use changed::{Changed, Changes, changes, since as changed_since};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};

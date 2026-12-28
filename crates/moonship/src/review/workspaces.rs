@@ -654,8 +654,21 @@ pub(crate) struct Point {
 }
 
 impl Point {
-    /// In the repository whose checkout is `folder`.
+    /// In the repository whose checkout is `folder`. What no key pins is
+    /// looked for again where it moved between two looks, as where another
+    /// start has just had the server asked.
     pub fn of(folder: &str, from: From<'_>) -> Result<Self> {
+        let looks = if matches!(from, From::Key(_)) { 0 } else { 2 };
+        for _ in 0..looks {
+            match Self::look(folder, from) {
+                Err(Issue::Changed) => {}
+                found => return found,
+            }
+        }
+        Self::look(folder, from)
+    }
+
+    fn look(folder: &str, from: From<'_>) -> Result<Self> {
         let root = repository(Path::new(folder)).map_err(not_repo)?;
         if root != folder {
             return Err(Issue::Changed);
@@ -693,10 +706,11 @@ impl Point {
         Base { detail: detail.into(), ..self.base.clone() }
     }
 
-    /// Its branch at its newest, where that is one of a server: how that
-    /// went.
-    pub fn newest(&mut self) -> &'static str {
-        newest(Path::new(&self.dir), &self.base, &mut self.head)
+    /// Its branch where new work begins on it, at its newest where that is
+    /// wanted and it is one of a server: how that went. One of several `with`
+    /// a task begins where they do, unless a commit was said.
+    pub fn begins(&mut self, latest: bool, with: Option<&str>) -> &'static str {
+        begins(Path::new(&self.dir), &self.base, &mut self.head, latest, with.filter(|_| !self.exact))
     }
 
     /// A worktree in the folder `work` to be made from here.
@@ -720,6 +734,17 @@ fn aim(root: &str, project: &Project, key: Key, commit: Option<&str>) -> Result<
         head = commit_by_hash(Path::new(root), commit)?;
     }
     if history::oid(&head) { Ok((project.bases[from].clone(), head)) } else { Err(Issue::Invalid) }
+}
+
+/// The commit new work begins at on `base`, which `head` then is: the newest
+/// of its server where that is wanted; or, for one of several `with` a task,
+/// that where the first of them began.
+fn begins(dir: &Path, base: &Base, head: &mut String, latest: bool, with: Option<&str>) -> &'static str {
+    let ask = |head: &mut String| if latest { newest(dir, base, head) } else { "local" };
+    match with {
+        Some(key) => crate::projects::abreast::begin(key, dir, &base.name, head, ask),
+        None => ask(head),
+    }
 }
 
 /// Asks the server of a remote branch for its newest commit, which `head`
@@ -761,7 +786,7 @@ fn create(
     if target.symlink_metadata().is_ok() || !making::free(dir, &branch).map_err(|_| Issue::Broken)? {
         return Err(Issue::Conflict);
     }
-    creation.status = if creation.latest { newest(dir, &base, &mut head) } else { "local" };
+    creation.status = begins(dir, &base, &mut head, creation.latest, creation.with.as_deref().filter(|_| creation.commit.is_none()));
     ensure_parent(project, home)?;
     let sought = making::Sought { dir: dir.into(), path: target.clone(), work: None, branch: branch.clone(), head: head.clone(), base: base.branch() };
     making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| {

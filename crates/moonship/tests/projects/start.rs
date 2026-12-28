@@ -510,7 +510,7 @@ fn the_branches_come_with_how_many_files_of_the_projects_own_folder_are_not_comm
     assert_eq!(told(&host.ok(&["projects", "bases", &id])).as_deref(), Some("3"));
 }
 
-fn remote(host: &Host) -> (PathBuf, String) {
+pub(super) fn remote(host: &Host) -> (PathBuf, String) {
     let repo = host.repo();
     let bare = host.0.join("remote.git");
     git(&repo, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);

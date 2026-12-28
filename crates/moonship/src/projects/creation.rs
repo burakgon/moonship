@@ -106,7 +106,7 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
     Ok(text)
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT] [--with KEY].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const TEMP: &str = "Use projects temp [FOLDER] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
@@ -132,6 +132,8 @@ pub(super) struct Options<'a> {
     pub called: Option<first::From>,
     /// For a conversation that goes there later ([`alone`]).
     pub alone: bool,
+    /// What it is one of several for ([`super::abreast`]).
+    pub with: Option<&'a str>,
 }
 
 /// A starting point's key, as `projects bases` tells it.
@@ -175,6 +177,7 @@ fn options<'a>(args: &[&'a str], usage: &str) -> Result<Options<'a>, String> {
                 result.branch = Some(value);
             }
             "--commit" if create && result.commit.is_none() && result.base.is_none() => result.commit = Some(value),
+            "--with" if create && result.with.is_none() && super::abreast::key_ok(value) => result.with = Some(value),
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
             "--model" if result.choice.model.is_empty() && !result.choice.none => {
@@ -334,26 +337,38 @@ fn created(mut core: UnixStream, id: &str, title: &str, mut options: Options<'_>
         return Err(why);
     }
     let call = Call::saved(id, &folder);
-    let base = if let Some(key) = options.base {
-        key
-    } else {
-        // None said: the project's usual branch, as every new work starts
-        // from it, never what happens to be checked out.
+    // None said: the project's usual branch, as every new work starts from
+    // it, never what happens to be checked out.
+    let usual = || -> Result<Key, &'static str> {
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         let Answer::Project(project) = workspaces::run(stream, false, call.clone().with_default()).map_err(|e| e.message())? else {
-            return Err(super::UPDATE.into());
+            return Err(super::UPDATE);
         };
-        project.usual().ok_or(Issue::NoHistory.message())?.key
+        project.usual().map(|base| base.key).ok_or(Issue::NoHistory.message())
     };
+    let mut base = options.base.map_or_else(usual, Ok)?;
     // And that at its newest: a branch on the server is asked for it. A
     // commit that was said is that commit.
     let latest = options.latest || options.base.is_none() && options.commit.is_none();
+    // How often that is looked for again.
+    let mut looks = 3;
     for title in super::names::choices(title, options.task) {
-        let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
-        let stream = core.try_clone().map_err(|_| super::UPDATE)?;
-        // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task.filter(|_| !options.alone), alone: options.alone, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), called: options.called.clone(), ..Default::default() };
-        match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
+        let (made, creation) = loop {
+            let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
+            let stream = core.try_clone().map_err(|_| super::UPDATE)?;
+            // Only a known collision before Git starts may try another name.
+            let mut creation = workspaces::Creation { task: options.task.filter(|_| !options.alone), alone: options.alone, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), called: options.called.clone(), with: options.with.map(str::to_owned), ..Default::default() };
+            let made = workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation);
+            // It moved since, as where another start has just had its server
+            // asked: nothing was made yet.
+            if matches!(made, Err(Issue::Changed)) && creation.status.is_empty() && options.base.is_none() && options.commit.is_none() && looks > 0 {
+                looks -= 1;
+                base = usual()?;
+                continue;
+            }
+            break (made, creation);
+        };
+        match made {
             Err(Issue::Conflict) => continue,
             Err(_) if !creation.why.is_empty() => return Err(creation.why),
             Err(e) => return Err(e.message().into()),
@@ -362,7 +377,7 @@ fn created(mut core: UnixStream, id: &str, title: &str, mut options: Options<'_>
                     "Some ignored files could not be copied. Check .worktreeinclude.".to_owned()
                 } else if !creation.unbrought.is_empty() {
                     format!("{} Check the project’s settings.", creation.unbrought.join(" "))
-                } else { String::new() };
+                } else { creation.unnoted };
                 let terminal = match answer {
                     Answer::Opened(terminal) => terminal,
                     Answer::Created(made) if options.alone => {

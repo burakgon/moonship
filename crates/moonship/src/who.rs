@@ -315,10 +315,10 @@ pub const TABLE: &[Line] = &[
     // projects. A project's settings, variables, place, setup and files, asked of
     // this computer's Core by the command that does them, or of another
     // computer itself.
-    line(Request::PROJECTS_TAG, &["settings-access"], 1, Need::Person("change a project's settings or read its variables")),
+    line(Request::PROJECTS_TAG, &["settings-access"], 1, Need::Person(SETTINGS)),
     line(Request::PROJECTS_TAG, &["setup-access"], 1, Need::Person("change a project's setup")),
     line(Request::PROJECTS_TAG, &["upload-access"], 1, Need::Person("send files to another computer")),
-    line(Request::PROJECTS_TAG, &["settings"], 3, Need::Person("change a project's settings or read its variables")),
+    line(Request::PROJECTS_TAG, &["settings"], 3, Need::Person(SETTINGS)),
     line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
     line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
     line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
@@ -337,6 +337,8 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["turn"], 1, Need::Person(TURN)),
     line(Request::PROJECTS_TAG, &["turn-undo"], 1, Need::Person(TURN)),
     line(Request::PROJECTS_TAG, &["turn-access"], 1, Need::Person(TURN)),
+    // Of several agents on one task, whose work goes on.
+    line(Request::PROJECTS_TAG, &["abreast"], 3, Need::Person(KEEP)),
     // An old conversation goes for good, with all that was said in it.
     line(Request::PROJECTS_TAG, &["conversation-delete"], 1, Need::Person("delete a conversation")),
     line(Request::PROJECTS_TAG, &["conversation-access"], 1, Need::Person("delete a conversation")),
@@ -518,6 +520,12 @@ pub const GIT_PERSON: &str = "throw away or replace work in your name";
 fn push_replaces(words: &[&str]) -> bool {
     words.get(3) == Some(&"replace")
 }
+
+/// What the refusal of a change of a project's settings says it was.
+pub(crate) const SETTINGS: &str = "change a project's settings or read its variables";
+
+/// What the refusal of a choice among several agents on one task says it was.
+pub(crate) const KEEP: &str = "choose which agent's work is kept";
 
 /// What the refusal of a change of a project's repositories says it was.
 const REPOSITORIES: &str = "change which repositories a project has";

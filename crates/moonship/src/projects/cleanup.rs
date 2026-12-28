@@ -14,27 +14,29 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A workspace as the list tells it.
-struct Row {
-    id: String,
-    name: String,
+pub(super) struct Row {
+    pub id: String,
+    pub name: String,
     root: String,
-    folder: String,
-    branch: String,
+    pub folder: String,
+    pub branch: String,
     terminals: usize,
+    /// Another workspace is in the same folder.
+    shared: bool,
     /// The folder around the worktrees of a work of several repositories;
     /// else nothing.
     place: String,
     /// Each repository it has: the one its folder is, where it is no work of
     /// several.
-    parts: Vec<Part>,
+    pub parts: Vec<Part>,
 }
 
 /// A worktree, and the folder of its repository in the project.
-struct Part {
+pub(super) struct Part {
     id: String,
-    folder: String,
-    source: String,
-    branch: String,
+    pub folder: String,
+    pub source: String,
+    pub branch: String,
 }
 
 impl Row {
@@ -53,13 +55,20 @@ impl Row {
     }
 }
 
+/// The workspaces of a list that Moonship made in a folder of their own, and
+/// that no other is in.
 fn rows(listing: &str) -> Vec<Row> {
+    every(listing).into_iter().filter(|row| !row.shared).collect()
+}
+
+/// The same with those that share theirs.
+pub(super) fn every(listing: &str) -> Vec<Row> {
     let Some(value) = json::parse(listing) else { return Vec::new() };
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("workspaces") else { return Vec::new() };
     let flag = |item: &Value, key: &str| item.get(key).is_some_and(|v| matches!(v.kind, Kind::Bool) && &listing[v.start..v.end] == "true");
     items
         .iter()
-        .filter(|item| flag(item, "deletable") && !flag(item, "shared"))
+        .filter(|item| flag(item, "deletable"))
         .filter_map(|item| {
             let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
             let terminals = match item.get("terminals").map(|v| &v.kind) {
@@ -75,7 +84,7 @@ fn rows(listing: &str) -> Vec<Row> {
                 }).collect(),
                 _ => vec![Part { id: id.clone(), folder: folder.clone(), source: root.clone(), branch: branch.clone() }],
             };
-            let row = Row { id, name: text("name")?, root, folder, branch, terminals, place, parts };
+            let row = Row { id, name: text("name")?, root, folder, branch, terminals, shared: flag(item, "shared"), place, parts };
             (row.root != row.folder).then_some(row)
         })
         .collect()
@@ -308,6 +317,14 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
         let pushed = row.parts.iter().zip(&parts).filter(|(_, merged)| matches!(merged, Merged::OnGithub(_))).map(|(part, _)| part.id.clone()).collect();
         found.push(Found { touched, whole: files.is_some(), talking, plan, merged: merged_whole(&parts), pushed, row, bytes, more });
     }
+    // Of several agents on one task, those whose work was not kept: a person
+    // said so, whatever the rule is.
+    let abreast = super::abreast::load();
+    let all = every(&listing);
+    let kept = |f: &Found| {
+        let (folder, name) = abreast.kept_instead(&f.row.folder)?;
+        Some(all.iter().find(|row| row.folder == folder).map_or(name, |row| row.name.as_str()))
+    };
     let now = now();
     let items: Vec<String> = found
         .iter()
@@ -316,6 +333,8 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
             let idle = now.saturating_sub(f.touched) / 86_400;
             let why = if rule_merged && !f.merged.is_empty() {
                 format!("Merged into {}", f.merged)
+            } else if let Some(kept) = kept(f) {
+                format!("“{kept}” was kept")
             } else if days > 0 && f.touched > 0 && idle >= u64::from(days) {
                 format!("Untouched for {idle} days")
             } else {

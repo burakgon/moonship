@@ -477,6 +477,8 @@ impl Snapshot {
         let saved = super::setup::load();
         // What each project was last started with, and the computer.
         let started = super::started::load();
+        // Which of them were made for one task.
+        let abreast = super::abreast::load();
         // What a person keeps of each project's actions.
         let actions = super::actions::load();
         // What each project is called and marked with, where it says.
@@ -495,6 +497,10 @@ impl Snapshot {
                     flags += r#","deletable":true"#;
                 }
                 flags += of.named_flag(&w.id);
+                // Since 0.52 what it is one of several for.
+                if of.titles && !w.additional && root != w.folder {
+                    flags += &abreast.row(&w.folder);
+                }
                 if of.titles
                     && !w.additional
                     && checkout.git
@@ -613,6 +619,8 @@ impl Snapshot {
                 // Since 0.50 what there is to start with is told, and a
                 // start can make, bring or add its project first.
                 whole += r#","begin":1"#;
+                // Since 0.52 several agents can be given one task.
+                whole += r#","abreast":1"#;
                 // And what began without a project goes on in one.
                 if self.turns.is_some() {
                     whole += r#","turns":1"#;
