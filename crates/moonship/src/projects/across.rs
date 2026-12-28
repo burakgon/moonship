@@ -1,4 +1,4 @@
-//! A conversation that goes on on another computer, with its code (0.51,
+//! A conversation that goes on on another computer, with its code (0.52,
 //! ADR-0084). What is here is asked on the computer it is on, by its own
 //! program (`chat::carry::across`): what of the code in its folder would go
 //! ([`code`]), that code in one file ([`pack`]), and how the work tree stood

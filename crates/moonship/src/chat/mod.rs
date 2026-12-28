@@ -4,7 +4,7 @@
 //! journal and serves it on a socket of its own; the same command reads,
 //! sends, stops and answers from a script.
 
-/// What is said of an answer read aloud (0.51).
+/// What is said of an answer read aloud (0.52).
 pub(crate) mod aloud;
 mod asked;
 mod beside;
@@ -43,7 +43,7 @@ mod holds;
 mod host;
 pub use host::session_of;
 /// What a conversation says that goes on on another computer to whoever carries
-/// it there (0.51).
+/// it there (0.52).
 pub(crate) use host::{MOVED_ON, STAYS};
 pub mod failed;
 pub(crate) mod form;
@@ -60,7 +60,7 @@ mod play;
 pub(crate) mod printed;
 pub(crate) mod pulls;
 pub(crate) mod ran;
-/// Keys and passwords given beside a conversation (0.51).
+/// Keys and passwords given beside a conversation (0.52).
 pub(crate) mod secrets;
 pub(crate) mod several;
 mod show;
@@ -88,7 +88,7 @@ mod went;
 mod whole;
 mod brief;
 pub(crate) mod carry;
-/// How a conversation goes on where the Core opens a copy of it (0.51).
+/// How a conversation goes on where the Core opens a copy of it (0.52).
 pub(crate) use carry::{As as CarriedAs, already as carried_already};
 mod copy;
 mod export;
@@ -515,7 +515,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
             person()?;
             simple(id, J::obj().with("do", "undo"))
         }
-        // In the Terminal of an agent that needs another computer (0.51).
+        // In the Terminal of an agent that needs another computer (0.52).
         ["carry", "--ask", to] => asks_to_go(to, ""),
         ["carry", "--ask", to, "--why", why] | ["carry", "--why", why, "--ask", to] => asks_to_go(to, why),
         ["turns", id] => turns(id).map(|()| 0),

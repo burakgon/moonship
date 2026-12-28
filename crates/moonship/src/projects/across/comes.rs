@@ -1,4 +1,4 @@
-//! The computer a conversation goes on on takes it in (0.51, ADR-0084). Asked
+//! The computer a conversation goes on on takes it in (0.52, ADR-0084). Asked
 //! beforehand it says whether it can, and where the code would go
 //! ([`fits`]). What comes is written into a folder of its own, a part at a time
 //! ([`part`]). Once all of it is there it is laid where it belongs, and the

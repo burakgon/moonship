@@ -224,10 +224,10 @@ pub(super) enum Offer {
     /// A choice of the "…" of a project's page, by its word (0.31).
     ProjectMore(&'static str),
     /// All of the chat of a Terminal is to go on as another account of its
-    /// agent, by that profile's id (0.51).
+    /// agent, by that profile's id (0.52).
     CarryAs(u32, String),
     /// All of it is to go on on another computer, by its name, through that
-    /// profile there (0.51).
+    /// profile there (0.52).
     CarryTo(u32, String, String),
     /// Another conversation, which a chat came from or that came of it.
     Kin(Box<crate::app::talk::kin::Other>),

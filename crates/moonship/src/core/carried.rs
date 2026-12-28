@@ -1,4 +1,4 @@
-//! A conversation goes on on another computer, or comes here from one (0.51,
+//! A conversation goes on on another computer, or comes here from one (0.52,
 //! ADR-0084): what the Core has to say of the one that goes, and how it opens
 //! the one that comes, once a worker here laid it out (`projects::across`).
 use super::projects::Again;

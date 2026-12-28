@@ -44,7 +44,7 @@ const COMES_BACK: Duration = Duration::from_secs(10);
 const LATER: Duration = Duration::from_secs(5);
 
 const NOWHERE: &str = "Nobody can be asked here: this Terminal holds no chat, and no conversation of Claude Code, Codex, Antigravity or Pi that is shown as one. Say what you need and why, and that they save it in a file and tell you where that is. Never ask for the key itself in words.";
-const EARLIER: &str = "This chat was begun by a Moonship of before 0.51, which asks for no key; it takes up the new one once it has been quiet for ten minutes. Until then say what you need and why, and that they save it in a file and tell you where that is. Never ask for the key itself in words.";
+const EARLIER: &str = "This chat was begun by a Moonship of before 0.52, which asks for no key; it takes up the new one once it has been quiet for ten minutes. Until then say what you need and why, and that they save it in a file and tell you where that is. Never ask for the key itself in words.";
 
 /// What is asked for.
 #[derive(Debug, Default, PartialEq)]

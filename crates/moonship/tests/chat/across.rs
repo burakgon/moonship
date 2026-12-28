@@ -1,4 +1,4 @@
-//! All of a conversation goes on on another computer, with its code (0.51):
+//! All of a conversation goes on on another computer, with its code (0.52):
 //! what the program that has it does for whoever carries it there. Here that is
 //! the test, over the chat's own socket; the whole way between two computers is
 //! in `projects/carried.rs`.

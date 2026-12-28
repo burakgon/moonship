@@ -236,7 +236,7 @@ struct ChatRunningRows: View {
 /// Something that runs by itself: what and for how long, and its stop. Under a
 /// sub-agent what it does now, or that it asks something; of one that ended how long
 /// it took, and what came of it (0.48). A press leads to what a sub-agent said and did
-/// where that can be read (0.51), else to its step in the chat.
+/// where that can be read (0.52), else to its step in the chat.
 struct ChatRunningRow: View {
     let step: ChatItem
     var asks = false

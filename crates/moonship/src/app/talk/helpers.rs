@@ -1,5 +1,5 @@
 //! What the Helpers ask that this conversation's agent began, in its chat
-//! (0.51): one line over the field, "Codex asks: Which colour?", with Show.
+//! (0.52): one line over the field, "Codex asks: Which colour?", with Show.
 //! That brings the card it is answered on, as a question of the agent's own,
 //! and Esc makes it a line again. The conversation goes on meanwhile: what its
 //! own agent asks comes first, and what was written in the field stands there

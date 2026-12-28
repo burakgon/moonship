@@ -5,7 +5,7 @@ extension ChatFeed {
     /// So many that nobody looks at any more stay as they were left.
     private static let mostInner = 6
 
-    /// The conversation of what lies in a step of this one (0.51): the same for whoever comes back to it.
+    /// The conversation of what lies in a step of this one (0.52): the same for whoever comes back to it.
     func inner(_ place: ChatWithin) -> ChatFeed {
         if let outer { return outer.inner(place) }
         if let one = inner.first(where: { $0.place == place }) { return one.feed }
@@ -131,7 +131,7 @@ struct ChatHelperSign: View {
     }
 }
 
-/// What a sub-agent was given, said and did (0.51), read as a conversation of its own: over its chat, or beside it
+/// What a sub-agent was given, said and did (0.52), read as a conversation of its own: over its chat, or beside it
 /// where a wide screen has a column. Nobody writes to it: where a chat has its field stands how it is, with its stop,
 /// and what it is.
 struct ChatHelperPage: View {

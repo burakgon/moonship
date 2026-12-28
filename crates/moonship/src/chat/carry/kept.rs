@@ -1,4 +1,4 @@
-//! Where a conversation went on, and where one came from (0.51): kept on this
+//! Where a conversation went on, and where one came from (0.52): kept on this
 //! computer by the agent's own names of the two, whichever kind of chat has
 //! them and whatever ends meanwhile.
 //!

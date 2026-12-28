@@ -1,4 +1,4 @@
-//! A conversation goes on under another account of the same agent (0.51,
+//! A conversation goes on under another account of the same agent (0.52,
 //! ADR-0083). A copy of the whole of it is made where that account's agent
 //! keeps its own, under an id of its own, and that agent takes it up as one it
 //! had all along: with what was thought, every step, what sub-agents said and

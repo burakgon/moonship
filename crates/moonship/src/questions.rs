@@ -50,7 +50,7 @@ pub struct Event {
     provider: Provider,
     thread: Key,
     change: Change,
-    /// What the person reads of it, where it says so. A Core of before 0.51
+    /// What the person reads of it, where it says so. A Core of before 0.52
     /// refuses such an event whole.
     says: Option<waits::Says>,
 }

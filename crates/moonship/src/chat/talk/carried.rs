@@ -1,5 +1,5 @@
 //! All of a conversation goes on under another account of its agent or on
-//! another computer (0.51), as a client sees it: whether it can, how far that is
+//! another computer (0.52), as a client sees it: whether it can, how far that is
 //! while it is under way, and afterwards where it went. The program does the
 //! work (`host::carrying`, `host::crossing`). The
 //! conversation itself is as it was: it is read, searched and copied from as

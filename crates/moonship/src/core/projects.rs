@@ -194,14 +194,14 @@ impl Core {
                 self.resume_conversation(agent, id, folder, &Again { chat: how.first() == Some(&"chat"), through, ..Again::default() })
             }
             // The copy of a conversation in Terminal `beside`, which goes on
-            // through another profile as it did there (0.51).
+            // through another profile as it did there (0.52).
             ["carried", agent, id, folder, form @ ("chat" | "terminal"), profile, beside, model, effort, mode, first] => {
                 let of = |word: &&str| (*word).to_owned();
                 let how = crate::chat::CarriedAs { model: of(model), effort: of(effort), mode: of(mode), first: of(first) };
                 self.carry_conversation(agent, id, folder, &Again { chat: *form == "chat", through: Some(profile), beside: beside.parse().ok(), how, ..Again::default() })
             }
             // Between the program of a conversation that goes to another
-            // computer, or the worker that takes one in, and this Core (0.51).
+            // computer, or the worker that takes one in, and this Core (0.52).
             ["leaves", terminal] => self.leaves(terminal),
             ["at-work", folder] => Ok(self.works_in(folder)),
             ["came", told] => self.came(told),

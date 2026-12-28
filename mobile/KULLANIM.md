@@ -445,7 +445,7 @@ herkes için kod, biçim ve yazı tipi tutan altı yerden bir şey yükler. Uygu
 içindeki kodu bu yerlerle sınırlayamıyorsa kodlu bir sayfa **Sayfayı Göster**’i
 bekler, bu da uygulama kapanana kadar o konuşmanın sayfalarını çizer. **Kopyala**
 ve **Yanıtla** yalnızca çevresindeki sözleri alır. Bunun için bilgisayarda
-Moonship 0.51 gerekir.
+Moonship 0.52 gerekir.
 
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da

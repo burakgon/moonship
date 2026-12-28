@@ -1,4 +1,4 @@
-//! All of a chat goes on under another account of its agent (0.51), from the
+//! All of a chat goes on under another account of its agent (0.52), from the
 //! window: the account in the chat's "…", the question before it, the way to
 //! the copy, what stands over the field of the one it left, and what is asked
 //! before something is sent there after all. The agent is `claude.pl`, which

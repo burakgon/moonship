@@ -397,7 +397,7 @@ pub enum Request {
     /// channel, at most 1 MiB; none is the stop.
     HearSound(Vec<u8>),
     /// What the Core knows of the conversation in Terminal `id` that its
-    /// agent does not tell in it (0.51), for the program that shows it as a
+    /// agent does not tell in it (0.52), for the program that shows it as a
     /// chat: with no words, `Text` with `{"waits":[…]}`, what the person is to
     /// do elsewhere; `stands ID`, how that signal stands (`open`, `done`,
     /// `resolved`, `unknown`); `done ID`, that they did it.

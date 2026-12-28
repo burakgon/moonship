@@ -1,5 +1,5 @@
 //! What a person wrote in a conversation and had not sent as it went on
-//! elsewhere (0.51): the messages that waited there, and what stood in its
+//! elsewhere (0.52): the messages that waited there, and what stood in its
 //! field. Laid by the copy's own name before its chat is there, which takes it
 //! in as it does what a chat before it left (`unsent`): the messages not sent,
 //! with their words and files, for the person to send there.

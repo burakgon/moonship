@@ -116,7 +116,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var end: (LinkException) -> Unit = {}
     private var n = 0
     private val hello = JSONObject().put("hello", 1).put("version", version).put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
-        .put("find", version >= "0.49").put("visuals", version >= "0.51")
+        .put("find", version >= "0.49").put("visuals", version >= "0.52")
     /** The files of its folder, as its computer would tell them for an "@". */
     @Suppress("UNCHECKED_CAST")
     fun files(vararg paths: String) {

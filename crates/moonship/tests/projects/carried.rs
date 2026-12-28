@@ -1,4 +1,4 @@
-//! A conversation goes on on another computer with its code (0.51): the whole
+//! A conversation goes on on another computer with its code (0.52): the whole
 //! way between two made-up ones over a real Bridge. Each has a home, a Core and
 //! a stand-in Claude Code of its own, and no server is asked for anything.
 use super::begin::{key, said_by_git};

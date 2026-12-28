@@ -1,4 +1,4 @@
-//! Carries a conversation from one computer to another (0.51, ADR-0084). This
+//! Carries a conversation from one computer to another (0.52, ADR-0084). This
 //! runs on the computer whose person asked for it, in its window or on a phone
 //! of its: that one has the way to both, which need none to each other. It may
 //! be one of the two itself.

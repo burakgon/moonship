@@ -1011,10 +1011,10 @@ pub enum Press {
     WaitDone(String),
     /// Show, beside what a Helper asks that the agent began: its card.
     Helper(String),
-    /// A button of the bar of what is read aloud (0.51).
+    /// A button of the bar of what is read aloud (0.52).
     Aloud(super::aloud::Bar),
     /// Of a conversation that goes on elsewhere: to there, or that it stays
-    /// (0.51).
+    /// (0.52).
     Carried(super::carried::Does),
 }
 

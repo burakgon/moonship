@@ -1,4 +1,4 @@
-//! A copy of a whole conversation of Claude Code's (0.51), for a program that
+//! A copy of a whole conversation of Claude Code's (0.52), for a program that
 //! keeps its own in another folder.
 //!
 //! Claude Code has a conversation in `<home>/projects/<place>/<id>.jsonl`, a

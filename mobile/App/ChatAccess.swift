@@ -284,7 +284,7 @@ struct ChatCommand: Equatable, Sendable {
     let about: String
     let hint: String
     /// It was given to the agent by a file, its person's or a plugin's: it can be told of it anywhere in a
-    /// message by its name. A program before 0.51 does not say so.
+    /// message by its name. A program before 0.52 does not say so.
     let isGiven: Bool
     fileprivate let near: ChatSlash.Near
 

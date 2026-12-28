@@ -207,7 +207,7 @@ An agent that finds that it needs another computer can ask for it, as for a Mac 
 
 The one you leave stays to be read. Over its field stands “Continues on studio.”, with **Open**. It can come back the same way: if nothing was done here meanwhile, its code goes back into the same folder. The files of a turn before it went cannot be taken back on the other computer.
 
-Both computers need Moonship 0.51 or later. Work in several repositories at once stays where it is, as does a conversation with another agent: **Continue with Another Agent…** starts a chat that is told what was said.
+Both computers need Moonship 0.52 or later. Work in several repositories at once stays where it is, as does a conversation with another agent: **Continue with Another Agent…** starts a chat that is told what was said.
 
 #### The same accounts on another computer
 

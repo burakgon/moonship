@@ -80,7 +80,7 @@ extension ChatItem {
     var well: Bool { kind == "step" && (self["mended"] != nil || state == "done" && exit == nil) }
 
     /// Why a step was not run: somebody said no, or nobody could tell what it would delete, which its person has
-    /// refused by their settings (0.51).
+    /// refused by their settings (0.52).
     var refusal: String {
         self["by"]?.string == "settings" ? String(localized: "could not be checked") : String(localized: "not allowed")
     }

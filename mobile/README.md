@@ -433,7 +433,7 @@ stands. A page reaches neither your phone nor your computers, and loads from six
 places alone, which keep scripts, styles and fonts for everybody. Where the app
 cannot hold a script to those, a page with one waits for **Show Page**, which
 draws those of its conversation until the app is closed. Copy and Reply take the
-words around it alone. The computer needs Moonship 0.51 for this.
+words around it alone. The computer needs Moonship 0.52 for this.
 
 New work starts its agent as a chat; choose **Terminal** beside the agent
 if you want that, and the phone remembers it once it starts. Behind the

@@ -1,6 +1,6 @@
 import Foundation
 
-/// What lies in a step of a conversation, as a conversation of its own (0.51): what a sub-agent was given, said
+/// What lies in a step of a conversation, as a conversation of its own (0.52): what a sub-agent was given, said
 /// and did, or one of those that a workflow runs.
 public struct ChatWithin: Sendable, Hashable {
     /// The step of the sub-agent, or of the workflow.

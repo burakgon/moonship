@@ -98,7 +98,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         private set
     var kept by mutableStateOf<List<JSONObject>>(emptyList())
         private set
-    /** What is said next begins a new conversation with the agent (0.51). Nobody was asked for one before that, so it can be thought better of until then. */
+    /** What is said next begins a new conversation with the agent (0.52). Nobody was asked for one before that, so it can be thought better of until then. */
     var anew by mutableStateOf(false)
         private set
     /** Asks for one with its first message, as whoever keeps this conversation needs to know of it. */

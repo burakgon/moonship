@@ -1,4 +1,4 @@
-//! All of a conversation goes on under another account of its agent (0.51),
+//! All of a conversation goes on under another account of its agent (0.52),
 //! by the stand-in Claude Code: one that takes up no conversation its own
 //! folder does not have.
 use super::claude::{STAND_IN, log, logged, quiet, send};

@@ -221,7 +221,7 @@ pub enum Command {
     /// Talk instead of typing into the field or Terminal in front, or
     /// stop (voice, 0.29: 390 to 399).
     Talk = 390,
-    /// The last answer of the chat in front, read aloud; or no more (0.51).
+    /// The last answer of the chat in front, read aloud; or no more (0.52).
     ReadAloud = 391,
     /// The browser's profiles: each its own cookies, storage and cache.
     BrowserProfiles = 370,

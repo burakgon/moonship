@@ -45,7 +45,7 @@ impl Bar {
 
     /// Whether the conversation in Terminal `id` can be asked something of
     /// itself here, and if so whether its chat follows an agent there. None of
-    /// a computer whose Moonship is older than 0.51: one that knows less than
+    /// a computer whose Moonship is older than 0.52: one that knows less than
     /// it is asked says so itself.
     pub fn asked_of(&self, id: u32) -> Option<bool> {
         let there = self.tells_said() && self.has_terminal(id) && self.facts.get(&id).is_some_and(|facts| facts.exited.is_none());

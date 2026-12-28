@@ -512,7 +512,7 @@ Moonship has not restarted since it was updated. Quit and reopen Moonship, then 
 `{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else, but that a program of the chat's own
-Terminal asks the person for a key there (`secret`, 0.51); its messages carry `"by":"Terminal
+Terminal asks the person for a key there (`secret`, 0.52); its messages carry `"by":"Terminal
 4"`. In a Helper's chat it may only read: it sends with `moonship ask` or `assign` and stops with `moonship cancel`, which
 know whose Helper it is, and the refusal says so. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
 accident or by a simple trick; it is no wall against a program that runs as the same user and is out to deceive (one
@@ -653,7 +653,7 @@ STATE:
                                           Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
                                           that nothing goes while somebody edits one that waits;
                                           "account" (0.51): all of it can go on under another account of its agent;
-                                          "computer" (0.51): and on another computer, with its code;
+                                          "computer" (0.52): and on another computer, with its code;
                                           "anew" (0.51): `send` takes `anew`, so that a message can begin a new
                                           conversation, wherever "clear" is;
                                           "options" (0.52): a message that waits can go with a model, an effort and
@@ -784,7 +784,7 @@ something of it is left and the agent keeps one list through the conversation, a
 row over the field, a press opens and folds its steps in place, and nothing is drawn as under way while the agent rests.
 With a program of before, which tells no `todos`, it takes the `plan` of the turn that runs.
 
-`"waits":[{"id":"release-742","says":"Sign in at App Store Connect","url"?,"since":MS}]` (0.51) is what the person is to do
+`"waits":[{"id":"release-742","says":"Sign in at App Store Connect","url"?,"since":MS}]` (0.52) is what the person is to do
 elsewhere for this agent (`moonship signal open ID --says … [--url …]`), the oldest first; not there while nothing waits.
 The computer's Core has it, for every conversation of an agent in one of its Terminals (it says `{"do":"around"}` at the
 chat's socket as something of it changes, and the program asks for all of it with the request `Around`, tag 150): each
@@ -793,7 +793,7 @@ is no phase: the agent may work on. In the list the row of that Terminal says "W
 Connect".
 
 `"helpers":[{"id":R,"session":R,"terminal":"12","agent":"codex","name":"Codex","about":"Check the page","model"?,
-"at":"works|asks|done|failed|stopped","says"?:"Which colour?","ask"?:R}]` (0.51) are the agents this conversation's agent
+"at":"works|asks|done|failed|stopped","says"?:"Which colour?","ask"?:R}]` (0.52) are the agents this conversation's agent
 began (`moonship ask`, `moonship assign`), and those they began in turn, the first begun first, as long as their Terminals
 are there; not there where it began none. `session` and `terminal` are how each one's own chat is reached
 (`helper-chats`), `name` is the name a person gave it, else its agent's, `about` the first line of what it was asked
@@ -1024,7 +1024,7 @@ program's clock. One read back from a record that does not say has none.
             Where something takes the variable its effect, the card comes, and its `why` names that ("… has no effect here:
             a rule denies Bash(curl *).").
             A deletion Claude Code could not check is `refused` at once under Full Access and in Auto where the setting
-            `unchecked-deletions` of that computer is `refuse` (0.51), with `"by":"settings"`, titled "Not run", with the `why`
+            `unchecked-deletions` of that computer is `refuse` (0.52), with `"by":"settings"`, titled "Not run", with the `why`
             "Claude Code could not check what this would delete, so it was refused, as your settings say." and no `out`: no
             card comes, and a client says "refused · could not be checked" where another refused step says "not allowed". In
             a followed conversation Moonship's mod does the same before anything is asked in the Terminal.
@@ -1155,7 +1155,7 @@ program's clock. One read back from a record that does not say has none.
     ask     {"of":"secret","title":"npm token","fields":[{"id":"NPM_TOKEN","name":"npm token","secret"?:true,"needed"?:true}],
              "why"?,"url"?,"until":MS,"what":"Update Moonship on this device to give it here.",
              "answer"?:{"by","secret":["NPM_TOKEN"]|"choice":"decline"}, "state":"open|answered|gone"}
-            (0.51) A key, a password or a token the agent needs (`moonship secret ask`). A field that is `secret` is masked,
+            (0.52) A key, a password or a token the agent needs (`moonship secret ask`). A field that is `secret` is masked,
             with an eye; one that is not `needed` may stay empty and says so. A field takes keys only once the person
             pressed it, as the card can come while they write. `url` is where it is found: a client shows its site's name,
             what stands behind the last `@` of its address, and opens it only at a press. `what` is for a client that
@@ -1469,7 +1469,7 @@ its Terminal where it has one, and opens it anew where that was closed, since a 
 
 ### Going on on another computer
 
-A conversation can go on on another computer too, with its code (0.51, ADR-0084). `can` has "computer". A client does not
+A conversation can go on on another computer too, with its code (0.52, ADR-0084). `can` has "computer". A client does not
 ask the conversation for it but a Moonship that has the way to both computers: a window its own one, a phone the one it
 is connected to. Both are Projects requests, the second a person's alone:
 
@@ -1946,20 +1946,20 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      one left empty is not there. One that does not fit is
                                                                      the request's error, which names it ("How many: At
                                                                      most 9."), and the card stays open
-    {"key","do":"answer","ask":"i42","secret":{"NPM_TOKEN":"…"}}      (0.51) to a card of keys, or `"choice":"decline"`: each
+    {"key","do":"answer","ask":"i42","secret":{"NPM_TOKEN":"…"}}      (0.52) to a card of keys, or `"choice":"decline"`: each
                                                                      field's value by its `id`. All goes or nothing, and
                                                                      the card stays open where it was refused: "Give
                                                                      database password too, or decline.", "npm token: It has
                                                                      more than one line. …", never with what was given
-    {"key","do":"answer","ask":R,"answers":{"q1":["Blue"]}}          (0.51) to an agent this one began that asks, by the `ask`
+    {"key","do":"answer","ask":R,"answers":{"q1":["Blue"]}}          (0.52) to an agent this one began that asks, by the `ask`
                                                                      of its entry in `helpers`: words of one's own, 16 KB at
                                                                      most. Answered once it has them. `"answers":{}` passes
                                                                      it over, which ends the turn that asked. A program's is
                                                                      refused: an agent has `moonship reply`
-    {"key","do":"waited","id":"release-742"}                         (0.51) the person did what that entry of `waits` says:
+    {"key","do":"waited","id":"release-742"}                         (0.52) the person did what that entry of `waits` says:
                                                                      answered once the computer's Core has it, also where
                                                                      it was over already. A program's is refused
-    {"key","do":"secret","fields":[{"name":"npm token","id"?,        (0.51) from a program of this chat's own Terminal and
+    {"key","do":"secret","fields":[{"name":"npm token","id"?,        (0.52) from a program of this chat's own Terminal and
      "secret"?:false,"needed"?:false}],"why"?,"url"?,                nobody else: asks the person for these on a card
      "stands"?:SECONDS}                                              `"of":"secret"`, which stands for so long (20 minutes,
                                                                      an hour at most). `id` is the name the file is to
@@ -2400,7 +2400,7 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      Claude Code counts it; `later`: loaded when it is
                                                                      used; `link`: below. `compacts` is where it compacts
                                                                      by itself, a little before a size, and beside it
-                                                                     stand since 0.51 the `sizes` ([150000,200000,…]) one
+                                                                     stand since 0.52 the `sizes` ([150000,200000,…]) one
                                                                      may choose for the model, with the `size` that was
                                                                      chosen, none where Claude Code goes by the model:
                                                                      `/autocompact 300k` or `/autocompact auto`, sent as a

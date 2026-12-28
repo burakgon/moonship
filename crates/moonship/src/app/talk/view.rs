@@ -524,7 +524,7 @@ pub struct Talk {
     pub(super) waker: desktop::window::Waker,
     /// The head, the rail, the strip and the card about the conversation.
     pub(super) reading: super::reading::Reading,
-    /// What of it is read aloud (0.51).
+    /// What of it is read aloud (0.52).
     pub(super) read: super::aloud::Read,
     pub(super) messages: super::messages::Messages,
     /// The panel a command opened over the field (0.29), and where the
@@ -684,9 +684,9 @@ pub enum Want {
     /// opened large.
     Page(u32, Box<super::visual::Whole>),
     /// What reads aloud is to do so another way, or from somewhere else
-    /// (0.51).
+    /// (0.52).
     Aloud(super::aloud::Asks),
-    /// What one that goes on elsewhere asks (0.51).
+    /// What one that goes on elsewhere asks (0.52).
     Carried(super::carried::Ask),
     /// The press the window is at is for the page that stands in this place.
     PressPage(u32),

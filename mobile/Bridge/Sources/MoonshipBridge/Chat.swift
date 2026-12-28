@@ -164,7 +164,7 @@ public struct ChatHello: Sendable, Equatable {
     public var paths = false
     /// Whether it finds words in all of the conversation (0.49).
     public var find = false
-    /// Whether it gives the pages that an answer shows (0.51).
+    /// Whether it gives the pages that an answer shows (0.52).
     public var visuals = false
 
     init(told line: [String: ChatValue]) {
@@ -529,7 +529,7 @@ public final class ChatSession {
     private var beginning = true
     /// What its program said hello with, as it said it.
     private(set) var greeting: [String: ChatValue] = [:]
-    /// What lies in a step is a conversation of its own to who opens it (0.51, `ChatWithin`): which one of
+    /// What lies in a step is a conversation of its own to who opens it (0.52, `ChatWithin`): which one of
     /// another this is, and that, over which it asks and is told; and those that stand open of this one.
     public internal(set) var within: ChatWithin?
     weak var outer: ChatSession?

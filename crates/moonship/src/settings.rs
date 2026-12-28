@@ -298,7 +298,7 @@ pub struct Settings {
     pub go_on: bool,
     /// Whether a deletion Claude Code cannot check is refused where it asks
     /// nobody else before it runs a command, so that it goes on with the rest;
-    /// else it asks (0.51).
+    /// else it asks (0.52).
     pub refuses_unchecked: bool,
     /// What rings, and when a row is made Done by itself (0.29).
     pub rings: crate::notifications::Rings,

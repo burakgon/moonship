@@ -176,7 +176,7 @@ pub struct Conversation {
     index: HashMap<String, usize>,
     known: Known,
     pub state: J,
-    /// What the Helpers ask that its agent began, as cards (0.51): they stand
+    /// What the Helpers ask that its agent began, as cards (0.52): they stand
     /// in the state, and are none of its items.
     pub helper_asks: Vec<Item>,
     /// Whether there are older items than the first held; unknown until a

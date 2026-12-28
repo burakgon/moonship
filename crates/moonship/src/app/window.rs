@@ -1495,7 +1495,7 @@ pub(super) struct Viewer {
     exporting: Vec<kin::Exporting>,
     /// Talking instead of typing (0.29).
     voice: super::voice::Voice,
-    /// What is read aloud (0.51).
+    /// What is read aloud (0.52).
     reader: aloud::Reader,
     /// The computer and the service a key typed next is for.
     voice_remote: Option<(String, String)>,

@@ -1,4 +1,4 @@
-//! Near which size Claude Code compacts a conversation by itself (0.51):
+//! Near which size Claude Code compacts a conversation by itself (0.52):
 //! what it has for the model, what its person chose for that model with
 //! `/autocompact`, or what a variable of its says; and what may be chosen
 //! instead.

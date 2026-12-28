@@ -340,7 +340,7 @@ impl Host {
         }
     }
 
-    /// Conversation `to` is a copy of all of the one shown (0.51): what is kept
+    /// Conversation `to` is a copy of all of the one shown (0.52): what is kept
     /// of the files of its turns is kept for that too.
     pub(super) fn files_go_to(&mut self, to: &str) {
         let stay = self.talk.times_there();

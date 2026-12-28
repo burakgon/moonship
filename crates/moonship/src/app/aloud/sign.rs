@@ -1,4 +1,4 @@
-//! The sign of what is read aloud while its chat is not in sight (0.51): it
+//! The sign of what is read aloud while its chat is not in sight (0.52): it
 //! pauses and goes on, leads to the chat by its name, and ends the reading.
 //! It stands where that of talking does, which is never there beside it.
 use crate::app::{

@@ -276,7 +276,7 @@ pub(crate) struct Talks {
     /// A chat drawn last shows the ring of tests that still run.
     turns: std::cell::Cell<bool>,
     /// One is on its way to what is read in it, and one has the bar of that
-    /// (0.51).
+    /// (0.52).
     glides: std::cell::Cell<bool>,
     reads_here: std::cell::Cell<bool>,
 }

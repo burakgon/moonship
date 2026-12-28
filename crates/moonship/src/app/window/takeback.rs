@@ -39,7 +39,7 @@ pub(super) struct Taking {
     checking: Vec<Checking>,
     /// Copies of all of a chat that go on under another account, asked for.
     pub(super) carrying: Vec<super::carried::Asked>,
-    /// Chats told to go on on another computer (0.51).
+    /// Chats told to go on on another computer (0.52).
     pub(super) crossing: Vec<super::crossing::Sent>,
 }
 

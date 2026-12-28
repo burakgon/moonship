@@ -1,4 +1,4 @@
-//! All of a chat goes on on another computer, with its code (0.51, ADR-0084),
+//! All of a chat goes on on another computer, with its code (0.52, ADR-0084),
 //! as the window has it: the computers in the chat's "…", each with the accounts
 //! of its agent there and what those have left; the question before it goes,
 //! which says what would go and where to once both computers told that; and the

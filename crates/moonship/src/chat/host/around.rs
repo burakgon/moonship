@@ -1,5 +1,5 @@
 //! What this computer's Core knows of the conversation that its agent does
-//! not tell in it (`core/around.rs`, 0.51): what the person is to do
+//! not tell in it (`core/around.rs`, 0.52): what the person is to do
 //! elsewhere, and how the agents stand that this one began. The Core says that
 //! something of it changed, and the chat asks for all of it anew. What the
 //! person answers to one of those agents goes to it through the Core, which

@@ -2,7 +2,7 @@ import Foundation
 
 /// A picture that an answer shows where it is written, `![words](target)`, alone in its paragraph: it is itself
 /// there, and no more among those under the answer. The program of the chat says which of the answer's pictures it
-/// is (0.51), and so how large it is before a byte of it is here. In a line of words, or in a table, it stays a link.
+/// is (0.52), and so how large it is before a byte of it is here. In a line of words, or in a table, it stays a link.
 public struct ShownPicture: Hashable, Sendable {
     public enum Is: Hashable, Sendable {
         /// This one of its answer's pictures, by its number.
@@ -93,7 +93,7 @@ public struct ShownPicture: Hashable, Sendable {
         return host?.isEmpty == false ? host : nil
     }
 
-    /// Whether the file at `path` is the one that `target` names, for a program that does not say so (before 0.51).
+    /// Whether the file at `path` is the one that `target` names, for a program that does not say so (before 0.52).
     static func leads(_ target: String, to path: String) -> Bool {
         let target = target.hasPrefix("file://") ? String(target.dropFirst(7)) : target
         if target.hasPrefix("/") { return target == path }

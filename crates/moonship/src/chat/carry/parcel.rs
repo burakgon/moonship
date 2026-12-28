@@ -1,4 +1,4 @@
-//! All of a conversation of Claude Code's in one file (0.51), on its way to
+//! All of a conversation of Claude Code's in one file (0.52), on its way to
 //! another computer: its record, what lies beside that, the files as they were,
 //! its tasks, its plan and the pages it drew. No login and no setting is in it,
 //! and none of it says where on this computer it lay.

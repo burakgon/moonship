@@ -1,4 +1,4 @@
-//! All of a conversation goes on under another account of its agent (0.51), as
+//! All of a conversation goes on under another account of its agent (0.52), as
 //! a person asked for it: `{"do":"carry","profile":ID}`. The copy is made and
 //! opened on a thread (`crate::chat::carry`), and whoever asked hears where it
 //! went, or why not; one who left meanwhile finds that in the chat. Asked again

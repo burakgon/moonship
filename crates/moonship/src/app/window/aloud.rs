@@ -1,4 +1,4 @@
-//! An answer read aloud, as the window has it (0.51): the command and the
+//! An answer read aloud, as the window has it (0.52): the command and the
 //! entry of an answer's menu that begin it and end it, what the bar in its
 //! chat asks, the sign of it while that chat is not in sight, which stands
 //! where that of talking does, and all that ends it: talking, another answer

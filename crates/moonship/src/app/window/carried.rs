@@ -1,4 +1,4 @@
-//! All of a chat goes on under another account of its agent (0.51), as the
+//! All of a chat goes on under another account of its agent (0.52), as the
 //! window has it: the accounts in the chat's "…", each with what its plan has
 //! left; the question before the copy is made, which says what it costs and
 //! what stays; the way to it once it is there, from where it was asked and

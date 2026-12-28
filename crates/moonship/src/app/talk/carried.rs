@@ -1,4 +1,4 @@
-//! That a chat goes on elsewhere, all of it (0.51): over its field stands
+//! That a chat goes on elsewhere, all of it (0.52): over its field stands
 //! where to, with a way there, for as long as nothing more was done here, and
 //! what is sent here after all is asked about once, for the one there does not
 //! hear of it. While it is on its way to another computer the same line says

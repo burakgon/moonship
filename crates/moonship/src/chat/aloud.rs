@@ -1,5 +1,5 @@
 //! What is said of an answer that is read aloud, and where each word of it
-//! was written (0.51): its words as they are shown, a file by its name and its
+//! was written (0.52): its words as they are shown, a file by its name and its
 //! line, an address by what it leads to, a table row by row, and of code how
 //! long it is. A voice is given the sentences of `Speech::parts`, each with its
 //! language; the word it says is lit where `Speech::written` finds it, and a

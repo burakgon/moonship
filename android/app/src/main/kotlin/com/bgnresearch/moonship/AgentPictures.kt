@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /** Pictures as an agent is shown them (0.48). No model is shown a HEIC, as many phones keep their photos, nor an AVIF, a TIFF or a BMP, and a
  * provider refuses the whole message that has one: a JPEG of it leaves the phone, upright. A PNG, a JPEG or a WebP goes as it is, and one that is too large as a smaller one of its
- * kind (0.51); a GIF, which may move, in any case. */
+ * kind (0.52); a GIF, which may move, in any case. */
 internal object AgentPictures {
     /** The longest edge of one, in pixels: with more than twenty pictures in a conversation a provider refuses all that is said there from then on where one of them is larger. A smaller
      * picture is not made larger. */

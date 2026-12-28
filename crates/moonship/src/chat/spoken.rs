@@ -1,5 +1,5 @@
 //! A chat of this computer or of another, spoken with by a program that has
-//! something to do with it for as long as that takes (0.51): each answer is
+//! something to do with it for as long as that takes (0.52): each answer is
 //! waited for by its own key, a minute or the hours of a turn, and what the
 //! state says meanwhile is heard.
 use super::{J, Line, hello_as, journal};

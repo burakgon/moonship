@@ -1,4 +1,4 @@
-//! All of a conversation goes on on another computer, with its code (0.51,
+//! All of a conversation goes on on another computer, with its code (0.52,
 //! ADR-0084), as a person asked for it. A program of its own carries it there
 //! (`projects::across::way`), on the computer whose window or phone it was: it
 //! asks this one what would go, has it pack that once its turn is over, reads it

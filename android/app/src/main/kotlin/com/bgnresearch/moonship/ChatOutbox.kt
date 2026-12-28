@@ -40,7 +40,7 @@ internal class Outgoing(val key: String, val text: String, val files: List<ChatF
     val instead: String? = null,
     /** The folder the conversation worked in as it was written (0.50): by the time it arrives that may be another. */
     val within: String? = null,
-    /** It begins a new conversation with the agent, and is its first message (0.51). */
+    /** It begins a new conversation with the agent, and is its first message (0.52). */
     val anew: Boolean = false,
     /** The turn that is to end before it goes, by when that began: that one alone, for by then another may run, which nobody stopped. An app that is ended meanwhile knows of none any more. */
     val ends: Long? = null) {
@@ -82,7 +82,7 @@ internal data class ChatWritten(val text: String, val files: List<ChatFile> = em
 
 /** The same as the chat's computer holds it for every client: without the files that are only on this phone. */
 internal class ChatField(val text: String, val quotes: List<JSONObject> = emptyList(), val files: List<JSONObject> = emptyList(),
-    /** What stands there is to begin a new conversation (0.51). */
+    /** What stands there is to begin a new conversation (0.52). */
     val anew: Boolean = false) {
     private val beside = quotes.joinToString("\n") + "\n\n" + files.joinToString("\n") + "\n\n" + anew
     val blank get() = text.isBlank() && quotes.isEmpty() && files.isEmpty() && !anew

@@ -788,11 +788,11 @@ pub trait Driver {
         None
     }
     /// The profile that program was started through, by its id, or empty where
-    /// through none (0.51): none where it does not run.
+    /// through none (0.52): none where it does not run.
     fn profile(&self) -> Option<String> {
         None
     }
-    /// The conversation goes on elsewhere (0.51): what its agent was to do
+    /// The conversation goes on elsewhere (0.52): what its agent was to do
     /// here by itself, once its plan starts anew, it does not do any more.
     fn goes_on_elsewhere(&mut self) {}
     /// Whether what a client asks for the conversation with `session` is for

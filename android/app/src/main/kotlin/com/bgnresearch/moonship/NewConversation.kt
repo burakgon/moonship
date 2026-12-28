@@ -15,7 +15,7 @@ import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
 import com.bgnresearch.moonship.kit.tells
 
-// A new conversation with the agent of a chat (0.51): it begins with its first message, and not before. Until that is sent nothing is asked of anybody, what was said stays in sight, and one can
+// A new conversation with the agent of a chat (0.52): it begins with its first message, and not before. Until that is sent nothing is asked of anybody, what was said stays in sight, and one can
 // think better of it. Both go as one request, so the message never goes on in the conversation it was not written for.
 
 /** A message of this chat can begin one. An older chat begins it at once, and is asked to only after a question. */

@@ -68,10 +68,10 @@ pub(super) enum Matter {
     DeleteConversation(Connection, crate::app::conversations::Conversation),
     /// All of the chat of a Terminal goes on as another account of its agent,
     /// `to`, called `name`; or, where `short`, the new chat `brief` starts, which
-    /// is told what was said (0.51).
+    /// is told what was said (0.52).
     Carry { route: Connection, terminal: u32, to: String, name: String, brief: Vec<String>, short: bool },
     /// All of the chat of a Terminal goes on on another computer, once that and
-    /// its own one said what that takes (0.51).
+    /// its own one said what that takes (0.52).
     Cross(Box<super::crossing::Crossing>),
     /// What is written in the chat of a Terminal that goes on elsewhere is to
     /// be sent there all the same; or the `other` one is to be opened.

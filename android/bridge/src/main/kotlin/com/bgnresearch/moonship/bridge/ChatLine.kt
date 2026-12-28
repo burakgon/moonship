@@ -101,7 +101,7 @@ class ChatDraft internal constructor(json: JSONObject) {
     /** Its quotes and files, kept as they came, for a client that writes the draft again. */
     val quotes: List<JSONObject> = json.optJSONArray("quotes").objects()
     val files: List<JSONObject> = json.optJSONArray("files").objects()
-    /** The message that is written is to begin a new conversation (0.51). */
+    /** The message that is written is to begin a new conversation (0.52). */
     val anew: Boolean = json.optBoolean("anew")
     /** The field was emptied: words held for this chat are let go. */
     val empty get() = text.isEmpty() && quotes.isEmpty() && files.isEmpty() && !anew
@@ -314,7 +314,7 @@ class ChatHello internal constructor(internal val json: JSONObject) {
     val paths: Boolean = json.optBoolean("paths")
     /** Whether it finds words in all of the conversation (0.49). */
     val find: Boolean = json.optBoolean("find")
-    /** Whether it gives the pages that an agent drew into its answers (0.51). */
+    /** Whether it gives the pages that an agent drew into its answers (0.52). */
     val visuals: Boolean = json.optBoolean("visuals")
     /** Whether it tells what its agent does now ([ChatState.now]), and which list of that stands ([ChatState.todos]). */
     val tellsNow: Boolean = from(48)

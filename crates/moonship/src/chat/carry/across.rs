@@ -1,4 +1,4 @@
-//! A conversation goes on on another computer, with its code (0.51,
+//! A conversation goes on on another computer, with its code (0.52,
 //! ADR-0084): what its own program does for that on the computer it is on.
 //! It says what would go ([`Leaves::look`]), and packs that into three files
 //! ([`Leaves::pack`]): what is told of it, the conversation ([`parcel`]), and

@@ -1,4 +1,4 @@
-//! All of a chat goes on on another computer, with its code (0.51), from the
+//! All of a chat goes on on another computer, with its code (0.52), from the
 //! window: the computers in the chat's "…", the question before it goes, the
 //! line over the field while it is on its way, the window that goes along, and
 //! what its agent can do, which is to ask. The agent is `claude.pl` on both.

@@ -1,4 +1,4 @@
-//! The code of a conversation on its way to another computer (0.51): the
+//! The code of a conversation on its way to another computer (0.52): the
 //! commit it stands at with all before it, what is staged, and its files as
 //! they are, changed and new ones too, in one bundle, which Git writes there
 //! and checks here. On both ends it stands under names of Moonship's own

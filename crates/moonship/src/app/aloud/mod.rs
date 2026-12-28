@@ -1,4 +1,4 @@
-//! An answer read aloud (0.51), by the voices this computer has: nothing of
+//! An answer read aloud (0.52), by the voices this computer has: nothing of
 //! it is sent anywhere. One is read at a time in all of Moonship, sentence by
 //! sentence, each by a voice of its language. A system's voices are a
 //! [`Voice`]: they are given what is left to say, and tell which sentence they

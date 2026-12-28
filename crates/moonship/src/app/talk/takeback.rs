@@ -225,7 +225,7 @@ pub enum Answered {
     /// The files were taken back, or put back by an Undo: Changes is read
     /// again, as at a turn's end.
     Files,
-    /// All of it goes on in this Terminal, under another account (0.51).
+    /// All of it goes on in this Terminal, under another account (0.52).
     Carried(u32, String),
 }
 
