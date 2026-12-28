@@ -2006,23 +2006,27 @@ fn a_picture_pasted_on_the_card_goes_with_the_words_and_text_is_written_as_befor
     app.ask("commit Fix the login");
     app.ask(&format!("paste-picture {}", picture.display()));
     assert_eq!(card_files(&mut app), ["Pasted Picture 1.png"]);
-    app.ask("paste  and the logout");
-    assert_eq!(words(&mut app), "Fix the login and the logout");
+    // It has its place where one was writing, and text goes on behind it.
+    app.ask("paste and the logout");
+    assert_eq!(words(&mut app), "Fix the login [Pasted Picture 1.png] and the logout");
     assert_eq!(card_files(&mut app), ["Pasted Picture 1.png"]);
-    // A file copied in the Finder goes along, too, and not its name.
+    // A file copied in the Finder goes along, too, and not only its name.
     #[cfg(target_os = "macos")]
     {
         app.ask(&format!("paste-file {}", picture.display()));
-        assert_eq!((words(&mut app).as_str(), card_files(&mut app)), ("Fix the login and the logout", vec!["Pasted Picture 1.png".to_owned(), "shot.png".to_owned()]));
+        assert_eq!((words(&mut app).as_str(), card_files(&mut app)), ("Fix the login [Pasted Picture 1.png] and the logout [shot.png] ", vec!["Pasted Picture 1.png".to_owned(), "shot.png".to_owned()]));
     }
     app.ask(RETURN);
+    // The work is named by what was said, not by a picture that was pasted.
     until(|| app.row("local.Fix_the_login_and_the_logout").is_some_and(|row| row.front));
     let row = app.row("local.Fix_the_login_and_the_logout").unwrap();
-    // The picture as it was pasted, in a folder of the window's own.
-    until_written(&host, &row.terminal, "told Fix the login and the logout");
-    until_written(&host, &row.terminal, ".png");
+    // The picture as it was pasted, in a folder of the window's own, and which
+    // it is of two.
+    let told = if cfg!(target_os = "macos") { "Fix the login [picture 1, Pasted Picture 1.png] and the logout [picture 2, shot.png]" } else { "Fix the login [Pasted Picture 1.png] and the logout" };
+    until_written(&host, &row.terminal, &format!("told {told}"));
+    until_written(&host, &row.terminal, "/Pasted\\ Picture\\ 1.png");
     let screen = rows_of(&host, &row.terminal);
-    let (_, rest) = screen.split_once("toldFixtheloginandthelogout").unwrap();
+    let (_, rest) = screen.split_once(&format!("told{}", told.replace(' ', ""))).unwrap();
     let path = rest.split_inclusive(".png").next().unwrap().replace('\\', " ");
     assert!(path.ends_with("/Pasted Picture 1.png"), "{path}");
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&picture).unwrap());

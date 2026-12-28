@@ -9,6 +9,7 @@ use super::mentions::{self, Names, Shut};
 use super::named_on::{self, Search};
 use super::others::{self, Others};
 use super::pills::{Known, Opens, Paths};
+use super::placed::Placed;
 pub use super::menu::{Does, Menu, Row, Shows};
 #[cfg(test)]
 pub use super::menu::Sign;
@@ -101,7 +102,9 @@ pub struct Composer {
     others: std::rc::Rc<Others>,
     pub asks_others: bool,
     /// What is known of the names in its words, which are drawn as one.
-    known: std::rc::Rc<Known>,
+    pub(super) known: std::rc::Rc<Known>,
+    /// The files and quotes that were taken out of it, for Undo.
+    pub(super) placed: Placed,
     /// The agent's commands, once asked.
     pub commands: Option<Vec<Told>>,
     pub asked_commands: bool,
@@ -319,6 +322,7 @@ impl Composer {
             others: std::rc::Rc::default(),
             asks_others: false,
             known: std::rc::Rc::default(),
+            placed: Placed::default(),
             commands: None,
             asked_commands: false,
             disk,
@@ -445,6 +449,8 @@ impl Composer {
         self.files = draft.arr("files").iter().filter_map(File::there_of).collect();
         self.restore = draft.arr("files").iter().filter(|f| f.get("local").is_some()).cloned().collect();
         self.anew = draft.flag("anew");
+        self.forget_places();
+        self.find_places();
         if let Some(e) = draft.get("editing") {
             let before = e.get("before").cloned().unwrap_or_else(J::obj);
             self.editing = Some(Editing { id: e.str("id").map(str::to_owned), place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
@@ -454,6 +460,7 @@ impl Composer {
     /// Keeps the draft where it outlives the window, and says once over
     /// the field where it could not.
     pub fn keep(&mut self) -> Kept {
+        self.settle_places();
         let whole = self.whole().text();
         if whole == self.kept {
             return Kept::Yes;
@@ -602,6 +609,7 @@ impl Composer {
         self.files.extend(other.arr("files").iter().filter_map(File::there_of));
         self.restore.extend(other.arr("files").iter().filter(|f| f.get("local").is_some()).cloned());
         self.anew |= other.flag("anew");
+        self.find_places();
     }
 
     /// Puts other words in the field, the cursor at their end. A menu that
@@ -610,6 +618,7 @@ impl Composer {
     pub fn set(&mut self, text: &str) {
         self.bang = false;
         (self.menu, self.search) = (None, None);
+        self.no_step_forth();
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
@@ -646,6 +655,7 @@ impl Composer {
         self.files.clear();
         self.quotes.clear();
         self.restore.clear();
+        self.forget_places();
         self.editing = None;
         self.recall = None;
         (self.menu, self.shut) = (None, None);
@@ -653,9 +663,9 @@ impl Composer {
     }
 
     /// The words the message goes with: its quotes as quoted blocks, then
-    /// what was written.
+    /// what was written, where each says which one stands at its place.
     pub fn message(&self) -> String {
-        chips::message(&self.quotes, self.text())
+        chips::message(&self.quotes, &self.words_to_go())
     }
 
     /// What another part puts in the field: in place of what stands there,
@@ -670,8 +680,13 @@ impl Composer {
             let both = if now.is_empty() { fill.text.clone() } else { format!("{now}\n\n{}", fill.text) };
             self.set(&both);
         }
+        let before = self.quotes.len();
         self.quotes.extend(fill.quotes.iter().cloned());
         self.files.extend(fill.kept.iter().filter_map(File::there_of));
+        self.find_places();
+        if fill.text.is_empty() && !fill.over {
+            self.place_quotes(before);
+        }
         self.recall = None;
         self.menu = None;
         fill.local.clone()
@@ -829,7 +844,7 @@ impl Composer {
 
     /// How high the quotes and the files over the words are in the card.
     fn over_words(&self, width: f64) -> f64 {
-        let quotes = super::queue::quotes_height(&self.quotes);
+        let quotes = super::queue::quotes_height(&self.quotes_over());
         (if quotes > 0. { quotes + 9. } else { 0. }) + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. }
     }
 
@@ -1073,8 +1088,9 @@ impl Composer {
         p.fill(card, round, tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
         // Quotes over the files, the files over the field.
-        if !self.quotes.is_empty() {
-            let (boxes, h) = super::queue::paint_quotes(p, t, &self.quotes, card.x + px(12.), inner_y, card.width - px(24.), hover);
+        let quotes = self.quotes_over();
+        if !quotes.is_empty() {
+            let (boxes, h) = super::queue::paint_quotes(p, t, &quotes, card.x + px(12.), inner_y, card.width - px(24.), hover);
             hits.extend(boxes);
             inner_y += h + px(9.);
         }
@@ -1640,7 +1656,7 @@ mod tests {
         std::fs::write(disk("old").unwrap().sent(), r#"{"sent":[{"key":"k1","do":"send","draft":{"text":"on its way"}}]}"#).unwrap();
         let mut c = Composer::with_disk(disk("old"));
         c.set("half a thought");
-        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), ..Quote::default() });
         assert_eq!(c.keep(), Kept::Yes);
         assert!(c.moves(disk("new")));
         // All of it there, and nothing here.
@@ -1691,7 +1707,7 @@ mod tests {
         let disk = || DraftFiles::in_folder(&folder, "c0ffee");
         let mut c = Composer::with_disk(Some(disk()));
         c.set("first words");
-        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), ..Quote::default() });
         assert_eq!(c.keep(), Kept::Yes);
         // The draft alone cannot be written: its folder is a file.
         std::fs::write(folder.join("full"), "").unwrap();
@@ -1708,7 +1724,7 @@ mod tests {
     fn a_draft_with_quotes_and_files_comes_back_whole_and_a_message_quotes_first() {
         let mut c = Composer::new(None);
         c.set("Why does this fail?");
-        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: Some(String::new()) });
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: Some(String::new()), ..Quote::default() });
         let draft = c.draft();
         let mut back = Composer::new(None);
         back.take(&draft);

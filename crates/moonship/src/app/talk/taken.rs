@@ -2,8 +2,8 @@
 //! the field says so for a minute, or until the next message goes, and Undo
 //! there, or ⌘Z in the empty field, brings it back where it was (0.48).
 
-use super::chips;
 use super::queue::unquoted;
+use super::{chips, placed};
 use super::view::Talk;
 use crate::chat::js::J;
 use std::time::{Duration, Instant};
@@ -108,7 +108,7 @@ impl Talk {
     }
 
     /// When what Undo brings back was taken out: the last there is.
-    fn undone(&self) -> Option<Instant> {
+    pub(super) fn undone(&self) -> Option<Instant> {
         self.taken.iter().rfind(|taken| taken.key.is_none()).map(|taken| taken.since)
     }
 
@@ -140,7 +140,7 @@ impl Talk {
         // Each comes before what stands in the field.
         for Taken { message, .. } in field.into_iter().rev() {
             self.allow_again(message.str("access") == Some("edits"));
-            self.back_in_the_field(&message);
+            self.back_in_the_field(&placed::apart(&message));
         }
         for Taken { message, place, held, .. } in waiting {
             self.waits_again(&message, place, held);
@@ -161,7 +161,7 @@ impl Talk {
         // It is no message that goes: what else was taken out stays.
         let taken = std::mem::take(&mut self.taken);
         let key = self.ask(request);
-        self.keep_sent(key, J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec())));
+        self.keep_sent(key, placed::apart(&J::obj().with("text", message.str("text").unwrap_or_default()).with("files", J::Arr(message.arr("files").to_vec()))));
         self.taken = taken;
     }
 }

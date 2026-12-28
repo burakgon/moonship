@@ -1253,7 +1253,7 @@ impl Viewer {
         if to.chat {
             // A chat: a quote for each element, a chip that says which,
             // and its picture along as a file of this computer.
-            let quotes = elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), code: None }).collect();
+            let quotes = elements.iter().zip(&notes).map(|(element, note)| Quote { from: element.from(), text: element.quoted(note), ..Quote::default() }).collect();
             let local = elements.iter().map(|e| e.picture.clone()).filter(|p| !p.is_empty()).collect();
             self.talks.fill(&self.connection, to.terminal, Fill { quotes, local, ..Fill::default() });
             self.look_at(view, to.terminal);

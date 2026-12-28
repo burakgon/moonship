@@ -169,12 +169,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("moonship-once-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let mut talk = chat();
-        talk.composer.set("Look at these");
         let files = ["orbit.txt", "notes.txt"].map(|name| {
             std::fs::write(folder.join(name), "0123456789").unwrap();
             folder.join(name).to_string_lossy().into_owned()
         });
         talk.attach(&files);
+        talk.composer.set("Look at these");
         (talk, folder)
     }
 
@@ -232,7 +232,7 @@ mod tests {
         let changes: [Changes; 4] = [
             |talk| assert!(talk.composer.editor.insert(" first")),
             |talk| talk.dock_press(Press::Unfile(1)),
-            |talk| talk.composer.quotes.push(Quote { from: "Terminal 3".into(), text: "ok".into(), code: None }),
+            |talk| talk.composer.quotes.push(Quote { from: "Terminal 3".into(), text: "ok".into(), ..Quote::default() }),
             |talk| talk.dock_press(Press::DontSend),
         ];
         for (at, change) in changes.into_iter().enumerate() {

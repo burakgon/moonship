@@ -970,9 +970,11 @@ impl NewWorkspace {
         if let Some(aim) = &draft.aim {
             self.aim.again(aim);
         }
-        self.composer.set(&draft.words);
-        self.composer.files = draft.files.iter().filter_map(|path| self.file_of(path)).collect();
-        self.composer.menu = None;
+        let files: Vec<File> = draft.files.iter().filter_map(|path| self.file_of(path)).collect();
+        self.composer.clear();
+        self.composer.set(&talk::placed::unnumbered(&draft.words, files.iter().map(|file| file.name.as_str())));
+        self.composer.files = files;
+        self.composer.find_places();
         if std::mem::take(&mut self.by_hand) {
             self.take_projects();
         }
@@ -1281,7 +1283,7 @@ impl NewWorkspace {
         Order {
             begins: begins.map(|what| Box::new(Begins { what, key: String::new(), aim: self.aim.clone() })),
             source: self.source.clone().unwrap_or_default(),
-            words: self.composer.text().trim().to_owned(),
+            words: self.composer.words_to_go().trim().to_owned(),
             agent: self.agent.clone(),
             place: if self.branching() || !self.place.branches() { self.place.clone() } else { Place::Folder },
             task: self.takes_task() && (!self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty()),
@@ -1361,12 +1363,15 @@ impl NewWorkspace {
     }
 
     /// Takes pictures and files to go with the words, as a chat's composer
-    /// takes them; whether each could be. A folder is not one: its path is
-    /// written instead.
+    /// takes them, each at its place where words stand; whether each could
+    /// be. A folder is not one: its path is written instead.
     fn attach(&mut self, path: &str) -> bool {
         let Some(file) = self.file_of(path) else { return false };
         match attached::admit(&self.composer.files, &file) {
-            Ok(()) => self.composer.files.push(file),
+            Ok(()) => {
+                self.composer.files.push(file);
+                self.composer.place_file();
+            }
             Err(why) => self.says = Some((why, false)),
         }
         true
@@ -1999,7 +2004,8 @@ impl NewWorkspace {
     /// How long the first message is: in a Terminal, with the files' paths
     /// behind the words.
     fn task_length(&self) -> usize {
-        let words = self.composer.text().trim();
+        let words = self.composer.words_to_go();
+        let words = words.trim();
         if self.composer.files.is_empty() || self.chat && self.can_chat() { words.len() } else { super::starts::behind(words, &self.paths()).len() }
     }
 
@@ -2100,6 +2106,7 @@ impl NewWorkspace {
         let card = self.options;
         let outcome = self.input_page(view, event, world, room);
         self.go_on_from(view, world);
+        self.composer.settle_places();
         if files != self.composer.files.len() || before.2 != self.composer.editor.field.value {
             self.keep_in_view(world, room);
         }
@@ -2611,8 +2618,7 @@ impl NewWorkspace {
                 Outcome::Settings
             }
             Part::Unfile(at) => {
-                if at < self.composer.files.len() {
-                    self.composer.files.remove(at);
+                if self.composer.unfile(at).is_some() {
                     self.says = None;
                 }
                 self.hover = None;
@@ -2775,6 +2781,11 @@ impl NewWorkspace {
             return Outcome::Stay;
         }
         self.focus = Part::Words;
+        // A file that was taken off comes back by ⌘Z too, in its turn.
+        let undoes = talk::primary(key) && key.modifiers & modifiers::OPTION == 0 && !key.composing && key.base.eq_ignore_ascii_case("z");
+        if undoes && self.composer.step_things(key.modifiers & modifiers::SHIFT != 0) {
+            return Outcome::Stay;
+        }
         let before = self.composer.editor.field.value.len();
         {
             let (scale, _size) = talk::grown(scale);
@@ -4039,7 +4050,7 @@ mod tests {
     fn files_wait_for_an_agent_to_go_to_and_count_in_the_first_message() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into()];
-        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None };
+        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None };
         card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
         assert!(!ready(&card));

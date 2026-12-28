@@ -88,7 +88,7 @@ impl Viewer {
             }
             Ask::Add { terminal, chat, text } => match self.talks.terminal_of_chat(&self.connection, &chat) {
                 Some(main) => {
-                    self.talks.fill(&self.connection, main, Fill::quote(Quote { from: "Side question".into(), text, code: None }));
+                    self.talks.fill(&self.connection, main, Fill::quote(Quote { from: "Side question".into(), text, ..Quote::default() }));
                     self.look_at(view, main);
                 }
                 None => self.talks.takeback_refused(&self.connection, terminal, "The chat this was asked beside is not open in this window."),

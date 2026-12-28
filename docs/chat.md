@@ -1734,6 +1734,11 @@ are refused: a client that lets a person change what waits takes it back with `d
          ("> " lines) whose first line says in bold where it is from, code fenced inside it, then the person's words.
          FILE: as an item's `files`: {"name","type","bytes","path","w"?,"h"?}, files on this computer; "pasted":412 (its
          lines) for a long paste kept as a file, which a client may show as words again
+         Both may have "mark" (0.52), "[parser.rs, lines 12 to 30]" or "[photo.jpg]": these very words stand in `text`, at
+         the place it belongs to. A client that knows them draws them as one thing with its name, another shows the words;
+         where they are gone from `text`, the quote or the file goes along as one without. In the message a quote says its
+         mark before where it is from ("> **[parser.rs, lines 12 to 30]: src/parser.rs:12-30**"), and where several pictures
+         go each mark says which it is, as the agent is given them without their names: "[picture 2, after.png]"
     {"key","do":"take","text":"and the tests"}                       (0.49, where `unsent` says "take") these words stand in
                                                                      a client's field now: they go out of the Terminal's own
                                                                      prompt. Where others stand there by then, an error, and

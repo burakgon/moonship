@@ -81,6 +81,8 @@ pub(super) struct Editor {
     undo: Vec<TextField>,
     redo: Vec<TextField>,
     run: Run,
+    /// How many changes there were, but for those taken back or done again.
+    changes: u64,
     look: Look,
     /// When Tab or Shift+Tab last moved something in the text.
     stepped: Option<std::time::Instant>,
@@ -235,6 +237,7 @@ impl Editor {
             undo: vec![],
             redo: vec![],
             run: Run::default(),
+            changes: 0,
             look: MESSAGE,
             stepped: None,
             closed: None,
@@ -438,6 +441,7 @@ impl Editor {
         if before.value == self.field.value {
             return;
         }
+        self.changes += 1;
         self.redo.clear();
         if self.run.goes_on(cut.start, &before.value[cut], new) && !self.undo.is_empty() {
             return;
@@ -450,6 +454,15 @@ impl Editor {
     /// How many changes Undo can take back.
     pub fn undoable(&self) -> usize {
         self.undo.len()
+    }
+    /// How many there were in all: the same as long as nothing new is written,
+    /// however much is taken back and done again.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+    /// What is written next is taken back by an Undo of its own.
+    pub fn apart(&mut self) {
+        self.run.end();
     }
     /// Takes back the last change, or does again the last taken back.
     pub fn undo(&mut self, redo: bool) {

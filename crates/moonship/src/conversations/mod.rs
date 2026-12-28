@@ -465,13 +465,14 @@ impl Conversation {
     }
 }
 
-/// A person's words as a title: their first line that has any, without
-/// control characters and marks that turn text around, blanks made one, and
-/// at most `TITLE` characters, never cutting a character that is drawn as
-/// one.
+/// A person's words as a title: their first line that has any, behind what
+/// they quote where something is, without control characters and marks that
+/// turn text around, blanks made one, and at most `TITLE` characters, never
+/// cutting a character that is drawn as one.
 pub fn titled(text: &str) -> Option<String> {
-    let line = text.split(['\r', '\n', '\u{2028}', '\u{2029}']).find(|line| !line.trim().is_empty())?;
-    let shown: String = line.chars().filter(|&c| !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
+    let lines = || text.split(['\r', '\n', '\u{2028}', '\u{2029}']).filter(|line| !line.trim().is_empty());
+    let line = lines().find(|line| !line.starts_with('>')).or_else(|| lines().next())?;
+    let shown: String = crate::projects::unplaced(line).chars().filter(|&c| !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
     let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut title = String::new();
     let mut count = 0;

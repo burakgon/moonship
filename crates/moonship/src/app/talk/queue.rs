@@ -721,10 +721,10 @@ fn quote_width(quote: &Quote) -> f64 {
 }
 
 /// Which quotes share each row in `room` points.
-fn quote_rows(quotes: &[Quote], room: f64) -> Vec<std::ops::Range<usize>> {
+fn quote_rows(quotes: &[(usize, &Quote)], room: f64) -> Vec<std::ops::Range<usize>> {
     let mut rows = vec![];
     let (mut start, mut used) = (0, 0.);
-    for (n, quote) in quotes.iter().enumerate() {
+    for (n, (_, quote)) in quotes.iter().enumerate() {
         let w = quote_width(quote).min(room);
         if n > start && used + 7. + w > room {
             rows.push(start..n);
@@ -738,8 +738,9 @@ fn quote_rows(quotes: &[Quote], room: f64) -> Vec<std::ops::Range<usize>> {
     rows
 }
 
-/// How high the quotes over a field are, in points; none take nothing.
-pub fn quotes_height(quotes: &[Quote]) -> f64 {
+/// How high the quotes over a field are, in points; none take nothing. With
+/// each comes where it is among all that go with the message.
+pub fn quotes_height(quotes: &[(usize, &Quote)]) -> f64 {
     // Laid out for the column's least; a wider one has fewer rows, which
     // the field takes.
     let rows = quote_rows(quotes, super::view::COLUMN - 24.).len() as f64;
@@ -748,7 +749,7 @@ pub fn quotes_height(quotes: &[Quote]) -> f64 {
 
 /// Draws the quotes from `x` and `y` in `width` pixels: what can be
 /// pressed, and how high they are, in pixels.
-pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, y: i32, width: i32, hover: Option<&Press>) -> (Vec<(Press, Rect)>, i32) {
+pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[(usize, &Quote)], x: i32, y: i32, width: i32, hover: Option<&Press>) -> (Vec<(Press, Rect)>, i32) {
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
     let c = &t.chrome;
@@ -757,8 +758,7 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
     let mut top = y;
     for range in &rows {
         let mut at = x;
-        for n in range.clone() {
-            let Some(quote) = quotes.get(n) else { continue };
+        for &(n, quote) in &quotes[range.clone()] {
             let w = px(quote_width(quote)).min(x + width - at);
             let r = Rect { x: at, y: top, width: w, height: px(QUOTE) };
             let lit = crate::app::look::lit(r, hover == Some(&Press::Quoted(n)));

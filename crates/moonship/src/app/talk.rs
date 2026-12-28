@@ -66,6 +66,7 @@ mod paths;
 mod pace;
 pub(crate) mod pills;
 mod place;
+pub(crate) mod placed;
 mod plan_lines;
 mod plan_notes;
 mod planning;
@@ -101,7 +102,7 @@ mod work;
 mod writing;
 pub(crate) mod panels;
 
-pub(super) use sending::{held_in, key_named, key_signed, send_held, send_key, send_with, sends, set_send_with};
+pub(super) use sending::{held_in, key_named, key_signed, primary, send_held, send_key, send_with, sends, set_send_with};
 #[cfg(test)]
 pub(super) use sending::ByCommandReturn;
 #[cfg(test)]

@@ -7,6 +7,7 @@ use super::asking::CLICK;
 use super::chips::{self, Fill, Parked};
 use super::mentions::{self, Names};
 use super::panel::{self, Panel};
+use super::placed;
 use super::composer::{Composer, Does, Dock, Drag, Editing, File, Kept, Naming, Press, Shown};
 use super::sending;
 use super::slash::{self, Facts, Run};
@@ -541,8 +542,10 @@ impl Talk {
         if self.own_field().is_none() && !self.fieldless() {
             super::pills::describe(&self.composer.editor, self.dock.field, out);
         }
+        let over: Vec<usize> = self.composer.quotes_over().into_iter().map(|(n, _)| n).collect();
         for (n, quote) in self.composer.quotes.iter().enumerate() {
-            let _ = writeln!(out, "write-quote {} {n} 0 0 0 {} | {} lines", self.terminal, quote.from, quote.lines());
+            let place = if over.contains(&n) { "" } else { ", in the words" };
+            let _ = writeln!(out, "write-quote {} {n} 0 0 0 {} | {} lines{place}", self.terminal, quote.from, quote.lines());
         }
         if let Some(editing) = &self.composer.editing {
             let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
@@ -835,12 +838,25 @@ impl Talk {
         }
     }
 
-    /// Puts files with the next message, and sends them on their way.
+    /// Puts files with the next message, and sends them on their way. Where
+    /// words stand already each has its place among them, at the caret.
     pub fn attach(&mut self, paths: &[String]) {
+        self.attach_all(paths, true);
+        self.composer.recall = None;
+        self.follow_menu();
+        self.composer.keep();
+        self.say_draft(false);
+    }
+
+    fn attach_all(&mut self, paths: &[String], placed: bool) {
         let helper = self.helper();
         for path in paths {
             match File::of(path) {
-                Some(file) if !helper => self.attach_file(file),
+                Some(file) if !helper => {
+                    if self.attach_file(file) && placed {
+                        self.composer.place_file();
+                    }
+                }
                 file => self.attach_no_file(path, file.is_some()),
             }
         }
@@ -880,16 +896,18 @@ impl Talk {
         }
     }
 
-    pub(super) fn attach_file(&mut self, mut file: File) {
+    /// Puts a file last of those that go with the message; whether it can go.
+    pub(super) fn attach_file(&mut self, mut file: File) -> bool {
         if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
             self.composer.warning = Some(why);
-            return;
+            return false;
         }
         let waits = file.begins_jpeg(Some(&self.waker));
         self.composer.files.push(file);
         if !waits {
             self.say_file(self.composer.files.len() - 1);
         }
+        true
     }
 
     /// Tells the chat's program that file `at` of the field comes.
@@ -898,6 +916,16 @@ impl Talk {
         let key = self.ask(J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes));
         if let Some(file) = self.composer.files.get_mut(at) {
             file.asking = Some(key);
+        }
+    }
+
+    /// Sends a file on its way anew that Undo brought back before all of it
+    /// was there: what was told of it meanwhile found nobody.
+    fn say_unsent(&mut self) {
+        if self.composer.unsent_again() {
+            let unsaid = |file: &File| !file.there && file.id.is_none() && file.asking.is_none() && file.failed.is_none() && !file.jpeg_comes();
+            let unsaid: Vec<usize> = (0..self.composer.files.len()).filter(|&at| unsaid(&self.composer.files[at])).collect();
+            unsaid.into_iter().for_each(|at| self.say_file(at));
         }
     }
 
@@ -930,8 +958,10 @@ impl Talk {
                 file.pasted = Some(lines.max(0.) as usize);
                 file.name = kept.str("name").filter(|n| n.ends_with(".txt")).map_or_else(|| format!("{}.txt", chips::PASTED), str::to_owned);
             }
+            file.mark = placed::told(&kept);
             self.attach_file(file);
         }
+        self.composer.find_places();
     }
 
     /// A paste too long for the field goes as a file of its own.
@@ -941,7 +971,9 @@ impl Talk {
         file.pasted = Some(text.lines().count().max(1));
         file.name = format!("{}.txt", chips::PASTED);
         file.kind = "text/plain".into();
-        self.attach_file(file);
+        if self.attach_file(file) {
+            self.composer.place_file();
+        }
         true
     }
 
@@ -1307,7 +1339,7 @@ impl Talk {
         }
         let Some(item) = self.conv.get(id) else { return };
         let (back, edits) = (J::obj().with("text", item.str("text")).with("files", J::Arr(chips::files_told(&item.j))), item.str("access") == "edits");
-        self.ask(J::obj().with("do", "drop").with("id", id).with("back", back));
+        self.ask(J::obj().with("do", "drop").with("id", id).with("back", placed::apart(&back)));
         self.allow_again(edits);
     }
 
@@ -1318,10 +1350,12 @@ impl Talk {
         let text: Vec<&str> = [back.str("text").unwrap_or_default(), draft.str("text").unwrap_or_default()].into_iter().map(str::trim_end).filter(|t| !t.trim().is_empty()).collect();
         let files: Vec<J> = back.arr("files").iter().chain(draft.arr("files")).cloned().collect();
         let mut merged = J::obj().with("text", text.join("\n\n")).with("files", J::Arr(files));
-        for more in ["quotes", "anew"] {
-            if let Some(more_of) = draft.get(more) {
-                merged.set(more, more_of.clone());
-            }
+        let quotes: Vec<J> = back.arr("quotes").iter().chain(draft.arr("quotes")).cloned().collect();
+        if !quotes.is_empty() {
+            merged.set("quotes", J::Arr(quotes));
+        }
+        if let Some(anew) = draft.get("anew") {
+            merged.set("anew", anew.clone());
         }
         self.composer.take(&merged);
         self.no_answer();
@@ -1396,7 +1430,7 @@ impl Talk {
             }
             let place = self.queued().iter().position(|(q, _)| q == id).unwrap_or(0);
             self.composer.clear();
-            self.composer.take(&message);
+            self.composer.take(&placed::apart(&message));
             self.composer.editing = Some(Editing { id: Some(id.to_owned()), place, before, dropping: None, was: Some(message) });
             self.change_on();
         } else if self.can("move") || self.helper() {
@@ -1411,7 +1445,7 @@ impl Talk {
                 message.set("held", true);
             }
             self.composer.clear();
-            self.composer.take(&message);
+            self.composer.take(&placed::apart(&message));
             self.composer.editing = Some(Editing { id: None, place, before, dropping: Some(key), was: Some(message) });
         } else {
             self.composer.clear();
@@ -1459,7 +1493,7 @@ impl Talk {
         self.allow_again(false);
         let as_it_was = was.is_none_or(|was| {
             let files = was.arr("files").iter().filter_map(File::there_of).count();
-            self.composer.text() == was.str("text").unwrap_or_default() && self.composer.files.len() == files && self.composer.quotes.is_empty()
+            self.composer.message() == was.str("text").unwrap_or_default() && self.composer.files.len() == files
         });
         if as_it_was {
             self.composer.take(&before);
@@ -1655,10 +1689,18 @@ impl Talk {
                 }
                 _ => {}
             }
-            // ⌘Z in the empty field is the Undo that stands over it.
-            if primary && !shift && !option && key.base.eq_ignore_ascii_case("z") && self.undo_by_key() {
-                self.undo();
-                return true;
+            // ⌘Z in the empty field is the Undo that stands over it. A file
+            // or a quote that was taken off comes back by it too: whichever
+            // went last is the first.
+            if primary && !option && key.base.eq_ignore_ascii_case("z") {
+                if !shift && self.undo_by_key() && self.undone() >= self.composer.off_since() {
+                    self.undo();
+                    return true;
+                }
+                if self.composer.step_things(shift) {
+                    self.after_edit();
+                    return true;
+                }
             }
             // ⌘S puts the draft aside in the project's list.
             if primary && !shift && !option && key.base.eq_ignore_ascii_case("s") {
@@ -1798,6 +1840,7 @@ impl Talk {
         }
         self.follow_menu();
         self.composer.keep();
+        self.say_unsent();
         self.say_draft(false);
     }
 
@@ -1929,6 +1972,7 @@ impl Talk {
             self.composer.take(&theirs);
             self.no_answer();
             self.composer.files.splice(0..0, local);
+            self.composer.find_places();
             self.composer.synced = Some(text);
             self.composer.keep();
             self.composer.unsaid = None;
@@ -2047,7 +2091,8 @@ impl Talk {
             text.push_str("\n…");
         }
         let from = if item.kind == "user" { "You".to_owned() } else { self.conv.agent_name().to_owned() };
-        self.fill(&Fill::quote(chips::Quote { from, text, code: None }));
+        // The whole message is about it: it stands over the words.
+        self.fill(&Fill { over: true, ..Fill::quote(chips::Quote { from, text, ..chips::Quote::default() }) });
     }
 
     /// What another part puts in the field. In place of what stands there
@@ -2063,6 +2108,8 @@ impl Talk {
         // Quotes go as far as the chat's program keeps them with a draft;
         // one past that goes as a file of its own, as a long paste does.
         let mut fill = fill.clone();
+        let names = fill.local.iter().filter_map(|path| std::path::Path::new(path).file_name()?.to_str());
+        fill.text = placed::unnumbered(&fill.text, names);
         let held: usize = if fill.replace { 0 } else { self.composer.quotes.iter().map(|q| q.text.len()).sum() };
         let mut room = crate::chat::TEXT_MAX.saturating_sub(held);
         let mut filed = Vec::new();
@@ -2077,7 +2124,8 @@ impl Talk {
         });
         let local = self.composer.fill(&fill);
         self.no_answer();
-        self.attach(&local);
+        self.attach_all(&local, fill.text.is_empty() && !fill.over);
+        self.composer.find_places();
         for quote in &filed {
             self.attach_quote(quote);
         }
@@ -2273,7 +2321,7 @@ impl Talk {
                     if self.own_field().is_some() && !self.writing_own() {
                         self.write_own();
                     }
-                    self.thing_pressed = self.thing_at(m.x, m.y, scale).filter(|_| m.clicks == 1 && m.modifiers & modifiers::SHIFT == 0);
+                    self.thing_pressed = self.thing_at(m.x, m.y, scale).filter(|_| m.clicks == 1 && m.modifiers & modifiers::SHIFT == 0).map(|thing| (thing, self.composer.editor.field.cursor));
                     self.field().mouse(m, place, scale);
                     self.pressed_elsewhere();
                     self.dock_pressed = None;
@@ -2303,10 +2351,14 @@ impl Talk {
                 if self.field().field.dragging {
                     self.field().mouse(m, place, scale);
                     self.pressed_elsewhere();
-                    // Pressed and let go on one thing, with nothing chosen.
-                    if let Some(thing) = self.thing_pressed.take().filter(|_| self.composer.editor.field.selection().is_none())
+                    // Pressed and let go on one thing, with nothing chosen: it
+                    // opens, and one writes on where one was.
+                    if let Some((thing, caret)) = self.thing_pressed.take().filter(|_| self.composer.editor.field.selection().is_none())
                         && self.thing_at(m.x, m.y, scale).as_ref() == Some(&thing)
                     {
+                        if self.opens_thing(&thing) {
+                            self.composer.editor.field.set_cursor(caret, false);
+                        }
                         self.open_thing(&thing);
                     }
                     return true;
@@ -2395,12 +2447,13 @@ impl Talk {
             }
             Press::SendAll => self.send_all(),
             Press::Unfile(n) => {
-                if n < self.composer.files.len() {
+                if let Some(file) = self.composer.unfile(n) {
                     // What was said of it goes with it.
-                    if self.composer.files.remove(n).failed.is_some() {
+                    if file.failed.is_some() {
                         self.composer.warning = None;
                     }
                     self.composer.keep();
+                    self.say_draft(false);
                 }
             }
             Press::MarkUp(n) => self.mark_up_file(n),
@@ -2414,16 +2467,14 @@ impl Talk {
                 self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
             }
             Press::Unquote(n) => {
-                if n < self.composer.quotes.len() {
-                    self.composer.quotes.remove(n);
+                if self.composer.unquote(n).is_some() {
                     self.composer.keep();
                     self.say_draft(false);
                 }
             }
             Press::Quoted(n) => {
-                let lines = vec![("Edit as Words".to_owned(), false, format!("quote-words:{n}")), (String::new(), false, String::new()), ("Remove".to_owned(), false, format!("unquote:{n}"))];
                 let under = self.hit_place(&Press::Quoted(n));
-                self.wants.push(Want::Pick(self.terminal, lines, Some(under)));
+                self.wants.push(Want::Pick(self.terminal, chips::quote_menu(n), Some(under)));
             }
             Press::Menu(n) => {
                 if let Some(menu) = &mut self.composer.menu {
@@ -2538,10 +2589,10 @@ impl Talk {
                 let Some(file) = self.composer.files.get(n).filter(|f| f.pasted_here()) else { return };
                 match std::fs::read_to_string(&file.path) {
                     // The file stays where the field has no room for it.
-                    Ok(words) if !self.composer.editor.insert(&words) => self.composer.warning = Some("A message says at most 1 MB.".into()),
+                    Ok(words) if !self.composer.file_as_words(n, &words) => self.composer.warning = Some("A message says at most 1 MB.".into()),
                     Ok(_) => {
-                        self.composer.files.remove(n);
                         self.composer.keep();
+                        self.say_draft(false);
                     }
                     Err(_) => self.composer.warning = Some("The pasted text is no longer there.".into()),
                 }

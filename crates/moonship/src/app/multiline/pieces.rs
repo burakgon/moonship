@@ -27,6 +27,11 @@ pub enum Sort {
     /// An agent that can be asked, by its mark.
     Agent(Icon),
     Computer,
+    /// What goes with the message and has its place here: a picture, what was
+    /// quoted, and lines of a Terminal.
+    Picture,
+    Quote,
+    Terminal,
 }
 
 /// A thing in the words.
@@ -73,15 +78,20 @@ impl Sort {
             Sort::Skill => return None,
             Sort::Talk(icon) | Sort::Agent(icon) => icon,
             Sort::Computer => Icon::Monitor,
+            Sort::Picture => Icon::Picture,
+            Sort::Quote => Icon::Reply,
+            Sort::Terminal => Icon::Prompt,
         })
     }
 
     fn color(self) -> Rgb {
         match self {
-            Sort::File | Sort::Folder => [0x00, 0x96, 0xaf],
+            Sort::File | Sort::Folder | Sort::Picture => [0x00, 0x96, 0xaf],
             Sort::Skill => [0xb2, 0x61, 0xbe],
             Sort::Talk(_) | Sort::Agent(_) => [0x00, 0x9c, 0x96],
             Sort::Computer => [0x3f, 0x9a, 0x4f],
+            Sort::Quote => [0x8a, 0x70, 0xdd],
+            Sort::Terminal => [0x00, 0x9f, 0x6e],
         }
     }
 }
@@ -265,9 +275,10 @@ impl Told {
             if !same {
                 self.all = names.pieces(text);
             }
+            // What is in brackets was put there whole.
             let written = |piece: &Piece| {
                 let ends = text[piece.at.end..].find(char::is_whitespace).map_or(text.len(), |blank| piece.at.end + blank);
-                piece.at.start < caret && caret <= ends && !self.was(piece, text)
+                piece.at.start < caret && caret <= ends && !text[piece.at.start..].starts_with('[') && !self.was(piece, text)
             };
             let pieces: Vec<Piece> = self.all.iter().filter(|piece| !written(piece)).cloned().collect();
             self.tell(pieces, text);

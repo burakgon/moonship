@@ -2,7 +2,7 @@
 //! project. Allow room for a number in both the Sidebar and Git's slug.
 pub(crate) fn first_line(task: &str) -> String {
     let line = task.split(['\r', '\n', '\u{2028}', '\u{2029}']).find(|s| !s.trim().is_empty()).unwrap_or("");
-    let text: String = line.chars().filter(|&c| {
+    let text: String = unplaced(line).chars().filter(|&c| {
         c.is_whitespace() || !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     }).collect();
     let mut title = String::new();
@@ -43,6 +43,49 @@ pub(crate) fn first_line(task: &str) -> String {
         title.truncate(title.trim_end_matches('.').len());
     }
     if title.chars().any(char::is_alphanumeric) { title } else { "Task".into() }
+}
+
+/// `line` as a name says it: a file or a quote that has its place among the
+/// words, "[login.rs, lines 12 to 30]", is there by its name alone, and one
+/// that was pasted, whose name says nothing, is left out.
+pub(crate) fn unplaced(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('[') {
+        return line.into();
+    }
+    let (mut out, mut rest) = (String::with_capacity(line.len()), line);
+    while let Some((before, after)) = rest.split_once('[') {
+        out.push_str(before);
+        // What is behind a link's words is no file of the message.
+        let place = after.split_once(']').filter(|(_, behind)| !behind.starts_with('('));
+        match place.and_then(|(words, behind)| Some((placed(words)?, behind))) {
+            Some((name, behind)) if name.starts_with("Pasted ") => {
+                let apart = out.is_empty() || out.ends_with(char::is_whitespace);
+                rest = if apart { behind.trim_start_matches(' ') } else { behind };
+            }
+            Some((name, behind)) => {
+                out.push_str(name);
+                rest = behind;
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.into()
+}
+
+/// The name of the file whose place in a message has these words, if they are
+/// that: "picture 2, before.png", "login.rs, lines 12 to 30", "notes.txt (2)".
+fn placed(words: &str) -> Option<&str> {
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let name = words.strip_prefix("picture ").and_then(|rest| rest.split_once(", ")).filter(|(n, _)| number(n)).map_or(words, |(_, name)| name);
+    let lines = name.rsplit_once(", line").filter(|(_, lines)| lines.trim_start_matches('s').split(" to ").all(|n| number(n.trim_start())));
+    let name = lines.map_or(name, |(name, _)| name);
+    let single = name.rsplit_once(" (").filter(|(_, n)| n.strip_suffix(')').is_some_and(number)).map_or(name, |(single, _)| single);
+    let kind = single.rsplit_once('.').is_some_and(|(stem, kind)| !stem.is_empty() && kind.len() <= 8 && !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_alphanumeric()));
+    (kind || lines.is_some()).then_some(name)
 }
 
 /// What stands before something that is to come.
@@ -102,6 +145,12 @@ fn a_task_names_its_workspace_by_what_is_to_be_done() {
         ("Add tests:\n- one\n- two", "Add tests"),
         ("...", "Task"),
         ("(wip", "(wip"),
+        // What has its place among the words is there by its name.
+        ("Fix the login [Pasted Picture 1.png] and the logout", "Fix the login and the logout"),
+        ("Compare [picture 1, old.png] with [picture 2, new (2).png]", "Compare old.png with new (2).png"),
+        ("Why does [login.rs, lines 12 to 30] panic?", "Why does login.rs panic?"),
+        ("[wip] Read [a.md](b.md), [log.txt (2)]", "[wip] Read [a.md](b.md), log.txt (2)"),
+        ("[Pasted text.txt]", "Task"),
     ] {
         assert_eq!(first_line(task), name, "{task}");
     }

@@ -3,7 +3,9 @@
 //! skill after a "/", and a conversation as a message names it. The words are
 //! what the agent reads, and stay as they were written.
 
+use super::chips;
 use super::composer::Press;
+use super::placed::{Mark, Which};
 use super::slash::{self, Facts, Told};
 use super::view::{Talk, Want};
 use crate::agents::Agent;
@@ -74,15 +76,19 @@ pub enum Opens {
     /// The file that says what a command does.
     Said(String),
     Talk(Talked),
+    /// What goes with the message at this place, by the words of that.
+    Placed(String),
 }
 
 /// What is known, where a field stands, of what its words may name.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Known {
     paths: Option<Paths>,
     /// The whole path of the folder they are in.
     folder: String,
     commands: Vec<Command>,
+    /// The places of what goes with the message.
+    marks: Vec<Mark>,
     /// The names looked for among the files, and what each is.
     looked: RefCell<HashMap<String, Option<Sort>>>,
 }
@@ -99,7 +105,13 @@ impl Known {
             (None, None) => true,
             _ => false,
         };
-        (!same || before.folder != folder || before.commands != commands).then(|| Known { paths, folder: folder.to_owned(), commands, looked: RefCell::default() })
+        (!same || before.folder != folder || before.commands != commands).then(|| Known { paths, folder: folder.to_owned(), commands, marks: before.marks.clone(), looked: RefCell::default() })
+    }
+
+    /// The same with the places there are now of what goes with the message;
+    /// none where it has those already.
+    pub fn placed(&self, marks: Vec<Mark>) -> Option<Known> {
+        (self.marks != marks).then(|| Known { marks, ..self.clone() })
     }
 
     /// The file or folder of this name, by its way from the folder.
@@ -190,6 +202,7 @@ impl Known {
                 Some(if file.sort == Sort::Folder { Opens::Folder(file.way) } else { Opens::File(file.way, line) })
             }
             b'/' => Some(Opens::Said(self.command(words, true)?.file.clone()?)),
+            b'[' => Some(Opens::Placed(words.to_owned())),
             _ => Talked::read(words).map(Opens::Talk),
         }
     }
@@ -223,7 +236,7 @@ fn last(path: &str, parts: usize) -> &str {
 
 /// A name without the lines behind it, and those: `:12`, `:12-30`, `:12:5`,
 /// `#L12`, `#L12-30`, `#L12-L30`.
-fn with_lines(name: &str) -> (&str, &str) {
+pub(super) fn with_lines(name: &str) -> (&str, &str) {
     let of_a_line = |c: char| c.is_ascii_digit() || matches!(c, ':' | '-' | 'L' | '#');
     let from = name.trim_end_matches(of_a_line).len();
     let from = name[from..].find([':', '#']).map_or(name.len(), |at| from + at);
@@ -274,8 +287,9 @@ fn outside_ticks(text: &str, line: Range<usize>, words: &mut Vec<Range<usize>>) 
 
 /// Files of one name are called with the folder each is in too, as far as it
 /// takes to tell them apart.
-fn tell_apart(found: &mut [Piece]) {
-    let files: Vec<usize> = (0..found.len()).filter(|&n| matches!(found[n].sort, Sort::File | Sort::Folder)).take(TOLD_APART + 1).collect();
+fn tell_apart(found: &mut [Piece], text: &str) {
+    let named = |piece: &Piece| matches!(piece.sort, Sort::File | Sort::Folder) && text[piece.at.start..].starts_with('@');
+    let files: Vec<usize> = (0..found.len()).filter(|&n| named(&found[n])).take(TOLD_APART + 1).collect();
     if files.len() > TOLD_APART {
         return;
     }
@@ -290,14 +304,21 @@ fn tell_apart(found: &mut [Piece]) {
 
 impl Names for Known {
     fn pieces(&self, text: &str) -> Vec<Piece> {
-        const SIGNS: [char; 3] = ['@', '/', '“'];
+        const SIGNS: [char; 4] = ['@', '/', '“', '['];
         if text.len() > LONG || !text.contains(SIGNS) {
             return Vec::new();
         }
+        // Each has one place, also right behind a word.
+        let places: Vec<(usize, &Mark)> = self.marks.iter().filter_map(|mark| Some((text.find(&mark.words)?, mark))).collect();
         let mut found = Vec::new();
         for words in words_of(text) {
             let mut at = words.start;
             while let Some(sign) = text[at..words.end].find(SIGNS).map(|sign| at + sign) {
+                if let Some((_, mark)) = places.iter().find(|(place, mark)| *place == sign && sign + mark.words.len() <= words.end) {
+                    at = sign + mark.words.len();
+                    found.push(Piece { at: sign..at, sort: mark.sort, name: mark.name().to_owned(), whole: mark.whole.clone() });
+                    continue;
+                }
                 let begins = text[words.start..sign].chars().next_back().map_or(words.start == 0 || !text[..words.start].ends_with('`'), |before| before.is_whitespace() || OPENS.contains(&before));
                 match if begins { self.begins(text, sign, words.end) } else { None } {
                     Some(piece) => {
@@ -308,7 +329,7 @@ impl Names for Known {
                 }
             }
         }
-        tell_apart(&mut found);
+        tell_apart(&mut found, text);
         found
     }
 }
@@ -428,6 +449,9 @@ pub fn describe(editor: &Editor, field: Rect, out: &mut String) {
             Sort::Talk(_) => "talk",
             Sort::Agent(_) => "agent",
             Sort::Computer => "computer",
+            Sort::Picture => "picture",
+            Sort::Quote => "quote",
+            Sort::Terminal => "terminal",
         };
         let words = editor.field.value.get(thing.at.clone()).unwrap_or_default();
         let _ = writeln!(out, "field-thing {sort} {} {} {} {} {} | {words}", r.x, r.y, r.width, r.height, thing.name);
@@ -473,13 +497,30 @@ impl Talk {
     pub(super) fn opens_thing(&self, thing: &Piece) -> bool {
         match self.composer.opens(thing) {
             Some(Opens::Folder(_)) => !self.route.remote(),
+            Some(Opens::Placed(words)) => match self.composer.at_place(&words) {
+                Some(Which::File(n)) => self.press_of(n).is_some(),
+                which => which.is_some(),
+            },
             opens => opens.is_some(),
+        }
+    }
+
+    /// What a press on file `n` does, at its place in the words as at its
+    /// tile over them.
+    fn press_of(&self, n: usize) -> Option<Press> {
+        let file = self.composer.files.get(n)?;
+        match () {
+            () if file.failed.is_some() => Some(Press::TryFile(n)),
+            () if file.pasted.is_some() => Some(Press::Filed(n)),
+            () if file.picture() && !file.there => Some(Press::MarkUp(n)),
+            () => None,
         }
     }
 
     /// Opens what a thing in the field is: a file or a folder as one named in
     /// the conversation, a command by the file that says what it does.
     pub(super) fn open_thing(&mut self, thing: &Piece) {
+        let place = self.composer.editor.things_in(self.dock.field).into_iter().find(|(there, _)| there == thing).map_or(self.dock.field, |(_, place)| place);
         match self.composer.opens(thing) {
             Some(Opens::File(way, line)) => self.press_file(&way, line),
             Some(Opens::Folder(way)) if !self.route.remote() => {
@@ -487,10 +528,20 @@ impl Talk {
                 self.wants.push(Want::Show(whole));
             }
             Some(Opens::Said(file)) => self.press_file(&file, 1),
-            Some(Opens::Talk(talked)) => {
-                let place = self.composer.editor.things_in(self.dock.field).into_iter().find(|(there, _)| there == thing).map_or(self.dock.field, |(_, place)| place);
-                self.wants.push(Want::Talked(talked, place));
-            }
+            Some(Opens::Talk(talked)) => self.wants.push(Want::Talked(talked, place)),
+            Some(Opens::Placed(words)) => match self.composer.at_place(&words) {
+                Some(Which::Quote(n)) => self.wants.push(Want::Pick(self.terminal, chips::quote_menu(n), Some(place))),
+                Some(Which::File(n)) => match self.press_of(n) {
+                    // Its menu stands under the place, not under the tile.
+                    Some(Press::Filed(n)) => {
+                        let lines = chips::file_menu(&self.composer.files[n], n);
+                        self.wants.push(Want::Pick(self.terminal, lines, Some(place)));
+                    }
+                    Some(press) => self.dock_press(press),
+                    None => {}
+                },
+                None => {}
+            },
             Some(Opens::Folder(_)) | None => {}
         }
     }

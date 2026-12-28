@@ -55,6 +55,9 @@ pub struct File {
     /// The JPEG that goes in the place of a picture no model is shown as it
     /// is (0.48).
     pub jpeg: Option<Jpeg>,
+    /// The words of its place in the message, "[photo.jpg]", where it has one
+    /// there (0.52).
+    pub mark: Option<String>,
 }
 
 /// It is being made; or it was, and the file is it, where the person's own
@@ -69,7 +72,7 @@ impl File {
     pub fn of(path: &str) -> Option<File> {
         let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None })
+        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None })
     }
 
     /// A file on the chat's computer, as the `files` of a message or a draft
@@ -81,7 +84,7 @@ impl File {
         let name = j.str("name").map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
         let bytes = j.num("bytes").unwrap_or(0.).max(0.) as u64;
         let kind = j.str("type").map_or_else(|| kind_of(&name).to_owned(), str::to_owned);
-        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None, jpeg: None })
+        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: None, jpeg: None, mark: crate::app::talk::placed::told(j) })
     }
 
     /// How a draft keeps it: one of this computer by `local`, one on the
@@ -91,6 +94,9 @@ impl File {
         let mut j = crate::chat::js::J::obj().with(if self.there { "path" } else { "local" }, path).with("name", self.name.as_str()).with("type", self.kind.as_str()).with("bytes", self.bytes);
         if let Some(lines) = self.pasted {
             j.set("pasted", lines);
+        }
+        if let Some(mark) = &self.mark {
+            j.set("mark", mark.as_str());
         }
         j
     }
@@ -356,7 +362,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> File {
-        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None }
+        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None, jpeg: None, mark: None }
     }
 
     /// What another tells of a file on its computer: its name, its kind and

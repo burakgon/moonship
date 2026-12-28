@@ -51,7 +51,7 @@ pub(crate) use creation::{First, creation_slot, first_after, in_each, open_creat
 pub(crate) use deletion::{Facts, untouched};
 pub(crate) use shipping::{CHANGED, ONLY_HERE, TEXT, UNPUSHED, UNSURE};
 pub(crate) use look::branches as branches_said;
-pub(crate) use names::first_line;
+pub(crate) use names::{first_line, unplaced};
 pub(crate) use together::is_taken;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;

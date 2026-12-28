@@ -8,7 +8,7 @@ use crate::chat::js::J;
 use std::path::PathBuf;
 
 /// What was selected somewhere and goes with the next message.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Quote {
     /// Where it is from, as its chip says it: "src/render.rs:12-30",
     /// "Terminal 3", "github.com/rust-lang", "Claude Code's answer".
@@ -18,6 +18,9 @@ pub struct Quote {
     /// language of its fence where known ("rust", or "" for none); None
     /// for words.
     pub code: Option<String>,
+    /// The words of its place in the message, "[parser.rs, lines 12 to 30]",
+    /// where it has one there (0.52).
+    pub mark: Option<String>,
 }
 
 /// The quotes a message begins with, as the field sends them (`markdown`),
@@ -34,7 +37,7 @@ pub fn quoted(message: &str) -> Option<(Vec<Quote>, usize)> {
                 text.push('\n');
             } else {
                 let from = said.strip_prefix("**")?.strip_suffix("**")?.to_owned();
-                quotes.push(Quote { from, text: String::new(), code: None });
+                quotes.push(Quote { from, ..Quote::default() });
                 quoting = true;
             }
         } else if line.trim().is_empty() {
@@ -53,6 +56,14 @@ pub fn quoted(message: &str) -> Option<(Vec<Quote>, usize)> {
             lines = lines[1..lines.len() - 1].to_vec();
         }
         quote.text = lines.join("\n");
+        // Its place in the words, where it stands there.
+        let place = match quote.from.strip_prefix('[').and_then(|rest| rest.split_once("]: ")) {
+            Some((name, from)) => Some((format!("[{name}]"), from.to_owned())),
+            None => quote.from.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).map(|name| (quote.from.clone(), name.to_owned())),
+        };
+        if let Some((mark, from)) = place.filter(|(mark, _)| message[at..].contains(mark.as_str())) {
+            (quote.mark, quote.from) = (Some(mark), from);
+        }
     }
     (!quotes.is_empty() && at < message.len()).then_some((quotes, at))
 }
@@ -63,12 +74,15 @@ impl Quote {
         if let Some(code) = &self.code {
             j.set("code", code.as_str());
         }
+        if let Some(mark) = &self.mark {
+            j.set("mark", mark.as_str());
+        }
         j
     }
 
     pub fn of(j: &J) -> Option<Quote> {
         let text = j.str("text").filter(|t| !t.trim().is_empty())?.to_owned();
-        Some(Quote { from: j.str("from").unwrap_or_default().to_owned(), text, code: j.str("code").map(str::to_owned) })
+        Some(Quote { from: j.str("from").unwrap_or_default().to_owned(), text, code: j.str("code").map(str::to_owned), mark: super::placed::told(j) })
     }
 
     /// How many lines it has.
@@ -88,11 +102,18 @@ impl Quote {
     }
 
     /// The quote as Markdown, as the agent reads it: a quoted block whose
-    /// first line says where it is from, code fenced inside it.
+    /// first line says where it is from, after the words of its place in the
+    /// message where it has one, and code fenced inside it.
     pub fn markdown(&self) -> String {
         let mut out = String::new();
         if !self.from.is_empty() {
-            out.push_str(&format!("> **{}**\n", self.from.replace('\n', " ")));
+            let from = self.from.replace('\n', " ");
+            let from = match &self.mark {
+                Some(mark) if mark[1..mark.len() - 1] == from => mark.clone(),
+                Some(mark) => format!("{mark}: {from}"),
+                None => from,
+            };
+            out.push_str(&format!("> **{from}**\n"));
         }
         let body = self.text.trim_end_matches(['\n', '\r']);
         match &self.code {
@@ -164,6 +185,9 @@ pub struct Fill {
     pub local: Vec<String>,
     /// In place of what stands there, which is parked first; else after it.
     pub replace: bool,
+    /// Its quotes stand over the words, and have no place among them: as an
+    /// answer that the whole message is about.
+    pub over: bool,
 }
 
 impl Fill {
@@ -346,6 +370,11 @@ pub fn file_menu(file: &File, n: usize) -> Vec<(String, bool, String)> {
     }
     lines.push(("Remove".to_owned(), false, format!("unfile:{n}")));
     lines
+}
+
+/// What the menu of the message's quote `n` offers.
+pub fn quote_menu(n: usize) -> Vec<(String, bool, String)> {
+    vec![("Edit as Words".to_owned(), false, format!("quote-words:{n}")), (String::new(), false, String::new()), ("Remove".to_owned(), false, format!("unquote:{n}"))]
 }
 
 /// Whether a draft says nothing: no words but spaces, no quote, no file.
@@ -587,7 +616,7 @@ mod tests {
     #[test]
     fn only_a_paste_kept_on_this_computer_is_offered_to_be_read() {
         let offers = |there, pasted| {
-            let file = File { name: "Pasted text.txt".into(), kind: "text/plain".into(), bytes: 3, path: "/w/pasted.txt".into(), id: None, sent: 0, failed: None, asking: None, there, pasted, jpeg: None };
+            let file = File { name: "Pasted text.txt".into(), kind: "text/plain".into(), bytes: 3, path: "/w/pasted.txt".into(), id: None, sent: 0, failed: None, asking: None, there, pasted, jpeg: None, mark: None };
             file_menu(&file, 2).into_iter().map(|(words, _, key)| format!("{words} {key}")).collect::<Vec<_>>()
         };
         assert_eq!(offers(false, Some(40)), ["Read It read:2", "Paste as Words unpaste:2", " ", "Remove unfile:2"]);
@@ -598,10 +627,10 @@ mod tests {
 
     #[test]
     fn a_quote_goes_as_a_quoted_block_that_no_line_or_fence_of_its_own_can_leave() {
-        let code = Quote { from: "src/render.rs:12-13".into(), text: "let a = 1;\n```\nlet b = 2;\n".into(), code: Some("rust".into()) };
+        let code = Quote { from: "src/render.rs:12-13".into(), text: "let a = 1;\n```\nlet b = 2;\n".into(), code: Some("rust".into()), mark: None };
         assert_eq!(code.markdown(), "> **src/render.rs:12-13**\n> ````rust\n> let a = 1;\n> ```\n> let b = 2;\n> ````\n");
         // A paragraph separator is a line break too.
-        let words = Quote { from: "Claude Code's answer".into(), text: "One.\n\nTwo\u{2029}Three".into(), code: None };
+        let words = Quote { from: "Claude Code's answer".into(), text: "One.\n\nTwo\u{2029}Three".into(), ..Quote::default() };
         let read = Quote { text: "One.\n\nTwo\nThree".into(), ..words.clone() };
         assert_eq!(words.markdown(), "> **Claude Code's answer**\n>\n> One.\n>\n> Two\n> Three\n");
         assert_eq!(message(std::slice::from_ref(&words), "Why?"), format!("{}\nWhy?", words.markdown()));

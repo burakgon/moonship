@@ -512,6 +512,9 @@ fn a_title_is_one_line_of_at_most_120_characters_that_shows() {
     assert_eq!(titled(&long).map(|t| t.chars().count()), Some(119), "a cluster drawn as one is not cut");
     assert_eq!(titled(&"a".repeat(130)).map(|t| t.len()), Some(120));
     assert_eq!(titled(" \n\t "), None);
+    // Not by what the first message quotes, and a file in it by its name.
+    assert_eq!(titled("> **[a.rs, line 4]: src/a.rs:4**\n> let a = 1;\n\nWhy [a.rs, line 4], and [Pasted Picture 1.png]?").as_deref(), Some("Why a.rs, and ?"));
+    assert_eq!(titled("> **Terminal 2**\n> error").as_deref(), Some("> **Terminal 2**"));
 }
 
 #[test]

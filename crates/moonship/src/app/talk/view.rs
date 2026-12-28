@@ -355,7 +355,7 @@ pub struct Talk {
     pub(super) closed: Option<Instant>,
     pub(super) dock_hover: Option<super::composer::Press>,
     /// The thing in the field's words that was pressed.
-    pub(super) thing_pressed: Option<crate::app::multiline::pieces::Piece>,
+    pub(super) thing_pressed: Option<(crate::app::multiline::pieces::Piece, usize)>,
     pub(super) dock_pressed: Option<super::composer::Press>,
     /// When a key or a word was last typed in it.
     pub typed: Option<Instant>,

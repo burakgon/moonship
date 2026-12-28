@@ -774,16 +774,19 @@ impl Talk {
         file.kind = "image/png".into();
         let at = replaces.and_then(|was| self.composer.files.iter().position(|f| f.path == was && !f.there));
         let was = at.map(|at| self.composer.files.remove(at));
+        // It stands where that stood in the words, too.
+        file.mark = was.as_ref().and_then(|was| was.mark.clone());
         let before = self.composer.files.len();
-        self.attach_file(file);
+        let goes = self.attach_file(file);
         match (at, was) {
             // Refused: the one marked stays.
-            (Some(at), Some(was)) if self.composer.files.len() == before => self.composer.files.insert(at.min(before), was),
+            (Some(at), Some(was)) if !goes => self.composer.files.insert(at.min(before), was),
             (Some(at), _) => {
                 if let Some(new) = self.composer.files.pop() {
                     self.composer.files.insert(at.min(self.composer.files.len()), new);
                 }
             }
+            (None, _) if goes => self.composer.place_file(),
             _ => {}
         }
         self.composer.keep();

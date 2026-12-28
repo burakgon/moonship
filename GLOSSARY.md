@@ -275,7 +275,7 @@ A person's yes that Agents may start in a folder, asked before the first one doe
 _Avoid_: permission, approval (an Agent asks for that)
 
 **Quote**:
-A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from. Add to Chat makes one.
+A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from, and in the words where words stand there already. Add to Chat makes one.
 _Avoid_: reference, mention
 
 **Access**:

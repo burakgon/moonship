@@ -103,9 +103,9 @@ impl Viewer {
         };
         let found: Result<(Quote, u32), &str> = if let Some(changes) = &self.changes {
             let near = focus.unwrap_or(changes.home.terminal);
-            changes.chat_quote().map(|(from, text)| (Quote { from: named(near, &changes.home.folder, from), text, code: Some("diff".into()) }, near)).ok_or("Select lines of the diff to add them to a chat.")
+            changes.chat_quote().map(|(from, text)| (Quote { from: named(near, &changes.home.folder, from), text, code: Some("diff".into()), ..Quote::default() }, near)).ok_or("Select lines of the diff to add them to a chat.")
         } else if let Some(f) = self.files.as_ref().filter(|f| !f.terminal_focus) {
-            f.chat_quote().map(|(from, text, code)| (Quote { from: named(f.id, &f.folder, from), text, code: Some(code) }, f.id)).ok_or("Select something in the file to add it to a chat.")
+            f.chat_quote().map(|(from, text, code)| (Quote { from: named(f.id, &f.folder, from), text, code: Some(code), ..Quote::default() }, f.id)).ok_or("Select something in the file to add it to a chat.")
         } else if self.starting.writing() {
             Err("Select something to add it to a chat.")
         } else if let Some(key) = bar.browsers.selection() {
@@ -116,7 +116,7 @@ impl Viewer {
             }
         } else if let Some(id) = focus.filter(|&id| self.talks.covers(&self.connection, bar, id)) {
             let from = self.talks.state(&self.connection, id).and_then(|(agent, _)| agents::Agent::named(&agent)).map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned());
-            self.talks.selected(&self.connection, id).filter(|t| !t.trim().is_empty()).map(|text| (Quote { from, text, code: None }, id)).ok_or("Select words of the chat to quote them in its message.")
+            self.talks.selected(&self.connection, id).filter(|t| !t.trim().is_empty()).map(|text| (Quote { from, text, ..Quote::default() }, id)).ok_or("Select words of the chat to quote them in its message.")
         } else if let Some(id) = focus {
             let pane = self.panes.get(self.focused).filter(|pane| pane.id == id);
             if let Some(request) = pane.filter(|pane| !pane.selects_all()).and_then(Pane::selects_beyond) {
@@ -126,7 +126,7 @@ impl Viewer {
                 return;
             }
             let text = pane.and_then(Pane::selected).filter(|t| !t.trim().is_empty());
-            text.map(|text| (Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()) }, id)).ok_or("Select text in the Terminal to add it to a chat.")
+            text.map(|text| (Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()), ..Quote::default() }, id)).ok_or("Select text in the Terminal to add it to a chat.")
         } else {
             Err("Select something to add it to a chat.")
         };
@@ -151,7 +151,7 @@ impl Viewer {
         };
         match (text.filter(|text| !text.trim().is_empty()), &self.bar) {
             (Some(text), Some(bar)) => {
-                let quote = Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()) };
+                let quote = Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()), ..Quote::default() };
                 self.quote_in_chat(view, id, quote);
             }
             _ => self.tell_failure(view, "Select text in the Terminal to add it to a chat."),
@@ -250,7 +250,7 @@ impl Viewer {
                     return self.tell_failure(view, "Select words on the page to add them to a chat.");
                 }
                 let from = if address.is_empty() { part(2) } else { address };
-                self.quote_in_chat(view, near, Quote { from, text, code: None });
+                self.quote_in_chat(view, near, Quote { from, text, ..Quote::default() });
             }
             Err(why) => self.tell_failure(view, &why),
         }

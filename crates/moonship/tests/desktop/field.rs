@@ -396,6 +396,68 @@ fn a_file_in_the_words_is_one_thing_and_the_agent_reads_its_path() {
     until(|| things(&mut app).is_empty());
 }
 
+/// A picture, a file and a quote that come while words stand there have their
+/// place among them, each as one thing with its name. It goes with that, by
+/// Backspace as by the × of its tile, and one Undo has both back. The agent
+/// reads where each belongs, and of two pictures which one it is.
+#[test]
+fn a_picture_and_a_quote_have_their_place_in_the_words() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/README.md"), "One\nTwo\n").unwrap();
+    git(&host, &["init", "-q", "-b", "main"]);
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    let put = |app: &mut App, name: &str| {
+        let picture = host.0.join(name);
+        std::fs::write(&picture, vec![7u8; 900]).unwrap();
+        app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+    };
+    let [before, after] = ["picture before.png | [before.png]", "picture after.png | [after.png]"];
+    app.ask("commit Compare");
+    put(&mut app, "before.png");
+    until(|| things(&mut app) == [before]);
+    app.ask("commit with");
+    put(&mut app, "after.png");
+    let both = "Compare [before.png] with [after.png] ";
+    let stands = |app: &mut App, words: &str, files: &str| composer(app).split(" (on its way)").collect::<String>() == format!("{words}{files}");
+    until(|| stands(&mut app, both, " | files before.png, after.png"));
+    assert_eq!(things(&mut app), [before, after]);
+    // Over the blank behind it, and with one more over all of it.
+    for _ in 0..2 {
+        press(&mut app, 0x33, 0, [""; 3]);
+    }
+    until(|| stands(&mut app, "Compare [before.png] with ", " | files before.png"));
+    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    until(|| things(&mut app) == [before, after] && composer(&mut app).contains("| files before.png, after.png"));
+    app.click("talk-dock unfile-0");
+    until(|| stands(&mut app, "Compare with [after.png]", " | files after.png"));
+    press(&mut app, 0x06, COMMAND, ["z"; 3]);
+    until(|| things(&mut app) == [before, after] && composer(&mut app).contains("| files before.png, after.png"));
+    until(|| !app.scene().contains("(on its way)"));
+    // What is quoted stands where it is spoken of, and not over the words.
+    app.ask("commit  and see @README.md ");
+    until(|| things(&mut app).len() == 3);
+    app.click("field-thing file");
+    until(|| app.scene().lines().any(|line| line.starts_with("file-tab ") && line.contains("README.md")));
+    see(&mut app, "\nfile code ");
+    until(|| app.scene().lines().any(|line| line.starts_with("files-lines ")));
+    app.click("file code");
+    app.ask("select-all");
+    app.ask("command 160");
+    app.click(&format!("tab {id}"));
+    until(|| things(&mut app).last().is_some_and(|thing| thing == "quote README.md, lines 1 to 2 | [README.md, lines 1 to 2]"));
+    see(&mut app, " README.md:1-2 | 2 lines, in the words");
+    enter(&mut app, 0);
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    until(|| read().contains("Compare [picture 1, before.png] with [picture 2, after.png]"));
+    assert!(read().contains("> **[README.md, lines 1 to 2]: README.md:1-2**") && read().contains(" and see @README.md [README.md, lines 1 to 2]"), "{}", read());
+    until(|| things(&mut app).is_empty() && composer(&mut app).is_empty());
+}
+
 /// A conversation named in the words is one thing with its name. Pressed, it
 /// is looked for on its computer, and where it is no more that is said. The
 /// words of new work show what they name too.
@@ -513,7 +575,7 @@ fn a_message_goes_by_itself_once_its_file_got_there_after_all() {
     assert_eq!(written(&app.scene()).as_deref().map(|words| words.starts_with("Add these up")), Some(true));
     shut.to(0o700);
     app.click("talk-dock try-file-0");
-    until(|| said_so(&host, &id, "Add these up"));
+    until(|| said_so(&host, &id, "Add these up [numbers.txt] "));
     until(|| composer(&mut app).is_empty() && waits_for(&app.scene()).is_none());
 }
 
