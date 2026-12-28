@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -98,7 +99,7 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
             who = { if (!listens) WhoAnswers(room, opens = opens) },
             talk = { if (!listens && talker.there) TalkButton(talker) },
             listens = if (listens) ({ TalkStrip(talker) }) else null,
-            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.waits || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
+            act = { RoundAct(room, says, over, (listens || !says.empty) && room.writes && !room.ended, writing.stays || room.talk.sends) { act -> if (act == Act.Stop) room.stop() else does.send(says.now) } },
             pieces = writing.pieces) {
             ChatField(room, hints, proposed, if (card == null) message else hints.first(), focus, does, says, opensPieces(state, session, room), focused)
         }
@@ -142,7 +143,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     fun send(now: Boolean, after: Boolean = false) {
         // What is being said is part of it: it goes once the last words are there, and only then they are the answer to the card they were said for.
         if (room.asks.waits { send(now || !after && room.instead != null, after) }) return
-        if (writing.empty || writing.waits || !room.writes || room.ended) return
+        if (writing.empty && !writing.waits || writing.stays || !room.writes || room.ended) return
         if (writing.runs) return room.runLine()
         val command = if (writing.alone) room.ours(writing.draft) else null
         // The words stay: they may be meant as they are, with more to them.
@@ -206,7 +207,8 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** What a keyboard's keys do in the field: Return says it, with Ctrl or ⌘ after the turn, with Shift it begins a line. In an empty field
      * Return is for the card over it: it answers a question, and with Ctrl or ⌘ it allows; ← and → go to the question before, and on again. → and Tab
      * take what the agent proposes, as in its own prompt. ↑ in an empty field brings back what was said last. Esc closes the list over the field,
-     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said. */
+     * leaves a message that is being changed, folds a question to a line and opens it, and in an empty field stops the agent; before all that it throws away what is being said, and calls off
+     * what waits for its files to go. */
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val held = event.nativeKeyEvent.repeatCount > 0
@@ -234,6 +236,7 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             Key.Escape -> when {
                 held -> Unit
                 room.talk.busy -> room.talk.drop()
+                writing.held != null -> writing.stay()
                 offers != null -> writing.shut = Shut(offers.sought.from, writing.draft)
                 writing.editing != null -> writing.leave()
                 card.fold != null -> card.fold?.invoke()
@@ -259,7 +262,7 @@ private fun ChatField(room: ChatRoom, hints: List<String>, proposed: String?, na
     // What the keyboard writes is told as it is written; what is taken back with Ctrl-Z comes by no keyboard, and is seen here.
     LaunchedEffect(writing) { snapshotFlow { field.text.toString() }.collect { writing.typed(it) } }
     val keys by rememberUpdatedState(does)
-    CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
+    CopiesWords(pieces) { BasicTextField(field, Modifier.fillMaxWidth().alpha(if (writing.held == null) 1f else HELD).keepsFocus(field, asks = false, focus) {
         writes = it
         focused(it)
     }.onPreviewKeyEvent { keys.key(it) }

@@ -563,7 +563,7 @@ private fun StartField(page: NewWork, view: StartView, host: Computer?, press: (
             files = { if (sent == null && (draft.files.isNotEmpty() || draft.there.isNotEmpty() || draft.reading.isNotEmpty())) EnclosedRow("new-workspace-files") {
                 // Those that lie on the computer already, of a clone that did not come.
                 EnclosedThere(draft.there, draft::remove)
-                EnclosedFiles(draft.files, draft.reading, draft::remove) { looked = it }
+                EnclosedFiles(draft.files, draft.reading, draft::remove, draft::let) { looked = it }
             } },
             add = { if (talk.busy) TalkCancel(talk) else AddFiles(page.fleet, draft, enabled = sent == null && asks, talker) },
             talk = { if (sent == null && !talk.busy && talker.there) TalkButton(talker) },

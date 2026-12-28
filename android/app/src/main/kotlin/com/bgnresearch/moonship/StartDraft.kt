@@ -225,23 +225,35 @@ internal class StartDraft(
     /** The words were taken out of the field, by whichever way: those files that were missed for them are missed no more. */
     fun emptied() { if (field.text.isEmpty()) missing = emptyList() }
 
-    override fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) {
-        val one = ChatReadingFile(name, null)
+    override fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) = comes(ChatReadingFile(name) { one -> reads(one, failed) { read() } })
+
+    override fun fetch(failed: () -> Unit, read: suspend (named: (String) -> Unit) -> ChatFile) = comes(ChatReadingFile(null) { one -> reads(one, failed) { read { one.name = it } } })
+
+    private fun comes(one: ChatReadingFile) {
         reading.add(one)
-        scope.launch {
-            try {
-                val file = read()
-                files = files + file
-                missing = emptyList()
-                file.said?.let(::refused)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                failed()
-            } finally {
-                reading.remove(one)
-            }
+        one.begin()
+    }
+
+    private fun reads(one: ChatReadingFile, failed: () -> Unit, read: suspend () -> ChatFile) = scope.launch {
+        try {
+            val file = read()
+            files = files + file
+            missing = emptyList()
+            file.said?.let(::refused)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (never: NoFile) {
+            refused(never.message)
+        } catch (_: Exception) {
+            failed()
+        } finally {
+            reading.remove(one)
         }
+    }
+
+    override fun let(one: ChatReadingFile) {
+        one.end()
+        reading.remove(one)
     }
 
     fun remove(file: ChatFile) {

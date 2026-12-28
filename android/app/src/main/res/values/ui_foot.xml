@@ -40,6 +40,27 @@
     <string name="foot_quote">A quote</string>
     <string name="foot_remove">Remove %1$s</string>
     <string name="foot_as_file">%1$s goes as a file: no JPEG could be made of it.</string>
+    <!-- A file, and how large one may be: "film.mp4 is too large: at most 67 MB can go along." -->
+    <string name="foot_too_large">%1$s is too large: at most %2$s can go along.</string>
+    <!-- Under the name of a file that could not be read; a press reads it once more, which TalkBack says. -->
+    <string name="foot_unread">Not read</string>
+    <string name="foot_unread_again">Reads it once more</string>
+    <!-- Send was pressed while files of the message were still being read. -->
+    <plurals name="foot_held_all">
+        <item quantity="one">Goes by itself once its file is there.</item>
+        <item quantity="other">Goes by itself once its %d files are there.</item>
+    </plurals>
+    <plurals name="foot_held_more">
+        <item quantity="one">Goes by itself once one more file is there.</item>
+        <item quantity="other">Goes by itself once %d more files are there.</item>
+    </plurals>
+    <string name="foot_held_not">Don’t Send</string>
+    <!-- Which file it was that could not be read, and how many more. -->
+    <string name="foot_held_unread">%1$s could not be read.</string>
+    <plurals name="foot_held_unread_more">
+        <item quantity="one">%2$s and one more file could not be read.</item>
+        <item quantity="other">%2$s and %1$d more files could not be read.</item>
+    </plurals>
     <string name="foot_no_camera">Moonship may not use the camera. Allow it in the phone’s settings.</string>
     <string name="foot_no_app">No app on this phone can do that.</string>
     <string name="foot_ended">The conversation ended in its Terminal.</string>

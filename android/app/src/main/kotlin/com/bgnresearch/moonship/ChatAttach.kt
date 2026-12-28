@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.OneRow
 import com.bgnresearch.moonship.kit.TurningRing
@@ -57,6 +60,7 @@ import com.bgnresearch.moonship.kit.fades
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -73,9 +77,34 @@ internal interface TakesFiles {
     fun insert(words: String)
     /** A file for the words that stand there now, once it is read. */
     fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile)
+    /** One that another app has: what it is called is there before it is. Where it cannot be read it stays beside the words to be read once more, or is [failed]. */
+    fun fetch(failed: () -> Unit, read: suspend (named: (String) -> Unit) -> ChatFile)
+    /** One that is not here yet is not wanted any more. */
+    fun let(one: ChatReadingFile)
     /** Whether another one can go along. */
     val takesMore: Boolean get() = true
 }
+
+/** A file that is being read for a message, or could not be ([failed]): then it is read once more ([again]) or let go. [of] is the waiting message being changed as it was chosen, by its
+ * key, and [card] the question it is an answer to. */
+@Stable
+internal class ChatReadingFile(name: String?, of: String? = null, val card: String? = null, private val reads: (ChatReadingFile) -> Job) {
+    var name by mutableStateOf(name)
+    var of by mutableStateOf(of)
+    var failed by mutableStateOf(false)
+    private var job: Job? = null
+
+    fun begin() { job = reads(this) }
+    fun again() {
+        if (!failed) return
+        failed = false
+        begin()
+    }
+    fun end() { job?.cancel() }
+}
+
+/** It can never go along, and [message] says why in the phone's own words. */
+internal class NoFile(override val message: String) : Exception()
 
 /** What the phone is asked for to go with the words [writing] holds: photos of its own, one of the camera's, files, what was copied. What
  * went wrong with one is [tell] to say.
@@ -159,14 +188,21 @@ internal class ChatPickers(private val name: String, private val writing: TakesF
         if (writing.takesMore) read(uri, image) else tell(R.string.card_files_most)
     }
 
-    private fun read(uri: Uri, image: Boolean) = writing.take(null, { tell(R.string.failure_read) }) {
+    private fun read(uri: Uri, image: Boolean) = writing.fetch({ tell(R.string.failure_read) }) { named ->
+        val name = SelectedDocument.read(app, uri) {}.name
+        named(name)
         order.withLock {
-            val read = Attachment.read(app, uri, image)
+            val read = try { Attachment.read(app, uri, image) } catch (error: LinkException) {
+                throw if (error.failure == Failure.Overflow) NoFile(app.getString(R.string.foot_too_large, visibleText(name), Formatter.formatShortFileSize(app, ATTACHMENT_LIMIT))) else error
+            }
             val shown = read.forAgent()
             val staged = shown ?: read
             try {
                 val target = File(writing.folder.apply { mkdirs() }, UUID.randomUUID().toString() + "-" + staged.name.replace('/', '_'))
-                withContext(Dispatchers.IO) { staged.file.copyTo(target) }
+                try { withContext(Dispatchers.IO) { staged.file.copyTo(target) } } catch (error: Throwable) {
+                    target.delete()
+                    throw error
+                }
                 val type = when (shown) {
                     // A picture no model is shown is a file like any other.
                     null -> null
@@ -219,7 +255,7 @@ internal fun ChatEnclosed(room: ChatRoom) {
             Enclosed(if (lines > 0) t(R.string.foot_pasted) else named(file), if (lines > 0) linesSaid(lines) else size(app, file),
                 { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }) { writing.removeKept(file) }
         }
-        EnclosedFiles(writing.files, reading, writing::remove) { read = it }
+        EnclosedFiles(writing.files, reading, writing::remove, writing::let) { read = it }
     }
 }
 
@@ -234,15 +270,20 @@ internal fun EnclosedRow(tag: String, content: @Composable () -> Unit) {
     }
 }
 
-/** The files of this phone among them, and those that are still being read. A picture can be seen whole first, and a long text that was pasted [read]. */
+/** The files of this phone among them, and those that are still being read: one that could not be is read once more at a press, or [let] go. A picture can be seen whole first, and a long
+ * text that was pasted [read]. */
 @Composable
-internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit, read: (ChatFile) -> Unit) {
+internal fun EnclosedFiles(files: List<ChatFile>, reading: List<ChatReadingFile>, remove: (ChatFile) -> Unit, let: (ChatReadingFile) -> Unit, read: (ChatFile) -> Unit) {
     val app = LocalContext.current
     for (file in files)
         if (file.isPicture) AttachedPicture(file, { read(file) }) { remove(file) }
         else if (file.pasted == null) Enclosed(file.name, Formatter.formatShortFileSize(app, file.size), { Glyph(G.File, tint = ink.muted, size = 18.dp) }) { remove(file) }
         else Enclosed(t(R.string.foot_pasted), linesSaid(file.pasted), { Glyph(G.FileText, tint = ink.muted, size = 18.dp) }, Modifier.testTag("pasted-chip"), { read(file) }, t(R.string.foot_pasted_open)) { remove(file) }
-    for (one in reading) Enclosed(one.name ?: t(R.string.foot_a_file), null, { TurningRing(size = 18.dp) }, remove = null)
+    for (one in reading) {
+        val name = one.name?.let(::visibleText) ?: t(R.string.foot_a_file)
+        if (one.failed) Enclosed(name, t(R.string.foot_unread), { Glyph(G.RotateCw, tint = ink.danger, size = 18.dp) }, Modifier.testTag("file-again"), one::again, t(R.string.foot_unread_again)) { let(one) }
+        else Enclosed(name, null, { TurningRing(size = 18.dp) }) { let(one) }
+    }
 }
 
 /** Files that lie on the computer already, by their paths there. */

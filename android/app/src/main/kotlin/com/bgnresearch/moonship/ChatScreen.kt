@@ -224,16 +224,17 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     DisposableEffect(rows, waits.size, moved != null, last != null, sayings, stand.visits, room.ready, known) {
         val stands = stand.top
         top.has(rows, ahead)
-        // What one says is seen to go, wherever in the conversation one was reading.
-        if (said[0] != sayings) {
-            said[0] = sayings
+        // What one says is seen to go, wherever in the conversation one was reading; what had waited for its files takes nobody along who went to read since.
+        val goes = said[0] != sayings && (!room.writing.waited || stand.reads == null)
+        said[0] = sayings
+        if (goes) {
             marks.clear()
             stands.says(room.writing.saying.takeIf { sent[0] != room.writing.sayings }, begins = rows.lastSaid() == null)
-            sent[0] = room.writing.sayings
             // Where there is space for it under what stands at the top, that stays.
             if (stands.space == 0 || !top.near(0)) stands.clear()
             stand.follows = true
         }
+        sent[0] = room.writing.sayings
         // Who went on to something else meanwhile is left there.
         val came = stands.came(rows, room.ready, room.items)?.takeIf { stand.follows && hand.rests }
         // It is opened, and what is in it is known: at its end, or at what one said last, with the answer under that; and there once more as its program told how it goes on, unless one reads

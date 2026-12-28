@@ -83,8 +83,11 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     var shut by mutableStateOf<Shut?>(null)
     /** Files chosen for the next message. */
     val files = mutableStateListOf<ChatFile>()
-    /** Files that are being read for a message: it goes once they are here. */
+    /** Files that are being read for a message, and those that could not be: it goes once they are here. */
     val reading = mutableStateListOf<ChatReadingFile>()
+    /** Send was pressed while files of it were being read: what stands in the field goes by itself once the last of them is here. */
+    var held by mutableStateOf<Held?>(null)
+        private set
     /** What a window put into the field beside its words: it goes with the message, as there. */
     var quotes by mutableStateOf<List<JSONObject>>(emptyList())
         private set
@@ -100,6 +103,9 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         private set
     /** The key of the last of these, by which the conversation has it: none of a line for the shell. */
     var saying: String? = null
+        private set
+    /** The last of them had waited for its files, and went by itself. */
+    var waited by mutableStateOf(false)
         private set
     /** What the field says over its words: where they came from, or that a message said from it waits. */
     var note by mutableStateOf<FieldNote?>(null)
@@ -140,8 +146,13 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     val unsaid get() = !empty || editing != null || outbox.isNotEmpty()
     /** Something said here is on its way, or goes as soon as the chat is there. */
     val goes get() = outbox.any { it.why == null } || away.isNotEmpty()
-    /** A file for what stands in the field is not here yet. */
+    /** The files for what stands in the field that are not here yet. */
+    val coming get() = reading.filter { it.of == editing?.key }
+    /** There is one. */
     val waits get() = reading.any { it.of == editing?.key }
+    /** Nothing can be told to go meanwhile: it was already, or is the answer to a card, which goes whole. */
+    val stays get() = waits && (held != null || answers)
+    private val answers get() = card != null && taking()?.key == card
 
     init {
         keep.beside.let { files.addAll(it.files); quotes = it.quotes; kept = it.kept; card = it.card }
@@ -308,6 +319,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     private fun changed(now: String, of: String?, runs: Boolean = false) {
+        if (now != known) held = null
         known = now
         marked = runs
         shut = shut?.moved(now)
@@ -344,6 +356,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** The whole of the field at once. */
     private fun put(all: ChatWritten) {
+        held = null
         show(all.text)
         files.clear()
         files.addAll(all.files)
@@ -456,33 +469,75 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** A file for the message in the field, once it is read: for the one it was chosen for, whatever stands in the field by then. Where that
      * is a waiting message that was left as it was meanwhile, nobody wants the file any more. */
-    override fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) {
-        val one = ChatReadingFile(name, editing?.key, asked())
+    override fun take(name: String?, failed: () -> Unit, read: suspend () -> ChatFile) =
+        comes(ChatReadingFile(name, editing?.key, asked()) { one -> reads(one, { reading.remove(one); failed() }) { read() } })
+
+    override fun fetch(failed: () -> Unit, read: suspend (named: (String) -> Unit) -> ChatFile) = comes(ChatReadingFile(null, editing?.key, asked()) { one ->
+        reads(one, { why ->
+            // An answer goes without it, and what can never go along is not tried again.
+            one.failed = why !is NoFile && one.card == null
+            if (one.failed) return@reads
+            reading.remove(one)
+            if (why is NoFile) problem = why.message else failed()
+        }) { read { one.name = it } }
+    })
+
+    private fun comes(one: ChatReadingFile) {
+        held = null
         // Chosen in the empty field it is for the card over that, and so are the words beside it.
         if (one.card != null && one.card != card) changed(draft, one.card)
         reading.add(one)
-        scope.launch {
-            try {
-                val file = read()
-                when {
-                    // The same one twice says no more to a question than once.
-                    one.card != null && taking()?.key == one.card && files.any { it.name == file.name && it.size == file.size } -> { file.file.delete(); return@launch }
-                    // Another question is in front by now, or none.
-                    one.card != null && taking()?.key != one.card -> if (!late(file, one.card)) share(shared.let { it.copy(files = it.files + file) })
-                    editing?.key == one.of -> { files.add(file); keep.beside = written() }
-                    one.of == null -> share(shared.let { it.copy(files = it.files + file) })
-                    else -> { file.file.delete(); return@launch }
-                }
-                file.said?.let { problem = it }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                failed()
-            } finally {
-                reading.remove(one)
-                unasked()
+        one.begin()
+    }
+
+    /** Reads [one] and puts it where it was chosen for; [failed] is told where it cannot be read. */
+    private fun reads(one: ChatReadingFile, failed: (Exception) -> Unit, read: suspend () -> ChatFile) = scope.launch {
+        try {
+            val file = read()
+            if (one !in reading) return@launch run { file.file.delete() }
+            reading.remove(one)
+            when {
+                // The same one twice says no more to a question than once.
+                one.card != null && taking()?.key == one.card && files.any { it.name == file.name && it.size == file.size } -> return@launch run { file.file.delete() }
+                // Another question is in front by now, or none.
+                one.card != null && taking()?.key != one.card -> if (!late(file, one.card)) beside(file, one)
+                editing?.key == one.of || one.of == null -> beside(file, one)
+                else -> return@launch run { file.file.delete() }
             }
+            file.said?.let { problem = it }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failed(error)
+        } finally {
+            unasked()
+            goesNow()
         }
+    }
+
+    /** [file] stands beside the words it was chosen for, those of the field or what stood there before. */
+    private fun beside(file: ChatFile, one: ChatReadingFile) {
+        if (editing?.key != one.of) return share(shared.let { it.copy(files = it.files + file) })
+        files.add(file)
+        keep.beside = written()
+    }
+
+    override fun let(one: ChatReadingFile) {
+        held = null
+        one.end()
+        reading.remove(one)
+        unasked()
+    }
+
+    /** What was told to go is not meant to any more: it stays in the field. */
+    fun stay() { held = null }
+
+    /** What waited for its files goes once the last of them is here: as a message, whatever is asked over the field by then, and into the turn only where the agent hears it there. */
+    private fun goesNow() {
+        val now = held?.now ?: return
+        if (waits) return
+        val chat = line.state
+        says(now && !asks && (chat?.working != true || "steer" in chat.can), waited = true)
     }
 
     /** The card a file that is chosen now is for: the one that takes files, over the empty field or over what is written for it. */
@@ -494,6 +549,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     override val takesMore: Boolean get() = asked() == null || files.size + reading.size < ANSWER_FILES
 
     fun remove(file: ChatFile) {
+        held = null
         files.remove(file)
         keep.beside = written()
         file.file.delete()
@@ -505,6 +561,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     fun quote(from: String, text: String) {
         if (text.isBlank()) return
         fun beside() {
+            held = null
             quotes = quotes + JSONObject().put("from", from).put("text", text)
             keep.beside = written()
             tell()
@@ -516,6 +573,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** What was put beside the words, here or in a window, can be taken out again, a quote or a file. */
     fun removeKept(one: JSONObject) {
+        held = null
         quotes = quotes.filter { it !== one }
         kept = kept.filter { it !== one }
         keep.beside = written()
@@ -533,11 +591,16 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     var feels: (Felt) -> Unit = {}
 
     /** Says what stands in the field: now, read at the agent's next step, or after the turn. A waiting message that was changed goes back
-     * to its place. */
+     * to its place. While a file of it is still being read it goes as soon as that is here. */
     fun send(now: Boolean) {
         typed(draft)
-        if (empty || waits) return
+        if (stays || empty && !waits) return
         feels(Felt.Heard)
+        if (waits) held = Held(now) else says(now)
+    }
+
+    private fun says(now: Boolean, waited: Boolean = false) {
+        held = null
         problem = null
         val all = written()
         val text = withQuotes(all.quotes, all.text.trim())
@@ -545,7 +608,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         if (changing != null) return back(changing, text, all.files, all.kept)
         note = null
         val outgoing = Outgoing(UUID.randomUUID().toString(), text, all.files, now, all.kept.map(::named))
-        put(outgoing)
+        put(outgoing, waited)
         taken = null
         put(ChatWritten(""))
         if (now) sends(outgoing.key)
@@ -619,17 +682,18 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** What it was said for is over, and may come anew. */
     fun over(once: String) { if (outbox.none { it.once == once }) this.once.remove(once) }
 
-    private fun says(key: String?) {
+    private fun says(key: String?, waited: Boolean = false) {
         saying = key
+        this.waited = waited
         sayings++
     }
 
-    private fun put(said: Outgoing) {
+    private fun put(said: Outgoing, waited: Boolean = false) {
         val outgoing = if (said.within == null) said.with(why = said.why, within = line.folder) else said
         outbox.add(outgoing)
         fresh += outgoing.key
         keep.outbox = outbox.toList()
-        says(outgoing.key)
+        says(outgoing.key, waited)
         if (outgoing.place == null && outgoing.takes == null) onSaid()
         if (outgoing.why != null) return
         if (asks) note = FieldNote.Queued
@@ -889,6 +953,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     }
 
     private fun end(before: ChatWritten) {
+        // Nobody wants what was chosen for it any more.
+        for (one in coming) if (one.of != null) let(one)
         editing = null
         keep.editing = null
         put(before)
@@ -973,8 +1039,6 @@ internal class LineSays(val empty: String, val away: String, val lost: String, v
 /** What stands behind the "!" of a line for the shell; none where [words] are no such line, or more than one. */
 internal fun commandIn(words: String): String? = if (words.startsWith('!') && words.none { it in "\n\r\u2028\u2029" }) words.drop(1).trim() else null
 
-/** A file that is being read for a message; [of] is the waiting message being changed as it was chosen, by its key, and [card] the question it is an answer to. */
-internal class ChatReadingFile(val name: String?, var of: String?, val card: String? = null)
 
 /** Two pieces of words as they stand in one field. */
 internal fun joined(first: String, then: String) = when {

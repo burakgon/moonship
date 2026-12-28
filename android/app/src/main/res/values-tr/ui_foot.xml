@@ -31,6 +31,23 @@
     <string name="foot_quote">Bir alıntı</string>
     <string name="foot_remove">Kaldır: %1$s</string>
     <string name="foot_as_file">%1$s dosya olarak gidecek: JPEG’e dönüştürülemedi.</string>
+    <string name="foot_too_large">%1$s çok büyük: en fazla %2$s gönderilebilir.</string>
+    <string name="foot_unread">Okunamadı</string>
+    <string name="foot_unread_again">Yeniden okur</string>
+    <plurals name="foot_held_all">
+        <item quantity="one">Dosyası gelince kendiliğinden gider.</item>
+        <item quantity="other">%d dosyası gelince kendiliğinden gider.</item>
+    </plurals>
+    <plurals name="foot_held_more">
+        <item quantity="one">Bir dosya daha gelince kendiliğinden gider.</item>
+        <item quantity="other">%d dosya daha gelince kendiliğinden gider.</item>
+    </plurals>
+    <string name="foot_held_not">Gönderme</string>
+    <string name="foot_held_unread">%1$s okunamadı.</string>
+    <plurals name="foot_held_unread_more">
+        <item quantity="one">%2$s ve bir dosya daha okunamadı.</item>
+        <item quantity="other">%2$s ve %1$d dosya daha okunamadı.</item>
+    </plurals>
     <string name="foot_no_camera">Moonship kamerayı kullanamıyor. Telefonun ayarlarından izin verin.</string>
     <string name="foot_no_app">Bu telefonda bunu yapabilen bir uygulama yok.</string>
     <string name="foot_ended">Konuşma Terminal’inde sona erdi.</string>
