@@ -3033,6 +3033,9 @@
 "Treemap" = "Ağaç haritası";
 "This could not be read aloud: this device has no voice of its own." = "Sesli okunamadı: bu aygıtın kendi sesi yok.";
 "This could not be read aloud: no voice of this device began to read." = "Sesli okunamadı: bu aygıtın hiçbir sesi okumaya başlamadı.";
+"Start and Stay Here" = "Başlat ve Burada Kal";
+"Not started: %@" = "Başlatılamadı: %@";
+"Started: %@" = "Başladı: %@";
 "Open Its Changes" = "Değişikliklerini Aç";
 "Don’t Wrap Lines" = "Satırları Kaydırma";
 "Text Size" = "Yazı Boyutu";

@@ -171,6 +171,8 @@ final class StartDraft {
     private(set) var again: Starting?
     /// The start sent from the page, while the page waits for what it opens.
     var sent: Starting?
+    /// The last one that was started while the page stayed.
+    var stayed: StartStayed?
     /// Where the page was opened from, on a narrow screen.
     var back = Back.list
     /// What the agents' place was left with before the page stood in it. It
@@ -803,6 +805,15 @@ final class StartDraft {
         place = nil
     }
 
+    /// What was chosen for another start is for this one, too.
+    func choose(as before: StartAsk, place alike: Bool) {
+        let was = quiet
+        quiet = true
+        defer { quiet = was }
+        (agent, chat, model) = (before.agent, before.chat, before.model)
+        if alike { (place, ticks) = (before.place, before.ticks) }
+    }
+
     /// Words that went out and reached nobody: in the field again, or next
     /// in it where something else is being written, or its page is `open`
     /// for another project.
@@ -1157,6 +1168,8 @@ final class Starting: Identifiable {
     var failure: String?
     /// No answer came to it: it may have started all the same.
     var unsure = false
+    /// Its page did not wait for it (`StartStays`).
+    var stays = false
     /// The name the computer was last asked for, by which it is known again
     /// in the list: no other start in the project is sent with it. nil until
     /// the computer is asked.
@@ -1907,7 +1920,8 @@ extension Fleet {
 
     /// Sends what is written. The page stays in front and goes over into the
     /// session once that is there; a row stands in the list meanwhile.
-    func sendNewWork() {
+    /// `stays`: the page is there for the next one.
+    func sendNewWork(stays: Bool = false) {
         let now = StartNow(self)
         guard now.ready, let order = now.order, let host = now.computer, let bridge = host.bridge else { return }
         let draft = startDraft
@@ -1916,6 +1930,7 @@ extension Fleet {
             UserDefaults.standard.set(now.agent, forKey: "workspace-agent-" + host.id.uuidString)
         }
         if order.tab, now.sharesFolder { return openTab(order, on: host) }
+        let chosen = draft.ask
         // Sent once more as it was, where nobody knows of the first time: what
         // that one started, if it did, is what this one is for.
         let first = draft.again.flatMap { $0.unsure && order.ask.same(as: $0.order.ask) ? $0 : nil }
@@ -1929,6 +1944,7 @@ extension Fleet {
         if order.begin != nil { start.key = first?.key ?? BeginOrder.key() }
         host.projects.starts.append(start)
         draft.went(start, noted: host.projects.catalog?.lastStart != nil)
+        if stays { draft.stays(after: start, chosen: chosen) }
         carry(start, on: host, over: bridge, since: first?.asked)
     }
 
@@ -1955,6 +1971,7 @@ extension Fleet {
                 host.projects.refresh(on: host)
                 if let warning = made.warning, !warning.isEmpty { notice = ReviewSource.visible(warning) }
                 enter(start, made.terminal, on: host)
+                draft.say(start)
                 if order.byLine {
                     sendFirst(start, to: made.terminal, on: host)
                 } else if order.begin != nil {
@@ -1978,6 +1995,7 @@ extension Fleet {
                     ? StartUnsure.words : (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 if start.unsure { watch(start, on: host) }
                 draft.told()
+                draft.say(start)
                 // Where its page still waits, the words are in the field again, with why.
                 if newWork, draft.sent === start {
                     draft.sent = nil

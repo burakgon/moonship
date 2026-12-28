@@ -10,7 +10,8 @@ extension Fleet {
     /// The button at the words: it starts, makes, clones or adds; while
     /// something is missing it leads there, and without words that are needed
     /// it gives the keys to them.
-    func pressNewWork() {
+    /// `stays`: what it starts goes on beside the page.
+    func pressNewWork(stays: Bool = false) {
         let now = StartNow(self)
         guard startDraft.sent == nil, startDraft.making == nil else { return }
         if let step = now.scene.step { return go(on: step, now) }
@@ -24,7 +25,7 @@ extension Fleet {
         } else if let begin = order.begin, begin.start == nil {
             make(begin, on: host)
         } else {
-            sendNewWork()
+            sendNewWork(stays: stays)
         }
     }
 

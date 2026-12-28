@@ -207,6 +207,10 @@ struct StartPage: View {
                         choices = $0
                     }
             }
+            if let stayed = draft.stayed, draft.sent == nil {
+                StartStayedLine(stayed: stayed).padding(.bottom, Measure.gap)
+                    .frame(maxWidth: .infinity)
+            }
             StartField(typing: $typing, low: low, known: known(now)) { (typing, naming) = (false, false) }
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
@@ -1592,8 +1596,14 @@ private struct StartButton: View {
                     face
                 }
             } else {
-                Button(action: act) { face }
+                Button { act() } label: { face }
                     .keyboardShortcut(.return, modifiers: .command)
+                    .contextMenu {
+                        if press.ready, press.name == nil || press.starts {
+                            Button("Start and Stay Here", systemImage: "plus.square.on.square") { act(stays: true) }
+                                .accessibilityIdentifier("start-stay")
+                        }
+                    }
             }
         }
         .buttonStyle(.plain)
@@ -1604,12 +1614,12 @@ private struct StartButton: View {
 
     /// Sent, the keyboard goes; where only what is missing is led to, or
     /// something is made, it stays for the words.
-    private func act() {
+    private func act(stays: Bool = false) {
         // What is being said comes first, to its last word.
         let talk = fleet.startDraft.talk
-        guard !talk.isBusy else { return talk.finish { act() } }
-        if press.ready, press.name == nil || press.starts { rest() }
-        fleet.pressNewWork()
+        guard !talk.isBusy else { return talk.finish { act(stays: stays) } }
+        if press.ready, press.name == nil || press.starts, !stays { rest() }
+        fleet.pressNewWork(stays: stays)
     }
 
     @ViewBuilder private var face: some View {
