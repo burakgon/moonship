@@ -229,11 +229,12 @@ struct ChatPanelLook: View {
     }
 
     private func act(_ server: String, _ act: String) {
+        guard feed.ready else { return problem = ChatFeed.notYet }
         busy.insert(server)
         Task {
             defer { busy.remove(server) }
             do {
-                let answer = try await feed.session.request(["do": "mcp", "server": server, "act": act])
+                let answer = try await feed.session.request(["do": "mcp", "server": server, "act": act], again: false)
                 if answer["servers"] != nil { told = .object(answer) }
             } catch ChatFailure.refused(let words) {
                 problem = words

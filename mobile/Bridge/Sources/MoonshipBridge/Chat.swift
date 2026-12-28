@@ -560,11 +560,11 @@ public final class ChatSession {
     public func connect(_ bridge: Bridge) throws {
         disconnect()
         self.bridge = bridge
-        connected = true
-        ready = false
+        // One whose computer has not greeted yet has none to give: what is asked waits for the stream then.
         stream = try bridge.openChat(terminal) { [weak self] result in
             self?.received(result)
         }
+        connected = true
         // With the last items come the turns and the sub-agents' steps they are in
         // (0.41.1).
         var hello: [String: Any] = ["hello": 1, "app": app, "by": by, "last": last, "around": true]

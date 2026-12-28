@@ -85,6 +85,54 @@ import UIKit
         #expect(try #require(kept).at >= Date(timeIntervalSince1970: 1_798_000_064))
     }
 
+    /// A file of so many bytes, as a picture comes.
+    private func picture(_ bytes: Int, in folder: URL) throws -> URL {
+        let file = folder.appending(path: UUID().uuidString + ".png")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: bytes).write(to: file)
+        return file
+    }
+
+    /// The longest is the one they work in: where the last of it has no room, what was kept of it before stays.
+    @Test func whatHasNoRoomLeavesTheCopyOfBefore() async throws {
+        let (chats, folder) = try store(), home = UUID(), here = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { for one in [folder, here] { try? FileManager.default.removeItem(at: one) } }
+        #expect(await chats.keep(try copy("Said before."), of: "talk", on: home))
+        await chats.keep(try picture(900, in: here), of: "s#0", in: "talk", on: home)
+        let long = try copy(String(repeating: "x", count: ChatKept.bytes))
+        #expect(await chats.keep(long, of: "talk", on: home) == false)
+        #expect(await chats.read("talk", on: home)?.items.map(\.text) == ["Said before."])
+        #expect(chats.file(of: "s#0", in: "talk", on: home) != nil)
+    }
+
+    /// The pictures of a conversation are kept before its words.
+    @Test func oneWithPicturesCountsAsAnyOther() async throws {
+        let (chats, folder) = try store(), home = UUID(), here = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { for one in [folder, here] { try? FileManager.default.removeItem(at: one) } }
+        for k in 0..<(KeptChats.chats + 3) {
+            await chats.keep(try picture(900, in: here), of: "s#0", in: "talk\(k)", on: home)
+            await chats.keep(try copy("Said \(k)."), of: "talk\(k)", on: home)
+        }
+        #expect((0..<(KeptChats.chats + 3)).filter { chats.holds("talk\($0)", on: home) }.count == KeptChats.chats)
+    }
+
+    /// Nor do the pictures that come into those that are kept grow without end.
+    @Test func picturesTakeNoMoreRoomThanAllHas() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let here = URL.temporaryDirectory.appending(path: UUID().uuidString), home = UUID(), room = 200_000
+        defer { for one in [folder, here] { try? FileManager.default.removeItem(at: one) } }
+        let chats = KeptChats(folder: folder, keyName: "chats-key.test", room: room)
+        for k in 0..<6 { await chats.keep(try copy("Said \(k)."), of: "talk\(k)", on: home) }
+        for k in 0..<6 {
+            for n in 0..<3 { await chats.keep(try picture(30_000, in: here), of: "s#\(n)", in: "talk\(k)", on: home) }
+        }
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        let pictures = files.filter { $0.pathExtension == "png" }
+        #expect(pictures.count * 30_000 <= room && pictures.count >= 4)
+        // Those seen last are there.
+        #expect(chats.file(of: "s#2", in: "talk5", on: home) != nil)
+    }
+
     // MARK: In the chat
 
     @Test func afterARestartItStandsThereWithItsComputerAwayAndNothingToPress() async throws {
@@ -123,10 +171,169 @@ import UIKit
         try await talk.appear()
         try await kept(talk, "It is blue.")
         #expect(talk.computer.written[5]?.contains("since") == false)
+        let epoch = talk.epoch
         talk.startAnew()
         try await talk.reach()
         #expect(talk.computer.written[5]?.contains(#""since":{"#) == true)
-        #expect(talk.computer.written[5]?.contains(talk.chat) == true)
+        #expect(talk.computer.written[5]?.contains(epoch) == true)
+    }
+
+    // MARK: As the app starts
+
+    /// The app was started again with the copy of a chat, and its computer is not reached yet.
+    private func startsAnew(follows: Bool = true, goesOn: Bool = false, _ said: [[String: Any]]? = nil) async throws -> ScriptedChat {
+        let talk = try await ScriptedChat(follows: follows)
+        if !follows { talk.can += ["clear", "compact"] }
+        talk.begin(with: said ?? Self.said)
+        try await talk.appear()
+        try await kept(talk, "It is blue.")
+        await talk.feed.keeping.settled()
+        talk.startAnew(goesOn: goesOn)
+        try await talk.until { talk.feed.keeping.isCopy }
+        return talk
+    }
+
+    /// The chat in front is there before its computer has greeted, which may take longer than a moment.
+    @Test func itOpensHoweverLateItsComputerGreets() async throws {
+        let talk = try await startsAnew(), feed = talk.feed
+        defer { talk.end() }
+        try await talk.dial()
+        #expect(!feed.session.connected)
+        // That what is new is on its way is said meanwhile, too.
+        try await talk.until { feed.keeping.isLate }
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(!feed.ready && feed.keeping.isCopy)
+        try await talk.greet()
+        try await talk.until { feed.ready }
+        #expect(!feed.keeping.isCopy && !feed.keeping.isLate && talk.asked.isEmpty)
+    }
+
+    /// As it tells what is open there the chat opens, not a moment later: with what waited for it.
+    @Test func itOpensWithTheFirstListOfItsComputer() async throws {
+        let talk = try await startsAnew(), feed = talk.feed
+        defer { talk.end() }
+        // As it comes into sight.
+        talk.terminal.goOnWithChat()
+        feed.send("And the ring?", after: false, chat: talk.chat)
+        try await talk.dial()
+        try await talk.greet()
+        #expect(!feed.session.connected)
+        talk.host.accept(talk.host.layout)
+        #expect(feed.session.connected)
+        try await talk.until { talk.asked("send").count == 1 && feed.outbox.isEmpty }
+    }
+
+    /// Somebody went back in it meanwhile, in that same program, by which it has another name. All of it is told,
+    /// whether the chat is opened before its computer says that name or with it.
+    @Test(arguments: [false, true]) func oneThatHasAnotherNameByThenIsToldWhole(isOpen: Bool) async throws {
+        let talk = try await startsAnew(goesOn: true), feed = talk.feed, next = UUID().uuidString
+        defer {
+            talk.end()
+            UserDefaults.standard.removeObject(forKey: "chat-draft-" + next)
+        }
+        let back: [String: Any] = ["id": "b", "kind": "note", "text": "Went back to before “Is it dark blue?”."]
+        talk.begin(with: Self.said + [back])
+        talk.changed = [back.merging(["at": 4]) { $1 }]
+        try await talk.dial()
+        try await Task.sleep(for: .milliseconds(1500))
+        try await talk.greet()
+        if isOpen { try await talk.until { feed.session.connected } } else { #expect(!feed.session.connected) }
+        var layout = talk.host.layout
+        layout.talks[5] = next
+        talk.host.accept(layout)
+        try await talk.until { feed.ready && feed.items.count >= 4 }
+        #expect(feed.items.map(\.id) == ["u", "t", "a", "b"] && !feed.keeping.isCopy)
+    }
+
+    // MARK: What is pressed on it
+
+    private static let offers: [[String: Any]] = [
+        ["id": "u", "kind": "user", "text": "Which colour is it?", "state": "sent", "key": "k1"],
+        ["id": "t", "kind": "turn", "began": 1000, "ms": 9000, "end": "done"],
+        ["id": "s", "kind": "step", "turn": "t", "verb": "run", "state": "doing", "background": true, "text": "npm start"],
+        ["id": "a", "kind": "text", "turn": "t", "text": "It is blue."],
+        ["id": "n", "kind": "note", "tone": "bad", "text": "It was cut short.", "actions": [["id": "go-on", "name": "Go On"]]],
+        ["id": "back-1", "kind": "note", "text": "Went back to before “Twice”.", "action": ["id": "undo", "name": "Undo"]],
+    ]
+    /// All that a chat is asked to do to its conversation.
+    private static let does = ["rewind", "undo", "act", "option", "clear", "compact", "stop", "form", "go", "shell"]
+
+    /// The conversation may have gone on since: nothing that is pressed on what stands there is done to it later.
+    @Test func whatIsPressedOnACopyIsNeverDoneLater() async throws {
+        let talk = try await startsAnew(follows: false, Self.offers), feed = talk.feed
+        defer { talk.end() }
+        try await talk.appear(ready: false)
+        try await talk.until { talk.shows("note-action-go-on") }
+        #expect(feed.lastEditable == nil && feed.undoable == nil && !talk.shows("chat-edit-from-here"))
+        #expect(!talk.takes("note-action-go-on") && !talk.takes("note-action-undo"))
+        let (said, note) = (try #require(feed.items.first), try #require(feed.items.first { $0.id == "n" }))
+        feed.rewind(said, files: true)
+        #expect(feed.problemWithSend == ChatFeed.notYet)
+        feed.undoRewind(note: "back-1")
+        feed.act("go-on", under: note)
+        feed.choose("go-on", under: "n")
+        feed.stop()
+        #expect(await feed.ask(["do": "option", "id": "mode", "value": "full"]).value == false)
+        // What is typed for it stays, too.
+        for command in ["/clear", "/compact"] {
+            feed.write(command)
+            try await talk.press("chat-send")
+            #expect(feed.draft == command && feed.outbox.isEmpty)
+        }
+        #expect(talk.reads(ChatFeed.notYet))
+        feed.write("")
+
+        try await talk.reach()
+        try await talk.until { feed.problemWithSend == nil && feed.lastEditable == "u" && talk.takes("note-action-go-on") }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!talk.asked.contains { Self.does.contains($0["do"] as? String ?? "") })
+        // From here on it is.
+        feed.act("go-on", under: note)
+        try await talk.until { talk.asked("act").count == 1 }
+    }
+
+    /// Nor is what was asked as the line broke asked again over the next one, but a message is. Where it was
+    /// done after all, the words of a going back come into the field.
+    @Test(arguments: [false, true]) func whatTheLineBrokeUnderIsNotAskedAgain(done: Bool) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.can += ["clear"]
+        talk.begin(with: [
+            ["id": "u", "kind": "user", "text": "Which colour is it?", "state": "sent", "key": "k1"],
+            ["id": "t", "kind": "turn", "began": 1000, "ms": 9000, "end": "done"],
+        ])
+        try await talk.appear()
+        talk.feed.write("Half a thought")
+        talk.holds = ["rewind", "clear", "option", "send"]
+        #expect(talk.feed.lastEditable == "u")
+        talk.feed.rewind(try #require(talk.feed.items.first), files: false)
+        let cleared = talk.feed.ask(["do": "clear"]), chosen = talk.feed.ask(["do": "option", "id": "mode", "value": "full"])
+        talk.feed.send("And the ring?", after: false, chat: talk.chat)
+        try await talk.until { ["rewind", "clear", "option", "send"].allSatisfy { talk.asked($0).count == 1 } }
+        talk.lose()
+        #expect(await cleared.value == false)
+        #expect(await chosen.value == false)
+        if done {
+            for id in ["u", "t"] { talk.takeAway(id) }
+            talk.begin(with: [["id": "back-1", "kind": "note", "at": 5, "text": "Went back to before “Which colour is it?”."]])
+        }
+        talk.holds = []
+        try await talk.reach()
+        try await talk.until { talk.asked("send").count == 2 }
+        #expect(["rewind", "clear", "option"].allSatisfy { talk.asked($0).count == 1 })
+        #expect(talk.feed.draft == (done ? "Which colour is it?\n\nHalf a thought" : "Half a thought"))
+    }
+
+    /// From the menu of its tab a chat that nobody has looked at yet goes on in its Terminal.
+    @Test func oneThatIsNotOpenYetIsOpenedToGoOnInItsTerminal() async throws {
+        let there = try await ScriptedComputer([:]), fleet = Fleet(windows: ProfileWindows())
+        (fleet.computers, fleet.focused) = ([there.host], there.host.id)
+        let talk = try await ScriptedChat(in: fleet, on: there)
+        defer { talk.end() }
+        #expect(talk.terminal.openChat == nil)
+        talk.fleet.changeForm(talk.host, 5)
+        try await talk.until { talk.asked("form").count == 1 }
+        #expect(talk.asked("form").first?["form"] as? String == "terminal")
     }
 
     private func apply(_ feed: ChatFeed, _ lines: [String: Any]...) {

@@ -90,7 +90,7 @@ import Testing
     init(
         _ answers: [String: ([String]) -> String?],
         profile: Profile = Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test")),
-        host: Computer? = nil, terminal make: (Computer) -> Terminal = { Terminal(id: 1, host: $0) }
+        host: Computer? = nil, greets: Bool = true, terminal make: (Computer) -> Terminal = { Terminal(id: 1, host: $0) }
     ) async throws {
         self.answers = answers
         let host = host ?? Computer(profile)
@@ -98,7 +98,8 @@ import Testing
         terminal = make(host)
         host.terminals[1] = terminal
         host.layout.rows = host.terminals.keys.sorted().map { .terminal($0) }
-        try await connect()
+        try await connect(greets: greets)
+        guard greets else { return }
         host.projects.refresh(on: host)
         // In a project, or in none.
         try await until {
@@ -106,10 +107,11 @@ import Testing
         }
     }
 
-    /// A connection, or the next one after it broke.
-    func connect() async throws {
+    /// A connection, or the next one after it broke. `greets`: false, it says nothing at all before `greet()`.
+    func connect(greets: Bool = true) async throws {
         running?.cancel()
         let pipe = Pipe()
+        if greets { pipe.greet() }
         self.pipe = pipe
         let bridge = Bridge(pipe)
         host.bridge = bridge
@@ -157,7 +159,13 @@ import Testing
             return id
         }
         running = Task { try? await bridge.run(pipe, device: nil, keeper: nil) { _ in } }
-        try await until { bridge.greeting != nil }
+        if greets { try await until { bridge.greeting != nil } }
+    }
+
+    /// It says who it is, late.
+    func greet() async throws {
+        pipe.greet()
+        try await until { self.host.bridge?.greeting != nil }
     }
 
     /// The Terminal in front, with its program ready for keys.
@@ -297,11 +305,9 @@ import Testing
         private var bytes = Data()
         private var questions = [UInt32: Data]()
 
-        init() {
-            (output, source) = AsyncThrowingStream<SSHOutput, Error>.makeStream()
-            source.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
-        }
+        init() { (output, source) = AsyncThrowingStream<SSHOutput, Error>.makeStream() }
 
+        func greet() { source.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28))) }
         func close() { source.finish() }
 
         func write(_ data: Data) {

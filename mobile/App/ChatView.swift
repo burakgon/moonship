@@ -1685,8 +1685,7 @@ struct ChatNote: View {
         ForEach(offers, id: \.id) { action in
             Button(action.name) { feed.act(action.id, under: item) }
                 .buttonStyle(PlainAnswer()).chatFont(size: ChatType.line, weight: .medium).fixedSize()
-                // Nobody can wake an agent while its computer is away.
-                .disabled(action.id == "wake" && !feed.ready)
+                .disabled(!feed.takes(action.id))
                 .accessibilityIdentifier("note-action-" + action.id)
         }
     }

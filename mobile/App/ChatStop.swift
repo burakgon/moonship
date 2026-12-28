@@ -25,11 +25,11 @@ extension ChatFeed {
 
     /// Stops the turn, or ends its agent (`endsAgent`); one in a Terminal gets its Esc once more.
     func stop() {
-        guard !stopTurns else { return }
+        guard !stopTurns, acts() else { return }
         Tick.light()
         stopping.isAsked = true
         Task {
-            _ = try? await session.request(endsAgent ? ["do": "stop", "hard": true] : ["do": "stop"])
+            _ = try? await session.request(endsAgent ? ["do": "stop", "hard": true] : ["do": "stop"], again: false)
             // The phase says so by then, or there was nothing to stop.
             try? await Task.sleep(for: Self.turning)
             stopping.isAsked = false

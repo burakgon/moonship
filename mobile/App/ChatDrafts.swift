@@ -254,11 +254,22 @@ extension ChatFeed {
         restore(editing)
     }
 
-    /// Whether the chat took it: its refusal is said over the field.
+    /// Whether what is pressed now can be done now. It is meant for the conversation as it stands there: a copy
+    /// of it, or one whose computer is out of reach, may have gone on since, and be another by the time that is
+    /// there again. A message alone waits for it.
+    func acts() -> Bool {
+        if !ready { problemWithSend = Self.notYet }
+        return ready
+    }
+    static var notYet: String { String(localized: "That was not done: the chat is not up to date yet. Press again once it is.") }
+
+    /// Whether the chat took it: its refusal is said over the field. Where the connection is lost it is not
+    /// done later.
     @discardableResult func ask(_ line: [String: Any]) -> Task<Bool, Never> {
         Task {
+            guard acts() else { return false }
             do {
-                try await session.request(line)
+                try await session.request(line, again: false)
                 return true
             } catch ChatFailure.refused(let why) {
                 problemWithSend = why

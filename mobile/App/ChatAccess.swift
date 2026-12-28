@@ -287,6 +287,9 @@ struct ChatSlash: Identifiable, Equatable {
         case clear, compact, plan, model, fork, changes
         /// Shown dimmed (0.31): a panel the phone has not got yet.
         case computerOnly
+
+        /// It is done to the conversation as that stands there (`ChatFeed.acts`).
+        var acts: Bool { [.clear, .compact, .plan].contains(self) }
     }
 
     let name: String

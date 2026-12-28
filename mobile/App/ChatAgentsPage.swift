@@ -234,7 +234,7 @@ struct ChatAgentsPage: View {
         defer { making = false }
         (refused, made) = (nil, nil)
         do {
-            let answer = try await feed.session.request(["do": "new-agent"])
+            let answer = try await feed.session.request(["do": "new-agent"], again: false)
             take(answer, of: asked)
             if chat == asked { made = answer["made"]?["name"]?.string }
         } catch { if chat == asked { refused = why(error) } }

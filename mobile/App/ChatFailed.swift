@@ -82,8 +82,13 @@ extension ChatFeed {
         }
     }
 
+    /// Whether that can be done now. The Terminal is there to be seen at any time; all else is the computer's to do,
+    /// once it has told what is new.
+    func takes(_ action: String) -> Bool { ready || action == "terminal" }
+
     /// Does what a note offers.
     func act(_ action: String, under note: ChatItem) {
+        guard takes(action) else { return }
         switch action {
         case "terminal": showTerminal()
         // Undo of a going back also takes its words from the field.
@@ -154,6 +159,7 @@ struct ChatFailedNote: View {
                 }
             }
             .chatFont(size: ChatType.line, weight: .medium).fixedSize()
+            .disabled(!feed.takes(action.id))
             .accessibilityIdentifier("note-action-" + action.id)
         }
     }

@@ -778,6 +778,7 @@
 "Open at Your Last Message" = "Son Mesajınızda Aç";
 "Your last message is at the top then, and what answers it under it." = "Son mesajınız üstte, ona verilen yanıt altında durur.";
 "Catching up…" = "Güncelleniyor…";
+"That was not done: the chat is not up to date yet. Press again once it is." = "Yapılmadı: sohbet henüz güncel değil. Güncel olunca yeniden dokunun.";
 "As of %@" = "%@ itibarıyla";
 "Version, account, model, folder and what is left" = "Sürüm, hesap, model, klasör ve kalan kullanım";
 "MCP servers, their tools, and turning one off" = "MCP sunucuları, araçları ve birini kapatma";

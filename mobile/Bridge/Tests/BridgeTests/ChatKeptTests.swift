@@ -73,11 +73,23 @@ import Testing
 
     @Test func noMoreIsKeptThanHasRoom() throws {
         let long = String(repeating: "ş", count: 200_000)
-        let many = session((1...40).map { ["id": "a\($0)", "kind": "text", "at": $0, "text": long] })
+        // All in one turn, which goes along with the newest however old it is.
+        let turn: [String: Any] = ["id": "t", "kind": "turn", "at": 0, "began": 1000]
+        let said = (1...40).map { ["id": "a\($0)", "kind": "text", "at": $0, "turn": "t", "text": long] as [String: Any] }
+        let many = session([turn] + said, state: ["queue": ["w"]])
         let data = try #require(many.kept(at: .now)?.written())
         #expect(data.count <= ChatKept.bytes + 4096)
-        let kept = try #require(ChatKept(data))
-        #expect(kept.items.count == 10 && kept.items.last?.id == "a40")
+        #expect(try #require(ChatKept(data)).items.map(\.id) == ["t"] + (32...40).map { "a\($0)" })
+        // What would go along and has no room is left out; the others stand there without it.
+        let step: [String: Any] = [
+            "id": "s", "kind": "step", "at": 0.5, "turn": "t", "state": "doing", "verb": "run", "out": String(repeating: "o", count: 900_000),
+        ]
+        let big = try #require(session([turn, step] + said).kept(at: .now)?.written())
+        #expect(big.count <= ChatKept.bytes + 4096)
+        #expect(try #require(ChatKept(big)).items.map(\.id) == ["t"] + (32...40).map { "a\($0)" })
+        // The very last may have all of it.
+        let last: [String: Any] = ["id": "z", "kind": "text", "at": 50, "text": String(repeating: "x", count: ChatKept.bytes - 9_000)]
+        #expect(try #require(session([turn] + said + [last]).kept(at: .now)?.written().flatMap(ChatKept.init)).items.map(\.id) == ["z"])
         // Not even the last of this one has.
         let one = session([["id": "a", "kind": "text", "at": 1, "text": String(repeating: "x", count: ChatKept.bytes)]])
         #expect(try #require(one.kept(at: .now)).written() == nil)

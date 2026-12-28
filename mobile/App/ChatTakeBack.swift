@@ -28,9 +28,9 @@ extension ChatFeed {
     }
 
     /// One that it can go back to once its agent rests: it began a turn in the conversation the
-    /// agent is in.
+    /// agent is in. None before its computer has told all that is new: more may have been said since.
     func isPlaceToGoBack(_ item: ChatItem) -> Bool {
-        guard item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !copied(item),
+        guard ready, item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !copied(item),
             !items.contains(where: { $0.at > item.at && Self.begins($0) })
         else { return false }
         // In the agent's own Terminal one that was typed there is as good.
@@ -111,6 +111,7 @@ extension ChatFeed {
     /// Back to before `item`: its words and files return to the field, what
     /// stood there kept after them.
     func rewind(_ item: ChatItem, files: Bool) {
+        guard acts() else { return }
         var line: [String: Any] = ["do": "rewind", "id": item.id]
         if files {
             line["files"] = true
@@ -121,7 +122,7 @@ extension ChatFeed {
         problemWithSend = nil
         Task {
             do {
-                let answer = try await session.request(line)
+                let answer = try await session.request(line, again: false)
                 goOn(by: answer)
                 let back = ChatShared(
                     answer["text"]?.string ?? item.text, ChatDraftExtras(files: answer["files"]?.array ?? []))
@@ -131,8 +132,21 @@ extension ChatFeed {
                 rewound = back
             } catch ChatFailure.refused(let why) {
                 problemWithSend = why
-            } catch {}
+            } catch { goingBack = item }
         }
+    }
+
+    /// The line broke before the answer to a going back. Where it was done after all, its message is in the
+    /// conversation no more as that is told anew, and its words are nowhere but here: they go into the field.
+    func wentBack() {
+        guard let item = goingBack else { return }
+        goingBack = nil
+        guard !items.contains(where: { $0.id == item.id }),
+            items.contains(where: { $0.kind == "note" && $0.id.hasPrefix("back-") && $0.at > item.at })
+        else { return }
+        let back = ChatShared(item.text, ChatDraftExtras(files: item["files"]?.array ?? []))
+        giveBack(back)
+        rewound = back
     }
 
     /// What a going back put in the field leaves it, where it still stands
@@ -151,11 +165,12 @@ extension ChatFeed {
     /// The last going back undone: the message is back where it was, and
     /// what it put in the field leaves it.
     func undoRewind(note: String? = nil) {
+        guard acts() else { return }
         problemWithSend = nil
         Task {
             do {
                 let answer = try await session.request(
-                    note.map { ["do": "act", "id": $0, "action": "undo"] } ?? ["do": "undo"])
+                    note.map { ["do": "act", "id": $0, "action": "undo"] } ?? ["do": "undo"], again: false)
                 goOn(by: answer)
                 if let rewound { takeOut(rewound) }
                 rewound = nil
@@ -167,7 +182,7 @@ extension ChatFeed {
 
     /// The last going back, while no message was sent after it.
     var undoable: ChatItem? {
-        guard let back = items.last(where: { $0.kind == "note" && $0.id.hasPrefix("back-") }) else { return nil }
+        guard ready, let back = items.last(where: { $0.kind == "note" && $0.id.hasPrefix("back-") }) else { return nil }
         let later = items.contains { $0.kind == "user" && $0.at > back.at }
         return later || !ChatNote.actions(back).contains(where: { $0.id == "undo" }) ? nil : back
     }

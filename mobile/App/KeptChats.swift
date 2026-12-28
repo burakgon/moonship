@@ -8,17 +8,23 @@ import MoonshipBridge
 /// is readable only while the device is unlocked, is in no backup, and goes with the computer.
 actor KeptChats {
     static let shared = KeptChats(folder: home)
-    /// So many of one computer, and so much of all: what was not looked at for longest goes first.
-    static let chats = 60, room = 384 << 20
-    /// So much of its pictures is kept with one of them.
-    static let pictures = 64 << 20
+    /// So many of one computer: what was not looked at for longest goes first.
+    static let chats = 60
+    /// So much of its pictures is kept with one of them; and after so much more of any it is looked how much all is.
+    static let pictures = 64 << 20, seldom = 8 << 20
 
     private let folder: URL
     private let keyName: String
+    /// So much of all is kept.
+    private let room: Int
     private var key: SymmetricKey?
     private var forgotten = Set<UUID>()
+    /// How much came to the pictures since it was looked how much there is of all.
+    private var came = 0
 
-    init(folder: URL, keyName: String = "chats-key.v1") { (self.folder, self.keyName) = (folder, keyName) }
+    init(folder: URL, keyName: String = "chats-key.v1", room: Int = 384 << 20) {
+        (self.folder, self.keyName, self.room) = (folder, keyName, room)
+    }
 
     nonisolated private static var home: URL {
         if DraftArchive.forgets {
@@ -63,14 +69,12 @@ actor KeptChats {
 
     @discardableResult func keep(_ kept: ChatKept, of chat: String, on host: UUID) -> Bool {
         guard !forgotten.contains(host), let key = try? seal(making: true) else { return false }
+        // What was kept of it before says itself how old it is: it stays where this has no room.
+        guard let plain = kept.written() else { return false }
         let place = place(chat, on: host)
-        guard let plain = kept.written() else {
-            // What is there of it says something else by now.
-            try? FileManager.default.removeItem(at: place)
-            return false
-        }
         do {
-            let isNew = !FileManager.default.fileExists(atPath: place.path)
+            // Its pictures may have been there before its words.
+            let isNew = !holds(chat, on: host)
             if isNew { try make(place) }
             guard let sealed = try AES.GCM.seal(plain, using: key, authenticating: Data(chat.utf8)).combined else {
                 return false
@@ -123,6 +127,8 @@ actor KeptChats {
             room -= one.holds.bytes
             if room < 0 { try? files.removeItem(at: one.place) }
         }
+        came += Self.holds(own).bytes
+        if came > min(Self.seldom, self.room / 8) { tidy() }
     }
 
     func forget(_ host: UUID) throws {
@@ -133,13 +139,14 @@ actor KeptChats {
 
     /// Nothing is kept without end.
     func tidy() {
+        came = 0
         var all = [(place: URL, holds: (bytes: Int, at: Date))]()
         for host in Self.inside(folder) {
             let chats = Self.inside(host).map { (place: $0, holds: Self.holds($0)) }.sorted { $0.holds.at > $1.holds.at }
             all += chats.prefix(Self.chats)
             for one in chats.dropFirst(Self.chats) { try? FileManager.default.removeItem(at: one.place) }
         }
-        var room = Self.room
+        var room = room
         for one in all.sorted(by: { $0.holds.at > $1.holds.at }) {
             room -= one.holds.bytes
             if room < 0 { try? FileManager.default.removeItem(at: one.place) }

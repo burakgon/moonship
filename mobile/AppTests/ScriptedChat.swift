@@ -15,6 +15,10 @@ import Testing
     /// What its program says hello as. One that follows a conversation has a
     /// name of its own each time it starts.
     private var program = ""
+    /// Which run of it that is: one that started anew tells all of the conversation anew.
+    private(set) var epoch = ""
+    /// What went of the conversation while nobody was there: said to who names what they have.
+    private var went = [String]()
     private let follows: Bool
     /// The agent whose chat it is, and the name it goes by.
     private let agent: (id: String, name: String)
@@ -32,6 +36,8 @@ import Testing
     var hello = [String: Any]()
     /// What more an answer says, by what is asked: "find", and "find u5" for what is before that one.
     var answers = [String: String]()
+    /// It tells who names what they have only this that changed since, as a chat's program does.
+    var changed: [[String: Any]]? { didSet { open() } }
     /// The draft it keeps, as its program tells it: at each hello, and to
     /// all that show it as one of them writes it.
     private(set) var draft: [String: Any]?
@@ -93,21 +99,31 @@ import Testing
         open()
     }
 
-    private func start() { program = follows ? UUID().uuidString : chat }
+    private func start() {
+        program = follows ? UUID().uuidString : chat
+        (epoch, went) = (UUID().uuidString, [])
+    }
 
     private func open() {
-        computer.chats[5] =
+        let went = went.filter { id in !items.contains { $0["id"] as? String == id } }
+        let all =
             [
                 line(
                     [
-                        "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
+                        "hello": 1, "chat": program, "epoch": epoch, "agent": agent.id, "name": agent.name,
                         "folder": folder,
                     ].merging(part.map { ["part": $0] } ?? [:]) { $1 }.merging(hello) { $1 })
             ]
-            + (items.isEmpty ? [] : [line(["n": 0, "set": items])])
+            + (items.isEmpty ? [] : [line(["n": 0, "set": items])]) + (went.isEmpty ? [] : [line(["n": 0, "gone": went])])
             + (draft.map { [line(["n": 0, "draft": $0])] } ?? [])
             + [line(["n": 0, "state": state]), #"{"ready":true,"n":0}"#]
-        computer.talk = { [weak self] _, line in self?.answer(line) ?? [] }
+        computer.chats[5] = changed == nil ? all : []
+        computer.talk = { [weak self] _, line in
+            guard let self else { return [] }
+            guard let changed, line["hello"] != nil else { return answer(line) }
+            guard (line["since"] as? [String: Any])?["epoch"] as? String == epoch else { return all }
+            return [all[0], self.line(["n": 0, "set": changed])] + all.suffix(2)
+        }
     }
 
     private var state: [String: Any] {
@@ -303,6 +319,7 @@ import Testing
     /// One of the conversation is there no more.
     func takeAway(_ id: String) {
         items.removeAll { $0["id"] as? String == id }
+        went.append(id)
         open()
         if reached { say(line(["n": 0, "gone": [id], "state": state])) }
     }
@@ -392,6 +409,15 @@ import Testing
         try await until { self.feed.session.ready }
     }
 
+    /// Its computer is dialled, and has not greeted yet (`greet`).
+    func dial() async throws {
+        computer = try await ScriptedComputer(computer.answers, host: host, greets: false)
+        reached = true
+        open()
+        feed.attach(host.bridge)
+    }
+    func greet() async throws { try await computer.greet() }
+
     /// The computer is reached again and tells what is open there, over
     /// another connection where one was lost. That opens no chat. `closed`:
     /// this one's tab was closed there.
@@ -409,8 +435,8 @@ import Testing
     }
 
     /// The app closed and was started again: only what is kept on the phone
-    /// is there.
-    func startAnew() {
+    /// is there. `goesOn`: the chat's program is the same as before.
+    func startAnew(goesOn: Bool = false) {
         shown.terminal = nil
         lose()
         // What was under way ended with the app, which did nothing more.
@@ -418,7 +444,7 @@ import Testing
         feed.session.giveUp(CancellationError())
         ChatWriting.read[chat] = nil
         ChatOutbox.held = [:]
-        start()
+        if !goesOn { start() }
         terminal = Terminal(id: 5, host: host)
         host.terminals[5] = terminal
     }

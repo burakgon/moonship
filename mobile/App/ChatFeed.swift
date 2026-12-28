@@ -110,6 +110,8 @@ final class ChatFeed {
     @ObservationIgnored var fullAccessAsked = false
     /// What a going back put in the field, which Undo takes away.
     @ObservationIgnored var rewound: ChatShared?
+    /// The message it was to go back to as the line broke (`wentBack`).
+    @ObservationIgnored var goingBack: ChatItem?
     /// A sheet of the chat the phone opens: a panel, the card about it,
     /// what runs, another agent to go on with.
     var sheet: ChatSheet?
@@ -294,15 +296,21 @@ final class ChatFeed {
         // What came meanwhile is known once the chat is told anew.
         leftOff.told(items, ready: false)
         retry?.cancel()
-        guard let bridge else {
+        guard bridge != nil else {
             // A computer that is disconnected by hand ends no stream first.
             session.disconnect()
             ready = false
             keeping.told(self)
             return
         }
+        begins()
+    }
+
+    /// Opens the chat on the computer's Bridge, once the copy of it was read that this phone has: only what
+    /// changed since is asked for then.
+    func begins() {
+        guard let bridge else { return }
         guard let reading = keeping.reading else { return open(on: bridge) }
-        // Only what changed since is asked for then.
         Task { [weak self] in
             await reading.value
             if let self, bridge === self.bridge { open(on: bridge) }
@@ -310,13 +318,39 @@ final class ChatFeed {
     }
 
     private func open(on bridge: Bridge) {
+        (problem, gone, denied) = (nil, false, 0)
+        connect(bridge)
+    }
+
+    /// Its computer has not greeted yet, and there was no stream to be had.
+    @ObservationIgnored private var isEarly = false
+
+    /// As the app starts the chat in front is there before its computer has greeted: it opens as that
+    /// tells what is open there (`greeted`), and is tried again until then. What is said of a copy is said
+    /// meanwhile, too.
+    private func connect(_ bridge: Bridge) {
+        retry?.cancel()
         do {
             try session.connect(bridge)
-            problem = nil
-            gone = false
-            denied = 0
-            if !ready { keeping.waits(for: self) }
-        } catch { lost(error) }
+            isEarly = false
+        } catch {
+            isEarly = true
+            again()
+        }
+        if !ready { keeping.waits(for: self) }
+    }
+
+    /// Its computer has told what is open there.
+    func greeted() { if isEarly, let bridge, bridge.ready { connect(bridge) } }
+
+    /// Opens it again after a moment.
+    private func again() {
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, let bridge = self.bridge else { return }
+            connect(bridge)
+        }
     }
 
     func detach() {
@@ -572,6 +606,7 @@ final class ChatFeed {
             shelf.clear()
             looked = PlansLooked()
             taken = ChatTaken()
+            goingBack = nil
             leftOff.forget()
             (commands, commandsRead) = ([], false)
             (paths, pathsReader, pathsFailed) = (nil, nil, false)
@@ -611,7 +646,9 @@ final class ChatFeed {
         followPlans()
         if fieldNote == ChatWriting.queued, asked == nil { fieldNote = nil }
         if met {
+            if problemWithSend == Self.notYet { problemWithSend = nil }
             draftsMet()
+            wentBack()
             takeOut()
         }
         bringWanted()
@@ -791,13 +828,8 @@ final class ChatFeed {
         }
         denied = none ? denied + 1 : 0
         problem = nil
-        // The stream ended under a live Bridge: open it again after a moment.
-        retry?.cancel()
-        retry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, let bridge = self.bridge else { return }
-            try? self.session.connect(bridge)
-        }
+        // The stream ended under a live Bridge.
+        again()
     }
 
     // MARK: Rows
@@ -1629,12 +1661,15 @@ extension ChatFeed {
     /// unless it goes on through it.
     func continueAs(_ form: String) {
         Task {
+            // From the menu of its tab it is opened only now.
+            for _ in 0..<100 where reaches && !ready { try? await Task.sleep(for: .milliseconds(100)) }
+            guard acts() else { return }
             do {
                 if form == "terminal" && busy && !keepsItsTurn {
-                    try await session.request(["do": "stop"])
+                    try await session.request(["do": "stop"], again: false)
                     for _ in 0..<100 where busy { try await Task.sleep(for: .milliseconds(100)) }
                 }
-                try await session.request(["do": "form", "form": form])
+                try await session.request(["do": "form", "form": form], again: false)
             } catch ChatFailure.refused(let words) {
                 problemWithSend = words
             } catch {}

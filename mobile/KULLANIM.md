@@ -229,9 +229,11 @@ Konuşulanlar telefonda da, yalnızca bu aygıtta açılabilecek biçimde şifre
 saklanır. Bu yüzden açtığınız bir sohbet, uygulama yeniden başlamış ya da
 bilgisayarına ulaşılamıyor olsa da hemen karşınızdadır: yeni olan gelene dek
 daha soluk durur, ne kadar eski olduğu da alanın üstünde yazar (“10:32
-itibarıyla”). Saklanan, her sohbetin son bölümüdür; bir bilgisayarın en son
-baktığınız altmış sohbeti için geçerlidir ve bilgisayarı kaldırdığınızda hepsi
-silinir.
+itibarıyla”). O sırada yazdığınız mesaj bekler ve kendiliğinden gider; sohbet
+bu arada ilerlemiş olabileceği için dokunduğunuz başka hiçbir şey sonradan
+yapılmaz: bu size söylenir, siz de yeniden dokunursunuz. Saklanan, her sohbetin
+son bölümüdür; bir bilgisayarın en son baktığınız altmış sohbeti için geçerlidir
+ve bilgisayarı kaldırdığınızda hepsi silinir.
 
 Ajan bir kerede birkaç şey sorduğunda kısa adları kartın üstünde, her biri
 yanıtınızla birlikte durur: birine dokununca, sırası gelmeden de, ona

@@ -32,6 +32,7 @@ extension Computer {
             // and stands in the field again.
             let before = terminal.openChat?.writing.waits == true
             terminal.openChat?.goOn(with: chat)
+            terminal.openChat?.greeted()
             if before || chat.map({ ChatWriting.of($0).waits }) == true { terminal.goOnWithChat() }
         }
         unsent.look(on: self)

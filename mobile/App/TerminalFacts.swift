@@ -280,16 +280,15 @@ extension Fleet {
 
     private func go(on host: Computer, _ id: TerminalID, as form: ConversationForm) {
         guard let terminal = host.terminals[id], let bridge = host.bridge else { return }
+        // It may not have been looked at yet, and is opened then.
+        func goes(on form: String) {
+            terminal.goOnWithChat()
+            terminal.chatFeed().continueAs(form)
+        }
         // A chat stops its own turn first.
-        if terminal.chatForm == "chat" {
-            terminal.chatFeed().continueAs("terminal")
-            return
-        }
+        if terminal.chatForm == "chat" { return goes(on: "terminal") }
         // Nor is one whose turn goes on through it stopped to come back.
-        if terminal.chatFeedKeepsItsTurn {
-            terminal.chatFeed().continueAs("chat")
-            return
-        }
+        if terminal.chatFeedKeepsItsTurn { return goes(on: "chat") }
         Task {
             do {
                 // One Esc, as a person stops it there, and its word that it stopped:
@@ -304,8 +303,7 @@ extension Fleet {
                         notice = ChatWords.local("Claude Code is working: stop it first.")
                         return
                     }
-                    terminal.chatFeed().continueAs("chat")
-                    return
+                    return goes(on: "chat")
                 }
                 // The new tab takes the old one's place and comes to the front.
                 guard case .opened(let chat) = try await bridge.request(.asChat(id)) else { return }

@@ -55,11 +55,15 @@ final class ChatKeeping {
         due = nil
         guard let home = feed.home else { return }
         feed.shelf.kept = (chat, home)
+        // It is of another one, which stood in this Terminal before. A stream that is open by now was asked for
+        // what changed in that since: all of this one is asked for.
+        let isOpen = isCopy && feed.session.connected
         if isCopy {
-            // It is of another one, which stood in this Terminal before.
             confirmed()
+            feed.session.disconnect()
             feed.session.forget()
         }
+        defer { if isOpen { feed.begins() } }
         guard feed.session.hello == nil, KeptChats.shared.holds(chat, on: home) else { return }
         reading = Task { [weak self, weak feed] in
             let kept = await KeptChats.shared.read(chat, on: home)

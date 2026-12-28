@@ -89,7 +89,8 @@ struct ChatStopStep: View {
             Task {
                 do {
                     try await feed.session.request(
-                        item.isLine ? ["do": "shell", "stop": true] : ["do": "act", "id": item.id, "action": "stop"])
+                        item.isLine ? ["do": "shell", "stop": true] : ["do": "act", "id": item.id, "action": "stop"],
+                        again: false)
                 } catch ChatFailure.refused(let words) {
                     if let refused { refused.wrappedValue = words } else { feed.problemWithSend = words }
                     asked = false
@@ -105,7 +106,8 @@ struct ChatStopStep: View {
         // The round stands at the line's end; what a finger reaches goes past it.
         .padding(.vertical, -8).padding(.trailing, -8)
         .accessibilityLabel(Text("Stop"))
-        .disabled(asked)
+        // Whether it still goes on nobody knows before its computer has told what is new.
+        .disabled(asked || !feed.ready)
         .accessibilityIdentifier("chat-stop-step-" + item.id)
     }
 }

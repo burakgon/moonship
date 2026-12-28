@@ -5,6 +5,8 @@ import Foundation
 public struct ChatKept: Sendable {
     /// So much of one is kept, the newest of it.
     public static let items = 500, bytes = 4 << 20
+    /// So much of that is for what goes with the newest, however old it is.
+    static let beside = bytes / 8
 
     /// When all of it was here last.
     public private(set) var at: Date
@@ -32,20 +34,26 @@ public struct ChatKept: Sendable {
     public func written() -> Data? {
         var (from, size) = (items.count, 0)
         var lines = [Data]()
-        func add(_ item: ChatItem) -> Bool {
+        /// False where there is no room for it: that is as it was then.
+        func add(_ item: ChatItem, upTo most: Int = Self.bytes) -> Bool {
             guard let line = Self.line(item.fields.mapValues(\.any)) else { return true }
+            guard size + line.count + 1 <= most else { return false }
             size += line.count + 1
-            guard size <= Self.bytes else { return false }
             lines.append(line)
             return true
         }
-        while from > 0, items.count - from < Self.items, add(items[from - 1]) { from -= 1 }
+        while from > 0, items.count - from < Self.items,
+            add(items[from - 1], upTo: Self.bytes - (from == items.count ? 0 : Self.beside))
+        {
+            from -= 1
+        }
         guard from < items.count else { return nil }
         var holds = Set((state?["asks"]?.strings ?? []) + (state?["queue"]?.strings ?? []))
         func lies(_ item: ChatItem) { holds.formUnion([item.turn, item["in"]?.string].compactMap(\.self)) }
         items[from...].forEach(lies)
         for item in items[..<from].reversed() where holds.contains(item.id) || item.unsettled {
-            guard add(item) else { return nil }
+            // The conversation stands there without one that has no room.
+            guard add(item) else { continue }
             lies(item)
         }
         let told = Set(items[from...].map(\.id)).union(holds)

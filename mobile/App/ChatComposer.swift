@@ -673,6 +673,8 @@ struct ChatComposer<Over: View>: View {
     /// are for it where it takes any, and stay in the field else.
     private func choose(_ slash: ChatSlash, words: String = "", after: Bool = true) {
         var words = words
+        // What would act on the conversation stays in the field where it cannot now.
+        if slash.run.acts, !feed.acts() { return }
         switch slash.run {
         case .words:
             complete(with: slash.name)
