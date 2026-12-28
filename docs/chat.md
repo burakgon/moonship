@@ -1489,19 +1489,47 @@ in a list or by a notification, the line is left out with one blank line beside 
 A client asks for the page with `visual`, below, and is given the whole document, ready for a view of the web: nobody adds a
 policy or a style to it. Its page is the one in the folder of this conversation, or, where that has none of the name, the last
 that a step of it names: a conversation that went on as a copy shows the pages of the one it was. It is never read through a
-link. A folder of pages goes thirty days after somebody saw one of them last, once its conversation is kept nowhere any more.
+link. A folder of pages goes thirty days after somebody saw one of them last, once its conversation is kept nowhere any more:
+neither by its agent nor by a chat here, and no conversation that is kept names the folder, as a copy of it does. That is
+looked at once in thirty days.
 
 What a page can do, on every client:
 
 - It has no origin of its own, no cookies, nothing that is kept, no camera, microphone, place, clipboard or download; it sends
   no form and opens no window.
 - It loads scripts, styles, fonts and pictures from `cdn.jsdelivr.net`, `unpkg.com`, `cdnjs.cloudflare.com`, `esm.sh`,
-  `fonts.googleapis.com` and `fonts.gstatic.com`, and asks for nothing else.
+  `fonts.googleapis.com` and `fonts.gstatic.com`, and from nowhere else.
 - Pictures of the computer it was drawn on are in the document already, where its markup and its styles name them by a path:
   at most 32, of 8 MB each and 16 MB in all. What is none by its bytes, and what is hidden, is not. A page that names one is
   `sealed`, whether it is there or not: no script runs in it, and it loads nothing.
 - It goes nowhere: a client refuses all but its first load. A press on an `http(s)` link in it is the client's to follow, as
   one in an answer, at most one a second; `#part` stays inside.
+- No tag written in it has a browser look up a name or go to a place beforehand, for which a policy has no word: what a
+  `<link>` is and what a `<meta>` orders stays only where the policy governs what comes of it, and is `x` in the document else,
+  and a frame in it is empty. So a page no script runs in reaches the places above and no other, and a sealed one none.
+- **A script in it can tell any place what stands in the page**: it can make such a tag itself, with what it knows in the name
+  of a host, and it can call out (`RTCPeerConnection`), for which no policy has a word either. Calls are taken from the page's
+  own window, but a frame the page makes has them again. Whether a script runs in it is told with the page: `"runs":false`
+  where it has none or is `sealed`, and then its policy lets none run, whatever else is in it.
+
+So who draws a page in its place goes by what its view can do, and by `runs`; an answer that does not have it counts as `true`:
+
+- A view in which looking names up, connecting beforehand and calls are all switched off draws every page by itself. Such a
+  switch counts once it was tried. Calls go with the first line of the document's first script, said in every frame before
+  what is in it. For the rest Chromium has a preference for its network prediction and `--dns-prefetch-disable`. A `WKWebView`
+  needs two things: a `WKContentRuleList` that refuses every address and then lets the six places through, which holds for
+  what a tag has it do beforehand as well; and a proxy of the client's own that lets nobody through but to those places
+  (`WKWebsiteDataStore.proxyConfigurations`, macOS 14 and iOS 17), as WebKit connects to where a link leads that a script
+  presses before it asks its delegate whether to go there.
+- In any other view, as that of Android, a page with `"runs":false` is drawn by itself. One with a script is, too, while the
+  conversation has full access: its `mode` stands at the choice with `"access":"full"`, in which its agent reaches any place
+  unasked. Else its card stands there with Show Page: one press draws the pages of this conversation.
+- Every view says that line in every frame where it can, whatever else it does: a script for the start of each document, for all
+  frames and in the page's own world (`WKUserScript`), one for the start of a document from any origin
+  (`addDocumentStartJavaScript`), or `Page.addScriptToEvaluateOnNewDocument`.
+- Opened large in a browser, every page runs what it has: a person has pressed Open, as they open a link. It stands there in a
+  frame of no origin with the same policy, reads no file and nothing of another page, and a link in it opens beside it. What
+  its script can tell a place it can tell from there as well.
 
 Its colours are names, which have values for light and dark in the document: `--background`, `--foreground`, `--card`,
 `--popover`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, each with the one of the words on it
@@ -1802,8 +1830,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      `…/issues/12`, which GitHub leads on from
     {"key","do":"visual","file":"latency-7c1e.html","have"?:STAMP}   (0.51, where `hello` has "visuals") the page an answer
                                                                      shows → {"re","visual":{"file","stamp","path",
-                                                                     "sealed":false,"html":"<!doctype html>…"}}: the whole
-                                                                     document, which nobody adds to. `stamp` is another
+                                                                     "sealed":false,"runs":true,"html":"<!doctype html>…"}}:
+                                                                     the whole document, which nobody adds to. `runs` says
+                                                                     whether a script runs in it. `stamp` is another
                                                                      where the page or a picture in it changed; with the
                                                                      one a client `have`s it gets {"file","stamp",
                                                                      "same":true}. A long one comes in parts: `html` is its

@@ -26,6 +26,7 @@ use super::journal::SoFar;
 use super::js::J;
 use crate::sys::document::{directory, read as opened_in};
 use pictures::Pictures;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -217,6 +218,8 @@ struct Asked {
 struct Whole {
     stamp: String,
     sealed: bool,
+    /// Whether a script runs in it.
+    runs: bool,
     path: PathBuf,
     html: Arc<str>,
     since: SystemTime,
@@ -257,7 +260,8 @@ fn told(states: &[PathBuf], of: Option<&str>, record: Option<impl Read>, asked: 
             if asked.have.as_deref() == Some(stamp.as_str()) {
                 return answer.with("stamp", stamp).with("same", true);
             }
-            let whole = Whole { stamp, sealed: pictures.any(), path, html: document::whole(words, &pictures).into(), since: SystemTime::now() };
+            let (sealed, runs) = (pictures.any(), document::runs(words, &pictures));
+            let whole = Whole { stamp, sealed, runs, path, html: document::whole(words, &pictures).into(), since: SystemTime::now() };
             let from = asked.rest.as_ref().filter(|(stamp, _)| *stamp == whole.stamp).map_or(0, |(_, from)| *from);
             if whole.html.len() > PART {
                 hold(&whole);
@@ -297,7 +301,7 @@ fn part(answer: J, whole: &Whole, from: usize) -> J {
     };
     let from = near(from.min(html.len()));
     let to = near((from + PART).min(html.len()));
-    let mut answer = answer.with("stamp", whole.stamp.as_str()).with("path", whole.path.to_string_lossy().into_owned()).with("sealed", whole.sealed);
+    let mut answer = answer.with("stamp", whole.stamp.as_str()).with("path", whole.path.to_string_lossy().into_owned()).with("sealed", whole.sealed).with("runs", whole.runs);
     if from > 0 {
         answer.set("from", from);
     }
@@ -323,8 +327,8 @@ fn hold(whole: &Whole) {
     });
 }
 
-/// Lets go of the pages of conversations that are kept nowhere any more: a
-/// month after the last was written or looked at.
+/// Lets go of the pages of conversations that are kept nowhere any more, by
+/// their agent or here: a month after the last was written or looked at.
 pub fn sweep() {
     let homes = crate::profiles::homes();
     let others: Vec<_> = homes.into_iter().map(|(profile, agent, folder)| crate::conversations::Elsewhere { profile, agent: agent.chat_name().to_owned(), folder }).collect();
@@ -332,9 +336,46 @@ pub fn sweep() {
     if others.iter().any(|other| !other.folder.is_dir()) {
         return;
     }
+    // All that is kept is read only where its agent has one no longer.
+    let named = std::cell::LazyCell::new(|| named(&super::journal::folders(), &crate::conversations::records_of_claude(&others)));
     for state in states() {
-        sweep_in(&state, |agent, session| crate::conversations::find(agent, session, &others).is_some());
+        sweep_in(&state, |agent, session| crate::conversations::find(agent, session, &others).is_some() || named.contains(&format!("{agent}-{session}")));
     }
+}
+
+/// The folders for pages that conversations kept on this computer still have
+/// to do with, by their names: each chat's own, from the journals in `chats`,
+/// and all that these and the `records` of Claude Code name, as one that went
+/// on as a copy shows the pages of the one it was. An agent lets go of what it
+/// keeps by itself, and a tab that stays open has its journal for ever.
+fn named(chats: &[PathBuf], records: &[PathBuf]) -> HashSet<String> {
+    let mut all = HashSet::new();
+    fn gather(text: &str, all: &mut HashSet<String>) {
+        let mark = format!("/{FOLDER}/");
+        let after = text.match_indices(&mark).filter_map(|(at, _)| text[at + mark.len()..].split_once('/'));
+        all.extend(after.map(|(of, _)| of).filter(|of| plain(of)).map(str::to_owned));
+    }
+    let journals = chats.iter().flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten()).map(|file| file.path());
+    for journal in journals.filter(|path| path.extension().is_some_and(|is| is == "jsonl")) {
+        let mut agent = String::new();
+        let _ = super::journal::walk(&journal, |line, text| {
+            if let super::journal::Line::Head(head) = &line {
+                agent = head.str("agent").map_or(std::mem::take(&mut agent), str::to_owned);
+                all.extend(head.str("session").map(|session| format!("{agent}-{session}")));
+            }
+            gather(text, &mut all);
+            true
+        });
+    }
+    for record in records {
+        let Ok(record) = File::open(record) else { continue };
+        let (mut lines, mut line) = (std::io::BufReader::with_capacity(256 << 10, record), Vec::new());
+        while lines.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+            gather(&String::from_utf8_lossy(&line), &mut all);
+            line.clear();
+        }
+    }
+    all
 }
 
 fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> bool) {
@@ -347,7 +388,10 @@ fn sweep_in(state: &Path, kept: impl Fn(&str, &str) -> bool) {
             continue;
         }
         let Some((agent, session)) = name.to_str().and_then(|name| super::known().find_map(|agent| Some((agent, name.strip_prefix(agent)?.strip_prefix('-')?)))) else { continue };
-        if !kept(agent, session) {
+        if kept(agent, session) {
+            // Asked again in a month.
+            let _ = File::open(entry.path()).and_then(|folder| folder.set_modified(SystemTime::now()));
+        } else {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -497,14 +541,19 @@ mod tests {
             have = Some(stamp);
             answer
         };
-        assert!(again(true).flag("sealed"));
+        let first = again(true);
+        assert!(first.flag("sealed") && !first.flag("runs"), "{}", first.text());
         again(false);
         std::fs::write(folder.join("shot.png"), "GIF89a\x01\0\x01\0").unwrap();
         assert!(again(true).str("html").unwrap().ends_with("<img src=data:image/gif;base64,R0lGODlhAQABAA==>"));
         again(false);
-        std::fs::write(folder.join("a.html"), "<p>1</p>").unwrap();
-        assert!(!again(true).flag("sealed"));
-        again(false);
+        // Whether a script runs in it is told with it, for who draws it.
+        for (page, runs) in [("<p>1</p>", false), ("<p>1</p><script>1</script>", true)] {
+            std::fs::write(folder.join("a.html"), page).unwrap();
+            let there = again(true);
+            assert!(!there.flag("sealed") && there.get("runs").is_some() && there.flag("runs") == runs, "{}", there.text());
+            again(false);
+        }
     }
 
     #[test]
@@ -592,10 +641,33 @@ mod tests {
         };
         assert_eq!(sweep(), [true, false, true, false, true]);
         assert!(lab.0.join("elsewhere").exists());
+        // Whether one is kept is asked once a month, not every day.
+        assert!(std::fs::metadata(lab.0.join("visuals/claude-kept")).unwrap().modified().unwrap() > ago(1));
         // Looked at, it stays for as long again.
         let young = made(&lab.0, "claude", "young").unwrap();
         assert!(read(&lab.0, "claude-young", "a.html").is_ok());
         assert!(std::fs::metadata(&young).unwrap().modified().unwrap() > ago(1));
+    }
+
+    #[test]
+    fn pages_stay_as_long_as_a_chat_here_or_a_copy_has_to_do_with_their_conversation() {
+        let lab = lab("named");
+        let (chats, theirs) = (lab.0.join("chats"), lab.0.join("projects"));
+        for folder in [&chats, &theirs] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        // A chat Moonship keeps, whose agent went on with another session
+        // since, and showed a page of what it is a copy of.
+        let step = "{\"id\":\"s\",\"kind\":\"step\",\"at\":1,\"what\":\"~/.local/state/moonship/visuals/claude-before/map.html\"}\n";
+        std::fs::write(chats.join("0123456789abcdef0123456789abcdef.jsonl"), format!("{{\"agent\":\"claude\",\"folder\":\"/orbit\",\"session\":\"first\"}}\n{{\"id\":\"u\",\"kind\":\"user\",\"at\":1,\"text\":\"Draw it\"}}\n{{\"session\":\"second\"}}\n{step}")).unwrap();
+        std::fs::write(chats.join("fedcba9876543210fedcba9876543210.jsonl"), "{\"agent\":\"codex\",\"folder\":\"/orbit\",\"session\":\"first\"}\n").unwrap();
+        std::fs::write(chats.join("notes.txt"), "/visuals/claude-noted/a.html").unwrap();
+        // One of Claude Code's own, begun as a copy of one it let go of.
+        let record = theirs.join("copy.jsonl");
+        std::fs::write(&record, "{\"input\":{\"file_path\":\"/home/ada/.local/state/moonship/visuals/claude-copied/map.html\"}}\n{\"text\":\"/visuals/../x and /visuals/claude-cut").unwrap();
+        let mut all: Vec<String> = named(&[chats, lab.0.join("nowhere")], &[record, theirs.join("gone.jsonl")]).into_iter().collect();
+        all.sort();
+        assert_eq!(all, ["claude-before", "claude-copied", "claude-first", "claude-second", "codex-first"]);
     }
 
     /// Its files as Claude Code gets them, tried by a stand-in for it that

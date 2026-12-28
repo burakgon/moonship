@@ -367,6 +367,12 @@ fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Optio
     Some(found)
 }
 
+/// Every file Claude Code keeps a conversation in: in its usual folder, then
+/// in `others`.
+pub fn records_of_claude(others: &[Elsewhere]) -> Vec<PathBuf> {
+    places(others).into_iter().filter(|(of, ..)| of.name == "claude").filter_map(|(_, home, _)| home).flat_map(|home| claude::records(&home)).collect()
+}
+
 /// Whether `agent` keeps the conversation `id` in its folder `home`, and then
 /// whether a live program has it. None where it is not there.
 pub fn kept_in(agent: &str, home: &Path, id: &str) -> Option<bool> {

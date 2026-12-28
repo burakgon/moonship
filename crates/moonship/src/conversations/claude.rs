@@ -8,7 +8,7 @@
 use super::{Conversation, Held, Memo, MOST, Told};
 use crate::chat::js::J;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How much of a file's beginning is looked through for its folder and the
 /// first message of a person, and in steps of how much.
@@ -47,6 +47,12 @@ pub(super) fn read(home: &Path, memo: &mut Memo, only: Option<&str>) -> Vec<Conv
             Some(Conversation { agent: "claude", id, title, folder, branch, used: modified.map_or(0, super::ms), running: false, profile: String::new(), file: path, journal: None })
         })
         .collect()
+}
+
+/// Every file it keeps a conversation in, whoever said something there.
+pub(super) fn records(home: &Path) -> Vec<PathBuf> {
+    let within = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+    within(&home.join("projects")).flat_map(|folder| within(&folder).collect::<Vec<_>>()).filter(|path| path.extension().is_some_and(|is| is == "jsonl")).collect()
 }
 
 /// What it says of itself, if it is one to offer: a person said something in

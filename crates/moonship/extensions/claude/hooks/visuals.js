@@ -16,7 +16,7 @@ export function visuals(on) {
         const { text } = await next(e);
         if (await plans($)) return { text: PLANS };
         const folder = await asks($).catch(() => "");
-        return { text: folder ? text.replaceAll("MOONSHIP_VISUALS", folder) : NONE };
+        return { text: folder && typeof text === "string" ? text.replaceAll("MOONSHIP_VISUALS", folder) : NONE };
     });
     on("tool.check", { tool: /^(Write|Edit|Read)$/ }, async ($, e, next) => {
         const verdict = await next(e);
@@ -35,8 +35,9 @@ export function visuals(on) {
     // The Terminal draws no page: there the line that shows one says where
     // it is. What Claude wrote stays as it is.
     on("ui.render", { component: "AssistantMessage" }, ($, e, next) => {
-        const text = told(e.props.text);
-        return next(text === e.props.text ? e : { ...e, props: { ...e.props, text } });
+        const said = e.props?.text;
+        const text = typeof said === "string" ? told(said) : said;
+        return next(text === said ? e : { ...e, props: { ...e.props, text } });
     });
 }
 

@@ -124,5 +124,7 @@ const drawn = async (props) => {
 };
 const props = { text: "Words.", isFirstOfReply: true, isSummary: true, onScreen: null };
 assert.equal(await drawn(props), props);
+// One that says no words goes on as it came too.
+for (const none of [{ isSummary: true }, { text: null }, { text: ["Words."] }, undefined]) assert.equal(await drawn(none), none);
 assert.deepEqual(await drawn({ ...props, text: 'Here:\n\n::moonship-visual{file="a.html" title="Latency"}' }), { ...props, text: "Here:\n\n\\[Page in the chat: Latency\\]" });
 console.log("all as it should be");

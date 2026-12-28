@@ -74,7 +74,8 @@ fn a_page_of_a_conversation_in_a_terminal_is_there_in_the_copy_that_goes_on_from
     let first = first.join("\n");
     assert!(first.contains(r#""visuals":true"#) && first.contains("toolu_drew"), "{first}");
     assert!(asks(&mut client, r#""file":"map.html""#).contains("<h1>The first</h1>"));
-    let new = field(back(&mut client, &message(&first, "the second")).last().unwrap(), "session").unwrap();
+    let went = back(&mut client, &message(&first, "the second")).pop().unwrap();
+    let new = field(&went, "session").unwrap_or_else(|| panic!("{went}"));
     assert!(new != session && !pages(&ms, &new).exists() && transcript(&ms, &new).exists());
     let there = asks(&mut client, r#""file":"map.html""#);
     assert!(there.contains("<h1>The first</h1>") && there.contains(&format!("claude-{session}/map.html")), "{there}");
