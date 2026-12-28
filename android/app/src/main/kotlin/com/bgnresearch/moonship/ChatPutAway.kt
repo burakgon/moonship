@@ -53,8 +53,7 @@ internal fun MenuRows.putRows(host: Computer, terminal: Int, clock: PlanClock) {
 
 /** At the end of a conversation that was put away: until when, or that it is done, with the way back. */
 @Composable
-internal fun PutAwayLine(host: Computer, terminal: Int) {
-    val mark = host.putOf(terminal, System.currentTimeMillis() / 1000) ?: return
+internal fun PutAwayLine(host: Computer, terminal: Int, mark: ListMark) {
     val clock = planClock(mark.until)
     val words = when (mark.put) {
         ListMark.Put.Snoozed -> t(R.string.put_snoozed, ResetWords.at(mark.until, System.currentTimeMillis(), clock.zone, clock.locale, ending = false))

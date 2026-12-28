@@ -140,7 +140,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val cloning = room.state?.clone
     val moved = room.went
     SideEffect { queue.composed(waiting, waits) }
-    val ahead = waits.size + (if (moved != null) 1 else 0) + if (last != null) 1 else 0
+    val put = if (room.outer == null) host.putOf(room.terminal, System.currentTimeMillis() / 1000) else null
+    val ahead = waits.size + (if (put != null) 1 else 0) + (if (moved != null) 1 else 0) + if (last != null) 1 else 0
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     // What one said stands at the top while it is answered. The space under the last row is the list's first item then.
@@ -228,7 +229,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     // What is in it is known: from its program, or by what this phone kept of it.
     val known = room.ready || room.kept.shows
     // Before the rows that came are laid out, so that this is done once; what only grows stays at the end by itself, where the list stands there.
-    DisposableEffect(rows, waits.size, moved != null, last != null, sayings, stand.visits, room.ready, known) {
+    DisposableEffect(rows, waits.size, put != null, moved != null, last != null, sayings, stand.visits, room.ready, known) {
         val stands = stand.top
         top.has(rows, ahead)
         // What one says is seen to go, wherever in the conversation one was reading; what had waited for its files takes nobody along who went to read since.
@@ -439,7 +440,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 ) {
                     space(stand.top)
                     waits(room, waits, queue)
-                    if (room.outer == null && host.board.marks?.marks?.isEmpty() == false) item(PUT_AWAY, PUT_AWAY) { PutAwayLine(host, room.terminal) }
+                    if (put != null) item(PUT_AWAY, PUT_AWAY) { PutAwayLine(host, room.terminal, put) }
                     if (moved != null) item(MOVED, MOVED) { MovedLine(moved, busy = room.terminal in host.turning) { state.fleet.turnBack(host, room.terminal) } }
                     if (last != null) item(NOW, NOW) { Box(Modifier.heldBy(hold), propagateMinConstraints = true) { LastLineRow(room, last) } }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->

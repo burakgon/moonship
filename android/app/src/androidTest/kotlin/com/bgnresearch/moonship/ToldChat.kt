@@ -226,6 +226,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         say(numbered().put("state", now))
     }
 
+    /** What stands in its field by now, as another client of it wrote. */
+    fun drafts(draft: JSONObject) = say(numbered().put("draft", draft))
+
     /** More of the words of [id] came. */
     fun grows(id: String, text: String) = say(numbered().put("grow", JSONObject().put("id", id).put("from", checkNotNull(room.line.item(id)).text.length).put("text", text)))
 
