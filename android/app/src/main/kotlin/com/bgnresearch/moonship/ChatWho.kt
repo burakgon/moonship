@@ -154,15 +154,18 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
         }
     }
     val access = Access.of(chat)
+    // What is chosen while nobody hears it would hold later, for a conversation that has gone on.
+    val there = room.there
+    if (!there) group { item(if (room.host.online) t(R.string.chat_catching_up) else t(R.string.kit_offline, visibleText(room.host.profile.name)), tag = "who-away", enabled = false) {} }
     if (access != null) group {
         val planning = access.plan?.on == true
         fun way(way: Access.Way) = item(t(Access.words(way.kind)), tag = "access-${way.kind}", note = way.why?.let(said), chosen = way.kind == access.current && !planning,
-            enabled = !access.locked && way.why == null, mark = { AccessDot(way.kind) }) { if (way.kind == "full" && access.current != way.kind) give(way.id) else room.option("mode", way.id) }
+            enabled = there && !access.locked && way.why == null, mark = { AccessDot(way.kind) }) { if (way.kind == "full" && access.current != way.kind) give(way.id) else room.option("mode", way.id) }
         // Plan stands after what still asks and before what decides alone.
         val (asks, alone) = access.choices.partition { it.kind == "ask" || it.kind == "edits" }
         for (one in asks) way(one)
         access.plan?.let { plan ->
-            item(t(R.string.access_plan), tag = "access-plan", note = plan.why?.let(said), chosen = planning, enabled = !access.locked && plan.why == null, mark = { AccessDot("ask") }) {
+            item(t(R.string.access_plan), tag = "access-plan", note = plan.why?.let(said), chosen = planning, enabled = there && !access.locked && plan.why == null, mark = { AccessDot("ask") }) {
                 room.option("mode", plan.id)
             }
         }
@@ -184,7 +187,7 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
 
 private fun MenuGroup.choices(room: ChatRoom, option: ChatOption, said: (String) -> String) {
     for (choice in option.choices) item(said(choice.name.ifEmpty { choice.id }), tag = "option-${option.id}-${choice.id}", note = (choice.why ?: choice.about)?.let(said),
-        chosen = choice.id == option.value, enabled = !option.locked && choice.why == null) { room.option(option.id, choice.id) }
+        chosen = choice.id == option.value, enabled = room.there && !option.locked && choice.why == null) { room.option(option.id, choice.id) }
 }
 
 /** What each mode lets the agent do unasked, each with its line. */

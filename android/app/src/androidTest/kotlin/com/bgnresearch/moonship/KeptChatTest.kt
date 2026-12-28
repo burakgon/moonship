@@ -16,12 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -150,6 +153,62 @@ internal class KeptChatTest {
         shot("told")
         assertTrue("what came since the app was ended is new to them", there("chat-new"))
         assertFalse(next.room.kept.shows || next.room.kept.pale)
+    }
+
+    /** A press on what this phone kept would be heard minutes later, by a conversation that has gone on since: nothing of it that asks its agent for something can be pressed, and nothing of that waits
+     * for the connection. A message does. */
+    @Test fun nothingThatIsPressedOnACopyIsDoneLater() {
+        val first = starts(away = false)
+        val option = { id: String, name: String, all: String -> JSONObject().put("id", id).put("name", name).put("value", "one").put("choices", org.json.JSONArray(all)) }
+        val stands = JSONObject().put("can", org.json.JSONArray(listOf("queue", "steer", "stop", "move", "clear", "compact", "rewind", "back", "undo"))).put("held", "Paused since you stopped it.")
+            .put("queue", org.json.JSONArray(listOf("w1", "w2"))).put("proposes", "Look again").put("options", org.json.JSONArray(listOf(
+                option("model", "Model", """[{"id":"one","name":"Opus"},{"id":"two","name":"Sonnet"}]"""), option("mode", "Mode", """[{"id":"one","name":"Ask"},{"id":"two","name":"Do all of it"}]"""))))
+        main {
+            first.tells(said("q1", "How far is it?").put("key", "k1"), turn("o1", "failed"),
+                item("n1", "note", "o1").put("tone", "warn").put("text", "It did not get there.").put("actions", org.json.JSONArray("""[{"id":"continue","name":"Continue"},{"id":"compact","name":"Compact"}]""")),
+                said("w1", "And back?").put("state", "waiting"), said("w2", "And then?").put("state", "waiting"), more = stands)
+        }
+        // While it is told all of it can be pressed.
+        ui.onNodeWithTag("act-n1").assertIsEnabled()
+        ui.onNodeWithTag("chat-go").assertIsEnabled()
+        ends(hours = 1)
+
+        val next = starts(away = true, before = first)
+        until("the copy is there") { next.room.kept.shows }
+        ui.waitForIdle()
+        for (tag in listOf("act-n1", "act-n1-compact", "chat-go", "queue-clear-all")) if (there(tag)) ui.onNodeWithTag(tag).assertIsNotEnabled()
+        assertTrue(there("act-n1") && there("chat-go"))
+        assertNull("what it proposed then is not proposed now", next.room.proposed)
+        ui.onNodeWithTag("chat-options").performClick()
+        ui.waitForIdle()
+        assertTrue("it says why", there("who-away"))
+        ui.onNodeWithTag("option-mode-two").assertIsNotEnabled()
+        shot("options")
+        // The menu goes with the page.
+        main { chat = null }
+        main { chat = next }
+        // One of Moonship's own commands stays where it was written, and why is said over it.
+        main { next.room.writing.write("/compact") }
+        ui.onNodeWithTag("chat-send").performClick()
+        ui.waitForIdle()
+        assertEquals("/compact", next.room.draft)
+        val notYet = "That was not done: the chat is not up to date yet. Press again once it is."
+        assertTrue(reads(notYet))
+        // A press that came through all the same is not kept.
+        main {
+            next.room.option("mode", "two"); next.room.compact(); next.room.clear(); next.room.go(); next.room.act(checkNotNull(next.room.line.item("n1")), "continue")
+            next.room.changeForm("terminal"); next.room.form("terminal")
+            next.room.act(checkNotNull(next.room.line.item("n1")), "undo"); next.room.writing.write(""); next.room.writing.say("Wait for me", now = true)
+        }
+        main { next.away(false) }
+        main { next.returns() }
+        until("it is told") { next.room.kept.asOf == null }
+        main { next.tells(more = stands) }
+        ui.waitForIdle()
+        assertEquals("the message alone", listOf("send"), next.heard.map { it.getString("do") }.filter { it !in setOf("commands", "draft", "paths", "look") })
+        ui.onNodeWithTag("act-n1").assertIsEnabled()
+        ui.onNodeWithTag("chat-go").assertIsEnabled()
+        assertFalse("it can be pressed now", reads(notYet))
     }
 
     /** What stands in sight stays where it is as what is new comes to it, whatever that is. */

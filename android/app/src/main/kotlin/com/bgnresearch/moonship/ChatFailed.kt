@@ -88,8 +88,8 @@ internal fun NoteActs(room: ChatRoom, item: ChatItem) {
     if (acts.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.margin), verticalArrangement = Arrangement.spacedBy(Measure.gap), itemVerticalAlignment = Alignment.CenterVertically) {
         acts.forEachIndexed { index, action ->
             val id = action.optString("id")
-            // Nobody can wake an agent while its computer is away, nor do anything about what stands here from before.
-            val enabled = if (id == "wake") room.host.interactive else room.knows || room.ownAct(id)
+            // Nobody can wake an agent while its computer is away, nor do anything about what stands here from before: by the time that is told of, the conversation has gone on.
+            val enabled = if (id == "wake") room.host.interactive else room.there || room.ownAct(id)
             val press = { room.act(item, id) }
             // The computer names the time by its own clock, which can be that of another country.
             val name = if (until != null && (id == Helps.GO_ON || id == "continue-at-reset")) t(R.string.card_go_on_at, timesOf(room.host)(until / 1_000, true)) else said(action.optString("name"))
@@ -153,7 +153,7 @@ internal fun ModelsSheet(room: ChatRoom, close: () -> Unit) {
             SheetCard(apart = 0.dp, side = 0.dp) {
                 for (choice in model.choices) row(choice.id) {
                     val chosen = choice.id == model.value
-                    val can = !model.locked && choice.why == null
+                    val can = room.there && !model.locked && choice.why == null
                     Row(Modifier.fillMaxWidth().selectable(chosen, can, Role.RadioButton) {
                         close()
                         if (!chosen) room.option("model", choice.id)

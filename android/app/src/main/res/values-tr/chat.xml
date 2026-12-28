@@ -110,6 +110,7 @@
     <string name="chat_yesterday">Dün %1$s</string>
     <string name="chat_as_of">%1$s itibarıyla</string>
     <string name="chat_catching_up">Güncelleniyor…</string>
+    <string name="chat_not_yet">Yapılmadı: sohbet henüz güncel değil. Güncel olunca yeniden dokunun.</string>
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>

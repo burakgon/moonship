@@ -69,7 +69,7 @@ internal fun ChatStartsWith(room: ChatRoom, close: () -> Unit) {
                 ChatStart.choices(model), model?.value.orEmpty(), modelShown, { if (model?.locked != true) room.option("model", it) },
                 if (effort == null) emptyList() else ChatStart.choices(effort), effort?.value.orEmpty(), effortShown,
                 { if (effort?.locked != true) room.option("effort", it) },
-                modelLocked = model == null || model.locked, effortLocked = effort?.locked == true,
+                modelLocked = !room.there || model == null || model.locked, effortLocked = !room.there || effort?.locked == true,
                 modelWhy = model?.why?.let { saidSentences(it) }, effortWhy = effort?.why?.let { saidSentences(it) },
                 tags = "chat-start-model" to "chat-start-effort",
             )

@@ -112,6 +112,8 @@
     <string name="chat_as_of">As of %1$s</string>
     <!-- Its computer is reached, and what is new in the chat is on its way. -->
     <string name="chat_catching_up">Catching up…</string>
+    <!-- Something was pressed about a conversation that is not all there yet: nothing was asked. -->
+    <string name="chat_not_yet">That was not done: the chat is not up to date yet. Press again once it is.</string>
     <string name="chat_picture_place">%1$d of %2$d</string>
     <string name="chat_picture_broken">This picture can’t be shown.</string>
     <string name="chat_file_elsewhere">This file is not in the project.</string>

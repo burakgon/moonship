@@ -522,11 +522,19 @@ class ChatLine(
         }
     }
 
+    /** Says a [request] about the conversation as it stands now: a press on what one sees. It goes over this connection or not at all, for by the next one the conversation may have gone on, or be another;
+     * [again] where one that is on its way as the connection is lost goes once more all the same. */
+    private suspend fun press(request: JSONObject, again: Boolean = false): JSONObject {
+        if (pipe == null) throw LinkException(Failure.Offline)
+        return ask(request, again)
+    }
+
     /** [kept]: files already on the chat's computer, as a message's `files` name them (0.29, a person's client only). */
     suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null, kept: List<JSONObject> = emptyList()) =
         ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files).apply { kept.forEach { put(it) } })
             .put("when", if (now) "now" else "after").here().apply { if (key != null) put("key", key) })
-    suspend fun stop(hard: Boolean = false) = ask(JSONObject().put("do", "stop").apply { if (hard) put("hard", true) })
+    /** [again]: whoever says it looks after what becomes of it where the connection is lost meanwhile. */
+    suspend fun stop(hard: Boolean = false, again: Boolean = false) = JSONObject().put("do", "stop").apply { if (hard) put("hard", true) }.let { if (again) ask(it) else press(it) }
     /** [copy]: of the files that a clone lacks, those to bring along with the yes (0.50): the chat then [ChatState.wants] them. */
     suspend fun answer(ask: String, choice: String, words: String? = null, copy: List<String> = emptyList()) =
         ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).here().apply {
@@ -552,16 +560,19 @@ class ChatLine(
      * [end]s. It ends by itself when the connection does. */
     suspend fun change(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("by", by), again = false)
     suspend fun endChange(id: String) = ask(JSONObject().put("do", "change").put("id", id).put("end", true), again = false)
-    suspend fun option(id: String, value: String) = ask(JSONObject().put("do", "option").put("id", id).put("value", value))
+    suspend fun option(id: String, value: String) = press(JSONObject().put("do", "option").put("id", id).put("value", value))
     suspend fun edit(id: String, text: String) = ask(JSONObject().put("do", "edit").put("id", id).put("text", text))
     suspend fun drop(id: String) = ask(JSONObject().put("do", "drop").put("id", id))
-    suspend fun go() = ask(JSONObject().put("do", "go"))
-    suspend fun act(id: String, action: String) = ask(JSONObject().put("do", "act").put("id", id).put("action", action))
+    suspend fun go() = press(JSONObject().put("do", "go"))
+    /** An agent that sleeps is woken also by the next connection. */
+    suspend fun act(id: String, action: String) = JSONObject().put("do", "act").put("id", id).put("action", action).let { if (action == "wake") ask(it) else press(it) }
     suspend fun control(what: String, form: String? = null) =
-        ask(JSONObject().put("do", what).apply { if (form != null) put("form", form) })
+        press(JSONObject().put("do", what).apply { if (form != null) put("form", form) })
+    /** A line for the shell that a person had run is stopped. */
+    suspend fun stopShell() = press(JSONObject().put("do", "shell").put("stop", true))
     suspend fun commands(): List<JSONObject> = ask(JSONObject().put("do", "commands")).optJSONArray("commands").objects()
     /** A waiting message to [place] in the queue, from 0 (0.29). */
-    suspend fun move(id: String, place: Int) = ask(JSONObject().put("do", "move").put("id", id).put("place", place.coerceAtLeast(0)))
+    suspend fun move(id: String, place: Int) = press(JSONObject().put("do", "move").put("id", id).put("place", place.coerceAtLeast(0)))
     /** A waiting message goes now: into the turn that runs where it can be steered, else as the next (0.29). */
     /** One written for the folder of before goes, too: from a screen that shows the one the conversation works in by now. */
     suspend fun now(id: String) = ask(JSONObject().put("do", "now").put("id", id).here())
@@ -578,15 +589,18 @@ class ChatLine(
         if (files && all) put("all", true)
         if (key != null) put("key", key)
     })
-    suspend fun undo() = ask(JSONObject().put("do", "undo"))
+    /** The last going back is undone. Where only the answer was lost it is asked for by the same key: what that put into the field leaves it then, and the chat undoes nothing twice. */
+    suspend fun undo() = press(JSONObject().put("do", "undo"), again = true)
+    /** What stands unsent in the prompt of the agent's own program is taken out of it (0.49). */
+    suspend fun take(text: String) = press(JSONObject().put("do", "take").put("text", text))
     /** One of the agent's panels as it is now (0.29): status, context, mcp. */
     suspend fun look(at: String) = ask(JSONObject().put("do", "look").put("at", at))
-    suspend fun mcp(server: String, act: String) = ask(JSONObject().put("do", "mcp").put("server", server).put("act", act))
+    suspend fun mcp(server: String, act: String) = press(JSONObject().put("do", "mcp").put("server", server).put("act", act))
     /** A compaction, with what Claude Code is to keep where [words] say it (0.29). */
     suspend fun compact(words: String = "") =
-        ask(JSONObject().put("do", "compact").apply { if (words.isNotEmpty()) put("words", words) })
+        press(JSONObject().put("do", "compact").apply { if (words.isNotEmpty()) put("words", words) })
     /** Go on at the plan's reset, or not (0.29). */
-    suspend fun goOn(at: String) = ask(JSONObject().put("do", "go-on").put("at", at))
+    suspend fun goOn(at: String) = press(JSONObject().put("do", "go-on").put("at", at))
 
     /** The item whole: a long diff or output, or the true text after growth that didn't fit. */
     suspend fun whole(id: String): ChatItem {

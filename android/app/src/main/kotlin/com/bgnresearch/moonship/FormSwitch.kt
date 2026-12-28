@@ -32,8 +32,9 @@ internal val Boolean.formName get() = if (this) R.string.chat_show else R.string
 @Composable
 internal fun FormSwitch(state: WorkspaceState, session: Session, modifier: Modifier = Modifier) {
     val asChat = state.otherForm(session) ?: return
-    val changing = state.host.chat(session.id)?.formChanging == true || state.asChat?.let { it.target.session === session && it.stopping } == true
-    RoundTarget(if (asChat) G.MessagesSquare else G.SquareTerminal, t(asChat.formName), Plane.raised, ink.text, modifier, "workspace-form", enabled = true,
+    val own = state.host.chat(session.id)
+    val changing = own?.formChanging == true || state.asChat?.let { it.target.session === session && it.stopping } == true
+    RoundTarget(if (asChat) G.MessagesSquare else G.SquareTerminal, t(asChat.formName), Plane.raised, ink.text, modifier, "workspace-form", enabled = own == null || own.there,
         chosen = null, busy = changing) { state.showForm(Target(session), asChat) }
 }
 

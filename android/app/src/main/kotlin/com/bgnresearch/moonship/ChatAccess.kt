@@ -104,7 +104,7 @@ internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
     for (way in access.choices) {
         val (id, kind) = way.id to way.kind
         val chosen = kind == access.current
-        val shut = access.locked || way.why != null
+        val shut = !room.there || access.locked || way.why != null
         Row(Modifier.fillMaxWidth().clickable(enabled = !shut && !chosen, role = Role.RadioButton) {
             if (kind == "full") asking = id else {
                 // Planning goes on with what it goes back to changed.
@@ -123,7 +123,7 @@ internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
         }
     }
     access.plan?.let { plan ->
-        val shut = access.locked || plan.why != null
+        val shut = !room.there || access.locked || plan.why != null
         val turn = { room.option("mode", if (plan.on) plan.back else plan.id) }
         Row(Modifier.fillMaxWidth().clickable(enabled = !shut, role = Role.Switch) {
             turn()

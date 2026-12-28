@@ -31,7 +31,7 @@ internal fun UnsentLine(room: ChatRoom, modifier: Modifier) {
     val there = room.unsent ?: return
     val words = t(R.string.foot_unsent, remember(there.text) { oneLine(there.text) })
     WordsAndEnd(Type.second, modifier.testTag("prompt-unsent"), end = {
-        if (there.takes) WaitAction(t(R.string.foot_unsent_move), "prompt-move") { room.moveHere() }
+        if (there.takes) WaitAction(t(R.string.foot_unsent_move), "prompt-move", enabled = room.there) { room.moveHere() }
         else WaitAction(t(R.string.chat_show_terminal), "prompt-show") { room.showTerminal() }
     }) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

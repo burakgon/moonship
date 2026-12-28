@@ -239,12 +239,12 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (action == Helps.MODEL) { choosing = true; return }
         if (action == ChatBrings.AGAIN) brings.again(item.text)
         // The Undo of a going back is the chat's own request (0.29), as the window asks it: why it was not done stands where a going back says so.
-        if (action == "undo") return request { inTerminal.undo() }
+        if (action == "undo") return press { inTerminal.undo() }
         // A second press on the same button, before the first is heard, would say the same once more.
         val pressed = "${item.id} $action"
         if (!acting.add(pressed)) return
         host.scope.launch {
-            try { if (action == "stop" && stopsLine(item)) line.ask(JSONObject().put("do", "shell").put("stop", true)) else line.act(item.id, action) }
+            try { if (action == "stop" && stopsLine(item)) line.stopShell() else line.act(item.id, action) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (refused: ChatRefusal) { actProblem[item.id] = refused.words }
             catch (_: Exception) {}
@@ -273,6 +273,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** Only while nothing runs, unless it goes on through it; otherwise what would be stopped is said first. */
     fun changeForm(form: String) {
+        if (early()) return
         formProblem = null
         if (state?.working == true && !keepsItsTurn) formQuestion = form else form(form)
     }
@@ -281,6 +282,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
      * so what runs is stopped first, once the person said so; one whose turn goes on through it changes at once. */
     fun form(form: String) {
         if (formChanging) return
+        // What the question named is what ran then.
+        if (early()) { formQuestion = null; return }
         formChanging = true
         formProblem = null
         host.scope.launch {
@@ -314,10 +317,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun stop() { if (stops.stop()) writing.feels(Felt.Heard) }
 
     fun go() {
+        if (early()) return
         host.scope.launch { try { line.go() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
 
-    fun option(id: String, value: String) = request { line.option(id, value) }
+    fun option(id: String, value: String) = press { line.option(id, value) }
 
     private val offered = ReadOnce<List<JSONObject>>(host.scope)
     /** The agent's commands for "/". */
@@ -429,6 +433,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         if (folder != null && works != folder) named.forget()
         folder = works
         ready = line.ready
+        if (ready && !met && problem == app(R.string.chat_not_yet)) problem = null
         more = line.more
         floor = line.floor
         if (another) opened.clear()
@@ -595,16 +600,17 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What the person takes over from the prompt of the agent's own program, until it is out of there. */
     private var moving by mutableStateOf<String?>(null)
     /** What stands in that prompt and was not sent (0.49). None is told while a waiting message is changed in the field. */
-    val unsent: ChatUnsent? get() = state?.unsent?.takeIf { editing == null && it.text != moving }
+    val unsent: ChatUnsent? get() = state?.unsent?.takeIf { !kept.shows && editing == null && it.text != moving }
 
     /** Goes on with it in the field here, under what stands there. */
     fun moveHere() {
         val words = unsent?.takeIf { it.takes }?.text ?: return
+        if (early()) return
         moving = words
         writing.goOn(words)
         request {
             try {
-                line.ask(JSONObject().put("do", "take").put("text", words))
+                line.take(words)
                 // That it is gone is told a moment later: until then its line does not come back.
                 delay(Turned.WHILE)
             } finally { moving = null }
@@ -612,11 +618,17 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     }
 
     /** What the agent proposes to say next (0.49), while nothing stands in the field and no card asks for it. */
-    val proposed: String? get() = state?.proposes?.takeIf { writing.clear && writing.draft.isEmpty() && asks.taking?.away != false }
+    val proposed: String? get() = state?.proposes?.takeIf { !kept.shows && writing.clear && writing.draft.isEmpty() && asks.taking?.away != false }
     /** It stands in the field then, to be changed or sent. */
     fun useProposed() { proposed?.let(writing::goOn) }
 
     private fun request(work: suspend () -> Unit) { asked(work) }
+
+    /** What is asked of the conversation as one sees it. While that is not all there is, it is not asked: by the time it were heard the conversation may have gone on, or be another. */
+    private fun press(work: suspend () -> Unit) { if (!early()) asked(work) }
+
+    /** Whether it is too early for that, which is said over the field until it no longer is. */
+    fun early(): Boolean = (!there).also { if (it) problem = app(R.string.chat_not_yet) }
 
     /** Whether the chat did it. */
     private fun asked(work: suspend () -> Unit): Deferred<Boolean> {
@@ -719,7 +731,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** The file that the agent in the Terminal gets before it can go back there, while that is asked about. */
     var settingUp by mutableStateOf<String?>(null)
-    fun setUp() = request { line.control("set-up") }
+    fun setUp() = press { line.control("set-up") }
 
     /** What the agent tells of itself and of the conversation once it is asked. */
     val tells = ChatTells(line, host.scope)
@@ -727,11 +739,11 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val about = AboutPlace()
 
     /** "Go On at …": the turn goes on by itself once the plan's window starts anew; "off" takes it back. */
-    fun goOn(at: String) = request { line.goOn(at) }
+    fun goOn(at: String) = press { line.goOn(at) }
 
-    fun compact() = request { line.compact() }
+    fun compact() = press { line.compact() }
 
-    fun clear() = request { inTerminal.begin() }
+    fun clear() = press { inTerminal.begin() }
 
     /** The picker of Continue with Another Agent is open, because its plan ran out or it failed. */
     var continuing by mutableStateOf(false)
@@ -782,7 +794,7 @@ internal class ChatStop(private val line: ChatLine, private val scope: Coroutine
         asking?.cancel()
         if (!line.ready) return
         asking = scope.launch {
-            try { line.stop(ends(chat)) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+            try { line.stop(ends(chat), again = true) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
             turn = null
             // The chat tells by then what came of it, or there was nothing to stop.
             delay(Turned.WHILE)

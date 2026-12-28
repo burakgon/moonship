@@ -169,6 +169,8 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
     /** Runs [slash] with the words after it. Only what it takes leaves the field: [typed], which names it, and those words where it is for
      * them, once they have arrived. */
     private fun run(slash: Slash, words: String, typed: String) {
+        // What is done to the conversation as it stands is not done to one that has gone on: the words stay where they are.
+        if ((slash.run == Slash.Run.Clear || slash.run == Slash.Run.Compact || slash.run == Slash.Run.Plan && words.isEmpty()) && room.early()) return
         writing.feels(Felt.Heard)
         when (slash.run) {
             Slash.Run.Clear -> opens(FootPage.Clear)

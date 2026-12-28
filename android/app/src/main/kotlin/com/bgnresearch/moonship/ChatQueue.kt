@@ -165,11 +165,11 @@ private fun WaitHead(room: ChatRoom, row: WaitRow.Head) {
         }
         WordsAndEnd(Type.row, Modifier.weight(1f), around = 14.dp, below = (-14).dp, hang = ACTION, end = {
             FlowRow {
-                if (row.held == null) WaitAction(t(R.string.queue_send_all), "queue-send-all") { room.taken.now(waiting.filter { it.state != "failed" }) }
+                if (row.held == null) WaitAction(t(R.string.queue_send_all), "queue-send-all", enabled = room.there) { room.taken.now(waiting.filter { it.state != "failed" }) }
                 else {
                     // Undo stands over the field then.
-                    if (each && row.count > 1) WaitAction(t(R.string.queue_clear_all), "queue-clear-all", quiet = true) { room.taken.takeOut(waiting) }
-                    WaitAction(t(if (each) R.string.queue_resume else R.string.chat_send_waiting), "chat-go") { room.go() }
+                    if (each && row.count > 1) WaitAction(t(R.string.queue_clear_all), "queue-clear-all", quiet = true, enabled = room.there) { room.taken.takeOut(waiting) }
+                    WaitAction(t(if (each) R.string.queue_resume else R.string.chat_send_waiting), "chat-go", enabled = room.there) { room.go() }
                 }
             }
         }) {
@@ -197,8 +197,10 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
         room.writing.change(message)
     }
     val leaves = { room.taken.takeOut(listOf(message)) }
-    // While the chat has not answered what was asked about it, nothing is asked again.
-    val asked = room.taken.asks(message)
+    // While the chat has not answered what was asked about it, nothing is asked again; nor of a copy, for by the time that is heard the message may have gone. Its words are copied there all the same.
+    val quiet = room.taken.asks(message)
+    val asked = quiet || room.kept.shows
+    val there = room.there
     val names = message.objects("files").map { it.optString("name").ifEmpty { it.optString("path").substringAfterLast('/') } }
     val context = LocalContext.current
     // One the person did not write says who sent it before its words.
@@ -206,10 +208,10 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
     val up = t(R.string.queue_up)
     val down = t(R.string.queue_down)
     // For TalkBack: a finger takes it there.
-    val steps = if (!each) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
+    val steps = if (!each || !there) emptyList() else listOfNotNull(up.takeIf { row.place > 0 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place - 1); true } },
         down.takeIf { row.place < count - 1 }?.let { CustomAccessibilityAction(it) { room.move(message.id, row.place + 1); true } })
     WaitBubble(message.text, names, "waiting-${message.id}", more = "waiting-more-${message.id}", lifted = lifted, steps = steps,
-        meant = { room.taken.meant() }, quiet = asked, hold = { close -> carry?.lift(row, close) }, whole = room.taken.opened(message.id),
+        meant = { room.taken.meant() }, quiet = quiet, hold = { close -> carry?.lift(row, close) }, whole = room.taken.opened(message.id),
         turn = { room.taken.open(message.id, it) }, who = who, dots = !brought, menu = {
         group {
             if (!lost) item(t(R.string.queue_edit), G.Pencil, "waiting-change-${message.id}", note = if (other) t(R.string.wait_change_first) else null, enabled = !other && !asked, onClick = takes)
@@ -236,8 +238,8 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits, carry: QueueCarry
         if (why != null) WaitState(why, if (lost) ink.danger else if (meant != null) ink.warning else ink.muted, "waiting-state-${message.id}")
         if (brought && !lost && message.changing == null) WaitAction(t(R.string.queue_edit), "waiting-change-${message.id}", quiet = true, enabled = !other && !asked, press = takes)
         if (brought) WaitAction(t(R.string.queue_remove), "waiting-remove-${message.id}", quiet = true, enabled = !asked, press = leaves)
-        else if (meant != null) WaitAction(t(R.string.chat_send), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
-        else if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}", enabled = !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
+        else if (meant != null) WaitAction(t(R.string.chat_send), "waiting-now-${message.id}", enabled = there && !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
+        else if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}", enabled = there && !asked) { if (room.taken.meant()) room.taken.now(listOf(message)) }
     }
 }
 

@@ -376,6 +376,35 @@ class ChatGrowthTest {
         said.cancel()
     }
 
+    /** A button is pressed about the conversation as one sees it: minutes later, on the next connection, that has gone on, or is another one. */
+    @Test fun whatIsPressedIsDoneOverThisConnectionOrNotAtAll() = runBlocking<Unit> {
+        val loop = Loop()
+        val line = ChatLine(4, "test", "phone")
+        val presses = listOf<suspend () -> Unit>({ line.option("mode", "full") }, { line.act("n1", "continue") }, { line.control("clear") }, { line.compact() }, { line.go() },
+            { line.move("q1", 0) }, { line.goOn("reset") }, { line.mcp("linear", "off") }, { line.stop() }, { line.stopShell() }, { line.take("Look again") })
+        var lost = 0
+        fun press() = presses.map { does -> launch(start = CoroutineStart.UNDISPATCHED) { try { does() } catch (why: LinkException) { if (why.failure == Failure.Offline) lost++ } } }
+        // There is none: nobody hears it, and nothing waits.
+        press().forEach { it.join() }
+        assertEquals(presses.size to 0, lost to line.pending.size)
+        assertEquals(Failure.Offline, (runCatching { line.undo() }.exceptionOrNull() as LinkException).failure)
+        // It is lost before any of them is answered.
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        val asked = press()
+        assertEquals(listOf("option", "act", "clear", "compact", "go", "move", "go-on", "mcp", "stop", "shell", "take"), loop.said.filter { it.has("do") }.map { it.getString("do") })
+        val others = listOf<suspend () -> Unit>({ line.act("asleep", "wake") }, { line.undo() }).map { launch(start = CoroutineStart.UNDISPATCHED) { it() } }
+        val undo = loop.said.last { it.optString("do") == "undo" }.getString("key")
+        line.close()
+        asked.forEach { it.join() }
+        assertEquals(2 * presses.size, lost)
+        loop.said.clear()
+        line.connect { opening, _, _ -> loop.write(opening); loop }
+        // A sleeping agent is woken all the same, and what was undone is asked for by its key: the chat may have done it.
+        assertEquals(listOf("act wake", "undo "), loop.said.filter { it.has("do") }.map { it.getString("do") + " " + it.optString("action") })
+        assertEquals(undo, loop.said.last { it.has("do") }.getString("key"))
+        others.forEach { it.cancel() }
+    }
+
     @Test fun aChatThatWasOnceRefusedIsLostLikeAnyOtherAfterwards() {
         val loop = Loop()
         var receive: (ByteArray) -> Unit = {}
