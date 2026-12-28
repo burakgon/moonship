@@ -1,4 +1,4 @@
-//! What "@" names in a field: the files and folders of the workspace, those
+//! The files and folders of the workspace that "@" names in a field, those
 //! that were opened or named lately first, and the word a person wants to
 //! stay as it is.
 
@@ -9,6 +9,14 @@ use std::collections::{HashMap, HashSet};
 
 /// The most rows of the list.
 pub const ROWS: usize = 12;
+/// How near a name is to what was typed: the same, but for what ends a
+/// file's name; it begins so; it has that; the folder it is in has that; it
+/// has its letters in order.
+pub const WHOLE: u8 = 0;
+pub const BEGINS: u8 = 1;
+pub const IN_NAME: u8 = 2;
+pub const HAS: u8 = 3;
+const LETTERS: u8 = 4;
 /// How many files are held as opened lately in this window, and how many of
 /// them stand before those the conversation named.
 const OPENED: usize = 64;
@@ -29,7 +37,7 @@ pub enum Names {
 /// What the list says where it has no row.
 pub fn none(names: Names) -> &'static str {
     match names {
-        Names::Read => "No file of the workspace has that name.",
+        Names::Read => "No file or conversation has that name.",
         Names::Coming => "Reading the files…",
         Names::Failed => "The files could not be read.",
     }
@@ -89,11 +97,11 @@ pub fn with_folders(mut files: Vec<String>) -> Vec<String> {
     files
 }
 
-/// The files and folders whose names have what was written after "@": what is
-/// typed exactly first, then those that begin so, that have it, that lie in
-/// such a folder, and that have its letters in order; among each, those of
-/// `lately` first, then the shortest.
-pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<Row> {
+/// The files and folders whose names have what was written after "@", each
+/// with how near it is: what is typed exactly first, then those that begin
+/// so, that have it, that lie in such a folder, and that have its letters in
+/// order; among each, those of `lately` first, then the shortest.
+pub fn ranked(paths: &[String], typed: &str, lately: &[String]) -> Vec<(u8, Row)> {
     let lately: HashMap<&str, usize> = lately.iter().enumerate().rev().map(|(n, path)| (path.as_str(), n)).collect();
     let mut found: Vec<_> = paths
         .iter()
@@ -114,7 +122,7 @@ pub fn found(paths: &[String], typed: &str, lately: &[String]) -> Vec<Row> {
         let (folder, name) = parts(path);
         Row { sign: if name.ends_with('/') { Sign::Folder } else { Sign::File }, name: name.to_owned(), aside: folder.to_owned(), puts: format!("{} ", at(path)), ..Row::default() }
     };
-    found.into_iter().map(|(.., path)| row(path)).collect()
+    found.into_iter().map(|(rank, .., path)| (rank, row(path))).collect()
 }
 
 /// The folder a path is in, and its name there: a folder's with its "/".
@@ -135,15 +143,15 @@ fn rank(path: &str, name: &str, typed: &str) -> Option<u8> {
         matches!(rest.as_str().as_bytes(), [] | b"/" | [b'.', ..])
     };
     if long > 0 && begins && whole() || path == typed {
-        Some(0)
+        Some(WHOLE)
     } else if begins {
-        Some(1)
+        Some(BEGINS)
     } else if letters::has(name, typed) {
-        Some(2)
+        Some(IN_NAME)
     } else if letters::has(path, typed) {
-        Some(3)
+        Some(HAS)
     } else if long > 2 && letters::in_order(if typed.contains('/') { path } else { name }, typed) {
-        Some(4)
+        Some(LETTERS)
     } else {
         None
     }
@@ -204,7 +212,7 @@ mod tests {
     #[test]
     fn at_names_files_and_folders_the_exact_one_first_and_then_what_was_used_lately() {
         let paths = with_folders(["src/chat/talk.rs", "src/chat/talk/writing_queue.rs", "src/app/writing.rs", "docs/writing.md", "talker.txt"].map(str::to_owned).to_vec());
-        let named = |typed: &str, lately: &[&str]| found(&paths, typed, &lately.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()).into_iter().map(|row| row.puts[1..].trim_end().to_owned()).collect::<Vec<_>>();
+        let named = |typed: &str, lately: &[&str]| ranked(&paths, typed, &lately.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>()).into_iter().map(|(_, row)| row.puts[1..].trim_end().to_owned()).collect::<Vec<_>>();
         assert_eq!(named("talk", &[]), ["src/chat/talk.rs", "src/chat/talk/", "talker.txt", "src/chat/talk/writing_queue.rs"]);
         assert_eq!(named("wrtq", &[]), ["src/chat/talk/writing_queue.rs"]);
         assert_eq!(named("writ", &["src/app/writing.rs"])[0], "src/app/writing.rs");
@@ -215,7 +223,7 @@ mod tests {
         let all = named("", &["src/chat/talk.rs", "gone.rs", "docs/writing.md"]);
         assert_eq!((&all[..3], all.last().unwrap().as_str(), all.len()), (&["src/chat/talk.rs", "docs/writing.md", "talker.txt"].map(str::to_owned)[..], "src/chat/talk/", 10));
         let many: Vec<String> = (0..40).map(|n| format!("src/part{n}.rs")).collect();
-        assert_eq!(found(&many, "part", &[]).len(), ROWS);
+        assert_eq!(ranked(&many, "part", &[]).len(), ROWS);
     }
 
     #[test]

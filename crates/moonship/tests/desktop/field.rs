@@ -6,6 +6,7 @@ use super::send_key::set;
 use super::starting::{git, new_card, orbit, words};
 use super::talking::{COMMAND, OPTION, RUNNING, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
 use super::*;
+use crate::made_up::{claude, claude_conversation, now};
 
 const RETURN: u16 = 0x24;
 const TAB: u16 = 0x30;
@@ -422,6 +423,46 @@ fn a_conversation_in_the_words_is_one_thing_with_its_name() {
     app.click("field-thing talk");
     until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains("“Mend the parser” is no longer among the conversations")));
     assert_eq!(composer(&mut app), mend);
+}
+
+/// A name after an "@" finds another conversation too, one that is closed
+/// among them, and is written on past its blanks: chosen it is one thing in
+/// the words, which tell the agent how to read it. What is only a sentence
+/// closes the list, and the chat one writes in is not offered to itself.
+#[test]
+fn an_at_names_another_conversation_past_the_blanks_of_its_name() {
+    let host = Client::new();
+    claude(&host.0);
+    let orbit = host.0.join("Orbit");
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("mend_all.sh"), "\n").unwrap();
+    let folder = orbit.canonicalize().unwrap().to_str().unwrap().to_owned();
+    const MEND: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+    claude_conversation(&host.0, &folder, MEND, "Mend the parser, it reads a tab as a blank", "Mend the parser", now() - 180 * 60_000);
+    claude_conversation(&host.0, &folder, "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e", "Draw the feed", "Feed drawing", now() - 60 * 60_000);
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let row = |app: &mut App, n: usize| app.scene().lines().find(|line| line.starts_with(&format!("talk-dock menu-{n} "))).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
+    // With nothing typed the ones used last stand under the files.
+    app.ask("commit See @");
+    until(|| [row(&mut app, 0), row(&mut app, 1), row(&mut app, 2)] == ["mend_all.sh", "Feed drawing | Orbit | 1h", "Mend the parser | Orbit | 3h"]);
+    app.ask("commit mend");
+    until(|| [row(&mut app, 0), row(&mut app, 1)] == ["mend_all.sh", "Mend the parser | Orbit | 3h"]);
+    app.ask("commit  the p");
+    until(|| row(&mut app, 0) == "Mend the parser | Orbit | 3h" && row(&mut app, 1).is_empty());
+    enter(&mut app, 0);
+    let words = format!("“Mend the parser” (moonship chat read claude:{MEND})");
+    until(|| composer(&mut app) == format!("See {words} "));
+    assert_eq!(things(&mut app), [format!("talk Mend the parser | {words}")]);
+    // Prose is no name: Return sends it.
+    app.ask("commit for @mend");
+    until(|| !row(&mut app, 0).is_empty());
+    app.ask("commit  what is left");
+    until(|| row(&mut app, 0).is_empty());
+    enter(&mut app, 0);
+    until(|| said_so(&host, &id, &format!("See {words} for @mend what is left")));
 }
 
 /// Every folder conversations are kept in, of those below `folder`.

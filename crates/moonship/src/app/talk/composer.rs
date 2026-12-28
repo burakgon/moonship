@@ -6,6 +6,8 @@
 
 use super::chips::{self, Quote};
 use super::mentions::{self, Names, Shut};
+use super::named_on::{self, Search};
+use super::others::{self, Others};
 use super::pills::{Known, Opens, Paths};
 pub use super::menu::{Does, Menu, Row, Shows};
 #[cfg(test)]
@@ -92,6 +94,12 @@ pub struct Composer {
     pub menu: Option<Menu>,
     /// The sign whose menu Esc closed.
     shut: Option<Shut>,
+    /// The name after an "@" that is looked for, past its blanks too.
+    search: Option<Search>,
+    /// What an "@" names beside files, and whether one began since that was
+    /// asked for.
+    others: std::rc::Rc<Others>,
+    pub asks_others: bool,
     /// What is known of the names in its words, which are drawn as one.
     known: std::rc::Rc<Known>,
     /// The agent's commands, once asked.
@@ -305,6 +313,9 @@ impl Composer {
             asked: None,
             menu: None,
             shut: None,
+            search: None,
+            others: std::rc::Rc::default(),
+            asks_others: false,
             known: std::rc::Rc::default(),
             commands: None,
             asked_commands: false,
@@ -662,15 +673,53 @@ impl Composer {
     /// and what was written after that. Nothing is in a block of code, nor
     /// with a "/" in a line to run, nor where the name is whole.
     pub fn token(&self) -> Option<(Naming, usize, String)> {
-        let whole = || self.editor.things().iter().any(|thing| thing.at.end == self.editor.field.cursor);
-        token_in(&self.editor.field).filter(|(naming, ..)| !self.editor.in_code() && !(self.bang && *naming != Naming::File) && !whole())
+        let field = &self.editor.field;
+        let whole = |at: usize| self.editor.things().iter().any(|thing| thing.at.start == at || thing.at.end == field.cursor);
+        // The name after an "@" goes on past a blank.
+        let goes_on = || {
+            let search = self.search.as_ref().filter(|_| field.composing.is_empty() && field.selection().is_none())?;
+            Some((Naming::File, search.at, search.goes_on(&field.value, field.cursor)?))
+        };
+        let named = token_in(field).filter(|(naming, ..)| !(self.bang && *naming != Naming::File)).or_else(goes_on)?;
+        (!self.editor.in_code() && !whole(named.1)).then_some(named)
     }
 
     /// The same, but not the word a person wants as it is: one whose menu
     /// Esc closed, however much more of it is written.
     pub fn being_named(&mut self) -> Option<(Naming, usize, String)> {
         self.shut = self.shut.take().and_then(|shut| shut.moved(&self.editor.field.value));
-        self.token().filter(|(_, at, _)| self.shut.as_ref().is_none_or(|shut| !shut.is_at(*at)))
+        let named = self.token().filter(|(_, at, _)| self.shut.as_ref().is_none_or(|shut| !shut.is_at(*at)));
+        let field = &self.editor.field;
+        let search = named.as_ref().filter(|(naming, ..)| *naming == Naming::File).map(|(_, at, _)| Search::new(*at, field.cursor, &field.value));
+        self.asks_others |= search.as_ref().is_some_and(|now| self.search.as_ref().is_none_or(|before| before.at != now.at));
+        self.search = search;
+        named
+    }
+
+    /// Whether the name after an "@" is looked for, its menu open or not.
+    pub fn searches(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Tells what an "@" names beside files.
+    pub fn knows_others(&mut self, others: std::rc::Rc<Others>) {
+        self.others = others;
+    }
+
+    /// The rows for what was `typed` after an "@", those of `lately` first of
+    /// the files. None where no menu is open for it: past a blank only what
+    /// has all of it is offered, and where nothing goes on so any more it is
+    /// looked for no longer.
+    pub fn named_by_at(&mut self, files: Result<&[String], Names>, typed: &str, lately: &[String]) -> Option<Vec<Row>> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let rows = others::found(files, typed, lately, &self.others, now);
+        if rows.is_empty() && typed.contains(char::is_whitespace) {
+            if !others::goes_on(files, named_on::finished(typed), &self.others) {
+                self.search = None;
+            }
+            return None;
+        }
+        Some(rows)
     }
 
     /// Esc closes the menu, and nothing opens again for that word; whether
@@ -693,14 +742,14 @@ impl Composer {
         let names = files.err().filter(|_| naming == Naming::File).unwrap_or_default();
         let agents = self.commands.as_deref().unwrap_or_default();
         let items = match naming {
-            Naming::File => mentions::found(files.unwrap_or_default(), &query, lately),
-            Naming::Command => super::slash::offered(agents, facts, &query),
-            Naming::Within => super::slash::within(agents, facts, &query),
+            Naming::File => self.named_by_at(files, &query, lately),
+            Naming::Command => Some(super::slash::offered(agents, facts, &query)),
+            Naming::Within => Some(super::slash::within(agents, facts, &query)).filter(|rows| !rows.is_empty()),
         };
-        if naming == Naming::Within && items.is_empty() {
+        let Some(items) = items else {
             self.menu = None;
             return;
-        }
+        };
         // The same one stays chosen where the files were read anew, and the
         // rows where they were.
         let same = self.menu.as_ref().filter(|m| m.query == query && m.naming == naming && m.at == at);

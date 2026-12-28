@@ -276,10 +276,12 @@ The card asks three things: what is to be done, who does it, and where.
   your words, written as a drop into a terminal writes them. On another
   computer they go over first, and the agent gets their paths there. One
   with Moonship before 0.19 takes them with a chat only.
-- **@ for a file.** Type @ and a part of a name: the menu names the
-  project’s files as they are in the folder the work goes in, or on the branch
-  a new one starts from. Return or Tab writes the one chosen, Esc closes the
-  menu. Choose another project and the names in your words are looked for there:
+- **@ for a file or a conversation.** Type @ and a part of a name: the menu
+  names the project’s files as they are in the folder the work goes in, or on
+  the branch a new one starts from, and under them your other conversations,
+  open and closed, as in a chat. Return or Tab writes the one chosen, Esc closes
+  the menu. What is there stands in your words as one thing with its sign.
+  Choose another project and the names in your words are looked for there:
   one that it has not is said, such as “Not there: @README.md”.
 - **The project.** It is the one you are working in, or else the one you wrote
   in last. Press its name over the

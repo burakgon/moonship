@@ -47,10 +47,12 @@ pub(crate) mod mentions;
 mod menu;
 pub(super) mod model;
 pub(crate) mod named;
+mod named_on;
 mod nearest;
 mod notices;
 mod now;
 mod once_ready;
+pub(crate) mod others;
 mod drafts;
 pub(crate) mod panel;
 mod parts;
@@ -417,6 +419,26 @@ impl Talks {
     /// What the chats asked the window to do since it last looked.
     pub fn take_wants(&mut self) -> Vec<Want> {
         std::mem::take(&mut self.wants)
+    }
+
+    /// The chat in whose field an "@" began since this was asked last: what
+    /// it names beside files is to be told then.
+    pub fn asks_others(&mut self) -> Option<(Connection, u32)> {
+        let mut asks = None;
+        for talk in self.talks.get_mut() {
+            if std::mem::take(&mut talk.composer.asks_others) {
+                asks = Some((talk.route.clone(), talk.terminal));
+            }
+        }
+        asks
+    }
+
+    /// What an "@" names beside files in the chat of `terminal`.
+    pub fn knows_others(&mut self, route: &Connection, terminal: u32, others: std::rc::Rc<others::Others>) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|talk| talk.terminal == terminal && talk.route.same(route)) {
+            talk.composer.knows_others(others);
+            talk.fill_menu();
+        }
     }
 
     /// Opens a chat for each Pane that shows one, lets go of those no

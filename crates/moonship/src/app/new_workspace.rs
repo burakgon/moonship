@@ -1638,7 +1638,7 @@ impl NewWorkspace {
             self.take_want();
         }
         // The branch "@" names files of may be known only now.
-        if branches && self.composer.menu.is_some() {
+        if branches && (self.composer.menu.is_some() || self.composer.searches()) {
             self.follow();
         }
         told | branches
@@ -1680,35 +1680,35 @@ impl NewWorkspace {
         })
     }
 
-    /// The menu for what is written now: the files whose names have what
-    /// follows an "@", asked for of the computer the first time. A "/"
-    /// opens nothing here.
+    /// The menu for what is written now: what an "@" names, its files asked
+    /// for of the computer the first time. A "/" opens nothing here.
     fn follow(&mut self) {
         let Some((composer::Naming::File, at, query)) = self.composer.being_named() else {
             self.composer.menu = None;
             return;
         };
         let key = self.naming_key();
-        let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files);
-        let items = match named {
-            Some(Ok(files)) => mentions::found(files, &query, &[]),
+        let named = self.named.as_ref().filter(|(of, _)| Some(of) == key.as_ref()).map(|(_, files)| files.clone());
+        let files = match &named {
+            Some(Ok(files)) => Ok(files.as_slice()),
             // A computer before 0.19 names no files: no menu there.
             Some(Err(why)) if why == crate::projects::UNKNOWN => {
                 self.composer.menu = None;
                 return;
             }
-            _ => vec![],
-        };
-        let names = match named {
-            Some(Ok(_)) => Names::Read,
-            None if key.is_some() || matches!(self.known, Known::Reading(_)) => Names::Coming,
-            _ => Names::Failed,
+            None if key.is_some() || matches!(self.known, Known::Reading(_)) => Err(Names::Coming),
+            _ => Err(Names::Failed),
         };
         if named.is_none() && self.naming.as_ref().is_none_or(|(of, _)| Some(of) != key.as_ref())
             && let Some(key) = key
         {
             self.ask_named(key);
         }
+        let names = files.err().unwrap_or_default();
+        let Some(items) = self.composer.named_by_at(files, &query, &[]) else {
+            self.composer.menu = None;
+            return;
+        };
         let chosen = self.composer.menu.as_ref().filter(|m| m.query == query).map_or(0, |m| m.chosen.min(items.len().saturating_sub(1)));
         self.composer.menu = Some(Menu { naming: composer::Naming::File, at, query, items, chosen, shows: composer::Shows::default(), names });
     }
@@ -1786,10 +1786,29 @@ impl NewWorkspace {
         self.named = Some((key.clone(), answer));
         self.naming = None;
         self.look_for_names();
-        if self.composer.menu.is_some() {
+        if self.composer.menu.is_some() || self.composer.searches() {
             self.follow();
         }
         true
+    }
+
+    /// Whether an "@" began in its words since that was asked last: what it
+    /// names beside files is to be told then.
+    pub fn asks_others(&mut self) -> bool {
+        std::mem::take(&mut self.composer.asks_others)
+    }
+
+    /// What an "@" names beside files, for the computer the work goes to.
+    pub fn knows_others(&mut self, others: std::rc::Rc<talk::others::Others>) {
+        self.composer.knows_others(others);
+        if self.composer.menu.is_some() || self.composer.searches() {
+            self.follow();
+        }
+    }
+
+    /// The computer the work goes to, and the folder of its project there.
+    pub fn others_of(&self) -> (&str, Option<&str>) {
+        (&self.aim.at, self.source.as_ref().map(|source| source.root.as_str()))
     }
 
     /// What the menu says where it names nothing.

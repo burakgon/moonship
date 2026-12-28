@@ -24,6 +24,9 @@ pub enum Sort {
     Skill,
     /// A conversation with an agent, by the agent's own mark.
     Talk(Icon),
+    /// An agent that can be asked, by its mark.
+    Agent(Icon),
+    Computer,
 }
 
 /// A thing in the words.
@@ -68,7 +71,8 @@ impl Sort {
             Sort::File => Icon::File,
             Sort::Folder => Icon::Folder,
             Sort::Skill => return None,
-            Sort::Talk(icon) => icon,
+            Sort::Talk(icon) | Sort::Agent(icon) => icon,
+            Sort::Computer => Icon::Monitor,
         })
     }
 
@@ -76,7 +80,8 @@ impl Sort {
         match self {
             Sort::File | Sort::Folder => [0x00, 0x96, 0xaf],
             Sort::Skill => [0xb2, 0x61, 0xbe],
-            Sort::Talk(_) => [0x00, 0x9c, 0x96],
+            Sort::Talk(_) | Sort::Agent(_) => [0x00, 0x9c, 0x96],
+            Sort::Computer => [0x3f, 0x9a, 0x4f],
         }
     }
 }

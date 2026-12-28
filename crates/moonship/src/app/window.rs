@@ -41,6 +41,7 @@ mod bar_account;
 mod pull_tabs;
 mod pulls_page;
 mod named_rows;
+mod naming;
 mod of_message;
 mod projects_page;
 mod usage_popover;
@@ -627,6 +628,7 @@ fn open(
         desk: Default::default(),
         tidying: Default::default(),
         sought: None,
+        naming: Default::default(),
         sleeping: Default::default(),
         carry: Default::default(),
         linked: None,
@@ -1369,6 +1371,8 @@ pub(super) struct Viewer {
     tidying: tidying::Tidying,
     /// A conversation named in a message that is looked for, to be opened.
     sought: Option<talked::Sought>,
+    /// What an "@" names beside files.
+    naming: naming::Naming,
     /// Agents that were put to sleep or woken here, and the bars of those
     /// in sight.
     sleeping: sleeping::Sleeping,
@@ -1764,6 +1768,7 @@ impl Viewer {
         self.tend_awake();
         self.tend_tidy(view);
         self.tend_talked(view);
+        self.tend_names(view);
         self.tend_sleeping(view);
         let now = Instant::now();
         let sections = self.updatable_sections(view, now);

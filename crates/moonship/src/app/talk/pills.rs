@@ -174,8 +174,9 @@ impl Known {
                 Some(piece(command.name.len(), Sort::Skill, command.name.clone(), command.about.clone()))
             }
             _ => {
-                let (talked, long) = Talked::read(words)?;
-                Some(piece(long, Sort::Talk(Icon::agent(&talked.agent)), talked.name.clone(), talked.says()))
+                let worded = Worded::read(words)?;
+                let (sort, says) = worded.is()?;
+                Some(piece(worded.long, sort, worded.name.to_owned(), says))
             }
         }
     }
@@ -189,7 +190,7 @@ impl Known {
                 Some(if file.sort == Sort::Folder { Opens::Folder(file.way) } else { Opens::File(file.way, line) })
             }
             b'/' => Some(Opens::Said(self.command(words, true)?.file.clone()?)),
-            _ => Talked::read(words).map(|(talked, _)| Opens::Talk(talked)),
+            _ => Talked::read(words).map(Opens::Talk),
         }
     }
 }
@@ -323,37 +324,88 @@ pub struct Talked {
     pub session: String,
 }
 
-impl Talked {
-    /// How a message says it.
-    #[cfg(test)]
-    pub fn words(&self) -> String {
-        let name: Vec<&str> = self.name.split_whitespace().collect();
-        let name = name.join(" ").replace(['“', '”'], "\"");
-        let on = self.on.as_ref().map_or(String::new(), |on| format!("--on {} ", if on.contains(char::is_whitespace) { format!("'{on}'") } else { on.clone() }));
-        format!("“{}” (moonship {on}chat read {}:{})", if name.is_empty() { "A conversation" } else { &name }, self.agent, self.session)
+/// A word of a command, in quotes where it has a blank.
+pub fn one_word(word: &str) -> String {
+    if word.contains(char::is_whitespace) { format!("'{word}'") } else { word.to_owned() }
+}
+
+/// What a message calls by its name and says how to reach, alike in every
+/// client: the name in curly quotes, and the command an agent runs for it.
+struct Worded<'w> {
+    name: &'w str,
+    command: &'w str,
+    /// How much of the words it is.
+    long: usize,
+}
+
+impl<'w> Worded<'w> {
+    /// The one that `words` begin with.
+    fn read(words: &'w str) -> Option<Worded<'w>> {
+        const BETWEEN: &str = "” (moonship ";
+        let (name, command) = words.strip_prefix('“')?.split_once(BETWEEN)?;
+        let (command, _) = command.split_once(')')?;
+        let plain = !name.is_empty() && !name.contains(['“', '”', '\n']) && !command.contains('\n');
+        plain.then(|| Worded { name, command, long: '“'.len_utf8() + name.len() + BETWEEN.len() + command.len() + 1 })
     }
 
-    /// The one that `words` begin with, and how much of them it is.
-    pub fn read(words: &str) -> Option<(Talked, usize)> {
-        let (name, command) = words.strip_prefix('“')?.split_once("” (moonship ")?;
-        let (command, _) = command.split_once(')')?;
-        if name.is_empty() || name.contains(['“', '”', '\n']) || command.contains('\n') {
-            return None;
-        }
-        let (on, read) = match command.strip_prefix("--on ") {
-            Some(rest) => {
-                let (on, read) = match rest.strip_prefix('\'') {
-                    Some(rest) => rest.split_once("' ")?,
-                    None => rest.split_once(' ')?,
-                };
-                (Some(on.to_owned()), read)
-            }
-            None => (None, command),
+    /// The computer its command names, and the rest of it.
+    fn on(&self) -> Option<(Option<&'w str>, &'w str)> {
+        let Some(rest) = self.command.strip_prefix("--on ") else { return Some((None, self.command)) };
+        let (on, rest) = match rest.strip_prefix('\'') {
+            Some(rest) => rest.split_once('\'')?,
+            None => rest.split_at(rest.find(' ').unwrap_or(rest.len())),
         };
+        (!on.is_empty()).then_some((Some(on), rest.trim_start()))
+    }
+
+    /// What it is, and what is said of it to who points at it; none where its
+    /// command is none of those.
+    fn is(&self) -> Option<(Sort, String)> {
+        if let Some(talked) = self.talked() {
+            return Some((Sort::Talk(Icon::agent(&talked.agent)), talked.says()));
+        }
+        match self.on()? {
+            (Some(on), "") => Some((Sort::Computer, format!("{on}, one of your computers"))),
+            (None, rest) => {
+                let agent = rest.strip_prefix("ask ").filter(|agent| plain(agent))?;
+                Some((Sort::Agent(Icon::agent(agent.split('@').next().unwrap_or_default())), format!("{}, an agent that can be asked", self.name)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The conversation it is.
+    fn talked(&self) -> Option<Talked> {
+        let (on, read) = self.on()?;
         let (agent, session) = read.strip_prefix("chat read ")?.split_once(':')?;
-        let plain = |word: &str| !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
-        let long = '“'.len_utf8() + name.len() + "” (moonship ".len() + command.len() + 1;
-        (plain(agent) && plain(session)).then(|| (Talked { name: name.to_owned(), on, agent: agent.to_owned(), session: session.to_owned() }, long))
+        (plain(agent) && plain(session)).then(|| Talked { name: self.name.to_owned(), on: on.map(str::to_owned), agent: agent.to_owned(), session: session.to_owned() })
+    }
+}
+
+/// Whether a word is one that a command takes as it is.
+fn plain(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'))
+}
+
+/// So much of a conversation's name is said in a message.
+const NAMED: usize = 80;
+
+impl Talked {
+    /// How a message says it.
+    pub fn words(&self) -> String {
+        let name = self.name.split_whitespace().collect::<Vec<_>>().join(" ").replace(['“', '”'], "\"");
+        let name = match name.char_indices().nth(NAMED) {
+            Some((end, _)) => format!("{}…", name[..end].trim_end()),
+            None if name.is_empty() => "A conversation".into(),
+            None => name,
+        };
+        let on = self.on.as_ref().map_or(String::new(), |on| format!("--on {} ", one_word(on)));
+        format!("“{name}” (moonship {on}chat read {}:{})", self.agent, self.session)
+    }
+
+    /// The one that `words` begin with.
+    pub fn read(words: &str) -> Option<Talked> {
+        Worded::read(words)?.talked()
     }
 
     /// What is said of it to who points at it.
@@ -374,6 +426,8 @@ pub fn describe(editor: &Editor, field: Rect, out: &mut String) {
             Sort::Folder => "folder",
             Sort::Skill => "skill",
             Sort::Talk(_) => "talk",
+            Sort::Agent(_) => "agent",
+            Sort::Computer => "computer",
         };
         let words = editor.field.value.get(thing.at.clone()).unwrap_or_default();
         let _ = writeln!(out, "field-thing {sort} {} {} {} {} {} | {words}", r.x, r.y, r.width, r.height, thing.name);
@@ -516,13 +570,26 @@ mod tests {
         assert_eq!((told[0].sort, told[1].sort), (Sort::Talk(Icon::Claude), Sort::Talk(Icon::Codex)));
         assert_eq!(told[1].whole, "Open this conversation with Codex on workbench");
         for words in [here, there] {
-            let (talked, long) = Talked::read(words).unwrap();
-            assert_eq!((talked.words().as_str(), long), (words, words.len()));
+            assert_eq!(Talked::read(words).unwrap().words(), words);
         }
         let blanks = Talked { name: "Say “no”\n twice".into(), on: Some("my box".into()), agent: "pi".into(), session: "a1".into() };
         assert_eq!(blanks.words(), "“Say \"no\" twice” (moonship --on 'my box' chat read pi:a1)");
-        assert_eq!(Talked::read(&blanks.words()).unwrap().0.on.as_deref(), Some("my box"));
+        assert_eq!(Talked::read(&blanks.words()).unwrap().on.as_deref(), Some("my box"));
+        // A name as long as the message it was made of is cut.
+        let long = Talked { name: "word ".repeat(40), ..blanks };
+        assert_eq!(long.words().split_once('”').unwrap().0.chars().count(), 1 + 79 + 1);
         assert!(named(&known, "“Mend” (moonship chat read claude) “Mend” (moonship chat send claude:1 “Mend” (see claude:1)").is_empty());
+    }
+
+    /// A computer and an agent are told by the command that reaches them.
+    #[test]
+    fn a_computer_and_an_agent_are_told_by_how_they_are_reached() {
+        let known = Known::default();
+        let text = "Try it on “workbench” (moonship --on workbench), “my box” (moonship --on 'my box') and with “Codex · Work” (moonship ask codex@work).";
+        let told = known.pieces(text);
+        assert_eq!(told.iter().map(|piece| (piece.sort, piece.name.as_str())).collect::<Vec<_>>(), [(Sort::Computer, "workbench"), (Sort::Computer, "my box"), (Sort::Agent(Icon::Codex), "Codex · Work")]);
+        assert!(named(&known, "“a” (moonship close 3) “b” (moonship --on x close 3) “c” (moonship ask) “d” (moonship --on )").is_empty());
+        assert_eq!(known.opens("“workbench” (moonship --on workbench)"), None);
     }
 
     /// It is told anew only where something of it changed.

@@ -45,6 +45,8 @@ pub enum Sign {
     None,
     File,
     Folder,
+    /// Of what is no file: an agent's mark for a conversation with it.
+    Mark(Icon),
 }
 
 /// What taking a row does.
@@ -222,7 +224,7 @@ impl Menu {
     /// so wide.
     pub fn size(&self, column: i32, scale: f64) -> (i32, i32) {
         let px = |v: f64| (v * scale).round() as i32;
-        let wide = if self.items.iter().any(|row| !row.from.is_empty()) { WIDE } else { WIDTH };
+        let wide = if self.naming == Naming::File || self.items.iter().any(|row| !row.from.is_empty()) { WIDE } else { WIDTH };
         (px(wide).min(column), px(2. * AIR + ROW * self.items.len().max(1) as f64))
     }
 
@@ -262,6 +264,7 @@ impl Menu {
                 Sign::None => None,
                 Sign::File => Some(Icon::File),
                 Sign::Folder => Some(Icon::Folder),
+                Sign::Mark(icon) => Some(icon),
             };
             if let Some(sign) = sign {
                 p.sized(Rect { x: at, width: px(15.), ..row }, sign, 15., c.secondary);
@@ -275,7 +278,10 @@ impl Menu {
                 p.text(Rect { x: end - wide, width: wide + 1, ..row }, &item.from, Style::Note, Align::Start, c.tertiary);
                 end -= wide + px(12.);
             }
-            let nw = px(text::wide(Style::Title, &item.name)).min(end - at);
+            // The name of a conversation may be a whole sentence: where it is
+            // from keeps its room beside it.
+            let beside = if matches!(item.sign, Sign::Mark(_)) && !item.aside.is_empty() { (px(text::wide(Style::Message, &item.aside)) + px(10.)).min((end - at) * 2 / 5) } else { 0 };
+            let nw = px(text::wide(Style::Title, &item.name)).min(end - at - beside);
             p.text(Rect { x: at, width: nw + 2, ..row }, &item.name, Style::Title, Align::Start, c.label);
             at += nw + px(10.);
             // What may follow a command, as its own field shows it.

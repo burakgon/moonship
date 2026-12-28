@@ -319,8 +319,8 @@ impl Talk {
 
     /// What was asked for the menu has come: the one that stands has it from
     /// here on. One that Esc closed meanwhile stays closed.
-    fn fill_menu(&mut self) {
-        if self.composer.menu.is_some() {
+    pub(super) fn fill_menu(&mut self) {
+        if self.composer.menu.is_some() || self.composer.searches() {
             self.follow_menu();
         } else {
             self.knows_names();
