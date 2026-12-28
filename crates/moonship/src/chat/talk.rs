@@ -1341,6 +1341,8 @@ impl Talk {
                 self.running = Some(id.clone());
                 self.stopping = None;
                 self.stuck = false;
+                // What ended the program before this one ends nothing of this.
+                self.lost.cause = None;
                 // The person went on there: what waited goes after it.
                 if self.held.as_deref() == Some(PAUSED) && self.typed_there() {
                     self.held = None;

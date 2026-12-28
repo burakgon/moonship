@@ -99,6 +99,25 @@ fn a_turn_says_what_cut_it_off_where_that_is_known() {
     assert_eq!(cut(true, 1000.0), "This computer restarted before the turn ended.");
 }
 
+/// What ended the program before this one ends nothing of what was begun since.
+#[test]
+fn a_restart_is_told_of_what_it_ended_and_of_nothing_after_it() {
+    let mut talk = talk("lost-since");
+    talk.set_head("agent", "claude".into());
+    talk.set_head("name", "Claude Code".into());
+    talk.put(J::obj().with("id", "t1").with("kind", "turn").with("began", 1000.0));
+    let (mut talk, mut driver) = (talk.again(), Taker::default());
+    driver.turns = true;
+    assert!(talk.recent(9).iter().any(|item| item.str("text") == Some("This computer restarted before the turn ended.")));
+    talk.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Go on"}"#), &mut driver);
+    let step = J::obj().with("id", "s9").with("kind", "step").with("verb", "run").with("title", "Running").with("what", "npm test").with("state", "doing").with("background", true);
+    talk.apply(Event::Set(step.clone()), &mut driver);
+    talk.apply(Event::Ended("done"), &mut driver);
+    talk.apply(Event::Set(step.with("state", "stopped")), &mut driver);
+    talk.apply(Event::Lost(vec!["s9".to_owned()]), &mut driver);
+    assert_eq!(note(&talk).unwrap().str("text"), Some("What Claude Code had at work in the background ended with it: npm test."));
+}
+
 #[test]
 fn many_are_told_in_few_words() {
     let many: Vec<(&str, String)> = (0..12).map(|n| (if n > 8 { "agent" } else { "run" }, format!("Look at part {n} {}", "x".repeat(200)))).collect();
