@@ -693,6 +693,8 @@ pub struct Bar {
     listening: HashMap<u32, u16>,
     /// The Terminal over whose cells a line says that a port is in use.
     noticed: Option<u32>,
+    /// Those over which one says what their agents ask in their chats alone.
+    asking: Vec<u32>,
     /// The user's home folder, as the system finds it: through any link on
     /// the way, as a program's folder is told.
     home: String,
@@ -814,6 +816,7 @@ impl Bar {
             spin: 0,
             listening: HashMap::new(),
             noticed: None,
+            asking: Vec::new(),
             home: std::env::var("HOME").ok().and_then(|home| std::fs::canonicalize(home).ok()).map(|home| home.to_string_lossy().into_owned()).unwrap_or_default(),
             away: false,
             covered: Cell::new(false),
@@ -2101,6 +2104,14 @@ impl Bar {
         std::mem::replace(&mut self.noticed, id) != id
     }
 
+    /// The same for each Terminal whose agent asks for what only its chat
+    /// shows.
+    pub fn lines_over(&mut self, ids: Vec<u32>) -> bool {
+        let others = self.asking != ids;
+        self.asking = ids;
+        others
+    }
+
     /// The Panes of the tab that holds one of them, in their order.
     pub fn split_of(&self, id: u32) -> Vec<u32> {
         self.groups().into_iter().find(|(_, ids)| ids.contains(&id)).map(|(_, ids)| ids).unwrap_or_default()
@@ -2225,7 +2236,7 @@ impl Bar {
                 let header = Rect { height: if several { px(size::HEADER).min(rect.height) } else { 0 }, ..rect };
                 let under = rect.y + header.height;
                 let line = px(super::page::NOTICE);
-                let line = if self.noticed == Some(id) && rect.height - header.height > 3 * line { line } else { 0 };
+                let line = if (self.noticed == Some(id) || self.asking.contains(&id)) && rect.height - header.height > 3 * line { line } else { 0 };
                 let notice = Rect { y: under, height: line, ..rect };
                 let top = px(if several { 8.0 } else { size::MAIN_TOP });
                 let (x, y) = (rect.x + px(size::MAIN_X), under + line + top);
@@ -3306,6 +3317,13 @@ mod tests {
         assert_eq!(bar.panes()[0].notice.height, 0);
         bar.lay_out(size, 1.0);
         assert!(bar.line_over(None));
+        bar.lay_out(size, 1.0);
+        assert_eq!(bar.panes()[0].room, before);
+        // The same for one whose agent asks what only its chat shows.
+        assert!(bar.lines_over(vec![2, 1]) && !bar.lines_over(vec![2, 1]));
+        bar.lay_out(size, 1.0);
+        assert_eq!((bar.panes()[0].notice, bar.panes()[0].room), (notice, room));
+        assert!(bar.lines_over(Vec::new()));
         bar.lay_out(size, 1.0);
         assert_eq!(bar.panes()[0].room, before);
     }

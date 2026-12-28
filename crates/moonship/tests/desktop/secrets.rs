@@ -1,13 +1,24 @@
 //! The card on which an agent asks for a key: its fields take keys once they
 //! are pressed, and what is given there is in the agent's file and nowhere
 //! else, neither in the chat nor in what the window tells or keeps.
-use super::talking::{DONE, composer, open, press};
+use super::talking::{DONE, composer, open, press, typed};
 use super::*;
 
 const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
 /// ⌘ as a field takes it on this system.
 const HELD: usize = if cfg!(target_os = "linux") { 1 << 18 } else { 1 << 20 };
+
+/// What a shell of a Terminal is told to run `commands` beside what runs there,
+/// once `until` is so, and to write what they said into `out`.
+fn aside(host: &Client, until: &str, commands: &str, out: &std::path::Path) -> String {
+    let (run, exe) = (host.0.join("r"), env!("CARGO_BIN_EXE_moonship"));
+    format!(
+        "moonship() {{ MOONSHIP_RUNTIME_DIR='{}' '{exe}' \"$@\"; }}; {{ until {until}; do sleep 0.05; done; {commands}; }} > '{}' 2>/dev/null &",
+        run.display(),
+        out.display()
+    )
+}
 
 /// A chat whose agent runs `commands` beside it, in a shell: its Terminal, and
 /// the file with what they said.
@@ -16,13 +27,8 @@ pub(super) fn beside(host: &Client, commands: &str) -> (String, std::path::PathB
     std::fs::create_dir_all(&folder).unwrap();
     let (script, out, exe) = (host.0.join("chat.jsonl"), host.0.join("out"), env!("CARGO_BIN_EXE_moonship"));
     std::fs::write(&script, DONE).unwrap();
-    let run = host.0.join("r");
-    let line = format!(
-        "moonship() {{ MOONSHIP_RUNTIME_DIR='{run}' '{exe}' \"$@\"; }}; {{ until [ -S '{run}/chat/'\"$MOONSHIP_TERMINAL\".sock ]; do sleep 0.05; done; {commands}; }} > '{}' 2>/dev/null & exec '{exe}' chat --play '{}'",
-        out.display(),
-        script.display(),
-        run = run.display()
-    );
+    let there = format!("[ -S '{}/chat/'\"$MOONSHIP_TERMINAL\".sock ]", host.0.join("r").display());
+    let line = format!("{} exec '{exe}' chat --play '{}'", aside(host, &there, commands, &out), script.display());
     let opened = host.command(&["open", "--", "/bin/sh", "-c", &line]).current_dir(folder).output().unwrap();
     assert!(opened.status.success(), "{opened:?}");
     (String::from_utf8(opened.stdout).unwrap().trim().to_owned(), out)
@@ -181,6 +187,43 @@ fn declined_on_another_device_as_one_types_nothing_of_it_lands_in_the_message() 
     until(|| composer(&mut app) == "a message");
     drop(app);
     assert_eq!(holding(&host, "hunt"), Vec::<std::path::PathBuf>::new());
+}
+
+/// An agent's own program does not show what is asked beside it: a line over
+/// its Terminal says so, leaves the rest of it as it is, and leads to the
+/// card.
+#[test]
+fn over_an_agents_own_program_a_line_leads_to_its_card() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "claude", include_str!("../chat/claude.pl"));
+    let (go, out) = (host.0.join("go"), host.0.join("out"));
+    let commands = "moonship secret ask 'npm token' --why 'to publish orbit'; echo \"exit $?\"; moonship signal open form-742 --says 'Sign in at App Store Connect'";
+    say(&aside(&host, &format!("[ -e '{}' ]", go.display()), commands, &out), "$ ");
+    say("claude", "Stand-in Claude Code in a terminal");
+    say("begun in a terminal", "answered");
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\nbutton show-chat ");
+    let cells = |app: &mut App| rect_of(&app.scene(), &format!("pane {id} "));
+    let before = cells(&mut app);
+    assert!(!app.scene().contains("\nasked-line "));
+    std::fs::write(go, "").unwrap();
+    see(&mut app, &format!("\nasked-line {id} "));
+    let scene = app.scene();
+    let (line, now) = (rect_of(&scene, &format!("asked-line {id} ")), cells(&mut app));
+    assert!(scene.lines().any(|l| l.starts_with("asked-line ") && l.ends_with(" Asks for npm token")), "{scene}");
+    assert!(line[1] + line[3] <= now[1] && now[1] + now[3] == before[1] + before[3], "{line:?} {before:?} {now:?}");
+    app.click(&format!("asked-button {id}"));
+    see(&mut app, "\ntalk-key NPM_TOKEN ");
+    assert!(!app.scene().contains("\nasked-line "));
+    keys_to(&mut app, "NPM_TOKEN");
+    types(&mut app, "hunter2");
+    press(&mut app, RETURN, 0, ["\r"; 3]);
+    assert!(ended(&out).ends_with("\nexit 0\n"));
+    // What the person does elsewhere is said there, too, in the list's words.
+    see(&mut app, " waits | Waits for you: Sign in at App Store Connect\n");
+    app.click("button show-terminal");
+    see(&mut app, " Waits for you: Sign in at App Store Connect\nasked-button ");
 }
 
 /// In a low and narrow window the field with the keys stays in sight, and Esc

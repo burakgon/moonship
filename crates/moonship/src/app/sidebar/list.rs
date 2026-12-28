@@ -971,8 +971,14 @@ impl Bar {
     /// What the person is to do outside the conversation in a Terminal
     /// before its agent goes on there.
     fn waits_on(&self, id: u32) -> Option<String> {
-        let facts = self.agent(id).filter(|facts| facts.attention_kind() == "waits")?;
-        Some(format!("Waits for you: {}", facts.attention_message()))
+        self.agent(id).filter(|facts| facts.attention_kind() == "waits").and_then(|_| self.asks_beside(id))
+    }
+
+    /// What the agent in a Terminal asks for beside its own program, which
+    /// does not show it: a key, or what the person does elsewhere.
+    pub fn asks_beside(&self, id: u32) -> Option<String> {
+        let facts = self.agent(id).filter(|facts| facts.exited.is_none() && facts.questions > 0 && !facts.asks_for.is_empty())?;
+        Some(if facts.elsewhere { format!("Waits for you: {}", facts.asks_for) } else { facts.asks_for.clone() })
     }
 
     pub fn state(&self, id: u32) -> State {

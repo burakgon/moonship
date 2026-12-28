@@ -28,6 +28,7 @@ mod new_work;
 mod dropping;
 mod failure_bar;
 mod port_line;
+mod asked_lines;
 mod find_card;
 mod finding;
 mod agent_picker;
@@ -639,6 +640,7 @@ fn open(
         naming: Default::default(),
         sleeping: Default::default(),
         carry: Default::default(),
+        asked_over: Default::default(),
         linked: None,
         secure_previews: false,
         renaming: None,
@@ -1391,6 +1393,8 @@ pub(super) struct Viewer {
     sleeping: sleeping::Sleeping,
     /// What the window says of starts that went to a fallback.
     carry: carry_on::Carry,
+    /// The lines over Terminals whose agents ask what only their chats show.
+    asked_over: asked_lines::AskedLines,
     linked: Option<previews::Link>,
     secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
@@ -2380,7 +2384,7 @@ impl Viewer {
                 return;
             }
         }
-        if self.ends_at_page(view, &event) || self.failure_bar_input(view, &event) || self.sleeping_input(view, &event) {
+        if self.ends_at_page(view, &event) || self.failure_bar_input(view, &event) || self.asked_lines_input(view, &event) || self.sleeping_input(view, &event) {
             return;
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
@@ -4264,7 +4268,7 @@ impl Viewer {
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
-        rows + &panes + &scrollers + &screen + &setting_up + &finding + &renaming + &context + &self.describe_failure_bar() + &self.describe_sleeping()
+        rows + &panes + &scrollers + &screen + &setting_up + &finding + &renaming + &context + &self.describe_failure_bar() + &self.describe_asked_lines() + &self.describe_sleeping()
     }
 
     /// Writes a new name over that of Terminal `id`, all of it selected: in
@@ -4560,6 +4564,7 @@ impl Viewer {
         // window does.
         if !self.starting.writing() {
             self.draw_failure_bar(&mut over);
+            self.draw_asked_lines(&mut over);
         }
         if !hidden {
             self.draw_sleeping(&mut over);
