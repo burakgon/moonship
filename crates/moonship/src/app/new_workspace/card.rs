@@ -5,7 +5,9 @@
 //! goes from the line first, then Start's arrow, then what the plan has
 //! left; a half says its sentence on more lines. Narrower still, the agent
 //! has a line of its own and the halves stand one under the other. Nothing
-//! is cut but, at its end, the name of an agent or of a branch.
+//! is cut but, at its end, the name of an agent or of a branch. Several agents
+//! stand on lines of their own over the one with Start, each with a × that
+//! takes it away again.
 use super::*;
 use super::place::{Half, NAMED, Says, Starts};
 use crate::app::{
@@ -44,6 +46,9 @@ const FORM_GAP: f64 = 9.;
 /// Terminal, "+" and the agent go to a line of their own over it.
 const NAME: f64 = 44.;
 const OWN_LINE: f64 = 36.;
+/// Of several agents, what parts one from the next, and the × at a chip's end.
+const CHIPS_GAP: f64 = 6.;
+const LESS: f64 = 20.;
 /// The halves: what is kept round them and between them; the least height
 /// of one, how round it is, where its words begin, what is kept after them
 /// for the tick, and less of it after a branch's name; the height of its
@@ -105,6 +110,14 @@ impl Chip {
     }
 }
 
+/// The chips of several agents, from the first line's top down: each with its
+/// ×, and how many lines they take.
+struct Crowd {
+    chips: Vec<(Rect, Chip)>,
+    less: Vec<Rect>,
+    lines: i32,
+}
+
 /// A run of a half's sentence as it is drawn, and whether it is a name.
 struct Run {
     rect: Rect,
@@ -140,6 +153,10 @@ pub(super) struct Card {
     pub plus: Rect,
     pub agent: Rect,
     pub chip: Chip,
+    /// Those that start beside it, and the × of each, its own first: there
+    /// are none of one alone.
+    pub others: Vec<(Rect, Chip)>,
+    pub less: Vec<Rect>,
     /// Chat | Terminal: the whole and each, where the agent can be both and
     /// the line has room for it.
     pub forms: Option<(Rect, [Rect; 2])>,
@@ -213,33 +230,85 @@ impl NewWorkspace {
     /// The chip of the agent, whole.
     pub(super) fn chip(&self) -> Chip {
         if let Some(lacks) = &self.lacks {
-            let name = format!("{} is not on {}", title(lacks), self.computer());
-            return Chip { agent: Agent::offered(lacks), name, model: None, left: None, lacks: true };
+            return self.chip_lacks(lacks);
         }
         let profile = self.chosen_profile();
         let agent = profile.map(|profile| profile.agent).or_else(|| Agent::offered(&self.agent));
         let name = profile.map_or_else(|| shell_or(&self.agent).to_owned(), |profile| visible(&profile.title));
         let chip = Chip { agent, name, model: None, left: None, lacks: false };
-        if self.signed_out().is_some() {
-            return Chip { left: Some("Sign in".into()), ..chip };
-        }
-        if let Some(until) = self.used_up() {
-            return Chip { left: Some(format!("used up{}", until_says(until))), ..chip };
-        }
-        Chip { model: self.model_says(), left: self.low(), ..chip }
+        self.chip_says(chip, profile.map_or("", |profile| &profile.id), self.model_says())
     }
 
-    /// Whether the plan of the profile chosen is used up, and until when.
-    pub(super) fn used_up(&self) -> Option<Option<u64>> {
-        let told = self.connection.reading(&self.chosen_profile()?.id)?;
-        new_tab::used_up(&told, new_tab::now())
+    /// The chip of one that starts beside it.
+    pub(super) fn chip_of(&self, other: &Other) -> Chip {
+        let Some(profile) = self.profile_of(&other.profile) else { return self.chip_lacks(&other.agent) };
+        let chip = Chip { agent: Some(profile.agent), name: visible(&profile.title), model: None, left: None, lacks: false };
+        self.chip_says(chip, &profile.id, self.model_of(&other.agent, &other.choice))
+    }
+
+    /// One whose agent is not on the computer the work goes to.
+    fn chip_lacks(&self, agent: &str) -> Chip {
+        let name = format!("{} is not on {}", title(agent), self.computer());
+        Chip { agent: Agent::offered(agent), name, model: None, left: None, lacks: true }
+    }
+
+    /// What `chip` says of the profile beside its name: what stands in the way
+    /// of a start with it, else the model it starts with and what its plan has
+    /// left.
+    fn chip_says(&self, chip: Chip, profile: &str, model: Option<String>) -> Chip {
+        if self.is_out(profile) {
+            return Chip { left: Some("Sign in".into()), ..chip };
+        }
+        if let Some(until) = self.used_up_of(profile) {
+            return Chip { left: Some(format!("used up{}", until_says(until))), ..chip };
+        }
+        Chip { model, left: self.low_of(profile), ..chip }
+    }
+
+    /// Whether the plan of a profile is used up, and until when.
+    pub(super) fn used_up_of(&self, profile: &str) -> Option<Option<u64>> {
+        new_tab::used_up(&self.connection.reading(profile)?, new_tab::now())
     }
 
     /// What its plan has left, where that is little.
-    fn low(&self) -> Option<String> {
-        let told = self.connection.reading(&self.chosen_profile()?.id)?;
+    fn low_of(&self, profile: &str) -> Option<String> {
+        let told = self.connection.reading(profile)?;
         let (left, tone) = new_tab::left_of(new_tab::shown_window(&told)?);
         (left > 0. && composer::low(Some((left, tone)))).then(|| format!("{left}% left"))
+    }
+
+    /// Lays the chips of several agents out from `x` on, in lines `room` wide:
+    /// as many beside each other as each has room for with all it says. One
+    /// with no room even on a line of its own says less, as one alone does.
+    fn lay_crowd(&self, x: i32, room: i32, scale: f64) -> Option<Crowd> {
+        if !self.with_others() {
+            return None;
+        }
+        let px = |n: f64| (n * scale).round() as i32;
+        let own = (self.chip(), self.is_free(&self.profile));
+        let all = std::iter::once(own).chain(self.others.iter().map(|other| (self.chip_of(other), self.is_free(&other.profile))));
+        let mut crowd = Crowd { chips: vec![], less: vec![], lines: 0 };
+        let mut at = 0;
+        for (mut chip, free) in all {
+            let wide = |chip: &Chip| px(chip.wide() + LESS);
+            if wide(&chip) > room {
+                chip.model = None;
+            }
+            // What stands in the way of a start is said before its name is.
+            if wide(&chip) > room && free {
+                chip.left = None;
+            }
+            let least = px(chip.wide() - Style::Quiet.wide(&chip.name) + 12. + LESS);
+            let width = if room < least { px(9. + 16. + 9. + LESS) } else { wide(&chip).min(room) };
+            if crowd.lines == 0 || at + width > room {
+                (at, crowd.lines) = (0, crowd.lines + 1);
+            }
+            let r = Rect { x: x + at, y: (crowd.lines - 1) * px(OWN_LINE), width, height: px(CHIP) };
+            crowd.less.push(Rect { x: r.x + r.width - px(LESS + 3.), y: r.y + (r.height - px(LESS)) / 2, width: px(LESS), height: px(LESS) });
+            crowd.chips.push((r, chip));
+            at += width + px(CHIPS_GAP);
+        }
+        Some(crowd)
     }
 
     /// Lays the card out from `y` down, as wide as `column`.
@@ -258,10 +327,14 @@ impl NewWorkspace {
         let wide = f64::from(column.width) / scale - 2. * EDGE;
         let (mut arrow, mut air) = (starts, 10.);
         let end = |arrow: bool| 8. + voice::room() + start_wide(&does, arrow);
-        let left = |chip: &Chip, arrow: bool, forms: f64| wide - PLUS - PLUS_GAP - chip.wide() - forms - end(arrow);
+        // Several have lines of their own, with the "+" before the first.
+        let crowd = self.lay_crowd(column.x + px(EDGE + PLUS + PLUS_GAP), column.width - px(2. * EDGE + PLUS + PLUS_GAP), scale);
+        let several = crowd.is_some();
+        let before = |chip: &Chip| if several { 0. } else { PLUS + PLUS_GAP + chip.wide() };
+        let left = |chip: &Chip, arrow: bool, forms: f64| wide - before(chip) - forms - end(arrow);
         let forms = |air: f64| if self.form_shown().is_some() { FORM_GAP + forms_wide(air).1 } else { 0. };
         let mut chip = self.chip();
-        let says_left = self.signed_out().is_none() && self.used_up().is_none();
+        let says_left = self.is_free(&self.profile);
         if left(&chip, arrow, forms(air)) < 0. {
             chip.model = None;
         }
@@ -278,9 +351,10 @@ impl NewWorkspace {
         // Not even a few letters of its name would stand beside Chat |
         // Terminal: the two part, as long as that stands beside Start.
         let short = |forms: f64| left(&chip, arrow, forms) + name < NAME.min(name);
-        let parted = forms(air) > 0. && short(forms(air));
+        let parted = forms(air) > 0. && (several || short(forms(air)));
         let forms_there = forms(air) > 0. && (!parted || forms_wide(air).1 + end(arrow) <= wide);
-        let own_line = parted && forms_there;
+        let own_line = several || parted && forms_there;
+        let lines = crowd.as_ref().map_or(i32::from(own_line), |crowd| crowd.lines);
         let taken = if own_line {
             // Alone on its line, it says all that has room there.
             chip = self.chip();
@@ -313,7 +387,7 @@ impl NewWorkspace {
         let empty = self.composer.editor.field.value.is_empty() && self.second().is_some();
         let words_high = (rows * row).round() as i32;
         let least = if empty { words_high + px(SECOND + 1.) } else { words_high };
-        let under = px(UNDER) + if own_line { px(OWN_LINE) } else { 0 };
+        let under = px(UNDER) + lines * px(OWN_LINE);
         let upper_high = (px(OVER) + files_high + least + under).max(px(UPPER));
         let upper = Rect { y, height: upper_high, ..column };
         // The field takes the room there is: a press under the words is one
@@ -323,11 +397,20 @@ impl NewWorkspace {
 
         let low = Rect { x: column.x + px(EDGE), y: upper.y + upper.height - px(EDGE + START), width: column.width - px(2. * EDGE), height: px(START) };
         let small = Rect { y: low.y + (low.height - px(CHIP)) / 2, height: px(CHIP), ..low };
-        let own = Rect { y: small.y - if own_line { px(OWN_LINE) } else { 0 }, ..small };
+        let own = Rect { y: small.y - lines * px(OWN_LINE), ..small };
         let plus = Rect { width: px(PLUS), ..own };
         // With no room for a letter of its name, its tile stands alone.
         let agent_wide = if taken < chip.wide() - name + 12. { 9. + 16. + 9. } else { chip.wide().min(taken) };
-        let agent = Rect { x: plus.x + plus.width + px(PLUS_GAP), width: px(agent_wide), ..own };
+        let mut agent = Rect { x: plus.x + plus.width + px(PLUS_GAP), width: px(agent_wide), ..own };
+        let (mut others, mut less) = (vec![], vec![]);
+        if let Some(crowd) = crowd {
+            let mut chips = crowd.chips.into_iter().map(|(r, chip)| (Rect { y: r.y + own.y, ..r }, chip));
+            if let Some(first) = chips.next() {
+                (agent, chip) = first;
+            }
+            others = chips.collect();
+            less = crowd.less.into_iter().map(|r| Rect { y: r.y + own.y, ..r }).collect();
+        }
         let forms = forms_there.then(|| {
             let (each, all) = forms_wide(air);
             let x = if own_line { low.x } else { agent.x + agent.width + px(FORM_GAP) };
@@ -339,7 +422,7 @@ impl NewWorkspace {
         let start_wide = px(start_wide(&does, arrow));
         let start = Rect { x: low.x + low.width - start_wide, width: start_wide, ..low };
 
-        self.with_halves(world, column, scale, Card { rect: upper, upper, words, rows, most, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![], going: None })
+        self.with_halves(world, column, scale, Card { rect: upper, upper, words, rows, most, files, unfile, plus, agent, chip, others, less, forms, start, does, step, arrow, halves: vec![], going: None })
     }
 
     /// Lays the halves out under the hairline of a card, where there is a
@@ -426,16 +509,24 @@ impl NewWorkspace {
             p.fill(card.plus, size::CONTROL, theme.over());
         }
         p.sized(card.plus, Icon::Plus, 15., if over { c.label } else { c.secondary });
-        self.draw_chip(p, theme, card);
+        for (n, (r, chip)) in std::iter::once((card.agent, &card.chip)).chain(card.others.iter().map(|(r, chip)| (*r, chip))).enumerate() {
+            let part = if n == 0 { Part::Agent } else { Part::Other(n) };
+            // Of several, the one whose agent is chosen just now is lit.
+            let chosen = self.with_others() && !keys && self.picks == Some(n);
+            let less = card.less.get(n).map(|less| (*less, self.hover == Some(Part::LessOne(n))));
+            draw_chip(p, theme, r, chip, the::lit(r, self.hover == Some(part)) || chosen, less);
+        }
         if let Some((whole, each)) = &card.forms {
             let hover = [Part::Form(true), Part::Form(false)].iter().position(|part| self.hover == Some(*part));
             let focused = keys && matches!(self.focus, Part::Form(_));
             the::segmented(p, *whole, each, &FORMS, Some(usize::from(!self.chat)), hover, State::REST.focused(focused), theme);
         }
         self.draw_start(p, theme, card, keys);
-        for (part, r) in [(Part::Agent, card.agent), (Part::Plus, card.plus)] {
+        let others = card.others.iter().zip(1..).map(|((r, _), n)| (Part::Other(n), *r));
+        let less = card.less.iter().zip(0..).map(|(r, n)| (Part::LessOne(n), *r));
+        for (part, r) in [(Part::Agent, card.agent), (Part::Plus, card.plus)].into_iter().chain(others).chain(less) {
             if keys && self.focus == part {
-                the::ring(p, r, size::CONTROL, theme);
+                the::ring(p, r, if matches!(part, Part::LessOne(_)) { size::HIGHLIGHT } else { size::CONTROL }, theme);
             }
         }
         for laid in &card.halves {
@@ -472,28 +563,6 @@ impl NewWorkspace {
         if keys && self.focus == Part::Start {
             the::ring(p, card.start, size::CONTROL, theme);
         }
-    }
-
-    fn draw_chip(&self, p: &mut Paint<'_, '_>, theme: &Theme, card: &Card) {
-        let c = &theme.chrome;
-        let r = card.agent;
-        p.fill(r, 8., if the::lit(r, self.hover == Some(Part::Agent)) { tint(c.label, 0x1c) } else { c.tile });
-        let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-        crate::app::marks::tile(p, tile, card.chip.agent, theme);
-        if r.width <= p.px(9. + 16. + 9.) {
-            return;
-        }
-        let arrow = Rect { x: r.x + r.width - p.px(9. + 10.), width: p.px(10.), ..r };
-        let mut x = tile.x + tile.width + p.px(7.);
-        let end = arrow.x - p.px(7.) + 1;
-        let warns = theme.status_label("blocked");
-        for (words, ink) in [(Some(&card.chip.name), if card.chip.lacks { warns } else { c.label }), (card.chip.model.as_ref(), c.secondary), (card.chip.left.as_ref(), warns)] {
-            let Some(words) = words else { continue };
-            let wide = (p.px(Style::Quiet.wide(words)) + 1).min(end - x);
-            p.text(Rect { x, width: wide, ..r }, words, Style::Quiet, Align::Start, ink);
-            x += wide - 1 + p.px(7.);
-        }
-        p.sized(arrow, Icon::Down, 10., c.tertiary);
     }
 
     fn draw_half(&self, p: &mut Paint<'_, '_>, theme: &Theme, laid: &Laid, keys: bool) {
@@ -592,6 +661,12 @@ impl NewWorkspace {
         let _ = writeln!(out, "new-dock plus {}", card.plus);
         let _ = writeln!(out, "button attach {} Attach", card.plus);
         let _ = writeln!(out, "chip agent {}{} {}", card.agent, focus(Part::Agent), card.chip.says());
+        for ((r, chip), n) in card.others.iter().zip(1..) {
+            let _ = writeln!(out, "new-agent {n} {r}{} {}", focus(Part::Other(n)), chip.says());
+        }
+        for (r, n) in card.less.iter().zip(0..) {
+            let _ = writeln!(out, "new-agent-off {n} {r}{}", focus(Part::LessOne(n)));
+        }
         if let Some((_, each)) = &card.forms {
             for (n, (r, word)) in each.iter().zip(FORMS).enumerate() {
                 let _ = writeln!(out, "new-form {} {r}{}{} {word}", ["chat", "terminal"][n], if self.chat == (n == 0) { " on" } else { "" }, focus(Part::Form(n == 0)));
@@ -625,6 +700,38 @@ fn says_lines(half: &Half, r: Rect, scale: f64) -> usize {
             if px(Style::Entry.wide(NAMED) + 7.) + wide <= room { 1 } else { 2 }
         }
     }
+}
+
+/// Draws an agent's chip in `r`; of several with the × that takes it away at
+/// its end, and whether the pointer is on that.
+fn draw_chip(p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, chip: &Chip, lit: bool, less: Option<(Rect, bool)>) {
+    let c = &theme.chrome;
+    p.fill(r, 8., if lit { tint(c.label, 0x1c) } else { c.tile });
+    let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+    crate::app::marks::tile(p, tile, chip.agent, theme);
+    let mut right = r.x + r.width;
+    if let Some((less, lit)) = less {
+        if lit {
+            p.fill(less, size::HIGHLIGHT, theme.over());
+        }
+        p.sized(less, Icon::Close, 11., if lit { c.label } else { c.secondary });
+        right = less.x + p.px(3.);
+    }
+    // Its tile alone, with a pixel for what was rounded.
+    if right - r.x <= p.px(9. + 16. + 9.) + i32::from(less.is_some()) {
+        return;
+    }
+    let arrow = Rect { x: right - p.px(9. + 10.), width: p.px(10.), ..r };
+    let mut x = tile.x + tile.width + p.px(7.);
+    let end = arrow.x - p.px(7.) + 1;
+    let warns = theme.status_label("blocked");
+    for (words, ink) in [(Some(&chip.name), if chip.lacks { warns } else { c.label }), (chip.model.as_ref(), c.secondary), (chip.left.as_ref(), warns)] {
+        let Some(words) = words else { continue };
+        let wide = (p.px(Style::Quiet.wide(words)) + 1).min(end - x);
+        p.text(Rect { x, width: wide, ..r }, words, Style::Quiet, Align::Start, ink);
+        x += wide - 1 + p.px(7.);
+    }
+    p.sized(arrow, Icon::Down, 10., c.tertiary);
 }
 
 /// Lays a half out in `r`, its sentence in up to `lines` lines.

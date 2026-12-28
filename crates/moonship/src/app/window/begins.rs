@@ -668,7 +668,7 @@ impl Viewer {
             Outcome::Close => self.back_from_page(view),
             Outcome::Do(what) => self.page_goes(view, what),
             Outcome::Form(chat) => self.new_work_form(view, chat),
-            Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
+            Outcome::Menu(part @ (Part::Agent | Part::Other(_)), rect) => self.pick_agent(view, part, rect),
             Outcome::Menu(Part::AddRepository, rect) => {
                 if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
                     self.offer_repositories(view, route.name(), &root, rect);

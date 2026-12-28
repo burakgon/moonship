@@ -8,7 +8,7 @@ use crate::app::{icons::Icon, new_work::On, new_workspace::NewWorkspace};
 /// The first command the Open of such a line gives: each start has one.
 const OPEN: isize = 1 << 23;
 /// Of so many the lines may still stand.
-const KEPT: usize = 8;
+const KEPT: usize = 16;
 /// Later than this whoever pressed Open has gone on with something else.
 const COMES: Duration = Duration::from_secs(10);
 
@@ -31,18 +31,27 @@ pub(super) struct Behind {
 impl Viewer {
     /// The page once more, after its work was started behind it: for the same
     /// project, with who and where as they were chosen on it, and with
-    /// nothing written but what was before this.
-    pub(super) fn started_behind(&mut self, view: View, start: u64, card: NewWorkspace) {
-        let command = OPEN + (start % 1000) as isize;
-        let begun = &mut self.behind.begun;
-        begun.drain(..begun.len().saturating_sub(KEPT - 1));
-        begun.push(Begun { start, command, route: card.connection.clone(), terminal: None });
-        self.toast(view, Some(Icon::Check), "Started in the background", Some(("Open", command)));
+    /// nothing written but what was before this. Of several agents that have
+    /// one task the line leads to the first.
+    pub(super) fn started_behind(&mut self, view: View, starts: &[u64], card: NewWorkspace) {
+        let command = self.begins_behind(starts, &card.connection);
+        let says = if starts.len() > 1 { format!("{} agents started in the background", starts.len()) } else { "Started in the background".to_owned() };
+        self.toast(view, Some(Icon::Check), says, command.map(|command| ("Open", command)));
         let mut aim = card.aim.behind();
         aim.take_at_hand(&self.world(), true);
         let source = card.source.clone().filter(|source| matches!(&aim.on, On::Project(root) if *root == source.root));
         let to = card.work().map_or(To::Usual, |work| To::Work(work.clone()));
         self.compose_over(view, (aim, source, to), true, Some(card.chosen_on_it()));
+    }
+
+    /// These begin out of sight: what could not be made of them is said in a
+    /// line. The command that leads to the first.
+    pub(super) fn begins_behind(&mut self, starts: &[u64], route: &Connection) -> Option<isize> {
+        let begun = &mut self.behind.begun;
+        begun.drain(..begun.len().saturating_sub(KEPT.saturating_sub(starts.len())));
+        let command = |start: u64| OPEN + (start % 1000) as isize;
+        begun.extend(starts.iter().map(|&start| Begun { start, command: command(start), route: route.clone(), terminal: None }));
+        starts.first().map(|&start| command(start))
     }
 
     /// Its Terminal is there.

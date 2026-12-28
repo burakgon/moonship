@@ -153,13 +153,15 @@ pub enum Do {
     Name,
     /// The menu of the folder's way.
     Path,
-    /// The keys go to the words, which are too long for a start, and to the
-    /// name of the branch, which Git refuses.
+    /// The keys go to the words, which are too long for a start or are not
+    /// there yet, and to the name of the branch, which Git refuses.
     Shorten,
     Branch,
     /// The menu of agents, and the sign-in of the one that is chosen.
     Agent,
     AgentSignIn,
+    /// The ones that were to start beside it do not.
+    OneAgent,
     Kind(Kind),
     /// A new project with this name.
     Named(String),

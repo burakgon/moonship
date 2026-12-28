@@ -193,6 +193,14 @@ impl NewWorkspace {
         }
         // While it listens, its strip lies over the line.
         let covered = crate::app::voice::covers(self.composer.editor.heard.is_some());
+        // Several agents stand over that line, each with its × at its end.
+        if let Some(n) = card.less.iter().position(|r| r.contains(x, y)) {
+            return Some(Part::LessOne(n));
+        }
+        let agents = std::iter::once((Part::Agent, card.agent)).chain(card.others.iter().zip(1..).map(|((r, _), n)| (Part::Other(n), *r)));
+        if let Some((part, _)) = agents.chain([(Part::Plus, card.plus)]).find(|(_, r)| !card.less.is_empty() && r.contains(x, y)) {
+            return Some(part);
+        }
         let forms = card.forms.as_ref().map(|(_, each)| *each);
         let line = [
             (Part::Plus, Some(card.plus)),

@@ -2,7 +2,7 @@
 //! words, the pictures and files that go with them, and who and what was
 //! chosen for them by hand. The words outlive the window, in a file for each
 //! project; the rest stays for as long as the window is open.
-use super::Place;
+use super::{Joins, Other, Place};
 use crate::app::{kept, new_work::{Aim, LOOSE}};
 use crate::models::Choice;
 use std::{
@@ -51,6 +51,10 @@ pub struct Set {
     /// The names written for it and its branch.
     pub name: String,
     pub branch: String,
+    /// The agents that start beside the one chosen, and the task it was one of
+    /// where it came back from a start (0.52).
+    pub others: Vec<Other>,
+    pub joins: Option<Joins>,
 }
 
 impl Draft {
@@ -61,7 +65,7 @@ impl Draft {
     /// Whether the page says what it said with `other` on it. Its place is
     /// another by then where its project is.
     fn says(&self, other: &Draft) -> bool {
-        (&self.words, &self.files, &self.profile, self.form) == (&other.words, &other.files, &other.profile, other.form)
+        (&self.words, &self.files, &self.profile, self.form, &self.set.others) == (&other.words, &other.files, &other.profile, other.form, &other.set.others)
     }
 }
 

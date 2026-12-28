@@ -4,9 +4,11 @@
 use super::*;
 use super::begins::{Brought, For, Known, Making, Returning, world};
 use crate::app::{
+    agent_picker::Chosen,
     folders::{self, Folders},
+    new_tab::Profile,
     new_work::{Aim, Do, Kind, On},
-    new_workspace::{Change, Draft, Drafts, Drawer, NewWorkspace, Of, Place, Room, Source, Work},
+    new_workspace::{Change, Draft, Drafts, Drawer, NewWorkspace, Of, Order, Part, Place, Room, Source, Work},
     sidebar::{Goes, Holds},
     starts::{self, Landed, Made, News, Start},
     talk::Fill,
@@ -940,20 +942,47 @@ impl Viewer {
     }
 
     /// The agent, its account, model and effort: the chip of the page's
-    /// composer opens the agent picker in *choose* under it, on what the
-    /// page has chosen, for its computer.
-    pub(super) fn pick_agent(&mut self, view: View, chip: Rect) {
-        let Some(card) = &self.starting.card else { return };
-        let (connection, chosen) = (card.connection.clone(), card.chosen());
+    /// composer, or that of one that starts beside it, opens the agent picker
+    /// in *choose* under the card, on what the page has chosen for that one,
+    /// for its computer.
+    pub(super) fn pick_agent(&mut self, view: View, part: Part, chip: Rect) {
+        let Some(card) = &mut self.starting.card else { return };
+        card.pick(part);
+        let (connection, chosen) = (card.connection.clone(), card.chosen_now());
         self.choose_agent(view, &connection, chip, &chosen);
+        self.tell_adds();
+    }
+
+    /// Tells the picker the page opened whether one more agent can be given
+    /// the task, and whether it is one of several already.
+    pub(super) fn tell_adds(&mut self) {
+        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+        let Some(card) = self.starting.card.as_ref().filter(|card| card.picking()) else { return };
+        let (adds, several) = (card.adds(&world), card.with_others());
+        if let Some(picker) = &mut self.agent_picker {
+            picker.adding(adds, several);
+        }
     }
 
     /// What the picker the page opened chose: the page takes it.
-    pub(super) fn page_chose(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
+    pub(super) fn page_chose(&mut self, view: View, chosen: &Chosen) {
         if let Some(card) = &mut self.starting.card {
             card.take(chosen);
             view.request_frame();
         }
+        self.tell_adds();
+    }
+
+    /// One more agent gets the task: the one `chosen` in the picker for it,
+    /// else the next that can start. The picker is on that one from then on.
+    pub(super) fn page_adds(&mut self, view: View, chosen: Option<&Chosen>) {
+        let Some(room) = self.page_room() else { return };
+        let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
+        let Some(card) = &mut self.starting.card else { return };
+        let Some(n) = card.add_other(&world, chosen) else { return };
+        let under = card.card_rect(&world, room);
+        self.starting.keep();
+        self.pick_agent(view, Part::Other(n), under);
     }
 
     /// The picker the page opened made what is chosen the default of the
@@ -1003,27 +1032,37 @@ impl Viewer {
             return self.make_from_page(view);
         }
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
-        let mut order = card.order(&world);
-        if order.begins.is_none() && order.source.id.is_empty() {
+        let mut orders = card.orders(&world);
+        if orders.iter().any(|order| order.begins.is_none() && order.source.id.is_empty()) {
             return;
         }
         let Some(mut card) = self.starting.card.take() else { return };
         if !behind {
             self.lift_page(view);
         }
-        // As a chat where the card says so and the computer can; a profile
-        // in Moonship's words.
-        let profile = bar_profile(self.bar.as_ref(), &order.profile);
-        // A profile whose plan is used up starts its fallback, and says so.
-        let profile = self.fall_back_order(&card.connection.clone(), profile, &mut order);
         // One that is gone is never another: the card stays, and says so.
-        if profile.is_none() && !order.profile.is_empty() {
-            card.refused(super::finding::gone(&order.profile));
+        // Of several none starts then.
+        let gone = orders.iter().map(|order| &order.profile).find(|id| !id.is_empty() && bar_profile(self.bar.as_ref(), id).is_none());
+        if let Some(gone) = gone {
+            card.refused(super::finding::gone(gone));
             self.starting.card = Some(card);
             self.lay_page(view, behind);
             view.request_frame();
             return;
         }
+        // As a chat where the card says so and the computer can; a profile
+        // in Moonship's words. One whose plan is used up starts its fallback,
+        // and says so.
+        let connection = card.connection.clone();
+        let mut profiles = vec![];
+        for order in &mut orders {
+            let profile = bar_profile(self.bar.as_ref(), &order.profile);
+            profiles.push(self.fall_back_order(&connection, profile, order));
+        }
+        card.tell_apart(&mut orders);
+        let mut each = orders.into_iter().zip(profiles);
+        let Some((mut order, profile)) = each.next() else { return };
+        let others: Vec<Order> = each.map(|(order, profile)| Order { agent: self.program_of(&order, profile.as_ref()), ..order }).collect();
         self.keep_open_as(view, card.form_chosen());
         self.starting.aim = Some(card.aim.sent());
         self.starting.waits = None;
@@ -1033,10 +1072,7 @@ impl Viewer {
             self.starting.sent.drain(..drop);
             self.starting.sent.push((begins.key.clone(), order.files.clone()));
         }
-        let program = match &profile {
-            Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
-            None => self.program_for(&order.agent, Some(order.chat)),
-        };
+        let program = self.program_of(&order, profile.as_ref());
         let Some(bar) = &self.bar else { return };
         // Without a word to tell it by, work in a folder that is there is a
         // tab of the row that folder has. An earlier Moonship keeps one row
@@ -1072,20 +1108,36 @@ impl Viewer {
         if let Some(begins) = &mut order.begins {
             begins.key = key;
         }
-        let start = Start::new(view, starts::number(), card.connection.clone(), &bar.projects, order);
+        let start = Start::new(view, starts::number(), connection.clone(), &bar.projects, order);
         let (id, name) = (start.id, start.name());
         self.starting.starts.push(start);
+        let mut ids = vec![id];
+        for order in others {
+            let start = Start::new(view, starts::number(), connection.clone(), &bar.projects, order);
+            ids.push(start.id);
+            self.starting.starts.push(start);
+        }
         if behind {
-            self.started_behind(view, id, card);
+            self.started_behind(view, &ids, card);
             self.list_starts(view);
             return;
         }
+        // Of several the first is led to, and the others go on beside it.
+        self.begins_behind(&ids[1..], &connection);
         self.await_start(view, id, name);
         self.opening_chat(chat);
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         self.list_starts(view);
         view.request_frame();
+    }
+
+    /// The program an order starts, in the words its computer takes.
+    fn program_of(&self, order: &Order, profile: Option<&Profile>) -> String {
+        match profile {
+            Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
+            None => self.program_for(&order.agent, Some(order.chat)),
+        }
     }
 
     /// The sign-in of the profile that is chosen opens as the Agents page
@@ -1137,7 +1189,8 @@ impl Viewer {
     }
 
     /// The card as it was, with what went wrong. What was begun since stays
-    /// for the next one.
+    /// for the next one. Of one task that several agents were given, those
+    /// that came to nothing come back together.
     fn reopen(&mut self, view: View, id: u64) {
         let Some(at) = self.starting.starts.iter().position(|start| start.id == id) else { return };
         let there = self.starting.set_down();
@@ -1145,12 +1198,46 @@ impl Viewer {
         let says = start.failed().unwrap_or_default().to_owned();
         let (computer, key) = start.order.kept_by(self.connection.name());
         self.starting.drafts.again(&computer, &key, &start.order.words);
+        let task = start.order.among.as_ref().map(|among| among.key.clone());
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
-        self.starting.card = Some(NewWorkspace::again(view, &world, start.connection.name(), start.order, says));
+        let mut card = NewWorkspace::again(view, &world, start.connection.name(), start.order, says);
+        let mut came = vec![];
+        if let Some(task) = task {
+            let starts = &mut self.starting.starts;
+            let too = |start: &mut Start| start.failed().is_some() && start.order.among.as_ref().is_some_and(|among| among.key == task);
+            for start in starts.extract_if(.., too).collect::<Vec<_>>() {
+                if card.failed_too(&start.order) {
+                    came.push(start.id);
+                } else {
+                    starts.push(start);
+                }
+            }
+        }
+        self.starting.card = Some(card);
         self.starting.keep();
+        for id in came {
+            self.forget_behind(id);
+        }
         self.list_starts(view);
         self.lay_page(view, there);
         view.request_frame();
+    }
+
+    /// One of several that have one task came to nothing while the page is
+    /// there that came back with another of them, as it was: it comes onto
+    /// that as well. Whether it did.
+    fn comes_too(&mut self, view: View, id: u64) -> bool {
+        let Some(at) = self.starting.starts.iter().position(|start| start.id == id) else { return false };
+        let order = &self.starting.starts[at].order;
+        if !self.starting.card.as_mut().is_some_and(|card| card.comes_back_with(order) && card.failed_too(order)) {
+            return false;
+        }
+        self.starting.starts.remove(at);
+        self.starting.keep();
+        self.forget_behind(id);
+        self.list_starts(view);
+        view.request_frame();
+        true
     }
 
     /// Whether the window would show nothing without the page.
@@ -1200,7 +1287,7 @@ impl Viewer {
             && let Some(card) = self.starting.card.as_mut().filter(|card| card.connection.same(&self.connection))
             && card.follow_agents(&bar.projects)
         {
-            let chosen = card.chosen();
+            let chosen = card.chosen_now();
             if let Some(picker) = &mut self.agent_picker {
                 picker.follow_chosen(&chosen);
             }
@@ -1314,6 +1401,9 @@ impl Viewer {
 
     fn start_failed(&mut self, view: View, id: u64) {
         if !self.waits_for(id) {
+            if self.comes_too(view, id) {
+                return;
+            }
             if let Some(name) = self.starting.starts.iter().find(|start| start.id == id).map(Start::name) {
                 self.failed_behind(view, id, &name);
             }
@@ -1353,7 +1443,9 @@ impl Viewer {
         self.starting.landed = landed;
         // The words of those that are not there yet stay in their project's
         // file: a window that ends before keeps them.
-        let going = starts.iter().filter(|start| start.unmade() && !start.order.words.is_empty());
+        // What several agents were given is one thing that was written.
+        let mut tasks = std::collections::HashSet::new();
+        let going = starts.iter().filter(|start| start.unmade() && !start.order.words.is_empty()).filter(|start| start.order.among.as_ref().is_none_or(|among| tasks.insert(among.key.clone())));
         self.starting.drafts.going(going.map(|start| (start.order.kept_by(start.connection.name()), start.order.words.clone())).collect());
         self.starting.starts = starts;
         if changed {
@@ -1414,7 +1506,7 @@ impl Viewer {
 }
 
 /// The profile of this id that the computer in the window lists.
-fn bar_profile(bar: Option<&Bar>, id: &str) -> Option<crate::app::new_tab::Profile> {
+fn bar_profile(bar: Option<&Bar>, id: &str) -> Option<Profile> {
     bar?.projects.profiles.as_ref()?.iter().find(|profile| !id.is_empty() && profile.id == id).cloned()
 }
 

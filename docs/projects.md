@@ -307,6 +307,19 @@ The card asks three things: what is to be done, who does it, and where.
   instead. Where Codex would open in a terminal and its commands go [without
   the project’s variables](#codex-its-ports-and-its-variables), the card says
   that too.
+- **Several agents at once.** To have one task done by more than one, press the
+  chip and then **Add Another Agent**, or hold **⇧** and press the agent, model
+  or effort you want beside the first. Up to four stand in the card, each with
+  its own model and effort and an **×** that takes it away. Press a chip to
+  choose another in its place. All get the same words and files and begin at the
+  same commit, each on a branch of its own that ends with who it is, such as
+  `ms/search-tests-codex`: the place is **New Branch for Each** while there is
+  more than one. The card says before you start how many work on it at once,
+  since each uses its own plan. You are taken to the first, and the others start
+  beside it in the list. Those that can’t be made come back to the page together
+  if you wrote nothing else there. It needs a project with Git and a first
+  commit, and Moonship 0.52 on its computer. Where it can’t be, the row says why
+  with the pointer on it.
 - **Where it goes.** The two places stand at the foot of the card, each with
   what happens to your files. **Project Folder** is the project’s own folder,
   with your files as they are: “On main, with your 3 uncommitted files”. Work

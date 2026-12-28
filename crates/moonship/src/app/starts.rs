@@ -5,7 +5,7 @@ use super::{
     attached::File,
     connection::Connection,
     new_work::begin::{self, What},
-    new_workspace::{self, Order, Place},
+    new_workspace::{self, Order, Place, named},
     projects::{self, Projects, Workspace},
     sidebar::Bar,
 };
@@ -178,8 +178,15 @@ impl Start {
     }
 
     /// What it is called before the computer says so: the same rule names
-    /// it there.
+    /// it there. One of several that have one task says which it is.
     pub fn name(&self) -> String {
+        match &self.order.among {
+            Some(among) => named(&self.base(), 1, &among.who),
+            None => self.base(),
+        }
+    }
+
+    fn base(&self) -> String {
         if !self.order.name.trim().is_empty() {
             return self.order.name.trim().to_owned();
         }
@@ -206,8 +213,13 @@ impl Start {
             // The list can be faster than the answer.
             State::Underway(_) => {
                 let name = self.name();
-                let mut rows = projects.saved().filter(|ws| ws.root == self.order.source.root);
-                rows.any(|ws| !self.before.contains(&ws.id) && ws.name.starts_with(&name) && there(ws))
+                let mut rows = projects.saved().filter(|ws| ws.root == self.order.source.root && !self.before.contains(&ws.id) && there(ws));
+                match &self.order.among {
+                    // The others are there as well: it is the one that ends
+                    // with its name.
+                    Some(among) => rows.any(|ws| projects.abreast.as_ref().is_some_and(|all| all.get(&ws.id) == Some(&among.key)) && ws.name.ends_with(&format!(" · {}", among.who))),
+                    None => rows.any(|ws| ws.name.starts_with(&name)),
+                }
             }
         }
     }
@@ -276,10 +288,34 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
         .take(20)
 }
 
-/// Asks the computer for it. Only a name that is taken is tried again with
-/// another: nothing was made then. An earlier Moonship does not fetch the
-/// `latest` commit, nor is a workspace `named` there.
-fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+/// The names to try for one of several that have one task: each ends with who
+/// it is.
+fn names_of(words: &str, who: &str, used: &HashSet<String>) -> Vec<String> {
+    let base = if words.trim().is_empty() { "Workspace".to_owned() } else { first_line(words) };
+    (1..=200).map(|nth| named(&base, nth, who)).filter(|name| !used.contains(&name.to_lowercase())).take(20).collect()
+}
+
+/// Asks the computer for it. The others of one task that are made at the same
+/// moment may move the branch they all start from: then nothing was made, and
+/// it is asked once more, by where that is now.
+fn make(connection: &Connection, order: &Order, knows: (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
+    let mut over = None;
+    let mut made = make_once(connection, order, knows, used, &mut over);
+    for _ in 0..2 {
+        let moved = matches!(&made, Err(why) if why.ends_with(Issue::Changed.message()));
+        if order.among.is_none() || !moved {
+            break;
+        }
+        made = make_once(connection, order, knows, used, &mut over);
+    }
+    made
+}
+
+/// The same once. Only a name that is taken is tried again with another:
+/// nothing was made then. An earlier Moonship does not fetch the `latest`
+/// commit, nor is a workspace `named` there. The files that went `over` to
+/// another computer do so once.
+fn make_once(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>, over: &mut Option<Vec<String>>) -> Result<Made, String> {
     let folder = match order.begins.as_ref().map(|begins| (&begins.what, begins)) {
         Some((What::Loose(folder), _)) => Some(folder),
         // What is made or brought first goes there as one order.
@@ -314,10 +350,11 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
     let shown: Vec<String> = order.files.iter().filter(|_| order.task && !chat).map(|path| File::to_go(path).map_or_else(|| path.clone(), |file| file.path.display().to_string())).collect();
     // On another computer the files go over first, and their paths there
     // are written: nothing is made if one does not get there.
-    let over;
     let files = if connection.remote() && !shown.is_empty() {
-        over = super::sending::over(connection, &shown, &|_, _| {}).map_err(|why| if why == crate::projects::UNKNOWN { super::projects::older(connection) } else { format!("{why} Press Start to send it again.") })?;
-        &over
+        if over.is_none() {
+            *over = Some(super::sending::over(connection, &shown, &|_, _| {}).map_err(|why| if why == crate::projects::UNKNOWN { super::projects::older(connection) } else { format!("{why} Press Start to send it again.") })?);
+        }
+        over.as_ref().unwrap_or(&shown)
     } else {
         &shown
     };
@@ -352,7 +389,9 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         return Ok(made);
     }
     // A name written under Options is the name, never another (0.31).
-    let names: Vec<_> = if !order.name.trim().is_empty() {
+    let names: Vec<_> = if let Some(among) = &order.among {
+        if order.name.trim().is_empty() { names_of(&order.words, &among.who, used) } else { vec![new_workspace::named(&order.name, 1, &among.who)] }
+    } else if !order.name.trim().is_empty() {
         vec![order.name.trim().to_owned()]
     } else if task.is_some() && order.files.is_empty() {
         vec![String::new()]
@@ -373,6 +412,10 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         // The branch's whole name, as written.
         if let Some(branch) = order.branch.as_deref().filter(|_| order.place.branches()) {
             args.extend(["--branch", branch]);
+        }
+        // Those that have one task begin at one commit, and are compared.
+        if let Some(among) = order.among.as_ref().filter(|_| order.place.branches()) {
+            args.extend(["--with", &among.key]);
         }
         // The repositories that get it, and where each starts that does not
         // start from its usual branch.

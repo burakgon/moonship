@@ -91,6 +91,7 @@ pub(super) struct Half {
 
 const FOLDER: &str = "Project Folder";
 const BRANCH: &str = "New Branch";
+const EACH: &str = "New Branch for Each";
 const OTHER: &str = "Another Folder…";
 
 /// The project's own folder where that is the one place there is.
@@ -286,11 +287,11 @@ impl NewWorkspace {
             };
             return vec![Half { says, ..plain("") }];
         }
-        let branches = self.place.branches();
-        let branch = Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: BRANCH.into(), says: self.branch_says(), chosen: branches, alone: source.beside };
-        if source.beside {
+        let (branches, each) = (self.place.branches(), self.with_others());
+        let branch = Half { part: Part::NewBranch, word: "branch", icon: Icon::Branch, title: if each { EACH } else { BRANCH }.into(), says: self.branch_says(), chosen: branches, alone: source.beside || each };
+        if source.beside || each {
             // The project's own folder is not in the list: the sentence over
-            // the card says so.
+            // the card says so. Several agents never share one.
             return vec![branch];
         }
         vec![Half { says: there.map_or_else(|| Says::Words(self.folder_says(source, false)), Says::Busy), chosen: !branches, alone: false, ..plain("") }, branch]
@@ -358,7 +359,9 @@ impl NewWorkspace {
             return Says::Words(if from.0.is_empty() { "In a folder of its own".into() } else { format!("From {}{own}", from.words()) });
         }
         let named = !self.composer.text().trim().is_empty() || !self.name.value.trim().is_empty() || !self.branch_name.value.trim().is_empty() && self.branch_editable();
-        Says::Branch(named.then(|| visible(&self.branch_shown())), from)
+        // Each of several has its own, which ends with who it is.
+        let end = if self.with_others() { "-…" } else { "" };
+        Says::Branch(named.then(|| format!("{}{end}", visible(&self.branch_shown()))), from)
     }
 }
 

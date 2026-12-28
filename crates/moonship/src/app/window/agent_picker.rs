@@ -144,6 +144,9 @@ impl Viewer {
 
     pub(super) fn close_agent_picker(&mut self, view: View) {
         self.agent_picker = None;
+        if let Some(card) = &mut self.starting.card {
+            card.unpick();
+        }
         self.picker_closed();
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
@@ -174,6 +177,8 @@ impl Viewer {
             picker.listed(view, offers);
             view.request_frame();
         }
+        // Another place or project may be all it takes for one more agent.
+        self.tell_adds();
     }
 
     /// The picker the "+" opened hangs from it, wherever the strip has it
@@ -248,6 +253,7 @@ impl Viewer {
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.carried().is_some()) => self.carry_chosen(view, &chosen),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
+            Outcome::Another(chosen) => self.page_adds(view, chosen.as_ref()),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {
                 let form = self.agent_picker.as_ref().and_then(AgentPicker::form_chosen);

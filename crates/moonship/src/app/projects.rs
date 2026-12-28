@@ -159,6 +159,7 @@ struct Directory {
     actions: Option<HashMap<String, super::actions::Actions>>,
     pulls: bool,
     ports: Option<HashMap<String, u16>>,
+    abreast: Option<HashMap<String, String>>,
     marks: HashMap<String, Mark>,
     missing: HashSet<String>,
     formerly: HashMap<String, String>,
@@ -423,6 +424,8 @@ fn decode(body: &str) -> Option<Directory> {
         // Since 0.29: its workspaces' pull requests, and a writer.
         pulls: says("pullRequests"),
         ports: says("ports").then(|| list.iter().filter_map(|v| Some((text(v, "folder")?, u16::try_from(number(body, v.get("port")?)?).ok()?))).collect()),
+        // Since 0.52: which of its workspaces were made for one task.
+        abreast: root.get("abreast").map(|_| list.iter().filter_map(|v| Some((text(v, "id")?, text(v, "abreast").filter(|key| !key.is_empty())?))).collect()),
         agents,
         marks,
         missing,
@@ -576,6 +579,10 @@ pub struct Projects {
     /// own, by that folder: none from an earlier computer, which gives no
     /// ports.
     pub ports: Option<HashMap<String, u16>>,
+    /// What the workspaces that were made for one task of several agents are
+    /// told together by, each by its id, until a person chose among them:
+    /// none from a computer of before 0.52, which makes each by itself.
+    pub abreast: Option<HashMap<String, String>>,
     /// The computer can have work without a project, and lists it.
     pub temps: bool,
     by_terminal: HashMap<u32, usize>,
@@ -989,6 +996,7 @@ impl Projects {
         self.set_up = rows.set_up;
         self.pulls = rows.pulls;
         self.ports = rows.ports;
+        self.abreast = rows.abreast;
         self.temps = rows.temps;
         self.last_start = rows.last_start;
         self.actions = rows.actions;
@@ -1072,6 +1080,17 @@ pub(crate) fn listed_as(body: &str) -> Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_workspaces_of_one_task_have_its_key_and_an_earlier_computer_tells_none() {
+        let row = |id: &str, abreast: &str| format!(r#"{{"id":"{id}","project":"orbit","root":"/o","name":"{id}","folder":"/w/{id}","branch":"{id}","terminals":[]{abreast}}}"#);
+        let rows = [row("a", r#","abreast":"4f4f4f4f""#), row("b", ""), row("c", r#","abreast":"4f4f4f4f""#)].join(",");
+        let now = listed_as(&format!(r#"{{"version":1,"abreast":1,"workspaces":[{rows}],"agents":[]}}"#)).abreast.unwrap();
+        assert_eq!((now.len(), now.get("a"), now.get("b")), (2, now.get("c"), None));
+        // Such a computer that has none of them says so all the same.
+        let none = |says: &str| listed_as(&format!(r#"{{"version":1{says},"workspaces":[{}],"agents":[]}}"#, row("a", ""))).abreast;
+        assert_eq!((none(r#","abreast":1"#), none("")), (Some(HashMap::new()), None));
+    }
 
     fn listed(workspaces: &[(&str, &[u32])]) -> Vec<Workspace> {
         let row = |(added, &(id, terminals)): (usize, &(&str, &[u32]))| Workspace {

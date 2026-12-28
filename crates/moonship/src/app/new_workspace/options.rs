@@ -271,12 +271,12 @@ impl NewWorkspace {
         told
     }
 
-    /// Whether the commands of the agent chosen go without the project's
-    /// variables as it starts here, and would have them in a chat. A Codex
-    /// told an effort runs them by itself, and has them.
+    /// Whether the commands of the agent chosen, or of one of several, go
+    /// without the project's variables as it starts here, and would have them
+    /// in a chat. A Codex told an effort runs them by itself, and has them.
     pub(super) fn withheld(&self) -> bool {
-        let told = matches!(self.rules.got(), Some(Ok(rules)) if rules.withheld.contains(&self.profile));
-        told && self.form_shown() == Some(false) && self.choice.effort.is_empty()
+        let Some(Ok(rules)) = self.rules.got() else { return false };
+        !self.chat && self.each().iter().any(|one| rules.withheld.contains(&one.profile) && self.chat_agents.contains(&one.agent) && one.choice.effort.is_empty())
     }
 
     /// Whether the project's computer takes a branch's whole name and a
@@ -327,10 +327,15 @@ impl NewWorkspace {
         (self.branch_editable() && !typed.is_empty()).then(|| typed.to_owned())
     }
 
-    /// Why the branch's name as written cannot be one, where it cannot.
+    /// Why the branch's name as written cannot be one, where it cannot: of
+    /// several each has its own, which ends with who it is.
     pub(super) fn branch_refused(&self) -> Option<String> {
         let typed = self.branch_name.value.trim();
-        (self.branch_editable() && !typed.is_empty()).then(|| crate::projects::settings::branch_name_ok(typed).err()).flatten()
+        if !self.branch_editable() || typed.is_empty() {
+            return None;
+        }
+        let each = if self.with_others() { self.whos().iter().map(|who| others::branch_for(typed, who)).collect() } else { vec![typed.to_owned()] };
+        each.iter().find_map(|name| crate::projects::settings::branch_name_ok(name).err())
     }
 
     /// Where a new branch would start, by name, and as short as a commit's
