@@ -99,8 +99,9 @@ fn a_picture_is_told_as_soon_as_it_is_written_to_its_end() {
     lab.0.flush_growth();
     assert_eq!(lab.told().last().unwrap(), "c open: two.png 2");
     // An item that comes again as it was has what it had.
-    let again = lab.0.item("a").unwrap();
-    lab.0.put(again.with("pictures", J::Null).with("when", 5.0));
+    let mut again = lab.0.item("a").unwrap();
+    again.remove("pictures");
+    lab.0.put(again.with("when", 5.0));
     lab.0.take_out();
     assert_eq!(lab.bytes("a", 0), Some(1));
 }

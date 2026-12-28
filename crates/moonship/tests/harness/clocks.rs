@@ -11,6 +11,9 @@ use std::{
 /// not to come, for a clock that Moonship has itself, or for a time that is
 /// measured. Whoever adds one says beside it what for.
 const THEIRS: &[(&str, usize)] = &[
+    // How long a chat's line has been lost, as its clock tells it.
+    ("src/app/talk/earlier.rs", 1),
+    ("src/app/talk/turns.rs", 1),
     ("src/app/talk/view.rs", 1),
     ("src/bridge/preview.rs", 1),
     ("src/chat/asked.rs", 1),

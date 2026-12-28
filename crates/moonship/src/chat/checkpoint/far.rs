@@ -204,10 +204,15 @@ impl Repo {
         let chain = ref_name(name).ok_or(FAILED)?;
         run(&self.top, &["bundle", "verify", bundle], &[], None, TAKES).map_err(|_| "The code does not fit the repository there. Fetch there first, then try again.")?;
         self.over(name);
-        let names = [format!("+{chain}:{chain}"), format!("+{REFS}{name}:{REFS}{name}")];
-        let args = ["-c", "core.logAllRefUpdates=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle, &names[0], &names[1]];
+        // Git leaves a commit out of what is packed that is known here.
+        let names = [chain, format!("{REFS}{name}")];
+        let heads = run(&self.top, &["bundle", "list-heads", bundle], &[], None, TAKES).map_err(|_| FAILED)?;
+        let heads = String::from_utf8_lossy(&heads);
+        let came: Vec<String> = names.iter().filter(|name| heads.lines().any(|line| line.split_once(' ').is_some_and(|(_, head)| head == *name))).map(|name| format!("+{name}:{name}")).collect();
+        let mut args = vec!["-c", "core.logAllRefUpdates=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", bundle];
+        args.extend(came.iter().map(String::as_str));
         // Git is let read this one file, and asks no server.
-        let whole = run(&self.top, &args, &[("GIT_ALLOW_PROTOCOL", Path::new("file"))], None, TAKES).is_ok() && self.knows(&code.head) && self.has(&code.files) && code.staged.as_ref().is_none_or(|staged| self.has(staged));
+        let whole = !came.is_empty() && run(&self.top, &args, &[("GIT_ALLOW_PROTOCOL", Path::new("file"))], None, TAKES).is_ok() && self.knows(&code.head) && self.has(&code.files) && code.staged.as_ref().is_none_or(|staged| self.has(staged));
         if whole {
             return Ok(());
         }

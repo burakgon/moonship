@@ -179,7 +179,7 @@ fn its_time_stands_over_what_was_said_and_its_day_where_that_changes() {
 #[test]
 fn it_goes_in_parts_for_as_long_as_they_are_asked_for() {
     fn answered(later: &mut Later) -> J {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = crate::patience::patience();
         loop {
             later.tick(Instant::now(), "Claude Code");
             if let Some((_, line, _)) = later.take().pop() {

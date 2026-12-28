@@ -604,7 +604,7 @@ mod tests {
         fn types(talk: &mut Talk, words: &str) {
             assert!(talk.writing_own(), "the field has the keys");
             talk.field().select_all();
-            let taken = talk.field().insert(words);
+            let taken = if words.is_empty() { talk.field().field.value.clear(); true } else { talk.field().insert(words) };
             talk.own_written(taken);
         }
 
@@ -756,7 +756,7 @@ mod tests {
             types(&mut talk, "7");
             hears(&mut talk, &tells("a", FORM, "gone"));
             talk.follow_ask();
-            talk.lingering = None;
+            talk.lingering.as_mut().unwrap().1 = Instant::now();
             talk.follow_ask();
             assert_eq!(talk.composer.text(), "Orbit 2");
         }

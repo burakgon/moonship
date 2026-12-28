@@ -255,7 +255,7 @@ mod tests {
         let go = |child: &mut Child| child.stdin.as_mut().unwrap().write_all(b"go\n").unwrap();
         go(&mut first);
         same.iter_mut().for_each(go);
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = crate::patience::patience();
         while std::fs::metadata(folder.file("a1")).unwrap().len() < 14 || std::fs::metadata(folder.file("a3")).unwrap().len() < 9 {
             assert!(Instant::now() < until, "it never printed");
             std::thread::sleep(Duration::from_millis(5));

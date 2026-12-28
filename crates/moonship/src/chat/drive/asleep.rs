@@ -189,6 +189,10 @@ impl Asleep {
         // One that is ended to begin again is on its way at once.
         let comes = self.inner.as_deref().is_some_and(Driver::comes_back);
         (self.watch, self.phase) = (watch, if comes { Phase::Waking(now) } else { Phase::Asleep });
+        // Its follower may have looked only once in a minute.
+        if comes {
+            self.watch.again(now + EVERY);
+        }
         self.sleeps(&told, now);
     }
 
@@ -1105,6 +1109,7 @@ mod tests {
         chat.turns(Duration::from_secs(1));
         let id = chat.say("Go on");
         chat.wakes();
+        chat.turn();
         assert_eq!((chat.room.borrow().woken, chat.room.borrow().woke, chat.note()), (0, 1, None));
         assert_eq!((chat.room.borrow().given.as_slice(), chat.part(&id, "state").as_deref()), (["Go on".to_owned()].as_slice(), Some("sent")));
         // Where nobody woke it after all, it sleeps as any other.

@@ -294,6 +294,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("ms-raced-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("one/subagents")).unwrap();
         std::fs::write(folder.join("one/subagents/agent-a1.meta.json"), r#"{"agentType":"tester","description":"Look at the tests","toolUseId":"toolu_7"}"#).unwrap();
+        std::fs::write(folder.join("one.jsonl"), "").unwrap();
         let mut reader = follow();
         reader.path = Some(folder.join("one.jsonl"));
         for (agent, whose) in [("a1", (Some("toolu_7"), Some("For a sub-agent: Look at the tests"))), ("../a1", (None, None)), ("a2", (None, None))] {

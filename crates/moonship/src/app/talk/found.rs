@@ -240,7 +240,7 @@ fn in_text(row: &Row, laid: &text::Laid, query: &str, before: usize, pans: &[f64
     }
     let (left, top) = (text_left(row), text_top(row));
     // Folded, its foot fades.
-    let (bubble, high) = (matches!(row.body, Body::Bubble { .. }), laid.height + 2. * top);
+    let (bubble, high) = (matches!(row.body, Body::Bubble { .. }), laid.height + top);
     let foot = if row.height < high - 0.5 { row.height - if bubble { BUBBLE_FADES } else { FADES } } else { f64::INFINITY };
     let lit = |(n, lines): (usize, Vec<(usize, Range<usize>)>)| {
         let mut table = None;
@@ -958,7 +958,8 @@ mod tests {
             let mut talk = chat(&lines);
             assert_eq!(find(&mut talk, "exit code", None).0, None);
             // How much of it is shown for each, from the last to the first.
-            let takes = [None, Some(80 - 44 + BEYOND), Some(80 - 29 + BEYOND), Some(80 - 9 + BEYOND)];
+            // The line that tells of the error stands over them already.
+            let takes = [None, Some(80 - 44 + BEYOND), Some(80 - 44 + BEYOND), Some(80 - 9 + BEYOND)];
             for (k, takes) in takes.into_iter().enumerate() {
                 let (count, id) = find(&mut talk, "needle", Some(true));
                 assert_eq!((count, id.as_str()), (Some((4 - k as u32, 4)), "r"));

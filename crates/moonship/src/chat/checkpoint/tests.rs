@@ -456,7 +456,8 @@ fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_o
     lab.write("other/b.txt", "b\n");
     Repo::of(&lab.dir.join("ws")).unwrap().take("in-ws", "turn i1 began").unwrap();
     Repo::of(&lab.dir.join("other")).unwrap().take("elsewhere", "turn i1 began").unwrap();
-    forget_folder(&lab.dir, lab.dir.join("ws").to_str().unwrap());
+    // By the name Git has for it: a Mac's folder for a time has two.
+    forget_folder(&lab.dir, std::fs::canonicalize(lab.dir.join("ws")).unwrap().to_str().unwrap());
     let refs = lab.git(&["for-each-ref", "--format=%(refname)"]);
     assert!(!refs.contains("in-ws"), "{refs}");
     assert!(refs.contains("refs/moonship/checkpoints/elsewhere"), "{refs}");

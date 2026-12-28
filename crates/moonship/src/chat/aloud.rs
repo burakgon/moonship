@@ -199,7 +199,10 @@ impl Telling<'_> {
         }
         let mut written = row.iter().flatten();
         if let Some(first) = written.next() {
-            self.tell(&said, first.src..written.last().unwrap_or(first).end);
+            // The signs that close its last words are written of it, too.
+            let end = written.last().unwrap_or(first).end;
+            let closes = self.answer[end..].bytes().take_while(|b| matches!(b, b'`' | b'*' | b'_' | b'~')).count();
+            self.tell(&said, first.src..end + closes);
         }
     }
 

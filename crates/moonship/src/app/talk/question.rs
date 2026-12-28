@@ -811,6 +811,10 @@ impl Talk {
     fn next_question(&mut self) {
         let Some(ask) = self.open_ask().cloned() else { return };
         let lingers = self.lingering_ask().is_some_and(|item| item.id == ask.id) && !self.is_live(&ask.id);
+        // Its answer is on its way: Return once more is no second one.
+        if self.is_answering(&ask.id) {
+            return;
+        }
         let Some(a) = &mut self.asking else { return };
         let questions = ask.j.arr("questions");
         if let Some(to) = a.left_open(questions.len()) {

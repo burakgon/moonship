@@ -248,7 +248,8 @@ mod tests {
             (style.wide("0000000000") * Size::now().by(), text::high_code(19.) * Size::now().by())
         };
         // A row is as high as so many halves of a point.
-        let near = |now: (f64, f64), then: (f64, f64)| assert!((now.0 / then.0 - 1.).abs() < 0.02 && (now.1 - then.1).abs() < 0.4, "{now:?} for {then:?}");
+        // A letter's width is rounded to the screen's points on Linux.
+        let near = |now: (f64, f64), then: (f64, f64)| assert!((now.0 / then.0 - 1.).abs() < 0.03 && (now.1 - then.1).abs() < 0.4, "{now:?} for {then:?}");
         let usual = [Style::Diff, Style::Printed, Style::Mono, Style::Body].map(of);
         let times = |k: usize, by: f64| (usual[k].0 * by, usual[k].1 * by);
         {

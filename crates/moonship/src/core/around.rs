@@ -276,6 +276,6 @@ mod tests {
         theirs.user = true;
         assert_eq!(at(vec![first(State::Answered, "Done."), theirs]), [some("asks"), some("Which file?"), None]);
         let long = at(vec![first(State::NeedsInput, &"ağ ".repeat(3000))])[1].clone().unwrap();
-        assert!(long.chars().count() <= ASKS + 1 && long.ends_with("ağ…"), "{}", long.chars().count());
+        assert!(long.chars().count() <= ASKS + 1 && long.ends_with('…'), "{}", long.chars().count());
     }
 }

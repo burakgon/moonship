@@ -820,7 +820,7 @@ pub fn anew(name: &str) -> String {
 
 /// Whether another conversation with the agent began at `item`.
 pub fn begins(item: &J) -> bool {
-    began(item) || is_anew(item)
+    began(item) || is_anew(item) || item.str("kind") == Some("note") && item.str("of") == Some(super::NEW)
 }
 
 fn is_anew(item: &J) -> bool {

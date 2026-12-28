@@ -32,7 +32,7 @@ impl Drop for Folder {
 
 /// What the voice tells, until that is `last`.
 fn told_until(voice: &mut dyn Voice, last: &Told) -> Vec<Told> {
-    let (mut all, until) = (vec![], Instant::now() + SOON);
+    let (mut all, until) = (vec![], crate::patience::patience());
     while all.last() != Some(last) {
         assert!(Instant::now() < until, "{last:?} is not told: {all:?}");
         all.extend(voice.told(Instant::now()));
@@ -233,7 +233,7 @@ fn a_program_says_a_sentence_after_the_other_and_is_ended_to_stop_it() {
     let _ = std::fs::remove_file(folder.0.join("pid"));
     voice.say(vec![sentence(3, "Three.", None), sentence(4, "Four.", None)], 1.5);
     assert_eq!(told_until(&mut *voice, &Told::Began(3)), [Told::Began(3)]);
-    let until = Instant::now() + SOON;
+    let until = crate::patience::patience();
     let pid = loop {
         if let Some(pid) = std::fs::read_to_string(folder.0.join("pid")).ok().filter(|pid| pid.ends_with('\n')) {
             break pid.trim().to_owned();
@@ -259,7 +259,7 @@ fn a_program_says_a_sentence_after_the_other_and_is_ended_to_stop_it() {
 fn a_program_that_is_not_there_is_told() {
     let mut voice = Speaker::begin(&Waker::default(), |orders, _, teller| by_program("/nowhere/speaks".into(), &orders, &teller)).unwrap();
     voice.say(vec![sentence(1, "One.", None)], 1.);
-    let until = Instant::now() + SOON;
+    let until = crate::patience::patience();
     let told = loop {
         let told = voice.told(Instant::now());
         if !told.is_empty() {
