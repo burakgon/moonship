@@ -566,7 +566,7 @@ mod tests {
         assert_eq!(told(""), (vec![format!("Work's 5-hour limit is used up. Goes on at {at} unless you write first."), format!("Goes on at {at} unless you write first."), format!("Goes on at {at}.")], controls.clone()));
         // Its limit held on as it went.
         let again = format!("Still used up. Tries again at {at} (2 of 3).");
-        assert_eq!(told(r#","try":2,"tries":3"#), (vec![again, format!("Goes on at {at}.")], controls.clone()));
+        assert_eq!(told(r#","try":2,"tries":3"#), (vec![format!("{again} Personal has 62% left."), again, format!("Goes on at {at}.")], controls.clone()));
         let own = format!("Claude Code goes on at {at} by itself.");
         let (words, ways) = told(r#","by":"agent""#);
         assert_eq!((words[1].replace("The agent", "Claude Code"), ways), (own, controls));
