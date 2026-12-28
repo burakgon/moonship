@@ -286,7 +286,7 @@ private fun Command(ran: String, modifier: Modifier) {
     val words = remember(ran, palette, sought) { buildAnnotatedString {
         val code = tabbed(ran)
         append(held(code))
-        for (token in ProjectSyntax.tokens("x.sh", code)) addStyle(SpanStyle(token.tone.tint(palette)), token.start, token.end)
+        for (token in ScriptsWithin.tokens(code)) addStyle(SpanStyle(token.tone.tint(palette)), token.start, token.end)
         for (place in code.places(sought)) addStyle(SpanStyle(background = FOUND_TINT), place.min, place.max)
     } }
     Text(words, modifier, color = ink.text, style = Type.code, maxLines = FIT, overflow = TextOverflow.Ellipsis)
