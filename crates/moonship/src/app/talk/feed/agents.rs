@@ -297,7 +297,7 @@ mod tests {
         ]);
         // One alone is stopped at its own row.
         let built = told([false, false, true, false]);
-        assert_eq!(built.rows.iter().filter(|row| stop(row)).map(|row| halts(row)).collect::<Vec<_>>(), ["c"]);
+        assert_eq!(built.rows.iter().filter(|row| stop(row)).map(halts).collect::<Vec<_>>(), ["c"]);
     }
 
     #[test]
