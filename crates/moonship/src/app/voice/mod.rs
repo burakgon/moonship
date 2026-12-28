@@ -2126,7 +2126,7 @@ impl Voice {
 fn finishes(key: &Key) -> Option<bool> {
     let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
     let command = held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
-    (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_held())).then(|| super::talk::sends(key))
+    (matches!(key.code, 0x24 | 0x4c) && (held == 0 || command && super::talk::send_held())).then(|| super::talk::sends(key, super::talk::send_held()))
 }
 
 /// A hearing with no microphone: a recording kept, heard again.

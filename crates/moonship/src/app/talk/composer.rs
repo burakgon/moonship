@@ -22,10 +22,19 @@ use crate::app::attached;
 use crate::chat::js::J;
 use std::path::PathBuf;
 
-/// The field's rows: at least two, at most eight before it scrolls.
+/// The field's rows: at least two, and at most as many as half of what it
+/// stands in has room for before it scrolls, from eight to twenty.
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
-const ROWS_MOST: f64 = 8.;
+const ROWS_MOST: std::ops::RangeInclusive<f64> = 8. ..=20.;
+/// The card without its words, its quotes and its files.
+const AROUND: f64 = 13. + 8. + 32. + 10.;
+
+/// How many rows a field grows to in a chat, or on a page, `room` points
+/// high before it scrolls: its card takes half of that.
+pub fn rows_most(room: f64) -> f64 {
+    ((room / 2. - AROUND) / ROW).floor().clamp(*ROWS_MOST.start(), *ROWS_MOST.end())
+}
 /// The menu's rows, and what is over the first of them and under the last.
 const MENU_ROW: f64 = 30.;
 const MENU_AIR: f64 = 6.;
@@ -127,6 +136,8 @@ pub struct Composer {
     /// What was selected elsewhere and goes first, as quoted blocks.
     pub quotes: Vec<Quote>,
     pub editing: Option<Editing>,
+    /// How many rows the field grows to before it scrolls.
+    rows: std::cell::Cell<f64>,
     /// How far back ↑ went through what was said, and what was written
     /// before it did.
     pub recall: Option<(usize, String)>,
@@ -338,6 +349,7 @@ impl Composer {
             files: vec![],
             quotes: vec![],
             editing: None,
+            rows: std::cell::Cell::new(*ROWS_MOST.start()),
             recall: None,
             asked: None,
             menu: None,
@@ -766,9 +778,22 @@ impl Composer {
 
     /// How many rows the field takes for `editor`'s words, `width` points
     /// wide.
-    fn field_rows(editor: &Editor, width: f64, scale: f64) -> f64 {
+    fn field_rows(&self, editor: &Editor, width: f64, scale: f64) -> f64 {
         let px = (width - 26.) * scale;
-        (editor.rows(px.max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, ROWS_MOST)
+        (editor.rows(px.max(1.) as i32, scale) as f64).clamp(ROWS_LEAST, self.rows.get().max(ROWS_LEAST))
+    }
+
+    /// Lets the field grow as a chat `room` points high has room for it,
+    /// where `least` are to be left of that over it for what was said.
+    pub fn grows_in(&self, width: f64, room: f64, least: f64) {
+        let around = AROUND + self.over_words(width);
+        self.rows.set(rows_most(room).min(((room - least - around) / ROW).floor()).max(ROWS_LEAST));
+    }
+
+    /// How high the quotes and the files over the words are in the card.
+    fn over_words(&self, width: f64) -> f64 {
+        let quotes = super::queue::quotes_height(&self.quotes);
+        (if quotes > 0. { quotes + 9. } else { 0. }) + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. }
     }
 
     /// The composer's card, in points.
@@ -778,9 +803,7 @@ impl Composer {
 
     /// The same, the field showing `field`'s words in place of its own.
     pub fn card_height_with(&self, width: f64, scale: f64, field: Option<&Editor>) -> f64 {
-        let quotes = super::queue::quotes_height(&self.quotes);
-        let rows = Self::field_rows(field.unwrap_or(&self.editor), width, scale);
-        13. + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + rows * ROW + 8. + 32. + 10.
+        AROUND + self.over_words(width) + self.field_rows(field.unwrap_or(&self.editor), width, scale) * ROW
     }
 }
 
@@ -1000,11 +1023,12 @@ impl Composer {
             hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
-        let rows = Self::field_rows(editor, width, scale);
+        let rows = self.field_rows(editor, width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
         let caret = editor.draw_focused(p, field, t, "", focused);
         if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
-            p.text(Rect { height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
+            // Behind the caret, not under it.
+            p.text(Rect { x: field.x + px(4.), width: field.width - px(4.), height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         hits.push((Press::Field, field));
         // The line under the field: "+", the model with its effort, what
@@ -1053,9 +1077,10 @@ impl Composer {
         // they have no room, the quiet Stop and Send's arrow.
         let typed_stop = shown.stop && shown.can_send;
         let room_left = |right: f64| f64::from(card.x + card.width - px(10. + right + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
-        let ways = shown.ways.filter(|w| typed_stop && room_left(ways_width(w)) >= 0.);
+        let by_command = typed_stop && sending::held_in(&self.editor);
+        let ways = shown.ways.filter(|w| typed_stop && room_left(ways_width(w, by_command)) >= 0.);
         let right_w = match ways {
-            Some(w) => ways_width(&w),
+            Some(w) => ways_width(&w, by_command),
             None if typed_stop => 32. + 8. + 32.,
             None => 32.,
         };
@@ -1200,7 +1225,7 @@ impl Composer {
         if let Some([main, other]) = ways {
             // Stop, quiet; the other way; what the key that sends does, in
             // the accent.
-            let (sign, other_sign) = ways_signs();
+            let (sign, other_sign) = ways_signs(by_command);
             let high = chip.height;
             let main_w = px(super::asking::button_width(main, sign, true));
             let main_r = Rect { x: card.x + card.width - px(10.) - main_w, y: chip.y, width: main_w, height: high };
@@ -1267,14 +1292,13 @@ impl Composer {
 
 /// The keys the two ways are taken by, as their buttons say them: the one
 /// that sends, and for the other way ⌘Return, or none where that sends.
-fn ways_signs() -> (&'static str, &'static str) {
-    let other = if sending::send_held() { "" } else { sending::key_signed(true) };
-    (sending::send_sign(), other)
+fn ways_signs(held: bool) -> (&'static str, &'static str) {
+    (sending::key_signed(held), if held { "" } else { sending::key_signed(true) })
 }
 
 /// How wide Stop and the two ways are together, in points.
-fn ways_width(ways: &[&str; 2]) -> f64 {
-    let (sign, other_sign) = ways_signs();
+fn ways_width(ways: &[&str; 2], held: bool) -> f64 {
+    let (sign, other_sign) = ways_signs(held);
     32. + 12. + super::asking::button_width(ways[1], other_sign, false) + 12. + super::asking::button_width(ways[0], sign, true)
 }
 

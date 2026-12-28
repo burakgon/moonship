@@ -71,7 +71,7 @@ impl NewWorkspace {
         let going = Going { sign, title: (title, cut(Style::Strong, &visible(&turn.title), room, scale)), says, cancel };
         let nothing = Rect::default();
         let chip = Chip::none();
-        Card { rect: upper, upper, words: nothing, rows: 0., files: vec![], unfile: vec![], plus: nothing, agent: nothing, chip, forms: None, start, does, step, arrow: false, halves: vec![], going: Some(going) }
+        Card { rect: upper, upper, words: nothing, rows: 0., most: 1., files: vec![], unfile: vec![], plus: nothing, agent: nothing, chip, forms: None, start, does, step, arrow: false, halves: vec![], going: Some(going) }
     }
 
     /// The conversation in this Terminal is on it, to go on in a project.

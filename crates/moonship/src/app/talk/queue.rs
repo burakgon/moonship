@@ -437,7 +437,7 @@ impl Talk {
             }
             let Some(id) = card.id.as_deref() else {
                 // The place the one being changed goes back to.
-                let words = &format!("Being edited in the field. {} puts it back here, Esc as it was.", super::sending::send_key());
+                let words = &format!("Being edited in the field. {} puts it back here, Esc as it was.", super::sending::key_named(super::sending::held_in(&self.composer.editor)));
                 let w = px((text::wide(Style::Body, words) + 28.).min(widest));
                 let r = Rect { x: right - w, y, width: w, height: px(BUBBLE) };
                 look::dashed(p, r, 16., 1., tint(t.accent(), 0xa0), tint(t.background, 0xff));

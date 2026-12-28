@@ -2695,12 +2695,15 @@ impl NewWorkspace {
                 }
                 0x24 | 0x4c if self.focus != Part::Words => return if key.repeat { Outcome::Stay } else { self.press(world, room, self.focus, form) },
                 0x24 | 0x4c if self.aim.turn.is_some() => return if key.repeat { Outcome::Stay } else { self.press(world, room, Part::Start, form) },
-                // Shift or Option writes another line.
-                0x24 | 0x4c if held == 0 && talk::sends(key) => return if key.repeat { Outcome::Stay } else { self.press(world, room, Part::Start, form) },
+                // Shift or Option writes another line, and so does one in a
+                // block of code.
+                0x24 | 0x4c if held == 0 && talk::sends(key, talk::held_in(&self.composer.editor)) => return if key.repeat { Outcome::Stay } else { self.press(world, room, Part::Start, form) },
                 0x24 | 0x4c => {
-                    self.write("\n");
+                    self.says = (!self.composer.editor.new_line()).then(|| (TOO_LONG.into(), false));
                     return Outcome::Stay;
                 }
+                // In a list or a block of code it is the text's.
+                0x30 if self.focus == Part::Words && held & !modifiers::SHIFT == 0 && self.composer.editor.tab(held == modifiers::SHIFT) => return Outcome::Stay,
                 0x30 => {
                     self.tab(key.modifiers & modifiers::SHIFT != 0, form, scale);
                     return Outcome::Stay;

@@ -2898,6 +2898,10 @@ impl TasksPage {
                     return Outcome::Close;
                 }
                 if !key.composing && key.code == 0x30 && (held == 0 || held == modifiers::SHIFT) {
+                    // In a list or a block of code of its words it is theirs.
+                    if self.focus == Some(Spot::Words) && self.form.as_mut().is_some_and(|form| form.words.tab(held == modifiers::SHIFT)) {
+                        return Outcome::Stay;
+                    }
                     let controls = self.controls(&layout);
                     if !controls.is_empty() {
                         let at = self.focus.as_ref().and_then(|focus| controls.iter().position(|spot| spot == focus));

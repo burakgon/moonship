@@ -719,7 +719,7 @@ impl Talk {
         // sends them to wait their turn, and chooses nothing while they
         // stand (0.31). One's own answer waits until they are gone; the
         // guard's first moment holds keys as ever.
-        let sends = sending::sends(key);
+        let sends = sending::sends(key, sending::held_in(self.field()));
         if sends && !back && !self.writing_own() && !self.composer.empty() {
             if !key.repeat {
                 self.send_over_question();
@@ -964,7 +964,8 @@ impl Talk {
         }
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
         let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
-        let key = if sending::send_held() { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
+        let held = self.own_field().map_or_else(sending::send_held, sending::held_in);
+        let key = if held { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
         // With nothing to go on to, passing it over stops the agent.
         let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
         let sw = button_width(skip, "", false);

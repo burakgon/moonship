@@ -1,5 +1,8 @@
 //! One editing surface for multiline drafts. Coordinates use the same
 //! font, line breaks and scroll offset for drawing, IME and pointer input.
+mod code;
+mod lists;
+
 use super::{
     card::{Paint, tint},
     glyphs::Style,
@@ -43,19 +46,10 @@ const ANSWER: Look = Look { most: 1 << 16, ..CHAT };
 /// one width, as much as a file of settings holds.
 const CODE: Look = Look { style: Style::Mono, line: 18., inset: (10., 8.), most: 1 << 18 };
 
-/// Where `words` are an item of a list: how long its sign is, with the space
-/// behind it and the box of one that is ticked off, and the next one's.
-fn item(words: &str) -> Option<(usize, String)> {
-    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|sign| words.strip_prefix(sign)) {
-        let boxed = ["[ ] ", "[x] ", "[X] "].iter().any(|sign| rest.starts_with(sign));
-        let next = format!("{}{}", &words[..2], if boxed { "[ ] " } else { "" });
-        return Some((next.len(), next));
-    }
-    let digits = words.bytes().take_while(u8::is_ascii_digit).count();
-    let number: u32 = words[..digits].parse().ok().filter(|_| digits <= 4)?;
-    let dot = [". ", ") "].into_iter().find(|dot| words[digits..].starts_with(dot))?;
-    Some((digits + 2, format!("{}{dot}", number + 1)))
-}
+/// How long after a step of a list Shift+Tab, or Tab, is still the list's
+/// though it has nowhere further to go: held or pressed once too often it is
+/// not to change what an agent may do.
+const STEPS: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -81,6 +75,11 @@ pub(super) struct Editor {
     redo: Vec<TextField>,
     run: Run,
     look: Look,
+    /// When Tab or Shift+Tab last moved something in the text.
+    stepped: Option<std::time::Instant>,
+    /// How long the text was, and where the caret, as a row that closes a
+    /// block of code was typed: with both the same it was just typed.
+    closed: Option<(usize, usize)>,
     /// Words being said into the field, shown at its cursor until they
     /// land (voice, 0.29).
     pub heard: Option<crate::app::voice::Shown>,
@@ -249,6 +248,8 @@ impl Editor {
             redo: vec![],
             run: Run::default(),
             look: MESSAGE,
+            stepped: None,
+            closed: None,
             heard: None,
         }
     }
@@ -373,6 +374,15 @@ impl Editor {
     pub fn undoable(&self) -> usize {
         self.undo.len()
     }
+    /// Takes back the last change, or does again the last taken back.
+    fn undo(&mut self, redo: bool) {
+        let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        if let Some(prev) = from.pop() {
+            to.push(std::mem::replace(&mut self.field, prev));
+            self.field.dragging = false;
+        }
+        self.run.end();
+    }
     pub fn insert(&mut self, text: &str) -> bool {
         self.changed();
         let s: String = text
@@ -392,29 +402,82 @@ impl Editor {
         self.field.value.replace_range(at..end, &s);
         self.field.set_cursor(at + s.len(), false);
         self.remember(before, at..end, &s);
+        // A row that closes a block of code takes the place of the one that
+        // was made for it when it was opened.
+        if matches!(s.as_str(), "`" | "~") && self.prose() && let Some(gone) = code::closed(&self.field.value, self.field.cursor) {
+            self.field.value.replace_range(gone, "");
+            self.closed = Some((self.field.value.len(), self.field.cursor));
+        }
         true
     }
-    /// The new line of a Return. In a chat a list goes on in it: under an
-    /// item stands the next one's sign, or its number, and a second Return
-    /// ends the list; and in a block of code it is set in as the one before.
-    fn new_line(&mut self) -> bool {
-        let (value, at) = (&self.field.value, self.field.cursor);
-        let from = value[..at].rfind('\n').map_or(0, |end| end + 1);
-        let line = &value[from..at];
-        let (set_in, words) = line.split_at(line.len() - line.trim_start_matches([' ', '\t']).len());
-        let in_code = value[..from].lines().filter(|line| line.trim_start().starts_with("```")).count() % 2 == 1;
-        let next = if in_code { Some((usize::MAX, String::new())) } else { item(words) };
-        let Some((sign, next)) = next.filter(|_| self.look == CHAT && self.field.selection().is_none()) else { return self.insert("\n") };
-        let ends = sign == words.len() && value[at..].chars().next().is_none_or(|c| c == '\n');
-        if !ends {
-            let next = format!("\n{set_in}{next}");
-            return self.insert(&next);
+    /// Whether it is words, in which lists and blocks of code go on as they
+    /// do in Markdown: no title, and no file or command given as it is.
+    fn prose(&self) -> bool {
+        self.look != TITLE && self.look != CODE
+    }
+    /// What is chosen, or the caret at both.
+    fn chosen(&self) -> (usize, usize) {
+        self.field.selection().unwrap_or((self.field.cursor, self.field.cursor))
+    }
+    /// A step of a list or of a block of code, which one Undo takes back.
+    fn step(&mut self, edit: lists::Edit) -> bool {
+        self.changed();
+        if self.field.value.len() - edit.cut.len() + edit.text.len() > self.look.most {
+            return false;
         }
         let before = self.field.clone();
-        self.field.value.replace_range(from..at, "");
-        self.field.set_cursor(from, false);
-        self.remember(before, from..at, "");
+        let backwards = before.cursor < before.anchor;
+        self.field.value.replace_range(edit.cut.clone(), &edit.text);
+        (self.field.anchor, self.field.cursor) = if backwards { (edit.to, edit.from) } else { (edit.from, edit.to) };
+        self.run.end();
+        self.remember(before, edit.cut, &edit.text);
+        self.run.end();
         true
+    }
+    /// The new line of a Return. In words a list goes on in it, an empty
+    /// item goes a level out and from the outermost leaves the list, and a
+    /// block of code is made, gone on in and left.
+    pub fn new_line(&mut self) -> bool {
+        let (text, (from, to)) = (&self.field.value, self.chosen());
+        let edit = self.prose().then(|| code::goes_on(text, from, to).or_else(|| (from == to).then(|| lists::goes_on(text, from)).flatten())).flatten();
+        match edit {
+            Some(edit) => self.step(edit),
+            None => self.insert("\n"),
+        }
+    }
+    /// Whether a Return here is the text's own, and none that sends: in a
+    /// block of code, behind the row that opens one, and behind the one that
+    /// closes it as long as that was just typed.
+    pub fn keeps_return(&self) -> bool {
+        let (from, to) = self.chosen();
+        let typed = self.closed == Some((self.field.value.len(), self.field.cursor)) && from == to;
+        self.prose() && (typed || code::goes_on(&self.field.value, from, to).is_some())
+    }
+    /// Whether the caret stands among the lines of a block of code.
+    pub fn in_code(&self) -> bool {
+        self.prose() && code::inside(&self.field.value, self.field.cursor)
+    }
+    /// Tab, or with `out` Shift+Tab, where it is the text's: the lines of
+    /// code or the items of a list that are chosen, or that the caret is in,
+    /// go one step in or out. Whether it was. What is at the edge already
+    /// has it for a moment after its last step all the same.
+    pub fn tab(&mut self, out: bool) -> bool {
+        if !self.prose() {
+            return false;
+        }
+        let (text, (from, to)) = (&self.field.value, self.chosen());
+        let code = code::moves(text, from, to, out);
+        let held = code.is_some() || lists::inside(text, self.field.cursor) && self.stepped.is_some_and(|at| at.elapsed() < STEPS);
+        let Some(edit) = code.or_else(|| lists::moves(text, from, to, out)) else { return held };
+        self.stepped = Some(std::time::Instant::now());
+        self.step(edit)
+    }
+    /// Whether an arrow that goes on from here, down or to the right, has no
+    /// line to go to under a block of code that ends the text.
+    fn under_block(&self, down: bool) -> bool {
+        let (text, at) = (&self.field.value, self.field.cursor);
+        let closes = self.prose() && self.field.selection().is_none() && (down || at == text.len());
+        closes && code::blocks(text).last().and_then(|block| block.closes.as_ref()).is_some_and(|row| row.end == text.len() && row.start <= at)
     }
     /// Deletes what is selected, if anything is.
     fn delete_selection(&mut self) -> bool {
@@ -538,6 +601,9 @@ impl Editor {
             return fits;
         }
         self.field.clear_composing();
+        if let Some(fits) = self.ruled(key) {
+            return fits;
+        }
         if matches!(key.code, 0x7d | 0x7e) && !cmd {
             self.vertical(if key.code == 0x7e { -1 } else { 1 }, shift, rect, scale);
             return true;
@@ -551,16 +617,7 @@ impl Editor {
                     return true;
                 }
                 "z" | "y" => {
-                    let (from, to) = if shift || base == "y" {
-                        (&mut self.redo, &mut self.undo)
-                    } else {
-                        (&mut self.undo, &mut self.redo)
-                    };
-                    if let Some(prev) = from.pop() {
-                        to.push(std::mem::replace(&mut self.field, prev));
-                        self.field.dragging = false;
-                    }
-                    self.run.end();
+                    self.undo(shift || base == "y");
                     return true;
                 }
                 "v" => {
@@ -633,12 +690,22 @@ impl Editor {
             }
             return true;
         }
-        // A Return that is left to the field is a new line, the number pad's
-        // Enter too, whose own character is none that is written.
-        if matches!(key.code, 0x24 | 0x4c) && (shift || !primary && !ctrl) {
-            return self.new_line();
-        }
         primary || ctrl || self.insert(&key.text)
+    }
+    /// What a key does that a text has a rule of its own for, and whether
+    /// what came of it fits.
+    fn ruled(&mut self, key: &Key) -> Option<bool> {
+        let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+        let shift = held & modifiers::SHIFT != 0;
+        match key.code {
+            // A Return that is left to the field is a new line, the number
+            // pad's Enter too, whose own character is none that is written.
+            0x24 | 0x4c if shift || held & (modifiers::CONTROL | modifiers::COMMAND) == 0 => Some(self.new_line()),
+            // A tab is no blank among the words of an item.
+            0x30 if held & !modifiers::SHIFT == 0 && (self.tab(shift) || self.prose() && lists::inside(&self.field.value, self.field.cursor)) => Some(true),
+            0x7c | 0x7d if held == 0 && self.under_block(key.code == 0x7d) => Some(self.insert("\n")),
+            _ => None,
+        }
     }
     pub fn draw_focused(&self, p: &mut Paint<'_, '_>, rect:Rect, theme:&Theme, placeholder:&str, focused:bool) -> Rect {
         let a = self.area(rect, p.scale);
@@ -759,35 +826,120 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// `~` is where the caret is.
-    #[test]
-    fn a_list_goes_on_in_the_next_line_of_a_chats_field_and_a_second_return_ends_it() {
-        for (before, after) in [
-            ("- one~", "- one\n- ~"),
-            ("- one\n- ~", "- one\n~"),
-            ("  * one~ two", "  * one\n  * ~ two"),
-            ("9. nine~", "9. nine\n10. ~"),
-            ("1) one~", "1) one\n2) ~"),
-            ("- [x] done~", "- [x] done\n- [ ] ~"),
-            ("- [ ] ~", "~"),
-            ("-one~", "-one\n~"),
-            ("2026. ~", "~"),
-            ("20261. a year~", "20261. a year\n~"),
-            ("```\n  - a~", "```\n  - a\n  ~"),
-            ("```\nx\n```\n- a~", "```\nx\n```\n- a\n- ~"),
-        ] {
-            let mut field = Editor::chat(before.replace('~', ""));
-            field.field.set_cursor(before.find('~').unwrap(), false);
-            assert!(field.new_line());
-            let mut there = field.field.value.clone();
-            there.insert(field.field.cursor, '~');
-            assert_eq!(there, after, "{before}");
+    /// What a key makes of a text with the caret at `~|`, and `|~` where what
+    /// is chosen begins.
+    fn pressed(field: &mut Editor, code: u16, held: usize) -> String {
+        assert_eq!(field.ruled(&Key { code, modifiers: held, ..Key::default() }), Some(true));
+        shown(field)
+    }
+    fn shown(field: &Editor) -> String {
+        let mut text = field.field.value.clone();
+        let chosen = field.field.selection().map(|_| field.field.anchor);
+        for (at, sign) in [(field.field.cursor, "~|")].into_iter().chain(chosen.map(|at| (at, "|~"))).collect::<std::collections::BTreeMap<_, _>>().into_iter().rev() {
+            text.insert_str(at, sign);
         }
-        // Any other field writes what was pressed.
-        let mut field = Editor::new("- one".into());
-        field.field.set_cursor(5, false);
-        assert!(field.new_line());
-        assert_eq!(field.field.value, "- one\n");
+        text
+    }
+    fn written(mut field: Editor, text: &str) -> Editor {
+        field.field.value = text.replace("|~", "").replace("~|", "");
+        let plain = |sign: &str, other: &str| text.replace(other, "").find(sign);
+        field.field.set_cursor(plain("|~", "~|").or(plain("~|", "|~")).unwrap(), false);
+        field.field.set_cursor(plain("~|", "|~").unwrap(), true);
+        field
+    }
+    const RETURN: u16 = 0x24;
+    const TAB: u16 = 0x30;
+    const DOWN: u16 = 0x7d;
+    #[test]
+    fn a_list_goes_on_in_the_next_line_of_words_and_an_empty_item_leaves_it() {
+        for (before, after) in [
+            ("- one~|", "- one\n- ~|"),
+            ("- one\n- ~|", "- one\n~|"),
+            ("  * one~| two", "  * one\n  * ~| two"),
+            ("- one\n  - ~|", "- one\n- ~|"),
+            ("9. nine~|\n10. ten", "9. nine\n10. ~|\n11. ten"),
+            ("1) one~|", "1) one\n2) ~|"),
+            ("- [x] done~|", "- [x] done\n- [ ] ~|"),
+            ("- [ ] ~|", "~|"),
+            ("-one~|", "-one\n~|"),
+            ("2026. ~|", "~|"),
+            ("20261. a year~|", "20261. a year\n20262. ~|"),
+            ("```\n  - a~|", "```\n  - a\n  ~|"),
+            ("```\nx\n```\n- a~|", "```\nx\n```\n- a\n- ~|"),
+            // What is chosen becomes a line, and no item.
+            ("- |~one~|", "- \n~|"),
+        ] {
+            for field in [Editor::chat, Editor::answer, Editor::new, Editor::commit, Editor::body] {
+                assert_eq!(pressed(&mut written(field(String::new()), before), RETURN, 0), after, "{before}");
+            }
+        }
+        // What is no prose has what was pressed.
+        for field in [Editor::title, Editor::code] {
+            assert_eq!(pressed(&mut written(field(String::new()), "- one~|"), RETURN, 0), "- one\n~|");
+        }
+    }
+    #[test]
+    fn tab_moves_an_item_and_one_undo_takes_a_step_back_with_its_numbers() {
+        let text = "1. one\n2. two~|\n3. three";
+        let mut field = written(Editor::chat(String::new()), text);
+        let inner = "1. one\n   1. two~|\n2. three";
+        assert_eq!(pressed(&mut field, TAB, 0), inner);
+        assert_eq!(field.undoable(), 1);
+        let undone = |field: &mut Editor, redo: bool| {
+            field.undo(redo);
+            shown(field)
+        };
+        assert_eq!(undone(&mut field, false), text);
+        assert_eq!(undone(&mut field, true), inner);
+        // A letter typed next is a step of its own.
+        assert!(field.insert("s"));
+        assert_eq!(undone(&mut field, false), inner);
+        // Out again, and pressed once more right after that it is still the
+        // list's: at the edge there is nothing to do.
+        assert_eq!(pressed(&mut field, TAB, modifiers::SHIFT), text);
+        assert!(field.tab(true));
+        field.stepped = field.stepped.and_then(|at| at.checked_sub(STEPS));
+        assert!(!field.tab(true));
+        // The first item has nothing to go under, and gets no tab.
+        let mut field = written(Editor::chat(String::new()), "- one~|");
+        assert!(!field.tab(false));
+        assert_eq!(pressed(&mut field, TAB, 0), "- one~|");
+        // In other words Tab is nobody's, and is written.
+        assert!(!written(Editor::chat(String::new()), "one~|").tab(false));
+    }
+    #[test]
+    fn what_was_chosen_backwards_stays_so_as_tab_moves_it() {
+        let mut field = written(Editor::chat(String::new()), "- a\n- b~|\n- c|~");
+        assert_eq!(pressed(&mut field, TAB, 0), "- a\n  - b~|\n  - c|~");
+        assert_eq!(pressed(&mut field, TAB, modifiers::SHIFT), "- a\n- b~|\n- c|~");
+        let mut field = written(Editor::chat(String::new()), "```\n~|a\nb|~\n```");
+        assert_eq!(pressed(&mut field, TAB, 0), "```\n  ~|a\n  b|~\n```");
+    }
+    #[test]
+    fn a_return_in_a_block_of_code_is_the_texts_own_and_a_closing_row_ends_it() {
+        let mut field = written(Editor::chat(String::new()), "Look:\n```rust~|");
+        assert!(field.keeps_return());
+        assert_eq!(pressed(&mut field, RETURN, 0), "Look:\n```rust\n~|\n```");
+        for letter in "let a;".chars() {
+            assert!(field.insert(&letter.to_string()));
+        }
+        assert!(field.keeps_return());
+        assert_eq!(pressed(&mut field, RETURN, 0), "Look:\n```rust\nlet a;\n~|\n```");
+        // The row typed takes the place of the one that was made.
+        for tick in ["`", "`", "`"] {
+            assert!(field.insert(tick));
+        }
+        assert_eq!(shown(&field), "Look:\n```rust\nlet a;\n```~|");
+        assert!(field.keeps_return());
+        assert_eq!(pressed(&mut field, RETURN, 0), "Look:\n```rust\nlet a;\n```\n~|");
+        assert!(!field.keeps_return());
+        // Come back to, or pasted, it is the end of a text that can be sent.
+        let mut field = written(Editor::chat(String::new()), "```\na\n```~|");
+        assert!(!field.keeps_return());
+        // The arrow down goes to a line under it.
+        assert_eq!(pressed(&mut field, DOWN, 0), "```\na\n```\n~|");
+        assert!(!written(Editor::chat(String::new()), "words~|").keeps_return());
+        assert!(!written(Editor::code(String::new()), "```~|").keeps_return());
     }
     #[test]
     fn clicks_take_a_word_or_a_line_and_the_pointer_held_goes_on_by_them() {

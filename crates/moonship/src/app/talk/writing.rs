@@ -118,7 +118,8 @@ fn head(p: &mut Paint<'_, '_>, t: &Theme, frame: &Frame, heading: Option<(Rect, 
 
 impl Talk {
     /// How high the dock is for a column `width` points wide, `room`
-    /// points high. The feed keeps at least 120 points. An approval's
+    /// points high. The field grows with a long message to half of that, and
+    /// the feed keeps at least 120 points. An approval's
     /// command then gets its room before the feed and the line over the
     /// field: the feed down to 60, the line away, and only then does the
     /// command scroll in its box, and all of the card where the chat is too
@@ -130,6 +131,7 @@ impl Talk {
         let card = self.card_natural(width, scale);
         // Whether the line stands is decided anew below, from the room.
         self.line_dropped.set(false);
+        self.composer.grows_in(width, room, FEED_LEAST);
         let field = if self.fieldless() { 0. } else { self.composer.card_height_with(width, scale, self.own_field()) };
         let notices = self.notices_height(width, scale);
         let total = |cut: f64| field + notices + self.cards_height(width, scale) - cut;
@@ -1438,13 +1440,14 @@ impl Talk {
         let shift = held & modifiers::SHIFT != 0;
         let option = held & modifiers::OPTION != 0;
         let primary = sending::primary(key);
+        let by_command = matches!(key.code, RETURN | ENTER) && sending::held_in(&self.composer.editor);
         if !key.composing {
             match key.code {
                 // One that neither sends nor takes a row is a new line.
                 // Before the files are read it is a name taken early, and
                 // sends no half of one; where that takes long, it sends.
                 RETURN | ENTER if !shift && !primary && self.composer.menu.is_some() && self.files_awaited.is_some_and(|since| since.elapsed() < TAKEN_EARLY || self.open_ask().is_some()) => return true,
-                RETURN | ENTER if !shift && (sending::sends(key) || self.composer.row_lit()) => {
+                RETURN | ENTER if !shift && (sending::sends(key, by_command) || self.composer.row_lit()) => {
                     let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
                     if !primary && self.composer.accept(false) {
                         // A command that takes nothing after it runs as it
@@ -1464,7 +1467,7 @@ impl Talk {
                         // Return as the settings say while it works; ⌘Return
                         // the other way, but where it is what sends.
                         let adds = self.return_adds() || !self.working();
-                        self.send(if primary && !sending::send_held() { adds } else { !adds });
+                        self.send(if primary && !by_command { adds } else { !adds });
                     }
                     self.composer.keep();
                     return true;
@@ -1499,6 +1502,12 @@ impl Talk {
                     self.composer.accept(true);
                     self.follow_menu();
                     self.composer.keep();
+                    return true;
+                }
+                // In a list or a block of code it is the text's.
+                TAB if !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.composer.editor.tab(shift) => {
+                    self.composer.recall = None;
+                    self.after_edit();
                     return true;
                 }
                 TAB if shift && !option && !primary && key.modifiers & modifiers::CONTROL == 0 && self.next_access() => return true,
@@ -1600,9 +1609,9 @@ impl Talk {
     }
 
     /// Words pasted: a long text is a file of its own over the field, where
-    /// the agent takes files.
+    /// the agent takes files, and in a block of code what it was pasted into.
     pub fn paste(&mut self, text: &str) {
-        if !self.helper() && !self.writes_apart() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
+        if !self.helper() && !self.writes_apart() && !self.composer.editor.in_code() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
             return;
@@ -2623,6 +2632,21 @@ mod tests {
         assert!(!talk.fieldless() && high(&talk) == with);
         talk.put_back();
         assert!(talk.fieldless());
+    }
+
+    /// A long message has half of its chat to be written in, twenty rows at
+    /// most and eight where that is less, and in a low Pane as many as leave
+    /// what was said in sight; what is more scrolls.
+    #[test]
+    fn the_field_grows_with_a_long_message_to_half_of_the_chat() {
+        let mut talk = chat();
+        let mut rows = |lines: usize, room: f64| {
+            talk.composer.set(&vec!["line"; lines].join("\n"));
+            (talk.dock_height(600., 1., room) - 63.) / 21.
+        };
+        for (lines, room, are) in [(1, 900., 2.), (2, 900., 2.), (12, 900., 12.), (60, 900., 18.), (60, 2000., 20.), (60, 400., 8.), (60, 280., 4.), (60, 60., 2.), (9, 900., 9.)] {
+            assert_eq!(rows(lines, room), are, "{lines} lines in {room} points");
+        }
     }
 
     /// What was made for a chat is no word said in it: its field stays in the

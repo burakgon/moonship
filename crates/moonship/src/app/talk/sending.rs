@@ -1,8 +1,10 @@
 //! The key that sends what is written: Return, or ⌘Return where the person
-//! chose that in Settings, and Return is a new line then. A chat's field,
-//! the cards over it and the page that starts work ask here, and so does
-//! every sentence that names the key.
+//! chose that in Settings, and Return is a new line then. In a block of code
+//! Return is a line of it whatever they chose, and ⌘Return sends. A chat's
+//! field, the cards over it and the page that starts work ask here, and so
+//! does every sentence that names the key.
 
+use crate::app::multiline::Editor;
 use desktop::window::{Key, modifiers};
 use std::cell::Cell;
 
@@ -26,15 +28,22 @@ pub fn send_held() -> bool {
     HELD.get()
 }
 
+/// Whether it is ⌘Return that sends what stands in this field, with the
+/// caret where it is.
+pub fn held_in(field: &Editor) -> bool {
+    send_held() || field.keeps_return()
+}
+
 /// Whether a key is held with ⌘, or on Linux with Ctrl.
 pub fn primary(key: &Key) -> bool {
     key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0
 }
 
-/// Whether a press sends what is written. With ⇧ none does; one that ends
-/// what an input method composes is its own.
-pub fn sends(key: &Key) -> bool {
-    matches!(key.code, RETURN | ENTER) && !key.composing && key.modifiers & modifiers::SHIFT == 0 && (!send_held() || primary(key))
+/// Whether a press sends what is written, where ⌘Return is what sends or,
+/// if not `held`, Return. With ⇧ none does; one that ends what an input
+/// method composes is its own.
+pub fn sends(key: &Key, held: bool) -> bool {
+    matches!(key.code, RETURN | ENTER) && !key.composing && key.modifiers & modifiers::SHIFT == 0 && (!held || primary(key))
 }
 
 /// Return, or Return with ⌘ held, as a sentence names it.
@@ -58,11 +67,6 @@ pub fn key_signed(held: bool) -> &'static str {
         (true, false) => "⌘↩",
         (true, true) => "Ctrl+↩",
     }
-}
-
-/// The key that sends, as a button has it.
-pub fn send_sign() -> &'static str {
-    key_signed(send_held())
 }
 
 /// For tests: ⌘Return is what sends until this is dropped, whatever becomes
@@ -100,16 +104,27 @@ mod tests {
         let command = if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND };
         for code in [RETURN, ENTER] {
             for (held, by_return, by_command) in [(0, true, false), (command, true, true), (modifiers::SHIFT, false, false), (modifiers::SHIFT | command, false, false), (modifiers::OPTION, true, false)] {
-                assert_eq!(sends(&pressed(code, held)), by_return, "{code:#x} with {held:#x}");
+                assert_eq!(sends(&pressed(code, held), send_held()), by_return, "{code:#x} with {held:#x}");
                 let _held = ByCommandReturn::new();
-                assert_eq!(sends(&pressed(code, held)), by_command, "{code:#x} with {held:#x}, ⌘Return chosen");
+                assert_eq!(sends(&pressed(code, held), send_held()), by_command, "{code:#x} with {held:#x}, ⌘Return chosen");
             }
         }
         // Return that ends what an input method composes sends nothing.
-        assert!(!sends(&Key { composing: true, ..pressed(RETURN, 0) }));
-        assert!(!sends(&pressed(0x31, 0)));
-        assert_eq!((send_key(), send_sign()), ("Return", "↩"));
+        assert!(!sends(&Key { composing: true, ..pressed(RETURN, 0) }, false));
+        assert!(!sends(&pressed(0x31, 0), false));
+        assert_eq!((send_key(), key_signed(false)), ("Return", "↩"));
         let _held = ByCommandReturn::new();
-        assert_eq!((send_key(), send_sign()), if cfg!(target_os = "linux") { ("Ctrl+Return", "Ctrl+↩") } else { ("⌘Return", "⌘↩") });
+        assert_eq!((send_key(), key_signed(send_held())), if cfg!(target_os = "linux") { ("Ctrl+Return", "Ctrl+↩") } else { ("⌘Return", "⌘↩") });
+    }
+
+    /// Return in a block of code is a line of it: ⌘Return sends from there,
+    /// and is never what allows an agent something meanwhile.
+    #[test]
+    fn in_a_block_of_code_command_return_sends() {
+        assert!(!held_in(&Editor::chat("let a;".into())));
+        assert!(held_in(&Editor::chat("```\nlet a;".into())));
+        assert!(!held_in(&Editor::chat("```\nlet a;\n```".into())));
+        let _held = ByCommandReturn::new();
+        assert!(held_in(&Editor::chat("let a;".into())));
     }
 }

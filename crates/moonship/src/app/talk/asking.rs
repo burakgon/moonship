@@ -859,7 +859,7 @@ impl Talk {
     /// Whether the key that allows sends what stands in the field instead:
     /// it is the key that sends, and something is written.
     fn allow_key_sends(&self) -> bool {
-        sending::send_held() && !self.composer.empty()
+        sending::held_in(&self.composer.editor) && !self.composer.empty()
     }
 
     /// A key for a card; whether it took it.
@@ -883,7 +883,7 @@ impl Talk {
         }
         let held = key.modifiers;
         let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
-        let sends = sending::sends(key);
+        let sends = sending::sends(key, sending::held_in(&self.composer.editor));
         if ask.str("of") == "allow" {
             // ⌘Return allows; Return alone sends words instead, never
             // allows. Where ⌘Return is what sends, it sends the words that

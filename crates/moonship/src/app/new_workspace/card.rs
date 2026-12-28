@@ -25,10 +25,9 @@ pub(super) const UPPER: f64 = 126.;
 const OVER: f64 = 17.;
 const BESIDE: f64 = 18.;
 const UNDER: f64 = 58.;
-/// A row of the words, as a chat's field has it, and the most in sight:
-/// more scroll. The second line of an empty field, under its first.
+/// A row of the words, as a chat's field has it. The second line of an
+/// empty field, under its first.
 pub(super) const ROW: f64 = 21.;
-const ROWS: f64 = 8.;
 const SECOND: f64 = 20.;
 /// The line with Start: what is kept round it, how high Start is and how
 /// high what stands before it.
@@ -132,8 +131,10 @@ pub(super) struct Card {
     pub rect: Rect,
     pub upper: Rect,
     pub words: Rect,
-    /// How many rows are written, as far as they are in sight.
+    /// How many rows are written, as far as they are in sight, and how many
+    /// there can be.
     pub rows: f64,
+    pub most: f64,
     pub files: Vec<Rect>,
     pub unfile: Vec<Rect>,
     pub plus: Rect,
@@ -168,7 +169,7 @@ impl Card {
     /// Whether more is written than is in sight: then the words scroll, and
     /// not the page.
     pub fn long(&self) -> bool {
-        self.rows >= ROWS
+        self.rows >= self.most
     }
 }
 
@@ -296,11 +297,14 @@ impl NewWorkspace {
         };
 
         let inner = Rect { x: column.x + px(BESIDE), width: (column.width - px(2. * BESIDE)).max(1), y, height: 0 };
-        // The files over the words, and the words, as large as a chat's.
+        // The files over the words, and the words, as large as a chat's, up
+        // to half of the page.
+        let most;
         let (rows, row, files, files_high) = {
             let (scale, _size) = talk::grown(scale);
             let px = |n: f64| (n * scale).round() as i32;
-            let rows = (self.composer.editor.rows(inner.width, scale) as f64).clamp(1., ROWS);
+            most = composer::rows_most(f64::from(column.height) / scale);
+            let rows = (self.composer.editor.rows(inner.width, scale) as f64).clamp(1., most);
             let files = attached::tiles(&self.composer.files, inner.x, y + (OVER * scale).round() as i32, inner.width, scale);
             let high = if files.is_empty() { 0 } else { px(attached::height(&self.composer.files, f64::from(inner.width) / scale) + 9.) };
             (rows, ROW * scale, files, high)
@@ -315,7 +319,7 @@ impl NewWorkspace {
         // The field takes the room there is: a press under the words is one
         // on them.
         let words = Rect { y: y + px(OVER) + files_high, height: (upper_high - px(OVER) - files_high - under).max(words_high), ..inner };
-        let words = if rows >= ROWS { Rect { height: words_high, ..words } } else { words };
+        let words = if rows >= most { Rect { height: words_high, ..words } } else { words };
 
         let low = Rect { x: column.x + px(EDGE), y: upper.y + upper.height - px(EDGE + START), width: column.width - px(2. * EDGE), height: px(START) };
         let small = Rect { y: low.y + (low.height - px(CHIP)) / 2, height: px(CHIP), ..low };
@@ -335,7 +339,7 @@ impl NewWorkspace {
         let start_wide = px(start_wide(&does, arrow));
         let start = Rect { x: low.x + low.width - start_wide, width: start_wide, ..low };
 
-        self.with_halves(world, column, scale, Card { rect: upper, upper, words, rows, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![], going: None })
+        self.with_halves(world, column, scale, Card { rect: upper, upper, words, rows, most, files, unfile, plus, agent, chip, forms, start, does, step, arrow, halves: vec![], going: None })
     }
 
     /// Lays the halves out under the hairline of a card, where there is a
@@ -405,10 +409,12 @@ impl NewWorkspace {
             let editor = &self.composer.editor;
             if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
                 let first = Rect { height: p.px(ROW), ..field };
+                // Behind the caret, not under it.
+                let first = Rect { x: first.x + p.px(4.), width: first.width - p.px(4.), ..first };
                 p.text(first, &self.asks(), Style::Body, Align::Start, c.tertiary);
                 if let Some(second) = self.second() {
                     let ink = std::array::from_fn(|i| ((u16::from(c.tertiary[i]) * 4 + u16::from(face[i])) / 5) as u8);
-                    p.text(Rect { y: first.y + first.height + p.px(1.), height: p.px(SECOND), ..field }, &second, Style::Quiet, Align::Start, ink);
+                    p.text(Rect { y: first.y + first.height + p.px(1.), height: p.px(SECOND), ..first }, &second, Style::Quiet, Align::Start, ink);
                 }
             }
             caret

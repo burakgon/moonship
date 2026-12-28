@@ -820,7 +820,7 @@ impl Row {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
                 None => "Every setting here, as a line of text.".into(),
             },
-            Row::Licences => "Moonship is free software under the GNU AGPL 3.0; its Unicode tables are under the Unicode License v3.".into(),
+            Row::Licences => "Moonship is free software under the GNU AGPL 3.0; its Unicode tables are under the Unicode License v3, and some rules of its chats are T3 Code’s, under the MIT License.".into(),
         })
     }
 

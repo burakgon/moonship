@@ -39,6 +39,8 @@ mod earlier;
 mod editing;
 #[path = "failed_action.rs"]
 mod failed_action;
+#[path = "field.rs"]
+mod field;
 #[path = "foot.rs"]
 mod foot;
 #[path = "going_back.rs"]
