@@ -110,6 +110,10 @@ pub(super) fn turns(c: &Conversation) -> (HashMap<&str, Vec<Part<'_>>>, HashSet<
     let (mut before, mut placed): (Vec<&Item>, HashSet<&str>) = (Vec::new(), HashSet::new());
     for item in items().filter(|item| item.inside.is_none()) {
         if item.kind != "turn" {
+            // No turn goes on with one of the conversation before.
+            if crate::app::talk::anew::begins(item) {
+                firsts.clear();
+            }
             let waits = item.kind == "user" && item.str("state") == "waiting";
             if !waits && !item.turn.as_deref().is_some_and(|turn| known.contains(turn)) {
                 before.push(item);

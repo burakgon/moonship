@@ -14,6 +14,8 @@ use super::{several, unseen};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod anew;
+pub use anew::{BY_A_PERSON, NEW, OTHER};
 mod back;
 mod before;
 mod beside;
@@ -409,6 +411,9 @@ pub struct Talk {
     /// what waits.
     edited: Vec<before::Edited>,
     edited_since: bool,
+    /// The conversation the Terminal's own program is asked for with a
+    /// message.
+    asked_anew: Option<anew::Begins>,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -597,6 +602,7 @@ impl Talk {
             wrote: false,
             edited: Vec::new(),
             edited_since: false,
+            asked_anew: None,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -928,13 +934,12 @@ impl Talk {
 
     /// What the conversation is called: as its agent names it, or a person
     /// did there, else by the first thing a person said in it, which is
-    /// kept. Nothing before that.
+    /// kept until another begins in this chat. Nothing before that.
     pub fn title(&mut self) -> Option<&str> {
-        if self.head.str("title").is_none() {
-            let said = self.entries.iter().filter(|e| e.kind == "user").find_map(|e| crate::conversations::titled(self.item(&e.id)?.str("text")?));
-            if let Some(said) = said {
-                self.chosen("title", &J::Str(said));
-            }
+        if self.head.str("title").is_none()
+            && let Some(said) = self.first_said()
+        {
+            self.chosen("title", &J::Str(said));
         }
         self.head.str("title")
     }
@@ -1756,7 +1761,7 @@ impl Talk {
                 // Another conversation begins: an undo would go on in the
                 // one before, under the note that says it does not.
                 if begins(&item) {
-                    self.settle_back();
+                    self.begins_at(&mut item);
                 }
                 // A scheduled task's mark is the chat's own: a driver's
                 // copy of the message keeps it.
@@ -2085,6 +2090,10 @@ impl Talk {
         if self.in_terminal() {
             can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
         }
+        // A message can begin the new conversation itself (0.51).
+        if can.iter().any(|c| c.as_str() == Some("clear")) {
+            can.push(J::from("anew"));
+        }
         // A fork goes on from the agent's own conversation: none before it
         // has one (0.29); after a going back, the one its copy not made yet
         // comes from.
@@ -2351,6 +2360,10 @@ impl Talk {
         if !files.is_empty() {
             draft.set("files", J::Arr(files.to_vec()));
         }
+        // It is to begin a new conversation once it goes (0.51).
+        if request.flag("anew") {
+            draft.set("anew", true);
+        }
         // As it is told, escaped: a phone of 0.28 drops a line of 4 MB.
         if draft.text().len() > DRAFT_LINE {
             return Err(format!("A draft says at most {} MB as it is shared.", DRAFT_LINE >> 20));
@@ -2393,6 +2406,7 @@ impl Talk {
             Err(why)
         } else {
             match what {
+                "send" if request.flag("anew") => self.send_anew(who, &key, request, driver),
                 "send" => self.send_instead(who, &key, request, driver),
                 // A scheduled run that stops its own turn at its time limit
                 // leaves the queue to go on, as an ended turn does.
@@ -2548,10 +2562,9 @@ impl Talk {
         answer
     }
 
-    fn send(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
-        if let Some(id) = self.sends.get(key) {
-            return Ok(J::obj().with("id", id.as_str()));
-        }
+    /// The words of the message `request` sends, how many characters nobody
+    /// sees were in them, and its files.
+    fn said_in(&mut self, who: &Who, request: &J) -> Result<(String, usize, Vec<J>), String> {
         let (text, unseen) = unseen::without(request.str("text").unwrap_or_default());
         let ids = request.arr("files");
         if text.trim().is_empty() && ids.is_empty() {
@@ -2561,10 +2574,18 @@ impl Talk {
             return Err(TOO_MUCH.into());
         }
         let files = self.files_of(who, ids)?;
-        let when = request.str("when").unwrap_or("now");
-        if !matches!(when, "now" | "after") {
+        if !matches!(request.str("when").unwrap_or("now"), "now" | "after") {
             return Err("Send now or after.".into());
         }
+        Ok((text, unseen, files))
+    }
+
+    fn send(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        if let Some(id) = self.sends.get(key) {
+            return Ok(J::obj().with("id", id.as_str()));
+        }
+        let (text, unseen, files) = self.said_in(who, request)?;
+        let when = request.str("when").unwrap_or("now");
         // One for another folder goes nowhere yet: it makes nothing final.
         let elsewhere = self.waits_for(request);
         // A message after a going back makes it final; one sent while it, or

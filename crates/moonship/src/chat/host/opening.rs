@@ -58,6 +58,9 @@ pub(super) struct Opens {
     look: bool,
     /// It came to while files were taken back for the one before it.
     elsewhere: bool,
+    /// What the driver tells now has turns behind it that ended: another
+    /// conversation that it goes to was there before.
+    known: bool,
 }
 
 impl Opens {
@@ -164,6 +167,21 @@ impl Host {
         Ok(())
     }
 
+    /// A new conversation that begins with the message of `request`. Both the
+    /// line and the message are in the chat from now on, which goes once the
+    /// new one is there.
+    pub(super) fn anew_there(&mut self, fd: RawFd, key: &str, who: &Who, request: &J) -> Result<(), Refusal> {
+        self.talk.may_begin(who, request)?;
+        self.driver.may_open(&Open::New)?;
+        self.changes("new");
+        if let Err(why) = self.talk.anew_waits(who, key, request, self.driver.as_mut()) {
+            self.changed(Err(STAYED));
+            return Err(why.into());
+        }
+        self.open_there(fd, key, What::New);
+        Ok(())
+    }
+
     /// Something else is to be shown there: what is sent waits for it, and
     /// every client is told what goes on.
     fn changes(&mut self, going: &str) {
@@ -255,8 +273,9 @@ impl Host {
             }
             What::New => {
                 self.opens.went = None;
-                self.talk.another_began(&session);
-                J::obj().with("session", session)
+                let message = self.talk.another_began(&session, false);
+                let answer = J::obj().with("session", session);
+                message.into_iter().fold(answer, |answer, id| answer.with("id", id))
             }
         };
         self.opens.first = None;
@@ -282,6 +301,9 @@ impl Host {
             self.taking.later = Some(Later { fd: asked.fd, key: mend, what: Pending::Mend { key: asked.key, why: refusal, by } });
             return;
         }
+        // The message a new one was to begin with is given back to whoever
+        // sent it, if they are still there.
+        self.talk.anew_stays(asked.fd >= 0);
         self.stayed();
         self.answer_there(asked.fd, &asked.key, Err(refusal));
     }
@@ -328,6 +350,16 @@ impl Host {
         self.taking.due.push((fd, line));
     }
 
+    /// All that the driver told at once.
+    pub(super) fn hear_all(&mut self, events: Vec<Event>) {
+        let ended = |event: &Event| matches!(event, Event::Set(item) if item.str("kind") == Some("turn") && item.get("end").is_some());
+        let last = events.iter().rposition(ended);
+        for (at, event) in events.into_iter().enumerate() {
+            self.opens.known = last.is_some_and(|last| last > at);
+            self.hear(event);
+        }
+    }
+
     /// What the driver told, of which the conversation its Terminal shows is
     /// this program's to follow, the rest the conversation's.
     pub(super) fn hear(&mut self, event: Event) {
@@ -348,7 +380,7 @@ impl Host {
                     self.opens.went = None;
                 }
                 self.opens.look = true;
-                self.talk.another_began(&session);
+                self.talk.another_began(&session, self.opens.known);
             }
             event => self.talk.apply(event, self.driver.as_mut()),
         }

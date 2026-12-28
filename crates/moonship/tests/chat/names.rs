@@ -7,7 +7,7 @@ use super::joined::turn;
 use super::*;
 
 /// Waits until the tab of Terminal `id` is called `name`.
-fn called(ms: &Moonship, id: &str, name: &str) {
+pub(super) fn called(ms: &Moonship, id: &str, name: &str) {
     let deadline = patience();
     while !facts_line(ms, id).starts_with(&format!("terminal {id}\t{name}\t")) {
         assert!(Instant::now() < deadline, "not {name}: {}", facts_line(ms, id));

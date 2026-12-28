@@ -75,7 +75,7 @@ pub use talk::{PAGE_MAX, TEXT_MAX};
 /// Who sent a message the person did not write (0.29).
 pub use talk::{part_of, sender};
 /// Whether another conversation with the agent began at an item.
-pub use talk::begins;
+pub use talk::{OTHER, begins};
 /// What a request is known by, and what a message with no words is told: a
 /// window asks so whether one it sent before was taken.
 pub use talk::{NO_WORDS, valid_key};

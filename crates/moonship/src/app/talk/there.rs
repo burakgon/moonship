@@ -29,6 +29,7 @@ pub struct There {
 fn changes(request: &J) -> bool {
     match request.str("do") {
         Some("rewind" | "undo" | "clear") => true,
+        Some("send") => request.flag("anew"),
         Some("act") => request.str("action") == Some("undo") && request.str("id").is_some_and(|id| id.starts_with("back-")),
         _ => false,
     }
@@ -65,6 +66,7 @@ impl Talk {
         match self.conv.state.str("going") {
             Some("back") => Some("Going back…"),
             Some("undo") => Some("Undoing…"),
+            Some("new") if self.comes_with_a_message() => None,
             Some("new") => Some("Beginning a new conversation…"),
             _ => self.planning_said().then_some("Turning on Plan First…"),
         }
@@ -79,8 +81,9 @@ impl Talk {
             self.session = Some(now.to_owned());
             // What was taken out waited in the one before.
             self.taken.clear();
-            // Another one, at nobody's word here, has a field of its own.
-            if self.changes_there() { self.goes_over() } else { self.conversation_changed() }
+            // Another one, at nobody's word here, has a field of its own:
+            // but for what was written for a new one.
+            if self.changes_there() || self.composer.anew { self.goes_over() } else { self.conversation_changed() }
         }
     }
 

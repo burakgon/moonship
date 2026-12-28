@@ -61,7 +61,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | Copy an answer, a command or what you said | **Copy** under the newest answer. Point at the others for theirs |
 | Answer an answer with its words quoted, or go on from it in a new tab | **Reply** or **Fork** under it |
 | Go back to before something you said | Point at it and press **Edit from Here**: its words return to the field. **Undo**, in the line that says so, brings everything back until you send something |
-| Begin a new conversation in the same tab | **New Conversation** in the **…** of the chat's head, or `/clear` |
+| Begin a new conversation in the same tab | **New Conversation** in the **…** of the chat's head, or `/clear`. It begins with your next message: until then **Bring Back**, over the field, leaves everything as it is. What was said before stays above it, to be read; the agent no longer has it in mind |
 | See how full the conversation is | The ring and its number beside Send, where the agent tells it. A press opens **Context**: what fills it with Claude Code, in its own terminal once it has Moonship’s mod, and with the others the total, how much is free and **Compact**, as they do not say what fills it |
 | See what it does now | The last line of the conversation, with how long it has been at it. A thought opens its words with a press |
 | See its list, and the sub-agents and commands in the background | The row over the field while there are any: the step it is at with 3/8, and beside it what works in the background. A press opens each right there, between the conversation and the row, so that it covers nothing |

@@ -219,7 +219,8 @@ impl Talk {
             let line = held.line.and_then(|(src, y)| laid_of(row)?.lines.iter().rev().find(|line| line.runs.first().is_some_and(|run| run.src <= src)).map(|line| row.y + text_top(row) + line.y - y));
             (self.top, self.follow, self.place.opened) = (line.unwrap_or(row.y - held.y), false, true);
             if let Some(opens) = held.opens {
-                self.top += into_sight(opens, built.height - before.height, self.place.room);
+                let more = (built.height - built.foot) - (before.height - before.foot);
+                self.top += into_sight(opens, more, self.place.room);
             }
             return;
         }

@@ -314,6 +314,9 @@ pub fn together(first: &J, then: &J) -> J {
             both.set(part, J::Arr(all));
         }
     }
+    if first.flag("anew") || then.flag("anew") {
+        both.set("anew", true);
+    }
     both
 }
 
@@ -348,6 +351,13 @@ pub fn file_menu(file: &File, n: usize) -> Vec<(String, bool, String)> {
 /// Whether a draft says nothing: no words but spaces, no quote, no file.
 pub fn says_nothing(draft: &J) -> bool {
     draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
+}
+
+/// `draft` as one put aside, of the field of `chat`: that the field's next
+/// message begins another conversation stays with the field.
+fn aside(mut draft: J, chat: &str) -> J {
+    draft.remove("anew");
+    draft.with("parked", crate::chat::js::now_ms()).with("chat", chat)
 }
 
 /// No more are kept of a project: the oldest goes.
@@ -446,7 +456,7 @@ impl Parked {
         if self.drafts.len() >= PARKED_MOST {
             return Err(format!("{PARKED_MOST} drafts are put aside in this project: take one up or let one go first (/drafts)."));
         }
-        self.drafts.push(draft.with("parked", crate::chat::js::now_ms()).with("chat", chat));
+        self.drafts.push(aside(draft, chat));
         if let Err(why) = self.keep() {
             self.drafts.pop();
             return Err(why);
@@ -465,7 +475,7 @@ impl Parked {
         }
         let draft = self.drafts.get(at).cloned().ok_or("That draft is put aside no more.")?;
         if let Some(field) = field {
-            self.drafts.push(field.with("parked", crate::chat::js::now_ms()).with("chat", chat));
+            self.drafts.push(aside(field, chat));
             let too_large = format!("Taking it up puts the field aside too, and the list would pass {} MB: empty the field or let a draft go first.", crate::app::kept::MOST >> 20);
             if let Err(why) = self.keep_saying(&too_large) {
                 self.drafts.pop();

@@ -538,9 +538,10 @@ the first it holds, and lets what is older than that and nothing needs pass by: 
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
-    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
+    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE],"anew"?:true}}   what stands in the field, as a
                                           client last wrote it (0.29); `at` and `by` say when and who, `after` the number
-                                          of the next message the chat makes. An empty `text` with no quotes or files is a
+                                          of the next message the chat makes, `anew` that the message is to begin a new
+                                          conversation (0.51), told as gone once one began. An empty `text` with no quotes or files is a
                                           field emptied: a client that holds older words for this chat lets them go rather
                                           than bring them back. A message the chat sent at a client's word (it has the
                                           request's `key`) whose number is at least `after` and that says the same words
@@ -605,6 +606,8 @@ STATE:
                                           Edit and Dismiss beside Send Again; "change" (0.50): it takes `change`, so
                                           that nothing goes while somebody edits one that waits;
                                           "account" (0.51): all of it can go on under another account of its agent;
+                                          "anew" (0.51): `send` takes `anew`, so that a message can begin a new
+                                          conversation, wherever "clear" is;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
@@ -1032,6 +1035,12 @@ program's clock. One read back from a record that does not say has none.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
+            `"of":"new"` (0.51): another conversation with the agent begins under it in the same chat, and what stands
+            above it is not in the agent's mind any more. `"of":"other"`: one that was there before goes on under it, as
+            a person who chose it in the Terminal. The chat is called what the one under the last of them is. A client
+            draws a break there, "New conversation" or "Another conversation", none with nothing said over it and one for
+            several with nothing said between; its `text` is for older ones. What follows has the view to itself: the
+            break stands at its top as long as that does not fill it, and what was said before is there on scrolling up.
             `"of":"why"` (0.48), with no `turn`, before a turn the agent began by itself: what it went on for ("“Run the
             tests” ended.", "“Look at the parser” sent a message.", "A hook asked it to go on."); since 0.51 with the
             `step` whose work came back, `"by":"hook"` where a hook of the person's held its answer back, and in chats
@@ -1578,7 +1587,23 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      went on meanwhile, so does it. For the Undo of
                                                                      Don't Send, and for an edited message put back. One
                                                                      with a `place` alone is no new message either: it
-                                                                     lifts no pause (0.48; it did before)
+                                                                     lifts no pause (0.48; it did before).
+                                                                     `"anew":true` (0.51, where `can` has it): the
+                                                                     message begins a new conversation, as `clear` does,
+                                                                     and is its first: both, or neither. Its `when` is
+                                                                     now. In a Terminal the note and the message, as
+                                                                     `sending`, are told at once, `going` with them, and
+                                                                     the answer, with the new `session`, comes once the
+                                                                     Terminal shows it, as for `clear`; the message is
+                                                                     typed then. Where that does not come both are
+                                                                     `gone`, and the error is for the client to put the
+                                                                     words back into its field; one that went away
+                                                                     meanwhile finds the message `failed`. Refused, and
+                                                                     nothing changed, where `clear` is, and while a
+                                                                     message waits, as that was written for the one
+                                                                     before. With nothing said yet in the one that goes
+                                                                     on it is sent as any other, and so it is with a
+                                                                     `key` that was taken before
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process;
                                                                      `now` says so in words from then on (0.49)
@@ -1656,7 +1681,8 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      else an error, and nothing is kept or told. Told to
                                                                      every client as `draft` and kept beside the
                                                                      conversation, so a window, a phone or the same window
-                                                                     after a restart or an update finds it: beside a
+                                                                     after a restart or an update finds it, with `anew`
+                                                                     where the next message begins another (0.51): beside a
                                                                      Terminal by the agent's conversation, for its next chat,
                                                                      without its files (0.38). A client says it
                                                                      a moment after the person stops typing, and at once
@@ -2078,7 +2104,12 @@ one file; any other is written beside it and put in its place. What a change lef
                                                                      (0.29), and of Pi (0.38): a new conversation
                                                                      begins, said by a note;
                                                                      refused while Claude Code runs anything in the
-                                                                     background, with what it runs and how to end it
+                                                                     background, with what it runs and how to end it.
+                                                                     A client asks for it only where `can` has no "anew"
+                                                                     (0.51): there `/clear` and New Conversation change
+                                                                     nothing by themselves. The field says that the next
+                                                                     message begins one, with Bring Back beside it, and
+                                                                     that message asks for both
 
 A chat begun as a copy of another of this computer, up to the end of a turn (0.29): `chat:AGENT --from CHAT --at ITEM`
 (ITEM an answer, or a turn) forks it, the same agent going on from its own copy of the conversation (Claude Code

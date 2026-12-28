@@ -82,6 +82,9 @@ pub(crate) struct Read<Agent = There> {
     pub(crate) host: Host,
     pub(crate) there: Agent,
     keys: u32,
+    /// The line of whoever asks: none, as of one that is gone by the time it
+    /// is answered.
+    line: RawFd,
     /// What was answered at once, by its key.
     said: HashMap<String, J>,
     /// The folder that is this one's alone, and goes with it.
@@ -132,7 +135,7 @@ pub(crate) fn begun<Agent: Driver + Clone + 'static>(head: J, there: Agent, path
     host.settle();
     host.look_there();
     host.settle();
-    Read { host, there, keys: 0, said: HashMap::new(), _own: None }
+    Read { host, there, keys: 0, line: -1, said: HashMap::new(), _own: None }
 }
 
 impl<Agent> Read<Agent> {
@@ -160,7 +163,7 @@ impl<Agent> Read<Agent> {
     fn hears(&mut self, key: &str, request: J) {
         let person = Who { inside: false, by: "Ada".into() };
         let request = request.with("key", key);
-        let answer = match self.host.takeback(-1, &request, &person) {
+        let answer = match self.host.takeback(self.line, &request, &person) {
             Some(answer) => answer,
             None => Some(self.host.talk.request(&person, &request, self.host.driver.as_mut())),
         };
@@ -506,6 +509,124 @@ fn a_new_conversation_leaves_the_one_before_whole_and_not_to_be_gone_back_to() {
     read.tells(vec![Event::Set(J::parse(r#"{"id":"u-4","kind":"user","text":"Anew","state":"sent","by":"Terminal"}"#).unwrap()), Event::Set(J::parse(r#"{"id":"t-4","kind":"turn","began":4,"end":"done"}"#).unwrap())]);
     read.ask(rewind("u-4"));
     assert!(matches!(read.there.0.borrow().asked.last(), Some(Open::Before { previous: None, .. })));
+}
+
+/// What stands behind what was said in the Terminal before: a line as what it
+/// is of, a message as its words and how far it is.
+fn since(read: &Read) -> Vec<String> {
+    let of = |item: &J| match item.str("kind") {
+        Some("note") => format!("— {} —", item.str("of").unwrap_or("?")),
+        _ => format!("{} ({})", item.str("text").unwrap_or_default(), item.str("state").or(item.str("end")).unwrap_or_default()),
+    };
+    read.host.talk.recent(50).iter().skip_while(|item| item.str("id") != Some("r3")).skip(1).map(of).collect()
+}
+
+fn anew(text: &str) -> J {
+    send(text).with("anew", true)
+}
+
+/// A new conversation that begins with a message: its line and the message
+/// are in the chat as it is sent, and the message goes once the Terminal shows
+/// the new one. The chat is called by it from then on.
+#[test]
+fn a_message_begins_a_new_conversation_in_the_terminal_and_goes_once_that_is_there() {
+    let (old, new) = (name("first-old"), name("first-new"));
+    let mut read = read(&old, "", &SAID);
+    assert_eq!(read.host.talk.title(), Some("One"));
+    let key = read.ask(anew("Draw the logo"));
+    assert_eq!((read.there.0.borrow().asked.clone(), read.going().as_deref(), read.answer(&key)), (vec![Open::New], Some("new"), None));
+    assert_eq!((since(&read), read.there.0.borrow().sent.len()), (vec!["— new —".to_owned(), "Draw the logo (sending)".into()], 0));
+    read.shows(&new);
+    let answer = read.answer(&key).unwrap();
+    let message = read.host.talk.item(answer.str("id").unwrap()).unwrap();
+    assert_eq!((message.str("text"), answer.str("session")), (Some("Draw the logo"), Some(new.as_str())));
+    assert_eq!((read.there.0.borrow().sent.clone(), read.ids().len()), (vec!["Draw the logo".to_owned()], 9));
+    assert_eq!(since(&read), ["— new —", "Draw the logo (sending)"]);
+    assert_eq!(read.host.talk.title(), Some("Draw the logo"));
+    // What was said before is not gone back to, and it has nothing before it.
+    let id = message.str("id").unwrap();
+    read.tells(vec![Event::Sent(id.into()), Event::Set(J::parse(r#"{"id":"t-4","kind":"turn","began":4,"end":"done"}"#).unwrap())]);
+    let key = read.ask(rewind("u-2"));
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some("That message is in the conversation before this one."));
+    read.ask(rewind(id));
+    assert!(matches!(read.there.0.borrow().asked.last(), Some(Open::Before { previous: None, .. })));
+}
+
+/// What is written while the Terminal opens it goes into it too, behind the
+/// first.
+#[test]
+fn a_message_sent_as_a_new_conversation_opens_goes_behind_its_first() {
+    let mut read = read(&name("behind-old"), "", &SAID);
+    read.ask(anew("Draw the logo"));
+    let key = read.ask(send("And its colours"));
+    assert_eq!(since(&read), ["— new —", "Draw the logo (sending)", "And its colours (waiting)"]);
+    read.shows(&name("behind-new"));
+    assert!(read.answer(&key).unwrap().flag("ok"));
+    assert_eq!(read.there.0.borrow().sent.first().map(String::as_str), Some("Draw the logo"));
+    assert!(since(&read)[2].starts_with("And its colours (") && read.state_of(&key).1.is_none(), "{:?}", since(&read));
+}
+
+/// The Terminal does not take it: no line stays, nothing goes into the
+/// conversation that stayed, and the message is in the field of whoever sent
+/// it again. Where they are gone by then it stands there as not sent.
+#[test]
+fn a_new_conversation_that_does_not_come_gives_its_message_back() {
+    let old = name("stays-old");
+    let mut read = read(&old, "", &SAID);
+    read.line = 99;
+    let key = read.ask(anew("Draw the logo"));
+    let next = read.ask(send("And its colours"));
+    read.tells(vec![Event::Opened(Err(open::in_the_terminal()))]);
+    assert_eq!(read.answer(&key).unwrap().str("error"), Some(open::in_the_terminal().why.as_str()));
+    assert_eq!((since(&read), read.going()), (vec!["And its colours (failed)".to_owned()], None));
+    assert_eq!((read.state_of(&next).1.as_deref(), read.host.talk.title()), (Some(STAYED), Some("One")));
+    read.line = -1;
+    read.ask(anew("Draw the logo"));
+    read.tells(vec![Event::Opened(Err(open::in_the_terminal()))]);
+    assert_eq!(since(&read), ["And its colours (failed)", "Draw the logo (failed)"]);
+    assert!(read.there.0.borrow().sent.is_empty());
+}
+
+/// Nothing changes where it cannot begin: the program is asked nothing.
+#[test]
+fn what_forbids_a_new_conversation_is_said_before_its_message_leaves_the_field() {
+    let mut read = read(&name("forbids"), "", &SAID);
+    let refused = |read: &mut Read, request: J| {
+        let key = read.ask(request);
+        read.answer(&key).unwrap().str("error").unwrap_or_default().to_owned()
+    };
+    let quiet = || J::obj().with("follows", true).with("phase", J::Null);
+    assert_eq!(refused(&mut read, anew(" ")), crate::chat::NO_WORDS);
+    read.tells(vec![Event::State(quiet().with("phase", "working"))]);
+    assert_eq!(refused(&mut read, anew("Draw")), "It works now: stop it first.");
+    read.tells(vec![Event::State(quiet().with("phase", "asking"))]);
+    assert_eq!(refused(&mut read, anew("Draw")), "Answer what it asks first.");
+    read.tells(vec![Event::State(quiet())]);
+    read.there.0.borrow_mut().refuses = Some(open::unsent());
+    assert_eq!(refused(&mut read, anew("Draw")), open::unsent().why);
+    assert_eq!((since(&read), read.there.0.borrow().asked.len(), read.going()), (Vec::new(), 0, None));
+    // A program in a Terminal is no person.
+    let inside = Who { inside: true, by: "Terminal 4".into() };
+    let answer = read.host.takeback(-1, &anew("Draw").with("key", "in"), &inside).flatten().and_then(|line| J::parse(&line)).unwrap();
+    assert_eq!(answer.str("error"), Some(crate::chat::talk::BY_A_PERSON));
+}
+
+/// `/clear` typed there, then a message with the field's own new conversation
+/// still waiting: that is as new as it can be, and one line stands. Another
+/// conversation chosen there is not called a new one.
+#[test]
+fn what_the_terminal_began_is_told_from_what_it_went_to_and_begun_no_second_time() {
+    let mut read = read(&name("typed-old"), "", &SAID);
+    read.ask(J::obj().with("do", "draft").with("text", "Draw").with("anew", true));
+    read.by_hand(&name("typed-new"), &[]);
+    let draft = read.host.talk.take_out().iter().rev().find_map(|line| J::parse(line)?.get("draft").cloned());
+    assert_eq!((since(&read), draft.map(|draft| draft.flag("anew"))), (vec!["— new —".to_owned()], None));
+    let key = read.ask(anew("Draw the logo"));
+    assert_eq!((read.answer(&key).unwrap().flag("ok"), read.there.0.borrow().asked.len()), (true, 0));
+    assert_eq!(since(&read), ["— new —", "Draw the logo (sending)"]);
+    read.by_hand(&name("typed-other"), &[r#"{"id":"u-9","kind":"user","text":"Water the plants","state":"sent","by":"Terminal"}"#, r#"{"id":"t-9","kind":"turn","began":9,"end":"done"}"#]);
+    assert_eq!(since(&read)[2..], ["— other —", "Water the plants (sent)", " (done)"]);
+    assert_eq!(read.host.talk.title(), Some("Water the plants"));
 }
 
 /// What forbids it is said in its own words, and nothing is asked of the

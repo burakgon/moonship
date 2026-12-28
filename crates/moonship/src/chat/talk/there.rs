@@ -75,6 +75,7 @@ impl Talk {
 
     /// The program ends with a message still waiting for it.
     pub fn not_changed(&mut self) {
+        self.anew_stays(false);
         if self.changing.is_some() {
             self.changed(Err(STAYED));
         }
@@ -109,19 +110,29 @@ impl Talk {
 
     /// The Terminal shows conversation `session` from here on, which is not
     /// a part of what stands before it: a message there is not gone back to.
-    pub fn another_began(&mut self, session: &str) {
-        // An id that begins with its time is told from another by its end.
-        let timed = session.as_bytes().get(14) == Some(&b'7');
-        let part = if timed { session.rsplit('-').next() } else { session.get(..8) };
-        let id = format!("note-{}", part.unwrap_or(session));
-        if !self.ids.contains_key(&id) {
-            self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", BEGAN));
+    /// `known` is whether that was there before, as one chosen in the
+    /// Terminal. The message it was asked for with, if it was with one,
+    /// stands under its line already: that one's id.
+    pub fn another_began(&mut self, session: &str, known: bool) -> Option<String> {
+        let (message, at) = self.anew_came().unzip();
+        if at.is_none() {
+            // An id that begins with its time is told from another by its end.
+            let timed = session.as_bytes().get(14) == Some(&b'7');
+            let part = if timed { session.rsplit('-').next() } else { session.get(..8) };
+            let id = format!("note-{}", part.unwrap_or(session));
+            if !self.ids.contains_key(&id) {
+                let of = if known { OTHER } else { NEW };
+                self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("of", of).with("text", BEGAN));
+            }
         }
         self.settle_back();
-        self.since = self.next_at;
+        self.set_head("title", J::Null);
+        self.draft_goes_on();
+        self.since = at.unwrap_or(self.next_at);
         if let Some(times) = self.times.as_mut() {
             times.gone(&[]);
         }
+        message
     }
 
     /// Whether a message went after the note of the going back that waits,

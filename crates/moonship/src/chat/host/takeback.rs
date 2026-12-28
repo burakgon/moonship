@@ -9,7 +9,7 @@ use super::*;
 use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Refusal};
 use crate::chat::several::{self, Backs};
-use crate::chat::talk::{Back, Files, Mark, Stay};
+use crate::chat::talk::{BY_A_PERSON, Back, Files, Mark, Stay};
 use crate::chat::went::Went;
 use crate::chat::turns::{Check, Done, Start, Turns, Way};
 use std::collections::VecDeque;
@@ -208,7 +208,10 @@ impl Host {
     /// when it comes once the files are taken back.
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
-        if matches!(what, "send" | "now") {
+        // One that is to begin another conversation in the Terminal has its
+        // files kept once that is there, as whatever is sent meanwhile.
+        let anew = what == "send" && value.flag("anew") && self.driver.opens() && !self.talk.says_nothing();
+        if matches!(what, "send" | "now") && !anew {
             self.ahead_of(who, value);
         }
         // Another chat says it continues this one (0.29).
@@ -242,7 +245,7 @@ impl Host {
         // In a Terminal a message waits for what the conversation becomes;
         // a choice is made in it once that is there.
         let waits = self.busy() && matches!((what, there), ("send", false) | ("option" | "compact", true));
-        if !matches!(what, "rewind" | "undo") && !undo_note && !waits && !(what == "clear" && self.driver.opens()) {
+        if !matches!(what, "rewind" | "undo") && !undo_note && !waits && !anew && !(what == "clear" && self.driver.opens()) {
             return None;
         }
         let key = value.str("key").unwrap_or_default().to_owned();
@@ -262,7 +265,7 @@ impl Host {
             return error(if there { open::CHANGES } else { "A moment: the files are being taken back." });
         }
         if who.inside {
-            return error("Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone.");
+            return error(if anew || what == "clear" { BY_A_PERSON } else { "Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone." });
         }
         if there && value.str("for").is_some_and(|session| !self.driver.serves(session)) {
             return error(crate::chat::drive::ELSEWHERE);
@@ -270,6 +273,7 @@ impl Host {
         let result = match (what, there) {
             ("rewind", true) => self.back_there(fd, &key, value.str("id").unwrap_or_default(), value.flag("files"), value.flag("all")).map(|()| None),
             ("clear", _) => self.new_there(fd, &key).map(|()| None),
+            ("send", true) => self.anew_there(fd, &key, who, value).map(|()| None),
             (_, true) => self.undo_there(fd, &key).map(|()| None),
             ("rewind", false) => self.rewind(fd, &key, value),
             (_, false) => self.undo(fd, &key).map_err(Refusal::from),

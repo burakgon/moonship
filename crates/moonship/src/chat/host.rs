@@ -838,9 +838,7 @@ impl Host {
                 break;
             }
             self.stirred = true;
-            for event in events {
-                self.hear(event);
-            }
+            self.hear_all(events);
         }
     }
 

@@ -946,6 +946,10 @@ pub struct Built {
     /// The room between what is said of how the folder came to be and the
     /// rest of a short conversation (`arriving`), a part of the height.
     pub gap: f64,
+    /// The last line under which another conversation began, by its item, and
+    /// the room left under what followed it (`anew`), a part of the height.
+    pub begun: Option<String>,
+    pub foot: f64,
 }
 
 struct Builder<'a> {
@@ -977,10 +981,12 @@ struct Builder<'a> {
     wrong: HashSet<&'a str>,
     /// The agent's newest words: never folded for being long.
     newest: Option<&'a str>,
+    /// The lines under which another conversation began.
+    lines: Vec<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     By,
     Bubble,
     Below,
@@ -1015,7 +1021,9 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let (asked, waits) = asked_steps(c, opened.front.as_deref());
     let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
     let newest = newest(c);
-    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, waits, asking, grouped: false, wrong: HashSet::new(), newest };
+    let lines = super::anew::lines(c);
+    let begun = lines.last().map(|line| (*line).to_owned());
+    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, waits, asking, grouped: false, wrong: HashSet::new(), newest, lines };
     for item in c.items.iter().filter(|item| !c.alone(item)) {
         if item.inside.is_some() || placed.contains(item.id.as_str()) || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
@@ -1048,7 +1056,7 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
         cache.latest.clear();
     }
     let ticks = rows.iter().any(|row| matches!(row.body, Body::Step { spins: true, .. }));
-    Built { rows, height, newest: newest.map(str::to_owned), ticks, gap: 0. }
+    Built { rows, height, newest: newest.map(str::to_owned), ticks, gap: 0., begun, foot: 0. }
 }
 
 impl<'a> Builder<'a> {
@@ -1554,6 +1562,14 @@ impl<'a> Builder<'a> {
                 self.push(item, 0, Kind::Step, 28., indent, width - indent, line, Some(Act::Step(item.id.clone())));
                 for (n, (text, state)) in steps.into_iter().enumerate().filter(|_| open) {
                     self.push(item, (n + 1).min(250) as u8, Kind::Step, 26., indent + 25., width - indent - 25., Body::Plan { text, state }, None);
+                }
+            }
+            // Another conversation begins (0.51), or, with nothing said over
+            // it, just the one there is.
+            "note" if depth == 0 && crate::chat::begins(&item.j) => {
+                if self.lines.contains(&item.id.as_str()) {
+                    let (kind, line) = super::anew::line(item);
+                    self.push(item, 0, kind, DIVIDER, 0., width, line, None);
                 }
             }
             // A compaction (0.29): a break, with the sizes it went between.

@@ -48,6 +48,7 @@ enum Of {
     Undo,
     Unheard,
     Once,
+    Anew,
     Warning,
 }
 
@@ -66,6 +67,7 @@ impl Of {
             Of::Undo => "undo",
             Of::Unheard => "unheard",
             Of::Once => "once",
+            Of::Anew => "anew",
             Of::Warning => "warning",
         }
     }
@@ -113,6 +115,9 @@ fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Vec<String>),
 /// about it, which it does in a Terminal alone.
 const UNAPPROVED: &str = "Codex has not been told yet that it may run Moonship’s hook.";
 const APPROVE: &str = "Approve in Codex…";
+
+/// The way back while the next message begins another conversation.
+const BRING_BACK: &str = "Bring Back";
 
 fn said_of_hook(r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
     in_lines(UNAPPROVED, Some(APPROVE), r, scale)
@@ -165,6 +170,9 @@ impl Talk {
         if self.composer.once_says().is_some() {
             of.push(Of::Once);
         }
+        if self.anew_words().is_some() {
+            of.push(Of::Anew);
+        }
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
         }
@@ -182,6 +190,7 @@ impl Talk {
             Of::Once => self.said_once(r, scale).1.len() - 1,
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
             Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
+            Of::Anew => self.said_anew(r, scale).1.len() - 1,
             _ => 0,
         };
         of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
@@ -235,6 +244,10 @@ impl Talk {
     fn said_once(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.composer.once_says().unwrap_or((String::new(), Press::DontSend));
         in_lines(&words, Some(once_button(&button)), r, scale)
+    }
+
+    fn said_anew(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        in_lines(&self.anew_words().unwrap_or_default(), Some(BRING_BACK), r, scale)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -352,7 +365,18 @@ impl Talk {
                     let n = Notice { tone: if held { Tone::Warn } else { Tone::Plain }, icon: Some(if held { Icon::Warn } else { Icon::Clock }), words: &words, buttons: &[once_button(&press)], boxed: true };
                     let lit = Lit::hover((self.dock_hover.as_ref() == Some(&press)).then_some(Part::NoticeButton(0)));
                     let laid = paint_lines(p, t, self.said_once(r, scale), &n, lit, |r| self.said_once(r, scale));
+                    y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (press, b)));
+                    said.push((of, laid.rect, words));
+                }
+                Of::Anew => {
+                    let words = self.anew_words().unwrap_or_default();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Chat), words: &words, buttons: &[BRING_BACK], boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::NotAnew)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, self.said_anew(r, scale), &n, lit, |r| self.said_anew(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::NotAnew, b)));
+                    said.push((of, laid.rect, words));
                 }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();

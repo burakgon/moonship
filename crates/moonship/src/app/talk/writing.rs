@@ -576,6 +576,7 @@ impl Talk {
                 Press::Reach => "reach".to_owned(),
                 Press::Approve => "approve".to_owned(),
                 Press::End => "end".to_owned(),
+                Press::NotAnew => "not-anew".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
@@ -1019,6 +1020,10 @@ impl Talk {
             self.composer.goes_once_ready(after);
             return false;
         }
+        if let Some(why) = self.not_anew() {
+            self.composer.warning = Some(why);
+            return false;
+        }
         let text = self.composer.message();
         // An agent's own command never goes into a turn that runs: it is a
         // turn of its own and waits for it, as both peers have it.
@@ -1037,7 +1042,11 @@ impl Talk {
                 }
                 self.ask(request)
             }
-            None => self.ask_in_turn(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
+            None => {
+                let request = J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" });
+                let request = self.sends_anew(request);
+                self.ask_in_turn(request)
+            }
         };
         self.keep_sent(key, draft);
         if let Some((computer, project)) = self.composer.project.clone() {
@@ -1130,6 +1139,7 @@ impl Talk {
         self.composer.keep();
         self.say_draft(true);
         match slash.run {
+            Run::Program("clear") if self.can("anew") => self.begin_anew(rest),
             Run::Program(what) => {
                 // Words after it go with it: what a compaction keeps.
                 let mut request = J::obj().with("do", what);
@@ -1296,8 +1306,10 @@ impl Talk {
         let text: Vec<&str> = [back.str("text").unwrap_or_default(), draft.str("text").unwrap_or_default()].into_iter().map(str::trim_end).filter(|t| !t.trim().is_empty()).collect();
         let files: Vec<J> = back.arr("files").iter().chain(draft.arr("files")).cloned().collect();
         let mut merged = J::obj().with("text", text.join("\n\n")).with("files", J::Arr(files));
-        if let Some(quotes) = draft.get("quotes") {
-            merged.set("quotes", quotes.clone());
+        for more in ["quotes", "anew"] {
+            if let Some(more_of) = draft.get(more) {
+                merged.set(more, more_of.clone());
+            }
         }
         self.composer.take(&merged);
         self.no_answer();
@@ -1843,6 +1855,9 @@ impl Talk {
                 theirs.set(key, J::Arr(told));
             }
         }
+        if remote.flag("anew") {
+            theirs.set("anew", true);
+        }
         let text = theirs.text();
         let ours = self.composer.shared().text();
         // A program that told no draft has none to take the field's place:
@@ -1945,6 +1960,8 @@ impl Talk {
             drafts.push(editing.before);
         }
         drafts.retain(|draft| !chips::says_nothing(draft));
+        // That it was to begin another one is done.
+        drafts.iter_mut().for_each(|draft| drop(draft.remove("anew")));
         if drafts.is_empty() || drafts.len() == 1 && self.composer.text() == before.text() && self.composer.count() == before.count() {
             before.clear();
             before.keep();
@@ -2141,6 +2158,7 @@ impl Talk {
             }
         };
         self.composer.clear();
+        let draft = self.composer.marked(draft);
         self.composer.take(&draft);
         self.no_answer();
         self.restore_files();
@@ -2408,6 +2426,7 @@ impl Talk {
             Press::Approve => self.wants.push(Want::Approve(self.terminal)),
             Press::End => self.end_unheard(),
             Press::BringBack => self.wants.push(Want::BringBack(self.terminal)),
+            Press::NotAnew => self.bring_back(),
         }
     }
 
@@ -2531,6 +2550,7 @@ impl Talk {
             super::Act::Compact => {
                 self.ask(J::obj().with("do", "compact"));
             }
+            super::Act::Clear if self.can("anew") => self.begin_anew(""),
             super::Act::Clear => {
                 self.ask(J::obj().with("do", "clear"));
             }

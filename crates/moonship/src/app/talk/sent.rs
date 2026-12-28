@@ -121,6 +121,9 @@ fn missing(given: &J, held: &J) -> J {
             rest.set(part, J::Arr(more));
         }
     }
+    if given.flag("anew") {
+        rest.set("anew", true);
+    }
     rest
 }
 

@@ -271,7 +271,8 @@ impl Built {
     /// what waits, `waits` high, does not fill it.
     pub(super) fn stand_apart(&mut self, room: f64, waits: f64) {
         let first = self.rows.iter().take_while(|row| matches!(&row.body, Body::Told(told) if told.first)).count();
-        let gap = if first == 0 { 0. } else { (room - waits - (self.height - self.gap)).max(0.) };
+        // One that began under another has the feed to itself (`anew`).
+        let gap = if first == 0 || self.begun.is_some() { 0. } else { (room - waits - (self.height - self.gap)).max(0.) };
         let more = gap - self.gap;
         if more != 0. {
             self.rows[first..].iter_mut().for_each(|row| row.y += more);

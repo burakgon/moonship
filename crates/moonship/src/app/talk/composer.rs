@@ -161,6 +161,8 @@ pub struct Composer {
     /// Send was pressed while its files were on their way: it goes once they
     /// are there.
     pub(super) once: Option<super::once_ready::OnceReady>,
+    /// The next message begins another conversation (0.51, `anew`).
+    pub anew: bool,
 }
 
 /// Whether the field's draft is on the disk.
@@ -341,6 +343,7 @@ impl Composer {
             queue_open: false,
             bang: false,
             once: None,
+            anew: false,
         };
         if let Some(kept) = &kept {
             composer.take(kept);
@@ -389,7 +392,7 @@ impl Composer {
         if self.count() > 0 {
             draft.set("files", J::Arr(self.files.iter().map(File::j).chain(self.restore.iter().cloned()).collect()));
         }
-        draft
+        self.marked(draft)
     }
 
     /// The draft and the one being changed out of the queue, as kept.
@@ -419,7 +422,7 @@ impl Composer {
         if !there.is_empty() {
             draft.set("files", J::Arr(there));
         }
-        draft
+        self.marked(draft)
     }
 
     /// Where what was chosen and written for the agent's questions is kept
@@ -441,6 +444,7 @@ impl Composer {
         self.quotes = draft.arr("quotes").iter().filter_map(Quote::of).collect();
         self.files = draft.arr("files").iter().filter_map(File::there_of).collect();
         self.restore = draft.arr("files").iter().filter(|f| f.get("local").is_some()).cloned().collect();
+        self.anew = draft.flag("anew");
         if let Some(e) = draft.get("editing") {
             let before = e.get("before").cloned().unwrap_or_else(J::obj);
             self.editing = Some(Editing { id: e.str("id").map(str::to_owned), place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
@@ -515,7 +519,7 @@ impl Composer {
         let (path, words) = (&disk.whole, &disk.words);
         let failed = |e: std::io::Error| Written::Failed(e.to_string());
         // One notion of empty for both: words are kept only beside a draft.
-        if self.empty() && self.editing.is_none() {
+        if self.empty() && self.editing.is_none() && !self.anew {
             // The words go first: a window that ends between leaves a draft
             // that says they were written, read as emptied. And with them
             // what a window that ended while it wrote them left half written.
@@ -597,6 +601,7 @@ impl Composer {
         self.quotes.extend(other.arr("quotes").iter().filter_map(Quote::of));
         self.files.extend(other.arr("files").iter().filter_map(File::there_of));
         self.restore.extend(other.arr("files").iter().filter(|f| f.get("local").is_some()).cloned());
+        self.anew |= other.flag("anew");
     }
 
     /// Puts other words in the field, the cursor at their end.
@@ -943,6 +948,8 @@ pub enum Press {
     Approve,
     /// End It, of an agent that does not hear Stop.
     End,
+    /// Bring Back, beside that the next message begins another conversation.
+    NotAnew,
     /// How full the conversation is: it only says so.
     Room,
     /// What the agent may do, and planning first in its menu.

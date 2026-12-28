@@ -1006,6 +1006,7 @@ impl Talk {
         if self.ready.is_none() && self.conv.ready {
             self.ready = Some(self.opened_at.elapsed());
         }
+        self.began_anew();
         if self.conv.ready {
             super::panels::read(self);
         }
@@ -1129,7 +1130,7 @@ impl Talk {
         self.find_card.map_or(0., |card| frame.taken_by(card))
     }
 
-    fn settle(&mut self, frame: &Frame) -> (f64, f64) {
+    pub(super) fn settle(&mut self, frame: &Frame) -> (f64, f64) {
         self.back_to_place(frame.width());
         // What was asked to be brought into view, by the strip or the rail:
         // a message of the person to the top, as one that was held.
@@ -1154,6 +1155,7 @@ impl Talk {
         self.rows(width);
         if let Some((_, built)) = &mut self.built {
             built.stand_apart(room, waits);
+            built.stand_alone(room, waits);
         }
         let height = self.rows(width).height + waits;
         let start = -self.under_card(frame);

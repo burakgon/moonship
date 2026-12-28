@@ -96,7 +96,15 @@ impl Talk {
             match entry.kind.as_str() {
                 "turn" => return Some((entry.id.clone(), why)),
                 _ if entry.turn.is_some() => {}
-                "note" if why.is_none() => why = self.item(&entry.id).filter(|note| note.str("of") == Some("why")),
+                "note" => {
+                    let note = self.item(&entry.id);
+                    // Another conversation begins there: what is above is of
+                    // the one before, which goes on no more.
+                    if note.as_ref().is_some_and(super::begins) {
+                        return None;
+                    }
+                    why = why.or(note.filter(|note| note.str("of") == Some("why")));
+                }
                 "user" if self.not_said(&entry.id) => {}
                 // They wrote, or ran a command of their own.
                 "user" | "step" => return None,
@@ -473,6 +481,24 @@ mod tests {
         work(&mut t, "t1", "a3", "agent", "a3", "done", 70_000);
         begins(&mut t, "t6", 1_072_000);
         assert_eq!((told(&t, "t5"), told(&t, "t6")), (r#"keeps []"#.into(), String::new()));
+    }
+
+    /// As “/clear” in the Terminal does it, with work left going.
+    #[test]
+    fn a_new_conversation_ends_it_and_what_comes_back_there_is_of_none_above() {
+        let mut t = runs("anew");
+        work(&mut t, "t1", "a1", "agent", "Survey", "doing", 0);
+        ends(&mut t, "t1", "It is at it.", 9000);
+        assert_eq!(told(&t, "t1"), r#"waits {"agents":1,"since":1009000} · keeps ["wt1"]"#);
+        t.put(request(r#"{"id":"n1","kind":"note","tone":"plain","of":"new","text":"A new conversation began in the Terminal.","when":1030000}"#));
+        // Whatever stirs next: the one above waits for nothing any more.
+        work(&mut t, "t1", "a1", "agent", "Survey", "done", 40_000);
+        t.take_out();
+        assert!(!told(&t, "t1").contains(WAITS), "{}", told(&t, "t1"));
+        begins(&mut t, "t2", 1_042_000);
+        ends(&mut t, "t2", "The survey is here.", 1000);
+        assert!(!told(&t, "t2").contains(JOINS), "{}", told(&t, "t2"));
+        assert!(told(&t, "t1").starts_with(r#"whole {"turns":1,"#), "{}", told(&t, "t1"));
     }
 
     #[test]

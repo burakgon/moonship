@@ -324,33 +324,73 @@ fn a_model_and_planning_first_chosen_over_the_field_hold_in_claude_codes_termina
     assert!(!there.app.scene().contains("\nagent-picker "), "{}", there.app.scene());
 }
 
-/// New Conversation in the chat's "…" and in the menu bar: what was said
-/// stays above, what stands in the field stays there, and it goes to the
-/// new conversation.
+/// New Conversation in the chat's "…" and in the menu bar: nothing changes
+/// before the next message, which a line over the field says, with the way
+/// back. That message, which may stand in the field already, begins it: its
+/// Terminal shows the new one, and what was said before is over the line
+/// that parts the two.
 #[test]
-fn a_new_conversation_from_the_chat_keeps_what_stands_in_the_field() {
+fn a_new_conversation_from_the_chat_begins_with_what_stands_in_the_field() {
     let host = Client::new();
     let mut there = codex(&host, &["one"]);
     std::fs::write(host.0.join("codex-swap"), "0.7").unwrap();
     there.app.ask("commit first of the new one");
-    // The button is told of before it was drawn once, and takes a press only
-    // then: it is pressed again.
+    let next = "anew | New conversation · Codex no longer sees what is above.";
+    for again in [false, true] {
+        // The button is told of before it was drawn once, and takes a press
+        // only then: it is pressed again.
+        until(|| {
+            there.app.click(&format!("talk-more {}", there.id));
+            there.app.scene().contains("\nmenu-from ")
+        });
+        let rows = there.app.menu();
+        assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
+        there.app.choose("New Conversation");
+        until(|| over(&mut there.app).as_deref() == Some(next));
+        pictures(&mut there.app, "new-next", |_| {});
+        if !again {
+            there.app.click("talk-dock not-anew");
+            until(|| over(&mut there.app).is_none());
+        }
+        assert_eq!(composer(&mut there.app), "first of the new one");
+        assert!(there.shows("• You said: one") && !there.app.scene().contains("\ntalk-divider "), "{}\n{}", there.app.scene(), there.screen());
+    }
+    press(&mut there.app, 0x24, 0, ["\r"; 3]);
+    assert!(!stays_a_chat_until(&mut there.app, "You said: first of the new one", "Beginning a new conversation…"), "said twice that it begins");
+    until(|| there.shows("• You said: first of the new one") && !there.shows("• You said: one"));
+    let scene = there.app.scene();
+    assert_eq!((composer(&mut there.app).as_str(), over(&mut there.app)), ("", None), "{scene}");
+    // It has the chat to itself: the line at the top of what is in sight,
+    // and nothing over it.
+    let top = |scene: &str, row: &str| rect_of(scene, row)[1];
+    let line = scene.lines().find(|l| l.starts_with("talk-divider ") && l.ends_with(" New conversation")).unwrap_or_else(|| panic!("no line: {scene}"));
+    let id = line.split(' ').nth(1).unwrap();
+    assert_eq!(top(&scene, &format!("talk-divider {id} ")), top(&scene, &format!("talk-feed {} ", there.id)), "{scene}");
+    assert!(!scene.lines().any(|l| l.starts_with("talk-said ") && l.ends_with(" one") && !l.ends_with(" new one")), "{scene}");
+    pictures(&mut there.app, "new-begun", |_| {});
+}
+
+/// `/clear` typed in the Terminal itself has happened: the line stands at the
+/// top at once, with nothing under it.
+#[test]
+fn a_new_conversation_begun_in_the_terminal_has_the_chat_to_itself_at_once() {
+    let host = Client::new();
+    let mut there = claude(&host, &["one", "two"]);
+    host.ok(&["write", &there.id, "/clear\r"]);
+    see(&mut there.app, " New conversation\n");
+    let scene = there.app.scene();
+    let line = scene.lines().find(|l| l.starts_with("talk-divider ") && l.ends_with(" New conversation")).unwrap();
+    let id = line.split(' ').nth(1).unwrap();
+    assert_eq!(rect_of(&scene, &format!("talk-divider {id} "))[1], rect_of(&scene, &format!("talk-feed {} ", there.id))[1], "{scene}");
+    assert!(!scene.contains("\ntalk-said "), "{scene}");
+    // Nothing was said in it: New Conversation has none to begin.
     until(|| {
         there.app.click(&format!("talk-more {}", there.id));
         there.app.scene().contains("\nmenu-from ")
     });
-    let rows = there.app.menu();
-    assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
     there.app.choose("New Conversation");
-    assert!(stays_a_chat_until(&mut there.app, "A new conversation began in the Terminal.", " changing | Beginning a new conversation…\n"), "never said that it begins");
-    until(|| !there.screen().contains("You said"));
-    assert!(there.app.scene().contains("You said: one"), "{}", there.app.scene());
-    assert_eq!(composer(&mut there.app), "first of the new one");
-    press(&mut there.app, 0x24, 0, ["\r"; 3]);
-    let said = comes(|| there.app.scene().contains("You said: first of the new one"));
-    assert!(said, "{}\n--- its Terminal ---\n{}", there.app.scene(), there.screen());
-    assert_eq!(composer(&mut there.app), "");
-    until(|| there.shows("• You said: first of the new one"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(over(&mut there.app), None);
 }
 
 /// What stands in the agent's own prompt is the person's: nothing is typed
@@ -592,10 +632,11 @@ fn a_chat_with_pi_goes_back_and_begins_anew_as_every_chat_does() {
     let rows = app.menu_from(&format!("talk-more {id}"));
     assert!(rows.iter().any(|row| row == "New Conversation") && rows.iter().any(|row| row == "Compact"), "{rows:?}");
     app.choose("New Conversation");
-    see(&mut app, "A new conversation begins here: Pi no longer has what was said above in mind.");
+    until(|| over(&mut app).as_deref() == Some("anew | New conversation · Pi no longer sees what is above."));
     assert_eq!(composer(&mut app), "first of the new one");
     press(&mut app, 0x24, 0, ["\r"; 3]);
     see(&mut app, "You said: first of the new one");
+    assert!(app.scene().contains(" New conversation\n") && over(&mut app).is_none(), "{}", app.scene());
     pictures(&mut app, "pi-own-new", |_| {});
     // The one that went back alone began with something said, all of it.
     assert_eq!(told("holds"), [r#"["one","You said: one","two","You said: two"]"#]);
