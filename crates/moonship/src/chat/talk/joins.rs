@@ -250,6 +250,12 @@ impl Talk {
         }
     }
 
+    /// Whether the last turn is over and what it left running goes on, which
+    /// its agent goes on with once that ends.
+    pub fn goes_on_after(&self) -> bool {
+        self.joins.waits.is_some()
+    }
+
     fn waits_no_more(&mut self, turn: &str) {
         (self.joins.waits, self.joins.over) = (None, None);
         if let Some(mut turn) = self.item(turn)
@@ -488,7 +494,8 @@ mod tests {
             let mut t = runs(&format!("watch-{n}"));
             work(&mut t, "t1", "s1", "run", line, "doing", 0);
             ends(&mut t, "t1", "It runs.", 14_000);
-            assert_eq!(told(&t, "t1").contains(WAITS), waits, "{line}");
+            // The computer is kept awake for as long.
+            assert_eq!((told(&t, "t1").contains(WAITS), t.goes_on_after()), (waits, waits), "{line}");
         }
     }
 

@@ -818,10 +818,13 @@ impl Host {
         }
         // Sub-agents at work in the background keep it awake as a turn does.
         let behind = self.talk.state().num("background").is_some_and(|n| n > 0.0);
+        // So does a build or a test there, whose end the agent waits for: a
+        // message moves it there, and its turn is over a moment later.
+        let waits = behind || self.talk.goes_on_after();
         // And so does what comes before the agent and needs nobody.
         let brings = self.driver.begins().is_some_and(|coming| coming.works());
         // A conversation followed is the Terminal's to keep awake.
-        self.awake((working || behind || brings) && !self.driver.follows());
+        self.awake((working || waits || brings) && !self.driver.follows());
         self.talk.publish_state();
         self.tell_all();
         if self.talk.take_wrote() {

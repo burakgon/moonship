@@ -345,7 +345,7 @@ It sleeps on through an update, a crash and a restart of the computer. For that,
 
 ### The computer stays awake while they work
 
-While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. A command that Claude Code left running as it ended its turn keeps it awake too, until it ends. An agent that waits for your answer lets it sleep: the question is there when it wakes. So does one that you put to sleep. Closing the lid still sends the computer to sleep.
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. A command that Claude Code left running as it ended its turn keeps it awake too, until it ends; in a chat of its own a test, a build or a check does, and a server does not. An agent that waits for your answer lets it sleep: the question is there when it wakes. So does one that you put to sleep. Closing the lid still sends the computer to sleep.
 
 The cup is always in the bar, lit with **Kept awake** while it holds, struck through on Never. A press opens **Keep This Mac Awake** (Keep This Computer Awake on Linux, or the other computer’s name): **While Agents Work**, **Always**, which also holds while a window or a phone is open on that computer, or **Never**, and **Let the screen sleep**, off to keep the screen on too. Settings › General has the same, and the settings file `awake = agents`, `always` or `off`, and `awake-screen = sleep` or `on`. Each computer follows its own setting; one with an older Moonship asks to be updated to choose it here.
 
