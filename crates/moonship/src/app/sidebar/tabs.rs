@@ -27,6 +27,8 @@ pub(super) struct Strip {
     new: Option<Rect>,
     /// What the conversation in front became, or can become.
     pub turned: super::turned::Turned,
+    /// What is left between the tabs and the controls at its right.
+    free: Rect,
 }
 
 /// What the tab of the page new work is written on says.
@@ -151,6 +153,17 @@ impl Bar {
     }
 
     pub(super) fn arrange_tabs(&mut self) {
+        self.tabs = self.arranged(0);
+        // The sign of what is talked into elsewhere has its place between the
+        // tabs and the controls: where there is none for it, these make some,
+        // with the gaps that a full strip does without.
+        if self.talked && self.tabs.free.width < self.px(crate::app::voice::SIGN) {
+            self.tabs = self.arranged(self.px(crate::app::voice::SIGN + 3. * GAP));
+        }
+    }
+
+    /// The strip with so much kept free between its tabs and its controls.
+    fn arranged(&self, kept: i32) -> Strip {
         let mut strip = Strip::default();
         let bounds = self.strip();
         let px = |n: f64| self.px(n);
@@ -196,7 +209,7 @@ impl Bar {
         // with the others and "+" keep their room beside them and the
         // actions folded into one "…"; the actions fold first.
         let more = self.more_wide(tabs.len() + done.len());
-        let one_tab = px(LEAST + GAP) + more + px(GAP) + side;
+        let one_tab = px(LEAST + GAP) + more + px(GAP) + side + kept;
         let folded = if panes { self.folded_room() } else { 0 };
         if panes {
             let forms = if self.form.is_some() { self.forms_wide() + px(GAP) } else { 0 };
@@ -208,10 +221,10 @@ impl Bar {
         // could not be read beside them, and the tile stays. The actions,
         // which fold before that, stay folded then.
         let own = if page { self.wide(Style::Tab, NEW) + px(32. + 12. + GAP) } else { 0 };
-        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + side;
+        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + side + kept;
         let named = if end - x - name - folded - keep >= read { name } else { tile };
         if panes {
-            end = self.place_actions(&mut strip, x + name + keep, end, y);
+            end = self.place_actions(&mut strip, x + name + keep + kept, end, y);
         }
         if named > 0 {
             strip.actions.push((Button::OwnName, Rect { width: named - px(super::own_name::GAP), ..square(x) }));
@@ -231,7 +244,7 @@ impl Bar {
         }
         // What opens another stays in reach, however many there are, and so
         // does the page's own tab.
-        let mut room = end - x - side - px(GAP);
+        let mut room = end - x - side - px(GAP) - kept;
         // The page's own tab leaves the button with the others its place.
         let others = if tabs.is_empty() && done.is_empty() { 0 } else { more + px(GAP) };
         let new = page.then(|| (self.wide(Style::Tab, NEW) + px(32. + 12.)).min(room + px(GAP) - others).max(side));
@@ -282,8 +295,33 @@ impl Bar {
         // Nothing opens beside nothing: an empty window has its own buttons.
         if adds {
             strip.actions.push((Button::Add, square(x)));
+            x += side + px(GAP);
         }
-        self.tabs = strip;
+        strip.free = Rect { x, y, width: (end - x).max(0), height: side };
+        strip
+    }
+
+    /// Keeps room in the strip for the sign of what is talked into out of
+    /// sight, or gives it back. Whether that is new.
+    pub fn talks_elsewhere(&mut self, talked: bool) -> bool {
+        let changed = std::mem::replace(&mut self.talked, talked) != talked;
+        if changed {
+            self.arrange_tabs();
+        }
+        changed
+    }
+
+    /// Whether it keeps it now.
+    pub fn talked_elsewhere(&self) -> bool {
+        self.talked
+    }
+
+    /// The room between the tabs and the controls, where that is in sight:
+    /// the list or the panel of a narrow window may lie over it.
+    pub fn strip_free(&self) -> Option<Rect> {
+        let r = self.tabs.free;
+        let ends = [r.x, r.x + r.width].map(f64::from);
+        (r.width > 0 && !ends.iter().any(|&x| self.owns(x) || self.panel_covers(x))).then_some(r)
     }
 
     /// How wide the button with the tabs there is no room for is, counting
@@ -864,6 +902,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// While talking goes on into what is not in sight its sign has room
+    /// between the tabs and the controls in every width, and nothing moves for
+    /// it where that is there already.
+    #[test]
+    fn the_sign_of_what_is_talked_into_elsewhere_has_its_room_in_the_strip() {
+        let mut glyphs = Glyphs::new(desktop::font::Font::monospaced(13.0).expect("monospaced font"), 1.0);
+        let least = crate::app::voice::SIGN as i32;
+        let places = |bar: &Bar| {
+            let mut places: Vec<Rect> = bar.tabs.items.iter().map(|item| item.rect).chain(bar.tabs.new).collect();
+            places.extend(bar.tabs.actions.iter().map(|(_, r)| *r));
+            places.sort_by_key(|r| r.x);
+            places
+        };
+        for page in [false, true] {
+            let mut bar = orbit();
+            bar.set_editor(Some("VS Code"));
+            bar.show_form(Some(true));
+            if page {
+                bar.show_new_work(Some(Page { of: Some("orbit".into()), behind: false }));
+            }
+            let (mut stood, mut moved) = (0, 0);
+            for width in (520..1800).step_by(10) {
+                bar.talks_elsewhere(false);
+                bar.lay_out((width, 800), 1.0);
+                bar.measure(&mut glyphs);
+                let (before, room) = (places(&bar), bar.strip_free().map_or(0, |r| r.width));
+                assert!(bar.talks_elsewhere(true) && !bar.talks_elsewhere(true));
+                let (after, free) = (places(&bar), bar.strip_free().unwrap_or_else(|| panic!("{width}: {}", bar.describe())));
+                assert!(free.width >= least, "{free} in {width}: {}", bar.describe());
+                assert!(after.iter().all(|r| r.x + r.width <= free.x || free.x + free.width <= r.x), "{free} in {width}: {}", bar.describe());
+                if room >= least {
+                    assert_eq!(before, after, "{width}");
+                    stood += 1;
+                } else {
+                    moved += 1;
+                }
+            }
+            assert!(stood > 20 && moved > 0, "{stood} {moved}");
+        }
+        // The list of a narrow window lies over it.
+        let mut bar = orbit();
+        bar.look_at(9);
+        bar.talks_elsewhere(true);
+        bar.lay_out((500, 800), 1.0);
+        assert!(bar.narrow() && bar.strip_free().is_some());
+        bar.peeking = true;
+        bar.lay_out((500, 800), 1.0);
+        assert_eq!(bar.strip_free(), None);
     }
 
     /// A tab narrower than the least, as beside many buttons in the

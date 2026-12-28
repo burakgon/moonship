@@ -747,13 +747,14 @@ impl Viewer {
     }
 
     fn voice_mouse(&mut self, view: View, mouse: &native::Mouse, now: Instant) -> bool {
-        let at = talking::hit(mouse.x, mouse.y).filter(|_| !self.voice_field_covered() && !self.floats_over(mouse.x, mouse.y));
+        let at = talking::hit(mouse.x, mouse.y).filter(|_| self.said_sign_has(mouse.x, mouse.y).unwrap_or_else(|| !self.voice_field_covered()) && !self.floats_over(mouse.x, mouse.y));
         match mouse.kind {
             MouseKind::Moved => {
                 let hit = at.map(|(hit, _)| hit);
                 if self.voice.hover(hit) {
                     let look = talking::look();
-                    view.tool_tip(hit.and_then(|hit| hit.tip(look.listening, look.refused)).as_deref());
+                    let tip = if hit == Some(Hit::There) { self.sign_tip() } else { hit.and_then(|hit| hit.tip(look.listening, look.refused)) };
+                    view.tool_tip(tip.as_deref());
                     view.request_frame();
                 }
                 if at.is_some() {
@@ -788,6 +789,7 @@ impl Viewer {
                 let Some(held) = self.voice.pressed.take() else { return false };
                 match held {
                     Hit::Mic => self.voice.release(now, true),
+                    Hit::There if at.is_some_and(|(at, _)| at == Hit::There) => self.voice_there(view),
                     hit if at.is_some_and(|(at, _)| at == hit) => {
                         let kept = self.voice.kept();
                         let near = self.voice_near(kept.as_ref());
@@ -934,13 +936,18 @@ impl Viewer {
                 fits == Some(true)
             }
             field => {
-                self.voice_into(field, &mut |editor| {
+                let there = self.voice_into(field, &mut |editor| {
                     if text.is_empty() {
                         return Took::Seen;
                     }
                     full = !talking::land(editor, &text);
                     Took::Typed(!full)
-                }) && !full
+                });
+                match field {
+                    // Its page was put away meanwhile: the draft has them.
+                    talking::Target::NewWork(draft) if !there && !text.is_empty() => self.starting.said_later(*draft, &text),
+                    _ => there && !full,
+                }
             }
         };
         if !landed {

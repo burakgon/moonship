@@ -78,6 +78,7 @@ mod tidying;
 mod welcome;
 mod voice;
 mod browser_more;
+mod said_sign;
 mod saying;
 mod sent_notes;
 mod forward;
@@ -4652,6 +4653,7 @@ impl Viewer {
             bar.frame_marks(&self.theme, &mut over);
             framed = over.len();
         }
+        self.draw_said_sign(&mut over);
         if veiled && self.screen.is_none() && let Some(bar) = &self.bar {
             bar.panel_ground(&self.theme, &mut over);
             framed = over.len();
@@ -4782,6 +4784,7 @@ impl Viewer {
         if let Some(result) = captured {
             reply(result);
         }
+        self.sign_drawn(view);
         self.turn(view, started);
     }
 

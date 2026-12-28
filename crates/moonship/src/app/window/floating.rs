@@ -359,7 +359,7 @@ impl Viewer {
         let scale = self.glyphs.scale;
         let px = |n: f64| (n * scale).round() as i32;
         let (w, h) = (self.size.0 as i32, self.size.1 as i32);
-        let mut y = self.bar.as_ref().map_or(h, |bar| bar.above()) - px(16.);
+        let mut y = self.over_said_sign(self.bar.as_ref().map_or(h, |bar| bar.above()) - px(16.));
         let chats = self.chats_in_sight();
         let mut rects: Vec<Rect> = self
             .floating
@@ -586,6 +586,7 @@ impl Viewer {
     /// Draws what floats over all else.
     pub(super) fn draw_floating(&self, view: View, over: &mut Vec<Mark<'_>>) {
         let scale = self.glyphs.scale;
+        self.draw_said_sign_over(over);
         if !self.floating.toasts.is_empty() {
             over.push(Mark::Clip(None));
             let mut p = Paint { marks: over, scale };

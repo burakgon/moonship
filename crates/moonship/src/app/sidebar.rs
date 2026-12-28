@@ -754,6 +754,8 @@ pub struct Bar {
     arrivals: HashMap<String, u8>,
     /// By how many seconds the clock of its computer is before this one's.
     ahead: i64,
+    /// Talking goes on into what is not in sight: the strip has its sign.
+    talked: bool,
 }
 
 impl Bar {
@@ -839,6 +841,7 @@ impl Bar {
             begun: Default::default(),
             arrivals: HashMap::new(),
             ahead: 0,
+            talked: false,
         }
     }
 

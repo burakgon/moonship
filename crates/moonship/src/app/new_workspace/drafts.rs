@@ -109,6 +109,9 @@ pub struct Drafts {
     /// was looked for, and the project that has the words of it now.
     looked: bool,
     before: Option<Of>,
+    /// The page put away last: where one goes back to it with nothing written
+    /// there, it is the same draft again.
+    left: Option<(Of, u64)>,
 }
 
 /// What was written for the projects that go to another window, with the
@@ -275,6 +278,7 @@ impl Drafts {
         if !now.nothing() {
             self.keep_loose(&page.of);
         }
+        self.left = Some((page.of.clone(), page.id));
         self.lay(&page.of, page.id, now);
         self.write(&page.of);
     }
@@ -345,6 +349,24 @@ impl Drafts {
         }
     }
 
+    /// Words said on a page that was put away meanwhile: they end its draft
+    /// the next time, wherever that waits by then.
+    pub fn add_words(&mut self, (of, id): (Of, u64), said: &str) {
+        let there = self.shelves.iter_mut().find_map(|(of, shelf)| Some((of.clone(), shelf.drafts.iter_mut().find(|(known, _)| *known == id)?)));
+        let of = match there {
+            Some((of, (_, draft))) => {
+                let (lead, _) = crate::app::voice::words::spacing(&draft.words, said, "");
+                draft.words += &format!("{lead}{said}");
+                of
+            }
+            None => {
+                self.lay(&of, id, Draft { words: said.to_owned(), ..Draft::default() });
+                of
+            }
+        };
+        self.write(&of);
+    }
+
     /// What the page says of what was written before, and whether something
     /// is wrong with it.
     pub fn says(&self) -> Option<(String, bool)> {
@@ -385,9 +407,11 @@ impl Drafts {
         self.shelves.insert(of.clone(), shelf);
     }
 
-    /// What was written last for a project, or a new draft.
+    /// What was written last for a project, or a new draft: the same one with
+    /// nothing in it, where that was put away last.
     fn last_of(&mut self, of: &Of) -> (u64, Draft) {
-        self.shelves.get_mut(of).and_then(|shelf| shelf.drafts.pop()).unwrap_or_else(|| (number(), Draft::default()))
+        let left = self.left.take().filter(|(was, _)| was == of);
+        self.shelves.get_mut(of).and_then(|shelf| shelf.drafts.pop()).unwrap_or_else(|| (left.map_or_else(number, |(_, id)| id), Draft::default()))
     }
 
     /// Puts a draft over the others of its project. One without words is
@@ -762,6 +786,35 @@ mod tests {
         assert_eq!((drafts.loose_left("local").as_deref(), drafts.loose_left("studio")), (Some("/work/notes"), None));
         kept::settle();
         assert_eq!(Drafts::default().loose_left("local").as_deref(), Some("/work/notes"));
+    }
+
+    /// Said on the page, and somewhere else looked at before the words came:
+    /// they are in its draft, on the disk too, and it is that one still where
+    /// one comes back to it, with nothing written there as well.
+    #[test]
+    fn what_was_said_on_a_page_that_was_put_away_is_in_its_draft() {
+        let _home = Home::new("said");
+        let of = ("local".to_owned(), "/work/orbit".to_owned());
+        let mut drafts = Drafts::default();
+        drafts.open(&of.0, &of.1);
+        let (_, id) = drafts.on_page().unwrap();
+        drafts.close(words("Fix the login"));
+        drafts.add_words((of.clone(), id), "and test it.");
+        kept::settle();
+        assert_eq!(waiting(&of.0, &of.1), ["Fix the login and test it."]);
+        assert_eq!((drafts.open(&of.0, &of.1).words.as_str(), drafts.on_page().unwrap().1), ("Fix the login and test it.", id));
+        // With nothing written yet.
+        let notes = ("local".to_owned(), "/work/notes".to_owned());
+        drafts.follow(&notes.0, &notes.1, Draft::default);
+        let mut drafts = Drafts::default();
+        drafts.open(&notes.0, &notes.1);
+        let (_, id) = drafts.on_page().unwrap();
+        drafts.close(Draft::default());
+        drafts.open(&notes.0, &notes.1);
+        assert_eq!(drafts.on_page().unwrap().1, id, "come back to, it is the draft one talks to");
+        drafts.close(Draft::default());
+        drafts.add_words((notes.clone(), id), "Sort them.");
+        assert_eq!((drafts.open(&notes.0, &notes.1).words.as_str(), drafts.on_page().unwrap().1), ("Sort them.", id));
     }
 
     #[test]

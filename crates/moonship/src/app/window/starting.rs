@@ -96,6 +96,9 @@ pub(super) struct Starting {
     pub(super) auto: bool,
     declined: bool,
     pub(super) watched: Option<super::begins::Watched>,
+    /// The draft whose page was put away last, by its number, and what that
+    /// was for: what is still being said there is for it.
+    put_down: Option<(u64, Aim)>,
 }
 
 /// New work that goes to another window with its project: the page with all
@@ -242,9 +245,23 @@ impl Starting {
             return true;
         }
         let draft = card.draft();
+        self.put_down = self.draft().map(|id| (id, card.aim.clone()));
         self.aim = Some(card.aim.after(!draft.words.trim().is_empty() || !draft.files.is_empty()));
         self.waits = None;
         self.drafts.close(draft);
+        true
+    }
+
+    /// What the page was for that had this draft on it, once it was put away.
+    pub(super) fn left_for(&self, draft: u64) -> Option<&Aim> {
+        self.put_down.as_ref().filter(|(id, _)| *id == draft).map(|(_, aim)| aim)
+    }
+
+    /// Words said for a draft whose page was put away meanwhile: it has them
+    /// the next time. Whether it is known.
+    pub(super) fn said_later(&mut self, draft: u64, said: &str) -> bool {
+        let Some(of) = self.left_for(draft).map(Aim::kept_by) else { return false };
+        self.drafts.add_words((of, draft), said);
         true
     }
 

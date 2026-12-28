@@ -2,15 +2,16 @@
 //! that stands in the field's line of controls while it listens (Cancel,
 //! the microphone's level as bars, how long, and Stop), the word about
 //! what happened above the field; over a Terminal a strip of its own with
-//! the words as they come; and in a field that has no line of controls the
-//! level behind its caret.
+//! the words as they come; in a field that has no line of controls the
+//! level behind its caret; and the sign of what is not in sight.
 
-use super::{Hit, Look, drawn, look};
+use super::{Hit, Look, SIGN_DRAWN, drawn, look};
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
     multiline::wrap,
+    page::cut,
     renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgba, Theme},
@@ -156,6 +157,7 @@ fn step(look: &Look) -> u8 {
 pub fn at_caret(p: &mut Paint<'_, '_>, t: &Theme, caret: Rect, field: Rect, empty: bool) {
     let look = look();
     let c = &t.chrome;
+    super::in_sight();
     if look.listening || look.finishing {
         let (high, inner) = (p.px(20.), p.px(14.));
         let says = look.ending;
@@ -193,7 +195,6 @@ pub fn at_caret(p: &mut Paint<'_, '_>, t: &Theme, caret: Rect, field: Rect, empt
                 p.text(words, says, Style::Message, Align::Start, if look.loud { c.status[2] } else { c.tertiary });
             }
         }
-        super::in_sight();
     }
     let page = p.clip();
     let most = (field.width - p.px(16.)).max(p.px(300.)).min(page.map_or(i32::MAX, |page| page.width - p.px(16.)));
@@ -278,6 +279,7 @@ pub fn dock(p: &mut Paint<'_, '_>, t: &Theme, card: Rect, top: i32, send: Rect, 
     }
     drawn(Hit::Mic, mic);
     if here && let Some(said) = &look.note {
+        super::in_sight();
         // Over whatever stands there: the feed's last line.
         note(p, t, card.x + card.width / 2, top - p.px(10.), card.width - p.px(32.), said, look.hover == Some(Hit::Act));
     }
@@ -297,6 +299,7 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     let c = &t.chrome;
     let Some((_, text, settled)) = listening else {
         if let Some(said) = said {
+            super::in_sight();
             let (foot, most) = (pane.y + pane.height - p.px(16.), pane.width - p.px(32.));
             note(&mut p, t, pane.x + pane.width / 2, foot, most, said, look.hover == Some(Hit::Act));
         }
@@ -353,4 +356,192 @@ pub fn terminal(id: u32, pane: Rect, scale: f64, t: &Theme, marks: &mut Vec<Mark
     p.text(Rect { x, width: firm_w + p.px(2.), ..words }, firm, Style::Body, Align::Start, c.label);
     p.text(Rect { x: x + firm_w, width: soft_w + p.px(2.), ..words }, soft, Style::Body, Align::Start, c.tertiary);
     p.marks.push(Mark::Clip(None));
+}
+
+/// The least room the sign of what is not in sight takes, in points: the
+/// microphone, which stops it, and the level.
+pub const SIGN: f64 = STOPS + 7. * 5. - 2. + 8.;
+/// The microphone's part of it, and the most of a name it says; and the least
+/// of one that is worth reading.
+const STOPS: f64 = 28.;
+const NAMED: f64 = 180.;
+const READS: f64 = 44.;
+
+/// What the sign of talking says that goes on out of sight.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sign {
+    /// What is talked into, by its name.
+    pub named: String,
+    /// Whether a press on that goes there.
+    pub leads: bool,
+    /// It lies over what a page shows, not in a room of its own.
+    pub floats: bool,
+}
+
+/// Draws the sign at the end of `room`: the microphone, a press on which
+/// stops, the level, and what is talked into by its name, as much of these as
+/// there is room for. What happened stands before it where the room has a line
+/// for that, else under it, or over it where it `floats`, within `page`.
+pub fn sign(p: &mut Paint<'_, '_>, t: &Theme, room: Rect, page: Rect, sign: Sign) {
+    let look = look();
+    let c = &t.chrome;
+    let mut all: Option<Rect> = None;
+    if look.listening || look.finishing {
+        // As wide while it listens as after that: nothing of it moves under
+        // the pointer as one stops.
+        let wide = |words: &str| p.px(Style::Message.wide(words)) + p.px(2.);
+        let (stops, few, says, named) = (p.px(STOPS), p.px(7. * 5. - 2.), wide("Transcribing…"), wide(&sign.named).min(p.px(NAMED)));
+        let sides = p.px(10. + 10.);
+        let (level, name) = if stops + says + sides + named <= room.width {
+            (says, named)
+        } else {
+            let left = room.width - stops - few - sides;
+            (few, if left >= named.min(p.px(READS)) { named.min(left) } else { 0 })
+        };
+        let width = if name > 0 { stops + level + sides + name } else { p.px(SIGN) };
+        if width <= room.width {
+            let r = Rect { x: room.x + room.width - width, width, ..room };
+            let over = look.hover == Some(Hit::There);
+            if sign.floats {
+                card::small(r, 8., p.scale, t, &mut *p.marks);
+            }
+            if !sign.floats || over {
+                p.fill(r, 8., if over { c.tab } else { c.hover });
+            }
+            let side = p.px(18.);
+            let round = Rect { x: r.x + (stops - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+            let level = Rect { x: r.x + stops, width: level, ..r };
+            if look.finishing {
+                p.sized(round, Icon::Spinner(step(&look)), 14., c.secondary);
+            } else {
+                p.fill(round, 9., tint(recording(t, look.hover == Some(Hit::Done)), 0xff));
+                p.sized(round, Icon::Mic, 11., [0xff; 3]);
+                drawn(Hit::Done, Rect { width: stops, ..r });
+            }
+            if look.finishing && level.width == says {
+                p.text(level, look.ending, Style::Message, Align::Start, c.secondary);
+            } else {
+                bars(p, &look.bars, level.x, level.width, r.y + r.height / 2, if look.finishing { c.tertiary } else if look.loud { c.status[2] } else { c.secondary });
+            }
+            if name > 0 {
+                let at = Rect { x: level.x + level.width + p.px(10.), width: name, ..r };
+                p.text(at, &cut(Style::Message, &sign.named, name, p.scale), Style::Message, Align::Start, if over { c.label } else { c.secondary });
+            }
+            if sign.leads {
+                drawn(Hit::There, if look.finishing { r } else { Rect { x: level.x, width: r.x + r.width - level.x, ..r } });
+            }
+            all = Some(r);
+        }
+    }
+    if let Some(said) = &look.note {
+        let (end, gap) = (all.map_or(room.x + room.width, |r| r.x - p.px(8.)), p.px(8.));
+        let lit = look.hover == Some(Hit::Act);
+        let one_line = laid(p, end - room.x, said).filter(|note| !sign.floats && note.rows.len() == 1 && !note.below);
+        let most = (page.width - p.px(32.)).min(p.px(420.));
+        let (note, end, foot) = match one_line {
+            Some(note) => {
+                let foot = room.y + room.height / 2 + note.height / 2;
+                (Some(note), end, foot)
+            }
+            None => {
+                let note = laid(p, most, said);
+                let foot = if sign.floats { all.map_or(room.y + room.height, |r| r.y - gap) } else { room.y + room.height + gap + note.as_ref().map_or(0, |note| note.height) };
+                (note, room.x + room.width, foot)
+            }
+        };
+        if let Some(note) = note {
+            let middle = (end - note.width + note.width / 2).max(page.x + p.px(8.) + note.width / 2);
+            note.draw(p, t, middle, foot, lit);
+            let at = Rect { x: middle - note.width / 2, y: foot - note.height, width: note.width, height: note.height };
+            all = Some(all.map_or(at, |r| around(r, at)));
+        }
+    }
+    SIGN_DRAWN.with(|drawn| *drawn.borrow_mut() = all.map(|r| (r, sign)));
+}
+
+/// What holds both.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::theme::DARK;
+
+    const PAGE: Rect = Rect { x: 0, y: 0, width: 1000, height: 700 };
+
+    /// The sign with `width` free at the strip's end: where all of it is, the
+    /// words it says and what can be pressed.
+    fn drawn_in(width: i32, look: Look, sign_: Sign) -> (Option<Rect>, Vec<String>, Vec<(Hit, Rect)>) {
+        super::super::LOOK.with(|l| *l.borrow_mut() = look);
+        super::super::hide();
+        let mut marks = Vec::new();
+        let room = Rect { x: 900 - width, y: 6, width, height: 28 };
+        sign(&mut Paint { marks: &mut marks, scale: 1. }, &DARK, room, PAGE, sign_);
+        let words = marks.iter().filter_map(|mark| if let Mark::Label { text, .. } = mark { Some(text.to_string()) } else { None }).collect();
+        (super::super::sign_at().map(|(r, _)| r), words, super::super::hits())
+    }
+
+    fn of(named: &str) -> Sign {
+        Sign { named: named.into(), leads: true, floats: false }
+    }
+
+    fn listening() -> Look {
+        Look { listening: true, bars: vec![0.4; 28], ending: "Transcribing…", ..Look::default() }
+    }
+
+    fn finishing() -> Look {
+        Look { finishing: true, listening: false, ..listening() }
+    }
+
+    /// Whose it is, as much of that as there is room for; its end is the
+    /// strip's, and it is as wide while one talks as after that, so that
+    /// nothing moves under the pointer that stopped it.
+    #[test]
+    fn the_sign_says_whose_it_is_and_stays_as_wide_when_one_stops() {
+        let long = "Aramanın sonuçları yazarken titriyor ve eski cevap yenisinin üstüne yazılıyor";
+        for (width, named, says, state) in [(400, "Flaky test", "Flaky test", true), (400, long, "Aramanın", true), (150, "Flaky test", "Flaky test", false), (150, long, "Aram", false), (90, "Flaky test", "", false)] {
+            let (at, words, hits) = drawn_in(width, listening(), of(named));
+            let at = at.unwrap();
+            assert_eq!(at.x + at.width, 900, "{width}");
+            assert!(at.width <= width && words.len() == usize::from(!says.is_empty()) && words.iter().all(|word| word.starts_with(says)), "{width}: {words:?}");
+            // The microphone stops it, all after that goes there.
+            let [(Hit::Done, stop), (Hit::There, there)] = hits[..] else { panic!("{width}: {hits:?}") };
+            assert_eq!((stop.x, stop.x + stop.width, there.x + there.width), (at.x, there.x, 900));
+            // Stopped, what goes on is said where it has the room, and there
+            // is nothing to stop any more.
+            let (after, words, hits) = drawn_in(width, finishing(), of(named));
+            assert_eq!((after, hits), (Some(at), vec![(Hit::There, at)]), "{width}");
+            assert_eq!(words.iter().any(|word| word == "Transcribing…"), state, "{width}: {words:?}");
+        }
+        // Its least room, and none in less than that.
+        assert_eq!(drawn_in(SIGN as i32, listening(), of(long)).0.map(|r| r.width), Some(SIGN as i32));
+        assert_eq!(drawn_in(SIGN as i32 - 1, listening(), of(long)), (None, vec![], vec![]));
+        // A field one cannot be led to is named alone.
+        let (.., hits) = drawn_in(400, listening(), Sign { leads: false, ..of("Commit message") });
+        assert!(matches!(hits[..], [(Hit::Done, _)]), "{hits:?}");
+        // What says how it went is never wider than what the sign has for it.
+        for ending in ["Transcribing…", "Translating…", "Tidying…", "Finishing…"] {
+            assert!(Style::Message.wide(ending) <= Style::Message.wide("Transcribing…"), "{ending}");
+        }
+    }
+
+    /// What went wrong is told there too, with what helps: on one line in the
+    /// strip where it fits, else under it, and over the sign where that lies
+    /// over a page.
+    #[test]
+    fn what_happened_to_what_was_said_out_of_sight_is_told_there() {
+        let look = || Look { note: Some(("OpenAI could not hear it: it does not answer.".into(), true, Some("Try Again"))), ..Look::default() };
+        let act = |hits: &[(Hit, Rect)]| hits.iter().find(|(hit, _)| *hit == Hit::Act).map(|(_, r)| *r).unwrap();
+        let (at, words, hits) = drawn_in(600, look(), of("Flaky test"));
+        let at = at.unwrap();
+        assert_eq!((words.len(), at.x + at.width, at.y + at.height / 2), (2, 900, 20), "{words:?}");
+        assert!(at.contains(f64::from(act(&hits).x), f64::from(act(&hits).y + 4)));
+        let (at, ..) = drawn_in(200, look(), of("Flaky test"));
+        assert!(at.is_some_and(|at| at.y > 34 && at.x + at.width == 900), "{at:?}");
+        let (at, ..) = drawn_in(300, Look { note: look().note, ..listening() }, Sign { floats: true, ..of("Flaky test") });
+        assert!(at.is_some_and(|at| at.y + at.height == 34 && at.y < 0 && at.x + at.width == 900), "{at:?}");
+    }
 }

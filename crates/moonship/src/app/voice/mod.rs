@@ -29,7 +29,7 @@ pub mod stream;
 mod record;
 pub mod words;
 
-pub use paint::{at_caret, covers, dock, room, terminal};
+pub use paint::{SIGN, Sign, at_caret, covers, dock, room, sign, terminal};
 
 use crate::app::{connection::Connection, menus::Command, shortcuts::{self, Chord}, sidebar::Rect, windows::Each};
 use desktop::window::{Key, KeyKind, Waker, modifiers};
@@ -527,6 +527,8 @@ pub enum Hit {
     Done,
     /// What a note offers: System Settings.
     Act,
+    /// To what is talked into out of sight.
+    There,
 }
 
 impl Hit {
@@ -538,7 +540,7 @@ impl Hit {
             Hit::Mic => shortcuts::hint("Talk instead of typing", Command::Talk),
             Hit::Cancel => "Throw away what you said (Esc)".to_owned(),
             Hit::Done => shortcuts::hint("Stop and keep what you said", Command::Talk),
-            Hit::Act => return None,
+            Hit::Act | Hit::There => return None,
         })
     }
 
@@ -548,6 +550,7 @@ impl Hit {
             Hit::Cancel => "cancel",
             Hit::Done => "done",
             Hit::Act => "act",
+            Hit::There => "there",
         }
     }
 }
@@ -875,10 +878,25 @@ static LOOK: Each<RefCell<Look>> = Each::new();
 static HITS: Each<RefCell<Vec<(Hit, Rect)>>> = Each::new();
 /// Whether this frame drew where one talks into.
 static IN_SIGHT: Each<Cell<bool>> = Each::new();
+/// The sign of what is talked into out of sight, as this frame drew it: where,
+/// and what it says.
+static SIGN_DRAWN: Each<RefCell<Option<(Rect, Sign)>>> = Each::new();
 
-/// What is talked into is in sight, with the level.
+/// What is talked into is in sight, with the level, or with what happened to
+/// what was said.
 fn in_sight() {
     IN_SIGHT.set(true);
+}
+
+/// Whether that was drawn so far this frame.
+pub fn seen() -> bool {
+    IN_SIGHT.get()
+}
+
+/// Where the sign of what is talked into out of sight was last drawn, with
+/// what stands by it, and whether over what a page shows.
+pub fn sign_at() -> Option<(Rect, bool)> {
+    SIGN_DRAWN.with(|sign| sign.borrow().as_ref().map(|(r, sign)| (*r, sign.floats)))
 }
 
 /// What the settings show of talking.
@@ -1323,6 +1341,14 @@ impl Voice {
             Phase::Listening(s) | Phase::Finishing(s, _) => Some((&s.target, s.again)),
             Phase::Idle | Phase::Asking(_) => None,
         }
+    }
+
+    /// What is to be told of, wherever one looks: where what is being said
+    /// goes, or where what happened to it is said. The test of the microphone
+    /// is of nothing.
+    pub fn tells_of(&self, now: Instant) -> Option<&Target> {
+        let note = || self.note.as_ref().filter(|note| note.until > now)?.target.as_ref();
+        self.saying().map(|(target, _)| target).or_else(note).filter(|target| !matches!(target, Target::Test))
     }
 
     /// The language the keyboard has now, by its name, as the settings
@@ -2162,6 +2188,8 @@ impl Voice {
                 Some((_, page)) => self.opening.push(page),
                 None => {}
             },
+            // The window goes there.
+            Hit::There => {}
         }
     }
 
@@ -2174,6 +2202,7 @@ impl Voice {
     pub fn frame(&mut self, now: Instant) -> Look {
         HITS.with(|h| h.borrow_mut().clear());
         IN_SIGHT.set(false);
+        SIGN_DRAWN.with(|sign| *sign.borrow_mut() = None);
         // The keyboard's language, read again each second: the settings
         // say it.
         if self.ear.is_some() && self.keyboard.as_ref().is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(1)) {
@@ -2318,6 +2347,12 @@ impl Voice {
         if let Some(note) = self.note.as_ref().filter(|n| n.until > now) {
             let _ = writeln!(out, "voice-note 0 0 0 0 {}", note.text);
         }
+        SIGN_DRAWN.with(|sign| {
+            if let Some((r, sign)) = &*sign.borrow() {
+                let place = if sign.floats { "foot" } else { "strip" };
+                let _ = writeln!(out, "voice-sign {place} {} {} {} {} {}", r.x, r.y, r.width, r.height, sign.named);
+            }
+        });
     }
 }
 

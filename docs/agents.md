@@ -309,6 +309,8 @@ Hold **⇧⌘Space**, or **Ctrl+Shift+Space** on Linux, or press the microphone 
 
 The key talks into the other fields you write in as well: the message of a commit, the title and description of a pull request, its comments and your review, a note on a line, and what you look for in a conversation. The level stands at the caret there. Press **Commit**, **Comment**, **Add Note** or **Open** while you talk, or their keys: talking ends, and it goes with what you said. Esc throws away what you said and sends nothing. Where the field closed meanwhile, your words are on the clipboard.
 
+Look at something else while you talk, and it goes on where you began. A sign in the strip over the Main area shows the level and into what you talk: press its name to go there, or its microphone to stop. Over Settings, a page or a narrow window's list it is at the window's bottom right. What could not be heard is said there too, with **Try Again**. What you said on the New Work page is in its draft when you come back to it.
+
 Settings › Voice shows six rows: **Talk instead of typing**, **Heard by**, **Talk key**, **Language**, **Translate to English** and **Microphone**. Models, keys and the finer settings stand under **Advanced**, where Search in Settings finds each of them too. **Heard by** is who hears your words, in one menu:
 
 | Heard by | Where your words go |
