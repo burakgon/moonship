@@ -33,6 +33,7 @@ mod footnotes;
 mod forms;
 mod going_on;
 mod growing;
+mod helpers;
 mod html;
 mod in_front;
 mod in_turn;

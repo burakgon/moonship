@@ -125,7 +125,7 @@ impl Core {
     /// as done in its own Terminal: it needs no opener that still runs, and
     /// waits, pauses and goes on as there. The table beside `who` refused a
     /// program before this.
-    fn in_chat(&mut self, fd: RawFd, terminal: u32, call: Call) -> Result<Option<Reply>, String> {
+    pub(super) fn in_chat(&mut self, fd: RawFd, terminal: u32, call: Call) -> Result<Option<Reply>, String> {
         let book = &self.layout.consultations;
         if !self.live(terminal) || !book.in_inbox(terminal) {
             return Err("the Helper is closed".into());

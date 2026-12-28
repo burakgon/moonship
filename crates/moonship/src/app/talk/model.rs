@@ -176,6 +176,9 @@ pub struct Conversation {
     index: HashMap<String, usize>,
     known: Known,
     pub state: J,
+    /// What the Helpers ask that its agent began, as cards (0.51): they stand
+    /// in the state, and are none of its items.
+    pub helper_asks: Vec<Item>,
     /// Whether there are older items than the first held; unknown until a
     /// page says, and assumed while the first held is not the first.
     pub more: bool,
@@ -221,7 +224,8 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn get(&self, id: &str) -> Option<&Item> {
-        self.index.get(id).map(|&at| &self.items[at]).or_else(|| self.beside.get(id))
+        let held = self.index.get(id).map(|&at| &self.items[at]).or_else(|| self.beside.get(id));
+        held.or_else(|| self.helper_asks.iter().find(|ask| ask.id == id))
     }
 
     /// Keeps what this window read for a row of its own.
@@ -497,6 +501,7 @@ impl Conversation {
             self.news.much |= other(state, &self.state) || other(&self.state, state);
             self.news.now |= state.get("now") != self.state.get("now");
             self.state = state.clone();
+            self.helper_asks = super::helpers::cards(&self.state);
             changed.state = true;
         }
         changed

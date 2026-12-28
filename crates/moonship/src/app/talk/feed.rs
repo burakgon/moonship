@@ -732,6 +732,9 @@ pub struct Opened {
     /// The card that stands over the field, where a person went to it: the
     /// oldest that waits stands there else.
     pub front: Option<String>,
+    /// The cards of what its Helpers ask stand among those that wait: until a
+    /// person asked for them, and once they folded one, a line says so.
+    pub helpers: bool,
     /// Answers in view as a newer one came: they stay whole.
     pub kept: HashSet<String>,
     /// What can be done here about a turn that failed.
@@ -1816,11 +1819,14 @@ impl<'a> Builder<'a> {
 /// The step the approval over the field asks for, `front` or the oldest that
 /// is open: the one it names, else the last step its turn is doing, of the
 /// sub-agent's own where that asks. And the steps that the others which wait
-/// behind it name.
+/// behind it name, all of them where a Helper's card is in front.
 fn asked_steps<'a>(c: &'a Conversation, front: Option<&str>) -> (Option<String>, HashSet<&'a str>) {
     let open: Vec<&Item> = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)).filter(|a| a.str("state") == "open").collect();
     let Some(at) = open.iter().position(|a| Some(a.id.as_str()) == front).or(open.first().map(|_| 0)) else { return (None, HashSet::new()) };
     let step = |ask: &&'a Item| ask.j.str("step").filter(|s| !s.is_empty());
+    if c.helper_asks.iter().any(|ask| Some(ask.id.as_str()) == front) {
+        return (None, open.iter().filter_map(step).collect());
+    }
     let shown = open[at];
     let asked = || {
         // The step of a server that asks stays in sight: what it asks is not

@@ -728,6 +728,21 @@ change is told as any of the state. A client shows it as a quiet row over the fi
 is no phase: the agent may work on. In the list the row of that Terminal says "Waits for you: Sign in at App Store
 Connect".
 
+`"helpers":[{"id":R,"session":R,"terminal":"12","agent":"codex","name":"Codex","about":"Check the page","model"?,
+"at":"works|asks|done|failed|stopped","says"?:"Which colour?","ask"?:R}]` (0.51) are the agents this conversation's agent
+began (`moonship ask`, `moonship assign`), and those they began in turn, the first begun first, as long as their Terminals
+are there; not there where it began none. `session` and `terminal` are how each one's own chat is reached
+(`helper-chats`), `name` is the name a person gave it, else its agent's, `about` the first line of what it was asked
+first. `says` is what it asks, whole up to 4,000 letters, or one line of its answer or of why it failed. While it has an
+`ask`, a person may answer that here, without going to its own chat: `answer` with that `ask` (below). It is not among
+`asks` and no phase: this conversation's own agent works or rests as before, and a message goes to it as ever. So a client
+tells it beside the conversation, in one line that opens its card, "Codex asks: Which colour?", several as one. The agent
+that began it may answer first (`moonship reply`), or it asks no more: then `ask` is not there. What a person asked such an
+agent in its own chat is asked there alone, and has no `ask`. Once it was answered here it is an item of this conversation,
+an `ask` as below with `"from":{"ask":R,"agent","name","session","terminal"}` and "Codex asks: Which colour?" for its
+title. The computer's Core tells the program of them as of `waits`. While a chat's program tells them, the notification of
+such a question is of this conversation and leads here, once.
+
 ### Items
 
 All have `id`, `kind`, `at`. `turn` is the id of the turn they belong to. `in` names the step of a sub-agent they belong to.
@@ -1697,6 +1712,11 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      the card stays open where it was refused: "Give
                                                                      database password too, or decline.", "npm token: It has
                                                                      more than one line. …", never with what was given
+    {"key","do":"answer","ask":R,"answers":{"q1":["Blue"]}}          (0.51) to an agent this one began that asks, by the `ask`
+                                                                     of its entry in `helpers`: words of one's own, 16 KB at
+                                                                     most. Answered once it has them. `"answers":{}` passes
+                                                                     it over, which ends the turn that asked. A program's is
+                                                                     refused: an agent has `moonship reply`
     {"key","do":"waited","id":"release-742"}                         (0.51) the person did what that entry of `waits` says:
                                                                      answered once the computer's Core has it, also where
                                                                      it was over already. A program's is refused

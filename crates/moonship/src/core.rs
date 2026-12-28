@@ -416,6 +416,7 @@ struct Core {
     /// parity (0.29): what the agent a chat runs in its Terminal form told,
     /// by Terminal, kept for the chat and taken for nothing else.
     held: BTreeMap<u32, held::Kept>,
+    around: around::Told,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
@@ -1490,6 +1491,7 @@ impl Core {
             resuming: BTreeMap::new(),
             returned: BTreeMap::new(),
             held: BTreeMap::new(),
+            around: around::Told::default(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
             files: files::Files::default(),
@@ -1563,6 +1565,7 @@ impl Core {
             self.stamp();
             self.tell_files();
             self.tend_list();
+            self.tend_helpers();
             self.tend_updates();
             self.tend_set_up();
             // Any agent at work keeps the computer awake, as the list shows

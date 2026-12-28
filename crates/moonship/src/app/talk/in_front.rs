@@ -58,10 +58,12 @@ pub(super) fn paint(p: &mut Paint<'_, '_>, t: &Theme, line: Rect, right: i32, as
 }
 
 impl Talk {
-    /// The cards that wait for an answer, the oldest first.
+    /// The cards that wait for an answer, the oldest first; those of its
+    /// Helpers after its own agent's, where a person asked for them.
     pub(super) fn waiting(&self) -> impl Iterator<Item = &Item> {
         let told = self.conv.state.arr("asks").iter().filter_map(|id| id.as_str());
-        told.filter_map(|id| self.conv.get(id)).filter(|ask| ask.str("state") == "open")
+        let helpers = self.conv.helper_asks.iter().filter(|_| self.opened.helpers);
+        told.filter_map(|id| self.conv.get(id)).filter(|ask| ask.str("state") == "open").chain(helpers)
     }
 
     /// The one that stands over the field. One that a key is typed on stays
@@ -120,6 +122,8 @@ impl Talk {
 
     /// The card a person went to is asked no more: the oldest is shown again.
     pub(super) fn front_goes(&mut self) {
+        // One that a Helper asks later begins as a line again.
+        self.opened.helpers &= !self.conv.helper_asks.is_empty();
         if self.opened.front.as_deref().is_some_and(|front| !self.waiting().any(|ask| ask.id == front)) {
             self.opened.front = None;
             self.opened.rev += 1;

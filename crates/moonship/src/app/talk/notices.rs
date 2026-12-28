@@ -50,6 +50,8 @@ enum Of {
     Once,
     Anew,
     Warning,
+    /// What a Helper asks that the agent began.
+    Helper,
     /// What the person is to do elsewhere, counted from the field.
     Waits(usize),
 }
@@ -71,6 +73,7 @@ impl Of {
             Of::Once => "once",
             Of::Anew => "anew",
             Of::Warning => "warning",
+            Of::Helper => "helper",
             Of::Waits(_) => "waits",
         }
     }
@@ -182,6 +185,9 @@ impl Talk {
         }
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
+        }
+        if self.has_helper_line() {
+            of.push(Of::Helper);
         }
         // It stands for as long as the person is elsewhere: what comes and
         // goes over it moves it not.
@@ -398,6 +404,10 @@ impl Talk {
                     y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
                     said.push((of, laid.rect, words));
+                }
+                Of::Helper => {
+                    let words = self.paint_helper_line(p, t, r);
+                    said.push((of, r, words));
                 }
                 Of::Waits(n) => {
                     let (r, words) = self.paint_wait(n, p, t, r);

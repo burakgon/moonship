@@ -1,7 +1,9 @@
 //! What this computer's Core knows of the conversation that its agent does
 //! not tell in it (`core/around.rs`, 0.51): what the person is to do
-//! elsewhere. The Core says that something of it changed, and the chat asks
-//! for all of it anew. The other way, a chat that follows an agent's own
+//! elsewhere, and how the agents stand that this one began. The Core says that
+//! something of it changed, and the chat asks for all of it anew. What the
+//! person answers to one of those agents goes to it through the Core, which
+//! has its conversation. The other way, a chat that follows an agent's own
 //! program in a Terminal tells the Core which key is asked for in it, as that
 //! program's Status, which the list goes by, says nothing of that.
 //!
@@ -10,15 +12,27 @@
 //! Moonship is updated.
 
 use super::*;
-use crate::chat::drive::Event;
+use crate::chat::drive::{Event, helper};
 use crate::chat::show::asked;
 use std::sync::mpsc;
 
-/// Why Done was not taken.
+/// Why Done was not taken, or an answer.
 const UNHEARD: &str = "Moonship did not answer. Try again.";
 
+/// What a person answered to an agent that this conversation's began.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Answer {
+    /// That agent as the state had it, with what it asks.
+    helper: J,
+    /// None where they passed it over.
+    text: Option<String>,
+    /// Whose answer it is, and the request that brought it.
+    by: String,
+    key: String,
+}
+
 /// What the Core is asked or told.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Word {
     /// All it knows.
     All,
@@ -27,6 +41,8 @@ pub(super) enum Word {
     Done { name: String, key: String },
     /// The card of this id asks this in the chat, or is over.
     Asks { card: String, words: Option<String> },
+    /// The person's answer to an agent that this conversation's began.
+    Answers(Answer),
 }
 
 /// What came of a word.
@@ -34,6 +50,7 @@ pub(super) enum Word {
 pub(super) enum Heard {
     All(Option<J>),
     Done { name: String, key: String, came: Result<(), String> },
+    Answered(Answer, Result<(), String>),
     Told,
 }
 
@@ -121,10 +138,11 @@ impl Around {
 }
 
 impl Host {
-    /// Tells everyone what the person is to do elsewhere now.
-    fn waits(&mut self, waits: Vec<J>) {
-        let waits = if waits.is_empty() { J::Null } else { J::Arr(waits) };
-        self.talk.apply(Event::State(J::obj().with("waits", waits)), self.driver.as_mut());
+    /// Tells everyone what the person is to do elsewhere now, by "waits", or
+    /// how the agents stand that this conversation's began, by "helpers".
+    fn tells(&mut self, what: &str, all: Vec<J>) {
+        let all = if all.is_empty() { J::Null } else { J::Arr(all) };
+        self.talk.apply(Event::State(J::obj().with(what, all)), self.driver.as_mut());
     }
 
     /// Asks for all the Core knows, once more.
@@ -142,6 +160,22 @@ impl Host {
         Some(Some(if said { String::new() } else { J::obj().with("re", key).with("error", UNHEARD).text() }))
     }
 
+    /// The person's answer to an agent that this conversation's began:
+    /// answered once that agent has it. None where the request asks
+    /// something else, or that agent asks this no more.
+    pub(super) fn answers_helper(&mut self, request: &J, who: &Who) -> Option<Option<String>> {
+        let key = request.str("key").filter(|key| super::super::talk::valid_key(key))?;
+        let asked = request.str("ask").filter(|_| request.str("do") == Some("answer") && !who.inside)?;
+        let helper = self.talk.helper_that_asks(asked)?;
+        let refused = |why: &str| Some(Some(J::obj().with("re", key).with("error", why).text()));
+        let text = match helper::told(request) {
+            Ok(text) => text,
+            Err(why) => return refused(&why),
+        };
+        let answer = Answer { helper, text, by: who.by.clone(), key: key.to_owned() };
+        if self.around.say(Word::Answers(answer)) { Some(Some(String::new())) } else { refused(UNHEARD) }
+    }
+
     /// Takes in what the Core answered, and tells it what is asked in a
     /// conversation that is followed.
     pub(super) fn around(&mut self) {
@@ -152,7 +186,9 @@ impl Host {
                 // before: what it said last stands.
                 Heard::All(told) => {
                     if let Some(told) = told {
-                        self.waits(told.arr("waits").to_vec());
+                        for what in ["waits", "helpers"] {
+                            self.tells(what, told.arr(what).to_vec());
+                        }
                     }
                 }
                 Heard::Done { name, key, came } => {
@@ -160,9 +196,16 @@ impl Host {
                     // Done sees it go once, and not come back for a moment.
                     if came.is_ok() {
                         let waits: Vec<J> = self.talk.state().arr("waits").iter().filter(|wait| wait.str("id") != Some(&name)).cloned().collect();
-                        self.waits(waits);
+                        self.tells("waits", waits);
                     }
                     self.talk.answers_later(&key, came.map(|()| J::obj()));
+                }
+                Heard::Answered(answer, came) => {
+                    let Answer { helper, text, by, key } = answer;
+                    if came.is_ok() {
+                        self.talk.helper_answered(&helper, &by, &key, text.as_deref());
+                    }
+                    self.talk.answers_later(&key, came.map(|()| J::obj()).map_err(helper::said));
                 }
                 Heard::Told => {}
             }
@@ -183,7 +226,7 @@ fn speaks(terminal: u32) -> Speaks {
     use crate::questions::waits::asked_in_chat;
     use crate::wire::{MAX_FRAME, Reply, Request, receive, send};
     const MOST: Duration = Duration::from_secs(2);
-    let ask = |request: Request| -> Option<Reply> {
+    let ask_core = |request: Request| -> Option<Reply> {
         let (word, until) = (request.encode(), Instant::now() + MOST);
         loop {
             let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
@@ -198,21 +241,34 @@ fn speaks(terminal: u32) -> Speaks {
         }
     };
     Box::new(move |word| match word {
-        Word::All => Heard::All(match ask(Request::Around { id: terminal, words: Vec::new() }) {
+        Word::All => Heard::All(match ask_core(Request::Around { id: terminal, words: Vec::new() }) {
             Some(Reply::Text { text }) => J::parse(&text),
             _ => None,
         }),
         Word::Done { name, key } => {
-            let came = match ask(Request::Around { id: terminal, words: vec!["done".into(), name.clone()] }) {
+            let came = match ask_core(Request::Around { id: terminal, words: vec!["done".into(), name.clone()] }) {
                 Some(Reply::Text { .. }) => Ok(()),
                 Some(Reply::Failed { reason }) => Err(reason),
                 _ => Err(UNHEARD.into()),
             };
             Heard::Done { name, key, came }
         }
+        Word::Answers(answer) => {
+            let ask = answer.helper.str("ask").unwrap_or_default().to_owned();
+            let words = match &answer.text {
+                Some(text) => vec!["answer".into(), ask, answer.key.clone(), text.clone()],
+                None => vec!["dismiss".into(), ask],
+            };
+            let came = match ask_core(Request::Around { id: terminal, words }) {
+                Some(Reply::Text { .. }) => Ok(()),
+                Some(Reply::Failed { reason }) => Err(reason),
+                _ => Err(UNHEARD.into()),
+            };
+            Heard::Answered(answer, came)
+        }
         // One of before takes no such words: the list says nothing of it.
         Word::Asks { card, words } => {
-            ask(Request::QuestionEvent { id: terminal, event: asked_in_chat(&card, words.as_deref()) });
+            ask_core(Request::QuestionEvent { id: terminal, event: asked_in_chat(&card, words.as_deref()) });
             Heard::Told
         }
     })
@@ -224,6 +280,7 @@ fn speaks(_: u32) -> Speaks {
     Box::new(|word| match word {
         Word::All => Heard::All(None),
         Word::Done { name, key } => Heard::Done { name, key, came: Ok(()) },
+        Word::Answers(answer) => Heard::Answered(answer, Ok(())),
         Word::Asks { .. } => Heard::Told,
     })
 }
@@ -262,6 +319,7 @@ mod tests {
             match word {
                 Word::All => Heard::All(J::parse(r#"{"waits":[{"id":"form-742","says":"Sign in","since":5}]}"#)),
                 Word::Done { name, key } => Heard::Done { name, key, came: Err("no".into()) },
+                Word::Answers(answer) => Heard::Answered(answer, Ok(())),
                 Word::Asks { .. } => Heard::Told,
             }
         }));

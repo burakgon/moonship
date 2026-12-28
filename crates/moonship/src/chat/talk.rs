@@ -27,6 +27,7 @@ pub use ran::width;
 pub(crate) use back::copied;
 mod folded;
 mod going_on;
+mod helpers;
 mod joins;
 mod lost;
 mod moved;
@@ -2166,7 +2167,7 @@ impl Talk {
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits", "helpers"] {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
@@ -2749,6 +2750,9 @@ impl Talk {
     /// The first answer counts (rule 2); the second is told whose did.
     fn answer(&mut self, who: &Who, key: &str, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let id = request.str("ask").unwrap_or_default();
+        if let Some(over) = self.helper_answered_already(id, key) {
+            return over;
+        }
         let mut ask = self.memory(id).filter(|i| i.str("kind") == Some("ask")).cloned().ok_or("There is no such question.")?;
         match ask.str("state") {
             Some("answered") => {

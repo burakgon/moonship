@@ -187,6 +187,12 @@ fn program_of(key: &str) -> Option<u32> {
     key.strip_prefix("terminal ")?.split_once(": ")?.0.parse().ok()
 }
 
+/// The Terminal whose program's question one tells of: with that of a
+/// Helper which it asks in its opener's chat, another than a press leads to.
+pub fn asked_by(notice: &Notice) -> Option<u32> {
+    program_of(&notice.key).filter(|_| notice.kind == Kind::Asks)
+}
+
 /// The most bytes each part keeps.
 pub const TITLE: usize = 200;
 const BODY: usize = 1000;

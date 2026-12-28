@@ -17,7 +17,7 @@ use super::markdown::{self, Span};
 use super::model::Item;
 use super::preview::{Moved, Preview, Shows};
 use super::text::Ink;
-use super::{in_front, lead, preview, sending, text, whose};
+use super::{helpers, in_front, lead, preview, sending, text, whose};
 use super::view::{TERMINAL, Talk};
 use crate::app::{
     card::{Paint, tint},
@@ -32,6 +32,7 @@ use crate::app::{
 };
 use crate::chat::js::J;
 use desktop::window::{Key, modifiers};
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// The codes of the keys a question reads.
@@ -256,6 +257,12 @@ fn title_of(asked: &str, room: f64) -> Vec<(f64, text::Laid)> {
     parts_of(&[markdown::Block::Paragraph(vec![Span { text: asked, ..Span::default() }])], room)
 }
 
+/// How what is asked begins, in one line without its marks.
+pub(super) fn begins(asked: &str) -> String {
+    let asked = title_of(asked, f64::MAX);
+    asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default()
+}
+
 /// Its parts, one under the other. A table has no button of its own here.
 fn parts_of(blocks: &[markdown::Block], room: f64) -> Vec<(f64, text::Laid)> {
     let (first, rest) = match blocks {
@@ -426,8 +433,12 @@ impl Talk {
     }
 
     /// Folds the question in front to a line, or opens it again: what was
-    /// chosen and written for it stays, and the agent hears nothing.
+    /// chosen and written for it stays, and the agent hears nothing. A
+    /// Helper's has a line of its own.
     pub(super) fn fold_question(&mut self, folded: bool) {
+        if folded && self.put_helper_away() {
+            return;
+        }
         let Some(a) = &mut self.asking else { return };
         if a.writing {
             a.leave(true);
@@ -465,9 +476,11 @@ impl Talk {
     }
 
     /// Whether the field shows a message, one that stands there or one that
-    /// is being said, and no answer to the question in one's own words.
+    /// is being said, and no answer to the question in one's own words. While
+    /// a Helper is answered it is that alone: a person asked for its card, and
+    /// what stood in the field is there again after it.
     fn field_taken(&self) -> bool {
-        !self.composer.empty() || self.saying && !self.asking.as_ref().is_some_and(|a| !a.told && a.hears == Some(a.question))
+        !self.composer.empty() && !self.answers_helper() || self.saying && !self.asking.as_ref().is_some_and(|a| !a.told && a.hears == Some(a.question))
     }
 
     /// Shows nothing of what was being said, in none of its fields.
@@ -554,14 +567,18 @@ impl Talk {
     }
 
     /// What the field says while it is empty and takes one's own answer.
-    pub(super) fn own_hint(&self) -> &'static str {
-        let (Some(q), Some(a)) = (self.question(), &self.asking) else { return "Or answer in your own words" };
-        match () {
+    pub(super) fn own_hint(&self) -> Cow<'static, str> {
+        let (Some(q), Some(a)) = (self.question(), &self.asking) else { return "Or answer in your own words".into() };
+        if let Some(hint) = self.open_ask().and_then(helpers::hint) {
+            return hint.into();
+        }
+        let hint = match () {
             () if q.arr("choices").is_empty() => "Answer in your own words",
             () if a.beside_a_choice(a.question, &q) => "Add a note to your choice",
             () if a.notes && !q.flag("many") => "Or answer in your own words, or add a note to a choice",
             () => "Or answer in your own words",
-        }
+        };
+        hint.into()
     }
 
     /// Whether one's own answer the field shows has the keys: it is written
@@ -754,10 +771,9 @@ impl Talk {
         }
         let words = a.own.get(a.question).filter(|own| stops && !own.blank()).map(|own| own.words.field.value.trim().to_owned());
         self.next_question();
-        if let Some(words) = words.filter(|_| self.composer.empty()) {
-            self.composer.set(&words);
-            self.composer.keep();
-        }
+        // After what a person wrote there before, for a Helper is answered
+        // over that.
+        let _ = words.and_then(|words| self.words_after(&words));
     }
 
     /// Goes to the next question that is left, or answers the card where none
@@ -858,7 +874,7 @@ impl Talk {
             }
             return true;
         }
-        if sends && !back && !self.writing_own() && !self.composer.empty() {
+        if sends && !back && !self.writing_own() && !self.composer.empty() && !self.answers_helper() {
             if !key.repeat {
                 self.send_over_question();
             }
@@ -887,7 +903,7 @@ impl Talk {
             }
             // Out of one's own words, and else the question out of the way.
             ESCAPE => {
-                if a.writing {
+                if a.writing && !self.conv.helper_asks.iter().any(|ask| ask.id == a.ask) {
                     a.leave(false);
                 } else if !back && !key.repeat {
                     self.fold_question(true);
@@ -969,8 +985,7 @@ impl Talk {
         let (c, lit) = (t.chrome, self.card_hover == Some(Pick::Fold));
         let line = Rect { x: card.x + px(16.), y: card.y + px(15.), width: card.width - px(32.), height: px(20.) };
         let aside = aside_of(ask, asking.question, f64::from(card.width) / scale, true);
-        let asked = title_of(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default(), f64::MAX);
-        let begins = asked.iter().flat_map(|(_, part)| &part.lines).map(line_text).find(|line| !line.trim().is_empty()).unwrap_or_default();
+        let begins = begins(ask.j.arr("questions").get(asking.question).and_then(|q| q.str("title")).unwrap_or_default());
         let others = in_front::wide(ask);
         let [edge, begins_at, beside, room] = [16., 26., beside_title((aside.as_deref(), others)), ARROW_ROOM + others].map(px);
         p.fill(card, 18., tint(c.label, if lit { 0x08 } else { 0 }));
@@ -1135,8 +1150,8 @@ impl Talk {
         let held = self.own_field().map_or_else(sending::send_held, sending::held_in);
         let key = if held { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
         // With nothing to go on to, passing it over stops the agent.
-        let skip = if ask.str("skip") == "stop" { "Stop" } else { "Skip" };
-        let sw = button_width(skip, "", false);
+        let skip = if ask.str("skip") == "stop" { helpers::stop(ask) } else { "Skip".to_owned() };
+        let sw = button_width(&skip, "", false);
         // Where they do not go beside each other the key goes first, then
         // the name of Back.
         let room = f64::from(row.width) / scale - 7. - sw;
@@ -1149,7 +1164,7 @@ impl Talk {
         button(p, t, b, answer, key, Kind::Main, hover.as_ref() == Some(&Pick::Answer), guard || !asking.settled() && !self.says_to_card());
         hits.push((Pick::Answer, b));
         let s = Rect { x: b.x - px(7. + sw), width: px(sw), ..row };
-        button(p, t, s, skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
+        button(p, t, s, &skip, "", Kind::Quiet, hover.as_ref() == Some(&Pick::Skip), guard);
         hits.push((Pick::Skip, s));
         let mut left = row.x;
         if asking.question > 0 {
@@ -1495,7 +1510,7 @@ mod tests {
             assert_eq!(talk.own_hint(), "Or answer in your own words, or add a note to a choice");
             writes(&mut talk, "a deep one");
             press(&mut talk, DIGITS[1], modifiers::OPTION, "");
-            assert_eq!((at(&talk).2.as_str(), answers(&talk), talk.own_hint()), ("blue", None, "Add a note to your choice"));
+            assert_eq!((at(&talk).2.as_str(), answers(&talk), &*talk.own_hint()), ("blue", None, "Add a note to your choice"));
             let mut said = String::new();
             talk.describe_cards(&mut said);
             assert!(said.contains("talk-goes a 0 0 0 0 Your note goes along"), "{said}");

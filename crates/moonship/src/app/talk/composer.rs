@@ -867,7 +867,9 @@ impl Composer {
 
     /// The same, the field showing `field`'s words in place of its own.
     pub fn card_height_with(&self, width: f64, scale: f64, field: Option<&Editor>) -> f64 {
-        AROUND + self.over_words(width) + self.field_rows(field.unwrap_or(&self.editor), width, scale) * ROW
+        // What goes along with a message is out of sight with its words.
+        let over = if field.is_some() { 0. } else { self.over_words(width) };
+        AROUND + over + self.field_rows(field.unwrap_or(&self.editor), width, scale) * ROW
     }
 }
 
@@ -999,6 +1001,8 @@ pub enum Press {
     /// done.
     WaitOpen(String),
     WaitDone(String),
+    /// Show, beside what a Helper asks that the agent began: its card.
+    Helper(String),
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.
@@ -1102,7 +1106,7 @@ impl Composer {
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(round) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         let ring = px(0.5).max(1);
         // A line to run is marked as one, as the agent's own shell mode is.
-        let runs = super::panels::runs(self, shown.options);
+        let runs = shown.field.is_none() && super::panels::runs(self, shown.options);
         let ring = if runs { px(1.5).max(2) } else { ring };
         let edge = if runs { tint(t.palette[5], 0xff) } else if dark { c.edge } else { [0, 0, 0, 0x12] };
         p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, round + f64::from(ring) / scale, edge);
@@ -1110,12 +1114,12 @@ impl Composer {
         let mut inner_y = card.y + px(13.);
         // Quotes over the files, the files over the field.
         let quotes = self.quotes_over();
-        if !quotes.is_empty() {
+        if !quotes.is_empty() && shown.field.is_none() {
             let (boxes, h) = super::queue::paint_quotes(p, t, &quotes, card.x + px(12.), inner_y, card.width - px(24.), hover);
             hits.extend(boxes);
             inner_y += h + px(9.);
         }
-        if !self.files.is_empty() {
+        if !self.files.is_empty() && shown.field.is_none() {
             let tiles = attached::tiles(&self.files, card.x + px(12.), inner_y, card.width - px(24.), scale);
             let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
@@ -1136,7 +1140,7 @@ impl Composer {
             p.text(Rect { x: field.x + px(4.), width: field.width - px(4.), height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         // What was sent and waits for its files stands back.
-        if self.once.is_some() {
+        if self.once.is_some() && shown.field.is_none() {
             p.fill(field, 0., tint(super::view::composer_face(t), 0x66));
         }
         hits.push((Press::Field, field));

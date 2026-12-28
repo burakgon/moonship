@@ -175,9 +175,11 @@ impl Talk {
         self.lingering.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(item, _)| item)
     }
 
-    /// Whether the chat's program asks `id` now.
+    /// Whether the chat's program asks `id` now, or tells of a Helper that
+    /// does.
     pub(super) fn is_live(&self, id: &str) -> bool {
-        self.conv.state.arr("asks").iter().any(|a| a.as_str() == Some(id)) && self.conv.get(id).is_some_and(|item| item.str("state") == "open")
+        let asked = self.conv.state.arr("asks").iter().any(|a| a.as_str() == Some(id)) || self.conv.helper_asks.iter().any(|ask| ask.id == id);
+        asked && self.conv.get(id).is_some_and(|item| item.str("state") == "open")
     }
 
     /// When the question in sight a moment goes, for the window to draw
@@ -462,7 +464,10 @@ impl Talk {
             return true;
         }
         let gone: Vec<Left> = {
-            let (gone, stay) = std::mem::take(&mut self.left).into_iter().partition(|left| left.kept);
+            // What was written for a Helper waits for its card, which a
+            // person has not asked for yet.
+            let left = std::mem::take(&mut self.left);
+            let (gone, stay) = left.into_iter().partition(|left| left.kept && !self.helper_asks(&left.print));
             self.left = stay;
             gone
         };
@@ -504,6 +509,29 @@ mod tests {
         ] {
             assert!(!answered_since(&[item], &own));
         }
+    }
+
+    /// What a window kept of an answer to a Helper is no message while that
+    /// still asks: it waits for its card, and is in the field once nobody asks
+    /// it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn words_kept_for_a_helper_wait_for_its_card() {
+        use super::super::asking::tests::heard::{chat, hears};
+        let told = |ask: &str| format!(r#"{{"state":{{"helpers":[{{"id":"r6","terminal":"6","name":"Survey"{ask}}}]}}}}"#);
+        let mut talk = chat();
+        hears(&mut talk, &[told(r#","says":"Which colour?","ask":"r6""#)]);
+        let print = print(&talk.conv.helper_asks[0].j).unwrap();
+        let own = vec![Own { on: true, words: crate::app::multiline::Editor::answer("Blue".into()) }];
+        talk.left.push(Left { print: print.clone(), asking: Asking { own, chosen: vec![vec![]], passed: vec![false], print, ..Asking::default() }, moved: None, kept: true });
+        talk.kept_since = Instant::now().checked_sub(KEPT_WAITS);
+        assert!(!talk.settle_kept_asks() && talk.composer.empty());
+        talk.show_helper("r6".into());
+        assert_eq!(talk.asking.as_ref().unwrap().own[0].words.field.value, "Blue");
+        assert!(talk.put_helper_away());
+        hears(&mut talk, &[told("")]);
+        talk.follow_ask();
+        assert_eq!((talk.composer.text(), talk.composer.warning.as_deref()), ("Blue", Some(MOVED)));
     }
 
     /// Words are in the field only as a paragraph of their own: a short

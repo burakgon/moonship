@@ -379,8 +379,9 @@ impl Talk {
         };
         let goes = self.goes_on().and_then(|goes| if let super::return_key::GoesOn::Turn { name, .. } = goes { Some(format!("{name}  {}", self.send_sign())) } else { None });
         let proposed = goes.or_else(|| self.proposed().map(|words| format!("{}  ⇥", words.split_whitespace().collect::<Vec<_>>().join(" "))));
+        let hint = self.own_hint();
         let placeholder = if own {
-            self.own_hint()
+            &*hint
         } else if approval && self.refusable() && !self.a_message() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
@@ -521,6 +522,7 @@ impl Talk {
             Some(super::asking::Pick::Back) => return Some("The question before (←)".to_owned()),
             Some(super::asking::Pick::Step(n)) => return self.step_tip(n),
             Some(super::asking::Pick::Choice(id)) => return self.choice_tip(&id),
+            Some(super::asking::Pick::Whose) if self.answers_helper() => return Some("Show its conversation".to_owned()),
             Some(super::asking::Pick::Whose) => return Some("Show its step".to_owned()),
             Some(super::asking::Pick::Link(to)) => return Some(to),
             pick => {
@@ -603,6 +605,7 @@ impl Talk {
                 Press::BringBack => "bring-back".to_owned(),
                 Press::WaitOpen(id) => format!("wait-open-{id}"),
                 Press::WaitDone(id) => format!("wait-done-{id}"),
+                Press::Helper(id) => format!("helper-{id}"),
                 Press::Field => continue,
             };
             let said = match press {
@@ -2270,6 +2273,8 @@ impl Talk {
     /// the question was answered, and had the keys.
     pub(super) fn question_in_place_of(&mut self, name: &str) -> bool {
         self.follow_ask();
+        // A Helper's card gives way: its line is still there.
+        self.put_helper_away();
         let stands = self.question_shown();
         if stands && let Some(a) = &mut self.asking {
             a.said = Some(format!("Answer this question first: it stands where {name} would open."));
@@ -2527,6 +2532,7 @@ impl Talk {
             Press::NotAnew => self.bring_back(),
             Press::WaitOpen(id) => self.wait_opens(&id),
             Press::WaitDone(id) => self.wait_is_done(&id),
+            Press::Helper(id) => self.show_helper(id),
         }
     }
 

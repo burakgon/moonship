@@ -971,7 +971,7 @@ impl Talk {
     /// message brought up again. The card has none of these.
     fn for_the_field(&self, key: &Key) -> bool {
         let of = &self.composer;
-        if key.composing || self.writing_own() {
+        if key.composing || self.writing_own() || self.answers_helper() {
             return false;
         }
         match (key.code, key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT)) {

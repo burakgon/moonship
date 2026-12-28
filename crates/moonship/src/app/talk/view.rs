@@ -581,6 +581,8 @@ pub enum Want {
     Changes,
     /// The Terminal of the conversation shown, in its place.
     Terminal(u32),
+    /// Another conversation of this chat's computer, by its Terminal.
+    Visit(u32),
     Clipboard(String),
     /// A picture of the conversation, by its name, to be opened as the
     /// system opens one; and one to be copied.

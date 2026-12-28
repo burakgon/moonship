@@ -165,6 +165,8 @@ mod scheduling;
 mod secrets;
 #[path = "waits.rs"]
 mod waits;
+#[path = "helpers_ask.rs"]
+mod helpers_ask;
 #[path = "send_key.rs"]
 mod send_key;
 #[path = "server_asks.rs"]

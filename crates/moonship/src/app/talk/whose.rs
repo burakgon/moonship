@@ -1,10 +1,11 @@
 //! Whose a card is where a sub-agent asks: a line right under what is asked,
 //! with the sign of the sub-agents and what that one was begun for. A press
 //! on it leads to its step. Its chat's program says so in the first line of
-//! the reason, which does not say it once more here.
+//! the reason, which does not say it once more here. A Helper's has it, too,
+//! and leads to that one's own conversation.
 
 use super::model::Item;
-use super::text;
+use super::{helpers, text};
 use super::view::Talk;
 use crate::app::{card::Paint, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
 use std::borrow::Cow;
@@ -37,6 +38,12 @@ impl Talk {
     /// Says on the card `ask` whose it is, where a sub-agent asks, and
     /// whether that one's step is there to go to.
     pub(super) fn tell_whose(&self, ask: &mut Cow<'_, Item>) {
+        if let Some(about) = helpers::of(ask).map(helpers::works_on) {
+            let ask = &mut ask.to_mut().j;
+            ask.set("whose", about);
+            ask.set("leads", true);
+            return;
+        }
         let step = ask.j.str("in").and_then(|id| self.conv.get(id));
         let said = split(ask.str("why")).map(|(whose, rest)| (whose, Some(rest.to_owned())));
         let named = || step.filter(|step| step.str("verb") == "agent").map(|step| (if step.str("what").is_empty() { WORDS.to_owned() } else { format!("{WORDS}: {}", step.str("what")) }, None));
@@ -56,8 +63,12 @@ impl Talk {
         ask.set("leads", leads);
     }
 
-    /// Goes to the step of the sub-agent that asks.
+    /// Goes to the step of the sub-agent that asks, or to the conversation of
+    /// the Helper.
     pub(super) fn go_to_whose(&mut self) {
+        if self.go_to_helper() {
+            return;
+        }
         let Some(id) = self.open_ask().and_then(|ask| ask.j.str("in")).map(str::to_owned) else { return };
         self.opened.steps.insert(id.clone());
         self.opened.rev += 1;

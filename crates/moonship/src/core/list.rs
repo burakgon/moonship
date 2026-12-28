@@ -379,7 +379,8 @@ impl Core {
             // An agent's is read once its Terminal is no longer unseen, but for
             // one the person marked unread since.
             self.list.notices.seen_where(|n| {
-                matches!(n.kind, Kind::Done | Kind::Asks | Kind::Failed | Kind::Limit) && n.terminal != 0 && terminals.contains_key(&n.terminal) && !layout.unseen(n.terminal)
+                let of = crate::notifications::asked_by(n).unwrap_or(n.terminal);
+                matches!(n.kind, Kind::Done | Kind::Asks | Kind::Failed | Kind::Limit) && of != 0 && terminals.contains_key(&of) && !layout.unseen(of)
             });
         }
         // Asked about: the rows of the Terminals that changed and those put
@@ -484,8 +485,16 @@ impl Core {
             _ => return,
         };
         let body = facts.attention_message().lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned();
-        let new = New::new(kind, format!("{agent} {did}")).body(body).workspace(workspace).terminal(id);
-        self.notify(new);
+        let new = New::new(kind, format!("{agent} {did}")).body(body);
+        // What an agent asks that was begun from a chat is answered in that
+        // chat: its notification is of it, and leads there.
+        self.notify(match (kind == Kind::Asks).then(|| self.asks_in_chat_of(id)).flatten() {
+            Some(chat) => {
+                let workspace = self.layout.workspaces.get(&chat).cloned().unwrap_or_default();
+                new.workspace(workspace).terminal(chat).key(crate::notifications::program_key(id, "asks in a chat"))
+            }
+            None => new.workspace(workspace).terminal(id),
+        });
     }
 
     /// Terminal `id` is asked for. Where it was only handed the front, they
@@ -510,6 +519,8 @@ impl Core {
         let of = workspace.map(|ws| self.projects.ids_of(&ws)).unwrap_or_default();
         self.list.notices.read_where(|n| matches!(n.kind, Kind::Checks | Kind::Tasks) && (n.terminal == id || n.terminal == tab || of.contains(&n.workspace)));
         let layout = &self.layout;
+        // What a Helper asks in this one's chat stands there now.
+        self.list.notices.read_where(|n| crate::notifications::asked_by(n).is_some_and(|of| of != n.terminal) && layout.tab_of(n.terminal) == tab);
         self.list.notices.looks_at(|n| n.terminal != 0 && layout.tab_of(n.terminal) == tab);
     }
 

@@ -27,6 +27,8 @@ pub(crate) use drive::setup::Plan as SetupPlan;
 pub(crate) use drive::open;
 /// What an agent that is given words alone is told of a file.
 pub(crate) use drive::path_words;
+/// The card of what a Helper asks, in the chat whose agent began it.
+pub(crate) use drive::helper::asks as helper_asks;
 /// What speaks with Codex's shared server, which `usage` asks too.
 pub(crate) use drive::claude::{filler, narration::narrates};
 /// The words of a message as Pi writes it down.

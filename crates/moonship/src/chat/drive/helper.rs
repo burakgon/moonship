@@ -33,7 +33,7 @@ const AWAY: &str = "Moonship does not answer now. Try again in a moment.";
 /// Why a message did not go, as the chat ended with the Core away.
 const NOT_GIVEN: &str = "The chat ended before the Helper had it.";
 /// The one question of a card, by its id.
-const QUESTION: &str = "q1";
+pub(crate) const QUESTION: &str = "q1";
 /// What is remembered of an item that was taken away.
 const GONE: u64 = 0;
 
@@ -104,8 +104,36 @@ fn removed(turn: &Turn) -> bool {
     turn.state == State::Cancelled && turn.answer == consult::REMOVED
 }
 
+/// What the person's answer to a question of a Helper's says, in its own
+/// chat or in that of the agent that began it: none where they passed the
+/// question over.
+pub(crate) fn told(answer: &J) -> Result<Option<String>, String> {
+    let given: Vec<&str> = answer.get("answers").map_or(&[][..], |answers| answers.arr(QUESTION)).iter().filter_map(J::as_str).chain(answer.str("words")).collect();
+    if given.is_empty() {
+        return Ok(None);
+    }
+    let text = given.into_iter().map(str::trim).filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n\n");
+    match text.len() {
+        0 => Err("Write an answer.".into()),
+        long if long > consult::QUESTION => Err(TOO_LONG.into()),
+        _ => Ok(Some(text)),
+    }
+}
+
+/// The card of what the Helper called `name` asks, in the chat whose agent
+/// began it: its one question is with that name, or under it where it begins
+/// as a list or anything else that has a line of its own.
+pub(crate) fn asks(name: &str, says: &str) -> J {
+    let first = says.split_whitespace().next().unwrap_or_default();
+    let numbered = first.strip_suffix(['.', ')']).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let marked = matches!(first, "-" | "*" | "+") || first.starts_with(['>', '|']) || first.starts_with("```") || first.starts_with("~~~") || !first.is_empty() && first.bytes().all(|b| b == b'#');
+    let title = if numbered || marked { format!("{name} asks:\n\n{says}") } else { format!("{name} asks: {says}") };
+    let question = J::obj().with("id", QUESTION).with("title", title.as_str()).with("own", true).with("choices", J::Arr(Vec::new()));
+    J::obj().with("kind", "ask").with("of", "choose").with("title", title).with("questions", J::Arr(vec![question]))
+}
+
 /// What the Core says no with, as the person reads it.
-fn said(reason: String) -> String {
+pub(crate) fn said(reason: String) -> String {
     match reason.as_str() {
         "this message is no longer queued" => "It is not waiting any more.".into(),
         "that question is no longer waiting for input" | "that turn has already ended" => "It was answered already.".into(),
@@ -517,18 +545,10 @@ impl Driver for Helper {
 
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let asked = ask.str("id").and_then(|id| id.strip_prefix("q-")).ok_or("There is no such question.")?.to_owned();
-        let given: Vec<&str> = answer.get("answers").map_or(&[][..], |answers| answers.arr(QUESTION)).iter().filter_map(J::as_str).chain(answer.str("words")).collect();
         // Passed over, with nothing to go on to: the turn ends with it.
-        if given.is_empty() {
+        let Some(text) = told(answer)? else {
             return self.asked(Call::Cancel { parent: 0, id: asked, queued_only: false }).map(|()| false);
-        }
-        let text = given.into_iter().map(str::trim).filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n\n");
-        if text.is_empty() {
-            return Err("Write an answer.".into());
-        }
-        if text.len() > consult::QUESTION {
-            return Err(TOO_LONG.into());
-        }
+        };
         // Before the record is read again, which tells the card with it.
         self.answers.insert(asked.clone(), answer.clone());
         let done = self.asked(Call::Reply { parent: 0, id: asked.clone(), text, key: answer.str("key").unwrap_or_default().to_owned() });
@@ -894,5 +914,18 @@ mod tests {
         assert_eq!(of("agy", "").0, told("antigravity", "Antigravity", "", false).0);
         // A program of the person's own keeps no promise of Moonship's.
         assert_eq!(of("reviewer", ""), told("reviewer", "reviewer", "reviewer", true));
+    }
+
+    /// With the name of whoever asks it, and the marks of a list, a heading
+    /// or a block of code where they begin a line.
+    #[test]
+    fn what_a_helper_asks_is_told_with_its_name() {
+        let title = |says: &str| asks("Codex", says).str("title").unwrap().to_owned();
+        for says in ["Which colour?", "**Which** colour?", "`draw.rs` or `view.rs`?", "2 or 3 rows?", "3.5 or 4?", "-1 or 1?"] {
+            assert_eq!(title(says), format!("Codex asks: {says}"));
+        }
+        for says in ["- Blue\n- Red", "1. Blue\n2. Red", "## Which colour?", "> Blue\n\nIs that it?", "```\ncargo test\n```\nor not?", "| a |\n|---|"] {
+            assert_eq!(title(says), format!("Codex asks:\n\n{says}"));
+        }
     }
 }

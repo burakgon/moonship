@@ -2564,3 +2564,6 @@
 "Asks for %@" = "%@ istiyor";
 "Waits for you: %@" = "Sizi bekliyor: %@";
 "Claude Code could not check what this would delete, so it was refused, as your settings say." = "Claude Code bunun neyi sileceğini denetleyemedi, bu yüzden ayarlarınıza göre reddedildi.";
+"%1$@ asks: %2$@" = "%1$@ soruyor: %2$@";
+"%@ asks:" = "%@ soruyor:";
+"A Helper" = "Bir yardımcı";
