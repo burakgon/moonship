@@ -270,6 +270,10 @@ impl<'a> Builder<'a> {
         let steps = told("steps").map_or_else(|| parts.iter().map(steps_of).sum(), |n| n as usize);
         let failed = told("failed").or_else(|| parts.iter().map(|part| part.num("failed")).sum()).map_or(self.wrong.len(), |n| n as usize);
         let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label } + &of_wrong(failed);
+        // It ended well, and nothing came: not a word, nor a step. A command of
+        // the agent's own says what it has to say elsewhere.
+        let empty = end == "done" && !on && !lacks && steps == 0 && own.iter().any(|item| item.kind == "user") && own.iter().all(|item| item.kind == "user" && !item.str("text").trim_start().starts_with('/') || item.kind == "thought" || item.kind == "text" && !says(item));
+        let label = if empty { "No answer came".to_owned() } else { label };
         let messages = known.shows == Steps::Messages;
         // Folded: what the person said into it and the answer to that, its
         // last words, and what asks for a hand; where what worked is hidden,
@@ -294,7 +298,7 @@ impl<'a> Builder<'a> {
         // only compacted, whose note stays in sight; one that was stopped,
         // failed or was lost says so, steps or not. Where only messages show,
         // a turn that went well has no line.
-        let hidden = end == "done" && (messages || idle && !on);
+        let hidden = end == "done" && !empty && (messages || idle && !on);
         // What the turn left running in the background is in sight until it
         // ends, and what went wrong after its last words.
         let beside = if messages { HashSet::new() } else { agents::stay(&own) };

@@ -21,6 +21,9 @@ const APART: f64 = 18.;
 pub const UNREAD: &str = "Waiting to be read";
 const STOPPED: &str = "Not read before you stopped it.";
 
+/// Leads to the scheduled task that sent a message.
+pub const TASK: &str = "open-task";
+
 #[derive(Debug, Clone)]
 pub struct Below {
     /// What it is of, as the seam calls it: `held`, `unsent` or `unread`.
@@ -60,6 +63,8 @@ impl Below {
                 let stopped = item.turn.as_deref().and_then(|turn| c.get(turn)).is_some_and(|turn| turn.str("end") == "stopped");
                 Below { of: "unread", why: laid(if stopped { STOPPED } else { UNREAD }), ..plain }
             }
+            // One a scheduled task sent leads to it (0.53).
+            "sent" if item.j.get("task").and_then(|task| task.str("id")).is_some() => Below { of: "task", buttons: vec![(Act::Note(id(), TASK.into()), "Open Task")], ..plain },
             _ => return None,
         };
         below.apart = below.wide() > room;

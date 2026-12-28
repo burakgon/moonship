@@ -9,7 +9,7 @@ mod output;
 mod stretch;
 mod turn;
 
-pub use agents::{halts, is_agent, task};
+pub use agents::{halts, is_agent, member, task};
 pub use output::{Tops, as_run, in_box, lacks, rows_of, said};
 pub use stretch::{Joined, lines_near, row_of};
 pub use turn::together;
@@ -346,7 +346,16 @@ pub(super) fn line(item: &Item) -> &str {
 /// "+42" and "−7", and whether it says what came: the lines of a change, each
 /// side where it is not nought, as Changes says them.
 pub fn counted(add: u64, del: u64) -> Vec<(String, bool)> {
-    [(add, '+', true), (del, '−', false)].into_iter().filter(|(lines, ..)| *lines > 0).map(|(lines, sign, came)| (format!("{sign}{lines}"), came)).collect()
+    [(add, '+', true), (del, '−', false)].into_iter().filter(|(lines, ..)| *lines > 0).map(|(lines, sign, came)| (format!("{sign}{}", of_lines(lines)), came)).collect()
+}
+
+/// So many lines, short where a lock file or written code changed: "48k".
+fn of_lines(n: u64) -> String {
+    match n {
+        0..10_000 => n.to_string(),
+        10_000..1_000_000 => format!("{}k", n / 1000),
+        _ => format!("{}.{}M", n / 1_000_000, n % 1_000_000 / 100_000),
+    }
 }
 
 /// How many files a turn changed, in words.
@@ -1180,6 +1189,8 @@ impl<'a> Builder<'a> {
             (Bubble | Below, Fold) => 16.,
             (_, Fold) => 8.,
             (Bubble | Below, Text) => 16.,
+            // Several sent one after the other are one group.
+            (Bubble, By | Bubble | Files) => 8.,
             (Text, Text) => 10.,
             (_, Text) => 8.,
             (Bubble | Below, Step) => 14.,
@@ -1521,9 +1532,12 @@ impl<'a> Builder<'a> {
                 let laid = self.laid(item, 0, Lay::Said(most));
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 // A long message of one's own folds, with Show All.
-                let long = laid.folds(LONG_SAID, FOLDED_SAID);
+                // What a scheduled task says is known: its first lines stand
+                // for it (0.53).
+                let (most_high, folded) = if item.j.get("task").is_some() { (CARD_LONG, CARD_FOLDED) } else { (LONG_SAID, FOLDED_SAID) };
+                let long = laid.folds(most_high, folded);
                 let whole = self.opened.whole.contains(&item.id);
-                let high = if long && !whole { FOLDED_SAID } else { laid.height };
+                let high = if long && !whole { folded } else { laid.height };
                 // What can be done with it stands at its left.
                 let actions = under::beside(&under::actions(self.c, item, Under::Said), width - bubble - under::ASIDE);
                 self.push(item, 0, Kind::Bubble, high + 18., width - bubble, bubble, Body::Bubble { laid, actions }, None);
@@ -1788,10 +1802,10 @@ impl<'a> Builder<'a> {
         let mut right = vec![];
         if let (Some(add), del) = (j.num("add"), j.num("del")) {
             if add > 0. || del.is_none_or(|d| d == 0.) {
-                right.push((format!("+{add}"), Ink::Green));
+                right.push((format!("+{}", of_lines(add.max(0.) as u64)), Ink::Green));
             }
             if let Some(del) = del.filter(|d| *d > 0.) {
-                right.push((format!("−{del}"), Ink::Red));
+                right.push((format!("−{}", of_lines(del as u64)), Ink::Red));
             }
         }
         let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
@@ -1910,7 +1924,7 @@ impl<'a> Builder<'a> {
             for kid in kids {
                 self.item(kid, depth + 1);
             }
-            if talks {
+            if talks && !page {
                 let left = indent + 25.;
                 self.push(item, 21, Kind::Fold, 28., left, width - left, Body::Fold { label: "Open Conversation".into(), open: false, warn: false }, Some(Act::Aside(item.id.clone())));
             }

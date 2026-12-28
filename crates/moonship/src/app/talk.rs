@@ -986,7 +986,7 @@ impl Talks {
                     let dock = dock.filter(|d| *d != composer::Press::Field);
                     let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
                     let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { talk.card_tip(m.x, m.y).or_else(|| thing.map(|thing| thing.whole).filter(|whole| !whole.is_empty())) };
-                    if talk.hover != lit || talk.dock_hover != dock || talk.panel_tip != panel_tip {
+                    if talk.hover != lit || talk.dock_hover != dock || talk.panel_tip != panel_tip || talk.over != over {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
                             _ if panel_tip.is_some() => panel_tip.clone(),
@@ -1035,6 +1035,8 @@ impl Talks {
                             (Some(composer::Press::Unfile(_)), _) => Some("Remove this file".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some(talk.sends_all().to_owned()),
                             (Some(composer::Press::Aloud(bar)), _) => talk.read_tip(*bar),
+                            // A step that opens nothing says when it was, too.
+                            (None, None) => over.as_ref().and_then(|id| talk.tip_of_step(id)),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;

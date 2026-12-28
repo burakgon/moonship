@@ -575,6 +575,10 @@ pub struct Talk {
 /// The action of a card or a note that the window does itself: it shows the
 /// Terminal.
 pub(super) const TERMINAL: &str = "terminal";
+/// What a step's line has more letters than may be cut in it, and how many of
+/// them its tip has at most.
+const LONG_LINE: usize = 40;
+const LONGEST_LINE: usize = 400;
 /// That of a note about a file that was not copied: once more (0.50).
 pub(super) const COPY_AGAIN: &str = "copy-again";
 
@@ -654,13 +658,13 @@ pub enum Want {
     /// turn that failed for it, by its item, goes on; and another agent or
     /// account is chosen to go on with that conversation (0.51).
     Login(u32, String),
+    /// The agent of the chat of this Terminal is too old for it: it is to be
+    /// updated (0.53).
+    Update(u32),
     Another(u32),
     /// The conversation of a Terminal is put away in the list for so many
     /// seconds, until its plan starts anew (0.51).
     Snooze(u32, u64),
-    /// The agent of the chat of this Terminal is too old for it: it is to be
-    /// updated (0.53).
-    Update(u32),
     /// A file of this computer outside the chat's folder, to read as text
     /// (0.29, parity).
     Text(String),
@@ -699,16 +703,16 @@ pub enum Want {
     /// A page an agent drew into its answer in the chat of a Terminal, to be
     /// opened large.
     Page(u32, Box<super::visual::Whole>),
-    /// What reads aloud is to do so another way, or from somewhere else
-    /// (0.52).
-    Aloud(super::aloud::Asks),
-    /// What one that goes on elsewhere asks (0.52).
     /// The scheduled task that sent a message, by its id; and a page of
     /// Moonship's browser a step worked with, by its number (0.53).
     Task(String),
     ShowPage(u32),
     /// What came of saving a plan in the project (0.53).
     PlanFile(u32, super::under::PlanFile),
+    /// What reads aloud is to do so another way, or from somewhere else
+    /// (0.52).
+    Aloud(super::aloud::Asks),
+    /// What one that goes on elsewhere asks (0.52).
     Carried(super::carried::Ask),
     /// The press the window is at is for the page that stands in this place.
     PressPage(u32),
@@ -1788,6 +1792,17 @@ impl Talk {
 
     /// The folder that was made in a turn, by its whole path.
     fn made_in(&self, turn: &str) -> Option<String> {
+    /// When a step was, and all of its line where that may be cut (0.53).
+    pub fn tip_of_step(&self, id: &str) -> Option<String> {
+        let item = self.conv.get(id).filter(|item| item.kind == "step")?;
+        let when = item.j.num("when").and_then(|at| super::under::when(at, crate::chat::js::now_ms(), crate::sys::utc_offset((at / 1000.) as u64)));
+        // A command stands whole where it is opened.
+        let what = Some(feed::copied(item)).filter(|what| item.str("verb") != "run" && what.chars().count() > LONG_LINE);
+        let what = what.map(|what| what.lines().next().unwrap_or_default().chars().take(LONGEST_LINE).collect::<String>());
+        let said: Vec<String> = when.into_iter().chain(what).collect();
+        (!said.is_empty()).then(|| said.join(" · "))
+    }
+
         Some(self.conv.get(turn)?.made()?.folder)
     }
 
@@ -1889,6 +1904,10 @@ impl Talk {
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) if self.press_news(id, action) => {}
                     // What was not copied is brought once more, from here.
+                    Act::Note(id, action) if action == super::below::TASK => {
+                        let task = self.conv.get(id).and_then(|item| item.j.get("task")?.str("id").map(str::to_owned));
+                        self.wants.extend(task.map(Want::Task));
+                    }
                     Act::Note(id, action) if action == COPY_AGAIN => {
                         self.bring_again(id);
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
