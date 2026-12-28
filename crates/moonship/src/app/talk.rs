@@ -42,6 +42,7 @@ mod growing;
 mod helpers;
 mod html;
 mod in_front;
+mod in_place;
 mod in_turn;
 mod landed;
 mod leads;
@@ -968,10 +969,11 @@ impl Talks {
                         (None, Some(Hit::Plan(plan_notes::Spot::Card(_, Press::Body)))) => if talk.note_field_at(m.x, m.y) { Pointer::Text } else { Pointer::Arrow },
                         (None, Some(Hit::Act(_) | Hit::Link(_) | Hit::File(..) | Hit::Copy(_) | Hit::Picture(..) | Hit::Drawing(..) | Hit::Part(..) | Hit::Jump | Hit::Read(_) | Hit::Plan(_))) => Pointer::Link,
                         (None, Some(Hit::Page(_, page))) => if talk.page_opens(&page.file) { Pointer::Link } else { Pointer::Arrow },
+                        (None, Some(Hit::Web(id, page))) => if talk.page_ended(id, page) { Pointer::Link } else { Pointer::Arrow },
                         (None, Some(Hit::Text(_))) => Pointer::Text,
                         (None, None) => Pointer::Arrow,
                     });
-                    let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
+                    let lit = hit.filter(|h| !matches!(h, Hit::Text(_)) && !matches!(h, Hit::Web(id, page) if !talk.page_ended(id, page)));
                     let dock = dock.filter(|d| *d != composer::Press::Field);
                     let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
                     let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { talk.card_tip(m.x, m.y).or_else(|| thing.map(|thing| thing.whole).filter(|whole| !whole.is_empty())) };

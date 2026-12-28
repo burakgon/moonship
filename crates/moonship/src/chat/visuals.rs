@@ -23,6 +23,8 @@ mod document;
 mod markup;
 mod pictures;
 
+pub use document::{first, is_place};
+
 use super::asked::Later;
 use super::journal::SoFar;
 use super::js::J;

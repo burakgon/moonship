@@ -29,6 +29,9 @@ use linux as system;
 mod mac;
 #[cfg(target_os = "macos")]
 use mac as system;
+#[cfg(target_os = "macos")]
+#[path = "windows/web.rs"]
+mod web;
 
 const CASES: &[(&str, fn())] = &[
     ("two_windows_each_hear_their_own_events", two_windows_each_hear_their_own_events),
@@ -47,6 +50,12 @@ const CASES: &[(&str, fn())] = &[
     #[cfg(target_os = "linux")]
     ("each_window_keeps_its_size_under_its_name", each_window_keeps_its_size_under_its_name),
 ];
+
+/// The pages in a window: only the Mac has a web view for them.
+#[cfg(target_os = "macos")]
+const PAGES: &[(&str, fn())] = web::CASES;
+#[cfg(target_os = "linux")]
+const PAGES: &[(&str, fn())] = &[];
 
 /// Those that show their windows or write on the clipboard: they are left
 /// out where somebody may be at work.
@@ -633,7 +642,7 @@ impl Asked {
 
 fn main() {
     let asked = Asked::new(std::env::args().skip(1));
-    let all: Vec<_> = CASES.iter().chain(system::CASES).map(|case| (case, false)).chain(SHOWN.iter().map(|case| (case, true))).collect();
+    let all: Vec<_> = CASES.iter().chain(system::CASES).chain(PAGES).map(|case| (case, false)).chain(SHOWN.iter().map(|case| (case, true))).collect();
     let count = all.len();
     let chosen: Vec<_> = all.into_iter().filter(|((name, _), shown)| asked.wants(name) && (*shown || !asked.only_ignored)).collect();
     if asked.list {

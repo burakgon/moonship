@@ -48,6 +48,7 @@ impl Talk {
         if let Some(from) = from {
             self.messages.let_go(&self.conv, from);
             self.conv.let_go(from);
+            self.pages.places.keep(&self.conv);
         }
         self.kept = self.conv.items.len();
     }
@@ -70,6 +71,7 @@ impl Talk {
         self.keeps_from(from);
         (self.built, self.cache) = (None, Default::default());
         self.pictures.rests();
+        self.pages.places.rests();
         if self.composer.menu.is_none() {
             self.files = None;
         }

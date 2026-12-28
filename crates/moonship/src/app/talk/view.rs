@@ -267,8 +267,10 @@ pub enum Hit {
     Drawing(String, super::drawing::Press),
     /// A part of an item's text, as the head of a block of code has it.
     Part(String, super::parts::Press),
-    /// A page an item shows.
+    /// A page an item shows, by its card or its title; and one that stands
+    /// there itself.
     Page(String, super::visual::Shown),
+    Web(String, super::visual::Shown),
     Jump,
     Text(Point),
     /// A part of the head, the rail, the strip or the card about the
@@ -680,6 +682,8 @@ pub enum Want {
     Aloud(super::aloud::Asks),
     /// What one that goes on elsewhere asks (0.51).
     Carried(super::carried::Ask),
+    /// The press the window is at is for the page that stands in this place.
+    PressPage(u32),
 }
 
 impl Talk {
@@ -1100,7 +1104,7 @@ impl Talk {
             self.missing = Default::default();
             self.earlier.anew();
             self.paths = Default::default();
-            self.pages = Default::default();
+            self.pages.renew(changed.other);
             self.messages = Default::default();
             self.find.iter_mut().for_each(super::find::Find::renew);
             self.asked.retain(|(_, request)| !matches!(request.str("do"), Some("picture" | "paths" | "visual" | "find")));
@@ -1171,11 +1175,12 @@ impl Talk {
                     let held = super::messages::held(&self.conv, &built);
                     self.messages.renew(&self.conv, held);
                     self.built = Some((key, built));
+                    let sight = self.place.holds_sight();
                     if let Some((was, mut before)) = before {
                         let chosen = self.chosen_rows(&before.rows, 0);
                         self.keep_place(&mut before, (was.2, was.3) == (key.2, key.3));
                         // One drawn may lie over what is read, in the same row.
-                        if !self.follow && was.5 != key.5 {
+                        if !self.follow && (was.5 != key.5 || sight) {
                             self.keep_in_sight(top, &before.rows);
                         }
                         self.carry_chosen(0, chosen);
@@ -1903,6 +1908,7 @@ impl Talk {
             Hit::Drawing(id, press) => self.drawing_pressed(id, press),
             Hit::Part(id, press) => self.part_pressed(id, press),
             Hit::Page(id, page) => self.open_drawn(id, page),
+            Hit::Web(id, page) => self.page_again(id, page),
             Hit::Jump => self.follow_end(),
             Hit::Read(spot) => self.read_press(spot),
             Hit::Plan(spot) => self.note_press(spot),
@@ -1935,6 +1941,11 @@ impl Talk {
             Some(Hit::Plan(super::plan_notes::Spot::Line(plan, from, to))) => {
                 self.pressed = None;
                 self.begin_lines(&plan, from, to);
+            }
+            // The page has it from here on, until the button is up.
+            Some(Hit::Web(id, page)) if let Some(spot) = self.page_pressed(&id, &page) => {
+                self.pressed = None;
+                self.wants.push(Want::PressPage(spot));
             }
             other => {
                 // The second press of a double click on a pull request's line
@@ -2174,9 +2185,17 @@ impl Talk {
             return;
         }
         self.earlier_stands();
-        let (height, end) = self.settle(frame);
+        let (mut height, mut end) = self.settle(frame);
+        // Pages that came or grew bring others near, which may be here too.
+        for _ in 0..3 {
+            if !self.pages_stand(frame) {
+                break;
+            }
+            (height, end) = self.settle(frame);
+        }
         self.draw_near(frame, t);
         let origin = self.origin(frame, height);
+        self.pages_wanted(frame, origin);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let column_x = frame.column.x;
@@ -2228,6 +2247,7 @@ impl Talk {
                     Some(Hit::Page(_, page)) => Some(&page.file),
                     _ => None,
                 },
+                stopped: if let Some(Hit::Web(id, page)) = &hover { Some(page.at).filter(|_| *id == row.id) } else { None },
                 over: newest == Some(k) || self.over.as_deref() == Some(row.id.as_str()) || copied == Some(row.id.as_str()),
                 copied,
                 lost: self.lost.is_some(),
@@ -2925,8 +2945,8 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
                 return Some(Hit::File(path, line));
             }
         }
-        if let Some(page) = super::visual::at(laid, tx, ty) {
-            return Some(Hit::Page(row.id.clone(), page));
+        if let Some(page) = super::visual::at(laid, &row.id, tx, ty) {
+            return Some(page);
         }
         if let Some(formula) = laid.drawings.copy_at(tx, ty) {
             return Some(Hit::Copy(formula.clone()));
@@ -2988,6 +3008,8 @@ struct Near<'s> {
     /// When what the row says was said.
     said: Option<f64>,
     pages: &'s super::visual::Pages,
+    /// The page that stopped, by where the row's text names it.
+    stopped: Option<usize>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3104,7 +3126,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             light(p);
             text::paint(laid, p, t, x, y, inner, hover, pans);
-            super::visual::paint(laid, near.pages, near.code, p, t, (x, y), inner);
+            super::visual::paint(laid, (&row.id, near.pages), (near.code, near.stopped), p, t, (x, y), inner);
             if near.over {
                 laid.drawings.paint_copies(p, t, x, y, hover);
             }
@@ -3119,7 +3141,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             selected(laid, k, selection, p, t, x, y, scale);
             light(p);
             text::paint(laid, p, t, x, y, clip, hover, pans);
-            super::visual::paint(laid, near.pages, near.code, p, t, (x, y), clip);
+            super::visual::paint(laid, (&row.id, near.pages), (near.code, near.stopped), p, t, (x, y), clip);
             if near.over {
                 laid.drawings.paint_copies(p, t, x, y, hover);
             }
@@ -3836,7 +3858,7 @@ mod tests {
             copies[usize::from(copy.is_some())] += 1;
             let all = Rect { x: 0, y: 0, width: 2000, height: 2000 };
             let frame = Frame { area: all, room: all, head: Rect::default(), column: all, feed: all, dock: all, strip: Rect::default(), scale: 1., window: 1., line: false };
-            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None, pages: &super::super::visual::Pages::default() };
+            let near = Near { lit: false, act: None, code: None, over: false, copied: None, lost: false, now: 0., said: None, pages: &super::super::visual::Pages::default(), stopped: None };
             // One with nothing to open has no arrow.
             for act in [Some(Act::Turn("t".into())), None] {
                 let mut marks = Vec::new();

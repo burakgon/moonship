@@ -1,11 +1,17 @@
-//! A page an agent drew into its answer, opened large: a file of this
-//! computer's own, for its owner alone, whichever computer the page is of.
-//! It opens in Moonship's browser beside its chat, or in the person's own
-//! where none is installed here. Of all files Moonship's browser opens these
-//! alone, and only as this window has it open one.
+//! A page an agent drew into its answer, in the window. Where the system
+//! draws it in its place, the window has the pages that are open (`webs.rs`)
+//! and gives them what is theirs of the pointer and the keys.
+//!
+//! Opened large it is a file of this computer's own, for its owner alone,
+//! whichever computer the page is of. It opens in Moonship's browser beside
+//! its chat, or in the person's own where none is installed here. Of all
+//! files Moonship's browser opens these alone, and only as this window has it
+//! open one.
 use super::*;
 use crate::app::talk::visual::Whole;
+use crate::app::webs::Asks;
 use crate::chat::visuals::{colours, large};
+use desktop::window::Web;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -80,6 +86,76 @@ impl Viewer {
         if let Err(why) = opened {
             self.toast_failed(view, format!("Cannot open the page: {why}"));
         }
+    }
+
+    /// Takes from an event what is of the pages that stand in the chats, and
+    /// gives what is left of it for all else.
+    pub(super) fn over_drawn(&mut self, view: View, event: Event) -> Option<Event> {
+        match &event {
+            // The pointer over a page is the page's: it left everything else.
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Moved => {
+                if let Some(came) = self.webs.enters(mouse.x, mouse.y) {
+                    self.hold_list(view, &event);
+                    return came.then_some(Event::Left);
+                }
+            }
+            Event::Scroll(scroll) if scroll.dx != 0.0 || scroll.dy != 0.0 => self.webs.scrolled(),
+            Event::Wake => self.webs.tick(view),
+            // While a page has the keys Select All selects all of it. What any
+            // other command does is the window's, and so are the keys then.
+            Event::Command(number) if self.webs.has_keys() => {
+                if Command::numbered(*number) == Some(Command::SelectAll) {
+                    self.webs.select_all();
+                    return None;
+                }
+                self.webs.gives_keys(view);
+            }
+            _ => {}
+        }
+        Some(event)
+    }
+
+    /// Takes in what a page that stands in a chat tells.
+    pub(super) fn drawn_tells(&mut self, view: View, page: u32, tells: Web) {
+        match self.webs.told(view, page, tells) {
+            Some(Asks::Link(terminal, url)) => self.open_link(view, Some(terminal), &url),
+            // As a press beside it has it in front.
+            Some(Asks::Front(terminal)) if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) => self.look_at(view, terminal),
+            Some(Asks::Front(_)) | None => {}
+        }
+    }
+
+    /// Hands the press a chat got on to the page it was on.
+    pub(super) fn press_drawn(&mut self, view: View, spot: u32) {
+        if self.webs.press(view, spot) {
+            // Where the button comes up only the page hears of it.
+            self.talks.let_go();
+        }
+    }
+
+    /// `web WORDS`: who draws the pages in the chats, which with `--control`
+    /// nobody does until then. `on` has something stand in for them that
+    /// gives a picture where it is asked for one, `real` the system, `off`
+    /// nobody. What a page tells is told by its number: `says N JSON` as the
+    /// script beside it, `loaded N`, `ended N`, `keys N on|off`. `told N` says
+    /// what it was told.
+    pub(super) fn obey_drawn(&mut self, view: View, words: &[&str]) -> Result<String, String> {
+        let number = |word: &str| word.parse::<u32>().map_err(|_| format!("not a page: {word}"));
+        let (page, tells) = match words {
+            [who @ ("on" | "real" | "off")] => {
+                self.webs.drawn_by(who)?;
+                view.request_frame();
+                return Ok(String::new());
+            }
+            ["told", page] => return self.webs.acts(number(page)?).ok_or_else(|| format!("no page {page}")),
+            ["says", page, said @ ..] => (number(page)?, Web::Said(said.join(" "))),
+            ["loaded", page] => (number(page)?, Web::Loaded),
+            ["ended", page] => (number(page)?, Web::Ended),
+            ["keys", page, has @ ("on" | "off")] => (number(page)?, Web::Keys(*has == "on")),
+            _ => return Err(format!("no such thing of a page: {}", words.join(" "))),
+        };
+        self.event(view, Event::Web { page, tells });
+        Ok(String::new())
     }
 }
 

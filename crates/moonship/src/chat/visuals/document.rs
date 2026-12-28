@@ -26,6 +26,11 @@ fn policy(sealed: bool, runs: bool) -> String {
     )
 }
 
+/// Whether `host` is one of the six places a page may take something from.
+pub fn is_place(host: &str) -> bool {
+    PLACES.split(' ').filter_map(|place| place.strip_prefix("https://")).any(|place| place.eq_ignore_ascii_case(host))
+}
+
 /// The page's own words stand on the ground of the conversation, as its
 /// answers do.
 const BASE: &str = "html{background:var(--background);color:var(--foreground);font:14px/1.5 var(--font-sans);-webkit-text-size-adjust:100%}body{margin:0}code,pre,kbd,samp{font-family:var(--font-mono)}";
@@ -37,6 +42,12 @@ const BASE: &str = "html{background:var(--background);color:var(--foreground);fo
 /// it says the first line in every frame, before what is in it.
 const FIRST: &str = r#"for(const name of["RTCPeerConnection","webkitRTCPeerConnection"])try{Object.defineProperty(window,name,{value:undefined})}catch{}
 for(const name of["localStorage","sessionStorage"])try{const kept=new Map,does={getItem:key=>kept.get(`${key}`)??null,setItem:(key,value)=>void kept.set(`${key}`,`${value}`),removeItem:key=>void kept.delete(`${key}`),clear:()=>kept.clear(),key:at=>[...kept.keys()][at]??null};Object.defineProperty(window,name,{configurable:true,value:new Proxy(does,{get:(_,key)=>key==="length"?kept.size:Object.hasOwn(does,key)?does[key]:kept.get(key),set:(_,key,value)=>(kept.set(key,`${value}`),true),has:(_,key)=>key==="length"||Object.hasOwn(does,key)||kept.has(key),deleteProperty:(_,key)=>(kept.delete(key),true),ownKeys:()=>[...kept.keys()],getOwnPropertyDescriptor:(_,key)=>kept.has(key)?{value:kept.get(key),writable:true,enumerable:true,configurable:true}:undefined})})}catch{}"#;
+
+/// The first line of that: what whoever draws a page says in every frame of
+/// it, before what is in it.
+pub fn first() -> &'static str {
+    FIRST.split_once('\n').map_or(FIRST, |(first, _)| first)
+}
 
 /// Whether a script of `page` runs where it is drawn: it has one, and no
 /// picture of this computer. Where this says no, its policy lets none run,
@@ -165,6 +176,17 @@ mod tests {
     /// What each part of a policy lets in.
     fn lets(document: &str, part: &str) -> String {
         policy_of(document).split("; ").find_map(|one| one.strip_prefix(&format!("{part} "))).unwrap_or_else(|| panic!("no {part}")).to_owned()
+    }
+
+    #[test]
+    fn whoever_draws_a_page_knows_its_places_and_what_is_said_first() {
+        for place in ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "esm.sh", "fonts.googleapis.com", "FONTS.gstatic.com"] {
+            assert!(is_place(place), "{place}");
+        }
+        for other in ["", "jsdelivr.net", "cdn.jsdelivr.net.orbit.example", "https://unpkg.com", "localhost", "127.0.0.1"] {
+            assert!(!is_place(other), "{other}");
+        }
+        assert!(first().contains("webkitRTCPeerConnection") && !first().contains("localStorage") && !first().contains('\n'));
     }
 
     #[test]

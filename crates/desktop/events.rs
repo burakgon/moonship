@@ -112,6 +112,11 @@ pub enum Event {
         id: u32,
         action: u32,
     },
+    /// What a page that is drawn in the view itself tells, by its number.
+    Web {
+        page: u32,
+        tells: Web,
+    },
     Key(Key),
     /// Text an input method commits outside a key press, as when a
     /// candidate is clicked, or the emoji picker's.
@@ -196,6 +201,36 @@ pub enum Event {
     /// The window entered or left native full screen, where its title bar
     /// and traffic lights hide.
     FullScreen(bool),
+}
+
+/// What a page that is drawn in the view itself tells.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Web {
+    /// What the script beside the page says.
+    Said(String),
+    /// All it is made of is there, or did not come.
+    Loaded,
+    /// How it looks, as it was asked: none where the system made no picture.
+    Picture(Option<WebPicture>),
+    /// It got the keys, or gave them away.
+    Keys(bool),
+    /// The process that drew it ended.
+    Ended,
+}
+
+/// How a page looks: red, green, blue and alpha, the colors multiplied by
+/// alpha, rows top to bottom.
+#[derive(Clone, PartialEq)]
+pub struct WebPicture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for WebPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WebPicture({} by {})", self.width, self.height)
+    }
 }
 
 /// What was dropped on the view: a file, by its path, or text.

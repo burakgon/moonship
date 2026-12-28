@@ -40,6 +40,7 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> Sel;
     fn sel_getName(sel: Sel) -> *const c_char;
     fn objc_msgSend();
+    fn objc_msgSendSuper();
     fn class_getInstanceMethod(class: Id, name: Sel) -> *const c_void;
     fn class_getClassMethod(class: Id, name: Sel) -> *const c_void;
     fn method_getTypeEncoding(method: *const c_void) -> *const c_char;
@@ -152,23 +153,36 @@ encode! {
 /// The arguments of a message, as a tuple.
 ///
 /// # Safety
-/// `send` must call `objc_msgSend` as a function of exactly these types.
-pub unsafe trait Args {
+/// `send_by` must call the function it is given as one of exactly these
+/// types.
+pub unsafe trait Args: Sized {
     /// The arguments' encodings, in order.
     fn encoding() -> String;
+
+    /// Sends `sel` with these arguments by one of the runtime's functions
+    /// for that, to what this takes as its receiver.
+    ///
+    /// # Safety
+    /// `to` must be what `by` takes, and the method it finds one that takes
+    /// these arguments and returns `R`.
+    unsafe fn send_by<R: Encode>(self, by: unsafe extern "C" fn(), to: *const c_void, sel: Sel) -> R;
 
     /// Sends `sel` to `receiver` with these arguments.
     ///
     /// # Safety
     /// The receiver must respond to `sel` with a method that takes these
     /// arguments and returns `R`.
-    unsafe fn send<R: Encode>(self, receiver: Id, sel: Sel) -> R;
+    unsafe fn send<R: Encode>(self, receiver: Id, sel: Sel) -> R {
+        // SAFETY: objc_msgSend takes the receiver; the caller promises the
+        // method has these types.
+        unsafe { self.send_by(objc_msgSend, receiver.cast_const().cast(), sel) }
+    }
 }
 
 macro_rules! args {
     ($($a:ident),*) => {
-        // SAFETY: `send` calls objc_msgSend with the receiver and selector,
-        // then exactly these arguments.
+        // SAFETY: `send_by` calls the function with the receiver and
+        // selector, then exactly these arguments.
         unsafe impl<$($a: Encode),*> Args for ($($a,)*) {
             fn encoding() -> String {
                 #[allow(unused_mut)]
@@ -178,15 +192,15 @@ macro_rules! args {
             }
 
             #[allow(non_snake_case)]
-            unsafe fn send<R: Encode>(self, receiver: Id, sel: Sel) -> R {
+            unsafe fn send_by<R: Encode>(self, by: unsafe extern "C" fn(), to: *const c_void, sel: Sel) -> R {
                 let ($($a,)*) = self;
-                // SAFETY: objc_msgSend is called as the method itself: the
+                // SAFETY: the function is called as the method itself: the
                 // receiver, the selector, the method's arguments, its result.
                 let send = unsafe {
-                    std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Id, Sel $(, $a)*) -> R>(objc_msgSend)
+                    std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(*const c_void, Sel $(, $a)*) -> R>(by)
                 };
                 // SAFETY: the caller promises the method has these types.
-                unsafe { send(receiver, sel $(, $a)*) }
+                unsafe { send(to, sel $(, $a)*) }
             }
         }
     };
@@ -204,6 +218,26 @@ args!(A, B, C, D, E, F, G, H);
 args!(A, B, C, D, E, F, G, H, I);
 args!(A, B, C, D, E, F, G, H, I, J);
 
+/// What a message goes to that the class above answers: `objc_super`.
+#[repr(C)]
+struct Above {
+    receiver: Id,
+    class: Id,
+}
+
+/// Sends `sel` to `receiver` as `class` answers it, one of the classes above
+/// its own: what `super` is in a method of a class defined here.
+///
+/// # Safety
+/// `class` must be one the receiver is of, and respond to `sel` with a
+/// method that takes these arguments and returns `R`.
+pub unsafe fn send_above<A: Args, R: Encode>(receiver: Id, class: Id, sel: Sel, args: A) -> R {
+    let above = Above { receiver, class };
+    // SAFETY: objc_msgSendSuper takes a pointer to the two, read within the
+    // call; the caller promises the rest.
+    unsafe { args.send_by(objc_msgSendSuper, (&raw const above).cast(), sel) }
+}
+
 /// Where a method is declared.
 #[derive(Clone, Copy, Debug)]
 pub enum Owner {
@@ -213,6 +247,9 @@ pub enum Owner {
     Class(&'static CStr),
     /// An instance method of a protocol: how Metal's objects are known.
     Protocol(&'static CStr),
+    /// The same of a protocol that the runtime knows only where an image
+    /// that is open has a class of it: checked there.
+    Heard(&'static CStr),
     /// An instance method of a class cluster, whose public class leaves its
     /// methods to the private class of its instances: checked on the class
     /// of one that `alloc` and `init` make.
@@ -272,11 +309,11 @@ impl Signature {
                 // SAFETY: a method of a live class.
                 unsafe { method_getTypeEncoding(method) }
             }
-            Owner::Protocol(owner) => {
+            Owner::Protocol(owner) | Owner::Heard(owner) => {
                 // SAFETY: a NUL-terminated name.
                 let protocol = unsafe { objc_getProtocol(owner.as_ptr()) };
                 if protocol.is_null() {
-                    return Err(format!("no protocol {owner:?}"));
+                    return if matches!(self.owner, Owner::Heard(_)) { Ok(()) } else { Err(format!("no protocol {owner:?}")) };
                 }
                 // SAFETY: a live protocol and a selector.
                 let mut method = unsafe { protocol_getMethodDescription(protocol, name, true, true) };

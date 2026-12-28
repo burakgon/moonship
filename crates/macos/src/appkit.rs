@@ -1005,6 +1005,15 @@ impl Space {
 pub struct View(Id);
 
 impl View {
+    /// The view AppKit knows by this address, one of the class defined here.
+    pub(crate) fn of(view: Id) -> View {
+        View(view)
+    }
+
+    pub(crate) fn id(self) -> Id {
+        self.0
+    }
+
     /// Run a browser action on this window's main thread.
     pub fn browser(self, action: &str) -> Result<String, String> {
         crate::browser::call(self.0, action)
@@ -1245,11 +1254,12 @@ impl View {
                 // On a key window, an NSTextInputClient whose
                 // performKeyEquivalent: and menus leave a StandardKeyBinding.dict
                 // Command key gets doCommandBySelector:, never keyDown:.
-                if down && standard_command_binding(key) {
+                let page = crate::web::first(self);
+                if down && page.is_none() && standard_command_binding(key) {
                     do_command(self.0, objc::sel(c"doCommandBySelector:"), objc::sel(c"noop:"));
                     return Ok(true);
                 }
-                message(self.0, event);
+                message(page.unwrap_or(self.0), event);
                 Ok(true)
             }
         });
@@ -2060,7 +2070,7 @@ impl View {
                 if event.is_null() {
                     return Err("no event".to_string());
                 }
-                message(self.0, event);
+                message(crate::web::under(self.0, event).unwrap_or(self.0), event);
                 Ok(())
             })
         }
@@ -2081,7 +2091,7 @@ impl View {
                 if event.is_null() {
                     return Err("no event".to_string());
                 }
-                scroll_wheel_message(self.0, event);
+                scroll_wheel_message(crate::web::under(self.0, event).unwrap_or(self.0), event);
                 Ok(())
             })
         }
@@ -2438,7 +2448,7 @@ fn key_repeats(view: Id) -> bool {
 /// Queues an event, and hands the handler every queued event unless it is
 /// handling one already: then it gets this one when it is done. It gets
 /// none once its window closed, as at one of them.
-fn deliver(view: Id, event: Event) {
+pub(crate) fn deliver(view: Id, event: Event) {
     let state = state_of(view);
     if !state.open.get() {
         return;
@@ -3221,13 +3231,15 @@ extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
     let key = read_key(this, event, KeyKind::Down);
     let (shift, control, option, command) = (modifiers::SHIFT, modifiers::CONTROL, modifiers::OPTION, modifiers::COMMAND);
     let held = key.modifiers & (shift | control | option | command);
+    let every = state_of(this).every_key.get() || state_of(this).held_keys.borrow().contains(&(key.code, held));
     let taken = held & control != 0
         && held & command == 0
         && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
         || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || for_text(&key)
-        || state_of(this).every_key.get()
-        || state_of(this).held_keys.borrow().contains(&(key.code, held));
+        || for_text(&key);
+    // A page in the view that has the keys gets these, as any other the menus
+    // have no use for.
+    let taken = every || taken && crate::web::with_keys(View(this)).is_none();
     if taken {
         key_down(this, sel, event);
     }
@@ -3494,8 +3506,12 @@ extern "C" fn mouse_exited(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Left);
 }
 
-/// A mouse event's fields, as the view's pixels.
+/// A mouse event's fields, as the view's pixels. What comes of a press that
+/// went to a page in the view is the page's.
 fn mouse(view: Id, event: Id, kind: MouseKind) {
+    if crate::web::led(event, kind) {
+        return;
+    }
     let scale = state_of(view).size.get().2;
     // SAFETY: a live mouse event sent to a live view; only presses and
     // releases are asked their clicks.
@@ -3504,7 +3520,7 @@ fn mouse(view: Id, event: Id, kind: MouseKind) {
         let clicks = if matches!(kind, MouseKind::Down | MouseKind::Up) { click_count(event).max(0) as usize } else { 0 };
         Mouse { kind, button: button_number(event).max(0) as usize, x: point.x * scale, y: point.y * scale, modifiers: modifier_flags(event), clicks }
     };
-    deliver(view, Event::Mouse(mouse));
+    crate::web::handling(event, || deliver(view, Event::Mouse(mouse)));
 }
 
 extern "C" fn scroll_wheel(this: Id, _: Sel, event: Id) {

@@ -32,6 +32,9 @@ pub(super) struct Place {
     begins: f64,
     /// The row of what was pressed.
     pressed: Option<Held>,
+    /// The first line in sight stays where it is as something in its text
+    /// becomes higher or lower by itself.
+    sight: bool,
     /// Something was opened or folded: whether the end is followed is seen
     /// once it is known where that is.
     opened: bool,
@@ -102,6 +105,12 @@ impl Place {
     /// Whether what was pressed is to stay where it is.
     pub fn holds(&self) -> bool {
         self.pressed.is_some()
+    }
+
+    /// Whether the first line in sight is, as the rows are laid out this time,
+    /// and nothing that was pressed.
+    pub fn holds_sight(&mut self) -> bool {
+        std::mem::take(&mut self.sight) && !self.holds()
     }
 
     /// For tests: the end is read for a minute.
@@ -234,6 +243,23 @@ impl Talk {
         let line = code::over(laid, -top).and_then(|(_, at)| laid.lines.iter().find(|line| line.y >= at + code::HEAD));
         let line = line.and_then(|line| Some((line.runs.first()?.src, top + line.y)));
         self.place.pressed = Some(Held { id: row.id.clone(), part: row.part, y: row.y + begins, opens: None, line });
+    }
+
+    /// Something in the text of item `id` is laid out anew: the line that was
+    /// written at `src` stays where it is.
+    pub(super) fn hold_line(&mut self, id: &str, src: usize) {
+        let begins = self.place.begins;
+        let Some((_, built)) = &self.built else { return };
+        let line = |row: &Row| laid_of(row)?.lines.iter().find(|line| line.runs.first().is_some_and(|run| run.src == src)).map(|line| (row.part, row.y, row.y + text_top(row) + line.y));
+        let found = built.rows.iter().filter(|row| row.id == id).find_map(line);
+        if let Some((part, y, line)) = found {
+            self.place.pressed = Some(Held { id: id.to_owned(), part, y: y + begins, opens: None, line: Some((src, line + begins)) });
+        }
+    }
+
+    /// The same where nobody is at it: what is read stays where it is.
+    pub(super) fn hold_sight(&mut self) {
+        self.place.sight = true;
     }
 
     /// What stands under the box of step `id` stays where it is, as more of

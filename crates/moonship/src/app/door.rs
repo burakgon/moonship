@@ -4,12 +4,17 @@
 //! is theirs (ADR-0073). Chromium takes a SOCKS proxy for them, which is a
 //! door of this App's, one for each of those computers. The kernel says who
 //! connects, and no program but our own Chromium gets through.
+//!
+//! The pages agents draw into their answers go out by one too, of their own
+//! (`webs.rs`): it leads to the few places those may take a script or a font
+//! from, and to no other place of the web nor to this computer.
 use super::connection::Connection;
 use super::forwards::{Lease, Listener};
 use crate::bridge::preview::{self, Unreached};
+use crate::chat::visuals;
 use crate::sys;
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -110,8 +115,53 @@ fn lead(mut client: TcpStream, lease: &Lease, way: &Way) -> io::Result<()> {
     preview::relay(client, reached.map_err(|_| io::ErrorKind::ConnectionRefused)?, preview::HOLDS)
 }
 
+/// The one way out for the pages agents drew. Whoever finds its port gets
+/// nowhere by it that they do not get to by themselves.
+pub(super) fn for_drawn() -> io::Result<Listener> {
+    Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), MOST, None, |client, _| {
+        let _ = let_out(client, |host, port| visuals::is_place(host) && port == 443);
+    })
+}
+
+/// Connects a page to the place it asks for, where it `may` go there, and
+/// carries both ways from then on.
+fn let_out(mut client: TcpStream, may: impl Fn(&str, u16) -> bool) -> io::Result<()> {
+    client.set_read_timeout(Some(Duration::from_secs(10)))?;
+    client.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let (host, port) = asked(&mut client)?;
+    let place = if may(&host, port) { reach(&host, port).map_err(|_| 4) } else { Err(2) };
+    // How SOCKS says it: done, not allowed, or no such place.
+    client.write_all(&[5, place.as_ref().err().copied().unwrap_or(0), 0, 1, 0, 0, 0, 0, 0, 0])?;
+    let Ok(place) = place else { return Ok(()) };
+    client.set_read_timeout(None)?;
+    client.set_write_timeout(None)?;
+    let (from, to) = (place.try_clone()?, client.try_clone()?);
+    let back = std::thread::Builder::new().name("page-door".into()).spawn(move || carry(from, to))?;
+    carry(client, place);
+    let _ = back.join();
+    Ok(())
+}
+
+/// The first address of `host` that answers.
+fn reach(host: &str, port: u16) -> io::Result<TcpStream> {
+    let mut last = io::ErrorKind::NotFound.into();
+    for address in (host, port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
+            Ok(there) => return Ok(there),
+            Err(why) => last = why,
+        }
+    }
+    Err(last)
+}
+
+/// Carries all that `from` says to `to`, which hears that it was all.
+fn carry(mut from: TcpStream, mut to: TcpStream) {
+    let _ = io::copy(&mut from, &mut to);
+    let _ = to.shutdown(Shutdown::Write);
+}
+
 /// How Chromium greets a proxy that asks for no password: the kernel said who
-/// it is.
+/// it is. WebKit greets one so too.
 const GREETS: [u8; 3] = [5, 1, 0];
 
 /// Whereto a program wants, in the words of SOCKS 5 (RFC 1928): a name is
@@ -200,6 +250,55 @@ mod tests {
             let mut talk = Talk(hello, Vec::new());
             assert!(asked(&mut talk).is_err() && talk.1.is_empty());
         }
+    }
+
+    /// Asks the door at `port` for a place: what it answers, and the way
+    /// there.
+    fn wanted(port: u16, host: &str, at: u16) -> (u8, TcpStream) {
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        client.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+        let name = [&[5, 1, 0, 5, 1, 0, 3, host.len() as u8], host.as_bytes(), &at.to_be_bytes()[..]].concat();
+        client.write_all(&name).unwrap();
+        let mut said = [0; 12];
+        client.read_exact(&mut said).unwrap();
+        assert_eq!((&said[..3], &said[4..]), (&[5, 0, 5][..], &[0, 1, 0, 0, 0, 0, 0, 0][..]));
+        (said[3], client)
+    }
+
+    /// A page an agent drew gets to the places that keep scripts and fonts for
+    /// everybody, and to no other: none of the web, none of this computer.
+    #[test]
+    fn a_page_an_agent_drew_gets_to_no_place_but_the_known_ones() {
+        let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let at = server.local_addr().unwrap().port();
+        let door = for_drawn().unwrap();
+        for (host, port) in [("localhost", at), ("127.0.0.1", at), ("orbit.example", 443), ("cdn.jsdelivr.net", 80), ("cdn.jsdelivr.net.orbit.example", 443)] {
+            assert_eq!(wanted(door.port(), host, port).0, 2, "{host}");
+        }
+        server.set_nonblocking(true).unwrap();
+        assert_eq!(server.accept().map(|_| ()).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        // Where it may go, both say all they have to say.
+        server.set_nonblocking(false).unwrap();
+        let open = Listener::bind((Ipv4Addr::LOCALHOST, 0).into(), 4, None, |client, _| {
+            let _ = let_out(client, |host, _| host == "127.0.0.1");
+        });
+        let open = open.unwrap();
+        let (said, mut client) = wanted(open.port(), "127.0.0.1", at);
+        assert_eq!(said, 0);
+        let (mut there, _) = server.accept().unwrap();
+        there.set_read_timeout(Some(crate::patience::PATIENCE)).unwrap();
+        client.write_all(b"which font?").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut heard = String::new();
+        there.read_to_string(&mut heard).unwrap();
+        there.write_all(b"this one").unwrap();
+        drop(there);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert_eq!((heard.as_str(), answer.as_str()), ("which font?", "this one"));
+        // A place where nobody answers is told as one that is not there.
+        drop(server);
+        assert_eq!(wanted(open.port(), "127.0.0.1", at).0, 4);
     }
 
     #[test]

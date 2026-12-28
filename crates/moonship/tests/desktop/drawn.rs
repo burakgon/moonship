@@ -172,6 +172,84 @@ fn the_line_of_a_page_is_not_seen_while_it_is_written() {
     see(&mut app, " Latency by region | Page | Open\n");
 }
 
+/// Where the window has the page in its place, by a stand-in for the system's
+/// own view: its number, how it stands and who has the keys.
+fn there(app: &mut App) -> Option<(String, String, String)> {
+    let scene = app.scene();
+    let words: Vec<&str> = scene.lines().find_map(|line| line.strip_prefix("drawn-page "))?.split(' ').collect();
+    Some((words[0].to_owned(), words[3].to_owned(), words[8].to_owned()))
+}
+
+#[track_caller]
+fn stands(app: &mut App, how: &str) -> String {
+    until(|| there(app).is_some_and(|(_, stands, _)| stands == how));
+    there(app).unwrap().0
+}
+
+const DRAWN: &str = "talk-drawn x0/latency-7c1e.html";
+
+#[test]
+fn a_page_stands_in_its_answer_as_high_as_it_is_and_has_the_press_on_it() {
+    let host = Client::new();
+    std::fs::write(drawn(&host), "<h1>Latency</h1>").unwrap();
+    play(&host, &said(&[&format!("Where the time goes:\n\n{LINE}\n\nThe north is slowest.")], true));
+    let mut app = open(&host);
+    app.ask("page on");
+    app.ask("web on");
+    see(&mut app, &format!("\n{DRAWN} "));
+    until(|| there(&mut app).is_some());
+    let page = there(&mut app).unwrap().0;
+    app.ask(&format!("web says {page} {{\"high\":240}}"));
+    until(|| app.scene().lines().any(|line| line.starts_with(DRAWN) && line.ends_with(" 240")));
+    // It comes over its picture once it is at rest and there is one.
+    app.ask(&format!("web says {page} {{\"still\":true}}"));
+    stands(&mut app, "over");
+    assert!(app.scene().lines().any(|line| line.starts_with(DRAWN) && line.ends_with(" drawn 240")), "{}", app.scene());
+    app.click(DRAWN);
+    until(|| app.ask(&format!("web told {page}")).contains(r#""presses":1"#));
+    // It has the keys for as long as it says so.
+    app.ask(&format!("web keys {page} on"));
+    until(|| there(&mut app).unwrap().2 == "keys");
+    // Its title opens it large.
+    app.click("talk-page-line x0/latency-7c1e.html");
+    assert_eq!(nth(&mut app, 1).0, "show 1");
+}
+
+#[test]
+fn a_page_that_ends_twice_says_so_and_is_opened_again_by_a_press() {
+    let host = Client::new();
+    std::fs::write(drawn(&host), "<h1>Latency</h1>").unwrap();
+    play(&host, &said(&[LINE], true));
+    let mut app = open(&host);
+    app.ask("web on");
+    until(|| there(&mut app).is_some());
+    let first = there(&mut app).unwrap().0;
+    app.ask(&format!("web ended {first}"));
+    until(|| there(&mut app).is_some_and(|(page, ..)| page != first));
+    let second = there(&mut app).unwrap().0;
+    app.ask(&format!("web ended {second}"));
+    until(|| app.scene().lines().any(|line| line.starts_with(DRAWN) && line.contains(" stopped ")));
+    assert!(there(&mut app).is_none(), "{}", app.scene());
+    app.click(DRAWN);
+    until(|| there(&mut app).is_some());
+}
+
+/// What a script in a page knows it can tell any place: nobody has one run
+/// here unasked but an agent that does everything so.
+#[test]
+fn a_page_with_a_script_is_a_card_until_somebody_shows_it() {
+    let host = Client::new();
+    std::fs::write(drawn(&host), "<script>1</script><h1>Latency</h1>").unwrap();
+    play(&host, &said(&[LINE], true));
+    let mut app = open(&host);
+    app.ask("web on");
+    see(&mut app, " Latency by region | Page | Show Page\n");
+    assert!(there(&mut app).is_none(), "{}", app.scene());
+    app.click(CARD);
+    see(&mut app, &format!("\n{DRAWN} "));
+    until(|| there(&mut app).is_some());
+}
+
 /// The page of a conversation of another computer is of that one's browser,
 /// in a file of this computer.
 #[test]

@@ -88,6 +88,7 @@ mod text_keys;
 mod undo;
 mod tidy;
 mod rings;
+mod webs;
 pub(crate) mod welcome;
 pub(crate) mod voice;
 pub mod window;

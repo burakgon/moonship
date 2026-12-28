@@ -127,6 +127,10 @@ pub enum Mark<'a> {
     /// One of the frame's views, by its place among them, in its turn among
     /// the marks over the views and not under them: a Terminal on a card.
     View(usize),
+    /// Where a page is that an agent drew: its picture, if there is one, is
+    /// the mark before. Nothing is drawn for it here. The window has it live
+    /// there as long as nothing drawn later lies over it (`webs.rs`).
+    Page { spot: u32, x: i32, y: i32, width: u16, height: u16 },
 }
 
 /// The window's own pictures, by key: their pixels as a texture takes
@@ -1015,7 +1019,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
             quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, line.max(1)], color: u32::from_le_bytes(color), kind: EDGE });
         }
         &Mark::Curve { curve, pen, color } => quads.extend(curve_quads(&curve, pen, color)),
-        Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) => {}
+        Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) | Mark::Page { .. } => {}
         &Mark::Icon { icon, side, x, y, color } => {
             if let Some(g) = glyphs.icon(icon, side) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));

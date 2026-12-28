@@ -35,14 +35,15 @@ pub mod speech;
 pub mod svg;
 pub mod trash;
 mod tip;
+pub mod web;
 
 pub use frameworks::os;
 
 /// Every Objective-C method this crate sends, for the tests to check.
 pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
-    // Speech, AVFAudio and ScreenCaptureKit are opened only when wanted: for
-    // their classes.
-    let _ = (speech::frameworks(), snap::frameworks());
+    // Speech, AVFAudio, ScreenCaptureKit and WebKit are opened only when wanted:
+    // for their classes.
+    let _ = (speech::frameworks(), snap::frameworks(), web::opened());
     [
         cf::SIGNATURES,
         metal::SIGNATURES,
@@ -59,6 +60,10 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         svg::SIGNATURES,
         trash::SIGNATURES,
         keychain::SIGNATURES,
+        web::SIGNATURES,
+        web::CALLBACKS[0],
+        web::CALLBACKS[1],
+        web::CALLBACKS[2],
     ]
     .into_iter()
     .flatten()

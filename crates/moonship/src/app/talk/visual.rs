@@ -1,8 +1,9 @@
 //! A page an agent drew into its answer, as the window shows it: a card where
 //! the answer names it (`chat/visuals/line.rs`), with its title, that opens
-//! the page large. The chat's program has the page: it is asked for by its
-//! name as somebody opens it, and once more a little later where it is not
-//! there yet while its agent still writes.
+//! the page large, or the page itself where the system draws one in its place
+//! (`in_place.rs`). The chat's program has the page: it is asked for by its
+//! name as somebody opens it, or as its place comes near the view, and once
+//! more a little later where it is not there yet while its agent still writes.
 //!
 //! What opens is a file of this computer's own, made of what the program gave
 //! in a folder for its owner alone, so that a page of another computer opens
@@ -11,11 +12,12 @@
 
 use super::drawing::button;
 use super::footnotes;
+use super::in_place::{self, Places};
 use super::markdown::{self, Block, Span};
 use super::model;
 use super::text::{self, Deco, Ink, Laid, Look, wide};
-use super::view::{Talk, Want};
-use crate::app::{card::Paint, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
+use super::view::{Hit, Talk, Want};
+use crate::app::{card::Paint, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme, webs};
 use crate::chat::{js::J, visuals::line};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -73,28 +75,47 @@ const SIGN: f64 = 26.;
 const LINE: f64 = 22.;
 const SAYS: f64 = 18.;
 /// What its button is called, and in how narrow a card it is a sign alone.
-const OPEN: &str = "Open";
-const AGAIN: &str = "Try Again";
+pub(super) const OPEN: &str = "Open";
+pub(super) const AGAIN: &str = "Try Again";
+/// What it is called where the page would stand in its place and is not
+/// shown there before somebody says so.
+const SHOW: &str = "Show Page";
 /// What is said under the title of one that lies there, and of one that is
 /// on its way.
 const PAGE: &str = "Page";
 const OPENS: &str = "Opening…";
 const NARROW: f64 = 280.;
-const SIGN_ALONE: f64 = 16.;
+pub(super) const SIGN_ALONE: f64 = 16.;
 
-fn button_width(word: &str) -> f64 {
+pub(super) fn button_width(word: &str) -> f64 {
     22. + wide(Style::Note, word)
 }
 
-/// The card of a page in an answer.
-pub fn card(shown: &Shown, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
+/// The room at the end of a page's title for what its button may say.
+pub(super) fn button_room(room: f64) -> f64 {
+    if room < NARROW { SIGN_ALONE } else { [OPEN, AGAIN, SHOW].map(button_width).into_iter().fold(0., f64::max) }
+}
+
+/// The words of a page's title, found where they are written.
+pub(super) fn title(shown: &Shown) -> Span {
+    Span { text: shown.title.clone(), src: shown.at, end: shown.at + shown.title.len(), ..Span::default() }
+}
+
+/// A page in an answer: as it stands in its place, or its card.
+pub fn put(shown: &Shown, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
+    let stands = laid.drawings.parts().and_then(|parts| parts.pages.get(&shown.at)).copied();
+    match stands {
+        Some(high) => in_place::lay(shown, high, (room, x), y, laid),
+        None => card(shown, (room, x, ink), y, laid),
+    }
+}
+
+fn card(shown: &Shown, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &mut Laid) {
     let top = *y;
-    // Room for either of what its button may say.
-    let button = if room < NARROW { SIGN_ALONE } else { button_width(OPEN).max(button_width(AGAIN)) };
-    let title = Span { text: shown.title.clone(), src: shown.at, end: shown.at + shown.title.len(), ..Span::default() };
+    let button = button_room(room);
     let look = Look { style: Style::Strong, line: LINE, ink };
     let inner = room - 2. * SIDE - SIGN - button - 16.;
-    let high = text::paragraph(&[title], look, inner, x + SIDE + SIGN, top + OVER, &mut laid.lines);
+    let high = text::paragraph(&[title(shown)], look, inner, x + SIDE + SIGN, top + OVER, &mut laid.lines);
     *y += 2. * OVER + high + SAYS;
     laid.decos.push(Deco::Page { x, y: top, width: room, height: *y - top, button, shown: shown.clone() });
     laid.decos.push(Deco::Fill { x, y: top, width: room, height: *y - top, radius: 12., alpha: 0x0d, ink: Ink::Label, pan: 0 });
@@ -104,27 +125,41 @@ pub fn card(shown: &Shown, (room, x, ink): (f64, f64, Ink), y: &mut f64, laid: &
 /// its line may come before its file.
 const LATER: [Duration; 3] = [Duration::from_millis(1500), Duration::from_secs(4), Duration::from_secs(10)];
 
-/// The pages of a chat that were asked for, by their files' names.
+/// The pages of a chat: those that were asked for, by their files' names, and
+/// those that stand in their places.
 #[derive(Debug, Default)]
 pub struct Pages {
     of: HashMap<String, State>,
     /// What is said where its computer's program gives none.
     older: Option<String>,
+    pub(super) places: Places,
+    /// Whether a page with a script stands in its place now, and that
+    /// somebody had one of this conversation shown.
+    pub(super) runs: bool,
+    pub(super) shown: bool,
+    /// The turn that ran as it was looked last.
+    turn: Option<String>,
 }
 
 #[derive(Debug)]
 enum State {
     Comes(Coming),
-    /// Why it was not opened.
-    Not(String),
+    /// Why it was not to be had, and whether its agent was still at work then:
+    /// it may be there once that is done.
+    Not(String, bool),
 }
 
-/// A page on its way, to be opened once all of it is here.
+/// A page on its way.
 #[derive(Debug)]
 struct Coming {
     shown: Shown,
     /// The answer that shows it.
     item: String,
+    /// Somebody waits for it to open large; else it comes for its place.
+    opens: bool,
+    /// The one that is here already, by its stamp: it stays unless this one
+    /// is another.
+    have: Option<String>,
     tries: usize,
     /// When it is asked for once more.
     again: Option<Instant>,
@@ -133,7 +168,7 @@ struct Coming {
     html: String,
 }
 
-/// A page to be opened, whole.
+/// A page that is here, whole.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Whole {
     pub shown: Shown,
@@ -153,7 +188,11 @@ enum Next {
     Ask(J),
     /// It is asked for once more, so much later.
     Later(Duration),
+    /// It is here, to be opened large, or for its place alone.
     Open(Box<Whole>),
+    Here(Box<Whole>),
+    /// The one that is here stays.
+    Same,
     /// Its card says why not, or nothing was asked.
     Nothing,
 }
@@ -169,29 +208,91 @@ impl Pages {
     fn says(&self, file: &str) -> (&str, Option<&'static str>) {
         match (&self.older, self.of.get(file)) {
             (Some(older), _) => (older, None),
-            (None, None) => (PAGE, Some(OPEN)),
-            (None, Some(State::Comes(_))) => (OPENS, Some(OPEN)),
-            (None, Some(State::Not(why))) => (why, Some(AGAIN)),
+            (None, Some(State::Comes(coming))) if coming.opens => (OPENS, Some(OPEN)),
+            (None, None | Some(State::Comes(_))) => (PAGE, Some(if self.waits(file) { SHOW } else { OPEN })),
+            (None, Some(State::Not(why, _))) => (why, Some(AGAIN)),
         }
     }
 
     /// Whether a press on the card of `file` does anything.
     fn opens(&self, file: &str) -> bool {
-        self.says(file).1.is_some() && !matches!(self.of.get(file), Some(State::Comes(_)))
+        self.says(file).1.is_some() && !matches!(self.of.get(file), Some(State::Comes(coming)) if coming.opens)
     }
 
-    /// Takes in that the page `item` shows is to be opened.
-    fn begin(&mut self, item: &str, shown: &Shown) -> J {
-        let coming = Coming { shown: shown.clone(), item: item.to_owned(), tries: 0, again: None, stamp: String::new(), html: String::new() };
+    /// Takes in that the page `item` shows is asked for: to be opened large,
+    /// or for its place, where one of its name may be here.
+    pub(super) fn comes(&mut self, item: &str, shown: &Shown, opens: bool, have: Option<String>) -> J {
+        let asks = wanted(&shown.file);
+        let asks = if let Some(stamp) = &have { asks.with("have", stamp) } else { asks };
+        let coming = Coming { shown: shown.clone(), item: item.to_owned(), opens, have, tries: 0, again: None, stamp: String::new(), html: String::new() };
         self.of.insert(shown.file.clone(), State::Comes(coming));
-        wanted(&shown.file)
+        asks
+    }
+
+    /// Takes in a press on the card of a page: what is asked for that.
+    fn press(&mut self, item: &str, shown: &Shown) -> Option<J> {
+        // It comes for its place already: it is opened as well.
+        if let Some(State::Comes(coming)) = self.of.get_mut(&shown.file) {
+            coming.opens = true;
+            return None;
+        }
+        // One that was not to be had is tried again for its place.
+        let opens = !(self.draws() && self.failed(&shown.file));
+        Some(self.comes(item, shown, opens, None))
+    }
+
+    /// Whether the pages stand in their places where they are here.
+    pub(super) fn draws(&self) -> bool {
+        webs::here() && self.older.is_none()
+    }
+
+    /// Whether the page `file` is here and stands on its card until somebody
+    /// has it shown.
+    pub(super) fn waits(&self, file: &str) -> bool {
+        self.draws() && !self.runs && self.places.runs(file)
+    }
+
+    /// Whether the page `file` is to be asked for, for its place: it is not
+    /// here, or was looked at so long ago that it may be another now.
+    pub(super) fn lacks(&self, file: &str) -> bool {
+        !self.of.contains_key(file) && self.places.lacks(file)
+    }
+
+    /// Whether it was not to be had.
+    pub(super) fn failed(&self, file: &str) -> bool {
+        matches!(self.of.get(file), Some(State::Not(..)))
+    }
+
+    /// The chat's program began anew, maybe with an`other` conversation:
+    /// nothing is on its way any more. Of the same one what is here stays,
+    /// until it is known what it is now.
+    pub(super) fn renew(&mut self, other: bool) {
+        if other {
+            *self = Self::default();
+        } else {
+            self.of.clear();
+            self.places.again();
+        }
+    }
+
+    /// Takes in which turn runs now. Once one is over what stands in a place
+    /// may be another page, and one that was not there may have come.
+    pub(super) fn turns(&mut self, now: Option<&str>) {
+        if self.turn.as_deref() == now {
+            return;
+        }
+        if self.turn.is_some() && self.draws() {
+            self.of.retain(|_, state| !matches!(state, State::Not(_, true)));
+            self.places.again();
+        }
+        self.turn = now.map(str::to_owned);
     }
 
     /// The answer that shows `file`, where that is on its way.
     fn item(&self, file: &str) -> Option<&str> {
         match self.of.get(file)? {
             State::Comes(coming) => Some(&coming.item),
-            State::Not(_) => None,
+            State::Not(..) => None,
         }
     }
 
@@ -200,6 +301,11 @@ impl Pages {
     fn told(&mut self, file: &str, answer: &J, writes: bool, now: Instant) -> Next {
         let Some(State::Comes(coming)) = self.of.get_mut(file) else { return Next::Nothing };
         let told = answer.get("visual");
+        // It is as it was, or not to be had now: that one stays.
+        if coming.have.is_some() && told.and_then(|told| told.str("html")).is_none() {
+            self.of.remove(file);
+            return Next::Same;
+        }
         let why = match told.map(|told| (told, told.str("why"), told.str("html"))) {
             Some((_, Some("gone"), _)) if writes && coming.tries < LATER.len() => {
                 let later = LATER[coming.tries];
@@ -220,12 +326,13 @@ impl Pages {
                     return Next::Ask(wanted(file).with("stamp", stamp).with("from", next));
                 }
                 let page = Whole { shown: coming.shown.clone(), stamp: stamp.to_owned(), html: std::mem::take(&mut coming.html), runs: told.flag("runs"), late: coming.tries > 0 };
+                let opens = coming.opens;
                 self.of.remove(file);
-                return Next::Open(Box::new(page));
+                return if opens { Next::Open(Box::new(page)) } else { Next::Here(Box::new(page)) };
             }
             _ => answer.str("error").unwrap_or("This page cannot be read."),
         };
-        self.of.insert(file.to_owned(), State::Not(why.to_owned()));
+        self.of.insert(file.to_owned(), State::Not(why.to_owned(), writes));
         Next::Nothing
     }
 
@@ -233,17 +340,21 @@ impl Pages {
     fn due(&mut self, now: Instant) -> Vec<J> {
         let due = |state: &mut State| match state {
             State::Comes(coming) => coming.again.take_if(|at| *at <= now).map(|_| wanted(&coming.shown.file)),
-            State::Not(_) => None,
+            State::Not(..) => None,
         };
         self.of.values_mut().filter_map(due).collect()
     }
 }
 
-/// Draws the pages in an answer laid out with its top left at (`x`, `y`):
-/// `over` is the file of the one the pointer is over.
-pub fn paint(laid: &Laid, pages: &Pages, over: Option<&str>, p: &mut Paint<'_, '_>, t: &Theme, (x, y): (i32, i32), clip: Rect) {
+/// Draws the pages in the answer `id` laid out with its top left at (`x`,
+/// `y`). The pointer is over the title of the page in the file `over`, or
+/// over what is said where the one written at `stopped` stood.
+pub fn paint(laid: &Laid, (id, pages): (&str, &Pages), (over, stopped): (Option<&str>, Option<usize>), p: &mut Paint<'_, '_>, t: &Theme, (x, y): (i32, i32), clip: Rect) {
     let c = &t.chrome;
     for deco in &laid.decos {
+        if let Deco::Drawn { shown, .. } = deco {
+            in_place::paint(deco, pages.places.spot(id, shown.at), (over == Some(&shown.file), stopped == Some(shown.at)), p, t, (x, y), clip);
+        }
         let Deco::Page { x: left, y: top, width, height, button: room, shown } = deco else { continue };
         let r = Rect { x: x + p.px(*left), y: y + p.px(*top), width: p.px(*width), height: p.px(*height) };
         if r.y + r.height < clip.y || r.y > clip.y + clip.height {
@@ -259,7 +370,11 @@ pub fn paint(laid: &Laid, pages: &Pages, over: Option<&str>, p: &mut Paint<'_, '
         let says_wide = if does.is_some() { at.x - p.px(12.) } else { r.x + r.width - p.px(SIDE) } - from;
         p.text(Rect { x: from, y: r.y + r.height - p.px(OVER + SAYS), width: says_wide, height: p.px(SAYS) }, says, Style::Note, Align::Start, c.secondary);
         if let Some(word) = does {
-            let sign = if word == OPEN { Icon::OpenOut } else { Icon::Refresh };
+            let sign = match word {
+                OPEN => Icon::OpenOut,
+                SHOW => Icon::Eye,
+                _ => Icon::Refresh,
+            };
             let ink = if over == Some(&shown.file) { c.label } else { c.secondary };
             if alone { p.sized(at, sign, 14., ink) } else { button(p, at, sign, word, ink) }
         }
@@ -271,16 +386,23 @@ pub fn paint(laid: &Laid, pages: &Pages, over: Option<&str>, p: &mut Paint<'_, '
 pub fn describe(laid: &Laid, pages: &Pages, id: &str, (x, y): (i32, i32), scale: f64, out: &mut String) {
     let px = |v: f64| (v * scale).round() as i32;
     for deco in &laid.decos {
+        if let Deco::Drawn { shown, .. } = deco {
+            in_place::describe(deco, pages.places.spot(id, shown.at), id, (x, y), scale, out);
+        }
         let Deco::Page { x: left, y: top, width, height, shown, .. } = deco else { continue };
         let (says, does) = pages.says(&shown.file);
         let _ = writeln!(out, "talk-page {id}/{} {} {} {} {} {} | {says} | {}", shown.file, x + px(*left), y + px(*top), px(*width), px(*height), shown.title, does.unwrap_or("-"));
     }
 }
 
-/// The page whose card a point of a laid out text is on.
-pub fn at(laid: &Laid, x: f64, y: f64) -> Option<Shown> {
+/// What a press at a point of the text of `id` finds of its pages: a card or
+/// a title, which open one large, or one that stands there.
+pub fn at(laid: &Laid, id: &str, x: f64, y: f64) -> Option<Hit> {
+    let within = |left: f64, top: f64, width: f64, height: f64| (left..=left + width).contains(&x) && (top..=top + height).contains(&y);
     laid.decos.iter().find_map(|deco| match deco {
-        Deco::Page { x: left, y: top, width, height, shown, .. } if (*left..=left + width).contains(&x) && (*top..=top + height).contains(&y) => Some(shown.clone()),
+        Deco::Page { x: left, y: top, width, height, shown, .. } if within(*left, *top, *width, *height) => Some(Hit::Page(id.to_owned(), shown.clone())),
+        Deco::Drawn { x: left, y: top, width, page, shown, .. } if within(*left, *top, *width, page - top) => Some(Hit::Page(id.to_owned(), shown.clone())),
+        Deco::Drawn { x: left, width, page, high, shown, .. } if within(*left, *page, *width, *high) => Some(Hit::Web(id.to_owned(), shown.clone())),
         _ => None,
     })
 }
@@ -291,10 +413,22 @@ impl Talk {
         self.pages.opens(file)
     }
 
-    /// Opens a page that item `item` shows, once its computer gave it.
+    /// Opens a page that item `item` shows: at once where it stands there,
+    /// else once its computer gave it. One that waits to be shown in its
+    /// place stands there from then on, as all of its conversation do.
     pub(super) fn open_drawn(&mut self, item: &str, shown: &Shown) {
-        if self.pages.opens(&shown.file) {
-            let asks = self.pages.begin(item, shown);
+        if self.pages.waits(&shown.file) {
+            self.pages.shown = true;
+            return;
+        }
+        if self.pages.draws()
+            && let Some(page) = self.pages.places.whole(shown)
+        {
+            return self.wants.push(Want::Page(self.terminal, Box::new(page)));
+        }
+        if self.pages.opens(&shown.file)
+            && let Some(asks) = self.pages.press(item, shown)
+        {
             self.ask(asks);
         }
     }
@@ -315,7 +449,12 @@ impl Talk {
                 self.ask(more);
             }
             Next::Later(later) => self.waker.wake_after(later + Duration::from_millis(5)),
-            Next::Open(page) => self.wants.push(Want::Page(self.terminal, page)),
+            Next::Open(page) => {
+                self.pages.places.takes(&page);
+                self.wants.push(Want::Page(self.terminal, page));
+            }
+            Next::Here(page) => self.pages.places.takes(&page),
+            Next::Same => self.pages.places.same(file),
             Next::Nothing => {}
         }
     }
@@ -328,8 +467,10 @@ impl Talk {
     }
 
     /// Another conversation, or another program that has it: nothing of the
-    /// one before is on its way, and what the program knows is known.
+    /// one before is on its way, and what the program knows is known. A page
+    /// may be another since it was heard last.
     pub(super) fn pages_anew(&mut self) {
+        self.pages.places.again();
         let older = self.conv.ready && !self.conv.hello.flag("visuals");
         self.pages.older = older.then(|| match self.route.name() {
             "local" => "Update Moonship on this computer to see this page.".to_owned(),
@@ -434,7 +575,7 @@ mod tests {
         let mut pages = Pages::default();
         let mut now = Instant::now();
         assert_eq!(pages.says("a.html"), (PAGE, Some(OPEN)));
-        assert_eq!(pages.begin("x1", &shown()), wanted("a.html"));
+        assert_eq!(pages.press("x1", &shown()), Some(wanted("a.html")));
         assert_eq!((pages.says("a.html"), pages.opens("a.html"), pages.item("a.html")), ((OPENS, Some(OPEN)), false, Some("x1")));
         for later in LATER {
             assert_eq!(pages.told("a.html", &gone, true, now), Next::Later(later));
@@ -447,15 +588,15 @@ mod tests {
         assert_eq!(pages.says("a.html"), ("This page is not there any more.", Some(AGAIN)));
         // It may be tried again, and is there now.
         assert!(pages.opens("a.html"));
-        pages.begin("x1", &shown());
+        pages.press("x1", &shown());
         assert_eq!(pages.told("a.html", &answer(J::obj().with("stamp", "s").with("html", "<p>1")), false, now), whole("<p>1", "s"));
         assert_eq!(pages.says("a.html"), (PAGE, Some(OPEN)));
         // Of an answer that is done nothing comes any more.
-        pages.begin("x1", &shown());
+        pages.press("x1", &shown());
         assert_eq!(pages.told("a.html", &gone, false, now), Next::Nothing);
         assert!(pages.opens("a.html"));
         // One that came by asking again says so, and is on its card then too.
-        pages.begin("x1", &shown());
+        pages.press("x1", &shown());
         assert_eq!(pages.told("a.html", &gone, true, now), Next::Later(LATER[0]));
         let Next::Open(page) = pages.told("a.html", &answer(J::obj().with("stamp", "s").with("html", "<p>1")), true, now) else { panic!("no page") };
         assert!(page.late && pages.opens("a.html"));
@@ -469,7 +610,7 @@ mod tests {
             answer(if let Some(next) = next { told.with("next", next) } else { told })
         };
         let on = |stamp: &str, from: u64| Next::Ask(wanted("a.html").with("stamp", stamp).with("from", from));
-        pages.begin("x1", &shown());
+        pages.press("x1", &shown());
         assert_eq!(pages.told("a.html", &part("<p>o", "s1", Some(4)), false, now), on("s1", 4));
         assert_eq!(pages.told("a.html", &part("ne", "s1", Some(6)), false, now), on("s1", 6));
         assert_eq!(pages.told("a.html", &part("<p>t", "s2", Some(4)), false, now), on("s2", 4));
@@ -490,7 +631,7 @@ mod tests {
             (J::obj().with("ok", true), "This page cannot be read."),
         ] {
             let mut pages = Pages::default();
-            pages.begin("x1", &shown());
+            pages.press("x1", &shown());
             assert_eq!(pages.told("a.html", &told, true, now), Next::Nothing, "{told:?}");
             assert_eq!(pages.says("a.html"), (says, Some(AGAIN)));
         }

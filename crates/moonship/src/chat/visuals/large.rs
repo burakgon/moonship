@@ -1,8 +1,11 @@
-//! A page opened large, by itself in a browser: what the file holds that the
-//! browser is given. The page stands in it in a frame that is no place of its
-//! own, with all it is made of in the words of that frame. So nothing in it
-//! leads the page around it elsewhere, by itself or by a press, and a link in
-//! it opens beside it.
+//! The document around a page, wherever one is drawn: the page stands in it in
+//! a frame that is no place of its own, with all it is made of in the words of
+//! that frame. So nothing in it leads the page around it elsewhere, by itself
+//! or by a press, and a frame it makes is a stranger to it.
+//!
+//! Opened large, by itself in a browser, it is what the file holds that the
+//! browser is given, and a link in it opens beside it. Where it stands in its
+//! answer ([`around`]) whoever draws it has the links.
 use super::markup::{self, Part};
 
 /// What the page around lets in, and so at most the one in it, whose own
@@ -39,9 +42,7 @@ pub fn document(title: &str, html: &str, runs: bool, colours: &str) -> String {
     changes.sort_by_key(|(at, _)| at.start);
     let (title, more) = (escaped(title), changes.iter().map(|(_, with)| with.len()).sum::<usize>());
     let mut all = String::with_capacity(html.len() + html.len() / 16 + more + (2 << 10));
-    all.push_str(&format!(
-        "<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"{AROUND}\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>{colours}html,body{{height:100%;margin:0;background:var(--background)}}iframe{{display:block;width:100%;height:100%;border:0}}</style>\n</head>\n<body><iframe title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\" srcdoc=\""
-    ));
+    begins(&format!("<title>{title}</title>\n<style>{colours}html,body{{background:var(--background)}}"), &format!("title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\""), &mut all);
     let mut from = 0;
     for (at, with) in changes {
         all.push_str(&escaped(&html[from..at.start]));
@@ -49,9 +50,34 @@ pub fn document(title: &str, html: &str, runs: bool, colours: &str) -> String {
         from = at.end;
     }
     all.push_str(&escaped(&html[from..]));
-    all.push_str("\"></iframe></body>\n</html>\n");
+    all.push_str(ENDS_FRAME);
     all
 }
+
+/// The document that shows the page `html` in its answer, as large as the
+/// view it is given to. The frame lets a script in for the one of whoever
+/// draws it: one of the page's own runs where its policy says so.
+pub fn around(html: &str) -> String {
+    let mut all = String::with_capacity(html.len() + html.len() / 16 + (2 << 10));
+    begins("<style>:root{color-scheme:light dark}", "sandbox=\"allow-scripts\"", &mut all);
+    let head = html.find("<head>").map_or(0, |at| at + "<head>".len());
+    all.push_str(&escaped(&html[..head]));
+    all.push_str(&escaped(HERE));
+    all.push_str(&escaped(&html[head..]));
+    all.push_str(ENDS_FRAME);
+    all
+}
+
+/// Such a document up to the words of its frame: `head` is what stands there
+/// beside what is there always and begins its style, `frame` what is said of
+/// the frame.
+fn begins(head: &str, frame: &str, all: &mut String) {
+    all.push_str("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
+    all.push_str(&format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{AROUND}\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"));
+    all.push_str(&format!("{head}html,body{{height:100%;margin:0;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style>\n</head>\n<body><iframe {frame} srcdoc=\""));
+}
+
+const ENDS_FRAME: &str = "\"></iframe></body>\n</html>\n";
 
 /// What makes each link of `page` open beside it, but those to a part of it.
 fn beside(page: &str) -> Vec<(std::ops::Range<usize>, String)> {
@@ -128,6 +154,20 @@ mod tests {
         // The page around holds no file of this computer and no other page.
         let around = policy(&all);
         assert!(around.starts_with("default-src 'none'; ") && !around.contains("file") && !around.contains('*') && !around.contains("frame-src") && !around.contains("connect-src"), "{around}");
+    }
+
+    #[test]
+    fn a_page_stands_in_its_answer_in_a_frame_of_no_place_that_may_run_a_script_alone() {
+        let html = document::whole(r##"<a href="#there">"there" & back</a><script>1 < 2</script>"##, &Pictures::of("", Path::new("/nowhere/visuals/claude-orbit"), None));
+        let all = around(&html);
+        let frame = markup::parts(&all).find_map(|part| if let Part::Tag(tag) = part { (tag.name == "iframe").then_some(tag) } else { None }).expect("a frame");
+        let value = |name: &str| frame.attributes.iter().find(|of| of.name == name).map(|of| markup::said(&all[of.value.clone()])).unwrap();
+        assert_eq!(value("sandbox"), "allow-scripts");
+        // It is the page as its computer gave it, whose links to a part of it
+        // are links from here on.
+        assert_eq!(value("srcdoc"), html.replacen("<head>", &format!("<head>{HERE}"), 1));
+        assert_eq!((all.matches("<iframe").count(), all.matches("<script").count()), (1, 0), "{all}");
+        assert!(all.find(AROUND).unwrap() < all.find("<iframe").unwrap());
     }
 
     #[test]

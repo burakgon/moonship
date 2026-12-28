@@ -874,9 +874,10 @@ pub fn said(blocks: &[markdown::Block], most: f64, parts: &Parts) -> Laid {
 /// Lays more blocks of it out under those it has: `after` others, or as the
 /// first.
 pub fn more(laid: &mut Laid, after: bool, blocks: &[markdown::Block], room: f64, ink: Ink) {
-    let (top, known) = (laid.height, laid.drawings.ones.len());
+    let (top, known, decos) = (laid.height, laid.drawings.ones.len(), laid.decos.len());
     text::more(laid, after, blocks, room, ink);
-    if laid.drawings.ones[known..].iter().any(|used| used.one.list().is_some()) {
+    // What is drawn, or a page that stands in its place, is no long text.
+    if laid.drawings.ones[known..].iter().any(|used| used.one.list().is_some()) || laid.decos[decos..].iter().any(|deco| matches!(deco, Deco::Drawn { .. })) {
         let mut written = Laid { height: top, ..Laid::default() };
         text::more(&mut written, after, blocks, room, ink);
         laid.drawings.taller += laid.height - written.height;

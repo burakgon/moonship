@@ -25,6 +25,9 @@ pub struct Parts {
     pub reads: HashSet<usize>,
     /// The parts that fold which one opened, or shut.
     pub folds: HashMap<usize, bool>,
+    /// The pages that stand in their places, and how high each is there, in
+    /// points (`in_place`): what they are, and nobody's choice.
+    pub pages: HashMap<usize, f64>,
 }
 
 impl Parts {

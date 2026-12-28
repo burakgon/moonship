@@ -1788,6 +1788,8 @@ So who draws a page in its place goes by what its view can do, and by `runs`; an
 - In any other view, as that of Android, a page with `"runs":false` is drawn by itself. One with a script is, too, while the
   conversation has full access: its `mode` stands at the choice with `"access":"full"`, in which its agent reaches any place
   unasked. Else its card stands there with Show Page: one press draws the pages of this conversation.
+- The window on a Mac draws pages in their places (0.52) with a `WKWebView` and such a proxy, and holds to the second rule all the
+  same: one with a script waits on its card for Show Page unless the conversation has full access. On Linux it shows cards.
 - Every view says that line in every frame where it can, whatever else it does: a script for the start of each document, for all
   frames and in the page's own world (`WKUserScript`), one for the start of a document from any origin
   (`addDocumentStartJavaScript`), or `Page.addScriptToEvaluateOnNewDocument`.

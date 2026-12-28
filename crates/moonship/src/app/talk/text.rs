@@ -120,6 +120,10 @@ pub enum Deco {
     /// The card of a page its agent drew, with the width of the button at its
     /// end: what it says is how that page stands now (`visual`).
     Page { x: f64, y: f64, width: f64, height: f64, button: f64, shown: super::visual::Shown },
+    /// Such a page in its place: its title from `y` on, with the button that
+    /// opens it large at its end, and from `page` on the page itself, `high`
+    /// points high (`in_place`).
+    Drawn { x: f64, y: f64, width: f64, button: f64, page: f64, high: f64, shown: super::visual::Shown },
 }
 
 /// A table wider than its room, or code whose lines stay whole: where it is,
@@ -918,7 +922,7 @@ pub(super) fn put(blocks: &[Block], room: f64, x: f64, y: &mut f64, ink: Ink, la
                 *y += 13.;
             }
             Block::Table { align, head, rows } => table(align, head, rows, room, x, y, ink, laid),
-            Block::Page(shown) => super::visual::card(shown, (room, x, ink), y, laid),
+            Block::Page(shown) => super::visual::put(shown, (room, x, ink), y, laid),
             Block::Pictures(all) => super::shown::put(all, (room, x, ink), y, laid),
         }
     }

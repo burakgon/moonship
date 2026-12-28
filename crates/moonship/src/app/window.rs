@@ -665,6 +665,7 @@ fn open(
         browser_more: Default::default(),
         mcp_page: Default::default(),
         offers: Default::default(),
+        webs: super::webs::Webs::new(control),
         titled: String::new(),
         split_titled: false,
         windows_unfit: None,
@@ -1428,6 +1429,8 @@ pub(super) struct Viewer {
     context: Option<Vec<MenuItem>>,
     /// What the items of the menu shown last do.
     offers: menu::Offers,
+    /// The pages that stand in the chats, as far as they are open here.
+    webs: super::webs::Webs,
     /// What the window was last called: after the Terminal with keys.
     titled: String,
     /// The Panes menu calls Split Right and Split Down the tab's moves
@@ -1644,7 +1647,7 @@ impl Handler for Viewer {
             }
             event => event,
         };
-        let Some(event) = self.typed_here(view, event) else { return };
+        let Some(event) = self.typed_here(view, event).and_then(|event| self.over_drawn(view, event)) else { return };
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
         }
@@ -2300,6 +2303,7 @@ impl Viewer {
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
                 super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
+                super::talk::Want::PressPage(spot) => self.press_drawn(view, spot),
             }
         }
         self.aloud_folds();
@@ -2377,6 +2381,9 @@ impl Viewer {
         }
         if let Event::Place(path) = event {
             return self.place_chosen(view, path);
+        }
+        if let Event::Web { page, tells } = event {
+            return self.drawn_tells(view, page, tells);
         }
         // What was closed last comes back whatever is in front by now, and
         // with its computer out of reach.
@@ -2538,7 +2545,7 @@ impl Viewer {
             }
             Event::Open(path) => self.open_folder(view, &path),
             // Taken before anything that is in front here: see `event`.
-            Event::Folder(_) | Event::Place(_) | Event::Pasteboard { .. } | Event::Reopen => {}
+            Event::Folder(_) | Event::Place(_) | Event::Pasteboard { .. } | Event::Reopen | Event::Web { .. } => {}
             Event::Files(paths) => {
                 if let Some(bar) = &self.bar {
                     self.talks.attach(&self.connection, bar, &paths);
@@ -4255,6 +4262,7 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
+        self.webs.describe(&mut rows);
         self.describe_voice(&mut rows);
         self.describe_aloud(&mut rows);
         if let Some(key) = self.behind() {
@@ -4642,7 +4650,7 @@ impl Viewer {
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
             if !hidden {
-                let keys = self.key && keys;
+                let keys = self.key && keys && !self.webs.has_keys();
                 if let Some(caret) = self.talks.draw(&self.connection, bar, &self.theme,
                     &mut super::card::Paint { marks: &mut over, scale: self.glyphs.scale }, keys)
                 {
@@ -4815,6 +4823,7 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             bar.cover_frame(&over[framed..]);
         }
+        self.webs.settle(view, &over, &self.theme);
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() {
@@ -5147,6 +5156,10 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["page", words @ ..] if self.control => match self.obey_pages(view, words) {
+                Ok(value) => reply_text(&value),
+                Err(reason) => reply(Err(reason)),
+            },
+            ["web", words @ ..] if self.control => match self.obey_drawn(view, words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),
             },

@@ -95,5 +95,6 @@ pub mod png;
 pub mod snap;
 pub mod sound;
 pub mod trash;
+pub mod web;
 mod tip;
 pub mod window;
