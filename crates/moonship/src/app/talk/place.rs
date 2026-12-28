@@ -123,7 +123,7 @@ impl Talk {
         let at = built.rows.partition_point(|row| row.y + row.height <= self.top);
         // The turn it is in, by the line that opened it: under its message.
         let over = built.rows[..built.rows.len().min(at + 1)].iter().rev().take_while(|row| !matches!(row.body, Body::Bubble { .. }));
-        let turn = over.into_iter().find_map(|row| if let Some(Act::Turn(turn)) = &row.act { Some(turn.clone()) } else { None });
+        let turn = over.into_iter().find_map(|row| if let Some(Act::Turn(turn) | Act::Part(turn, _)) = &row.act { Some(turn.clone()) } else { None });
         let rows = built.rows[at..].iter().take(IN_VIEW).map(|row| (row.id.clone(), row.part, self.top - row.y)).collect();
         self.place.back = Some(Back { rows, turn });
     }
@@ -143,7 +143,7 @@ impl Talk {
         }
         let Some(back) = self.place.back.take() else { return };
         // The steps of a turn that stood open are asked for first.
-        let opened = back.turn.as_ref().filter(|turn| self.opened.turns.contains(*turn)).map_or_else(Vec::new, |turn| feed::together(&self.conv, turn));
+        let opened = back.turn.as_ref().filter(|turn| self.stands_open(turn)).map_or_else(Vec::new, |turn| feed::together(&self.conv, turn));
         if opened.iter().filter(|turn| self.misses(turn)).count() > 0 {
             self.place.back = Some(back);
             return;

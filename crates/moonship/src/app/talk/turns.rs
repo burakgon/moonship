@@ -25,20 +25,36 @@ pub(super) struct Missing {
 }
 
 impl Talk {
-    /// Opens a turn, with those it is shown as one with.
+    /// Opens a turn, with those it is shown as one with and what followed each
+    /// message sent into them.
     pub(super) fn open_turn(&mut self, turn: &str) {
-        for turn in together(&self.conv, turn) {
-            self.opened.rev += u64::from(self.opened.turns.insert(turn));
-        }
+        let all = together(&self.conv, turn);
+        self.opened.followed.retain(|_, of| !all.contains(of));
+        self.opened.turns.extend(all);
+        self.opened.rev += 1;
+    }
+
+    /// Whether a turn stands open, or what followed a message sent into it.
+    pub(super) fn stands_open(&self, turn: &str) -> bool {
+        let all = together(&self.conv, turn);
+        all.iter().any(|turn| self.opened.turns.contains(turn)) || self.opened.followed.values().any(|of| all.contains(of))
     }
 
     /// Opens or shuts what a press asks for; whether it opens or shuts
-    /// anything. Turns that are shown as one do together.
+    /// anything. Turns that are shown as one do together, with all in them;
+    /// what followed one message does alone.
     pub(super) fn toggle(&mut self, act: &Act) -> bool {
-        let Act::Turn(turn) = act else { return self.opened.toggle(act) };
+        let Act::Turn(turn) = act else {
+            if let Act::Part(turn, _) = act {
+                let lacking = self.conv.lacking();
+                self.missing.wanted.extend(together(&self.conv, turn).into_iter().filter(|turn| lacking.contains(turn.as_str())));
+            }
+            return self.opened.toggle(act);
+        };
         let all = together(&self.conv, turn);
         if all.iter().any(|turn| self.opened.turns.contains(turn)) {
             self.opened.turns.retain(|turn| !all.contains(turn));
+            self.opened.followed.retain(|_, of| !all.contains(of));
             self.opened.rev += 1;
         } else {
             self.open_turn(turn);
@@ -50,7 +66,7 @@ impl Talk {
     /// long; whether it says so from now on.
     pub(super) fn turn_is_slow(&mut self) -> bool {
         let Some((_, turn, since)) = &self.missing.asked else { return false };
-        let says = self.opened.coming.is_none() && since.elapsed() >= SLOW && self.opened.turns.contains(turn);
+        let says = self.opened.coming.is_none() && since.elapsed() >= SLOW && self.stands_open(turn);
         if says {
             self.opened.coming = Some(turn.clone());
             self.opened.rev += 1;
@@ -112,8 +128,12 @@ impl Talk {
             return true;
         }
         self.missing.wanted.remove(&turn);
+        let all = together(&self.conv, &turn);
         if self.opened.turns.contains(&turn) {
-            self.hold_opening(&Act::Turn(together(&self.conv, &turn).swap_remove(0)));
+            self.hold_opening(&Act::Turn(all[0].clone()));
+        }
+        for (message, of) in self.opened.followed.clone().into_iter().filter(|(_, of)| all.contains(of)) {
+            self.hold_opening(&Act::Part(of, message));
         }
         if self.opened.coming.take().is_some() {
             self.opened.rev += 1;
@@ -159,5 +179,26 @@ impl Talk {
             self.missing.then = Some((turn.to_owned(), step.to_owned()));
         }
         comes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// All of a turn told folded is asked for as one part of it opens.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_followed_a_message_sent_into_a_turn_comes_as_that_is_opened() {
+        use super::super::asking::tests::heard::hears;
+        use super::*;
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("c"), true);
+        let turn = r#"{"id":"t","kind":"turn","at":1,"ms":9000,"end":"done","keeps":["x"],"parts":[{"ms":4000,"steps":1},{"from":"m","ms":5000,"steps":6}]},{"id":"m","kind":"user","turn":"t","at":2,"text":"And the phone"},{"id":"x","kind":"text","turn":"t","at":9,"text":"Both."}"#;
+        hears(&mut talk, &[r#"{"hello":1,"epoch":"e","chat":"c","part":{"from":1,"more":false,"left":{"t":7}}}"#.into(), format!(r#"{{"n":1,"set":[{turn}]}}"#), r#"{"n":1,"ready":true}"#.into()]);
+        assert!(talk.toggle(&Act::Part("t".into(), "m".into())));
+        assert!(talk.missing.wanted.contains("t") && talk.stands_open("t"));
+        // It says that it comes where that takes long.
+        talk.missing.asked = Some(("k".into(), "t".into(), Instant::now() - SLOW));
+        assert!(talk.turn_is_slow());
+        let words: Vec<String> = talk.rows(700.).rows.iter().map(super::super::feed::words).collect();
+        assert_eq!(words[..4], ["Worked for 9 s · 7 steps", "And the phone", "Continued for 5 s · 6 steps", "Opening 6 steps"]);
     }
 }

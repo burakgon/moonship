@@ -578,6 +578,9 @@ pub fn lay(item: &Item, how: Lay, parts: &Parts) -> Laid {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Act {
     Turn(String),
+    /// What followed a message that was sent into a turn: the turn, by the
+    /// first of those it is shown as one with, and the message.
+    Part(String, String),
     Run(String),
     Step(String),
     Thought(String),
@@ -640,6 +643,9 @@ pub struct Row {
 #[derive(Debug, Default, Clone)]
 pub struct Opened {
     pub turns: HashSet<String>,
+    /// Messages sent into a turn under which it stands otherwise than on top:
+    /// open where that is shut, or shut where that is open; each with its turn.
+    pub followed: HashMap<String, String>,
     pub runs: HashSet<String>,
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
@@ -695,13 +701,26 @@ impl Opened {
         self.parts.entry(item.id.clone()).or_insert_with(|| Parts { whole, ..Parts::default() })
     }
 
+    /// Whether what followed `message` stands open, of a turn that itself is
+    /// `opened` or not.
+    fn opens(&self, opened: bool, message: &str) -> bool {
+        opened != self.followed.contains_key(message)
+    }
+
     /// Whether anything stands otherwise than it does by itself.
     pub fn any(&self) -> bool {
-        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || self.parts.values().any(Parts::any)
+        [&self.turns, &self.runs, &self.steps, &self.thoughts, &self.whole].iter().any(|set| !set.is_empty()) || !self.followed.is_empty() || self.parts.values().any(Parts::any)
     }
 
     pub fn toggle(&mut self, act: &Act) -> bool {
         let (set, id) = match act {
+            Act::Part(turn, message) => {
+                if self.followed.remove(message).is_none() {
+                    self.followed.insert(message.clone(), turn.clone());
+                }
+                self.rev += 1;
+                return true;
+            }
             Act::Turn(id) => (&mut self.turns, id),
             Act::Run(id) => (&mut self.runs, id),
             Act::Step(id) => (&mut self.steps, id),
@@ -1540,7 +1559,8 @@ impl<'a> Builder<'a> {
         let kids = self.children.get(item.id.as_str()).cloned().unwrap_or_default();
         match state {
             "doing" => right.extend(super::now::time(self.c.since(item, self.now), self.now).map(|time| (time, Ink::Tertiary))),
-            "failed" if j.num("exit").is_none() => right.push(("failed".into(), ink)),
+            // Its name may say so already.
+            "failed" if j.num("exit").is_none() && !item.str("title").starts_with("Tried to ") => right.push(("failed".into(), ink)),
             "stopped" => right.push(("stopped".into(), Ink::Tertiary)),
             "refused" => right.push(("not allowed".into(), Ink::Tertiary)),
             _ => {}

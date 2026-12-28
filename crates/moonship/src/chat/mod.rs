@@ -55,6 +55,7 @@ pub use show::refusal;
 mod talk;
 mod telling;
 pub mod checkpoint;
+mod tried;
 mod turns;
 mod kept;
 pub mod mended;

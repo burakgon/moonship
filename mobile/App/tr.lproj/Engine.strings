@@ -2515,3 +2515,13 @@
 "This agent takes no notes and no files with an answer." = "Bu ajan bir yanıtla birlikte not ya da dosya almaz.";
 "What this sub-agent said and did is no longer on this computer." = "Bu alt ajanın söyledikleri ve yaptıkları artık bu bilgisayarda yok.";
 "This computer has no room to read it. Free some, then try again." = "Bu bilgisayarda onu okuyacak yer yok. Biraz yer açıp tekrar deneyin.";
+"Tried to read" = "Okumayı denedi";
+"Tried to look at" = "Bakmayı denedi";
+"Tried to edit" = "Düzenlemeyi denedi";
+"Tried to write" = "Yazmayı denedi";
+"Tried to delete" = "Silmeyi denedi";
+"Tried to search" = "Aramayı denedi";
+"Tried to find" = "Bulmayı denedi";
+"Tried to list" = "Listelemeyi denedi";
+"Tried to fetch" = "Getirmeyi denedi";
+"Tried to search the web" = "Web’de aramayı denedi";

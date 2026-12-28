@@ -812,6 +812,8 @@ program's clock. One read back from a record that does not say has none.
             `pictures` are those the agent looked at or a tool gave it, at most 20: [{"type","bytes","w","h"}], `type`
             one of image/png, image/jpeg, image/gif, image/webp, read from what they are and not from what they are
             called; {"do":"picture"} gives them. One that is none of these, or is broken, is not among them.
+            `title` says what is done, or was: "Reading", then "Read". One that read, edited, searched or fetched and `failed`
+            was only tried (0.51): "Tried to read".
             `what` is a path in the folder, a command, words searched; `short` a command for the line, without a leading
             `cd` into the chat's own folder, `what` staying whole. One that goes into another repository of the project
             by its whole path has the way there from the chat's folder instead, where that is shorter:

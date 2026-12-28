@@ -1189,6 +1189,10 @@ impl Talk {
         if item.str("kind") == Some("ask") && item.str("state") != Some("open") {
             unshown(&mut item);
         }
+        // A step that did not get through is not called done.
+        if let Some(title) = super::tried::title(&item) {
+            item.set("title", title);
+        }
         // What a program printed is kept as a Terminal shows it, its colours
         // the only codes in it (0.51), and as its last megabyte, as one that
         // grows is: what `item` gives, and no more on the disk.

@@ -2,7 +2,9 @@
 //! there; once it is over one line stands for the work, which opens to it,
 //! and the words that stay of it. Turns its agent began by itself, as work it
 //! had left going came back, are one with the turn that began that work: one
-//! line over them, and the words that count of all.
+//! line over them, and the words that count of all. A message sent into a turn
+//! parts it: what was done before that is under the line on top, what followed
+//! it under one of its own.
 
 use super::*;
 use crate::chat::js::J;
@@ -18,6 +20,65 @@ pub(super) struct Part<'a> {
     turn: &'a Item,
     before: Vec<&'a Item>,
     inside: Vec<&'a Item>,
+}
+
+/// What was done of turns that are over before a message sent into them, or
+/// after one to the next: how long that took and how many steps it has.
+#[derive(Default)]
+struct Leg<'a> {
+    /// The message it follows; none of the first.
+    from: Option<&'a Item>,
+    ms: f64,
+    steps: usize,
+    /// How many of those are wrong still, where that is told.
+    failed: Option<usize>,
+}
+
+impl Leg<'_> {
+    /// Takes in as much as `told` says of it.
+    fn add(&mut self, told: &J) {
+        let count = |key: &str| told.num(key).filter(|n| *n >= 0.);
+        self.ms += count("ms").unwrap_or_default();
+        self.steps += count("steps").unwrap_or_default() as usize;
+        if let Some(failed) = count("failed") {
+            self.failed = Some(self.failed.unwrap_or_default() + failed as usize);
+        }
+    }
+}
+
+/// `parts` by the messages sent into them, as their program tells it; one leg
+/// alone where nothing was sent, or nothing is told of it. `whole` is what the
+/// program tells of all of them together, `steps` how many one has that was
+/// parted by none.
+fn legs<'a>(parts: &[Part<'a>], whole: Option<&J>, steps: impl Fn(&Part<'a>) -> usize) -> Vec<Leg<'a>> {
+    let sent = |id: Option<&str>| parts.iter().flat_map(|part| &part.inside).copied().find(|item| Some(item.id.as_str()) == id && item.kind == "user");
+    let mut legs = vec![Leg::default()];
+    for part in parts {
+        let told = part.turn.j.arr("parts");
+        if told.is_empty()
+            && let Some(leg) = legs.last_mut()
+        {
+            let before = leg.steps;
+            leg.add(&part.turn.j);
+            leg.steps = before + steps(part);
+        }
+        for told in told {
+            if let Some(from) = sent(told.str("from")) {
+                legs.push(Leg { from: Some(from), ..Leg::default() });
+            }
+            if let Some(leg) = legs.last_mut() {
+                leg.add(told);
+            }
+        }
+    }
+    // With the waiting between them, and to the true end.
+    for told in whole.map_or(&[][..], |whole| whole.arr("parts")) {
+        if let Some(leg) = legs.iter_mut().find(|leg| leg.from.is_some_and(|from| told.str("from") == Some(&from.id))) {
+            *leg = Leg { from: leg.from, ..Leg::default() };
+            leg.add(told);
+        }
+    }
+    legs
 }
 
 /// What a turn is told as that goes on with others: the first of them, else
@@ -232,28 +293,53 @@ impl<'a> Builder<'a> {
         // ends, and what went wrong after its last words.
         let beside = if messages { HashSet::new() } else { agents::stay(&own) };
         let stays = |k: usize, i: &Item| i.kind == "step" && (beside.contains(i.id.as_str()) || doing(i) && (!messages || known.steps.contains(&i.id)) || hides && went_wrong(i) && !doing(i) && Some(k) > words);
-        let act = Act::Turn(turn.id.clone());
+        let hid = |k: usize, item: &Item| lies(item, known) && !is_why(item) && !shown(k, item) && !stays(k, item);
         if !hidden || opened {
             // Where all it has is in sight, there is nothing to open.
-            let opens = opened || lacks || own.iter().enumerate().any(|(k, item)| lies(item, known) && !is_why(item) && !shown(k, item) && !stays(k, item));
-            self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn: plan || asks }, opens.then(|| act.clone()));
+            let opens = opened || lacks || own.iter().enumerate().any(|(k, item)| hid(k, item));
+            self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn: plan || asks }, opens.then(|| Act::Turn(turn.id.clone())));
         }
-        if opened && lacks && known.coming.as_ref().is_some_and(|coming| parts.iter().any(|part| part.turn.id == *coming)) {
-            let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
-            self.push(turn, 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);
-        }
-        // While something of it is missing it stands as it did.
-        if opened && !lacks {
-            self.run_of(&own, false);
-        } else {
-            let steps: Vec<&Item> = own.iter().copied().filter(|item| item.kind == "step").collect();
-            if !messages {
-                self.folded(turn, &steps, &act);
+        let comes = lacks && known.coming.as_ref().is_some_and(|coming| parts.iter().any(|part| part.turn.id == *coming));
+        let legs = legs(parts, whole, steps_of);
+        let mut left: Vec<&'a Item> = Vec::new();
+        let mut from = 0;
+        for (n, leg) in legs.iter().enumerate() {
+            let next = legs.get(n + 1).and_then(|next| own.iter().position(|item| Some(item.id.as_str()) == next.from.map(|from| from.id.as_str())));
+            let to = next.map_or(own.len(), |at| at + 1).max(from);
+            let mine = &own[from..to];
+            let hid = lacks || mine.iter().enumerate().any(|(k, item)| hid(from + k, item));
+            // Where only what was said shows nothing parts a turn.
+            let (open, act) = match leg.from.filter(|_| !messages) {
+                Some(message) => (known.opens(opened, &message.id), Act::Part(turn.id.clone(), message.id.clone())),
+                None => (opened, Act::Turn(turn.id.clone())),
+            };
+            if let Some(message) = leg.from.filter(|_| !messages && (leg.steps > 0 || hid || open)) {
+                // It may go on behind that yet.
+                let time = Some(leg.ms).filter(|ms| *ms >= 1000. && !(on && n + 1 == legs.len()));
+                let label = time.map_or("Continued".into(), |ms| format!("Continued for {}", took(ms)));
+                let failed = leg.failed.unwrap_or_else(|| mine.iter().filter(|item| self.wrong.contains(item.id.as_str())).count());
+                let label = if leg.steps > 0 { format!("{label} · {}", of_steps(leg.steps)) } else { label } + &of_wrong(failed);
+                self.push(message, 17, Kind::Fold, 28., 0., self.width, Body::Fold { label, open, warn: false }, (open || hid).then(|| act.clone()));
             }
-            self.words_of(&own, shown);
-            let left: Vec<&'a Item> = own.iter().enumerate().filter(|(k, item)| stays(*k, item)).map(|(_, item)| *item).collect();
-            self.each(&left);
+            if open && comes && (n == 0 || !opened) {
+                let steps = if n == 0 { steps } else { leg.steps };
+                let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
+                self.push(leg.from.unwrap_or(turn), 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);
+            }
+            // While something of it is missing it stands as it did.
+            if open && !lacks {
+                self.run_of(mine, false);
+            } else {
+                let steps: Vec<&Item> = mine.iter().copied().filter(|item| item.kind == "step").collect();
+                if !messages {
+                    self.folded(leg.from.unwrap_or(turn), &steps, &act);
+                }
+                self.words_of(mine, |k, item| shown(from + k, item));
+                left.extend(mine.iter().enumerate().filter(|(k, item)| stays(from + k, item)).map(|(_, item)| *item));
+            }
+            from = to;
         }
+        self.each(&left);
         // A turn that failed or was lost is told once: by the program's note,
         // else by its fold.
         self.came_to(parts, own.iter().copied().rfind(|item| says(item)), cut);
@@ -523,6 +609,68 @@ mod tests {
         assert_eq!(said(&items, &Opened::default()), ["Hi", "Hello.", "A hook asked it to go on.", "All is well."]);
     }
 
+    /// A turn into which two messages were sent and one more that came right
+    /// behind the first, told as `more` says.
+    fn steered(more: &str) -> Vec<String> {
+        let says = |id: &str, at: usize, text: &str| format!(r#",{{"id":"{id}","kind":"text","turn":"t1","at":{at},"text":"{text}"}}"#);
+        let user = |id: &str, at: usize, text: &str| format!(r#",{{"id":"{id}","kind":"user","turn":"t1","at":{at},"text":"{text}","state":"sent"}}"#);
+        let step = |id: &str, at: usize, what: &str, state: &str| format!(r#",{{"id":"{id}","kind":"step","turn":"t1","at":{at},"verb":"run","title":"Ran","what":"{what}","state":"{state}"}}"#);
+        vec![
+            format!(r#"{{"id":"u","kind":"user","at":1,"text":"Mend the search","state":"sent"}},{{"id":"t1","kind":"turn","at":2,"began":1000,"ms":300000,"end":"done","keeps":["x1","x2","x3"]{more}}}"#),
+            step("s1", 3, "make", "done"),
+            says("x1", 4, LONG),
+            user("m1", 5, "And the phone"),
+            user("m2", 6, "On both kinds"),
+            says("x2", 7, "Both, then."),
+            step("s2", 8, "gradlew test", "failed"),
+            step("s3", 9, "xcodebuild", "done"),
+            user("m3", 10, "Write it down"),
+            step("s4", 11, "git commit", "done"),
+            says("x3", 12, "It is written down."),
+        ]
+    }
+
+    const PARTS: &str = r#","steps":4,"failed":1,"parts":[{"ms":90000,"steps":1},{"from":"m2","ms":150000,"steps":2,"failed":1},{"from":"m3","ms":60000,"steps":1}]"#;
+
+    #[test]
+    fn what_followed_a_message_sent_into_a_turn_is_under_that_and_opens_alone() {
+        let folded = ["Mend the search", "Worked for 5 m · 4 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued for 2 m 30 s · 2 steps · 1 failed", "Both, then.", "Write it down", "Continued for 1 m · 1 step", "It is written down."];
+        assert_eq!(said(&steered(PARTS), &Opened::default()), folded);
+        // One opens what is between its message and the next.
+        let open = |how: &[Act]| {
+            let mut opened = Opened::default();
+            how.iter().for_each(|act| _ = opened.toggle(act));
+            said(&steered(PARTS), &opened)[1..].to_vec()
+        };
+        let (all, second) = (Act::Turn("t1".into()), Act::Part("t1".into(), "m2".into()));
+        assert_eq!(open(std::slice::from_ref(&second)), [&folded[1..7], &["Ran gradlew test failed", "Ran xcodebuild"], &folded[7..]].concat());
+        // The line on top opens all of it, in its order, and each of the
+        // others shuts its own again.
+        assert_eq!(open(std::slice::from_ref(&all)), [&[folded[1], "Ran make"], &folded[2..7], &["Ran gradlew test failed", "Ran xcodebuild"], &folded[7..9], &["Ran git commit", folded[9]]].concat());
+        assert_eq!(open(&[all, second]), [&[folded[1], "Ran make"], &folded[2..9], &["Ran git commit", folded[9]]].concat());
+        // A program that does not tell it: all of it under the line on top.
+        assert_eq!(said(&steered(""), &Opened::default()), [&["Mend the search", "Worked for 5 m · 4 steps · 1 failed"], &folded[2..5], &folded[6..8], &folded[9..]].concat());
+        // Where only what was said shows no line parts it.
+        let messages = Opened { shows: Steps::Messages, ..Opened::default() };
+        assert_eq!(said(&steered(PARTS), &messages), [&folded[..1], &folded[2..5], &folded[6..8], &folded[9..]].concat());
+    }
+
+    #[test]
+    fn what_followed_a_message_goes_on_in_the_turns_its_agent_began_by_itself() {
+        let parts = r#","steps":3,"parts":[{"ms":90000,"steps":1},{"from":"m2","ms":60000,"steps":2}]"#;
+        let mut first = steered(parts);
+        first.truncate(8);
+        let mut items = first.clone();
+        items.push(woke(5, JOINS, "The same as mine."));
+        // How many steps it has in both; the time is the program's to tell.
+        assert_eq!(said(&items, &Opened::default())[5], "Continued for 1 m 4 s · 3 steps · 1 failed");
+        items[0] = steered(&(parts.to_owned() + r#","whole":{"turns":2,"ms":400000,"steps":4,"parts":[{"ms":90000,"steps":1},{"from":"m2","ms":310000,"steps":3}]}"#)).swap_remove(0);
+        assert_eq!(said(&items, &Opened::default())[1..], ["Worked for 6 m 40 s · 4 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued for 5 m 10 s · 3 steps · 1 failed", "Both, then.", "The same as mine."]);
+        // While it goes on that has no end yet.
+        first[0] = steered(&(parts.to_owned() + r#","waits":{"agents":1,"since":9000}"#)).swap_remove(0);
+        assert_eq!(said(&first, &Opened::default())[1..6], ["Working for 1 m · 3 steps · 1 failed", LONG, "And the phone", "On both kinds", "Continued · 2 steps · 1 failed"]);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_press_opens_and_shuts_all_of_them() {
@@ -539,5 +687,26 @@ mod tests {
         assert!(talk.opened.turns.is_empty());
         talk.open_turn("t3");
         assert_eq!(talk.opened.turns.len(), 4);
+    }
+
+    /// What a search or What Ran goes to is in sight, wherever it lies.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_line_on_top_opens_and_shuts_what_followed_each_message_too() {
+        use super::super::super::asking::tests::heard::{chat, hears};
+        use super::super::super::view::Hit;
+        let mut talk = chat();
+        let (part, all) = (Hit::Act(Act::Part("t1".into(), "m2".into())), Hit::Act(Act::Turn("t1".into())));
+        hears(&mut talk, &[format!(r#"{{"n":2,"set":[{}]}}"#, steered(PARTS).concat())]);
+        talk.press(&part);
+        assert!(talk.stands_open("t1") && talk.opened.turns.is_empty());
+        talk.press(&all);
+        assert!(talk.opened.followed.is_empty() && talk.opened.turns.len() == 1);
+        talk.press(&part);
+        talk.open_turn("t1");
+        assert!(talk.opened.followed.is_empty());
+        talk.press(&part);
+        talk.press(&all);
+        assert!(!talk.stands_open("t1"));
     }
 }
