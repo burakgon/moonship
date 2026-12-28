@@ -2230,24 +2230,26 @@
 "Keep Planning with %lld Notes" = "%lld Notla Plana Devam Et";
 "%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";
 
-/* What is new since 0.38, on the page of that name */
-"All your computers on your phone" = "Bütün bilgisayarlarınız telefonunuzda";
-"Connect it with one and press Add All: the others that this one is connected with are here too, without a password. A map shows them all." = "Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada. Harita hepsini gösterir.";
-"Several repositories in one project" = "Bir projede birkaç depo";
-"Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both." = "Bilgisayarda bir web sitesiyle sunucusunu tek projede toplayın: ikisi için tek ajan, tek yeni dal ve tek Değişiklikler sayfası.";
-"An agent can sleep" = "Ajanlar uyuyabilir";
-"Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it." = "Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.";
-"One list of MCP servers" = "Tek bir MCP sunucusu listesi";
-"Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools." = "Sunucuyu bilgisayarda bir kez yazın, her ajan kullansın. Sohbetin Hakkında sayfası sunucuları ve araçlarını gösterir.";
-"It goes on at the reset" = "Planı sıfırlanınca devam eder";
-"The chat of a Codex in a Terminal now says, too, when it goes on after its plan’s reset. Don’t Go On takes that back." = "Terminal’deki bir Codex’in sohbeti de artık planı sıfırlanınca ne zaman devam edeceğini yazar. Devam Etme bunu geri alır.";
-"Did the tests really pass?" = "Testler gerçekten geçti mi?";
-"Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed." = "Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.";
-"Text stays under your finger" = "Metin parmağınızın altında kalır";
-"A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it." = "Terminal, bağlantı yavaşken de her liste gibi kayar ve bıraktığınız yerde durur.";
+/* What is new in the last versions, on the page of that name */
+"The answer, from its beginning" = "Yanıt, başından okunur";
+"What you send goes to the top of the chat, and its answer is read under it from the beginning. The arrow at the foot leads to the end." = "Gönderdiğiniz mesaj sohbetin üstüne çıkar, yanıtını altında başından okursunuz. Alttaki ok sizi sona götürür.";
+"Chats open at once" = "Sohbetler hemen açılır";
+"A chat you had open is there right away, also while its computer is away. Over the field stands since when it is." = "Daha önce açtığınız bir sohbet, bilgisayarına ulaşılamasa da hemen karşınızda. Ne zamanki hali olduğu alanın üstünde yazar.";
+"Talk instead of typing" = "Yazmak yerine konuşun";
+"Press the microphone in the field. Your words stand there while you say them, to be read, changed and sent." = "Alandaki mikrofona dokunun. Söyledikleriniz siz konuşurken yazılır; okuyup düzeltir, sonra gönderirsiniz.";
+"Answer everything from here" = "Her soruyu buradan yanıtlayın";
+"Several questions on one card, each with a note and files of yours, and what an MCP server asks: a form, a yes or no, a page to sign in at." = "Tek kartta birkaç soru, her birine notunuz ve dosyanız; bir MCP sunucusunun istediği form, onay ya da giriş sayfası da burada.";
+"Why a turn failed" = "Bir tur neden durdu?";
+"One plain sentence says it, with what helps beside it: Sign In, Continue, another model." = "Düz bir cümleyle yazar, yanında işe yarayan düğme durur: Giriş Yap, Sürdür ya da başka bir model.";
 "One list, your last work on top" = "Tek liste, son işiniz en üstte";
 "A project stands where you last wrote in it, whichever computer it is on. After twelve hours it is shut; press its name to go on where you left off." = "Bir proje, hangi bilgisayarda olursa olsun, ona en son yazdığınız zamana göre durur. On iki saat sonra kapanır; adına dokununca kaldığınız yerden devam edersiniz.";
-"Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39." = "Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada listenin sırası için 0.50, birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39 yeter.";
+"All your computers on your phone" = "Bütün bilgisayarlarınız telefonunuzda";
+"Connect it with one and press Add All: the others that this one is connected with are here too, without a password. A map shows them all." = "Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada. Harita hepsini gösterir.";
+"An agent can sleep" = "Ajanlar uyuyabilir";
+"Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it." = "Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.";
+"Did the tests really pass?" = "Testler gerçekten geçti mi?";
+"Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed." = "Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.";
+"Notes with an answer and why a turn failed need Moonship 0.51 on the computer your phone is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39." = "Yanıta eklenen notlar ve bir turun neden durduğu için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.51 gerekir; orada listenin sırası için 0.50, Tümünü Ekle için 0.43, uyku için 0.40, neyin çalıştığını görmek için 0.39 yeter.";
 
 /* What ran in a turn: the button under its answer, and the sheet that opens, a row for each run */
 "What Ran" = "Neler Çalıştı";

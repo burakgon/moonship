@@ -23,14 +23,39 @@ struct NewsPage: View {
             }
             Section {
                 NewRow(
+                    sign: "arrow.up.to.line", name: "The answer, from its beginning",
+                    detail:
+                        "What you send goes to the top of the chat, and its answer is read under it from the beginning. The arrow at the foot leads to the end."
+                )
+                NewRow(
+                    sign: "bolt", name: "Chats open at once",
+                    detail:
+                        "A chat you had open is there right away, also while its computer is away. Over the field stands since when it is."
+                )
+                NewRow(
+                    sign: "mic", name: "Talk instead of typing",
+                    detail:
+                        "Press the microphone in the field. Your words stand there while you say them, to be read, changed and sent."
+                )
+                NewRow(
+                    sign: "checklist", name: "Answer everything from here",
+                    detail:
+                        "Several questions on one card, each with a note and files of yours, and what an MCP server asks: a form, a yes or no, a page to sign in at."
+                )
+                NewRow(
+                    sign: "questionmark.circle", name: "Why a turn failed",
+                    detail:
+                        "One plain sentence says it, with what helps beside it: Sign In, Continue, another model."
+                )
+                NewRow(
+                    sign: "list.bullet", name: "One list, your last work on top",
+                    detail:
+                        "A project stands where you last wrote in it, whichever computer it is on. After twelve hours it is shut; press its name to go on where you left off."
+                )
+                NewRow(
                     sign: "laptopcomputer.and.iphone", name: "All your computers on your phone",
                     detail:
                         "Connect it with one and press Add All: the others that this one is connected with are here too, without a password. A map shows them all."
-                )
-                NewRow(
-                    sign: "folder.badge.plus", name: "Several repositories in one project",
-                    detail:
-                        "Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both."
                 )
                 NewRow(
                     sign: "moon.zzz", name: "An agent can sleep",
@@ -38,33 +63,13 @@ struct NewsPage: View {
                         "Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it."
                 )
                 NewRow(
-                    sign: "puzzlepiece.extension", name: "One list of MCP servers",
-                    detail:
-                        "Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools."
-                )
-                NewRow(
-                    sign: "clock", name: "It goes on at the reset",
-                    detail:
-                        "The chat of a Codex in a Terminal now says, too, when it goes on after its plan’s reset. Don’t Go On takes that back."
-                )
-                NewRow(
                     sign: "checkmark.circle", name: "Did the tests really pass?",
                     detail:
                         "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed."
                 )
-                NewRow(
-                    sign: "terminal", name: "Text stays under your finger",
-                    detail:
-                        "A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it."
-                )
-                NewRow(
-                    sign: "list.bullet", name: "One list, your last work on top",
-                    detail:
-                        "A project stands where you last wrote in it, whichever computer it is on. After twelve hours it is shut; press its name to go on where you left off."
-                )
             } footer: {
                 Text(
-                    "Add All needs Moonship 0.43 on the computer your phone is connected with; the order of the list needs 0.50 there, several repositories 0.42, sleep and MCP servers 0.40, and what ran 0.39."
+                    "Notes with an answer and why a turn failed need Moonship 0.51 on the computer your phone is connected with; the order of the list needs 0.50 there, Add All 0.43, sleep 0.40, and what ran 0.39."
                 )
             }
             Section {

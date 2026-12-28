@@ -62,32 +62,32 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
         }
         Group {
+            Detail(t(R.string.release_answer), Modifier.testTag("release-answer"),
+                subtitle = t(R.string.release_answer_hint), icon = icon(G.ArrowUpToLine))
+            Rule(inset)
+            Detail(t(R.string.release_kept), Modifier.testTag("release-kept"),
+                subtitle = t(R.string.release_kept_hint), icon = icon(G.Zap))
+            Rule(inset)
+            Detail(t(R.string.release_talk), Modifier.testTag("release-talk"),
+                subtitle = t(R.string.release_talk_hint), icon = icon(G.Mic))
+            Rule(inset)
+            Detail(t(R.string.release_questions), Modifier.testTag("release-questions"),
+                subtitle = t(R.string.release_questions_hint), icon = icon(G.ListChecks))
+            Rule(inset)
+            Detail(t(R.string.release_failed_turn), Modifier.testTag("release-failed-turn"),
+                subtitle = t(R.string.release_failed_turn_hint), icon = icon(G.CircleQuestionMark))
+            Rule(inset)
+            Detail(t(R.string.release_list), Modifier.testTag("release-list"),
+                subtitle = t(R.string.release_list_hint), icon = icon(G.List))
+            Rule(inset)
             Detail(t(R.string.release_computers), Modifier.testTag("release-computers"),
                 subtitle = t(R.string.release_computers_hint), icon = icon(G.Network))
-            Rule(inset)
-            Detail(t(R.string.release_repositories), Modifier.testTag("release-repositories"),
-                subtitle = t(R.string.release_repositories_hint), icon = icon(G.FolderPlus))
             Rule(inset)
             Detail(t(R.string.release_sleep), Modifier.testTag("release-sleep"),
                 subtitle = t(R.string.release_sleep_hint), icon = icon(G.Moon))
             Rule(inset)
-            Detail(t(R.string.release_servers), Modifier.testTag("release-servers"),
-                subtitle = t(R.string.release_servers_hint), icon = icon(G.Plug))
-            Rule(inset)
-            Detail(t(R.string.release_goes_on), Modifier.testTag("release-goes-on"),
-                subtitle = t(R.string.release_goes_on_hint), icon = icon(G.Clock3))
-            Rule(inset)
             Detail(t(R.string.release_ran), Modifier.testTag("release-ran"),
                 subtitle = t(R.string.release_ran_hint), icon = icon(G.CircleCheck))
-            Rule(inset)
-            Detail(t(R.string.release_scroll), Modifier.testTag("release-scroll"),
-                subtitle = t(R.string.release_scroll_hint), icon = icon(G.SquareTerminal))
-            Rule(inset)
-            Detail(t(R.string.release_groups), Modifier.testTag("release-groups"),
-                subtitle = t(R.string.release_groups_hint), icon = icon(G.Folders))
-            Rule(inset)
-            Detail(t(R.string.release_back), Modifier.testTag("release-back"),
-                subtitle = t(R.string.release_back_hint), icon = icon(G.Undo2))
             Rule(inset)
             Detail(t(R.string.release_preview), Modifier.testTag("release-preview"),
                 subtitle = t(R.string.release_github_hint), icon = icon(G.BookOpen),
