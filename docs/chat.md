@@ -839,7 +839,9 @@ program's clock. One read back from a record that does not say has none.
             One rule finds a sub-agent at work, for every agent: "verb":"agent", `doing`, `background`, and no `in`.
             `"does":{"text":"Run the tests","since"?}` (0.48) on such a step, or on one its agent waits for, is what the
             sub-agent does now and since when, in the words `now` has for the agent itself, with no more than the ends of
-            long paths ("Reading …/src/main.rs"). It comes of the steps inside it; of Claude Code's in a Terminal, which
+            long paths ("Reading …/src/main.rs"). While it thinks and says not about what, it is the last step it is
+            through with, and since when ("Searched CACHE_KEY"), as its tools take no time: "Thinking" stands only where
+            it has done nothing yet (0.51). It comes of the steps inside it; of Claude Code's in a Terminal, which
             tells none, of the end of the record Claude Code keeps of each, looked at once a second and only while a
             client is there. None while that is not known, and none once it ended: a client says then that it is a
             sub-agent, and never that it works on something. `came` is what came of one that ended, in one line: why it

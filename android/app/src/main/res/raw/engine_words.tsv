@@ -2451,3 +2451,15 @@ What waits goes one by one, or as one.	Bekleyenler ya tek tek ya da tek bir mesa
 It has ended already.	Zaten bitti.
 A hook kept it back.	Bir kanca geri çevirdi.
 Stopped before Claude Code read it.	Claude Code okumadan durduruldu.
+Ran %s	Çalıştırdı: %s
+Watched %s	İzledi: %s
+Read %s	Okudu: %s
+Edited %s	Düzenledi: %s
+Wrote %s	Yazdı: %s
+Searched %s	Aradı: %s
+Found %s	Buldu: %s
+Fetched %s	Getirdi: %s
+Searched the web %s	Web’de aradı: %s
+Asked a sub-agent: %s	Alt ajana sordu: %s
+Called %s	Çağırdı: %s
+Used %s	Kullandı: %s

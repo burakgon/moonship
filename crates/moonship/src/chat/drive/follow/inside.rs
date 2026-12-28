@@ -113,10 +113,10 @@ fn end_of(path: &Path) -> Option<Vec<u8>> {
 
 /// What a sub-agent is at, by the `end` of its record: its tools that have no
 /// result yet, the newest first, each as the step it would be, else what it
-/// wrote last; and when that was. A line cut at the beginning, or not whole
-/// yet, tells nothing.
+/// wrote last, and the last tool that is through; and when that was. A line
+/// cut at the beginning, or not whole yet, tells nothing.
 fn at_what(end: &[u8], folder: &str) -> (Vec<J>, f64) {
-    let (mut own, mut newest, mut last) = (Vec::new(), None, 0.0_f64);
+    let (mut own, mut did, mut newest, mut last) = (Vec::<(J, String)>::new(), None, None, 0.0_f64);
     // Its requests are written there, too.
     for line in end.split(|byte| *byte == b'\n').filter(|line| !line.starts_with(b"{\"type\":\"api-request")) {
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse_agent) else { continue };
@@ -131,17 +131,22 @@ fn at_what(end: &[u8], folder: &str) -> (Vec<J>, f64) {
             match (block.str("type"), block.str("name")) {
                 (Some("tool_use"), Some(name)) if !tools::Tasks::keeps(name) => {
                     let input = block.get("input").cloned().unwrap_or_default();
-                    own.insert(0, tools::begun(&id("id"), name, &input, folder).with("began", when));
+                    let step = tools::begun(&id("id"), name, &input, folder).with("began", when);
+                    let done = tools::done(&step, name, &input, folder);
+                    own.insert(0, (step, done));
                 }
-                (Some("tool_result"), _) => own.retain(|step: &J| step.str("id") != block.str("tool_use_id")),
+                (Some("tool_result"), _) => {
+                    let through = own.iter().position(|(step, _)| step.str("id") == block.str("tool_use_id"));
+                    did = through.map(|at| own.remove(at)).map(|(step, done)| step.with("title", done).with("state", "done")).or(did);
+                }
                 _ => {}
             }
         }
     }
     if own.is_empty() {
-        own.extend(newest);
+        return (newest.into_iter().chain(did).collect(), last);
     }
-    (own, last)
+    (own.into_iter().map(|(step, _)| step).collect(), last)
 }
 
 #[cfg(test)]
@@ -156,7 +161,8 @@ mod tests {
         let mut record = line(1, "user", r#"{"type":"text","text":"Look"}"#);
         let at = |record: &str| {
             let (own, last) = at_what(record.as_bytes(), "/orbit");
-            (own.iter().map(|step| step.str("about").or_else(|| step.str("what")).or_else(|| step.str("id")).unwrap_or_default().to_owned()).collect::<Vec<_>>().join(", "), last % 60_000.)
+            let words = |step: &J| step.str("title").map_or_else(|| step.str("id").unwrap_or_default().to_owned(), |title| format!("{title} {}", step.str("about").or_else(|| step.str("what")).unwrap_or_default()));
+            (own.iter().map(words).collect::<Vec<_>>().join(", "), last % 60_000.)
         };
         assert_eq!(at(&record), ("r1".into(), 1000.));
         record += &line(2, "assistant", &call("t1", "Bash", r#"{"command":"make","description":"Build it"}"#));
@@ -164,20 +170,21 @@ mod tests {
         // Its list of tasks is none of what it does.
         record += &line(4, "assistant", &call("t3", "TodoWrite", r#"{"todos":[]}"#));
         record += "{\"type\":\"api-request\",\"id\":\"q\"}\n";
-        assert_eq!(at(&record), ("a.rs, Build it".into(), 4000.));
+        assert_eq!(at(&record), ("Reading a.rs, Running Build it".into(), 4000.));
         record += &line(5, "user", &result("t2"));
-        assert_eq!(at(&record), ("Build it".into(), 5000.));
+        assert_eq!(at(&record), ("Running Build it".into(), 5000.));
+        // It thinks, and what it did last is known, also once it wrote again.
         record += &line(6, "user", &result("t1"));
-        assert_eq!(at(&record), ("r6".into(), 6000.));
+        assert_eq!(at(&record), ("r6, Ran Build it".into(), 6000.));
         // A line not whole yet, and one whose beginning is not read.
         record += &line(7, "assistant", &call("t4", "Bash", r#"{"command":"make"}"#)).trim_end().replace("}]}}", "");
-        assert_eq!(at(&record[30..]), ("r6".into(), 6000.));
+        assert_eq!(at(&record[30..]), ("r6, Ran Build it".into(), 6000.));
         assert_eq!(at_what(b"", "/orbit"), (vec![], 0.));
 
         let path = std::env::temp_dir().join(format!("ms-inside-{}", std::process::id()));
         std::fs::write(&path, "x".repeat(100_000) + "\n" + &record).unwrap();
         let end = end_of(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert_eq!((end.len() as u64, at(&String::from_utf8(end).unwrap()).0), (END, "r6".into()));
+        assert_eq!((end.len() as u64, at(&String::from_utf8(end).unwrap()).0), (END, "r6, Ran Build it".into()));
     }
 }

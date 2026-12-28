@@ -11,6 +11,8 @@ pub const WROTE: &str = "wrote";
 
 /// The most of its words that a line has.
 const LONG: usize = 120;
+/// Where nothing says what it is about.
+const THINKS: &str = "Thinking";
 
 #[derive(Debug, Default)]
 pub(super) struct Now {
@@ -67,6 +69,16 @@ impl Does {
             _ => word.to_owned(),
         };
         self.text = self.text.split(' ').map(brief).collect::<Vec<_>>().join(" ");
+        self
+    }
+
+    /// Of a sub-agent whose thoughts say nothing, what it `did` last: tools
+    /// take no time, so it thinks nearly always, and its steps are seen
+    /// nowhere else.
+    pub(super) fn having(mut self, did: Option<&J>) -> Does {
+        if let Some(did) = did.filter(|_| self.text == THINKS) {
+            self.text = step_words(did);
+        }
         self
     }
 
@@ -230,11 +242,11 @@ impl Talk {
         match newest.str("kind") {
             Some("text") if newest.flag("open") => Does::new(id, "Writing", last),
             Some("thought") if newest.flag("open") => {
-                let words = about(newest.str("text").unwrap_or_default()).unwrap_or_else(|| "Thinking".to_owned());
+                let words = about(newest.str("text").unwrap_or_default()).unwrap_or_else(|| THINKS.to_owned());
                 Does::new(id, words, last).map(|does| Does { item: Some(id.to_owned()), ..does })
             }
             // It thinks on after what it did last.
-            _ => Does::new(&format!("after {id}"), "Thinking", last),
+            _ => Does::new(&format!("after {id}"), THINKS, last),
         }
     }
 }

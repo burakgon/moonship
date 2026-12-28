@@ -28,8 +28,9 @@ struct AtWork {
     told: Option<Told>,
     /// Its own steps as its driver said them, the newest first.
     said: Vec<J>,
-    /// When one of its own last began or ended.
+    /// When one of its own last began or ended, and the step that did last.
     last: f64,
+    did: Option<(f64, String)>,
 }
 
 impl Subagents {
@@ -53,6 +54,9 @@ impl Subagents {
     pub fn note(&mut self, item: &J, when: f64) {
         if let Some(one) = item.str("in").and_then(|step| self.at_work.get_mut(step)) {
             one.last = one.last.max(when);
+            if item.str("kind") == Some("step") && one.did.as_ref().is_none_or(|(last, _)| *last <= when) {
+                one.did = Some((when, item.str("id").unwrap_or_default().to_owned()));
+            }
             self.stirred = true;
         }
     }
@@ -92,7 +96,7 @@ impl Talk {
         }
         self.subagents.at_work.retain(|step, _| self.ids.contains_key(step));
         let at_work = &self.subagents.at_work;
-        // Its steps under way, and the newest of all it did: they come after
+        // Its steps under way and the newest of all it did: they come after
         // its own.
         let mut own: HashMap<&str, Vec<&J>> = HashMap::new();
         let from = at_work.keys().filter_map(|step| self.ids.get(step)).min().copied().unwrap_or(self.entries.len());
@@ -109,7 +113,9 @@ impl Talk {
         let mut told = Vec::new();
         for (step, one) in at_work {
             let own = own.remove(step.as_str()).unwrap_or_else(|| one.said.iter().collect());
-            let mut does = self.does_by(&own, one.last, 0.).map(|does| does.briefly().tell(one.told.as_ref(), !self.helper));
+            let did = one.did.as_ref().and_then(|(_, step)| self.entries[*self.ids.get(step)?].item.as_ref());
+            let did = did.or_else(|| own.iter().copied().find(|item| item.str("kind") == Some("step")));
+            let mut does = self.does_by(&own, one.last, 0.).map(|does| does.having(did).briefly().tell(one.told.as_ref(), !self.helper));
             if let Some((.., does)) = &mut does {
                 does.remove("item");
                 does.remove("agents");
@@ -174,10 +180,15 @@ mod tests {
         t.put(request(r#"{"id":"s2","kind":"step","in":"a1","verb":"read","title":"Read","what":"/private/tmp/orbit/src/main.rs","state":"done","wrote":2200}"#));
         assert_eq!(does(&mut t, "a1"), Some(("Run the tests".into(), 2000.)));
         t.put(request(r#"{"id":"s1","kind":"step","in":"a1","verb":"run","title":"Ran","what":"cargo test","state":"done","wrote":2300}"#));
-        assert_eq!(does(&mut t, "a1"), Some(("Thinking".into(), 2300.)));
+        // It thinks now: what it did last says more, also after a thought.
+        assert_eq!(does(&mut t, "a1"), Some(("Ran cargo test".into(), 2300.)));
+        t.put(request(r#"{"id":"h1","kind":"thought","in":"a1","text":"","open":true,"wrote":2400}"#));
+        assert_eq!(does(&mut t, "a1"), Some(("Ran cargo test".into(), 2400.)));
+        t.put(request(r#"{"id":"h1","kind":"thought","in":"a1","text":"**Why it fails**","open":true,"wrote":2400}"#));
+        assert_eq!(does(&mut t, "a1"), Some(("Why it fails".into(), 2400.)));
         // Told again by its driver, it says so still; ended, no more.
         t.put(agent("doing"));
-        assert_eq!(does(&mut t, "a1"), Some(("Thinking".into(), 2300.)));
+        assert_eq!(does(&mut t, "a1"), Some(("Why it fails".into(), 2400.)));
         t.put(agent("done"));
         assert_eq!(does(&mut t, "a1"), None);
     }
@@ -210,7 +221,10 @@ mod tests {
         };
         let run = r#"{"id":"x","kind":"step","verb":"run","title":"Running","what":"make","state":"doing","began":3000}"#;
         assert_eq!(said(&[run], 3000.), Some(("Running make".into(), 3000.)));
-        assert_eq!(said(&[r#"{"id":"y","kind":"text"}"#], 4000.), Some(("Thinking".into(), 4000.)));
+        let ran = r#"{"id":"x","kind":"step","verb":"run","title":"Ran","what":"make","state":"done","began":3000}"#;
+        assert_eq!(said(&[r#"{"id":"y","kind":"text"}"#, ran], 4000.), Some(("Ran make".into(), 4000.)));
+        // It has done nothing yet.
+        assert_eq!(said(&[r#"{"id":"z","kind":"text"}"#], 5000.), Some(("Thinking".into(), 5000.)));
         // Nobody looks any more.
         assert_eq!(said(&[], 0.), None);
     }

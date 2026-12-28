@@ -2452,3 +2452,15 @@
 "It has ended already." = "Zaten bitti.";
 "A hook kept it back." = "Bir kanca geri çevirdi.";
 "Stopped before Claude Code read it." = "Claude Code okumadan durduruldu.";
+"Ran %@" = "Çalıştırdı: %@";
+"Watched %@" = "İzledi: %@";
+"Read %@" = "Okudu: %@";
+"Edited %@" = "Düzenledi: %@";
+"Wrote %@" = "Yazdı: %@";
+"Searched %@" = "Aradı: %@";
+"Found %@" = "Buldu: %@";
+"Fetched %@" = "Getirdi: %@";
+"Searched the web %@" = "Web’de aradı: %@";
+"Asked a sub-agent: %@" = "Alt ajana sordu: %@";
+"Called %@" = "Çağırdı: %@";
+"Used %@" = "Kullandı: %@";
