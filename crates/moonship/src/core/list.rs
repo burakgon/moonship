@@ -180,6 +180,15 @@ impl Core {
         self.list.notices.post(new, about, false, seconds());
     }
 
+    /// Tells once of files of the projects that were damaged, whatever the
+    /// settings say of failures: nothing else says why some are gone.
+    pub(super) fn tell_mended(&mut self) {
+        if let Some(new) = self.projects.take_mended() {
+            eprintln!("moonship: {}. {}", new.title, new.body);
+            self.list.notices.post(new, String::new(), false, seconds());
+        }
+    }
+
     /// Marks a row Done: why says who. What the settings do not want, a row
     /// that is not here, and a row whose agent is at work or waits marked
     /// by anything but the person are not marked; one whose agent asks now

@@ -160,7 +160,7 @@ impl Catalog {
     /// Nothing is taken for none of the saved projects while these cannot be
     /// read.
     fn reads(&self) -> Result<(), String> {
-        self.path.as_ref().map(drop).ok_or_else(|| UNREADABLE.into())
+        self.path.as_ref().map(drop).ok_or_else(|| self.unreadable())
     }
 
     /// Whether `folder` is for files of all kinds, as far as the Core knows of

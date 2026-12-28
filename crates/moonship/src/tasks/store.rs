@@ -694,10 +694,17 @@ pub fn note(task: &str, run: &Run) -> Result<(), String> {
     if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 512 << 10 {
         let runs = history(task);
         let keep: String = runs.iter().rev().take(RUNS).rev().map(|r| r.json().text() + "\n").collect();
-        let part = path.with_extension("part");
-        fs::write(&part, keep).and_then(|()| fs::rename(&part, &path)).map_err(|e| e.to_string())?;
+        cut_back(&path, &keep).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Puts `keep` in the place of a history: on the disk first, as all runs of
+/// before are in the file it replaces. A run that is only added leaves those
+/// where they are, and is not waited for.
+fn cut_back(path: &std::path::Path, keep: &str) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    fs::write(&part, keep).and_then(|()| crate::restore::place(&part, path))
 }
 
 /// A task's runs, oldest first, each as its last line says.
@@ -796,6 +803,21 @@ mod tests {
         // One that waits in a conversation's queue has met nothing yet.
         let waits = Run { waits: true, ..run("nightly", "") };
         assert_eq!(made(&[run("nightly", ""), run("nightly-2", ""), waits]), ["nightly-2"]);
+    }
+
+    #[test]
+    fn a_history_cut_back_is_on_the_disk_before_it_replaces_the_long_one() {
+        let dir = std::env::temp_dir().join(format!("moonship-history-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history");
+        fs::write(&path, "one\ntwo\nthree\n").unwrap();
+        crate::restore::steps::taken();
+        cut_back(&path, "three\n").unwrap();
+        let folder = format!("flush {}", dir.file_name().unwrap().to_str().unwrap());
+        assert_eq!(crate::restore::steps::taken(), ["flush history.part", "rename history", &folder]);
+        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), fs::read_dir(&dir).unwrap().count()), ("three\n", 1));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

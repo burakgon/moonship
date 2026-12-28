@@ -28,6 +28,8 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 
 An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi and Antigravity do. OpenCode does not, as of its version 2.6.7: its Terminal comes back as a shell in its folder, as any other does, and **Resume a Conversation…** opens its conversation again. [Without a project](projects.md#work-without-a-project) the tab of a shell does not come back, nor does OpenCode’s; its folder stays. An agent that comes back in its conversation does so there too, and where its folder is away it says so and starts in no other.
 
+Your list of projects, with their names, order, repositories and ports, is flushed to the disk before a change counts as made, and so are Moonship’s settings. Where a disk or an earlier version left one of the list’s files cut short or empty, Moonship goes on with the copy it flushed last, or without one with an empty list, keeps the files as they were beside it, and says so once in the notifications. [How to go back to one](projects.md#storage-and-compatibility).
+
 What an agent had at work in the background, its sub-agents and commands, ends with its program, whatever ends that. The chat of Claude Code names each of them, says whether the computer restarted or its Terminal was closed, and **Continue** has it go on with them.
 
 Those that were at work then go on with one press: **Continue 6 Cut-Off Chats** at the foot of the list, of all connected computers together, and in Search. Each is told to go on where it left off, as **Continue** in its chat does it; where a message of yours waited, that goes. Before that press nothing does. The × leaves them as they are, each with its own Continue, and one that cannot go on says why.

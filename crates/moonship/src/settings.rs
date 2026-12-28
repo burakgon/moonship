@@ -1170,13 +1170,14 @@ pub fn rewrite_lines(path: &Path, name: &str, gone: impl Fn(&str) -> bool, added
 }
 
 /// Writes a file whole, as a new file renamed over it, so that nothing
-/// ever reads it half written.
+/// ever reads it half written, nor finds it empty after a power cut. It is
+/// written at a press, now and then: that waits for the disk.
 fn write_whole(path: &Path, text: &str) -> Result<(), Unwritten> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let folder = target.parent().ok_or_else(|| Unwritten { what: format!("cannot write {}", target.display()), why: "it has no folder".into() })?;
     std::fs::create_dir_all(folder).map_err(|e| Unwritten::new(format!("cannot make {}", folder.display()), &e))?;
     let new = folder.join(format!(".settings.{}", std::process::id()));
-    std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &target)).map_err(|e| {
+    std::fs::write(&new, text).and_then(|()| crate::restore::place(&new, &target)).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         Unwritten::new(format!("cannot write {}", target.display()), &e)
     })
@@ -1195,6 +1196,23 @@ pub fn make(path: &Path, settings: &Settings) -> Result<(), Unwritten> {
 mod tests {
     use super::*;
     use crate::patience::comes;
+
+    /// Also through a link, whose file is the one that is written.
+    #[test]
+    fn a_setting_is_on_the_disk_before_the_file_has_its_name() {
+        let dir = std::env::temp_dir().join(format!("moonship-settings-flushed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("own")).unwrap();
+        let (link, file) = (dir.join("settings"), dir.join("own/mine"));
+        std::fs::write(&file, "sounds = on\n").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        crate::restore::steps::taken();
+        write_setting(&link, "sounds", "off").unwrap();
+        assert_eq!(crate::restore::steps::taken(), [format!("flush .settings.{}", std::process::id()), "rename mine".into(), "flush own".into()]);
+        assert!(link.is_symlink() && std::fs::read_to_string(&file).unwrap() == "sounds = off\n");
+        assert_eq!(std::fs::read_dir(dir.join("own")).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn agents_open_in_terminals_until_one_chooses_chats() {

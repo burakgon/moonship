@@ -43,7 +43,7 @@ pub(super) const TAKEN_OUT: u32 = 2;
 pub(super) const FOUND: u32 = 4;
 /// Said where the file does not read: it is left as it is, and every
 /// project goes on with one repository.
-pub(crate) const UNREAD: &str = "The list of repositories could not be read. It was left as it is.";
+const UNREAD: &str = "The list of repositories could not be read.";
 /// Of an id that is none of the project's repositories.
 pub(super) const GONE: &str = "This repository is not in the project any more. Refresh Projects.";
 
@@ -749,6 +749,11 @@ impl Store {
         store
     }
 
+    #[cfg(test)]
+    pub fn is_unread(&self) -> bool {
+        self.unread
+    }
+
     pub fn kept(&self) -> &Kept {
         &self.kept
     }
@@ -811,14 +816,15 @@ impl Store {
             return Ok(false);
         }
         if self.unread {
-            return Err(UNREAD.into());
+            let file = self.path.as_deref().map(super::tools::tilde).unwrap_or_default();
+            return Err(format!("{UNREAD} It was left as it is: {file}"));
         }
         let path = self.path.as_ref().ok_or(UNREADABLE)?;
         let bytes = next.encode();
         if bytes.len() > MAX_BYTES || next.projects.len() > MANY || next.works.len() > MANY {
             return Err(FULL.into());
         }
-        restore::write(path, &bytes).map_err(|_| STORAGE)?;
+        restore::keep(path, &bytes).map_err(|_| STORAGE)?;
         self.kept = next;
         Ok(true)
     }
@@ -1042,6 +1048,15 @@ pub(super) mod tests {
         assert_eq!(Kept::decode(&other), None);
     }
 
+    /// The file of one project, in `root`, with the repositories it has here.
+    pub fn of_one(root: &str) -> Vec<u8> {
+        let mut kept = full();
+        kept.works.clear();
+        kept.projects.truncate(1);
+        kept.projects[0].root = root.into();
+        kept.encode()
+    }
+
     pub(super) fn scratch(name: &str) -> PathBuf {
         use std::os::unix::fs::DirBuilderExt;
         let dir = std::env::temp_dir().join(format!("moonship-repositories-{name}-{}", std::process::id()));
@@ -1171,7 +1186,7 @@ pub(super) mod tests {
             private(&file, bytes);
             let mut store = Store::load(Some(file.clone()), &rows);
             assert!(store.unread && store.kept().is_empty());
-            assert_eq!(store.save(full()), Err(UNREAD.into()));
+            assert!(store.save(full()).is_err_and(|why| why.starts_with(UNREAD) && why.ends_with("/restore.projects.repositories")));
             assert!(!store.moved("/dev", "/work"));
             assert_eq!(std::fs::read(&file).unwrap(), bytes);
         }

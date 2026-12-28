@@ -1576,6 +1576,7 @@ impl Core {
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         self.begin_set_up();
         self.begin_looking();
+        self.tell_mended();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 self.follow_folder(id);

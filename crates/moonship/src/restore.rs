@@ -6,6 +6,8 @@
 //! The file is written at once, so that whoever asks the Core finds it as it
 //! is, and put on the disk itself a moment later, beside the Core: a disk at
 //! work takes long for that, and no Terminal is to wait for it (ADR-0061).
+//! What is written seldom, as the list of projects is, waits for the disk
+//! where it is written ([`keep`]).
 
 use std::ffi::OsStr;
 use std::io::{self, Read as _, Write as _};
@@ -98,7 +100,7 @@ pub fn read(path: &Path) -> Option<Saved> {
 }
 
 /// Whether nothing is missing at its end, by the length it begins with.
-fn whole(bytes: &[u8]) -> bool {
+pub(crate) fn whole(bytes: &[u8]) -> bool {
     bytes.first_chunk::<4>().is_some_and(|len| u32::from_le_bytes(*len) as usize == bytes.len() - 4)
 }
 
@@ -108,7 +110,7 @@ fn held(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= LARGEST).then_some(bytes)
 }
 
-fn beside(path: &Path, ending: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(ending);
     name.into()
@@ -116,12 +118,86 @@ fn beside(path: &Path, ending: &str) -> PathBuf {
 
 /// Writes the file whole or not at all, for its user alone to read.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    put(path, bytes, |partial, path| std::fs::rename(partial, path))
+}
+
+/// The same for what a person has once and changes seldom, such as the list
+/// of projects: on the disk itself before it counts as written, with its
+/// second name, [`FLUSHED`]. Whoever writes waits for the disk.
+pub(crate) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    put(path, bytes, place)?;
+    // It is written, whatever becomes of the second name, which can be that of
+    // the one before after a power cut: that is what it is for.
+    let _ = named_twice(path);
+    Ok(())
+}
+
+/// Gives a file that is on the disk its second name. Where it cannot have
+/// one, an older file is not to be taken for what was flushed last.
+fn named_twice(path: &Path) -> io::Result<()> {
+    let (sure, flushed) = (beside(path, FLUSHING), beside(path, FLUSHED));
+    let _ = std::fs::remove_file(&sure);
+    let named = std::fs::hard_link(path, &sure).and_then(|()| std::fs::rename(&sure, &flushed));
+    if named.is_err() {
+        let _ = std::fs::remove_file(&sure);
+        let _ = std::fs::remove_file(&flushed);
+    }
+    named
+}
+
+/// Has a file that is whole on the disk under both names: one that a version
+/// of before wrote, which flushed none, or whose writer ended too early.
+pub(crate) fn secure(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let this = |path: &Path| std::fs::symlink_metadata(path).map(|meta| (meta.dev(), meta.ino()));
+    let now = this(path)?;
+    if this(&beside(path, FLUSHED)).is_ok_and(|flushed| flushed == now) {
+        return Ok(());
+    }
+    flush_file(path)?;
+    named_twice(path)?;
+    flush_folder(path)
+}
+
+/// Puts the file `partial`, written whole, in the place of `path`: on the
+/// disk before it has that name, and the name after it. So a power cut leaves
+/// the one before or this one, and never an empty one.
+pub(crate) fn place(partial: &Path, path: &Path) -> io::Result<()> {
+    flush_file(partial)?;
+    std::fs::rename(partial, path)?;
+    #[cfg(test)]
+    steps::took("rename", path);
+    // It has its name for everybody, and can no more be said to be unwritten.
+    let _ = flush_folder(path);
+    Ok(())
+}
+
+fn flush_file(path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    steps::took("flush", path);
+    match std::fs::File::open(path)?.sync_all() {
+        // Some file systems, as those of other computers, flush nothing at a
+        // word: a file there is as sure as it can be.
+        Err(e) if e.raw_os_error().is_some_and(|code| NO_FLUSH.contains(&code)) => Ok(()),
+        flushed => flushed,
+    }
+}
+
+/// The names in a folder are the folder's own to flush.
+fn flush_folder(path: &Path) -> io::Result<()> {
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    #[cfg(test)]
+    steps::took("flush", folder);
+    std::fs::File::open(folder)?.sync_all()
+}
+
+fn put(path: &Path, bytes: &[u8], place: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     let folder = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no folder"))?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     let partial = beside(path, ".partial");
     let _ = std::fs::remove_file(&partial);
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&partial)?;
-    let written = file.write_all(bytes).and_then(|()| std::fs::rename(&partial, path));
+    let written = file.write_all(bytes).and_then(|()| place(&partial, path));
     if written.is_err() {
         // On a full disk it would only take more of it.
         let _ = std::fs::remove_file(&partial);
@@ -135,7 +211,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// then, and which such an empty one never takes.
 fn flush(path: &Path) -> io::Result<()> {
     // The very file: the next write puts another in its place.
-    let sure = beside(path, ".flushing");
+    let sure = beside(path, FLUSHING);
     let _ = std::fs::remove_file(&sure);
     std::fs::hard_link(path, &sure)?;
     if !held(&sure).is_some_and(|bytes| whole(&bytes)) {
@@ -145,8 +221,7 @@ fn flush(path: &Path) -> io::Result<()> {
     // Two names of one file are not renamed over each other.
     let _ = std::fs::remove_file(&sure);
     flushed?;
-    // The names are the folder's.
-    std::fs::File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()
+    flush_folder(path)
 }
 
 /// Flushes the file after the Core wrote it, on a thread of its own.
@@ -193,7 +268,14 @@ impl Flusher {
 const FLUSH: Duration = Duration::from_secs(1);
 
 /// The name of what is on the disk for sure.
-const FLUSHED: &str = ".flushed";
+pub(crate) const FLUSHED: &str = ".flushed";
+
+/// And of what is to get that name.
+const FLUSHING: &str = ".flushing";
+
+/// How a file system says that it cannot flush: EINVAL, ENOTTY, ENOSYS and
+/// ENOTSUP by the numbers of each system.
+const NO_FLUSH: &[i32] = if cfg!(target_os = "macos") { &[22, 25, 45, 78, 102] } else { &[22, 25, 38, 95] };
 
 /// Bumped whenever the encoding changes in a way that a version reading
 /// what it knows would misread: what another version kept is none.
@@ -201,6 +283,25 @@ const VERSION: u8 = 1;
 
 /// Far more than the layout of any number of Terminals a person keeps.
 const LARGEST: u64 = 1 << 20;
+
+/// What was flushed and renamed in a test's own thread, in that order: no test
+/// can cut the power.
+#[cfg(test)]
+pub(crate) mod steps {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    thread_local!(static TOOK: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
+
+    pub fn took(what: &str, path: &Path) {
+        TOOK.with_borrow_mut(|took| took.push(format!("{what} {}", path.file_name().unwrap_or_default().to_string_lossy())));
+    }
+
+    /// Those since this was asked last.
+    pub fn taken() -> Vec<String> {
+        TOOK.take()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -258,6 +359,30 @@ mod tests {
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["restore", "restore.flushed"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_kept_is_on_the_disk_before_it_has_its_name_and_has_a_second_one() {
+        let dir = folder("keep");
+        let (path, folder) = (dir.join("list"), dir.file_name().unwrap().to_str().unwrap().to_owned());
+        let flushed = || std::fs::read(beside(&path, FLUSHED)).unwrap();
+        for bytes in [&b"one"[..], b"two", b""] {
+            steps::taken();
+            keep(&path, bytes).unwrap();
+            assert_eq!(steps::taken(), ["flush list.partial".to_owned(), "rename list".into(), format!("flush {folder}")]);
+            assert_eq!((std::fs::read(&path).unwrap(), flushed()), (bytes.to_vec(), bytes.to_vec()));
+        }
+        // It is sure already.
+        steps::taken();
+        secure(&path).unwrap();
+        assert!(steps::taken().is_empty());
+        // One that a version of before wrote is not, until the next start.
+        write(&path, b"three").unwrap();
+        assert_eq!((flushed(), steps::taken()), (Vec::new(), Vec::new()));
+        secure(&path).unwrap();
+        assert_eq!((flushed(), steps::taken()), (b"three".to_vec(), vec!["flush list".to_owned(), format!("flush {folder}")]));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

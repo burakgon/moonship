@@ -22,7 +22,7 @@ impl Catalog {
         if !self.data.workspaces.iter().any(|w| w.id == id && Some(&w.folder) == home.as_ref()) {
             return Ok(());
         }
-        let path = self.path.as_ref().ok_or(UNREADABLE)?;
+        let path = self.path.as_ref().ok_or_else(|| self.unreadable())?;
         restore::write(&file(path), id.as_bytes()).map_err(|_| STORAGE.into())
     }
 

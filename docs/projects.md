@@ -1464,7 +1464,7 @@ The Core writes private files beside Restore in
 `restore.projects.names` holds the names of workspaces, which of them you
 gave yourself, and the workspaces that share a folder. `restore.projects.order` holds the order
 that was once given to the list by hand, and is not there where nobody
-ever did; what is added comes last in it. One that cannot be read is left
+ever did; what is added comes last in it. One of another version is left
 as it is, and the list then stands as it was added. `restore.projects.ports` holds which folder has
 which ten ports, and the tens given back, by their first.
 `restore.projects.repositories` holds which
@@ -1472,7 +1472,7 @@ which ten ports, and the tens given back, by their first.
 beside its own, each with its id, and the worktrees of a workspace that
 has several, and is not there until a repository is added or found. An
 earlier Moonship leaves it alone, takes such a workspace for a folder of
-yours and deletes nothing of it; one that cannot be read is left as it
+yours and deletes nothing of it; one of another version is left as it
 is, and each project goes on with one repository.
 `restore.projects.abreast` holds which workspaces were made for one task, by
 their folders, the commit they begin at and the one you kept, and forgets
@@ -1509,6 +1509,20 @@ readable by you alone. They go after 30 days, as a chat’s files do.
 screen of its Terminal with its history, its conversation and how that is
 opened again, readable by you alone. They go once it is awake or its tab
 is closed. The text of no other Terminal is written to the disk.
+
+`restore.projects`, `.names`, `.order`, `.repositories` and `.ports` are
+flushed to the disk before each takes its name, and each has a copy that was
+flushed last, with `.flushed` behind the name. One that is cut short or
+empty (`.names` alone may be empty) gives way to that copy as the Core
+starts, and where there is none it begins empty. Before that the files as
+they were get a second name that ends in `.aside-1`, the next time
+`.aside-2`: the damaged one, and with the list or the names all five, as what
+has no row leaves the others. A notification says so once. They are yours to
+delete. To go back to one, copy all of them somewhere, put the file in place
+under its own name, for you alone to read (mode 600), and end the Core: the
+next one reads it, and the Terminals go on. A list that is whole and does not
+read, as one of a later version, stays as it is, and `projects` says which
+file it is.
 
 Work without a project is in none of these files. `list` tells of it under
 `temps`, beside `workspaces` and never in it, each folder once, with

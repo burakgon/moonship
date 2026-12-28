@@ -165,6 +165,16 @@ impl Data {
     }
 }
 
+/// Whether these bytes are a file of this version's.
+pub(super) fn reads(bytes: &[u8]) -> bool {
+    Data::decode(bytes).is_some()
+}
+
+/// Whether they say that a folder has some.
+pub(super) fn gives(bytes: &[u8]) -> bool {
+    Data::decode(bytes).is_some_and(|data| !data.given.is_empty())
+}
+
 /// The tens the Core gave, in the file beside its catalog.
 #[derive(Default)]
 pub(super) struct Ports {
@@ -219,7 +229,7 @@ impl Ports {
     }
 
     fn save(&mut self, data: Data) -> bool {
-        let kept = self.path.as_ref().is_some_and(|path| restore::write(path, &data.encode()).is_ok());
+        let kept = self.path.as_ref().is_some_and(|path| restore::keep(path, &data.encode()).is_ok());
         if kept {
             self.data = data;
         }

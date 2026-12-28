@@ -784,6 +784,9 @@ fn talks(layout: &str) -> Vec<&str> {
 /// What waits in the chat beside an agent's Terminal, as that agent asks.
 const BESIDE: &str = "once it has its answer";
 
+/// A project added last of all, to a list that is there.
+const ADDED: &str = "folder/added";
+
 /// The folder of the Moonship that is there before and after.
 const PLACE: &str = "MOONSHIP_TEST_RESTART";
 
@@ -807,6 +810,8 @@ fn before_the_computer_restarts() {
     say(&begun.ms, &beside, "status blocked kind=permission", "told", 1);
     client.until(|l| l.contains(r#""phase":"asking""#));
     send(&mut client, BESIDE);
+    std::fs::create_dir_all(begun.ms.dir.join(ADDED)).unwrap();
+    begun.ms.ok(&["projects", "add", begun.ms.dir.join(ADDED).to_str().unwrap()]);
     begun.ms.ok(&["sleep", &agent]);
     std::thread::sleep(Duration::from_secs(2));
     println!("READY");
@@ -822,6 +827,10 @@ fn after_the_computer_restarted() {
     let mut begun = Begun { ms, app: None, agents: 0, server: String::new(), program: String::new(), chat: String::new() };
     begun.opens();
     shows(begun.app.as_mut().unwrap(), "the tab by its name", |scene| scene.lines().any(|line| line.starts_with("workspace local.server ") && line.ends_with("| Server")));
+    // The list of projects is as it was, down to the last one, and nothing
+    // had to be put right for it.
+    let listed = begun.ms.ok(&["projects", "list"]);
+    assert!(listed.contains(ADDED) && !begun.ms.dir.join("state/restore.projects.aside-1").exists(), "{listed}");
     // The agent sleeps on under what stood there, and wakes in its
     // conversation.
     let ms = &begun.ms;

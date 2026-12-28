@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub(crate) use turned::Without;
 
 mod home;
+mod mend;
 mod named;
 mod temps;
 mod turned;
@@ -866,11 +867,7 @@ pub(super) fn rows_now() -> Vec<(String, String)> {
     data.workspaces.into_iter().map(|w| (w.id, w.folder)).collect()
 }
 
-pub(crate) fn beside(file: &Path, ending: &str) -> PathBuf {
-    let mut name = file.as_os_str().to_owned();
-    name.push(ending);
-    name.into()
-}
+pub(crate) use restore::beside;
 
 /// The next change writes the file without the bots it holds. Their names
 /// and instructions stay in one copy, the first.
@@ -892,6 +889,11 @@ struct Names {
 
 pub(crate) struct Catalog {
     path: Option<PathBuf>,
+    /// The file that does not read, where that is why there is no `path`.
+    unread: Option<PathBuf>,
+    /// What the person is to be told of files that were damaged
+    /// ([`mend::mend`]).
+    mended: Option<crate::notifications::New>,
     data: Data,
     /// The order a person once gave `data` by hand. None where they never
     /// did, and where its file does not read, which is left as it is.
@@ -1055,6 +1057,12 @@ impl Catalog {
         let mut seed = [0; 8];
         let _ = crate::sys::random(&mut seed);
         let revision = u64::from_le_bytes(seed).max(1);
+        let (path, mended, mut unread) = match path.map(|path| mend::mend(&path).map(|told| (path, told))) {
+            Some(Ok((path, told))) => (Some(path), told, None),
+            Some(Err(file)) => (None, None, Some(file)),
+            None => (None, None, None),
+        };
+        let list = path.clone();
         let loaded = path.and_then(|path| {
             let mut data = Data::default();
             if let Some(bytes) = read_private(&path, MAX_BYTES).ok()? && data.decode(&bytes)? {
@@ -1067,6 +1075,9 @@ impl Catalog {
             Some((path, data))
         });
         let (path, data) = loaded.unzip();
+        if path.is_none() {
+            unread = unread.or(list);
+        }
         let data: Data = data.unwrap_or_default();
         // An earlier version forgets a workspace, and not its ports.
         let mut ports = super::ports::Ports::load(path.as_deref().map(|path| beside(path, ".ports")));
@@ -1085,6 +1096,8 @@ impl Catalog {
         let repositories = Store::load(path.as_deref().map(|path| beside(path, ".repositories")), &rows(&data, &roots));
         let mut catalog = Self {
             path,
+            unread,
+            mended,
             data,
             order,
             temps,
@@ -1108,6 +1121,16 @@ impl Catalog {
         };
         others.into_iter().for_each(|(was, now)| catalog.is_now(was, &now));
         catalog
+    }
+
+    /// Why nothing can be said of the projects, with the file that is why.
+    fn unreadable(&self) -> String {
+        self.unread.as_deref().map_or_else(|| UNREADABLE.into(), |file| format!("Cannot read Projects. Check this file and your Moonship’s version: {}", super::tools::tilde(file)))
+    }
+
+    /// What was damaged as this Core read it, told once.
+    pub fn take_mended(&mut self) -> Option<crate::notifications::New> {
+        self.mended.take()
     }
 
     /// Takes the rows out that stand in another repository of a work: that
@@ -1206,12 +1229,12 @@ impl Catalog {
     }
 
     fn write_order(&self, order: &Order) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or(UNREADABLE)?;
+        let path = self.path.as_ref().ok_or_else(|| self.unreadable())?;
         let bytes = order.encode();
         if bytes.len() > MAX_BYTES {
             return Err(FULL.into());
         }
-        restore::write(&order_file(path), &bytes).map_err(|_| STORAGE.into())
+        restore::keep(&order_file(path), &bytes).map_err(|_| STORAGE.into())
     }
 
     /// The project a workspace is of, by its folder as it is now.
@@ -1268,7 +1291,7 @@ impl Catalog {
     }
 
     fn save(&mut self, mut data: Data) -> Result<(), String> {
-        let path = self.path.as_ref().ok_or(UNREADABLE)?;
+        let path = self.path.as_ref().ok_or_else(|| self.unreadable())?;
         // The order they are read back in: what shares a folder comes last.
         data.workspaces.sort_by_key(|w| w.additional);
         data.keep_given();
@@ -1287,7 +1310,7 @@ impl Catalog {
         }
         for (file, bytes) in files {
             if read_private(&file, MAX_BYTES).ok().flatten().unwrap_or_default() != bytes {
-                restore::write(&file, &bytes).map_err(|_| STORAGE)?;
+                restore::keep(&file, &bytes).map_err(|_| STORAGE)?;
             }
         }
         self.data = data;
@@ -1342,7 +1365,7 @@ impl Catalog {
 
     pub fn apply(&mut self, args: &[&str], opened: &BTreeMap<u32, String>) -> Result<Snapshot, String> {
         if self.path.is_none() {
-            return Err(UNREADABLE.into());
+            return Err(self.unreadable());
         }
         match args {
             ["list"] => {}

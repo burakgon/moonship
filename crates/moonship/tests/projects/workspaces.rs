@@ -564,6 +564,41 @@ fn plain_nested_folders_stay_independent_of_unrelated_git_markers() {
     assert_eq!(host.ok(&["projects", "list"]), card.replace("terminals\":[]", "terminals\":[1]"));
 }
 
+/// The power went as the very first list was written, which has no copy. It
+/// locks nobody out: what is left is kept, and that is said once, where the
+/// notifications are.
+#[test]
+fn a_list_that_a_power_cut_left_empty_is_begun_anew_and_that_is_said_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Host::new();
+    let folder = host.0.join("orbit");
+    std::fs::create_dir(&folder).unwrap();
+    let state = host.0.join("state");
+    let list = state.join("restore.projects");
+    let left = |bytes: &[u8]| {
+        host.ok(&["shutdown"]);
+        std::fs::remove_file(&list).unwrap();
+        std::fs::write(&list, bytes).unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let saved = host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    // With a copy it is there again.
+    left(b"");
+    assert_eq!(host.ok(&["projects", "list"]), saved);
+    left(b"");
+    std::fs::remove_file(state.join("restore.projects.flushed")).unwrap();
+    assert!(!host.ok(&["projects", "list"]).contains("orbit"));
+    assert_eq!(std::fs::read(state.join("restore.projects.aside-2")).unwrap(), b"");
+    let told = || host.ok(&["list", "notifications", "--json"]);
+    let said = told();
+    assert!(said.matches("The list of projects was damaged").count() == 1 && said.contains("no good copy of restore.projects,") && said.contains(".aside-2") && said.contains(r#""unread":1"#), "{said}");
+    assert!(host.ok(&["projects", "add", folder.to_str().unwrap()]).contains("orbit"));
+    // The next start has nothing to say, and the list what was added.
+    host.ok(&["shutdown"]);
+    assert!(host.ok(&["projects", "list"]).contains("orbit"));
+    assert!(!state.join("restore.projects.aside-3").exists() && told().matches("The list of projects was damaged").count() == 1);
+}
+
 #[test]
 fn insecure_project_state_is_refused_without_rewriting_it_or_blocking_shells() {
     use std::os::unix::fs::PermissionsExt;
@@ -574,7 +609,8 @@ fn insecure_project_state_is_refused_without_rewriting_it_or_blocking_shells() {
     let bytes = std::fs::read(&path).unwrap();
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(host.fails(&["projects", "list"]).contains("Cannot read Projects"));
+    let refused = host.fails(&["projects", "list"]);
+    assert!(refused.contains("Cannot read Projects") && refused.contains("restore.projects"), "{refused}");
     host.ok(&["open", "--", "sh"]);
     host.ok(&["write", "1", "echo still-''running\r"]);
     until(|| host.ok(&["read", "1"]).contains("still-running"));

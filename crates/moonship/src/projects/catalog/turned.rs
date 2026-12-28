@@ -18,7 +18,7 @@ impl Catalog {
     pub(crate) fn becomes(&mut self, folder: &str, own: &str) -> Result<(String, bool), String> {
         let path = Path::new(folder);
         if self.path.is_none() {
-            return Err(UNREADABLE.into());
+            return Err(self.unreadable());
         }
         if !path_ok(folder) || !path.is_dir() || gone(folder) {
             return Err(DIRECTORY.into());
