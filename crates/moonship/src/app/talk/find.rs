@@ -50,6 +50,9 @@ struct Far {
     /// When it is asked, or asked on from an item; none while an answer is
     /// awaited, or all of it came.
     due: Option<(Instant, Option<String>)>,
+    /// The words and the item it was asked with last, until that is
+    /// answered: whatever else comes is an answer of before.
+    asked: Option<(String, Option<String>)>,
     asks: u8,
     all: bool,
     found: Vec<Told>,
@@ -179,6 +182,7 @@ impl Find {
         let far = self.far.as_mut().filter(|_| !self.query.is_empty())?;
         let (_, before) = far.due.take_if(|(at, _)| *at <= Instant::now())?;
         far.asks += 1;
+        far.asked = Some((self.typed.trim().to_owned(), before.clone()));
         let request = J::obj().with("do", "find").with("words", self.typed.trim());
         Some(match before {
             Some(id) => request.with("before", id),
@@ -188,7 +192,11 @@ impl Find {
 
     /// What the program found, the newest first.
     fn told(&mut self, asked: &J, answer: &J) {
-        let Some(far) = self.far.as_mut().filter(|_| asked.str("words") == Some(self.typed.trim())) else { return };
+        // By what it was asked, not by what stands in the field: in that only
+        // the case of a letter may have changed since, which is all the same.
+        let asked = asked.str("words").map(|words| (words.to_owned(), asked.str("before").map(str::to_owned)));
+        let Some(far) = self.far.as_mut().filter(|far| asked.is_some() && far.asked == asked) else { return };
+        far.asked = None;
         let told = |found: &J| Some(Told { id: found.str("id")?.to_owned(), at: found.num("at")?, times: found.num("times").unwrap_or(1.) as usize, turn: found.str("turn").map(str::to_owned) });
         let found: Vec<Told> = answer.arr("found").iter().rev().filter_map(told).collect();
         far.found.splice(0..0, found);
@@ -441,6 +449,35 @@ mod tests {
         assert!(find.look(&c, "frames") && waits(&find));
     }
 
+    /// The program looks without regard to case: what it finds is taken also
+    /// where only that changed meanwhile, and nobody asks it a second time.
+    #[test]
+    fn what_was_asked_counts_also_where_only_the_case_of_a_letter_changed_since() {
+        let mut c = conversation(&[r#"{"set":[{"id":"i9","kind":"user","at":90,"text":"Skip idle frames"}]}"#]);
+        c.apply(&J::parse(r#"{"hello":1,"epoch":"e","name":"Claude Code","find":true}"#).unwrap());
+        let found = J::parse(r#"{"found":[{"id":"i2","at":20}]}"#).unwrap();
+        let mut find = Find::default();
+        let asks = |find: &mut Find| {
+            find.far.as_mut().unwrap().due = Some((Instant::now(), None));
+            find.asks().unwrap()
+        };
+        find.look(&c, "Idle");
+        let asked = asks(&mut find);
+        assert!(!find.look(&c, "idle"));
+        find.told(&asked, &found);
+        find.refresh(&c);
+        assert_eq!((find.count(), find.looks()), ((Some((1, 2)), false), false));
+        // Looked for twice, with other words between: each is told once.
+        find.look(&c, "frames");
+        find.look(&c, "Idle");
+        let again = asks(&mut find);
+        assert_eq!(again, asked);
+        find.told(&asked, &found);
+        find.told(&again, &found);
+        find.refresh(&c);
+        assert_eq!(find.count(), (Some((1, 2)), false));
+    }
+
     #[test]
     fn a_word_is_found_as_it_was_typed_in_any_case_and_its_place_is_counted_in_characters() {
         let laid = super::super::text::markdown("Şu Işık, bu isik ve IŞIK, this is iş", false, 700., super::super::text::Ink::Label);
@@ -523,8 +560,9 @@ mod tests {
         find.told(&asked, &J::parse(r#"{"found":[{"id":"x5","at":60},{"id":"s5","at":55,"turn":"t5"},{"id":"u2","at":20,"times":2}],"more":true,"before":"u2"}"#).unwrap());
         find.refresh(&c);
         assert_eq!((find.count(), find.looks()), ((Some((1, 4)), false), true));
-        assert_eq!(find.asks().unwrap().str("before"), Some("u2"));
-        find.told(&asked, &J::parse(r#"{"found":[]}"#).unwrap());
+        let on = find.asks().unwrap();
+        assert_eq!(on.str("before"), Some("u2"));
+        find.told(&on, &J::parse(r#"{"found":[]}"#).unwrap());
         find.refresh(&c);
         assert!(!find.looks() && find.asks().is_none());
         // The step is in a turn that was told folded, the message on a page.
