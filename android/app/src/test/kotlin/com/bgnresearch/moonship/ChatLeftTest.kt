@@ -23,6 +23,14 @@ class ChatLeftTest {
         assertEquals(24, pieces[0].to)
     }
 
+    @Test fun anotherKeyOfTheSameKindHasANameOfItsOwn() {
+        val key = KeyForms.Found("NPM_TOKEN", "one")
+        assertEquals("NPM_TOKEN", keyName(key, emptyList()) { null })
+        assertEquals("the same one again", "NPM_TOKEN", keyName(key, listOf("NPM_TOKEN")) { "one" })
+        assertEquals("NPM_TOKEN_2", keyName(key, listOf("NPM_TOKEN")) { "two" })
+        assertNull("no more than eight", keyName(key, (1..8).map { "K$it" }) { null })
+    }
+
     @Test fun aCommandNamesThePageItWorkedWith() {
         assertEquals(StepPage(4, "http://localhost:3000"), pageOf("moonship browser open http://localhost:3000", "4\nOrbit\n"))
         assertEquals(StepPage(6, null), pageOf("cd /orbit && moonship browser click 6 '#save'", ""))

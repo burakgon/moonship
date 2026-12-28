@@ -21,6 +21,8 @@ internal object KeyPlace {
     private const val CLOSES = '⟧'
     private val PLACE = Regex("$OPENS([A-Za-z_][A-Za-z0-9_]{0,63})$CLOSES")
 
+    fun of(name: String) = "$OPENS$name$CLOSES"
+
     /** The name of the key whose place begins [at] there, and where that ends. */
     fun at(text: String, at: Int): Pair<String, Int>? = PLACE.matchAt(text, at)?.let { it.groupValues[1] to it.range.last + 1 }
 
@@ -32,6 +34,15 @@ internal object KeyPlace {
         if (OPENS !in text) return text
         return text.lines().joinToString("\n") { line -> PLACE.replace(line) { if (marked && '`' !in line) "`${it.groupValues[1]}`" else it.groupValues[1] } }
     }
+}
+
+/** The most keys that go with one message. */
+private const val MOST_KEYS = 8
+
+/** The name [key] gets among those that are [there] in the message: its own, or with a number behind it where another key has that. Null where no more go along. */
+internal fun keyName(key: KeyForms.Found, there: List<String>, value: (String) -> String?): String? {
+    val free = (sequenceOf(key.name) + (2..MOST_KEYS + 1).asSequence().map { "${key.name}_$it" }).first { it !in there || value(it) == key.value }
+    return free.takeIf { it in there || there.size < MOST_KEYS && it.length <= 64 }
 }
 
 /** A key in the field that this phone does not have: it can be given here again, for this message alone. */

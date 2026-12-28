@@ -220,10 +220,13 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
 
     /** The person puts [words] in where the caret is: what was copied. */
     override fun insert(words: String) {
-        if (!takesKey(words) && !keeps(words)) edit {
+        if (takesKey(words)) return
+        val key = asKey(words)
+        if (key == null && keeps(words)) return
+        edit {
             val at = selection.min
-            replace(at, selection.max, words)
-            selection = TextRange(at + words.length)
+            replace(at, selection.max, key ?: words)
+            selection = TextRange(at + (key ?: words).length)
         }
     }
 
@@ -233,12 +236,31 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         val new = ChatPasted.new(change.originalText, change.asCharSequence())
         // No draft ever has it: the change is as if it had not been.
         if (new.text.length >= KeyForms.LEAST && takesKey(new.text)) return true.also { change.revertAllChanges() }
+        // Its place stands there instead, and the key goes beside the message.
+        asKey(new.text)?.let { place ->
+            change.revertAllChanges()
+            change.replace(new.at, new.at + new.over, place)
+            change.selection = TextRange(new.at + place.length)
+            typed(change.asCharSequence().toString())
+            return true
+        }
         if (!keeps(new.text)) return false
         change.revertAllChanges()
         change.replace(new.at, new.at + new.over, "")
         change.selection = TextRange(new.at)
         typed(change.asCharSequence().toString())
         return true
+    }
+
+    /** The place of the key that was [pasted] into a message, where this chat takes one beside its words; it is kept here for that. */
+    private fun asKey(pasted: String): String? {
+        if (pasted.length < KeyForms.LEAST || "secrets" !in line.state?.can.orEmpty()) return null
+        if (wordsFor(card, known, pasted, taking()?.takeUnless { it.away }?.key) != null) return null
+        val key = KeyForms.key(pasted) ?: return null
+        val there = KeyPlace.names(known)
+        val name = keyName(key, there) { keyValues[it] } ?: return null
+        givesKey(name, key.value)
+        return KeyPlace.of(name)
     }
 
     /** Keeps a long text that was pasted as a file for the message; not where the field's words are for a card, or a waiting message: those take words alone. */
