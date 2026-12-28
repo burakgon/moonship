@@ -1393,6 +1393,27 @@ mod tests {
         assert_eq!(c.text(), "/compact");
     }
 
+    /// Code has signs of its own: "@media", a decorator and a comment name no
+    /// file and no command, and the Return after one is a line of code. Under
+    /// the block they name again.
+    #[test]
+    fn an_at_in_a_block_of_code_names_nothing() {
+        let state = J::parse(r#"{"can":["compact","clear"]}"#).unwrap();
+        let facts = super::super::slash::Facts { agent: "claude", state: &state };
+        let files = vec!["src/media.css".to_owned(), "src/app.py".to_owned()];
+        let mut c = Composer::new(None);
+        let mut offers = |text: &str| {
+            c.set(text);
+            c.follow(Ok(&files), &[], &facts);
+            names(&c)
+        };
+        assert_eq!(offers("Look at @me"), ["media.css"]);
+        for code in ["```css\n@me", "```\n@app", "```\n@", "~~~py\ndef go():\n    @app"] {
+            assert_eq!(offers(code), Vec::<String>::new(), "{code}");
+        }
+        assert_eq!(offers("```css\n@media print\n```\n@me"), ["media.css"]);
+    }
+
     fn told(name: &str, about: &str, hint: &str, from: &str) -> Told {
         Told { name: name.into(), about: about.into(), hint: hint.into(), from: from.into(), file: None }
     }

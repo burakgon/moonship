@@ -348,7 +348,7 @@ pub static PLACES: [Place; 36] = [
         rows: &[
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl().return_sends(),
             row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow, with nothing written").ctrl().command_return_sends(),
-            row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow").ctrl(),
+            row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow, with nothing written").ctrl(),
             row(&[ESC], "Don't Allow").when("when it asks to allow, with nothing written"),
             row(&[RET], "Send the words written instead of an answer").when("when it asks to allow").return_sends(),
             row(&[k(RETURN, COMMAND)], "Send the words written instead of an answer").when("when it asks to allow").ctrl().command_return_sends(),

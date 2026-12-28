@@ -64,14 +64,20 @@ impl Talk {
         sending::key_signed(sending::held_in(&self.composer.editor))
     }
 
-    /// Sends what is written as the key that sends does, and leads on to the
-    /// next waiting agent once it went, or is on its way with its files.
+    /// Sends what is written as the key that sends does, over an approval
+    /// with its no or to wait its turn, and leads on to the next waiting agent
+    /// once it went, or is on its way with its files.
     pub(super) fn send_onward(&mut self) {
         if self.composer.empty() {
             return;
         }
-        let adds = self.return_adds() || !self.working();
-        if self.send(!adds) || self.composer.once.is_some() {
+        let went = if self.behind_the_card() || self.instead() {
+            self.composer.empty()
+        } else {
+            let adds = self.return_adds() || !self.working();
+            self.send(!adds)
+        };
+        if went || self.composer.once.is_some() {
             self.wants.push(Want::Onward);
         }
     }
@@ -153,6 +159,13 @@ mod tests {
         talk.send_onward();
         assert_eq!((onward(&talk), talk.composer.text()), (1, ""));
         assert!(asked(&talk)[0].starts_with(r#"{"do":"send","text":"Look at the bench""#), "{:?}", asked(&talk));
+        // Over an approval they are its no, and it leads on as well.
+        let mut talk = chat();
+        hears(&mut talk, &tells("a1", r#""of":"allow","title":"Run this?","code":"ls","choices":[{"id":"yes","name":"Allow","main":true},{"id":"no","name":"Don’t Allow","no":true}]"#, "open"));
+        talk.composer.set("Only the cache");
+        talk.send_onward();
+        assert_eq!((onward(&talk), talk.composer.text()), (1, ""));
+        assert_eq!(asked(&talk), [r#"{"do":"answer","ask":"a1","choice":"no","words":"Only the cache"}"#]);
         assert!(sending::sends(&pressed(0x24, 0), false));
     }
 }

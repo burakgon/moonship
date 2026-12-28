@@ -1427,8 +1427,8 @@ impl Talk {
     }
 
     /// The first waiting message goes now: ⌘Return in an empty field. Both
-    /// peers' ⇧⌘Return is Zoom Pane here (Ghostty's key), and ⌥⌘Return is
-    /// Always Allow on a card that asks: it has no other key.
+    /// peers' ⇧⌘Return is Zoom Pane here (Ghostty's key), and ⌥⌘Return sends
+    /// and leads on: it has no other key.
     fn send_first_now(&mut self) {
         let Some((id, _)) = self.queued().first().cloned() else { return };
         if self.can("move") {

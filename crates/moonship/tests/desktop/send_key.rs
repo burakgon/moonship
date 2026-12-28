@@ -143,11 +143,12 @@ fn an_empty_field_and_an_open_menu_take_their_key_by_both() {
 
 /// Over an approval with words in the field ⌘Return allowed: where it is what
 /// sends, those words go with the no and nothing is allowed. With the field
-/// empty it allows, and Return alone never does.
+/// empty it allows, and Return alone never does. So it is with ⌥⌘Return,
+/// which sends everywhere: only over an empty field it allows for good.
 #[test]
 fn over_an_approval_command_return_sends_the_words_and_allows_nothing_where_it_sends() {
     for (chosen, held) in BOTH {
-        for (written, more) in [("Run only the idle bench", 0), ("", 0), ("Run only the idle bench", OPTION)] {
+        for (written, more) in [("Run only the idle bench", 0), ("", 0), ("Run only the idle bench", OPTION), ("", OPTION)] {
             let host = Client::new();
             set(&host, &format!("send-with = {chosen}\n"));
             let id = play(&host, &approval(0));
@@ -170,7 +171,12 @@ fn over_an_approval_command_return_sends_the_words_and_allows_nothing_where_it_s
             enter(&mut app, HELD | more);
             until(|| answer_of(&host, &id, "i3").is_some());
             let answer = answer_of(&host, &id, "i3").unwrap();
-            let choice = if more != 0 { "always" } else if held && !written.is_empty() { "deny" } else { "allow" };
+            let choice = match (written.is_empty(), more != 0) {
+                (true, true) => "always",
+                (false, true) => "deny",
+                (false, false) if held => "deny",
+                _ => "allow",
+            };
             assert!(answer.contains(&format!(r#""choice":"{choice}""#)), "{chosen}, {written:?}: {answer}");
             assert_eq!(answer.contains(r#""words":"Run only the idle bench""#), choice == "deny", "{chosen}: {answer}");
             until(|| composer(&mut app) == if choice == "deny" { "" } else { written });

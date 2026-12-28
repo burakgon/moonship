@@ -9,6 +9,7 @@ use super::*;
 const RETURN: u16 = 0x24;
 const TAB: u16 = 0x30;
 const TICK: u16 = 0x32;
+const DOWN: u16 = 0x7d;
 /// ⌘ as a person holds it on this system: Ctrl on Linux.
 const HELD: usize = if cfg!(target_os = "linux") { 1 << 18 } else { COMMAND };
 
@@ -158,6 +159,54 @@ fn from_a_block_of_code_command_return_never_allows() {
     assert!(answer.contains(r#""choice":"deny""#) && answer.contains("cargo bench idle"), "{answer}");
 }
 
+/// Nor does it with the caret under the block by then, however it got there:
+/// the words go as the no they are.
+#[test]
+fn under_a_block_of_code_command_return_never_allows_either() {
+    let host = Client::new();
+    let id = play(&host, &approval(0));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    takes_a_yes(&mut app, "i3");
+    app.ask("commit Run only this:");
+    enter(&mut app, SHIFT);
+    ticks(&mut app);
+    enter(&mut app, 0);
+    app.ask("commit cargo bench idle");
+    for _ in 0..2 {
+        press(&mut app, DOWN, 0, [""; 3]);
+    }
+    until(|| composer(&mut app) == "Run only this:⏎```⏎cargo bench idle⏎```⏎");
+    enter(&mut app, HELD);
+    until(|| answer_of(&host, &id, "i3").is_some());
+    let answer = answer_of(&host, &id, "i3").unwrap();
+    assert!(answer.contains(r#""choice":"deny""#) && answer.contains("cargo bench idle"), "{answer}");
+}
+
+/// Two empty lines in code are its way out, and are written between two parts
+/// of it as well: whoever writes on as if it were code sends no half of it.
+#[test]
+fn whoever_was_led_out_of_code_sends_no_half_with_the_next_return() {
+    let host = Client::new();
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    ticks(&mut app);
+    enter(&mut app, 0);
+    app.ask("commit pass");
+    for _ in 0..3 {
+        enter(&mut app, 0);
+    }
+    app.ask("commit def second():");
+    enter(&mut app, 0);
+    until(|| composer(&mut app) == "```⏎pass⏎```⏎def second():⏎");
+    app.ask("commit They stay two.");
+    enter(&mut app, 0);
+    until(|| composer(&mut app).is_empty() && said_so(&host, &id, r"```\npass\n```\ndef second():\nThey stay two."));
+}
+
 /// The words of new work are written by the same rules, and Return in a block
 /// of code there begins none.
 #[test]
@@ -296,11 +345,12 @@ fn a_message_goes_by_itself_once_its_file_got_there_after_all() {
 }
 
 /// Return with ⌥ and ⌘ sends and leads on to the conversation that waits for
-/// the person; where none does it sends, and stays.
+/// the person; where none does it sends, and stays. Held down it answers
+/// nothing of who waits there.
 #[test]
 fn one_key_sends_and_leads_on_to_who_waits() {
     let host = Client::new();
-    let other = agent_in(&host, "Atlas", &[("idle", "Ready", "First look"), ("blocked:kind=question", "Which port?", "First look")]);
+    let other = agent_in(&host, "Atlas", &[("idle", "Ready", "First look"), ("blocked:kind=question", "Which port?", "First look"), ("idle", "Port 4000", "First look")]);
     let id = play(&host, RESTS);
     host.ok(&["focus", &id]);
     let mut app = open(&host);
@@ -322,6 +372,13 @@ fn one_key_sends_and_leads_on_to_who_waits() {
     enter(&mut app, HELD | OPTION);
     see(&mut app, &format!("\npane {other} "));
     until(|| said_so(&host, &id, "and the lexer"));
+    for held in [HELD | OPTION, 0] {
+        app.ask(&format!("key repeat {RETURN:x} {held:x} 0d 0d 0d"));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    agent_reads(&mut app, &format!("local.{other}"), "waiting front now First look | Which port?");
+    enter(&mut app, 0);
+    agent_reads(&mut app, &format!("local.{other}"), "quiet front now First look | Port 4000");
 }
 
 /// With nothing written the key that sends goes on with a turn that broke

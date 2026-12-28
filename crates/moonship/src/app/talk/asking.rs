@@ -954,9 +954,11 @@ impl Talk {
     }
 
     /// Whether the key that allows sends what stands in the field instead:
-    /// it is the key that sends, and something is written.
+    /// it is the key that sends, and something is written. A message with a
+    /// block of code is sent by it from the block, and so it never allows
+    /// beside one, wherever in it the caret is by then.
     fn allow_key_sends(&self) -> bool {
-        sending::held_in(&self.composer.editor) && !self.composer.empty()
+        (sending::held_in(&self.composer.editor) || self.composer.editor.has_code()) && !self.composer.empty()
     }
 
     /// A key for a card; whether it took it.
@@ -982,10 +984,18 @@ impl Talk {
         let enter = matches!(key.code, RETURN | ENTER) && !key.composing;
         let sends = sending::sends(key, sending::held_in(&self.composer.editor));
         if ask.str("of") == "allow" {
+            // ⌥⌘Return sends what is written and leads on, here too: the
+            // words are no yes. With nothing written it gives the standing
+            // answer: "Always allow …".
+            if enter && sending::primary(key) && held & modifiers::OPTION != 0 && !self.composer.empty() {
+                if !self.held_back() && !key.repeat {
+                    self.send_onward();
+                }
+                return true;
+            }
             // ⌘Return allows; Return alone sends words instead, never
             // allows. Where ⌘Return is what sends, it sends the words that
             // stand in the field, and allows nothing.
-            // ⌥⌘Return gives the standing answer: "Always allow …".
             if enter && sending::primary(key) && (held & modifiers::OPTION != 0 || !self.allow_key_sends()) {
                 if !self.held_back() && !key.repeat && !self.unseen() {
                     // With notes on a plan the no is the main answer, and the
@@ -1248,7 +1258,8 @@ impl Talk {
                         // keeps a note: the button keeps its place, and says
                         // nothing untrue. Nor where there is no room for more
                         // than its name.
-                        let key = if self.allow_key_sends() || self.writes_note() || button_width(name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
+                        let sends = self.allow_key_sends() || !main && !choice.3 && !self.composer.empty();
+                        let key = if sends || self.writes_note() || button_width(name, key, main) > f64::from(row.width + 1) / scale { "" } else { key };
                         // The way to the Terminal is no answer.
                         let kind = if main { Kind::Main } else if id == TERMINAL { Kind::Quiet } else { Kind::Plain };
                         button(p, t, b, name, key, kind, hover.as_ref() == Some(&Pick::Choice(id.clone())), guard);
@@ -2327,9 +2338,17 @@ pub(super) mod tests {
                 let yes = |left: &str| (true, Some("yes".to_owned()), left.to_owned());
                 assert_eq!(asked("", "", HELD), yes(""), "{held}");
                 assert_eq!(asked("", "", HELD | modifiers::OPTION), (true, Some("always".into()), String::new()), "{held}");
-                assert_eq!(asked("", "Only the cache", HELD | modifiers::OPTION), (true, Some("always".into()), "Only the cache".into()), "{held}");
                 // Written under the card, and before it came.
                 let (no, waits) = ((true, Some("no Only the cache".to_owned()), String::new()), (true, Some("Then the tests after".to_owned()), String::new()));
+                // ⌥⌘Return with words is the key that sends them and leads
+                // on, and allows nothing for good.
+                assert_eq!(asked("", "Only the cache", HELD | modifiers::OPTION), no, "{held}");
+                assert_eq!(asked("Then the tests", "", HELD | modifiers::OPTION), waits, "{held}");
+                // A message with a block of code in it is what ⌘Return sends,
+                // also with the caret behind the block by now.
+                let code = "Run only this:\n```\ncargo bench idle\n```";
+                assert_eq!(asked("", code, HELD), (true, Some(format!("no {code}")), String::new()), "{held}");
+                assert_eq!(asked("", &format!("{code}\nand nothing else"), HELD), (true, Some(format!("no {code}\nand nothing else")), String::new()), "{held}");
                 assert_eq!(asked("", "Only the cache", HELD), if held { no.clone() } else { yes("Only the cache") }, "{held}");
                 assert_eq!(asked("Then the tests", "", HELD), if held { waits.clone() } else { yes("Then the tests") }, "{held}");
                 // Return alone never allows: it sends them, or is a new line

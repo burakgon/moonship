@@ -695,6 +695,7 @@ fn open(
         stilled: 0,
         turned: Instant::now(),
         next_step: None,
+        led_on: None,
         updater,
         adopts: Default::default(),
         relaunched: None,
@@ -1488,6 +1489,8 @@ pub(super) struct Viewer {
     stilled: u8,
     turned: Instant,
     next_step: Option<Instant>,
+    /// When a message that was sent led on to the agent in front.
+    led_on: Option<Instant>,
     /// The updates of the bundle the App runs from, if it is one that
     /// updates (ADR-0007).
     updater: Option<Updater>,
@@ -2675,6 +2678,9 @@ impl Viewer {
             Event::Resized { width, height, scale } => self.resized(view, width, height, scale),
             Event::Key(key) => {
                 if key.kind == Some(KeyKind::Down) && key.code == ESCAPE && !key.composing && self.let_go(view) {
+                    return;
+                }
+                if self.led_on_by(&key) {
                     return;
                 }
                 // A key held shows a link under the pointer, and no card's

@@ -80,6 +80,10 @@ pub(super) struct Editor {
     /// How long the text was, and where the caret, as a row that closes a
     /// block of code was typed: with both the same it was just typed.
     closed: Option<(usize, usize)>,
+    /// Where the line begins that two empty lines of code led out to, for as
+    /// long as the caret is in it: whoever writes on there may take it for
+    /// code still.
+    led_out: Option<usize>,
     /// Words being said into the field, shown at its cursor until they
     /// land (voice, 0.29).
     pub heard: Option<crate::app::voice::Shown>,
@@ -250,6 +254,7 @@ impl Editor {
             look: MESSAGE,
             stepped: None,
             closed: None,
+            led_out: None,
             heard: None,
         }
     }
@@ -357,6 +362,7 @@ impl Editor {
         l.row(pos) + 1 >= l.rows.len()
     }
     fn changed(&mut self) {
+        self.stays_led_out();
         self.column = None;
         self.reveal.set(true);
         self.field.clear_composing();
@@ -385,6 +391,7 @@ impl Editor {
         if let Some(prev) = from.pop() {
             to.push(std::mem::replace(&mut self.field, prev));
             self.field.dragging = false;
+            self.led_out = None;
         }
         self.run.end();
     }
@@ -451,22 +458,35 @@ impl Editor {
     pub fn new_line(&mut self) -> bool {
         let (text, (from, to)) = (&self.field.value, self.chosen());
         let edit = self.prose().then(|| code::goes_on(text, from, to).or_else(|| (from == to).then(|| lists::goes_on(text, from)).flatten())).flatten();
-        match edit {
+        let in_code = self.in_code();
+        let fits = match edit {
             Some(edit) => self.step(edit),
             None => self.insert("\n"),
-        }
+        };
+        self.led_out = (in_code && !self.in_code()).then(|| self.line(self.field.cursor).start);
+        fits
     }
     /// Whether a Return here is the text's own, and none that sends: in a
-    /// block of code, behind the row that opens one, and behind the one that
-    /// closes it as long as that was just typed.
+    /// block of code, behind the row that opens one, behind the one that
+    /// closes it as long as that was just typed, and in the line that two
+    /// empty ones led out to.
     pub fn keeps_return(&self) -> bool {
         let (from, to) = self.chosen();
         let typed = self.closed == Some((self.field.value.len(), self.field.cursor)) && from == to;
-        self.prose() && (typed || code::goes_on(&self.field.value, from, to).is_some())
+        self.prose() && (typed || self.led_out == Some(self.line(self.field.cursor).start) || code::goes_on(&self.field.value, from, to).is_some())
+    }
+    /// Forgets that it was led out of a block once the caret is elsewhere.
+    fn stays_led_out(&mut self) {
+        let start = self.led_out.map(|_| self.line(self.field.cursor).start);
+        self.led_out.take_if(|led| start != Some(*led));
     }
     /// Whether the caret stands among the lines of a block of code.
     pub fn in_code(&self) -> bool {
         self.prose() && code::inside(&self.field.value, self.field.cursor)
+    }
+    /// Whether there is a block of code in it, wherever the caret is.
+    pub fn has_code(&self) -> bool {
+        self.prose() && !code::blocks(&self.field.value).is_empty()
     }
     /// Tab, or with `out` Shift+Tab, where it is the text's: the lines of
     /// code or the items of a list that are chosen, or that the caret is in,
@@ -603,6 +623,7 @@ impl Editor {
         let primary = cmd || cfg!(target_os = "linux") && ctrl;
         let word = held & modifiers::OPTION != 0 || cfg!(target_os = "linux") && ctrl;
         self.reveal.set(true);
+        self.stays_led_out();
         if key.composing {
             // What is composed on was told before this key, as
             // `Event::Marked`, and stays: only what came of it is typed.
@@ -714,7 +735,11 @@ impl Editor {
             0x24 | 0x4c if shift || held & (modifiers::CONTROL | modifiers::COMMAND) == 0 => Some(self.new_line()),
             // A tab is no blank among the words of an item.
             0x30 if held & !modifiers::SHIFT == 0 && (self.tab(shift) || self.prose() && lists::inside(&self.field.value, self.field.cursor)) => Some(true),
-            0x7c | 0x7d if held == 0 && self.under_block(key.code == 0x7d) => Some(self.insert("\n")),
+            // From wherever it is on the row that closes the block.
+            0x7c | 0x7d if held == 0 && self.under_block(key.code == 0x7d) => {
+                self.field.set_cursor(self.field.value.len(), false);
+                Some(self.insert("\n"))
+            }
             _ => None,
         }
     }
@@ -951,6 +976,51 @@ mod tests {
         assert_eq!(pressed(&mut field, DOWN, 0), "```\na\n```\n~|");
         assert!(!written(Editor::chat(String::new()), "words~|").keeps_return());
         assert!(!written(Editor::code(String::new()), "```~|").keeps_return());
+    }
+    /// The arrow that leaves a block does it from wherever it is on the row
+    /// that closes it: nothing goes into the code, and the row stays whole.
+    #[test]
+    fn an_arrow_out_of_a_block_leaves_the_code_and_its_row_as_they_are() {
+        for (before, after) in [("```\n\n~|```", "```\n\n```\n~|"), ("```\n}\n`~|``", "```\n}\n```\n~|"), ("```\na\n```~|", "```\na\n```\n~|")] {
+            let mut field = written(Editor::chat(String::new()), before);
+            assert_eq!(pressed(&mut field, DOWN, 0), after, "{before}");
+            // From there it has no rule: it stays, however often it is pressed.
+            assert_eq!(field.ruled(&Key { code: DOWN, ..Key::default() }), None, "{before}");
+        }
+    }
+    /// Two empty lines lead out of a block, and are written between two parts
+    /// of it as well: a Return in the line they led to is a line still, and
+    /// sends no half. It sends once the caret went from there.
+    #[test]
+    fn a_return_in_the_line_that_two_empty_ones_led_out_to_sends_nothing() {
+        let out = || {
+            let mut field = written(Editor::chat(String::new()), "```\npass~|\n```");
+            for _ in 0..3 {
+                pressed(&mut field, RETURN, 0);
+            }
+            assert_eq!(shown(&field), "```\npass\n```\n~|");
+            assert!(field.keeps_return() && !field.in_code() && field.has_code());
+            assert!(field.insert("def second():"));
+            assert!(field.keeps_return());
+            field
+        };
+        let mut field = out();
+        assert_eq!(pressed(&mut field, RETURN, 0), "```\npass\n```\ndef second():\n~|");
+        assert!(!field.keeps_return());
+        // Gone to another line and back it is a line as any other.
+        let mut field = out();
+        field.field.set_cursor(5, false);
+        assert!(field.insert("x"));
+        let end = field.field.value.len();
+        field.field.set_cursor(end, false);
+        assert!(!field.keeps_return());
+        // A step back into the code, and forth again.
+        let mut field = out();
+        field.undo(false);
+        field.undo(false);
+        assert!(field.in_code() && field.keeps_return());
+        field.undo(true);
+        assert!(!field.in_code() && !field.keeps_return());
     }
     #[test]
     fn clicks_take_a_word_or_a_line_and_the_pointer_held_goes_on_by_them() {
