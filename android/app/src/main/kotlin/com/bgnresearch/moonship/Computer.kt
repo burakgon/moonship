@@ -968,6 +968,7 @@ internal class Computer(
 
     fun select(id: Int) {
         val next = sessions[id] ?: return comesTo(id)
+        if (looked.opens(id)) seen(id)
         opening = null
         selectedSession?.document = null
         next.document = null
@@ -1011,6 +1012,12 @@ internal class Computer(
         }
         standing = true
         selectedSession?.let(::enterTalk)
+    }
+
+    /** The conversation of tab [id] is to be read again later: it waits as an answer nobody read does, on every device, until it is opened again. */
+    fun readLater(id: Int) {
+        looked.leaves(id)
+        board.act("", null) { unseen(id) }
     }
 
     /** A person looks at tab [id]: what came there while it was open waits nowhere as new any more. Said once for each time something came. A computer of before
@@ -1616,11 +1623,24 @@ internal class Computer(
 /** Of the tabs that a computer has for unseen those a person looked at since: each is told once, however often it comes in sight, until it is there no more. */
 internal class Looked {
     private val told = mutableSetOf<Int>()
+    /** Those a person marked as unread here: that they are in sight yet is no look at them. True once their computer has it. */
+    private val left = mutableMapOf<Int, Boolean>()
 
     /** Whether [id], which is in sight, is to be told. */
-    fun tells(id: Int, unseen: Set<Int>) = id in unseen && told.add(id)
+    fun tells(id: Int, unseen: Set<Int>) = id in unseen && id !in left && told.add(id)
 
-    fun keep(unseen: Set<Int>) { told.retainAll(unseen) }
+    fun keep(unseen: Set<Int>) {
+        told.retainAll(unseen)
+        for ((id, there) in left.toList()) if (id in unseen) left[id] = true else if (there) left.remove(id)
+    }
+
+    fun leaves(id: Int) {
+        left[id] = false
+        told.remove(id)
+    }
+
+    /** A person goes to [id]: whether it was marked. */
+    fun opens(id: Int) = left.remove(id) != null
 }
 
 /** A moment without a name is no end of a chat: a computer's Terminals may only be starting anew. */

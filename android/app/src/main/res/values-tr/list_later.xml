@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What a row of the list says of the words in its field. -->
+    <string name="list_draft">gönderilmemiş taslak</string>
+</resources>

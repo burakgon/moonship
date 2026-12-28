@@ -430,6 +430,10 @@ private fun BranchMark() = Glyph(G.GitBranch, tint = ink.quiet, size = 13.dp.gro
 @Composable
 private fun PinMark() = Glyph(G.Pin, tint = ink.quiet, size = 14.dp.grown())
 
+/** Words wait in its field that were not sent. */
+@Composable
+private fun DraftMark() = Glyph(G.Pencil, tint = ink.quiet, size = 14.dp.grown())
+
 /** What stands at the head of a row and says what it is: quiet while the row [rests], and a step stronger else. An agent in another account than the one new work
  * starts with has the colour of that. */
 @Composable
@@ -562,7 +566,7 @@ private fun WorkWords(name: @Composable (laid: (TextLayoutResult) -> Unit) -> Un
  * when that is. */
 @Composable
 private fun NameAndNews(page: ListPage, host: Computer, name: String, shared: Int = 0, lit: Boolean, apart: Boolean = false, pinned: Boolean = false, muted: Boolean, pull: PullNote?,
-    signal: Signal, tells: Said, since: Long?, until: String?) {
+    signal: Signal, tells: Said, since: Long?, until: String?, draft: Boolean = false) {
     val rests = signal.rests || until != null
     val says = until ?: tells.takeUnless { it.isEmpty }?.let { said(host, it, page.now) }
     val measurer = rememberTextMeasurer()
@@ -573,8 +577,9 @@ private fun NameAndNews(page: ListPage, host: Computer, name: String, shared: In
                 if (pinned) PinMark()
             }
         }),
-        marks = if (!muted && pull == null) null else ({
+        marks = if (!muted && pull == null && !draft) null else ({
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ListSize.beside)) {
+                if (draft) DraftMark()
                 if (muted) Glyph(G.BellOff, tint = ink.quiet, size = 14.dp.grown())
                 if (pull != null) PullNumber(pull)
             }
@@ -674,12 +679,13 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
         }
     }
     val tells = agent?.tells ?: Said()
+    val draft = agent != null && host.board.drafts(agent.terminal)
     RowFrame(page, row.id, "workspace-" + ws.id.ifBlank { ws.folder },
-        told(name, row.pinned, agent?.made, visibleText(ws.on).takeIf { ws.apart }, pull, muted, row.signal, until ?: tells.words(page.now), row.since.takeIf { until == null }, page.now),
+        told(name, row.pinned, agent?.made, visibleText(ws.on).takeIf { ws.apart }, pull, muted, row.signal, until ?: tells.words(page.now), row.since.takeIf { until == null }, page.now, draft),
         high = if (until != null || !tells.isEmpty) ListSize.tall else ListSize.low, depth = row.depth, lit = lit, faded = faded(row, gone), press = press,
         menu = taskRows(page, host, row), asks = snoozes(page, host, mark), swipe = swipe(page, host, row), end = restore(host, row, page.searching),
         mark = { RowHead(row.mark, rests = (row.signal.rests || until != null) && !lit) }) {
-        NameAndNews(page, host, name, agent?.shared ?: 0, lit, row.apart, row.pinned, muted, pull, row.signal, tells, row.since, until)
+        NameAndNews(page, host, name, agent?.shared ?: 0, lit, row.apart, row.pinned, muted, pull, row.signal, tells, row.since, until, draft)
     }
 }
 
@@ -693,13 +699,14 @@ private fun AgentLine(page: ListPage, host: Computer, row: AgentRow, gone: Boole
     val until = sleeps(page, host, row).takeIf { alone }
     val muting = row.muting(host.board::muted)?.takeIf { alone }
     val muted = muting != null && host.board.muted(muting)
+    val draft = host.board.drafts(agent.terminal)
     val lit = lit(page, host, row)
     RowFrame(page, row.id, "agent-row-${agent.terminal}",
-        told(agent.name, row.pinned, agent.made, null, null, muted, agent.signal, until ?: agent.tells.words(page.now), row.since.takeIf { until == null }, page.now),
+        told(agent.name, row.pinned, agent.made, null, null, muted, agent.signal, until ?: agent.tells.words(page.now), row.since.takeIf { until == null }, page.now, draft),
         high = if (until != null || !agent.tells.isEmpty) ListSize.tall else ListSize.low, depth = row.depth, lit = lit, faded = faded(row, gone), press = { page.show(host, agent.terminal) },
         menu = tabRows(page, host, agent.terminal, mark, row.put, muting, row.pinned), asks = snoozes(page, host, mark), swipe = if (mark == null) null else swipe(page, host, row),
         mark = { RowHead(row.mark, rests = (agent.signal.rests || until != null) && !lit) }) {
-        NameAndNews(page, host, agent.name, agent.shared, lit, pinned = row.pinned, muted = muted, pull = null, signal = agent.signal, tells = agent.tells, since = row.since, until = until)
+        NameAndNews(page, host, agent.name, agent.shared, lit, pinned = row.pinned, muted = muted, pull = null, signal = agent.signal, tells = agent.tells, since = row.since, until = until, draft = draft)
     }
 }
 
@@ -941,10 +948,10 @@ internal fun Said.words(clock: Long) = when {
 
 /** A row read as one: its name, that it is [pinned], its agent, the branch it is on or of, its pull request, how it goes, what it says, since when. */
 @Composable
-private fun told(name: String, pinned: Boolean, maker: String?, branch: String?, pull: PullNote?, muted: Boolean, signal: Signal, line: String, since: Long?, clock: Long): String {
+private fun told(name: String, pinned: Boolean, maker: String?, branch: String?, pull: PullNote?, muted: Boolean, signal: Signal, line: String, since: Long?, clock: Long, draft: Boolean = false): String {
     val state = signal.takeIf { it != Signal.None }?.let { t(it.label) }
     val on = branch?.takeIf { it.isNotEmpty() }?.let { t(R.string.list_branch, it) }
-    return listOfNotNull(on.takeIf { name == branch } ?: name, if (pinned) t(R.string.list_pinned) else null, maker?.takeIf { it != name }, on.takeIf { name != branch }, if (muted) t(R.string.list_muted_mark) else null, pull?.said(),
+    return listOfNotNull(on.takeIf { name == branch } ?: name, if (pinned) t(R.string.list_pinned) else null, maker?.takeIf { it != name }, on.takeIf { name != branch }, if (muted) t(R.string.list_muted_mark) else null, if (draft) t(R.string.list_draft) else null, pull?.said(),
         // The line of one that sleeps or wakes begins with that word.
         state?.takeUnless { line.startsWith(it) }, line.takeIf { it.isNotEmpty() && it != maker }, agoSpoken(since, clock)).joinToString(", ")
 }

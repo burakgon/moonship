@@ -99,6 +99,8 @@ class ListBook(private val wire: suspend (Request) -> Reply) {
     /** Back into the list: not done, awake, or out of the archive. */
     suspend fun restore(row: ListRow) = act("restore", row.word)
     suspend fun mute(row: ListRow, on: Boolean) = act("mute", row.word, if (on) "on" else "off")
+    /** The conversation at rest in [terminal] waits as an answer nobody read does, until somebody looks at it (0.51). */
+    suspend fun unseen(terminal: Int) = act("unseen", terminal.toString())
     suspend fun read(number: Long) = act("read", number.toString())
     suspend fun unread(number: Long) = act("unread", number.toString())
     suspend fun readAll(): Boolean = when (val reply = withKinds("read", "all")) {

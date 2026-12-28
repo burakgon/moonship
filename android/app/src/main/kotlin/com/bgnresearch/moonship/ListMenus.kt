@@ -36,6 +36,12 @@ private fun MenuRows.markRows(page: ListPage, host: Computer, row: ListRow?, put
     }
 }
 
+/** Has a conversation at rest wait as an answer nobody read does. */
+private fun MenuRows.laterRow(host: Computer, session: Session?) {
+    if (session == null || !host.board.able || host.board.marks?.says == null || session.signal != Signal.None || session.facts.app.isEmpty()) return
+    group { item(t(R.string.bell_mark_unread), G.CircleDot, "row-unread") { host.readLater(session.id) } }
+}
+
 /** Until when a row can sleep, each with the time that is. */
 private fun MenuRows.snoozeRows(page: ListPage, host: Computer, row: ListRow) = group(t(R.string.home_snooze_until)) {
     for ((words, until) in snoozeChoices(System.currentTimeMillis() / 1000)) {
@@ -148,6 +154,7 @@ internal fun taskRows(page: ListPage, host: Computer, row: TaskRow): (MenuRows.(
     val mark = row.listRow()
     return {
         markRows(page, host, mark, row.put)
+        laterRow(host, row.agent?.let { host.sessions[it.terminal] })
         row.agent?.let { turnRows(page.fleet, host, it.terminal) }
         keepRows(page, host, ws, mark, row.agent?.let { host.sessions[it.terminal] }, called = if (row.entry.branches) row.entry.name else ws.name)
         startRows(page, host, ws)
@@ -195,6 +202,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
     val fleet = page.fleet
     return {
         if (mark != null) markRows(page, host, mark, put)
+        laterRow(host, session)
         turnRows(fleet, host, terminal)
         group {
             if (pinned) unpinRow(this, host, listOf(terminal))

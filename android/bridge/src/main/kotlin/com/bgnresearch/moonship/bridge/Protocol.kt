@@ -214,6 +214,12 @@ data class ListMark(val put: Put, val until: Long, val at: Long, val why: Why) {
 /** When a person last wrote somewhere or began it, and when they last looked at it (0.50): seconds since 1970, 0 where that is not known. */
 data class Wrote(val wrote: Long, val looked: Long)
 
+/** What is said of the rows of the list (0.51). */
+data class RowsSaid(
+    /** The Terminals in whose field, or at whose prompt, words wait that were not sent. */
+    val drafts: Set<Int> = emptySet(),
+)
+
 /** [Wrote] of what the list shows of a computer: each workspace by its id, each agent by its Terminal, and each project by its folder, where "" is all that is
  * in none there. */
 data class WroteTimes(
@@ -241,6 +247,8 @@ data class ListMarks(
     val plans: Map<Int, PlanStop> = emptyMap(),
     /** When a person last wrote in all of it, also where that was long ago; none from a computer that does not tell. */
     val wrote: WroteTimes? = null,
+    /** What its chats say of themselves; none from a computer of before 0.51, which marks nothing as unread either. */
+    val says: RowsSaid? = null,
 ) {
     fun mark(workspace: String) = marks[ListRow(workspace = workspace)]
     fun mark(terminal: Int) = marks[ListRow(terminal = terminal)]

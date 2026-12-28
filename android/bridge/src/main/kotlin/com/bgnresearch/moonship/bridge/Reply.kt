@@ -169,7 +169,7 @@ private fun Reader.sidebar(): Sidebar {
         since = since,
         clock = clock,
         profiles = profiles,
-        list = list?.copy(wrote = ending.wrote),
+        list = list?.copy(wrote = ending.wrote, says = ending.says),
         updates = ending.updates,
     )
     verify(sidebar.ordered.size == ids.size)
@@ -213,9 +213,9 @@ private fun Reader.listMarks(terminals: Set<Int>): ListMarks? {
 }
 
 /** What stands at the very end, as far as it was read. */
-private class Ending(var updates: List<UpdateEntry> = emptyList(), var wrote: WroteTimes? = null)
+private class Ending(var updates: List<UpdateEntry> = emptyList(), var wrote: WroteTimes? = null, var says: RowsSaid? = null)
 
-/** The updates that the computer keeps (0.42.2), and then when a person wrote in what the list shows (0.50). Before them come the Helpers that a chat
+/** The updates that the computer keeps (0.42.2), then when a person wrote in what the list shows (0.50), and lines that say something of a row (0.51). Before them come the Helpers that a chat
  * shows and the agents asleep, both told in other ways too. Each part is there only where it or one behind it holds something, and the awake flag closes
  * it. One that does not read whole is not told, and what comes behind it cannot be found then. */
 private fun Reader.ending(told: Ending) {
@@ -229,7 +229,20 @@ private fun Reader.ending(told: Ending) {
     if (remaining < 4) return
     told.updates = UpdateEntry.book(string(MIB))
     int()
-    if (remaining >= 8) told.wrote = wrote()
+    if (remaining < 8) return
+    told.wrote = wrote()
+    int()
+    if (remaining >= 8) told.says = said()
+}
+
+/** A line for each thing that is said of a row: its first word says what. One that only a later version knows is read past. */
+private fun Reader.said(): RowsSaid {
+    val drafts = HashSet<Int>()
+    repeat(count(stride = 4)) {
+        val words = string(4096).split(' ')
+        if (words[0] == "draft") words.getOrNull(1)?.toIntOrNull()?.let(drafts::add)
+    }
+    return RowsSaid(drafts)
 }
 
 /** Each thing a person writes in, by what it is and its name there, with when they last did and when they last looked at it. A kind that only a later

@@ -361,6 +361,12 @@ class ProtocolTest {
         for (end in listOf(5, 12, 40, 90)) assertEquals("$end", read(before), read(before + wrote.copyOf(wrote.size - end)))
         val later = wrote.clone().also { it[4] = 9 }
         assertEquals(told.list.wrote!!.copy(workspaces = emptyMap()), read(before + later).list!!.wrote)
+        // 0.51 says of the rows whose field holds words that wait; a line of another kind is read past. One of before says nothing of that.
+        fun line(words: String) = bytes("%02x000000".format(words.length)) + words.toByteArray()
+        val lines = bytes("03000000") + line("kept 4") + line("draft 4") + line("agents 4 2") + bytes("01000000")
+        assertNull(told.list.says)
+        assertEquals(RowsSaid(setOf(4)), read(before + wrote + lines).list!!.says)
+        assertEquals(RowsSaid(), read(before + wrote + bytes("0000000001000000")).list!!.says)
     }
 
     /** Whether a plan's stop needs the person decides whether its row is under Needs You or Working (plan_stop.rs

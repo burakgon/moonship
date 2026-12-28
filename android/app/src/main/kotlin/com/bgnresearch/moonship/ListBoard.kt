@@ -34,6 +34,8 @@ internal class ListBoard(private val host: Computer) {
     var whole by mutableStateOf(false)
 
     fun mark(row: ListRow) = marks?.marks?.get(row)
+    /** Words wait in the field of [terminal] that were not sent, as its chat says. */
+    fun drafts(terminal: Int) = marks?.says?.drafts?.contains(terminal) == true
     fun muted(row: ListRow) = row.word in marks?.muted.orEmpty()
 
     private val acts = ListActs(book, { host.scope }) { error ->
