@@ -53,8 +53,6 @@ pub enum Failure {
     NoMicrophone,
     /// macOS stopped listening: the microphone changed or went.
     Moved,
-    /// The microphone chosen is not connected.
-    Absent,
     /// Nothing was said that it could make words of.
     NoSpeech,
     /// Anything else, as the recognizer says it.
@@ -77,8 +75,10 @@ pub trait Ear {
     /// The languages the Mac knows. Slow: a window asks beside itself.
     fn languages(&self) -> Box<dyn FnOnce() -> Vec<Language> + Send>;
     /// Begins to listen: to recognize in a language, told the person's own
-    /// words; or to record alone. `microphone` is the one chosen.
-    fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure>;
+    /// words; or to record alone. Of the `microphones` chosen the first that
+    /// is connected hears; where none is, the system's own does
+    /// ([`Hearing::astray`]).
+    fn listen(&mut self, how: How<'_>, microphones: &[String], waker: &Waker) -> Result<Box<dyn Hearing>, Failure>;
     /// Whether it recognizes by itself here (the Mac's own recognizer).
     fn recognizes(&self) -> bool;
     /// What lists the microphones there are, an id and a name, the
@@ -105,6 +105,11 @@ pub trait Hearing {
     fn running(&self) -> bool;
     /// Whether macOS stopped it because the microphone changed or went.
     fn moved(&self) -> bool;
+    /// Whether the system's own microphone hears, as none of those chosen is
+    /// connected.
+    fn astray(&self) -> bool {
+        false
+    }
     /// Hears on, after the recognizer said it heard the last of something.
     fn again(&mut self) -> Result<(), Failure>;
     /// Stops the microphone: the rest is heard to its end, as last words.
@@ -191,7 +196,9 @@ mod mac {
         }
     }
 
-    pub(super) struct Listening(pub(super) speech::Listener);
+    /// The listener, and whether it is the system's own microphone's in
+    /// place of those chosen.
+    pub(super) struct Listening(pub(super) speech::Listener, pub(super) bool);
 
     impl Hearing for Listening {
         fn take(&mut self) -> Vec<Heard> {
@@ -213,6 +220,9 @@ mod mac {
         fn moved(&self) -> bool {
             self.0.moved()
         }
+        fn astray(&self) -> bool {
+            self.1
+        }
         fn again(&mut self) -> Result<(), Failure> {
             self.0.again().map_err(fault)
         }
@@ -232,8 +242,7 @@ mod mac {
             speech::Fault::Language(id) => Failure::Language(id),
             speech::Fault::Unavailable => Failure::Unavailable,
             speech::Fault::NoMicrophone => Failure::NoMicrophone,
-            speech::Fault::Microphone(_) => Failure::Microphone,
-            speech::Fault::Absent => Failure::Absent,
+            speech::Fault::Microphone(_) | speech::Fault::Absent => Failure::Microphone,
             speech::Fault::Other(why) => Failure::Other(why),
         }
     }
@@ -281,13 +290,21 @@ impl Ear for Mac {
         })
     }
 
-    fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
+    fn listen(&mut self, how: How<'_>, microphones: &[String], waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
         let mode = match how {
             How::Recognize { language, words } => desktop::speech::Mode::Recognize { language, words },
             How::Record => desktop::speech::Mode::Record,
         };
-        let listener = desktop::speech::Listener::start(mode, microphone, waker.clone()).map_err(mac::fault)?;
-        Ok(Box::new(mac::Listening(listener)))
+        let there = if microphones.is_empty() { Vec::new() } else { desktop::audio::microphones() };
+        for id in microphones.iter().filter(|id| there.iter().any(|one| one.id == **id)) {
+            match desktop::speech::Listener::start(mode, Some(id), waker.clone()) {
+                // It went a moment ago, or gives itself to nobody.
+                Err(desktop::speech::Fault::Absent) => {}
+                listener => return Ok(Box::new(mac::Listening(listener.map_err(mac::fault)?, false))),
+            }
+        }
+        let listener = desktop::speech::Listener::start(mode, None, waker.clone()).map_err(mac::fault)?;
+        Ok(Box::new(mac::Listening(listener, !microphones.is_empty())))
     }
 
     fn recognizes(&self) -> bool {
@@ -310,7 +327,7 @@ impl Ear for Mac {
 /// region TR
 /// language tr-TR Turkish (Türkiye)
 /// language en-US English (United States)
-/// fails language | unavailable | microphone | no-microphone | absent
+/// fails language | unavailable | microphone | no-microphone
 /// microphones Built-in Microphone | Studio Display Microphone
 /// 0 level 0.2 0.3
 /// 400 partial Fix the
@@ -409,7 +426,6 @@ fn failure(word: &str) -> Failure {
         "unavailable" => Failure::Unavailable,
         "microphone" => Failure::Microphone,
         "no-microphone" => Failure::NoMicrophone,
-        "absent" => Failure::Absent,
         "no-speech" => Failure::NoSpeech,
         other => Failure::Other(other.to_owned()),
     }
@@ -474,7 +490,7 @@ impl Ear for Script {
         Box::new(move || languages)
     }
 
-    fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
+    fn listen(&mut self, how: How<'_>, microphones: &[String], waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
         let said = self.said();
         if let Some(fails) = said.fails {
             return Err(match (fails, how) {
@@ -482,13 +498,9 @@ impl Ear for Script {
                 (other, _) => other,
             });
         }
-        if let Some(id) = microphone
-            && !said.microphones.iter().any(|m| m == id)
-        {
-            return Err(Failure::Absent);
-        }
+        let astray = !microphones.is_empty() && !microphones.iter().any(|id| said.microphones.contains(id));
         let records = matches!(how, How::Record);
-        Ok(Box::new(Played { steps: said.steps, began: Instant::now(), at: 0, level: (0., 0.), moments: 0, heard: String::new(), finished: None, stopped: false, moved: false, ended: false, records, waker: waker.clone() }))
+        Ok(Box::new(Played { steps: said.steps, began: Instant::now(), at: 0, level: (0., 0.), moments: 0, heard: String::new(), finished: None, stopped: false, moved: false, ended: false, records, astray, waker: waker.clone() }))
     }
 
     fn recognizes(&self) -> bool {
@@ -516,6 +528,7 @@ struct Played {
     ended: bool,
     /// Recording alone: what it heard is a recording, not words.
     records: bool,
+    astray: bool,
     waker: Waker,
 }
 
@@ -578,6 +591,10 @@ impl Hearing for Played {
 
     fn moved(&self) -> bool {
         self.moved
+    }
+
+    fn astray(&self) -> bool {
+        self.astray
     }
 
     fn again(&mut self) -> Result<(), Failure> {

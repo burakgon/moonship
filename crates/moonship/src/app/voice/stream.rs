@@ -227,6 +227,10 @@ impl Hearing for Streamed {
         let _ = self.orders.send(Order::Cancel);
     }
 
+    fn astray(&self) -> bool {
+        self.recording.astray()
+    }
+
     fn slow(&self) -> bool {
         self.slow
     }

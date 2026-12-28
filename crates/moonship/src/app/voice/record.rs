@@ -11,7 +11,7 @@
 use super::ear::{Access, Ear, Failure, Hearing, Heard, How, Language};
 use desktop::window::Waker;
 use std::io::Read;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -56,6 +56,30 @@ impl Program {
         }
         args
     }
+
+    /// PulseAudio's and PipeWire's sources that are microphones, not the
+    /// sound of a speaker played back. None are known of another recorder.
+    fn microphones(&self) -> Vec<(String, String)> {
+        if matches!(self, Program::Alsa | Program::Given(_)) || !on_path("pactl") { Vec::new() } else { sources() }
+    }
+
+    /// Begins to record, unless it was stopped before that: its sound.
+    fn record(&self, microphone: Option<&str>, shared: &Shared) -> Option<ChildStdout> {
+        let mut recorder = shared.recorder.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if matches!(*recorder, Recorder::Stopped) {
+            return None;
+        }
+        let mut child = Command::new(self.name()).args(self.arguments(microphone)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let out = child.stdout.take();
+        *recorder = Recorder::Runs(child);
+        out
+    }
+}
+
+/// The one of `chosen` to record from: the first that is among those
+/// `there`, or the first where nobody knows which are; none where none is.
+fn first<'a>(chosen: &'a [String], there: &[(String, String)]) -> Option<&'a str> {
+    chosen.iter().find(|id| there.is_empty() || there.iter().any(|(of, _)| of == *id)).map(String::as_str)
 }
 
 fn on_path(name: &str) -> bool {
@@ -111,59 +135,55 @@ impl Ear for Recorders {
         Box::new(Vec::new)
     }
 
-    fn listen(&mut self, how: How<'_>, microphone: Option<&str>, waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
+    fn listen(&mut self, how: How<'_>, microphones: &[String], waker: &Waker) -> Result<Box<dyn Hearing>, Failure> {
         if matches!(how, How::Recognize { .. }) {
             return Err(Failure::Unavailable);
         }
-        let mut child = Command::new(self.program.name())
-            .args(self.program.arguments(microphone))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Failure::NoMicrophone)?;
-        let mut out = child.stdout.take().ok_or(Failure::NoMicrophone)?;
         let shared = Arc::new(Shared::default());
-        let (into, waker) = (shared.clone(), waker.clone());
+        // With none chosen it records at once; else once the sound server
+        // said which are there, which the window does not wait for.
+        let begun = if microphones.is_empty() { Some(self.program.record(None, &shared).ok_or(Failure::NoMicrophone)?) } else { None };
+        let (program, chosen, into, waker) = (self.program.clone(), microphones.to_vec(), shared.clone(), waker.clone());
+        let recording = Recording { shared };
         let reading = std::thread::Builder::new().name("voice-record".into()).spawn(move || {
-            let mut buffer = [0u8; 3200];
-            let mut odd: Option<u8> = None;
-            loop {
-                let n = match out.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => n,
-                };
-                let mut bytes: Vec<u8> = odd.take().into_iter().collect();
-                bytes.extend_from_slice(buffer.get(..n).unwrap_or_default());
-                if bytes.len() % 2 == 1 {
-                    odd = bytes.pop();
+            let out = begun.or_else(|| {
+                let microphone = first(&chosen, &program.microphones());
+                into.astray.store(microphone.is_none(), Ordering::Release);
+                program.record(microphone, &into)
+            });
+            if let Some(mut out) = out {
+                let mut buffer = [0u8; 3200];
+                let mut odd: Option<u8> = None;
+                loop {
+                    let n = match out.read(&mut buffer) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    let mut bytes: Vec<u8> = odd.take().into_iter().collect();
+                    bytes.extend_from_slice(buffer.get(..n).unwrap_or_default());
+                    if bytes.len() % 2 == 1 {
+                        odd = bytes.pop();
+                    }
+                    let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+                    into.keep(&samples);
+                    waker.wake();
                 }
-                let samples: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
-                into.keep(&samples);
-                waker.wake();
             }
             into.ended.store(true, Ordering::Release);
             waker.wake();
         });
-        if reading.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Failure::Microphone);
-        }
-        Ok(Box::new(Recording { child: Some(child), shared }))
+        // Not begun, what records already goes with `recording`.
+        reading.map_err(|_| Failure::Microphone)?;
+        Ok(Box::new(recording))
     }
 
     fn recognizes(&self) -> bool {
         false
     }
 
-    /// PulseAudio's and PipeWire's sources that are microphones, not the
-    /// sound of a speaker played back.
     fn microphones(&self) -> Box<dyn FnOnce() -> Vec<(String, String)> + Send> {
-        if matches!(self.program, Program::Alsa | Program::Given(_)) || !on_path("pactl") {
-            return Box::new(Vec::new);
-        }
-        Box::new(sources)
+        let program = self.program.clone();
+        Box::new(move || program.microphones())
     }
 }
 
@@ -202,9 +222,21 @@ fn sources() -> Vec<(String, String)> {
     }
 }
 
+/// The recorder's program: stopped before it began, it never does.
+#[derive(Default)]
+enum Recorder {
+    #[default]
+    Waits,
+    Runs(Child),
+    Stopped,
+}
+
 /// What the recorder's reader and the window share.
 #[derive(Default)]
 struct Shared {
+    recorder: Mutex<Recorder>,
+    /// None of the microphones chosen is there: the system's own records.
+    astray: AtomicBool,
     pcm: Mutex<Vec<i16>>,
     rms: AtomicU32,
     peak: AtomicU32,
@@ -236,13 +268,16 @@ impl Shared {
 }
 
 struct Recording {
-    child: Option<Child>,
     shared: Arc<Shared>,
 }
 
 impl Recording {
+    fn recorder(&self) -> std::sync::MutexGuard<'_, Recorder> {
+        self.shared.recorder.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
+        if let Recorder::Runs(mut child) = std::mem::replace(&mut *self.recorder(), Recorder::Stopped) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -266,11 +301,15 @@ impl Hearing for Recording {
     }
 
     fn running(&self) -> bool {
-        self.child.is_none() || !self.shared.ended.load(Ordering::Acquire)
+        matches!(*self.recorder(), Recorder::Stopped) || !self.shared.ended.load(Ordering::Acquire)
     }
 
     fn moved(&self) -> bool {
         false
+    }
+
+    fn astray(&self) -> bool {
+        self.shared.astray.load(Ordering::Acquire)
     }
 
     fn again(&mut self) -> Result<(), Failure> {
@@ -288,5 +327,33 @@ impl Hearing for Recording {
 
     fn recorded(&mut self) -> Vec<i16> {
         std::mem::take(&mut *self.shared.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_microphone_that_is_there_records_and_the_first_of_all_where_nobody_knows() {
+        let chosen = ["headset", "desk"].map(String::from);
+        let there = |ids: &[&str]| ids.iter().map(|id| ((*id).to_owned(), String::new())).collect::<Vec<_>>();
+        for (ids, records) in [(&["built-in", "desk", "headset"][..], Some("headset")), (&["built-in", "desk"], Some("desk")), (&["built-in"], None), (&[], Some("headset"))] {
+            assert_eq!(first(&chosen, &there(ids)), records, "{ids:?}");
+        }
+        assert_eq!(first(&[], &there(&["desk"])), None, "none chosen is the system's own");
+    }
+
+    /// Stopped before the sound server said what is there, the recorder is
+    /// never begun.
+    #[test]
+    fn a_recording_stopped_before_it_began_begins_no_recorder() {
+        let shared = Arc::new(Shared::default());
+        Recording { shared: shared.clone() }.stop();
+        assert!(Program::Given("/bin/echo".into()).record(None, &shared).is_none());
+        let shared = Arc::new(Shared::default());
+        let mut heard = String::new();
+        Program::Given("/bin/echo".into()).record(None, &shared).unwrap().read_to_string(&mut heard).unwrap();
+        assert_eq!(heard, "\n");
     }
 }

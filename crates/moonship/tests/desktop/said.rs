@@ -149,7 +149,7 @@ fn words_are_typed_a_line_each_and_kept_by_the_person_and_by_their_project() {
     app.ask("select-all");
     app.ask("commit = mun şip");
     press(&mut app, 0x24, HELD, ["\r"; 3]);
-    until(|| app.scene().lines().any(|line| line.starts_with("setting-says words ") && line.contains("begins with a word")));
+    until(|| app.scene().lines().any(|line| line.starts_with("setting-says your-words ") && line.contains(" A line begins with a word") && line.contains("not \"= mun şip\"")));
     send_key(&mut app, 0x35, 0);
 
     // The project's, on its page.
@@ -240,4 +240,84 @@ fn what_is_said_in_turkish_stands_in_english() {
     until(|| until_heard(&mut app));
     let (path, sent) = asked.lock().unwrap().last().cloned().unwrap();
     assert!(path == "/openai/audio/translations" && sent.contains("whisper-1") && !sent.contains("name=\"language\""), "{path} {sent}");
+}
+
+/// What the stand-in for the microphone says besides, of the ones connected.
+fn connected(host: &Client, microphones: &str) {
+    hears(host, &format!("{microphones}0 level 0.2 0.3\n0 partial Read the notes\n"));
+}
+
+/// The microphone one chooses goes before those chosen earlier, which hear
+/// where it is not connected; and only with none of them there does the
+/// system's own, which is said.
+#[test]
+fn the_microphones_are_used_in_the_order_they_were_chosen() {
+    let host = Client::new();
+    set(&host, "voice-hears = apple\n");
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    play(&host, DONE);
+    let mut app = hearing(&host, "microphones Desk | Camera | Headset\n");
+    let file = || std::fs::read_to_string(host.0.join("config/settings")).unwrap();
+    until(|| app.answer("settings voice").starts_with("ok"));
+    for (choose, stands) in [("Camera", "voice-microphone = Camera\n"), ("Desk", "voice-microphone = Desk\nvoice-microphone = Camera\n")] {
+        until(|| {
+            app.menu_from("setting voice-microphone").iter().any(|row| row.ends_with(choose)) || {
+                app.answer("context-choose The system's own");
+                false
+            }
+        });
+        app.choose(choose);
+        until(|| file().ends_with(stands));
+    }
+    until(|| app.scene().lines().any(|line| line.starts_with("setting voice-microphone ") && line.ends_with(" Desk")));
+    app.menu_from("setting voice-microphone");
+    let rows: Vec<String> = app.scene().lines().filter(|line| line.starts_with("menu-row ") || line.starts_with("menu-caption ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).collect();
+    assert_eq!(rows, ["The system's own", "In This Order", "ticked Desk | First", "ticked Camera | Second", "Headset"], "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, "\nvoice-mic mic ");
+
+    // The second hears where the first is not there, and nothing is said.
+    connected(&host, "microphones Camera\n");
+    say(&mut app, "Read the notes");
+    assert!(!app.scene().contains("\nvoice-note "), "{}", app.scene());
+    connected(&host, "microphones Headset\n");
+    say(&mut app, "Read the notes");
+    see(&mut app, "\nvoice-note 0 0 0 0 None of the microphones you chose is connected: the system's own hears you.");
+}
+
+/// On Linux the recorder is told the first of them that the sound server
+/// lists, which it is asked beside the window.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_recorder_is_given_the_first_microphone_that_is_there() {
+    let host = Client::new();
+    set(&host, "voice-hears = server\nvoice-server = http://127.0.0.1:1/v1\nvoice-microphone = headset\nvoice-microphone = desk\n");
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    play(&host, DONE);
+    let (at, _) = services(|_, _| ("200 OK", r#"{"text":"Read the notes."}"#.into()));
+    let (asked, sources) = (host.0.join("recorded"), host.0.join("sources"));
+    for (name, does) in [("pw-record", format!("echo \"$@\" >> {}; exec cat /dev/urandom", asked.display())), ("pactl", format!("cat {}", sources.display()))] {
+        let program = host.0.join(name);
+        std::fs::write(&program, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    std::fs::write(&sources, "1\tdesk\tPipeWire\n2\tdesk.monitor\tPipeWire\n").unwrap();
+    let mut app = App::launch(host.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_HEARING_AT", at).env_remove("MOONSHIP_RECORDER"));
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nvoice-mic mic ");
+    for (there, records) in [("1\tdesk\tPipeWire\n", "--target desk"), ("3\tcamera\tPipeWire\n", "s16 -")] {
+        std::fs::write(&sources, there).unwrap();
+        app.ask("command 390");
+        until(|| std::fs::read_to_string(&asked).unwrap_or_default().lines().last().is_some_and(|line| line.contains(records)));
+        std::thread::sleep(std::time::Duration::from_millis(900));
+        app.ask("command 390");
+        see(&mut app, "\nvoice idle ");
+        until(|| composer(&mut app).contains("Read the notes."));
+        assert_eq!(app.scene().contains("None of the microphones you chose is connected"), records != "--target desk", "{}", app.scene());
+        app.ask("select-all");
+        send_key(&mut app, 0x33, 0);
+    }
 }

@@ -423,6 +423,27 @@ impl Viewer {
         self.menu_to_end(under);
     }
 
+    /// The microphones, under Microphone: the system's own, those chosen in
+    /// the order they are used, and the others. The one chosen now goes first.
+    pub(super) fn microphones_menu(&mut self, view: View, under: Rect) {
+        let mut menu = Menu::new();
+        let groups = talking::microphones::menu(&talking::known(), &self.settings.voice.microphone);
+        for (group, all) in ["", "In This Order", ""].into_iter().zip(groups).filter(|(_, all)| !all.is_empty()) {
+            menu.rule();
+            if !group.is_empty() && all.len() > 1 {
+                menu.heading(group);
+            }
+            for one in all {
+                menu.choose(one.name, one.holds, Offer::Setting("voice-microphone", one.value));
+                if !one.says.is_empty() {
+                    menu.key(&one.says);
+                }
+            }
+        }
+        self.offer_at(view, menu, Some(under));
+        self.menu_to_end(under);
+    }
+
     /// The button beside who hears: what they still want.
     pub(super) fn voice_wanted(&mut self, view: View, under: Rect) {
         if let (_, Some(wants)) = heard_by::state(&talking::known(), &self.settings.voice) {

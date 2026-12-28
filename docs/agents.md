@@ -332,7 +332,7 @@ While you talk, the field shows the level, the language and the time, and says s
 | Talk key | Whether you hold the key while you talk, press it to start and to stop, or either. Another key you give **Start Talking** in Keyboard Shortcuts starts and stops |
 | Language | The model's own guess, or one of 41. Apple Speech can follow the keyboard |
 | Translate to English | What you say in any language stands in English. A Whisper model writes it so as it hears, on this computer or another of yours, and so does the Whisper of OpenAI and of Groq; after anyone else the model chosen under **Tidy the text** does, once you stop. Where neither can, the switch is shut and says why |
-| Microphone | Which microphone, with a level that moves and **Test**, which says what it heard |
+| Microphone | Which microphone hears you. The one you choose goes before those you chose earlier, which are used in that order where it is not connected; **The system's own** lets them all go. **Test** shows a level that moves, and says what was heard |
 | Stop after silence | How long without a word ends talking that you started with a press |
 | Tidy the text | As heard, Without filler words, or rewritten by a service's model, which shows what it changed. **Use the Words as Heard** puts them back |
 | Your words | Names and words to hear as you write them, one a line. After `=` is how one is misheard, `Moonship = mun şip, moon ship`: wherever that is heard, small, in capitals or with a space too many, your word stands. A project can have words of its own, which go first: Settings › Projects, under **Name and Mark** |

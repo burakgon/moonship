@@ -738,6 +738,7 @@ impl Viewer {
         match part {
             crate::app::settings_screen::Part::Model(i) => return self.voice_model_menu(view, i, None, under),
             crate::app::settings_screen::Part::HeardBy => return self.heard_by_menu(view, under),
+            crate::app::settings_screen::Part::Microphone => return self.microphones_menu(view, under),
             _ => {}
         }
         let mut menu = Menu::new();

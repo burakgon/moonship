@@ -33,9 +33,9 @@ fn plain(word: &str) -> String {
 /// Why a line cannot be kept, after the name of what it is of; none where it
 /// can.
 pub fn why_not(line: &str) -> Option<String> {
-    let (word, _) = line.split_once('=')?;
+    line.split_once('=')?;
     let [(word, ways)] = &read(line)[..] else {
-        return Some(format!("begins with a word and says after = how it is misheard, as Moonship = moon ship, not {:?}", word.trim()));
+        return Some(format!("begins with a word and says after = how it is misheard, as Moonship = moon ship, not {:?}", line.trim()));
     };
     if let Some(long) = std::iter::once(word).chain(ways).find(|word| word.chars().count() > LETTERS) {
         return Some(format!("takes words of up to {LETTERS} letters, not {long:?}"));

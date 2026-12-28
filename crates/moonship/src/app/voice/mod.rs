@@ -21,6 +21,7 @@
 pub mod ear;
 pub mod english;
 pub mod heard_by;
+pub mod microphones;
 pub mod misheard;
 mod paint;
 pub mod stream;
@@ -142,7 +143,8 @@ pub struct Choices {
     pub models: String,
     /// The address of the person's own server.
     pub server: String,
-    /// The microphone, by its id: none for the system's own.
+    /// The microphones in the order they are used, a line each
+    /// ([`microphones`]): none for the system's own.
     pub microphone: String,
     /// How the words are tidied: `off`, `fillers`, or `PROVIDER MODEL` for
     /// a model that rewrites them.
@@ -261,11 +263,18 @@ impl Choices {
                 }
                 self.server = value.into();
             }
+            // A line of the file for each.
             "voice-microphone" => {
                 if value.len() > 500 || value.chars().any(char::is_control) {
                     return Err("voice-microphone is the id of a microphone".into());
                 }
-                self.microphone = value.into();
+                if self.microphone.lines().count() >= microphones::MOST {
+                    return Err(format!("voice-microphone has room for {}", microphones::MOST));
+                }
+                if !value.is_empty() {
+                    let lines = self.microphone.lines().chain([value]).collect::<Vec<_>>().join("\n");
+                    self.microphone = lines;
+                }
             }
             "voice-tidy" => {
                 let fine = matches!(value, "off" | "fillers")
@@ -290,11 +299,10 @@ impl Choices {
             "voice-silence" => self.silence = now.silence,
             "voice-english" => self.english = now.english,
             // Of its lines the others stand.
-            "voice-words" => {}
+            "voice-words" | "voice-microphone" => {}
             "voice-hears" => self.hears.clone_from(&now.hears),
             "voice-models" => self.models.clone_from(&now.models),
             "voice-server" => self.server.clone_from(&now.server),
-            "voice-microphone" => self.microphone.clone_from(&now.microphone),
             "voice-tidy" => self.tidy.clone_from(&now.tidy),
             _ => {}
         }
@@ -335,14 +343,15 @@ impl fmt::Display for Choices {
         } else {
             writeln!(f, "voice-silence = {}", self.silence)?;
         }
-        if self.words.is_empty() {
-            writeln!(f, "voice-words =")?;
-        }
-        for line in self.words.lines() {
-            writeln!(f, "voice-words = {line}")?;
-        }
-        for (name, value) in [("voice-hears", &self.hears), ("voice-models", &self.models), ("voice-server", &self.server), ("voice-microphone", &self.microphone), ("voice-tidy", &self.tidy)] {
-            if value.is_empty() { writeln!(f, "{name} =")? } else { writeln!(f, "{name} = {value}")? }
+        // Words and microphones have a line each.
+        let all = [("voice-words", &self.words), ("voice-hears", &self.hears), ("voice-models", &self.models), ("voice-server", &self.server), ("voice-microphone", &self.microphone), ("voice-tidy", &self.tidy)];
+        for (name, value) in all {
+            if value.is_empty() {
+                writeln!(f, "{name} =")?;
+            }
+            for line in value.lines() {
+                writeln!(f, "{name} = {line}")?;
+            }
         }
         Ok(())
     }
@@ -601,6 +610,9 @@ struct Session {
     /// and when it was first seen stopped.
     lost: Option<Failure>,
     stopped: Option<Instant>,
+    /// It was said that the system's own microphone hears in place of those
+    /// chosen.
+    astray: bool,
     /// Heard elsewhere once stopped: by whom, and its answer on its way.
     after: Option<Hearer>,
     waiting: Option<mpsc::Receiver<Result<Answered, String>>>,
@@ -1435,22 +1447,11 @@ impl Voice {
             let said = format!("Not in English: {why}");
             self.say(said, true, Some(("Open Voice Settings", SETTINGS)), Some(target.clone()), now);
         }
-        let microphone = Some(self.choices.microphone.clone()).filter(|m| !m.is_empty());
+        let microphones = microphones::ids(&self.choices.microphone);
         let Some(ear) = &mut self.ear else { return };
         let records = after.is_some() || streams.is_some();
         let how = if records { How::Record } else { How::Recognize { language: &language, words: &own.told } };
-        let mut listened = ear.listen(how, microphone.as_deref(), waker);
-        // The microphone chosen is not there: the system's own hears, and
-        // the person is told.
-        let mut absent = false;
-        if matches!(listened, Err(Failure::Absent)) {
-            absent = true;
-            let how = if records { How::Record } else { How::Recognize { language: &language, words: &own.told } };
-            listened = ear.listen(how, None, waker);
-        }
-        if absent && listened.is_ok() {
-            self.say("The microphone you chose is not connected: the system's own hears you.", true, None, Some(target.clone()), now);
-        }
+        let listened = ear.listen(how, &microphones, waker);
         // A model hears the recording as it comes.
         let listened = match (listened, streams) {
             (Ok(recording), Some(way)) => Ok(Box::new(stream::Streamed::begin(recording, way, Some(language.clone()).filter(|l| !l.is_empty()), own.english, waker)) as Box<dyn Hearing>),
@@ -1480,6 +1481,7 @@ impl Voice {
                     failure: None,
                     lost: None,
                     stopped: None,
+                    astray: false,
                     after,
                     waiting: None,
                     heard_after: None,
@@ -1500,7 +1502,6 @@ impl Voice {
             Failure::Microphone => self.say("No sound comes from the microphone.", true, Some(("Open Sound Settings", SOUND)), target, now),
             Failure::NoMicrophone => self.say("No microphone is connected.", true, Some(("Open Sound Settings", SOUND)), target, now),
             Failure::Moved => self.say("The microphone changed. Talk again to go on.", true, None, target, now),
-            Failure::Absent => self.say("The microphone you chose is not connected.", true, Some(("Open Voice Settings", SETTINGS)), target, now),
             Failure::NoSpeech => self.say("Nothing heard.", false, None, target, now),
             Failure::Other(why) => self.say(format!("Listening stopped: {why}"), true, None, target, now),
         }
@@ -1676,6 +1677,7 @@ impl Voice {
             failure: None,
             lost: None,
             stopped: None,
+            astray: false,
             after: Some(hearer),
             waiting,
             heard_after: None,
@@ -1869,6 +1871,13 @@ impl Voice {
     /// Takes what the recognizer said and the microphone's level.
     fn hear(&mut self, s: &mut Session, now: Instant) -> bool {
         let mut changed = false;
+        // None of the microphones chosen is there: the system's own hears,
+        // and the person is told once.
+        if !s.astray && s.hearing.astray() {
+            s.astray = true;
+            let which = if self.choices.microphone.contains('\n') { "None of the microphones you chose is" } else { "The microphone you chose is not" };
+            self.say(format!("{which} connected: the system's own hears you."), true, None, Some(s.target.clone()), now);
+        }
         for heard in s.hearing.take() {
             changed = true;
             match heard {
@@ -2506,6 +2515,16 @@ mod tests {
         assert!(c.to_string().contains("\nvoice-words = Moonship, moonship ,GitHub,, Claude Code\nvoice-words = hava-durumu = hava durumu, hava durum\n"), "{c}");
         assert!(c.set("voice-words", &"x".repeat(2001)).is_err() && c.set("voice-words", "= mun şip").is_err());
         assert_eq!(c.words_in("").terms().len(), 4, "and a line refused leaves the others");
+        // The microphones, in the order they are used.
+        c.set("voice-microphone", "Desk = usb:7,1").unwrap();
+        c.set("voice-microphone", "built-in").unwrap();
+        c.set("voice-microphone", "").unwrap();
+        assert_eq!(microphones::ids(&c.microphone), ["usb:7,1", "built-in"]);
+        assert!(c.to_string().contains("\nvoice-microphone = Desk = usb:7,1\nvoice-microphone = built-in\n"), "{c}");
+        assert!(c.set("voice-microphone", "a\u{7}").is_err());
+        assert!((0..8).any(|n| c.set("voice-microphone", &format!("m{n}")).is_err()), "there is room for some");
+        assert!(c.set("voice-english", "on").is_ok() && c.english && c.set("voice-english", "yes").is_err());
+        assert!(c.to_string().contains("\nvoice-language = tr-TR\nvoice-english = on\n"), "{c}");
         assert!(c.set("voice-key", "hold").is_ok() && c.key == KeyMode::Hold);
     }
 }

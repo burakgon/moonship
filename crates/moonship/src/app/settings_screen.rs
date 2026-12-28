@@ -1263,15 +1263,6 @@ fn backend_name(backend: &str) -> &str {
     }
 }
 
-/// What the microphone control shows.
-fn microphone_label(settings: &Settings) -> String {
-    let held = &settings.voice.microphone;
-    if held.is_empty() {
-        return "The system's own".into();
-    }
-    crate::app::voice::known().microphones.into_iter().find(|(id, _)| id == held).map_or_else(|| format!("{} (not connected)", visible(held)), |(_, name)| name)
-}
-
 /// What tidying shows, by the setting.
 fn tidy_label(held: &str) -> String {
     match held {
@@ -1963,16 +1954,6 @@ impl SettingsScreen {
             Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
             Part::RenewedWhen => crate::notifications::RenewedWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.renewed_when, "renewed-when", when.word().to_owned())).collect(),
             Part::ResetsWhen => crate::notifications::ResetsWhen::ALL.into_iter().map(|when| (when.words().to_owned(), when == settings.rings.resets_when, "resets-when", when.word().to_owned())).collect(),
-            Part::Microphone => {
-                let held = &settings.voice.microphone;
-                let mut all = vec![("The system's own".to_owned(), held.is_empty(), "voice-microphone", String::new())];
-                let microphones = crate::app::voice::known().microphones;
-                if !held.is_empty() && !microphones.iter().any(|(id, _)| id == held) {
-                    all.push((format!("{} (not connected)", visible(held)), true, "voice-microphone", held.clone()));
-                }
-                all.extend(microphones.into_iter().map(|(id, name)| (name, id == *held, "voice-microphone", id)));
-                all
-            }
             Part::Tidy => {
                 use crate::hearing::providers;
                 let held = &settings.voice.tidy;
@@ -2122,7 +2103,7 @@ impl SettingsScreen {
             Part::KeyField(_) => String::new(),
             Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
             Part::Forget(_) => "Forget Key…".into(),
-            Part::Microphone => microphone_label(settings),
+            Part::Microphone => crate::app::voice::microphones::label(&crate::app::voice::known(), &settings.voice.microphone),
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) | Part::Advanced => String::new(),
@@ -2718,6 +2699,8 @@ impl SettingsScreen {
             // No quiet hours are written as off.
             Part::Quiet if text.trim().is_empty() => Ok("off".to_owned()),
             Part::Quiet => settings::typed(name, &text).map_err(|_| "type from and to, such as 22:00-08:00, or leave it empty".to_owned()),
+            // Said of the line it is about: the setting has many.
+            Part::Words => settings::typed(name, &text).map_err(|why| why.replacen("voice-words has", "there is", 1).replacen("voice-words", "a line", 1)),
             _ => settings::typed(name, &text),
         };
         match kept {

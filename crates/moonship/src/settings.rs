@@ -69,9 +69,10 @@ pub const NAMES: [&str; 66] = [
     "next-after-done",
 ];
 
-/// Those that are a list, with a line of the file for each thing in it, as a
-/// person writes them in one field: their own words (0.51).
-pub const LISTED: [&str; 1] = ["voice-words"];
+/// Those that are a list, with a line of the file for each thing in it: a
+/// person's own words, as they write them in one field, and their microphones
+/// in the order they are used (0.51).
+pub const LISTED: [&str; 2] = ["voice-words", "voice-microphone"];
 
 /// How wide a chat's column may be, by the names the settings give it, in
 /// points: as wide as the chat is for `full`.
