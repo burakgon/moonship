@@ -2,7 +2,8 @@ import MoonshipBridge
 import SwiftUI
 
 /// What an agent asks, its Markdown read: a first paragraph is the title of
-/// its card, and what comes after it stands under that as in any message.
+/// its card, or the question that this begins with, and what comes after it
+/// stands under that as in any message.
 struct ChatAsked: Equatable {
     /// More letters than the card's first line holds.
     static let long = 110
@@ -15,10 +16,14 @@ struct ChatAsked: Equatable {
     /// `room`: how wide its card is, 0 where that is not known yet. A table
     /// wider than that leaves it as it was written: nothing moves sideways there.
     @MainActor init(_ asked: String, room: CGFloat = 0, cell: CGFloat = 15) {
-        let asked = ChatVisible.text(asked)
-        rest = ChatMarkdown.blocks(asked)
+        let asked = ChatVisible.text(asked), lead = ChatQuestionLead(asked)
+        rest = ChatMarkdown.blocks(lead?.rest ?? asked)
         if room > 0, Self.widest(rest, cell: cell) > room {
             rest = [.paragraph([MarkdownSpan(asked)])]
+            return
+        }
+        if let lead {
+            title = ChatMarkdown.inline(lead.asks)
             return
         }
         guard case .paragraph(let first) = rest.first, first.reduce(0, { $0 + $1.text.count }) <= Self.long else {
@@ -30,7 +35,9 @@ struct ChatAsked: Equatable {
 
     /// Its first line that has words, without their marks.
     static func begins(_ asked: String) -> String {
-        ChatPiece.of(ChatMarkdown.blocks(ChatVisible.text(asked))).lazy.flatMap { ChatMarkdown.lines($0.words) }
+        let asked = ChatVisible.text(asked)
+        if let lead = ChatQuestionLead(asked) { return lead.asks }
+        return ChatPiece.of(ChatMarkdown.blocks(asked)).lazy.flatMap { ChatMarkdown.lines($0.words) }
             .first { !$0.allSatisfy(\.isWhitespace) } ?? ""
     }
 

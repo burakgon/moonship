@@ -33,6 +33,37 @@ import Testing
         #expect(said(bare.name) == "(Recommended)" && !bare.recommended && bare.about.isEmpty)
     }
 
+    @Test func aQuestionInOnePieceWithWhatExplainsItIsAskedFirst() {
+        for (asked, asks, rest) in [
+            (" Which store should I use? SQLite is there already, but …", "Which store should I use?", "SQLite is there already, but …"),
+            ("Hangi depoyu kullanayım?\nSQLite zaten var.\n\n- bir\n- iki", "Hangi depoyu kullanayım?", "SQLite zaten var.\n\n- bir\n- iki"),
+            // A break of its own, and the blanks that code begins with.
+            ("Which?  \r\n \n    make", "Which?", "    make"),
+            // A wide mark needs no blank.
+            ("どちらですか？こちらです。", "どちらですか？", "こちらです。"),
+            // The first that ends a word.
+            ("Is a ? b : c right? It reads badly.", "Is a ? b : c right?", "It reads badly."),
+        ] {
+            let lead = ChatQuestionLead(asked)
+            #expect(lead?.asks == asks && lead?.rest == rest, "\(asked)")
+        }
+        for whole in [
+            "Which one?", "a ? b : c, or not? ", "Which `a?b` one? This.", "Which **one? The** first.", "# Which? This.",
+            "- Which? This.", "2. Which? This.", "Which (the first? or) the other", "Is it https://orbit.dev/a? This.",
+            "Which? Or that one?", "Which one?\n===\nThis.", "Which one?\n---", "A line\nWhich? This.",
+            String(repeating: "x", count: 161) + "? This.", "Really\\? Yes.", "本当？！はい。", "",
+        ] { #expect(ChatQuestionLead(whole) == nil, "\(whole)") }
+        // The card is called by it, and so is the line it folds to.
+        let asked = "Which store should I use? It is for **orbit** alone."
+        let read = ChatAsked(asked)
+        #expect(said(read.title) == "Which store should I use?" && ChatAsked.begins(asked) == "Which store should I use?")
+        guard case .paragraph(let rest) = read.rest.first else { return #expect(Bool(false), "\(read.rest)") }
+        #expect(said(rest) == "It is for orbit alone." && read.rest.count == 1)
+        // With a table that has no room all of it stands as it was written.
+        let table = "Which? One of these.\n\n| a_long_name | another_long_name |\n|---|---|\n| one_more_name | two |"
+        #expect(ChatAsked(table, room: 120).rest == [.paragraph([MarkdownSpan(table)])] && ChatAsked(table, room: 120).title == nil)
+    }
+
     private func three(_ more: [String: Any] = [:]) -> [String: Any] {
         [
             "id": "q1", "of": "choose",
