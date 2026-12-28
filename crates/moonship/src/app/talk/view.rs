@@ -453,6 +453,8 @@ pub struct Talk {
     /// What is said of its row while that is out of the list, and the button
     /// that brings it back.
     pub(super) put_away: Option<(String, &'static str)>,
+    /// What the agent says of itself stands whole, one under another.
+    pub(super) says_all: bool,
     /// Codex is still to be told whether it may run Moonship's hook, and no
     /// chat said so before.
     pub(super) unapproved: bool,
@@ -787,6 +789,7 @@ impl Talk {
             lost_at: None,
             away: None,
             put_away: None,
+            says_all: false,
             unapproved: false,
             notices_said: vec![],
             hover: None,

@@ -927,6 +927,23 @@ pub trait Driver {
     }
 }
 
+/// How many letters of one state are told, and how many states.
+const STATE: usize = 200;
+const STATES: usize = 12;
+
+/// What stands in the state as `status` (0.53): what an agent, or what works
+/// in it, says of itself for now, each by its name for it, as one line. None
+/// where all are empty.
+pub fn states<'a>(all: impl IntoIterator<Item = (&'a str, &'a str)>) -> J {
+    let line = |words: &str| {
+        let words = crate::chat::failed::quoted(words).split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.chars().count() <= STATE { words } else { words.chars().take(STATE - 1).chain(['…']).collect() }
+    };
+    let told = all.into_iter().map(|(id, words)| (id, line(words))).filter(|(_, words)| !words.is_empty()).take(STATES);
+    let told: Vec<J> = told.map(|(id, words)| J::obj().with("id", id).with("text", words)).collect();
+    if told.is_empty() { J::Null } else { J::Arr(told) }
+}
+
 /// What a tool of the agent's printed, on its step: the last `most` bytes of
 /// it, and how much there was before those, with the `left` that were left out
 /// before.

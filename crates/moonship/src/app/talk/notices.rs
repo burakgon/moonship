@@ -58,6 +58,8 @@ enum Of {
     Waits(usize),
     Aloud,
     Carried,
+    /// What the agent, or what works in it, says of itself.
+    Says,
 }
 
 impl Of {
@@ -81,6 +83,7 @@ impl Of {
             Of::Waits(_) => "waits",
             Of::Aloud => "aloud",
             Of::Carried => "carried",
+            Of::Says => "says",
         }
     }
 }
@@ -201,6 +204,10 @@ impl Talk {
         if self.reads_aloud() {
             of.push(Of::Aloud);
         }
+        // The least of all: it gives way to whatever else stands there.
+        if of.is_empty() && self.says_shown() {
+            of.push(Of::Says);
+        }
         of
     }
 
@@ -218,6 +225,7 @@ impl Talk {
             Of::Anew => self.said_anew(r, scale).1.len() - 1,
             Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
             Of::Carried => self.said_carried(r, scale).1.len() - 1,
+            Of::Says => self.said_itself(r, scale).1.len() - 1,
             _ => 0,
         };
         of.len() as f64 * (page::NOTICE + GAP) + of.iter().map(more).sum::<usize>() as f64 * LINE
@@ -430,6 +438,14 @@ impl Talk {
                     let laid = paint_lines(p, t, self.warned(r, scale), &n, lit, |r| self.warned(r, scale));
                     y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Offer, b)));
+                    said.push((of, laid.rect, words));
+                }
+                Of::Says => {
+                    let words = self.says_itself();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Info), words: &words, buttons: &[], boxed: true };
+                    let laid = paint_lines(p, t, self.said_itself(r, scale), &n, Lit::default(), |r| self.said_itself(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.push((Press::Says, laid.rect));
                     said.push((of, laid.rect, words));
                 }
                 Of::Helper => {

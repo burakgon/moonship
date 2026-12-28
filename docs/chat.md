@@ -717,6 +717,11 @@ STATE:
                                           of its own what it guesses once a turn a person began is over (0.51), until
                                           the next message or turn: a client shows it in its own empty field, where one
                                           key or touch takes it
+     "status":[{"id":"status:index","text":"indexing"}]?,   what an extension that works in the agent says of itself
+                                          for now (0.53): at most 12, in the order they came, each one line of at
+                                          most 200 letters without colours; `id` stays the same while it says something
+                                          else. Pi's extensions (`setStatus`, and widgets of text), in a chat of its own
+                                          alone. A client shows them in one quiet line where nothing of more use stands
      "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
                                           does. Not told of a Helper
      "came":{"side":2,"fork":1,"rev":7}?, how many conversations began from this one (0.52), by how they did ("side", "fork",

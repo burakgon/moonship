@@ -40,6 +40,8 @@ use std::time::{Duration, Instant};
 const BOOT: Duration = Duration::from_secs(90);
 /// The most read of a file to show an edit of it as the change it makes.
 const READ_MOST: u64 = 4 << 20;
+/// Of how many things its extensions say how they stand.
+const SAYS: usize = 12;
 /// The command of Moonship's own that has Pi go back (`back.mjs`).
 const BACK: &str = "moonship-back";
 
@@ -196,6 +198,9 @@ pub struct Pi {
     steps: HashMap<String, J>,
     asks: HashMap<String, Asked>,
     asked: u64,
+    /// What its extensions say of themselves for now (0.53), by the names they
+    /// give it, in the order they first said it.
+    says: Vec<(String, String)>,
     /// The confirms said yes to for the rest of this chat, by their title
     /// and message (T3's `sessionApprovals`, provider-pi adapter.ts).
     allowed: HashSet<String>,
@@ -262,6 +267,7 @@ impl Pi {
             steps: HashMap::new(),
             asks: HashMap::new(),
             asked: 0,
+            says: Vec::new(),
             allowed: HashSet::new(),
             own: 0,
             bash: None,
@@ -984,9 +990,48 @@ impl Pi {
         self.events.push(Event::Set(step));
     }
 
+    /// What an extension of Pi's says of itself for now, in its line of state
+    /// or a small text beside the prompt: none takes it away. What it draws
+    /// itself, and what is written for programs, is not told.
+    fn says_of_itself(&mut self, record: &J) {
+        let (kind, name, words) = match record.str("method") {
+            Some("setStatus") => ("status", record.str("statusKey"), record.str("statusText").map(str::to_owned)),
+            Some("setWidget") => {
+                let lines = record.get("widgetLines").map(|_| record.arr("widgetLines").iter().filter_map(J::as_str).collect::<Vec<_>>().join(" "));
+                ("widget", record.str("widgetKey"), lines)
+            }
+            _ => return,
+        };
+        let name = format!("{kind}:{}", name.unwrap_or_default());
+        let words = words.map(|words| crate::chat::printed::words(&words)).filter(|words| !words.trim().is_empty() && !matches!(words.trim_start().as_bytes()[0], b'{' | b'['));
+        let at = self.says.iter().position(|(known, _)| *known == name);
+        match (words, at) {
+            (Some(words), Some(at)) if self.says[at].1 != words => self.says[at].1 = words,
+            (Some(words), None) if self.says.len() < SAYS => self.says.push((name, words)),
+            (None, Some(at)) => drop(self.says.remove(at)),
+            _ => return,
+        }
+        self.tell_says();
+    }
+
+    fn tell_says(&mut self) {
+        let says = super::states(self.says.iter().map(|(name, words)| (name.as_str(), words.as_str())));
+        self.events.push(Event::State(J::obj().with("status", says)));
+    }
+
+    /// Its process is gone, and its extensions with it.
+    fn says_nothing(&mut self) {
+        if !std::mem::take(&mut self.says).is_empty() {
+            self.tell_says();
+        }
+    }
+
     /// What an extension of Pi's asks the person, as a card; what it only
     /// tells, as a note.
     fn asked_by_extension(&mut self, record: &J) {
+        if matches!(record.str("method"), Some("setStatus" | "setWidget")) {
+            return self.says_of_itself(record);
+        }
         let Some(id) = record.str("id").filter(|id| !id.is_empty()).map(str::to_owned) else { return };
         let method = record.str("method").unwrap_or_default().to_owned();
         let title = record.str("title").map(str::trim).filter(|t| !t.is_empty());
@@ -1098,6 +1143,7 @@ impl Pi {
     /// The process is gone.
     fn lost(&mut self) {
         let Some(process) = self.process.take() else { return };
+        self.says_nothing();
         self.ready = false;
         self.booted = None;
         self.working = false;
@@ -1148,6 +1194,7 @@ impl Driver for Pi {
         }
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
+        self.says_nothing();
         self.ready = false;
         self.booted = None;
         self.pending.clear();
@@ -1202,6 +1249,7 @@ impl Driver for Pi {
         if let Some(mut process) = self.process.take() {
             process.rest();
         }
+        self.says_nothing();
         self.ready = false;
         self.booted = None;
         self.pending.clear();
@@ -1602,6 +1650,30 @@ mod tests {
             last.push((id, kind));
         }
         assert_eq!(last.iter().map(|(_, kind)| kind.as_str()).collect::<Vec<_>>(), ["thought", "text"], "{last:?}");
+    }
+
+    /// One short line for each name, in the order they first came: another
+    /// word takes its place, none takes it away, and all go with the process.
+    #[test]
+    fn what_an_extension_says_of_itself_stands_until_it_takes_it_back() {
+        let mut p = pi();
+        let mut told = |line: &str| {
+            p.line(line);
+            let of = |event| if let Event::State(state) = event { state.get("status").map(J::text) } else { None };
+            p.events().into_iter().filter_map(of).collect::<Vec<_>>()
+        };
+        let status = |key: &str, text: &str| format!(r#"{{"type":"extension_ui_request","id":"u","method":"setStatus","statusKey":"{key}"{text}}}"#);
+        assert_eq!(told(&status("index", r#","statusText":"\u001b[33mindexing\u001b[0m""#)), [r#"[{"id":"status:index","text":"indexing"}]"#]);
+        assert!(told(&status("index", r#","statusText":"indexing""#)).is_empty(), "the same again");
+        // A widget has lines, and comes without an id where Pi awaits nothing.
+        assert_eq!(told(r#"{"type":"extension_ui_request","method":"setWidget","widgetKey":"tests","widgetLines":["3 tests","left"]}"#), [r#"[{"id":"status:index","text":"indexing"},{"id":"widget:tests","text":"3 tests left"}]"#]);
+        assert!(told(r#"{"type":"extension_ui_request","id":"u","method":"setWidget","widgetKey":"data","widgetLines":["{\"runs\":[]}"]}"#).is_empty(), "for programs");
+        assert_eq!(told(&status("index", "")), [r#"[{"id":"widget:tests","text":"3 tests left"}]"#]);
+        let long = told(&status("index", &format!(r#","statusText":"{}""#, "a".repeat(300))));
+        assert!(long[0].contains(&format!("{}…", "a".repeat(199))) && !long[0].contains(&"a".repeat(200)));
+        p.says_nothing();
+        let last = p.events().pop();
+        assert!(matches!(&last, Some(Event::State(state)) if state.get("status") == Some(&J::Null)), "{last:?}");
     }
 
     #[test]

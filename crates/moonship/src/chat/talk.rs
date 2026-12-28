@@ -2261,7 +2261,7 @@ impl Talk {
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits", "helpers"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits", "helpers", "status"] {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
