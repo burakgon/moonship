@@ -215,6 +215,8 @@ private fun Places(fleet: Fleet, plan: FramePlan, kept: SaveableStateHolder, lis
                 if (plan.panes || open) {
                     val ground = when {
                         front?.page?.form == true -> ink.sheet
+                        // The page of an answer lies on the ground of its chat.
+                        front?.page is PageLarge -> chatGround()
                         front != null || host == null -> ink.base
                         else -> chatGround()
                     }

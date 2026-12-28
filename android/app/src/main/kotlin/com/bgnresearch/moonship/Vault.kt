@@ -129,6 +129,8 @@ class MoonshipApp : Application() {
     internal val phone by lazy { ThisPhone(vault, DeviceWords.of(this)) }
     /** The conversations that stand on this phone itself. */
     internal val copies by lazy { ChatCopies(File(noBackupFilesDir, "chats"), ::copiesKey) }
+    /** What the pages of answers load from the few places they may, for a while. */
+    internal val pageNet by lazy { PageNet(File(cacheDir, "page-files")) }
 
     /** What the copies are sealed with. The phone's keystore seals this, and not them: it takes its time with much, and they are to be there at once. */
     private suspend fun copiesKey(): SecretKey {

@@ -367,7 +367,6 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     }
     LaunchedEffect(room.sought, rows) { if (room.sought?.let { brings(it) } == true) room.sought = null }
     val draws = remember(room, hold) { ChatDraws(ChatDrawings.shared, hold) { room.drawing = it } }
-    val pages = room.host.profile.name.let { remember(room, it) { ChatPages(it) } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var pressed by remember(room) { mutableStateOf<PressedLink?>(null) }
@@ -391,6 +390,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             else -> state.fleet.press(target, host, context) { pressed = it }
         }
     }
+    val pages = chatPages(room, state.fleet, list, hold, link)
     val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat").then(marking.around), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.along }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = {
@@ -692,12 +692,13 @@ private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, spot: ChatSp
     val item = room.live(row.item)
     val named = room.linked.of(item.id, LocalCodeFiles.current)
     val blocks = remember(item.text, item.open, named) { LinkedFile.linking(item.answerBlocks, named) }
-    // What is still written grows at its end. Where something in it is drawn, that holds its own place.
-    val hold = LocalDraws.current?.hold?.takeIf { item.open && blocks.all { it.places.isEmpty() } }
+    // What is still written grows at its end.
+    val hold = LocalDraws.current?.hold?.takeIf { item.open }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.
     Column(Modifier.within(row.depth).padding(top = if (row.apart) 21.dp else 5.dp, bottom = 5.dp)) {
         val whole = Modifier.fillMaxWidth().heldBy(hold, grows = true).testTag("words-${item.id}")
-        if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link, spot) else ChatMarkdownView(blocks, link, whole, spot = spot)
+        if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link, spot)
+        else CompositionLocalProvider(LocalPageAnswer provides PageAnswer(item.id, item.open)) { ChatMarkdownView(blocks, link, whole, spot = spot) }
         if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, style = Type.second)
     }
 }

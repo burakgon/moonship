@@ -302,6 +302,8 @@ class ChatHello internal constructor(internal val json: JSONObject) {
     val paths: Boolean = json.optBoolean("paths")
     /** Whether it finds words in all of the conversation (0.49). */
     val find: Boolean = json.optBoolean("find")
+    /** Whether it gives the pages that an agent drew into its answers (0.51). */
+    val visuals: Boolean = json.optBoolean("visuals")
     /** Whether it tells what its agent does now ([ChatState.now]), and which list of that stands ([ChatState.todos]). */
     val tellsNow: Boolean = from(48)
     val tellsTodos: Boolean = from(49)

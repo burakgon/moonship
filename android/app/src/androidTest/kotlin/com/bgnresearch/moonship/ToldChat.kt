@@ -116,7 +116,7 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     private var end: (LinkException) -> Unit = {}
     private var n = 0
     private val hello = JSONObject().put("hello", 1).put("version", version).put("chat", "9f").put("agent", agent.first).put("name", agent.second).put("folder", "/orbit").putOpt("from", from)
-        .put("find", version >= "0.49")
+        .put("find", version >= "0.49").put("visuals", version >= "0.51")
     /** The files of its folder, as its computer would tell them for an "@". */
     @Suppress("UNCHECKED_CAST")
     fun files(vararg paths: String) {
@@ -351,6 +351,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none before it [isThere]. */
     @Composable
     fun Screen() = CompositionLocalProvider(LocalFleet provides fleet) { ChatScreen(state, session, room) }
+
+    /** The same, or the page of an answer in its place that was opened over the whole screen. */
+    @Composable
+    fun Front() = CompositionLocalProvider(LocalFleet provides fleet) { when (val front = fleet.panel) { is PageLarge -> PageLargeScreen(fleet, front); else -> ChatScreen(state, session, room) } }
 
     /** Once its tab stands: the connection is there after all, and what is asked in it is heard. */
     @Suppress("UNCHECKED_CAST")

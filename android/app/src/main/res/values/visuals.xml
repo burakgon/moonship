@@ -1,4 +1,14 @@
 <resources>
-    <!-- Under the name of a page that an answer shows: the computer it was said on. -->
-    <string name="page_on">See this page on %1$s.</string>
+    <!-- A page that an agent drew into its answer: a chart, a table, a mock-up. -->
+    <string name="page_show">Show Page</string>
+    <!-- %1$s is the name of the computer. -->
+    <string name="page_away">This page comes once %1$s is reached.</string>
+    <string name="page_gone">This page is not there any more.</string>
+    <string name="page_large">This page is too large to show.</string>
+    <string name="page_unread">This page cannot be read.</string>
+    <!-- %1$s is the name of the computer. -->
+    <string name="page_older">Update Moonship on %1$s to see this page.</string>
+    <string name="page_stopped">This page stopped.</string>
+    <string name="page_share">Share Page…</string>
+    <string name="page_picture">Share Picture…</string>
 </resources>

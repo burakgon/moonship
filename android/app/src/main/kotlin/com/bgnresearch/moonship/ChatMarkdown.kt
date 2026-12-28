@@ -37,7 +37,7 @@ internal sealed interface MdBlock {
     data class Item(val check: Boolean?, val blocks: List<MdBlock>)
     data object Rule : MdBlock
     /** A page that the answer shows there. None is read out of Markdown alone: [answerBlocks] sets it where its line is. */
-    data class Page(val page: ChatVisual) : MdBlock
+    data class Page(val page: ChatVisual, /** Which of its answer's. */ val at: Int = 0) : MdBlock
     data class Table(val align: List<String>, val head: List<List<MdSpan>>, val rows: List<List<List<MdSpan>>>) : MdBlock
 }
 

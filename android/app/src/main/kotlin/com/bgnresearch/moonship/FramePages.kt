@@ -47,6 +47,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         // Another draft is another page: beside the list one opens in the place of the other, and the keyboard waits until its field is pressed.
         is NewWork -> key(page.draft) { NewWorkScreen(fleet, page) }
         is IntoProject -> IntoProjectScreen(fleet, page)
+        is PageLarge -> PageLargeScreen(fleet, page)
         is Overlay -> Unit
     }
 }
@@ -78,7 +79,7 @@ internal fun FormBeside(fleet: Fleet, form: Panel) {
 /** It has the whole window, also where a list would stand beside it: what needs all the room there is, and the private pages that a
  * computer is added with. */
 internal val Panel.covers: Boolean get() = when (this) {
-    is BrowserPage, is MarkupPage, Panel.Add, is Pairing, is Address, is SignIn, is DiscoveryPage -> true
+    is BrowserPage, is MarkupPage, is PageLarge, Panel.Add, is Pairing, is Address, is SignIn, is DiscoveryPage -> true
     is LivePage -> playback != null
     else -> false
 }
@@ -120,6 +121,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is TasksPage, is PullsPage, is ProjectsPage, is UpdatesPage, is McpPage, is NewWork -> null
     is NewTab -> host
     is IntoProject -> host
+    is PageLarge -> room.host
     is TaskForm -> host
     is ResumeSheet -> host
     is DeleteWorkspace -> host

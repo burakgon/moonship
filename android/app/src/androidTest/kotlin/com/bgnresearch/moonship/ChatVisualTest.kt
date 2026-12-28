@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -19,7 +20,7 @@ internal class ChatVisualTest {
 
     @Test fun aPageStandsWhereItsLineDoes() {
         lateinit var chat: ToldChat
-        ui.runOnUiThread { chat = ToldChat(ui.activity, version = "0.51.0") }
+        ui.runOnUiThread { chat = ToldChat(ui.activity, version = "0.51.0").apply { knows["visual"] = { DrawnPages.told(it.getString("file"), DrawnPages.bars) } } }
         val settings = Preferences(ui.activity)
         ui.setContent { MoonTheme(settings) { chat.Screen() } }
         ui.waitForIdle()
@@ -35,7 +36,9 @@ internal class ChatVisualTest {
         ui.runOnUiThread { chat.tells(answer("Here it is:\n\n$line\n\nThe north is **slow**."), more = JSONObject().put("phase", "quiet")) }
         ui.waitForIdle()
         assertEquals(0, raw())
-        ui.onNodeWithTag("chat-page").assertTextEquals("Latency by region", "See this page on ${chat.host.profile.name}.")
+        ui.onNodeWithTag("page-head").assertTextEquals("Latency by region")
+        ui.waitUntil(15_000) { ui.onAllNodesWithTag("page-web").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("it is asked for once", 1, chat.heard("visual").size)
         for (words in listOf("Here it is:", "The north is slow.")) assertEquals(1, ui.onAllNodes(hasText(words), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

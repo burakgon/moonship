@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -50,7 +51,7 @@ internal class ReadingGalleryTest(private val look: Look) {
         ui.setContent {
             MoonTheme(settings) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    shown?.let { (chat, wide, high) -> key(chat, wide, high) { InWindow(wide.dp, high.dp, look.text.toFloat()) { chat.Screen() } } }
+                    shown?.let { (chat, wide, high) -> key(chat, wide, high) { InWindow(wide.dp, high.dp, look.text.toFloat()) { chat.Front() } } }
                 }
             }
         }
@@ -65,9 +66,18 @@ internal class ReadingGalleryTest(private val look: Look) {
             ui.waitForIdle()
             scene.goesOn(chat)
             ui.waitForIdle()
+            // A page of an answer is drawn by a process of its own, a moment later.
+            for ((room, page) in listOf("page-room" to "page-web", "page-large-back" to "page-large-web")) if (exists(room)) {
+                ui.waitUntil(15_000) { exists(page) }
+                Thread.sleep(1_200)
+                ui.waitForIdle()
+            }
             shot("$name-$shape-$look")
+            ui.runOnUiThread { while (chat.fleet.panel != null) chat.fleet.back() }
         }
     }
+
+    private fun exists(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
     private fun shot(name: String) {
         if (InstrumentationRegistry.getArguments().getString("capture") != "yes") return

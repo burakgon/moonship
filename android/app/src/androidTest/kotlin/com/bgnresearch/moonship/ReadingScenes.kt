@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Conversations to look at, made up: each as it is before it is opened, and what comes of it then. */
@@ -35,10 +36,34 @@ internal class ReadingScenes(private val ui: AndroidComposeTestRule<*, Component
                 chat.tells(step("s2", "tu2", "read", "Read", "src/timer.rs"), step("s3", "tu2", "edit", "Edited", "src/timer.rs"), words("w2", "tu2", "`timer_sleeps` has a clock of its own now, which the test moves by hand."), turn("tu2", "done"))
             }
         }),
-        // An answer that shows a page its agent drew.
-        "page" to Scene(begins = { chat ->
-            chat.tells(said("u1", "How long do the tests take on each computer?"), turn("t1", "done"),
-                words("w1", "t1", "The timer is the slowest part everywhere:\n\n::moonship-visual{file=\"suresi-7c1e.html\" title=\"Time of each test, by computer\"}\n\nOn the oldest one it is **two thirds** of the whole."))
-        }),
+        // Answers that show pages their agent drew.
+        "page" to pages("How long do the tests take on each computer?", "The timer is the slowest part everywhere:\n\n${shows("time-7c1e", "Time of each test, by computer")}\n\nOn the oldest one it is **two thirds** of the whole.", DrawnPages.bars),
+        "page-chart" to pages("How long do they take one after the other?", "The first one stands out:\n\n${shows("each-20bd", "Each test by itself")}\n\nThe others are close together.", DrawnPages.canvas),
+        "page-table" to pages("And all of it in numbers?", "Every test of the timer, a press on a head sorts by it:\n\n${shows("runs-91aa", "All runs of the night")}\n\nNone of them failed twice.", DrawnPages.table),
+        "page-mockup" to pages("What could the page of the week look like?", "Like this, for example:\n\n${shows("week-03fe", "The week in Hava Durumu")}\n\nThe button leads to the hours.", DrawnPages.mockup),
+        "page-long" to pages("Show me every run.", "All sixty of them:\n\n${shows("night-77c0", "Every run of the night")}\n\nThat was all.", DrawnPages.long),
+        "page-large" to pages("And all of it in numbers?", "Every test of the timer:\n\n${shows("runs-91aa", "All runs of the night")}", DrawnPages.table).let { chat -> Scene(chat.chat, chat.begins) {
+            ui.runOnUiThread { it.fleet.open(PageLarge(it.room, ChatVisual("runs-91aa.html", "All runs of the night"))) }
+        } },
+        "page-asks" to pages("And all of it in numbers?", "Every test of the timer:\n\n${shows("runs-91aa", "All runs of the night")}\n\nNone of them failed twice.", DrawnPages.table, full = false),
+        "page-gone" to pages("And all of it in numbers?", "Every test of the timer:\n\n${shows("runs-91aa", "All runs of the night")}\n\nNone of them failed twice.", null),
+        "page-comes" to Scene({ drawing(it, DrawnPages.bars) }, begins = { chat ->
+            chat.tells(said("u1", "How long do the tests take on each computer?"), turn("t1"), words("w1", "t1", "The timer is the slowest part everywhere:\n\n${shows("time-7c1e", "Time of each test, by computer")}\n\nOn the oldest").put("open", true), more = works)
+        }, goesOn = { chat -> ui.runOnUiThread { chat.grows("w1", " one it is two thirds of the whole, and that is the one most of them run on at night") } }),
     )
+
+    // Pages that answers show.
+
+    private fun shows(name: String, title: String) = "::moonship-visual{file=\"$name.html\" title=\"$title\"}"
+
+    /** A chat whose computer has [page] for every page it is asked for, or none. */
+    private fun drawing(activity: ComponentActivity, page: String?) = ToldChat(activity, version = "0.51.0").apply {
+        knows["visual"] = { if (page == null) JSONObject().put("visual", JSONObject().put("file", it.getString("file")).put("why", "gone")) else DrawnPages.told(it.getString("file"), page) }
+    }
+
+    private fun pages(asks: String, answer: String, page: String?, full: Boolean = true) = Scene({ drawing(it, page) }, begins = { chat ->
+        val mode = JSONObject().put("id", "mode").put("name", "Permissions").put("value", if (full) "full" else "ask")
+            .put("choices", JSONArray().put(JSONObject().put("id", "ask").put("name", "Ask").put("access", "ask")).put(JSONObject().put("id", "full").put("name", "Full Access").put("access", "full")))
+        chat.tells(said("u1", asks), turn("t1", "done"), words("w1", "t1", answer), more = JSONObject().put("options", JSONArray().put(mode)))
+    })
 }

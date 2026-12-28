@@ -1,3 +1,11 @@
 <resources>
-    <string name="page_on">Bu sayfayı %1$s üzerinde görebilirsiniz.</string>
+    <string name="page_show">Sayfayı Göster</string>
+    <string name="page_away">Bu sayfa, %1$s bağlanınca gelir.</string>
+    <string name="page_gone">Bu sayfa artık yok.</string>
+    <string name="page_large">Bu sayfa gösterilemeyecek kadar büyük.</string>
+    <string name="page_unread">Bu sayfa okunamıyor.</string>
+    <string name="page_older">Bu sayfayı görmek için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="page_stopped">Bu sayfa durdu.</string>
+    <string name="page_share">Sayfayı Paylaş…</string>
+    <string name="page_picture">Resmini Paylaş…</string>
 </resources>

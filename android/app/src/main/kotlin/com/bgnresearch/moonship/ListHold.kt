@@ -14,6 +14,8 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.TraversableNode
+import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidateMeasurement
 import androidx.compose.ui.platform.InspectorInfo
@@ -82,8 +84,10 @@ private data class HeldElement(val hold: ListHold, val grows: Boolean) : Modifie
     override fun InspectorInfo.inspectableProperties() { name = "heldBy" }
 }
 
-/** The list learns of another height before that is laid out: for the one frame until then the new content stands in the room of the old. */
-private class HeldNode(var hold: ListHold, var grows: Boolean) : Modifier.Node(), LayoutModifierNode, LayoutAwareModifierNode, DrawModifierNode {
+/** The list learns of another height before that is laid out: for the one frame until then the new content stands in the room of the old. What is held in it sees to its own height: that is no
+ * growth of this. */
+private class HeldNode(var hold: ListHold, var grows: Boolean) : Modifier.Node(), LayoutModifierNode, LayoutAwareModifierNode, DrawModifierNode, TraversableNode {
+    override val traverseKey: Any get() = HeldNode
     private var at: LayoutCoordinates? = null
     private var wide = NONE
     /** Its height as it is laid out, and the one it wants. */
@@ -102,8 +106,11 @@ private class HeldNode(var hold: ListHold, var grows: Boolean) : Modifier.Node()
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placed = measurable.measure(constraints)
         wanted = placed.height
-        if (high == NONE || wide != placed.width || wanted != high && !Snapshot.withoutReadObservation { hold.keeps(at, grows) }) high = wanted
-        else if (wanted != high) tell()
+        val same = high != NONE && wide == placed.width
+        if (!same || wanted != high && !Snapshot.withoutReadObservation { hold.keeps(at, grows) }) {
+            if (same) findNearestAncestor()?.within(wanted - high)
+            high = wanted
+        } else if (wanted != high) tell()
         wide = placed.width
         return layout(wide, high) { placed.place(0, 0) }
     }
@@ -116,15 +123,24 @@ private class HeldNode(var hold: ListHold, var grows: Boolean) : Modifier.Node()
             val by = wanted - high
             if (high == NONE || by == 0) return@launch
             high = wanted
+            findNearestAncestor()?.within(by)
             invalidateMeasurement()
             invalidateDraw()
             if (hold.keeps(at, grows)) hold.grows(by)
         }
     }
 
+    /** What is held in it is higher by so much, and with it this and all around it. Where that is not so, it is seen as it is measured. */
+    private fun within(by: Int) {
+        if (high == NONE) return
+        high += by
+        wanted += by
+        findNearestAncestor()?.within(by)
+    }
+
     override fun ContentDrawScope.draw() {
         if (wanted > high) clipRect(-size.width, -size.height, size.width * 2) { this@draw.drawContent() } else drawContent()
     }
 
-    private companion object { const val NONE = -1 }
+    companion object { private const val NONE = -1 }
 }

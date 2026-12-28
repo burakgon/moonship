@@ -142,6 +142,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     var search by mutableStateOf("")
     /** The one list of all computers: its order, its drawers, and what each told last. */
     val list = ListStore(this)
+    /** The pages that run in the answers of its chats. */
+    val drawn = PageDeck()
     /** The computer the list shows alone, by its id; all of them where none. */
     var listOnly by mutableStateOf<String?>(null)
     /** New work on its way, shown in the list from the first moment, and what did not start. */
@@ -621,6 +623,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         app.unregisterReceiver(battery)
         leaveStarts()
         stacks.drop { true }
+        drawn.close()
         taskList?.close()
         saved.forEach { it.close() }
     }

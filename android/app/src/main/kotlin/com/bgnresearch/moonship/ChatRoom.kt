@@ -140,6 +140,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         val data = withContext(Dispatchers.Default) { android.util.Base64.decode(part.getString("data"), android.util.Base64.DEFAULT) }
         ChatShelf.Part(data, part.optInt("bytes"), part.optString("type"))
     }
+    /** The pages that its answers show. */
+    val visuals = ChatVisualShelf(host.scope, null) { line.ask(it) }
     /** The one that was pressed, while it is looked at. */
     var looking by mutableStateOf<ChatPicture?>(null)
     /** The diagram that was pressed, while it is looked at. */
@@ -413,6 +415,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         // as after that was woken: what is known of its messages stays right.
         val anew = hello != null && line.hello?.chat != hello?.chat
         val another = anew && !(follows && line.hello?.agent == hello?.agent)
+        if (anew) visuals.anew(another)
         if (another) {
             shelf.clear()
             ran.close()
@@ -429,6 +432,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
             linked.forget()
         }
         hello = line.hello
+        visuals.told(hello?.visuals)
         val works = line.folder?.ifEmpty { null }
         // The files that "@" names are those of the folder before it.
         if (folder != null && works != folder) named.forget()

@@ -199,9 +199,9 @@ internal fun answerBlocks(text: String, open: Boolean, read: (String, Boolean) -
     if (placed.isEmpty()) return read(words, open)
     return buildList {
         var from = 0
-        for ((line, page) in placed) {
+        placed.forEachIndexed { at, (line, page) ->
             addAll(read(words.substring(from, line.first), false))
-            add(MdBlock.Page(page))
+            add(MdBlock.Page(page, at))
             from = line.last + 1
         }
         addAll(read(words.substring(from), open))

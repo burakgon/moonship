@@ -39,8 +39,13 @@ internal sealed interface PageProblem {
 internal object PageHome {
     private class Home(val id: String, val door: PageDoor, val store: PageProfile)
 
+    /** A port at which nobody is. */
+    private const val NOWHERE = "http://127.0.0.1:9"
+
     private val turn = Mutex()
     private var home: Home? = null
+    /** All web views ask where the app said, be it at a computer's door or at one where nobody is. */
+    private var led = false
     /** Those that have a page. Each window has a browser of its own for a computer. */
     private val browsers = linkedSetOf<WebBrowser>()
 
@@ -79,12 +84,8 @@ internal object PageHome {
         val door = PageDoor.forPages { way(id) }
         var stands = false
         try {
-            val config = ProxyConfig.Builder().addProxyRule("socks5://127.0.0.1:${door.port}").removeImplicitRules().build()
-            withTimeoutOrNull(5_000) {
-                suspendCancellableCoroutine<Unit> { ready ->
-                    ProxyController.getInstance().setProxyOverride(config, Runnable::run) { if (ready.isActive) ready.resume(Unit) }
-                }
-            } ?: throw LinkException(Failure.Timeout)
+            led = lead("socks5://127.0.0.1:${door.port}")
+            if (!led) throw LinkException(Failure.Timeout)
             val store = PageStore.of(browser.host.app, id)
             store.serviceWorkerController.serviceWorkerWebSettings.blockNetworkLoads = false
             home = Home(id, door, store)
@@ -93,6 +94,20 @@ internal object PageHome {
         // Its page was closed meanwhile.
         if (of(id).isEmpty()) shut()
     }
+
+    /** Before a web view that is no computer's: nothing leads out as long as no computer is entered, whatever a page in it tries beside what the app gives it. */
+    suspend fun still() = turn.withLock {
+        if (led || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return@withLock
+        withContext(NonCancellable) { led = lead(NOWHERE) }
+    }
+
+    /** Has all web views ask at [place] on this phone; whether that stands. */
+    private suspend fun lead(place: String): Boolean = withTimeoutOrNull(5_000) {
+        val config = ProxyConfig.Builder().addProxyRule(place).removeImplicitRules().build()
+        suspendCancellableCoroutine<Unit> { ready ->
+            ProxyController.getInstance().setProxyOverride(config, Runnable::run) { if (ready.isActive) ready.resume(Unit) }
+        }
+    } != null
 
     /** Nothing loads any more until the next one is entered: what still asks finds nobody at the port. */
     private fun shut() {
