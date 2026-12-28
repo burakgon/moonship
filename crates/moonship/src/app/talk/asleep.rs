@@ -46,6 +46,7 @@ impl Talk {
         match hit {
             Hit::Act(Act::Note(_, action)) => lost && action == WAKE || super::pulls::news::off(action, lost),
             Hit::Act(Act::Pull(_, does)) => lost && *does != super::pulls::Does::Open,
+            Hit::Act(Act::Again(_)) => lost,
             _ => false,
         }
     }

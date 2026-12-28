@@ -151,7 +151,7 @@ pub(super) mod drawn {
     }
 
     /// What is in view, and how far from its top.
-    fn in_view(talk: &Talk) -> Vec<(String, u8, i64)> {
+    pub fn in_view(talk: &Talk) -> Vec<(String, u8, i64)> {
         let (top, room) = (talk.top, frame(talk).height());
         let rows = &talk.built.as_ref().unwrap().1.rows;
         rows.iter().filter(|row| row.y + row.height > top && row.y < top + room).map(|row| (row.id.clone(), row.part, (row.y - top).round() as i64)).collect()
@@ -168,7 +168,7 @@ pub(super) mod drawn {
         let before = all.partition_point(|item| item.num("at").unwrap() < at);
         let items = &all[before.saturating_sub(count)..before];
         let key = talk.ask(J::obj().with("do", "page").with("before", id));
-        talk.page = Some(key.clone());
+        talk.earlier.awaits(&key);
         let part = J::obj().with("from", items[0].num("at").unwrap()).with("left", J::obj());
         hears(talk, &[J::obj().with("re", key).with("items", J::Arr(items.to_vec())).with("more", before > count).with("part", part).text()]);
         draw(talk);

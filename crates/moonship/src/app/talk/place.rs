@@ -90,6 +90,11 @@ impl Place {
         self.to_top
     }
 
+    /// What they were on their way to is not to be had: they stay.
+    pub fn ends_here(&mut self) {
+        (self.back, self.to_top) = (None, false);
+    }
+
     /// Whether what was pressed is to stay where it is.
     pub fn holds(&self) -> bool {
         self.pressed.is_some()
@@ -158,7 +163,9 @@ impl Talk {
             self.follow = true;
             return;
         }
-        (self.opened.coming, self.opened.rev) = (None, self.opened.rev + 1);
+        self.opened.coming = None;
+        self.opened.unloaded.clear();
+        self.opened.rev += 1;
         self.leave_place();
     }
 

@@ -25,6 +25,7 @@ pub(crate) mod code;
 pub(crate) mod composer;
 mod drawing;
 mod drawn;
+mod earlier;
 pub(crate) mod elsewhere;
 mod embedded;
 mod failure;

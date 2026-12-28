@@ -305,6 +305,7 @@ impl<'a> Builder<'a> {
             let opens = opened || lacks || own.iter().enumerate().any(|(k, item)| hid(k, item));
             self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn: plan || asks }, opens.then(|| Act::Turn(turn.id.clone())));
         }
+        let unloaded = lacks && parts.iter().any(|part| known.unloaded.contains(&part.turn.id));
         let comes = lacks && known.coming.as_ref().is_some_and(|coming| parts.iter().any(|part| part.turn.id == *coming));
         let legs = legs(parts, whole, steps_of);
         let mut left: Vec<&'a Item> = Vec::new();
@@ -327,7 +328,9 @@ impl<'a> Builder<'a> {
                 let label = if leg.steps > 0 { format!("{label} · {}", of_steps(leg.steps)) } else { label } + &of_wrong(failed);
                 self.push(message, 17, Kind::Fold, 28., 0., self.width, Body::Fold { label, open, warn: false }, (open || hid).then(|| act.clone()));
             }
-            if open && comes && (n == 0 || !opened) {
+            if open && unloaded && (n == 0 || !opened) {
+                self.push(leg.from.unwrap_or(turn), 12, Kind::Divider, DIVIDER, 0., self.width, Body::Unloaded, Some(Act::Again(Some(turn.id.clone()))));
+            } else if open && comes && (n == 0 || !opened) {
                 let steps = if n == 0 { steps } else { leg.steps };
                 let label = if steps > 0 { format!("Opening {}", of_steps(steps)) } else { "Opening".into() };
                 self.push(leg.from.unwrap_or(turn), 12, Kind::Divider, DIVIDER, 0., self.width, Body::Divider { label, sizes: String::new(), running: true }, None);

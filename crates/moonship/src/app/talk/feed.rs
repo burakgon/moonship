@@ -117,6 +117,8 @@ pub enum Body {
     /// one: its words between two short rules, and the sizes it went
     /// between; turning while it is under way.
     Divider { label: String, sizes: String, running: bool },
+    /// The steps of the turn it is of could not be loaded.
+    Unloaded,
     /// Over what was said while nobody looked (`left_off`).
     New,
     /// What Moonship says of the folder the chat works in (`arriving`).
@@ -749,6 +751,9 @@ pub enum Act {
     Becomes(String),
     /// A pull request, by its address, and what is done with it.
     Pull(String, super::pulls::Does),
+    /// What could not be loaded asked for again: the steps of a turn, or the
+    /// messages before those held.
+    Again(Option<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -805,8 +810,10 @@ pub struct Opened {
     /// pressed last, and when.
     pub pulls: HashMap<String, super::pulls::Doing>,
     pub pull_pressed: Option<(String, std::time::Instant)>,
-    /// The turn opened last whose steps are still on their way.
+    /// The turn opened last whose steps are still on their way, and those
+    /// whose steps could not be loaded.
     pub coming: Option<String>,
+    pub unloaded: HashSet<String>,
     /// The card that stands over the field, where a person went to it: the
     /// oldest that waits stands there else.
     pub front: Option<String>,
@@ -2105,6 +2112,7 @@ pub fn words(row: &Row) -> String {
         Body::Plan { text, .. } | Body::Other { title: text } => text.clone(),
         Body::Divider { label, sizes, .. } if !sizes.is_empty() => format!("{label} · {sizes}"),
         Body::Divider { label, .. } => label.clone(),
+        Body::Unloaded => "Could not load the steps.".to_owned(),
         Body::New => NEW.to_owned(),
         Body::Told(told) => told.words(),
         Body::Now { text, time, .. } => std::iter::once(text.as_str()).chain(time.as_deref()).collect::<Vec<_>>().join(" "),

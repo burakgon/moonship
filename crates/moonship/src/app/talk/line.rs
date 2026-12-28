@@ -74,6 +74,13 @@ pub fn signed() -> String {
 }
 
 impl Line {
+    /// For tests: one that nobody is at the other end of.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn mute() -> Line {
+        let shared = Shared { heard: Mutex::default(), writer: Mutex::default(), since: Mutex::default(), alive: AtomicBool::new(true), waker: Mutex::default() };
+        Line { shared: Arc::new(shared), out: std::sync::mpsc::channel().0 }
+    }
+
     /// To the chat of Terminal `terminal`, or to one that follows the
     /// conversation that goes on there, started for it.
     pub fn open(view: View, route: &Connection, terminal: u32, follow: bool) -> Line {

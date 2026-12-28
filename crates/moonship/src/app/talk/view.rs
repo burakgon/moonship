@@ -433,7 +433,8 @@ pub struct Talk {
     /// The step whose output is copied once all of it is here, and since when.
     copies: Option<(String, Instant)>,
     pub(super) whole_got: Option<String>,
-    pub(super) page: Option<String>,
+    /// The messages before those held.
+    pub(super) earlier: super::earlier::Earlier,
     /// What is on its way of turns that were told folded.
     pub(super) missing: super::turns::Missing,
     /// What turns changed in a file, on its way.
@@ -760,7 +761,7 @@ impl Talk {
             leads: None,
             left_off: Default::default(),
             asked: vec![],
-            page: None,
+            earlier: Default::default(),
             missing: Default::default(),
             reads: Default::default(),
             lost: None,
@@ -974,7 +975,7 @@ impl Talk {
         self.ask_find();
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
-        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turn_is_slow() | self.files_read();
+        let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some() | self.taken_over() | self.steps_on() | self.ring_goes() | self.turns_stand() | self.earlier_stands() | self.files_read();
         let drawn = self.drawings.poll();
         if drawn {
             self.look_came();
@@ -997,6 +998,8 @@ impl Talk {
             match heard {
                 Heard::Open => {
                     (self.lost, self.lost_at) = (None, None);
+                    self.earlier.anew();
+                    self.missing.anew();
                     redraw = true;
                     // What was asked and not answered is asked again: its
                     // key makes it count once.
@@ -1022,15 +1025,9 @@ impl Talk {
                         if asked.is_some_and(|request| self.note_ask_told(&request, &value)) {
                         } else if self.turn_told(&key, &value) {
                             changed.items = true;
-                        } else if self.page.as_deref() == Some(key.as_str()) {
-                            self.page = None;
+                        } else if let Some(came) = self.earlier_told(&key, before.as_deref(), &value) {
                             changed.older = true;
-                            // Asked for again on another connection it can be of
-                            // an epoch before: what it brings does not reach to
-                            // where the part held now begins.
-                            if self.conv.first().map(|first| first.id.as_str()) == before.as_deref() {
-                                changed.items |= self.conv.older(&value).items;
-                            }
+                            changed.items |= came;
                         } else if let Some(item) = value.get("item") {
                             if let Some(id) = item.str("id").filter(|id| self.whole_asked.as_deref() == Some(*id)) {
                                 self.whole_got = Some(id.to_owned());
@@ -1090,6 +1087,7 @@ impl Talk {
             self.stay(changed.other);
             self.selection = None;
             self.missing = Default::default();
+            self.earlier.anew();
             self.paths = Default::default();
             self.pages = Default::default();
             self.messages = Default::default();
@@ -1273,7 +1271,7 @@ impl Talk {
     /// while it is shorter.
     pub(super) fn origin(&self, frame: &Frame, height: f64) -> f64 {
         let room = frame.height();
-        if height + self.under_card(frame) <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
+        if height + self.room_over(frame) <= room { f64::from(frame.feed.y) / frame.scale + room - height } else { f64::from(frame.feed.y) / frame.scale - self.top }
     }
 
     /// A row that `holds`, with where its left edge and its top stand in the
@@ -1318,9 +1316,11 @@ impl Talk {
             built.stand_alone(room, waits);
         }
         let height = self.rows(width).height + waits;
-        let start = -self.under_card(frame);
+        let start = -self.room_over(frame);
         let end = (height - room).max(start);
-        if self.follow {
+        if self.shows_earlier() {
+            (self.top, self.follow, self.moving) = (start, false, None);
+        } else if self.follow {
             self.top = end;
         } else if self.place.goes_to_top() {
             self.top = start;
@@ -1388,7 +1388,8 @@ impl Talk {
         let (_, end) = self.settle(frame);
         // Somebody who moves on by themself is taken nowhere any more.
         self.reading.bring = None;
-        self.top = (self.top + by).clamp(-self.under_card(frame), end);
+        self.sped(by);
+        self.top = (self.top + by).clamp(-self.room_over(frame), end);
         self.follow = end - self.top <= 1.;
         if self.follow {
             self.reading.at_end(&self.conv);
@@ -1423,41 +1424,18 @@ impl Talk {
     /// goes on there with them.
     pub fn scroll_top(&mut self, frame: &Frame) {
         (self.follow, self.moving) = (false, None);
-        self.top = -self.under_card(frame);
+        self.top = -self.room_over(frame);
         self.reading.bring = None;
         self.place.moved();
         self.read.moves();
+        // Asked for again, where they could not be loaded.
+        self.earlier.anew();
         self.place.go_to_top(self.conv.more);
-    }
-
-    /// Whether there are older items to ask for, and somebody to ask.
-    fn has_older(&self) -> bool {
-        self.conv.more && self.line.is_some() && self.lost.is_none()
-    }
-
-    /// Asks for older items when the view nears the top of those held, or
-    /// what its find bar says is not in them.
-    pub fn older(&mut self, frame: &Frame) {
-        self.lets_go(frame);
-        self.complete();
-        self.ask_messages();
-        if self.page.is_some() || !self.has_older() {
-            return;
-        }
-        let near = (1.25 * frame.height()).max(700.);
-        let far = self.reading.bring.as_ref().is_some_and(|id| far(&self.conv, id)) || self.place.goes_to_top() || self.back_is_far() || self.find_page().is_some_and(|(page, _)| page);
-        if !far && !self.find.as_ref().is_some_and(super::find::Find::seeks) && !self.another_page(self.top > near) {
-            return;
-        }
-        let Some(first) = self.conv.first().map(|i| i.id.clone()) else { return };
-        let count = if far { crate::chat::PAGE_MAX as u64 } else { 60 };
-        let key = self.ask(J::obj().with("do", "page").with("before", first).with("count", count).with("folded", true));
-        self.page = Some(key);
     }
 
     /// Where the match shown is in nothing that is held: whether that is on
     /// a page to come, and its turn.
-    fn find_page(&self) -> Option<(bool, Option<String>)> {
+    pub(super) fn find_page(&self) -> Option<(bool, Option<String>)> {
         let (at, turn) = self.find.as_ref()?.awaited(&self.conv)?;
         Some((self.has_older() && self.conv.first().is_none_or(|first| at < first.at), turn.map(str::to_owned)))
     }
@@ -1577,6 +1555,9 @@ impl Talk {
         let origin = self.origin(frame, height);
         if let Some(spot) = self.note_at(frame, origin, x, y) {
             return spot.map(Hit::Plan);
+        }
+        if let Some(again) = self.earlier_at(frame, origin, x, y) {
+            return Some(again).filter(|again| !self.off(again));
         }
         let (px, py) = (x / frame.scale - f64::from(frame.column.x) / frame.scale, y / frame.scale - origin);
         let built = &self.built.as_ref()?.1;
@@ -1797,6 +1778,11 @@ impl Talk {
             Hit::Act(Act::Whole(id)) if self.conv.get(id).is_some_and(|item| !item.str("diff").is_empty()) => self.whole_change(&id.clone()),
             Hit::Act(act) => {
                 if self.toggle(act) {
+                    if let Act::Turn(turn) | Act::Part(turn, _) = act {
+                        for turn in feed::together(&self.conv, turn) {
+                            self.missing.wanted_again(&turn);
+                        }
+                    }
                     if let Act::Step(id) = act {
                         self.wants_inside(id);
                         self.wants_whole(id);
@@ -1855,6 +1841,7 @@ impl Talk {
                         self.dismiss(&id);
                     }
                     Act::Into(turn, step) => self.open_at(turn, step.as_deref()),
+                    Act::Again(turn) => self.load_again(turn.clone().as_deref()),
                     Act::Stop => self.stop(),
                     Act::Undo => self.wants.push(Want::Undo(self.terminal)),
                     Act::Becomes(turn) => self.wants.extend(self.made_in(turn).map(|folder| Want::Turn(self.terminal, folder))),
@@ -2143,6 +2130,7 @@ impl Talk {
             self.fetch();
             return;
         }
+        self.earlier_stands();
         let (height, end) = self.settle(frame);
         self.draw_near(frame, t);
         let origin = self.origin(frame, height);
@@ -2242,7 +2230,7 @@ impl Talk {
             turns = true;
         }
         self.found_drawn = drawn;
-        self.turns = turns;
+        self.turns = turns | self.paint_earlier(frame, p, t, origin, spin);
         let rows_height = built.height;
         self.paint_slot(frame, p, t, px(origin + rows_height));
         p.marks.push(Mark::Clip(None));
@@ -2329,6 +2317,7 @@ impl Talk {
         self.describe_slot(out);
         self.describe_cards(out);
         self.describe_notes(frame, origin, out);
+        self.describe_earlier(frame, origin, out);
         let Some((_, built)) = &self.built else { return };
         let scale = frame.scale;
         for row in &built.rows {
@@ -2363,6 +2352,7 @@ impl Talk {
                 Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
                 Body::Divider { .. } => "divider",
+                Body::Unloaded => "unloaded",
                 Body::New => "new",
                 Body::Told(_) => "told",
                 Body::Now { .. } => "now",
@@ -2373,6 +2363,9 @@ impl Talk {
             // Which of the files of a turn it is.
             let of = if let Some(Act::File(_, n) | Act::FileThere(_, n)) = row.act.as_ref().filter(|_| kind == "named") { format!("/{n}") } else { String::new() };
             let _ = writeln!(out, "talk-{kind} {}{of} {x} {y} {w} {h} {words}", row.id);
+            if super::earlier::unloaded(row) {
+                super::earlier::describe_failed(&row.id, Rect { x, y, width: w, height: h }, &feed::words(row), self.lost.is_some(), scale, out);
+            }
             if let Body::Told(told) = &row.body {
                 told.describe(&row.id, (x, y), scale, out);
             }
@@ -2811,6 +2804,9 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     }
     if matches!(row.body, Body::Foot { .. }) {
         return None;
+    }
+    if super::earlier::unloaded(row) {
+        return row.act.clone().filter(|_| super::earlier::on_button(&feed::words(row), row.width, (x, y))).map(Hit::Act);
     }
     if let Body::Told(told) = &row.body
         && let Some(act) = told.at(x, y)
@@ -3352,22 +3348,12 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         Body::Divider { label, sizes, running } => {
             light(p);
             let words = if sizes.is_empty() { label.clone() } else { format!("{label} · {sizes}") };
-            let lead = if *running { px(22.) } else { 0 };
-            let wide = (px(Style::Note.wide(&words) + 8.) + lead).min(w - px(80.)).max(0);
-            let left = x + (w - wide) / 2;
-            let mid = y + h / 2;
-            if *running {
-                p.sized(Rect { x: left, y: mid - px(8.), width: px(16.), height: px(16.) }, Icon::Spinner(spin), 13., t.accent());
-            }
-            p.text(Rect { x: left + lead, y, width: wide - lead, height: h }, &words, Style::Note, Align::Center, if *running { c.secondary } else { c.tertiary });
-            let rule = px(28.);
-            for (k, from) in [(0, left - px(10.) - rule), (1, left + wide + px(10.))] {
-                for s in 0..7 {
-                    let part = rule / 7;
-                    let alpha = (0x40 * (if k == 0 { s + 1 } else { 7 - s }) / 7) as u8;
-                    p.fill(Rect { x: from + s * part, y: mid, width: part + 1, height: px(1.).max(1) }, 0., tint(c.label, alpha));
-                }
-            }
+            super::earlier::paint_divider(p, t, Rect { x, y, width: w, height: h }, &words, running.then_some(spin));
+        }
+        Body::Unloaded => {
+            light(p);
+            let state = crate::app::look::State::hover(near.lit).off(near.lost);
+            super::earlier::paint_failed(p, t, Rect { x, y, width: w, height: h }, &feed::words(row), state);
         }
     }
 }
@@ -3641,13 +3627,13 @@ mod tests {
         hears(&mut talk, &first("e1", 101, 160));
         let page = |talk: &mut Talk, before: &str| {
             let key = talk.ask(J::obj().with("do", "page").with("before", before));
-            talk.page = Some(key.clone());
+            talk.earlier.awaits(&key);
             key
         };
         let key = page(&mut talk, "i101");
         hears(&mut talk, &first("e2", 941, 1000));
         hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(41, 100))]);
-        assert_eq!((talk.conv.first().unwrap().id.as_str(), talk.conv.items.len(), talk.page.is_none()), ("i941", 60, true));
+        assert_eq!((talk.conv.first().unwrap().id.as_str(), talk.conv.items.len(), talk.earlier.awaited().is_none()), ("i941", 60, true));
         // The next one, from where the part held begins, is taken.
         let key = page(&mut talk, "i941");
         hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(881, 940))]);
@@ -3674,7 +3660,7 @@ mod tests {
         talk.back_to_place(700.);
         assert!(talk.back_is_far() && !talk.follow);
         let key = talk.ask(J::obj().with("do", "page").with("before", "i101"));
-        talk.page = Some(key.clone());
+        talk.earlier.awaits(&key);
         hears(&mut talk, &[format!(r#"{{"re":"{key}","ok":true,"items":[{}],"more":true}}"#, part(41, 100))]);
         talk.back_to_place(700.);
         assert_eq!((talk.top - y(&mut talk, "i80"), talk.follow, talk.opened.steps.contains("s")), (5., false, true));
