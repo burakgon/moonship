@@ -303,6 +303,9 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     });
     // What the Core heard is kept a moment later.
     std::thread::sleep(Duration::from_millis(2500));
+    // The one that comes back in its Terminal draws its prompt, as Claude Code
+    // does: a message goes nowhere else there.
+    std::fs::write(ms.dir.join("home/boxed"), "").unwrap();
     ms.reboot();
     let mut app = AppWindow::open_app(&ms);
     app.ask("resize 1280 800");
@@ -312,11 +315,15 @@ fn what_was_at_work_before_a_restart_goes_on_with_one_press_in_the_list() {
     let cut: Vec<&str> = cut.split_once(r#""cut":["#).unwrap().1.split(']').next().unwrap().split(',').collect();
     assert_eq!(cut.len(), 3, "{cut:?}");
     let went = |words: &str| log(&ms).lines().filter(|line| line.starts_with(&format!("turn {words}"))).count();
-    let there = |ms: &Moonship| cut.iter().map(|id| ms.ok(&["read", id])).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ").matches(&format!("Terminal answer to: {GO_ON}")).count();
+    let there = |ms: &Moonship| std::fs::read_to_string(ms.dir.join("home/said")).unwrap_or_default().lines().filter(|line| line.starts_with(GO_ON)).count();
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!((went(GO_ON), went(WAITS), there(&ms)), (0, 0, 0), "something began by itself: {}", log(&ms));
     assert_eq!(app.ask("click-on button others"), "ok");
     wait("each to go on", || wanted((went(GO_ON), went(WAITS), there(&ms)) == (1, 1, 1), || format!("{} {}", log(&ms), app.ask("describe"))));
+    // Claude Code's hook tells that it works on what came: the stand-in's says
+    // so when it is told to.
+    let again = cut.iter().find(|id| !chats.iter().any(|chat| chat == *id)).unwrap();
+    say(&ms, again, "status working", "told", 1);
     wait("none to be told as cut off", || {
         let rows = ms.ok(&["list", "rows"]);
         wanted(!rows.contains(r#""cut":"#), || rows)

@@ -386,6 +386,10 @@ struct Core {
     /// Whether what comes back after a reboot may have changed since it
     /// was last kept.
     restore_changed: bool,
+    /// The Terminals whose agent is at work, or asks, as the restore file has
+    /// it: where the computer goes down, that was cut off. One that ends stays
+    /// for as long as its command does, since the computer may be going down.
+    at_work: BTreeSet<u32>,
     /// The Terminals whose shell may have moved to another folder since the
     /// turn began: asked once a turn, however much output comes.
     following: BTreeSet<u32>,
@@ -593,7 +597,11 @@ impl Core {
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
             let seen = if self.layout.stamped(id) { seconds() } else { 0 };
-            self.layout.stamp(id, phase(id, t, &self.layout), seen);
+            let phase = phase(id, t, &self.layout);
+            if at_work(phase, t) {
+                self.at_work.insert(id);
+            }
+            self.layout.stamp(id, phase, seen);
         }
         // What sessions in the background told a Terminal that need not show
         // them, as the hook of before did; then what those Terminals show
@@ -672,6 +680,13 @@ impl Core {
             }
             saved.set_resume(id, 0, Resume { started: 0, depth: 0, uid: sys::uid(), time: 0, argv: sleeper.command.clone(), cwd: sleeper.folder.clone(), folder: String::new() });
         }
+        // What was at work is told as cut off then. Not since when, which would
+        // have the file written with each turn's second.
+        for &id in &self.at_work {
+            if saved.contains(id) && saved.resumes(id).next().is_some() {
+                saved.stamp(id, Some(Phase::Works), 0);
+            }
+        }
         (saved, kept)
     }
 
@@ -689,6 +704,7 @@ impl Core {
     fn keep_restorable(&mut self) {
         self.restore_changed = false;
         let (layout, terminals) = (&self.layout, &self.terminals);
+        self.at_work.retain(|id| terminals.contains_key(id));
         self.returned.retain(|id, _| terminals.get(id).is_some_and(goes_on) && layout.resumes(*id).next().is_none());
         let (saved, temps) = self.restorable();
         self.projects.kept_are(&temps);
@@ -1405,7 +1421,7 @@ impl Core {
             let through = profile.filter(|_| resumed.is_some()).map(|_| through);
             // It comes back in its conversation and goes on with nothing by
             // itself: the lists tell that it was cut off in what it did.
-            let cut = resumed.is_some() && matches!(saved.since_of(old), Some((layout::Phase::Works | layout::Phase::Asks, _)));
+            let cut = resumed.is_some() && matches!(saved.since_of(old), Some((Phase::Works, _)));
             let (program, folder, told) = resumed.unwrap_or_else(|| (argv.to_vec(), folder, None));
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 if let Some(name) = &lasting {
@@ -1482,6 +1498,7 @@ impl Core {
             taken: false,
             flusher: None,
             restore_changed: true,
+            at_work: BTreeSet::new(),
             following: BTreeSet::new(),
             settling: false,
             looks: BTreeMap::new(),
@@ -3024,7 +3041,10 @@ impl Core {
         }
         for &id in &self.changed {
             let Some(t) = self.terminals.get(&id).filter(|_| !self.aside(id)) else { continue };
-            if self.layout.stamp(id, phase(id, t, &self.layout), now) {
+            let phase = phase(id, t, &self.layout);
+            let ends = matches!(phase, None | Some(Phase::Ended)) && self.layout.resumes(id).next().is_some();
+            self.restore_changed |= if at_work(phase, t) { self.at_work.insert(id) } else { !ends && self.at_work.remove(&id) };
+            if self.layout.stamp(id, phase, now) {
                 (self.layout_changed, self.memory_changed) = (true, true);
             }
         }
@@ -3743,6 +3763,12 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
 /// runs there by now.
 fn left(id: u32, t: &Terminal, layout: &Layout) -> bool {
     layout.gone(id) && t.exit_status.is_none() && (t.typed.agent.is_some() || !layout.unseen(id))
+}
+
+/// Whether an agent that is so is cut off in something where its program ends:
+/// not by that it only starts, as in a chat that came back.
+fn at_work(phase: Option<Phase>, t: &Terminal) -> bool {
+    matches!(phase, Some(Phase::Works | Phase::Asks)) && !speaking(t.screen.records()).is_some_and(|record| record.starts)
 }
 
 /// Seconds since 1970, by this computer's clock.

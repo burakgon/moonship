@@ -231,7 +231,11 @@ impl Core {
             // It works by what it was begun with.
             if phase == Some(Phase::Works) {
                 self.list.begun.remove(&id);
-                self.list.rows.went_on(id);
+                // A chat that came back starts its agent, which goes on with
+                // nothing by that.
+                if self.terminals.get(&id).is_some_and(|t| at_work(phase, t)) {
+                    self.list.rows.went_on(id);
+                }
             }
             let Some(keys) = self.list.typed.get(&id) else { continue };
             let by = keys.at.elapsed() < BY && match phase {
