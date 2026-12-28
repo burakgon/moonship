@@ -336,6 +336,13 @@ impl Viewer {
         }
     }
 
+    /// What was said last has a button that gives a command.
+    pub(super) fn toast_leads(&mut self, words: &'static str, command: isize) {
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.action = Some((words, command));
+        }
+    }
+
     /// What was said last tells what a person does next.
     pub(super) fn toast_says_next(&mut self) {
         if let Some(shown) = self.floating.toasts.last_mut() {

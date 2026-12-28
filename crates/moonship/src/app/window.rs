@@ -102,6 +102,7 @@ mod sending;
 mod talked;
 mod unread;
 mod kept;
+mod behind;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -664,6 +665,7 @@ fn open(
         given: Default::default(),
         copying: None,
         kept: Default::default(),
+        behind: Default::default(),
         sign_due: Default::default(),
         dropping: Default::default(),
         stopping: None,
@@ -1430,6 +1432,8 @@ pub(super) struct Viewer {
     copying: copying::Copying,
     /// Conversations asked about, to be copied from or deleted.
     kept: kept::Kept,
+    /// What was started behind the page of new work.
+    behind: behind::Behind,
     /// When the wake comes that a page whose signs turn asked for.
     sign_due: Cell<Option<Instant>>,
     dropping: dropping::Dropping,

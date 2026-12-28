@@ -782,6 +782,22 @@ impl Aim {
         next
     }
 
+    /// What the page that stays is for once its work was started behind it:
+    /// the same again. What was to be made or brought first is begun by then: a
+    /// new project has no name yet, and a repository is asked for anew.
+    pub fn behind(&self) -> Self {
+        let mut next = self.sent().on_computer(&self.at);
+        match (self.kind, &self.on) {
+            (Kind::New, _) => next.choose(Kind::New),
+            (Kind::NoProject, _) => next.loose(&self.at, &self.folder),
+            (_, On::Project(root)) => next.project(&self.at, root),
+            (_, On::Arriving(id)) => next.arriving(&self.at, id),
+            (_, On::Folder(folder)) => next.folder(&self.at, folder),
+            (_, On::Repository(_) | On::Lost(_) | On::Nothing) => {}
+        }
+        next
+    }
+
     /// The page opens on a computer, the one in front.
     pub fn on_computer(self, computer: &str) -> Self {
         Self { at: computer.to_owned(), existing_at: computer.to_owned(), ..self }

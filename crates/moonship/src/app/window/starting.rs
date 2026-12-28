@@ -6,7 +6,7 @@ use super::begins::{Brought, For, Known, Making, Returning, world};
 use crate::app::{
     folders::{self, Folders},
     new_work::{Aim, Do, Kind, On},
-    new_workspace::{Change, Drafts, Drawer, NewWorkspace, Of, Place, Room, Source, Work},
+    new_workspace::{Change, Draft, Drafts, Drawer, NewWorkspace, Of, Place, Room, Source, Work},
     sidebar::{Goes, Holds},
     starts::{self, Landed, Made, News, Start},
     talk::Fill,
@@ -31,7 +31,7 @@ enum Early {
 
 /// Where the work of a page goes as it opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum To {
+pub(super) enum To {
     /// Where its project's does.
     Usual,
     /// To a new branch from what is checked out in the folder it is for.
@@ -66,8 +66,9 @@ pub(super) struct Starting {
     pub(super) brought: Vec<Brought>,
     /// The conversations on their way to a project, and back.
     pub(super) turning: super::turning::Turning,
-    /// Start was pressed on what the list has no row for yet.
-    waits: bool,
+    /// Start was pressed on what the list has no row for yet, and whether
+    /// behind the page.
+    waits: Option<bool>,
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
     starts: Vec<Start>,
@@ -242,7 +243,7 @@ impl Starting {
         }
         let draft = card.draft();
         self.aim = Some(card.aim.after(!draft.words.trim().is_empty() || !draft.files.is_empty()));
-        self.waits = false;
+        self.waits = None;
         self.drafts.close(draft);
         true
     }
@@ -480,6 +481,15 @@ impl Viewer {
         }
         // What is on a page that is there stays its project's.
         let there = self.starting.set_down();
+        let left = self.starting.left.take().filter(|(_, to, since)| to == self.connection.name() && since.elapsed() < REACHING);
+        self.starting.back = left.map(|(from, ..)| from);
+        self.compose_over(view, (aim, source, to), there, None);
+    }
+
+    /// The page for that, with what was written for it and not started, over
+    /// what is in front or in place of the one that was `there`. Where nothing
+    /// was, with what was `chosen` before.
+    pub(super) fn compose_over(&mut self, view: View, (aim, source, to): (Aim, Option<Source>, To), there: bool, chosen: Option<Draft>) {
         let mut aim = aim;
         let of = aim.kept_by();
         let world = world(&self.connection, self.bar.as_ref(), &self.fleet, &self.starting.known);
@@ -488,6 +498,7 @@ impl Viewer {
         if let Some(kept) = &draft.aim {
             aim.again(kept);
         }
+        let draft = chosen.filter(|_| draft.nothing()).unwrap_or(draft);
         let mut card = NewWorkspace::open(view, &world, aim, source, to == To::Here, draft).with_form(self.settings.chat);
         if let To::Work(work) = to {
             card = card.with_work(work);
@@ -495,8 +506,6 @@ impl Viewer {
         card.tell_kept(self.starting.drafts.says());
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
-        let left = self.starting.left.take().filter(|(_, to, since)| to == self.connection.name() && since.elapsed() < REACHING);
-        self.starting.back = left.map(|(from, ..)| from);
         self.pressed = None;
         self.lay_page(view, there);
         self.ask_places(view, true);
@@ -505,9 +514,10 @@ impl Viewer {
 
     /// Where another window has the project that was chosen on the page, it
     /// goes there with what is written on it, and is to `start` there where
-    /// that was pressed already. Here what was before it is there again.
+    /// that was pressed already, behind it or not. Here what was before it is
+    /// there again.
     /// Whether it went.
-    pub(super) fn hand_page(&mut self, view: View, start: bool) -> bool {
+    pub(super) fn hand_page(&mut self, view: View, start: Option<bool>) -> bool {
         let Some(source) = self.starting.card.as_ref().filter(|card| card.turns().is_none()).and_then(|card| card.source.clone()) else { return false };
         let Some(there) = self.window_of_page(&source.id) else { return false };
         let Some(goes) = self.bar.as_mut().map(|bar| bar.goes_to(&Holds::Project(source.root))) else { return false };
@@ -515,8 +525,8 @@ impl Viewer {
         let along = self.starting_part(view, &route, &goes);
         self.lead(view, there, route.name(), move |there, view| {
             there.join_starting(view, along, true);
-            if start {
-                there.start_card(view);
+            if let Some(behind) = start {
+                there.start_card(view, behind);
             }
         });
         if let Some(back) = back {
@@ -700,7 +710,7 @@ impl Viewer {
         self.go_with_page(view);
         // The project chosen on it may have a window of its own.
         if self.starting.card.is_some() && of(&self.starting) != before {
-            self.hand_page(view, false);
+            self.hand_page(view, None);
         }
         taken
     }
@@ -928,7 +938,9 @@ impl Viewer {
         }
     }
 
-    pub(super) fn start_card(&mut self, view: View) {
+    /// Starts what is on the page and leads there; or `behind` the page,
+    /// which stays for the next.
+    pub(super) fn start_card(&mut self, view: View, behind: bool) {
         if self.starting.card.as_ref().is_some_and(|card| card.turns().is_some()) {
             return self.turn_from_page(view);
         }
@@ -945,7 +957,7 @@ impl Viewer {
         // have its row, and starts once it does.
         if card.unlisted() {
             card.begin("Starting…");
-            self.starting.waits = true;
+            self.starting.waits = Some(behind);
             view.request_frame();
             return;
         }
@@ -958,7 +970,9 @@ impl Viewer {
             return;
         }
         let Some(mut card) = self.starting.card.take() else { return };
-        self.lift_page(view);
+        if !behind {
+            self.lift_page(view);
+        }
         // As a chat where the card says so and the computer can; a profile
         // in Moonship's words.
         let profile = bar_profile(self.bar.as_ref(), &order.profile);
@@ -968,13 +982,13 @@ impl Viewer {
         if profile.is_none() && !order.profile.is_empty() {
             card.refused(super::finding::gone(&order.profile));
             self.starting.card = Some(card);
-            self.lay_page(view, false);
+            self.lay_page(view, behind);
             view.request_frame();
             return;
         }
         self.keep_open_as(view, card.form_chosen());
         self.starting.aim = Some(card.aim.sent());
-        self.starting.waits = false;
+        self.starting.waits = None;
         self.starting.drafts.sent();
         if let Some(begins) = order.begins.as_ref().filter(|_| card.connection.remote() && !order.files.is_empty()) {
             let drop = self.starting.sent.len().saturating_sub(SENT - 1);
@@ -999,6 +1013,9 @@ impl Viewer {
             .filter(|_| order.files.is_empty() && (order.words.trim().is_empty() || !bar.projects.named_workspaces))
             .and_then(|id| bar.projects.workspaces.iter().find(|ws| ws.id == *id).cloned());
         if let Some(ws) = tab {
+            if behind {
+                self.lift_page(view);
+            }
             native::set_pointer(Pointer::Arrow);
             view.tool_tip(None);
             view.request_frame();
@@ -1020,6 +1037,11 @@ impl Viewer {
         let start = Start::new(view, starts::number(), card.connection.clone(), &bar.projects, order);
         let (id, name) = (start.id, start.name());
         self.starting.starts.push(start);
+        if behind {
+            self.started_behind(view, id, card);
+            self.list_starts(view);
+            return;
+        }
         self.await_start(view, id, name);
         self.opening_chat(chat);
         native::set_pointer(Pointer::Arrow);
@@ -1070,6 +1092,9 @@ impl Viewer {
 
     pub(super) fn dismiss_start(&mut self, view: View, id: u64) {
         self.starting.starts.retain(|start| start.id != id || start.underway());
+        if !self.starting.starts.iter().any(|start| start.id == id) {
+            self.forget_behind(id);
+        }
         self.list_starts(view);
     }
 
@@ -1117,14 +1142,15 @@ impl Viewer {
                 None => {}
             }
         }
-        if self.starting.waits && self.starting.card.as_ref().is_some_and(|card| !card.unlisted()) {
-            self.starting.waits = false;
+        if self.starting.card.as_ref().is_some_and(|card| !card.unlisted())
+            && let Some(behind) = self.starting.waits.take()
+        {
             if let Some(card) = &mut self.starting.card {
                 card.go_ahead();
             }
             // Return was pressed before the list had it: it starts now.
-            if !self.hand_page(view, true) {
-                self.start_card(view);
+            if !self.hand_page(view, Some(behind)) {
+                self.start_card(view, behind);
             }
         }
         self.go_with_page(view);
@@ -1218,6 +1244,7 @@ impl Viewer {
             }
         }
         self.list_starts(view);
+        self.tend_behind(view);
     }
 
     fn start_made(&mut self, view: View, id: u64, Made { terminal, warning, unsent, .. }: Made) {
@@ -1243,11 +1270,15 @@ impl Viewer {
             self.park_editor();
             let _ = answer.send(Ok(terminal));
         }
+        self.made_behind(id, terminal);
         view.waker().wake();
     }
 
     fn start_failed(&mut self, view: View, id: u64) {
         if !self.waits_for(id) {
+            if let Some(name) = self.starting.starts.iter().find(|start| start.id == id).map(Start::name) {
+                self.failed_behind(view, id, &name);
+            }
             return;
         }
         // Whoever waits for it sees at once what is wrong, with everything

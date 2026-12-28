@@ -829,7 +829,7 @@ impl Viewer {
             }
         }
         // A toast's Undo.
-        if let Event::Command(number) = event && self.undo_sleep(view, *number) {
+        if let Event::Command(number) = event && (self.undo_sleep(view, *number) || self.open_started(view, *number)) {
             return true;
         }
         if let Event::Command(number) = event

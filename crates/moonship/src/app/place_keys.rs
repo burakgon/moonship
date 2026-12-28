@@ -646,6 +646,7 @@ pub static PLACES: [Place; 36] = [
         rows: &[
             row(&[RET], "Start").return_sends(),
             row(&[k(RETURN, COMMAND)], "Start").ctrl().command_return_sends(),
+            row(&[k(RETURN, COMMAND | OPTION)], "Start in the background and stay on the page").when("with words to start with").ctrl().act("behind"),
             row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line").return_sends(),
             row(&[RET, k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line").command_return_sends(),
             row(&TABS, "Set an item or a line of code in, or out").when("in a list or a block of code"),

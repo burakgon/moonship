@@ -266,7 +266,7 @@ impl Viewer {
         self.new_work_outcome(view, outcome);
         self.go_with_page(view);
         if after.is_some() && after != before {
-            self.hand_page(view, false);
+            self.hand_page(view, None);
         }
         view.request_frame();
     }
@@ -674,7 +674,8 @@ impl Viewer {
                 }
             }
             Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
-            Outcome::Start => self.start_card(view),
+            Outcome::Start => self.start_card(view, false),
+            Outcome::StartBehind => self.start_card(view, true),
             // The project's page in Settings, where its setup is changed;
             // the page stays behind it (0.31).
             Outcome::Settings => {

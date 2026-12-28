@@ -339,6 +339,12 @@ everything you wrote. Escape goes back to where you were. The page keeps the
 words of each project for next time, also once the window is closed, and the
 pictures and files until then.
 
+To write the next one at once, press **⌥⌘Return**, or **Ctrl+Alt+Return** on
+Linux. The work starts in the background and the page stays, empty, with the
+agent and the place you chose. A line says that it started, and **Open** in it
+leads there. If it can’t be made, a line says so, and its **Open** brings back
+what you wrote. What you were writing meanwhile stays the project’s.
+
 Started with words, the work has a row of its own in the list, also in the
 project’s own folder. Without words it is a tab of the folder’s row. Without a
 project it is a tab in that folder, with words or not.

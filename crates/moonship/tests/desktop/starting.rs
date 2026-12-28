@@ -19,10 +19,10 @@ pub(super) fn git(host: &Client, args: &[&str]) -> String {
 
 /// Keeps every reader of the repository waiting until it is opened: Git
 /// reads a pipe that nobody has written to.
-struct Gate(std::path::PathBuf);
+pub(super) struct Gate(std::path::PathBuf);
 
 impl Gate {
-    fn close(host: &Client) -> Self {
+    pub(super) fn close(host: &Client) -> Self {
         let pipe = host.0.join("gate");
         let _ = std::fs::remove_file(&pipe);
         // A file that is not there is no error, and the next Git waits.
@@ -31,7 +31,7 @@ impl Gate {
         Self(pipe)
     }
 
-    fn open(self) {
+    pub(super) fn open(self) {
         self.open_after(|| {})
     }
 

@@ -393,6 +393,8 @@ pub enum Outcome {
     Stay,
     Close,
     Start,
+    /// The same behind the page, which stays for the next.
+    StartBehind,
     /// What the window does for it: another computer, its own file window, a
     /// sign-in.
     Do(Do),
@@ -929,6 +931,20 @@ impl NewWorkspace {
             set: self.set_by_hand(),
             aim: matches!((self.aim.kind, &self.aim.on), (Kind::Existing, On::Repository(_))).then(|| Box::new(self.aim.clone())),
         }
+    }
+
+    /// Who and where as they were chosen on it, for the next that is written
+    /// there: neither what is written nor its names, nor the branch a link was
+    /// about, which is brought for this one.
+    pub fn chosen_on_it(&self) -> Draft {
+        let Draft { profile, form, set: Set { choice, place, .. }, .. } = self.draft();
+        let place = place.filter(|(_, place, kept)| ![place, kept].iter().any(|place| matches!(place, Place::Wanted(_))));
+        Draft { profile, form, set: Set { choice, place, ..Set::default() }, ..Draft::default() }
+    }
+
+    /// The piece of work whose folder it goes into.
+    pub fn work(&self) -> Option<&Work> {
+        if let Place::Work(work) = &self.place { Some(work) } else { None }
     }
 
     fn set_by_hand(&self) -> Set {
@@ -2618,6 +2634,17 @@ impl NewWorkspace {
         let scale = room.scale;
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
         let command = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
+        // Wherever the keys are. Without a word there is nothing to go on with
+        // behind the page, and what comes before a start does so here too.
+        if !key.composing && self.aim.turn.is_none() && starts_behind(key) {
+            if key.repeat || !self.who().words {
+                return Outcome::Stay;
+            }
+            return match self.press(world, room, Part::Start, form) {
+                Outcome::Start => Outcome::StartBehind,
+                other => other,
+            };
+        }
         // The name of a new project: Return goes on to the words. Where the
         // name will not do it stays, and the sentence says why; an address is
         // a repository's.
@@ -2938,6 +2965,10 @@ impl NewWorkspace {
             Part::Computer if matches!(form.lead.named, lead::Name::Computer(_)) => self.whole_way(world),
             Part::Way => self.aim.makes_at(world).map(|way| visible(&way)),
             Part::Agent => self.agent_tip(),
+            Part::Start if self.aim.turn.is_none() && self.who().words => {
+                let row = super::place_keys::place("new-workspace")?.rows.iter().find(|row| row.act == BEHIND)?;
+                Some(format!("Start in the background: {}", row.keys().first()?.label_as_held()))
+            }
             Part::Plus => Some("Attach pictures or files".into()),
             // Who is at work there stands in the place of what happens to
             // the files.
@@ -2990,6 +3021,13 @@ impl Part {
     fn opens(self) -> bool {
         matches!(self, Part::Project | Part::Computer | Part::Way | Part::Another | Part::Agent | Part::From | Part::Details | Part::FromOf(_) | Part::AddRepository)
     }
+}
+
+/// What the table of keys calls starting behind the page.
+const BEHIND: &str = "behind";
+
+fn starts_behind(key: &Key) -> bool {
+    super::place_keys::place("new-workspace").is_some_and(|page| page.act(key, |act| act == BEHIND).is_some())
 }
 
 /// The names after "@" in the words, without what ends a sentence.
@@ -3056,6 +3094,33 @@ mod tests {
 
     fn ordered(card: &NewWorkspace) -> Order {
         card.order(&alone(card, &bar()))
+    }
+
+    #[test]
+    fn the_page_that_stays_is_for_the_same_again_with_who_and_where_as_they_were_and_nothing_written() {
+        let behind = |on: &dyn Fn(&mut Aim)| {
+            let mut aim = Aim::at("studio");
+            on(&mut aim);
+            aim.behind()
+        };
+        let project = behind(&|aim| aim.project("studio", "/work/orbit"));
+        assert_eq!((project.kind, &project.on, project.at.as_str()), (Kind::Existing, &On::Project("/work/orbit".into()), "studio"));
+        let loose = behind(&|aim| aim.loose("studio", "/work/notes"));
+        assert_eq!((loose.kind, loose.folder.as_str(), loose.at.as_str()), (Kind::NoProject, "/work/notes", "studio"));
+        // A new project is begun by then: the next has no name yet.
+        let new = behind(&|aim| aim.begin_named("Atlas"));
+        assert_eq!((new.kind, new.name.value.as_str(), new.at.as_str()), (Kind::New, "", "studio"));
+
+        let mut card = card(true, true);
+        card.composer.set("Mend the parser");
+        (card.name, card.branch_name) = (TextField::new("Parser".into(), false), TextField::new("ms/parser".into(), false));
+        (card.chat, card.form_chosen, card.place) = (true, true, Place::From("next".into(), "2 days ago".into()));
+        let next = card.chosen_on_it();
+        assert!(next.nothing() && next.form == Some(true) && next.set.name.is_empty() && next.set.branch.is_empty(), "{next:?}");
+        assert_eq!(next.set.place.as_ref().map(|(_, place, _)| place), Some(&card.place));
+        // What a link was about was for the one that was started.
+        card.place = Place::Wanted(Want { branch: "fix".into(), pull: None });
+        assert_eq!(card.chosen_on_it().set.place, None);
     }
 
     /// The page of a project on a computer that keeps names, or does not.
