@@ -142,9 +142,11 @@ internal fun PinchSays(pinching: Pinching, modifier: Modifier = Modifier) {
     }
 }
 
-/** The settings of it, among what is one choice for every chat on this phone. */
+/** The settings of it, among what is one choice for every chat on this phone: each a row of its own, by its name. */
+internal val READING: List<Pair<String, @Composable () -> Unit>> = listOf("size" to { SizeRow() }, "code" to { CodeRow() }, "lines" to { LinesRow() }, "face" to { FaceRow() }, "wrap" to { WrapRow() })
+
 @Composable
-internal fun ReadingRows() {
+private fun SizeRow() {
     val settings = prefs
     val now = settings.chatReading
     RuledRow {
@@ -156,9 +158,33 @@ internal fun ReadingRows() {
             }
         }) { NameText(t(R.string.reading_size), style = Type.body) }
     }
+}
+
+@Composable
+private fun CodeRow() {
+    val settings = prefs
+    val now = settings.chatReading
     Choice(t(R.string.reading_code), "reading-code", ChatReading.Code.entries.map { it to t(it.words) }, now.code) { settings.chatReading(now.copy(code = it)) }
+}
+
+@Composable
+private fun LinesRow() {
+    val settings = prefs
+    val now = settings.chatReading
     Choice(t(R.string.reading_lines), "reading-lines", ChatReading.Lines.entries.map { it to t(it.words) }, now.lines) { settings.chatReading(now.copy(lines = it)) }
+}
+
+@Composable
+private fun FaceRow() {
+    val settings = prefs
+    val now = settings.chatReading
     Choice(t(R.string.reading_face), "reading-face", listOf(false to t(R.string.reading_system), true to t(R.string.reading_serif)), now.serif) { settings.chatReading(now.copy(serif = it)) }
+}
+
+@Composable
+private fun WrapRow() {
+    val settings = prefs
+    val now = settings.chatReading
     RuledRow {
         WordsAndEnd(Type.body, Modifier.weight(1f), gap = Measure.margin, end = { OnOff(now.wraps, name = t(R.string.reading_wrap), tag = "reading-wrap") { settings.chatReading(now.copy(wraps = it)) } }) {
             NameText(t(R.string.reading_wrap), style = Type.body)

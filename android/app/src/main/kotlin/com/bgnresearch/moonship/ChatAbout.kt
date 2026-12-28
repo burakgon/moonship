@@ -357,13 +357,13 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
         }
         row("shows") { ShowsRow() }
         row("opens") { OpensRow() }
-        row("reading") { Column { ReadingRows() } }
         if (changed) row("changes") {
             val review = t(R.string.about_review)
             FactRow(if (apart) review else pluralStringResource(R.plurals.about_files, files, files), if (apart) "" else review, "about-changes") {
                 if (session.raw || !session.active || !fleet.beside("changes")) fleet.open(ChangesPage(session))
             }
         }
+        for ((name, content) in READING) row("reading $name", content)
     }
 }
 
