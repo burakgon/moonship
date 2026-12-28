@@ -255,7 +255,7 @@ impl Reader<'_> {
                         _ => '?',
                     })
                 }
-                Sign::Many | Sign::More | Sign::Maybe => return None,
+                Sign::Many | Sign::More | Sign::Maybe | Sign::Or => return None,
                 // A brace that counts nothing.
                 Sign::Count => {
                     self.at += wide;

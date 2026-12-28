@@ -13,7 +13,7 @@ const LONG: Duration = Duration::from_secs(60);
 
 impl Talk {
     /// What reads all of it, wherever it is called.
-    fn whole(&self) -> impl FnOnce() -> Result<Whole, String> + Send + use<> {
+    fn all_of_it(&self) -> impl FnOnce() -> Result<Whole, String> + Send + use<> {
         let (kept, pictures) = (self.journal.so_far(), self.pictures.apart());
         move || Whole::of(kept.map_err(|e| format!("This conversation could not be read ({e})."))?, pictures)
     }
@@ -25,7 +25,7 @@ impl Talk {
             return;
         }
         let since = request.flag("since");
-        let whole = self.whole();
+        let whole = self.all_of_it();
         let other = request.str("of").filter(|of| *of != self.chat).map(|chat| (self.kin_of(), chat.to_owned()));
         self.later.long("brief", key, LONG, move || {
             let whole = match other {
@@ -41,7 +41,7 @@ impl Talk {
         if self.later.waits(key) {
             return None;
         }
-        let whole = self.whole();
+        let whole = self.all_of_it();
         export::ask(&mut self.later, key, request, whole)
     }
 }

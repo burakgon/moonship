@@ -162,7 +162,7 @@ impl Line {
     /// To a conversation that lies in one of this window's, and the end that
     /// the chat of that one has.
     pub(super) fn within(waker: Waker) -> (Line, Within) {
-        let shared = Arc::new(Shared { heard: Mutex::default(), writer: Mutex::default(), since: Mutex::default(), alive: AtomicBool::new(true), waker: Mutex::new(waker) });
+        let shared = Arc::new(Shared { heard: Mutex::default(), writer: Mutex::default(), since: Mutex::default(), alive: AtomicBool::new(true), waker: Mutex::new(waker), last: super::model::LAST });
         let (out, said) = std::sync::mpsc::channel();
         (Line { shared: shared.clone(), out, within: true }, Within { shared, said })
     }

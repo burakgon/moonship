@@ -385,7 +385,9 @@ fn over(there: &crate::bridge::Destination, which: &str, how: How) -> Result<Str
         if !stamp.is_empty() {
             words.extend(["--stamp", &stamp]);
         }
-        words.extend(how.words());
+        for word in how.words() {
+            words.push(word);
+        }
         let told = ask(there, &words)?;
         let part = told.str("text").ok_or(UNREADABLE)?;
         text += part;

@@ -466,7 +466,7 @@ impl Side {
             chat.waker.wake_after(SLOW + Duration::from_millis(5));
         }
         self.settle(&chat.conv);
-        self.talk.sending_stays = chat.sending_stays;
+        self.talk.after_sending = chat.after_sending;
         let mut drew = self.talk.poll();
         let mut refused = false;
         for request in self.line.said() {

@@ -39,7 +39,7 @@ impl Follow {
                     self.may_stop_now();
                 }
                 Said::Mode(mode) => self.is_in(mode),
-                Said::Context(context) => self.filled(&context),
+                Said::Context(context) => self.holds_now(&context),
                 Said::Begins { at, began, model, effort } => {
                     self.runs(began);
                     self.grow();
@@ -79,7 +79,7 @@ impl Follow {
                 Said::Asks(asked) => self.is_to_allow(&asked),
                 Said::Answer(n, said) => {
                     if self.measured.asked.take_if(|asked| *asked == n).is_some() {
-                        self.filled(&said.unwrap_or_default());
+                        self.holds_now(&said.unwrap_or_default());
                     } else if let Some(at) = self.measured.looks.iter().position(|(look, _)| *look == n) {
                         let key = self.measured.looks.remove(at).1;
                         let told = said.as_ref().ok().and_then(|context| context.get("breakdown"));
@@ -112,7 +112,7 @@ impl Follow {
 
     /// The mod's `context`: without tokens before the first answer, and from
     /// a compaction to the next one. What that left the transcript tells.
-    fn filled(&mut self, context: &J) {
+    fn holds_now(&mut self, context: &J) {
         self.reader.used = context.num("tokens").or(self.reader.used);
         self.measured.window = context.num("window").filter(|window| *window > 0.0).or(self.measured.window);
     }

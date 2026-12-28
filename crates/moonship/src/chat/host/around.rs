@@ -140,7 +140,7 @@ impl Around {
 impl Host {
     /// Tells everyone what the person is to do elsewhere now, by "waits", or
     /// how the agents stand that this conversation's began, by "helpers".
-    fn tells(&mut self, what: &str, all: Vec<J>) {
+    fn tells_around(&mut self, what: &str, all: Vec<J>) {
         let all = if all.is_empty() { J::Null } else { J::Arr(all) };
         self.talk.apply(Event::State(J::obj().with(what, all)), self.driver.as_mut());
     }
@@ -187,7 +187,7 @@ impl Host {
                 Heard::All(told) => {
                     if let Some(told) = told {
                         for what in ["waits", "helpers"] {
-                            self.tells(what, told.arr(what).to_vec());
+                            self.tells_around(what, told.arr(what).to_vec());
                         }
                     }
                 }
@@ -196,7 +196,7 @@ impl Host {
                     // Done sees it go once, and not come back for a moment.
                     if came.is_ok() {
                         let waits: Vec<J> = self.talk.state().arr("waits").iter().filter(|wait| wait.str("id") != Some(&name)).cloned().collect();
-                        self.tells("waits", waits);
+                        self.tells_around("waits", waits);
                     }
                     self.talk.answers_later(&key, came.map(|()| J::obj()));
                 }

@@ -206,7 +206,7 @@ pub struct Claude {
     early: HashMap<String, Early>,
     /// What each sub-agent was begun with, by Claude's id of it: one that is
     /// told more once it had stopped goes by that still.
-    called: HashMap<String, String>,
+    begun_as: HashMap<String, String>,
     tasks: HashMap<String, Task>,
     /// When what commands in the background print was last read.
     tailed: Option<Instant>,
@@ -304,7 +304,7 @@ impl Claude {
             behind: HashMap::new(),
             ended: HashMap::new(),
             early: HashMap::new(),
-            called: HashMap::new(),
+            begun_as: HashMap::new(),
             tasks: HashMap::new(),
             tailed: None,
             live: Default::default(),
@@ -939,10 +939,10 @@ impl Claude {
         if item.str("verb") != Some("agent") {
             return;
         }
-        if let Some(name) = result.str("resumedAgentId").and_then(|agent| self.called.get(agent)) {
+        if let Some(name) = result.str("resumedAgentId").and_then(|agent| self.begun_as.get(agent)) {
             tools::again(item, name);
         } else if let Some(agent) = result.str("agentId").filter(|agent| !agent.is_empty()) {
-            self.called.entry(agent.to_owned()).or_insert_with(|| tools::called(item));
+            self.begun_as.entry(agent.to_owned()).or_insert_with(|| tools::called(item));
         }
     }
 

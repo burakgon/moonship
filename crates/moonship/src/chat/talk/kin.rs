@@ -28,7 +28,7 @@ pub(super) struct Kin {
 const HEARS: Duration = Duration::from_millis(400);
 
 impl Talk {
-    fn kin_of(&self) -> Of {
+    pub(super) fn kin_of(&self) -> Of {
         let said = |key: &str| self.head.str(key).unwrap_or_default().to_owned();
         Of { chat: self.chat.clone(), agent: said("agent"), session: said("session"), from: self.head.get("from").filter(|from| matches!(from, J::Obj(_))).cloned() }
     }

@@ -98,7 +98,7 @@ impl Core {
             self.files.since = now;
         }
         for id in ids {
-            let is = self.at_work(id, now);
+            let is = self.works_on(id, now);
             if let Some(news) = self.files.news(id, is, now)
                 && let Some(tell) = &self.files.tell
             {
@@ -110,7 +110,7 @@ impl Core {
 
     /// What the agent in Terminal `id` does, and where: none where there is
     /// no agent.
-    fn at_work(&self, id: u32, now: f64) -> Option<AtWork> {
+    fn works_on(&self, id: u32, now: f64) -> Option<AtWork> {
         let terminal = self.terminals.get(&id)?;
         let phase = phase(id, terminal, &self.layout)?;
         let was = self.files.told.get(&id).filter(|told| told.works);

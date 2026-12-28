@@ -1928,7 +1928,7 @@ pub fn one_pipe(line: &str) -> Option<(Option<String>, Vec<Vec<String>>)> {
     let goes = |node: &Node| words(node).and_then(|words| <[String; 2]>::try_from(words).ok()).filter(|[cd, _]| cd == "cd").map(|[_, to]| to);
     let nothing = |node: &Node| words(node).is_some_and(|words| matches!(words.as_slice(), [one] if one == "true" || one == ":"));
     let (mut node, mut folder) = (read(line)?, None);
-    loop {
+    let node = loop {
         node = match node {
             // Whatever comes of it, the line goes on.
             Node::Or(both) if nothing(&both.1) => both.0,
@@ -1939,7 +1939,7 @@ pub fn one_pipe(line: &str) -> Option<(Option<String>, Vec<Vec<String>>)> {
             }
             node => break node,
         };
-    }
+    };
     let all = if let Node::Pipe(all) = node { all } else { vec![node] };
     let bare = |node: &Node| match bare(&words(node)?) {
         Bare { run: Runs::Words(words), folder: None, .. } if !words.is_empty() => Some(words),

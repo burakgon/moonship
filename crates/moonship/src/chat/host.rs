@@ -1047,6 +1047,7 @@ impl Host {
                 } else if let Some(answer) = self.waited(&value, &who).or_else(|| self.answers_helper(&value, &who)) {
                     answer
                 } else if let Some(answer) = self.carrying(fd, &value, &who) {
+                    answer
                 } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     Some(self.form(&value))
                 } else {
