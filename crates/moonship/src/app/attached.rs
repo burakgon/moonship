@@ -330,6 +330,8 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, files: &[File], thumbs: &[Option<
         p.fill(tile, 11., tint(c.label, if crate::app::look::opened(tile) { 0x24 } else { 0x14 }));
         let picture = Rect { x: tile.x + px(4.), y: tile.y + px(4.), width: px(THUMB), height: px(THUMB) };
         match thumbs.get(n).copied().flatten() {
+            // A press sends it once more.
+            _ if file.failed.is_some() => p.sized(if file.picture() { picture } else { Rect { x: tile.x + px(11.), width: px(15.), ..tile } }, Icon::Refresh, 15., c.status[4]),
             Some(key) => p.marks.push(Mark::Picture { key, x: picture.x, y: picture.y, width: picture.width as u16, height: picture.height as u16 }),
             // Until it is read, its symbol where it will be.
             None if file.picture() => {

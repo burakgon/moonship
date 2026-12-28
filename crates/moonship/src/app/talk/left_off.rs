@@ -185,6 +185,11 @@ impl Talk {
         false
     }
 
+    /// Whether somebody looks at the chat now.
+    pub(super) fn is_looked_at(&self) -> bool {
+        self.left_off.looks
+    }
+
     /// Finds what was said while nobody looked, once that is known. Where
     /// nothing was, a line from before stays.
     pub(super) fn came_back(&mut self) -> bool {

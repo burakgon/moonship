@@ -3265,10 +3265,10 @@ impl Talk {
         };
         {
             use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(io)?;
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(crate::uploads::io)?;
         }
         let path = folder.join(format!("{id}-{name}"));
-        std::fs::File::create(&path).map_err(io)?;
+        std::fs::File::create(&path).map_err(crate::uploads::io)?;
         let kind = request.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
         self.uploads.push(Upload { id: id.clone(), name, kind, bytes: bytes as u64, got: 0, path, sent: false });
         Ok(J::obj().with("file", id))
@@ -3282,7 +3282,7 @@ impl Talk {
             return Err("The file is longer than it said.".into());
         }
         use std::io::Write;
-        std::fs::OpenOptions::new().append(true).open(&upload.path).and_then(|mut f| f.write_all(&data)).map_err(io)?;
+        std::fs::OpenOptions::new().append(true).open(&upload.path).and_then(|mut f| f.write_all(&data)).map_err(crate::uploads::io)?;
         upload.got += data.len() as u64;
         Ok(J::obj().with("got", upload.got))
     }

@@ -46,6 +46,7 @@ enum Of {
     Unsent,
     Undo,
     Unheard,
+    Once,
     Warning,
 }
 
@@ -62,6 +63,7 @@ impl Of {
             Of::Unsent => "unsent",
             Of::Undo => "undo",
             Of::Unheard => "unheard",
+            Of::Once => "once",
             Of::Warning => "warning",
         }
     }
@@ -73,6 +75,11 @@ pub(super) fn offered(offer: Offer) -> &'static str {
         Offer::Terminal => "Show Terminal",
         Offer::SetUp => "Set Up…",
     }
+}
+
+/// What the button beside a message that waits for its files says.
+fn once_button(press: &Press) -> &'static str {
+    if *press == Press::TryFiles { "Try Again" } else { "Don’t Send" }
 }
 
 /// Words laid out in `r` beside their button, and the lines they take: one
@@ -148,6 +155,9 @@ impl Talk {
         if self.conv.unheard() {
             of.push(Of::Unheard);
         }
+        if self.composer.once_says().is_some() {
+            of.push(Of::Once);
+        }
         if self.composer.warning.is_some() {
             of.push(Of::Warning);
         }
@@ -162,6 +172,7 @@ impl Talk {
         let more = |of: &Of| match of {
             Of::Hook => said_of_hook(r, scale).1.len() - 1,
             Of::Warning => self.warned(r, scale).1.len() - 1,
+            Of::Once => self.said_once(r, scale).1.len() - 1,
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
             Of::Unheard => self.said_unheard(r, scale).1.len() - 1,
             _ => 0,
@@ -210,6 +221,13 @@ impl Talk {
     fn said_unheard(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
         let (words, button) = self.unheard().unwrap_or_default();
         in_lines(&words, Some(button), r, scale)
+    }
+
+    /// That a message goes once its files are there, or what holds it up,
+    /// laid out as `warned` is.
+    fn said_once(&self, r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+        let (words, button) = self.composer.once_says().unwrap_or((String::new(), Press::DontSend));
+        in_lines(&words, Some(once_button(&button)), r, scale)
     }
 
     /// Draws the notices upwards from `bottom`, a column wide; the top of
@@ -308,6 +326,14 @@ impl Talk {
                     y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::End, b)));
                     said.push((of, laid.rect, words));
+                }
+                Of::Once => {
+                    let Some((words, press)) = self.composer.once_says() else { continue };
+                    let held = press == Press::TryFiles;
+                    let n = Notice { tone: if held { Tone::Warn } else { Tone::Plain }, icon: Some(if held { Icon::Warn } else { Icon::Clock }), words: &words, buttons: &[once_button(&press)], boxed: true };
+                    let lit = Lit::hover((self.dock_hover.as_ref() == Some(&press)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, self.said_once(r, scale), &n, lit, |r| self.said_once(r, scale));
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (press, b)));
                 }
                 Of::Warning => {
                     let words = self.composer.warning.clone().unwrap_or_default();

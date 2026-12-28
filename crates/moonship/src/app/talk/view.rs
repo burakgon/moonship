@@ -586,6 +586,9 @@ pub enum Want {
     /// A file that stayed behind in the project `root` on the computer
     /// `from`, for the chat of a Terminal (0.50).
     Bring { terminal: u32, from: String, root: String, path: String },
+    /// What was sent from the chat of a Terminal out of sight has not gone:
+    /// a file of it did not get there.
+    Stays { computer: String, terminal: u32, why: String },
 }
 
 impl Talk {

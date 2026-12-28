@@ -888,6 +888,12 @@ pub(super) fn written(scene: &str) -> Option<String> {
     Some(line.splitn(7, ' ').nth(6).unwrap_or_default().replace("\\\\", "\\"))
 }
 
+/// What the line over the field says of a message that waits for its files.
+pub(super) fn waits_for(scene: &str) -> Option<String> {
+    let line = scene.lines().find(|l| l.starts_with("talk-notice ") && l.contains(" once | "))?;
+    Some(line.split_once(" once | ")?.1.to_owned())
+}
+
 #[test]
 fn return_sends_into_the_turn_and_command_return_puts_it_in_the_queue() {
     let host = Client::new();
@@ -1602,7 +1608,7 @@ fn a_drafts_file_stays_with_it_before_the_chat_is_reached() {
     see(&mut app, "Look | files notes.txt");
     app.ask("commit here");
     press(&mut app, 0x24, 0, ["\r"; 3]);
-    see(&mut app, "\ntalk-warning 1 0 0 0 0 The files are still on their way.");
+    until(|| waits_for(&app.scene()).as_deref() == Some("Goes by itself once its file is there."));
     drop(app);
     drop(held);
     let (_, answer) = phone(&host, &id, Some(("phone-1", "From the phone")));
@@ -2219,8 +2225,8 @@ fn a_dropped_file_goes_up_and_along_with_the_message() {
 }
 
 /// A file that did not get to the chat is named, with the reason, as the
-/// message it stands beside is sent: that said the files were on their way,
-/// and would have for ever. Taken off, the message goes.
+/// message it stands beside is sent, and holds that up: it said the files
+/// were on their way, and would have for ever. Taken off, the message goes.
 #[test]
 fn a_file_that_did_not_get_there_is_named_as_its_message_is_sent() {
     use std::os::unix::fs::PermissionsExt;
@@ -2237,7 +2243,7 @@ fn a_file_that_did_not_get_there_is_named_as_its_message_is_sent() {
     app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, closed.display()));
     see(&mut app, "| files closed.txt (Could not be read)");
     press(&mut app, 0x24, 0, ["\r"; 3]);
-    see(&mut app, "\ntalk-warning 1 0 0 0 0 closed.txt did not get there: Could not be read. Take it off, or add it again.");
+    until(|| waits_for(&app.scene()).as_deref() == Some("closed.txt did not get there: Could not be read."));
     assert!(written(&app.scene()).is_some_and(|w| w.starts_with("Read this")), "{}", app.scene());
     app.click("talk-dock unfile-0");
     until(|| !app.scene().contains("closed.txt"));

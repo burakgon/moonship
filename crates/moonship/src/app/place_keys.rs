@@ -269,7 +269,7 @@ pub static PLACES: [Place; 36] = [
             row(&[RET], "Begin a line of code; behind ```, a block").when("in a block of code").return_sends(),
             row(&[k(RETURN, COMMAND)], "Send").when("in a block of code").ctrl().return_sends(),
             row(&TABS, "Set an item or a line of code in, or out").when("in a list or a block of code"),
-            row(&[ESC], "Close the menu, put back the message being edited or the one brought back"),
+            row(&[ESC], "Close the menu, keep a message that waits for its files, put back the one being edited or the one brought back"),
             row(&[ESC], "Stop the agent; what is written stays").when("while it works"),
             row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
             row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),

@@ -260,7 +260,7 @@ impl Viewer {
     }
 
     /// What an agent is called in a sentence.
-    fn sleeper_name(&self, route: &Connection, id: u32) -> String {
+    pub(super) fn sleeper_name(&self, route: &Connection, id: u32) -> String {
         let bar = if route.same(&self.connection) { self.bar.as_ref() } else { self.fleet.bar(route) };
         bar.map_or_else(|| format!("Terminal {id}"), |bar| upkeep::short(&bar.name(id)))
     }

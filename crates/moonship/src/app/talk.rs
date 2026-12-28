@@ -50,6 +50,7 @@ pub(crate) mod named;
 mod nearest;
 mod notices;
 mod now;
+mod once_ready;
 mod drafts;
 pub(crate) mod panel;
 mod parts;
@@ -497,9 +498,9 @@ impl Talks {
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
             talk.even = visible && self.even;
-            if talk.poll() {
+            if talk.poll() | talk.sends_once_ready() {
                 redraw |= visible;
-                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. })));
+                self.wants.extend(talk.wants.extract_if(.., |want| matches!(want, Want::Picture(..) | Want::CopyPicture(..) | Want::Bring { .. } | Want::Stays { .. })));
                 if let Some(open) = &mut talk.panel {
                     open.panel.state(&talk.conv.state);
                     open.panel.follows(&talk.conv);
@@ -594,7 +595,7 @@ impl Talks {
             if let Some(wait) = signing {
                 view.waker().wake_after(wait + Duration::from_millis(5));
             }
-            if !visible && signing.is_none() && talk.seen.elapsed() > REST && !talk.resting() {
+            if !visible && signing.is_none() && talk.seen.elapsed() > REST && !talk.resting() && talk.composer.once.is_none() {
                 talk.rest();
             }
         }
@@ -842,6 +843,7 @@ impl Talks {
                             (_, Some(Hit::File(path, line))) => Some(talk.tip_of_file(path, *line)),
                             (_, Some(Hit::Link(link))) => talk.tip_of_link(link),
                             (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
+                            (Some(composer::Press::TryFile(_)), _) => Some("Try Again".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with

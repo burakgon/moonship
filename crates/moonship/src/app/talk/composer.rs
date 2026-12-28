@@ -147,6 +147,9 @@ pub struct Composer {
     /// A `!` was typed into the empty field: Return runs its line in the
     /// workspace while it is one (0.29, parity).
     pub bang: bool,
+    /// Send was pressed while its files were on their way: it goes once they
+    /// are there.
+    pub(super) once: Option<super::once_ready::OnceReady>,
 }
 
 /// Whether the field's draft is on the disk.
@@ -322,6 +325,7 @@ impl Composer {
             parked_seen: 0,
             queue_open: false,
             bang: false,
+            once: None,
         };
         if let Some(kept) = &kept {
             composer.take(kept);
@@ -601,7 +605,7 @@ impl Composer {
         self.editing = None;
         self.recall = None;
         (self.menu, self.shut) = (None, None);
-        self.warning = None;
+        (self.warning, self.once) = (None, None);
     }
 
     /// The words the message goes with: its quotes as quoted blocks, then
@@ -834,6 +838,11 @@ pub enum Press {
     Filed(usize),
     /// A picture of the field, to mark up (0.29).
     MarkUp(usize),
+    /// A file that did not get there, once more on its way; every such one;
+    /// and what goes once its files are there, kept in the field.
+    TryFile(usize),
+    TryFiles,
+    DontSend,
     /// A quote over the field, taken off; pressed, for what it offers.
     Unquote(usize),
     Quoted(usize),
@@ -981,8 +990,10 @@ impl Composer {
             let tiles = attached::tiles(&self.files, card.x + px(12.), inner_y, card.width - px(24.), scale);
             let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
-            // A long paste opens, and turns back into words; a picture of
-            // this computer is marked up.
+            // One that did not get there is sent once more; a long paste
+            // opens, and turns back into words; a picture of this computer is
+            // marked up.
+            hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.failed.is_some())).map(|(n, tile)| (Press::TryFile(n), *tile)));
             hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.pasted.is_some())).map(|(n, tile)| (Press::Filed(n), *tile)));
             hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
@@ -993,6 +1004,10 @@ impl Composer {
         if editor.field.value.is_empty() && editor.field.composing.is_empty() && editor.heard.is_none() {
             // Behind the caret, not under it.
             p.text(Rect { x: field.x + px(4.), width: field.width - px(4.), height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
+        }
+        // What was sent and waits for its files stands back.
+        if self.once.is_some() {
+            p.fill(field, 0., tint(super::view::composer_face(t), 0x66));
         }
         hits.push((Press::Field, field));
         // The line under the field: "+", the model with its effort, what

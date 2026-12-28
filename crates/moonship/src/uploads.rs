@@ -80,7 +80,7 @@ fn named_in(all: &Path, words: &str) -> (String, Vec<PathBuf>) {
     if files.is_empty() { (left, files) } else { (left.trim().to_owned(), files) }
 }
 
-fn io(e: std::io::Error) -> String {
+pub(crate) fn io(e: std::io::Error) -> String {
     format!("The file could not be kept: {e}.")
 }
 

@@ -3,7 +3,7 @@
 //! sends knows whether it stands in one of them.
 use super::send_key::set;
 use super::starting::{new_card, orbit, words};
-use super::talking::{COMMAND, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, written};
+use super::talking::{COMMAND, SHIFT, answer_of, approval, composer, open, play, press, takes_a_yes, waits_for, written};
 use super::*;
 
 const RETURN: u16 = 0x24;
@@ -243,4 +243,54 @@ fn a_slash_lists_every_command_and_names_a_skill_within_a_message() {
     until(|| access(&mut app).contains(" | plan on"));
     enter(&mut app, 0);
     until(|| said_so(&host, &id, "Then write them with /release-notes "));
+}
+
+/// Every folder conversations are kept in, of those below `folder`.
+fn chats_in(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let below = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir() && !path.is_symlink());
+    below.flat_map(|path| if path.ends_with("chats") { vec![path] } else { chats_in(&path) }).collect()
+}
+
+/// Send goes for a message whose file is not there yet: a disk that takes it
+/// no more says so over the field, the message stays, and once the file is
+/// tried again and gets there the message goes by itself.
+#[test]
+fn a_message_goes_by_itself_once_its_file_got_there_after_all() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    let id = play(&host, RESTS);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i1 ");
+    let file = host.0.join("numbers.txt");
+    std::fs::write(&file, "1\n2\n3\n").unwrap();
+    let chats = chats_in(&host.0);
+    assert!(!chats.is_empty());
+    /// Given back whatever comes of the test, so that its folder can go.
+    struct Shut(Vec<std::path::PathBuf>);
+    impl Shut {
+        fn to(&self, mode: u32) {
+            self.0.iter().for_each(|folder| std::fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap());
+        }
+    }
+    impl Drop for Shut {
+        fn drop(&mut self) {
+            self.to(0o700);
+        }
+    }
+    let shut = Shut(chats);
+    shut.to(0o500);
+    app.ask("commit Add these up");
+    let pane: Vec<i32> = app.scene().lines().find(|line| line.starts_with("talk-composer ")).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
+    app.ask(&format!("drop {} {}\tfile:{}", pane[0] + 20, pane[1] + 10, file.display()));
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-composer ") && line.contains(" | files numbers.txt (The file could not be kept")));
+    enter(&mut app, 0);
+    until(|| waits_for(&app.scene()).is_some_and(|words| words.starts_with("numbers.txt did not get there: The file could not be kept")));
+    // Not with the file missing, and nothing is gone from the field.
+    assert!(!said_so(&host, &id, "Add these up"));
+    assert_eq!(written(&app.scene()).as_deref().map(|words| words.starts_with("Add these up")), Some(true));
+    shut.to(0o700);
+    app.click("talk-dock try-file-0");
+    until(|| said_so(&host, &id, "Add these up"));
+    until(|| composer(&mut app).is_empty() && waits_for(&app.scene()).is_none());
 }

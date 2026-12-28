@@ -97,6 +97,7 @@ mod parts;
 mod apart;
 mod roads;
 mod onward;
+mod sending;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -2202,6 +2203,7 @@ impl Viewer {
                 super::talk::Want::Turn(id, folder) => self.turn_into_project(view, id, Some(folder)),
                 super::talk::Want::Run(id, command) => self.put_in_terminal(view, id, command),
                 super::talk::Want::Bring { terminal, from, root, path } => self.bring_file(view, terminal, &from, root, path),
+                super::talk::Want::Stays { computer, terminal, why } => self.message_stays(view, &computer, terminal, &why),
             }
         }
     }

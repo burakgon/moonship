@@ -355,7 +355,6 @@ impl Talk {
     pub fn paint_writing(&mut self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme) -> Option<Rect> {
         let fresh = self.fresh(f64::from(frame.feed.height) / frame.scale);
         let empty = self.composer.empty();
-        let files_ready = self.composer.files.iter().all(File::ready);
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
         // One's own answer to the question over the field, in the field,
         // while nothing of the field's own stands there.
@@ -397,7 +396,7 @@ impl Talk {
         let shown = Shown {
             thumbs,
             fresh,
-            can_send: !own && !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
+            can_send: !own && !empty && self.composer.once.is_none() && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
             stop: self.stops() && self.can("stop"),
             // It turns until the agent has stopped; once it can be ended
             // instead, a press counts again.
@@ -552,6 +551,9 @@ impl Talk {
                 Press::Unfile(n) => format!("unfile-{n}"),
                 Press::Filed(n) => format!("file-{n}"),
                 Press::MarkUp(n) => format!("mark-up-{n}"),
+                Press::TryFile(n) => format!("try-file-{n}"),
+                Press::TryFiles => "try-files".to_owned(),
+                Press::DontSend => "dont-send".to_owned(),
                 Press::Unquote(n) => format!("unquote-{n}"),
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
@@ -845,7 +847,7 @@ impl Talk {
     }
 
     /// Tells the chat's program that file `at` of the field comes.
-    fn say_file(&mut self, at: usize) {
+    pub(super) fn say_file(&mut self, at: usize) {
         let Some(file) = self.composer.files.get(at) else { return };
         let key = self.ask(J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes));
         if let Some(file) = self.composer.files.get_mut(at) {
@@ -981,11 +983,7 @@ impl Talk {
             return false;
         }
         if !self.composer.files.iter().all(File::ready) {
-            // One that did not get there never will: waiting is for others.
-            self.composer.warning = Some(match self.composer.files.iter().find_map(|file| Some((file.shown(), file.failed.as_ref()?))) {
-                Some((name, why)) => format!("{name} did not get there: {}. Take it off, or add it again.", why.trim_end_matches('.')),
-                None => "The files are still on their way.".into(),
-            });
+            self.composer.goes_once_ready(after);
             return false;
         }
         let text = self.composer.message();
@@ -1525,7 +1523,7 @@ impl Talk {
                     // One that closed something does not stop the agent, nor
                     // does the next right behind it, or it held down.
                     let closed = self.closed.replace(Instant::now());
-                    if self.composer.shut_menu() {
+                    if self.composer.shut_menu() || self.composer.once.take().is_some() {
                     } else if self.composer.drag.take().is_some() {
                         // The waiting message stays where it was.
                         self.dock_pressed = None;
@@ -2323,6 +2321,9 @@ impl Talk {
                 }
             }
             Press::MarkUp(n) => self.mark_up_file(n),
+            Press::TryFile(n) => self.try_file(n),
+            Press::TryFiles => self.try_files(),
+            Press::DontSend => self.composer.once = None,
             Press::Filed(n) => {
                 let Some(file) = self.composer.files.get(n) else { return };
                 let lines = chips::file_menu(file, n);
