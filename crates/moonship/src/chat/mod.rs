@@ -81,7 +81,7 @@ pub(crate) mod outline;
 /// What the Core tells the program that keeps the files of agents at work in
 /// Terminals, and whether such work was left without an end.
 pub(crate) use kept::beside::{Told as AtWork, left_open};
-mod unseen;
+pub mod unseen;
 mod unsent;
 pub(crate) mod visuals;
 mod went;

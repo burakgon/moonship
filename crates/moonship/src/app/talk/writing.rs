@@ -1831,7 +1831,17 @@ impl Talk {
             return;
         }
         let told = super::pills::Talked::told_on(text, self.route.name());
-        let text = told.as_deref().unwrap_or(text);
+        // What nobody sees in it never comes in, and the person hears of it
+        // while they still know where the words are from.
+        let (text, unseen) = crate::chat::unseen::without(told.as_deref().unwrap_or(text));
+        self.paste_seen(&text);
+        if unseen > 0 {
+            let what = if unseen > 1 { format!("{unseen} characters nobody sees were") } else { "A character nobody sees was".to_owned() };
+            self.composer.warning = Some(format!("{what} left out of what you pasted."));
+        }
+    }
+
+    fn paste_seen(&mut self, text: &str) {
         if !self.helper() && !self.writes_apart() && !self.composer.editor.in_code() && self.line_written().is_none() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
