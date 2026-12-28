@@ -639,12 +639,12 @@ pub fn usage(params: &J) -> Option<J> {
     (fresh + cached + written > 0.).then(|| J::obj().with("input", fresh).with("cached", cached).with("output", written))
 }
 
-/// How a turn ended, and why it failed.
-pub fn ended(turn: &J) -> (&'static str, Option<String>) {
+/// How a turn ended.
+pub fn ended(turn: &J) -> &'static str {
     match turn.str("status") {
-        Some("completed") => ("done", None),
-        Some("interrupted") => ("stopped", None),
-        _ => ("failed", Some(turn.get("error").and_then(|e| e.str("message")).unwrap_or("The turn failed.").to_owned())),
+        Some("completed") => "done",
+        Some("interrupted") => "stopped",
+        _ => "failed",
     }
 }
 

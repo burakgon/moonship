@@ -16,6 +16,7 @@ pub(super) use parity::context;
 use super::process::Process;
 use super::{Driver, Event, Message, plan_text};
 use crate::agents::folders::{self, Folders};
+use crate::chat::failed::{self, Failed, Kind, Limit};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use std::collections::HashMap;
@@ -121,9 +122,9 @@ pub struct Claude {
     working: bool,
     stopping: bool,
     result: bool,
-    /// This turn said its plan is used up: its result, which says it too,
-    /// says it not twice.
-    limit_said: bool,
+    /// Why this turn failed is told: its result, which says it too, says it
+    /// not twice.
+    told_why: bool,
     /// It asks its servers again for an answer that did not come.
     retries: bool,
     /// Claude said it runs since this turn's message went: an idle before
@@ -166,7 +167,8 @@ pub struct Claude {
     begun: bool,
     /// Begin under the session's id however Claude's files look.
     fresh: bool,
-    limit_until: Option<f64>,
+    /// Its plan's limit, while Claude says it is reached.
+    limited: Option<Limit>,
     /// The agent of the Terminal this chat took over from, to be gone first.
     after: Option<crate::sys::Pid>,
     /// Since when a message waited for it.
@@ -267,8 +269,8 @@ impl Claude {
             tried_resume: false,
             begun: false,
             fresh: false,
-            limit_until: None,
-            limit_said: false,
+            limited: None,
+            told_why: false,
             retries: false,
             after: None,
             after_since: None,
@@ -1146,9 +1148,8 @@ impl Claude {
         // A frame with a parent belongs inside the step of that parent, for
         // as long as the process lives, whatever came back for it.
         let inside = frame.str("parent_tool_use_id").filter(|p| !p.is_empty()).map(str::to_owned);
-        if let Some(error) = frame.str("error").filter(|_| inside.is_none()) {
-            let text: String = message.arr("content").iter().filter_map(|b| b.str("text")).collect::<Vec<_>>().join("\n");
-            return self.failure(error, &text);
+        if frame.str("error").is_some_and(|error| !error.is_empty()) && inside.is_none() {
+            return self.failure(frame);
         }
         if inside.is_none() {
             self.tries_no_more();
@@ -1359,22 +1360,7 @@ impl Claude {
         if self.stopping || frame.str("terminal_reason") == Some("aborted_streaming") {
             return self.end("stopped");
         }
-        let status = frame.num("api_error_status");
-        let text = frame.str("result").unwrap_or_default().to_owned();
-        match status {
-            Some(429.0) => self.failure("rate_limit", &text),
-            Some(529.0) => self.note("bad", "Claude is overloaded right now. Try again in a moment.", None),
-            _ => {
-                let mut words = String::from("The turn failed");
-                if let Some(status) = status {
-                    words += &format!(" (the API answered {status})");
-                }
-                if !text.trim().is_empty() {
-                    words += &format!(": {}", text.trim());
-                }
-                self.note("bad", &format!("{words}."), None);
-            }
-        }
+        self.failure(frame);
         self.end("failed");
     }
 
@@ -1417,60 +1403,49 @@ impl Claude {
         true
     }
 
-    fn failure(&mut self, error: &str, text: &str) {
-        match error {
-            "rate_limit" => {
-                // Its plan stops this turn: the chat may go on at the reset.
-                self.events.push(Event::State(J::obj().with("usedUp", true)));
-                if std::mem::replace(&mut self.limit_said, true) {
-                    return;
-                }
-                let until = self.limit_until;
-                let words = match until {
-                    Some(until) => format!("Your usage limit is used up until {}.", clock(until)),
-                    None => "Your usage limit is used up.".to_owned(),
-                };
-                let action = until.map(|until| format!("Go On at {}", clock(until)));
-                self.note("warn", &words, action.as_deref().map(|name| ("continue-at-reset", name)));
-            }
-            "authentication_failed" => {
-                self.note("bad", "Claude Code is not signed in on this computer.", Some(("signin", "Sign In in Terminal")));
-                self.events.push(Event::State(J::obj().with("signin", true)));
-            }
-            _ => {
-                let text = if text.trim().is_empty() { format!("Claude Code reported {error}.") } else { text.trim().to_owned() };
-                self.note("bad", &text, None);
-            }
+    /// Why the turn that runs failed, told once: the assistant's line says
+    /// it first, the result once more.
+    fn failure(&mut self, line: &J) {
+        if std::mem::replace(&mut self.told_why, true) {
+            return;
         }
+        let mut failed = failed::claude(line);
+        // A Claude Code of before tells its plan's limit in a line of its
+        // own alone, and here no more than that it was asked too much.
+        let too_much = line.get("api_error_type").is_none() && (line.str("error") == Some("rate_limit") || failed.status == Some(429.0));
+        if let Some(limit) = self.limited.as_ref().filter(|limit| too_much && limit.until.is_none_or(|until| until > js::now_ms())) {
+            failed = Failed::limit(limit).answered(failed.status);
+        }
+        match failed.kind {
+            // The chat may go on at the reset.
+            Kind::Limit => {
+                let limit = failed::limit_in(line).or_else(|| self.limited.clone());
+                self.reached(limit);
+                self.events.push(Event::State(J::obj().with("usedUp", true)));
+            }
+            Kind::SignIn => self.events.push(Event::State(J::obj().with("signin", true))),
+            _ => {}
+        }
+        self.notes += 1;
+        let id = format!("note-{}-{}", self.notes, &crate::chat::journal_id()[..8]);
+        self.events.push(Event::Set(failed.on(J::obj().with("id", id))));
     }
 
+    /// Claude tells of its plan: reached, or not.
     fn limit(&mut self, frame: &J) {
         let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
-        const HOUR: f64 = 3_600_000.0;
-        let (name, span) = match info.str("rateLimitType") {
-            Some("five_hour") => ("5-hour limit", Some(5.0 * HOUR)),
-            Some("seven_day") => ("weekly limit", Some(168.0 * HOUR)),
-            Some("seven_day_opus") => ("weekly Opus limit", Some(168.0 * HOUR)),
-            Some("seven_day_sonnet") => ("weekly Sonnet limit", Some(168.0 * HOUR)),
-            _ => ("usage limit", None),
-        };
-        match info.str("status") {
-            Some("allowed" | "allowed_warning") | None => {
-                if self.limit_until.take().is_some() {
-                    self.events.push(Event::State(J::obj().with("limit", J::Null)));
-                }
-            }
-            Some(_) => {
-                if let Some(resets) = info.num("resetsAt") {
-                    self.limit_until = Some(resets * 1000.0);
-                    let mut limit = J::obj().with("until", resets * 1000.0).with("name", name);
-                    if let Some(span) = span {
-                        limit.set("span", span);
-                    }
-                    self.events.push(Event::State(J::obj().with("limit", limit)));
-                }
-            }
+        let over = !matches!(info.str("status"), Some("allowed" | "allowed_warning") | None);
+        self.reached(over.then(|| Limit::claude(&info)).flatten());
+    }
+
+    /// Its plan's limit is this one, or none: told the chat as it changes.
+    fn reached(&mut self, limit: Option<Limit>) {
+        let state = |limit: &Option<Limit>| limit.as_ref().and_then(Limit::state);
+        let (was, is) = (state(&self.limited), state(&limit));
+        if was != is {
+            self.events.push(Event::State(J::obj().with("limit", is.unwrap_or(J::Null))));
         }
+        self.limited = limit;
     }
 
     /// A message Claude kept for later starts once the turn it was sent
@@ -1527,7 +1502,7 @@ impl Claude {
         self.stopping = false;
         self.result = false;
         self.own = false;
-        self.limit_said = false;
+        self.told_why = false;
         let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
         for id in open {
             let Some(tool) = self.tools.remove(&id) else { continue };
@@ -2963,24 +2938,6 @@ fn thousands(n: f64) -> String {
         out.push(c);
     }
     out
-}
-
-/// A time as this computer's clock shows it: 18:00.
-fn clock(ms: f64) -> String {
-    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    let offset = *OFFSET.get_or_init(|| {
-        let out = std::process::Command::new("date").arg("+%z").output().ok();
-        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
-        let sign = if text.starts_with('-') { -1 } else { 1 };
-        let digits = text.trim_start_matches(['+', '-']);
-        match (digits.get(..2).and_then(|h| h.parse::<i64>().ok()), digits.get(2..4).and_then(|m| m.parse::<i64>().ok())) {
-            (Some(h), Some(m)) => sign * (h * 3600 + m * 60),
-            _ => 0,
-        }
-    });
-    let seconds = (ms / 1000.0) as i64 + offset;
-    let day = seconds.rem_euclid(86_400);
-    format!("{:02}:{:02}", day / 3600, day / 60 % 60)
 }
 
 #[cfg(test)]

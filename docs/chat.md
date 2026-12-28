@@ -913,6 +913,20 @@ has no `turn`; a message sent into a running turn has it.
             `carry-on`, "Continue" (0.49), which sends the agent a message to go on where it left off; where the
             conversation is too long to be sent again, `compact`. A turn cut off with no word of why gets a note
             `"of":"cut-off"` that has it. Both are taken away again as soon as anything is said.
+            **Why a turn failed** (0.51): its note has
+            `"failure":{"kind":"signin|limit|credit|busy|network|model|long|refused|server|access|files|other","status"?:529,
+            "until"?:MS,"name"?:"5-hour limit"}`. `text` is one plain sentence, `more` the agent's own words where they say
+            more, without keys, passwords and what an address was asked with. `signin`: not signed in, or no longer. `limit`: its
+            plan is used up until `until`, as `usedUp` and `limit` tell; the only one whose `tone` is `warn`. `credit`: only
+            money helps. `busy`: its service takes no more just now. `network`: nothing answered, or the answer broke off.
+            `model`: it is not there, or not for this account. `long`: more than one request may hold. `refused`: the service or
+            the model turned this request down. `access`: this account or its key may not do that. `files`: this computer keeps
+            something shut. `actions` are what helps, the most useful first: `carry-on` and `compact` as above, and `go-on`,
+            the same as `{"do":"go-on","at":"reset"}` (in `action` as `continue-at-reset`), are the program's; a client does the
+            others itself: `sign-in`, `other-account` (Continue with Another Agent…, the other profiles of the same agent first),
+            `other-model` (opens this chat's list of models) and `terminal` (Show Terminal). One of before 0.51 that sends such a
+            press is answered with what to do instead. All of them are taken away as soon as anything is said, and `failure`
+            stays. That a plan is used up is never read from an agent's prose.
             `"of":"cold"` (0.49): Claude's conversation holds 200,000 tokens or more and was quiet for an hour, so that
             nothing of it is kept at hand: the action `compact`, "Compact First". Taken away as the others.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it

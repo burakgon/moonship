@@ -25,6 +25,7 @@ use super::process::Process;
 use super::{Driver, Event, Message, dialect};
 use crate::agents::Agent;
 use crate::agents::folders::{self, Folders};
+use crate::chat::failed::{self, Failed, Kind, Limit};
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -281,7 +282,15 @@ impl Acp {
     /// Not signed in: what to do, in its own Terminal, since a chat of an
     /// ACP agent has no Terminal form to sign in from.
     fn signed_out(&mut self) {
-        self.note("bad", &format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name()));
+        let words = format!("{} is not signed in on this computer. Sign in with {} in a Terminal, then send again.", self.title(), self.who.name());
+        self.failure(&Failed::new(Kind::SignIn, words));
+    }
+
+    /// Why a turn failed.
+    fn failure(&mut self, failed: &Failed) {
+        self.notes += 1;
+        let id = format!("note-{}-{}", self.nonce, self.notes);
+        self.events.push(Event::Set(failed.on(J::obj().with("id", id))));
     }
 
     /// An id no other item has.
@@ -582,12 +591,14 @@ impl Acp {
                     } else if dialect::limited(agent, &refusal) {
                         // Its provider's limit stops this turn: the chat waits for it (0.29).
                         self.events.push(Event::State(J::obj().with("usedUp", true)));
-                        self.note("bad", &format!("{} reached a usage limit of its model's provider: {error}", self.title()));
+                        self.failure(&Failed::limit(&Limit::default()).saying(&error));
                     } else {
-                        self.note("bad", &error);
+                        let failed = failed::by_status(self.title(), None, dialect::status(agent, &refusal), &error);
+                        self.failure(&failed);
                     }
                 } else if how == "failed" {
-                    self.note("bad", reason(result.str("stopReason").unwrap_or_default()));
+                    let why = reason(result.str("stopReason").unwrap_or_default(), self.title());
+                    self.failure(&why);
                 }
                 // An answer to the prompt says it was read; an error, not.
                 if answered {
@@ -990,12 +1001,12 @@ impl Acp {
 }
 
 /// Why an agent stopped, by the protocol's word for it.
-fn reason(why: &str) -> &'static str {
+fn reason(why: &str, agent: &str) -> Failed {
     match why {
-        "max_tokens" => "It ran out of room for its answer.",
-        "max_turn_requests" => "It took as many steps as it may.",
-        "refusal" => "It refused.",
-        _ => "The turn failed.",
+        "max_tokens" => Failed::new(Kind::Other, "The answer reached the greatest length it may have."),
+        "max_turn_requests" => Failed::new(Kind::Other, "The turn reached the greatest number of steps it may have."),
+        "refusal" => Failed::new(Kind::Refused, "The model turned this request down."),
+        _ => Failed::new(Kind::Other, format!("{agent} could not finish this turn.")),
     }
 }
 

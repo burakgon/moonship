@@ -164,7 +164,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(compacted.contains(r#""phase":"compacting""#), "{compacted}");
     turn(&mut client, "done");
     send(&mut client, "fail now");
-    assert!(turn(&mut client, "failed").contains(r#""tone":"bad","text":"The model is at capacity.""#));
+    assert!(turn(&mut client, "failed").contains(r#""tone":"bad","text":"Codex could not finish this turn: The model is at capacity.","failure":{"kind":"other"}"#));
     // A picture goes by where it is, and one it looked at comes back.
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x04\0\0\0\x02\x08\x02\0\0\0";
     let file = field(&client.ask(&format!(r#"{{"do":"file","name":"shot.png","type":"image/png","bytes":{}}}"#, png.len())), "file").unwrap();

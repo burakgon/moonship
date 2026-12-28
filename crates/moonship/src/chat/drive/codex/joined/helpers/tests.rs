@@ -119,7 +119,7 @@ fn one_that_names_its_turn_here_is_known_before_its_step_is_and_so_is_one_told_b
     ended(&mut j, "K", "T2", "failed");
     // That one was heard from is a step of its own, which nobody works on.
     item(&mut j, "root", "T1", r#"{"type":"subAgentActivity","id":"b","kind":"completed","agentThreadId":"K","agentPath":"/root/survey"}"#);
-    assert_eq!(said(&mut j), ["a Asked a sub-agent survey failed 4000 The model is at capacity. +background", "b Heard from a sub-agent survey done"]);
+    assert_eq!(said(&mut j), ["a Asked a sub-agent survey failed 4000 Codex could not finish this turn: The model is at capacity. +background", "b Heard from a sub-agent survey done"]);
     // Another conversation of the server's is none of this one's.
     began(&mut j, "X", "T9", Some("T8"));
     assert!(!j.helped());

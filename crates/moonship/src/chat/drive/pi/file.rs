@@ -8,6 +8,7 @@
 //! where the conversation ends. Gone back in, it grows another branch, and
 //! only what is on the way to its end is said in it.
 
+use crate::chat::failed::{self, Failed, Kind};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
 use std::collections::{HashMap, HashSet};
@@ -259,7 +260,7 @@ impl Said {
                 match message.str("stopReason").unwrap_or_default() {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
-                        let note = J::obj().with("id", format!("r-{id}-error")).with("kind", "note").with("tone", "bad").with("text", failed(said, message.str("provider")));
+                        let note = failed(said, message.str("provider")).on(J::obj().with("id", format!("r-{id}-error")));
                         let note = self.in_turn(note);
                         self.items.push(note);
                         self.end = Some("failed");
@@ -349,16 +350,20 @@ pub fn words(content: Option<&J>) -> String {
     }
 }
 
-/// A failure as Pi tells it, with what to do where it is a sign-in; a
-/// provider's answer in it as the provider's own sentence.
-pub fn failed(said: &str, provider: Option<&str>) -> String {
-    if !signed_out(said) {
-        return sentence(said, provider);
+/// A failure as Pi tells it: what kind it is by the status its provider put
+/// at the head of its answer, with the sentence in that.
+pub fn failed(said: &str, provider: Option<&str>) -> Failed {
+    if signed_out(said) {
+        // Pi's own words name its /login and where its documents are: the
+        // first paragraph says what happened.
+        let first = said.split("\n\n").next().unwrap_or(said).trim();
+        let to = provider.map_or("the provider of this model", name_of);
+        return Failed::new(Kind::SignIn, format!("Pi is not signed in to {to}.")).saying(&sentence(first, None));
     }
-    // Pi's own words name its /login and where its documents are: the
-    // first paragraph says what happened, the chat says what to do.
-    let first = said.split("\n\n").next().unwrap_or(said).trim();
-    format!("{}\nSign in with pi in a Terminal (/login), then send again.", sentence(first, provider))
+    // Its provider's own code for one whose credit is used up, which comes
+    // with the status of one that asks too often.
+    let status = if said.contains(r#""insufficient_quota""#) { Some(402.0) } else { http_status(said).map(f64::from) };
+    failed::by_status("Pi", provider.map(name_of), status, &sentence(said, None))
 }
 
 /// What a person reads of a failure: Pi passes on a provider's answer as
@@ -925,24 +930,42 @@ mod tests {
         ] {
             assert_eq!(signed_out(said), out, "{said}");
         }
-        assert_eq!(failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs", None), "No API key found for the selected model.\nSign in with pi in a Terminal (/login), then send again.");
+        let out = failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs", None);
+        assert_eq!((out.kind, out.text.as_str(), out.more.as_deref()), (Kind::SignIn, "Pi is not signed in to the provider of this model.", Some("No API key found for the selected model.")));
+        assert_eq!(failed("401 Unauthorized", Some("openai-codex")).text, "Pi is not signed in to OpenAI.");
+    }
+
+    #[test]
+    fn a_failure_is_told_by_the_status_its_provider_answered() {
+        let quota = r#"429: {"message":"You exceeded your current quota.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}"#;
+        for (said, provider, kind, text, more) in [
+            (quota, Some("openai"), Kind::Credit, "This account has no credit left.", Some("You exceeded your current quota.")),
+            (r#"429: {"message":"Slow down"}"#, Some("openai"), Kind::Busy, "OpenAI’s service takes no more requests at the moment.", Some("Slow down")),
+            (r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, None, Kind::Busy, "The model’s service takes no more requests at the moment.", Some("Overloaded")),
+            (r#"503: {"message":"Down"}"#, Some("xai"), Kind::Server, "xAI’s service failed (503).", Some("Down")),
+            (r#"400 {"error":"bad"}"#, Some("lab"), Kind::Refused, "lab’s service refused this request: bad.", None),
+            ("The network is down.", Some("openai"), Kind::Other, "Pi could not finish this turn: The network is down.", None),
+        ] {
+            let told = failed(said, provider);
+            assert_eq!((told.kind, told.text.as_str(), told.more.as_deref()), (kind, text, more), "{said}");
+        }
     }
 
     #[test]
     fn a_providers_answer_is_its_own_sentence_never_its_json() {
         let quota = r#"429: {"message":"You exceeded your current quota, please check your plan and billing\ndetails.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}"#;
-        assert_eq!(failed(quota, Some("openai")), "OpenAI: You exceeded your current quota, please check your plan and billing details.");
-        assert_eq!(failed(r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, None), "Overloaded");
-        assert_eq!(failed(r#"400 {"error":"bad"}"#, Some("lab")), "lab: bad");
-        assert_eq!(failed(r#"500: {"code":7}"#, None), "It refused the request.");
-        assert_eq!(failed(r#"429: {"message":"Cut short, as it came"#, None), "Cut short, as it came");
-        assert_eq!(failed("The network is down.", Some("openai")), "The network is down.");
+        assert_eq!(sentence(quota, Some("openai")), "OpenAI: You exceeded your current quota, please check your plan and billing details.");
+        assert_eq!(sentence(r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, None), "Overloaded");
+        assert_eq!(sentence(r#"400 {"error":"bad"}"#, Some("lab")), "lab: bad");
+        assert_eq!(sentence(r#"500: {"code":7}"#, None), "It refused the request.");
+        assert_eq!(sentence(r#"429: {"message":"Cut short, as it came"#, None), "Cut short, as it came");
+        assert_eq!(sentence("The network is down.", Some("openai")), "The network is down.");
         // Braces in plain words are words: nothing is cut.
         for plain in ["Could not read {config}: no such file", "Use {} here", "Expected {a} or {b", r#"Unknown option {"x": 1} in the line"#] {
-            assert_eq!(failed(plain, Some("openai")), plain);
+            assert_eq!(sentence(plain, Some("openai")), plain);
         }
-        assert_eq!(failed(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
-        assert_eq!(failed(r#"Provider failed: {"code":7}"#, None), "Provider failed");
+        assert_eq!(sentence(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
+        assert_eq!(sentence(r#"Provider failed: {"code":7}"#, None), "Provider failed");
     }
 
     #[test]
@@ -1034,7 +1057,7 @@ mod tests {
         assert_eq!(items[0].str("text"), Some("Fix the list ğüşiöç"));
         assert_eq!((items[5].str("state"), items[5].str("out"), items[5].str("short")), (Some("done"), Some("a\nb"), Some("ls")));
         assert_eq!((items[7].str("end"), items[7].num("ms")), (Some("done"), Some(3000.0)));
-        assert!(items[10].str("text").is_some_and(|t| t.contains("Sign in with pi")));
+        assert_eq!(items[10].get("failure").and_then(|failure| failure.str("kind")), Some("signin"));
         assert_eq!(items[11].str("end"), Some("failed"));
         assert_eq!((said.model.as_deref(), said.title.as_deref()), (Some("anthropic/claude-sonnet-4"), Some("List fix")));
     }

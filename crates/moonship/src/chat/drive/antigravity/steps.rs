@@ -5,6 +5,7 @@
 use crate::chat::diff;
 use crate::chat::drive::claude::{iso_ms, shown_path};
 use crate::chat::drive::{line, short, step as shown};
+use crate::chat::failed::{Failed, Kind};
 use crate::chat::js::J;
 use crate::chat::ran::{ENDED, HERE};
 use crate::chat::{path_of, pictures};
@@ -318,13 +319,10 @@ fn trouble(step: &J) -> Option<J> {
     let told = of(step, "errorMessage");
     let why = of(told, "error");
     let words = ["userErrorMessage", "shortError"].iter().find_map(|key| why.str(key).filter(|words| !words.is_empty()))?;
-    told.flag("shouldShowUser").then(|| {
-        let note = J::obj().with("kind", "note").with("tone", "bad").with("text", words);
-        match why.str("fullError").filter(|full| !full.is_empty() && *full != words) {
-            Some(full) => note.with("more", full),
-            None => note,
-        }
-    })
+    // Antigravity writes a sentence for the person, and what went wrong
+    // underneath apart from it.
+    let failed = || Failed::new(Kind::Other, crate::chat::failed::quoted(words)).saying(why.str("fullError").unwrap_or_default());
+    told.flag("shouldShowUser").then(|| failed().on(J::obj()))
 }
 
 /// The chat's items for one of Antigravity's steps, which is called `id`

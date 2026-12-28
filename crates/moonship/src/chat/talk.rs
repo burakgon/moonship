@@ -1287,6 +1287,11 @@ impl Talk {
                     item.set("state", "gone");
                     true
                 }
+                // It failed on the way and came to its end all the same:
+                // nothing is left to mend.
+                Some("note") if item.get("failure").is_some() && !matches!(end, "failed" | "unknown") => {
+                    item.remove("actions").is_some() | item.remove("action").is_some()
+                }
                 // A turn that ended by itself leaves the agent what it was
                 // given meanwhile: it may read it next. Any other end may
                 // have lost it.
@@ -2326,10 +2331,13 @@ impl Talk {
                 "file" => self.file(request),
                 "part" => self.part(request),
                 "go-on" => self.go_on(request),
-                "act" if request.str("action") == Some("continue-at-reset") => self.go_on(&J::obj()),
-                "act" => match request.str("id").and_then(|id| self.item(id)) {
-                    Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
-                    None => Err("There is no such item.".into()),
+                "act" if matches!(request.str("action"), Some(super::failed::AT_RESET | super::failed::GO_ON)) => self.go_on(&J::obj()),
+                "act" => match (request.str("id").and_then(|id| self.item(id)), request.str("action").unwrap_or_default()) {
+                    (Some(item), action) => match super::failed::pressed(action, self.head.str("agent").unwrap_or_default()) {
+                        Some(instead) => Err(instead),
+                        None => driver.act(&item, action).map(|()| J::obj()),
+                    },
+                    (None, _) => Err("There is no such item.".into()),
                 },
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),

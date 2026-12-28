@@ -193,6 +193,17 @@ pub fn signed_out(agent: &str, error: &J) -> bool {
     }
 }
 
+/// What the model's provider answered, where a refusal tells it: Gemini by
+/// its code, OpenCode in its data, both as an HTTP status.
+pub fn status(agent: &str, error: &J) -> Option<f64> {
+    let told = match agent {
+        "gemini" => error.num("code"),
+        "opencode" => error.get("data").and_then(|data| data.num("status")),
+        _ => None,
+    };
+    told.filter(|status| (100.0..600.0).contains(status))
+}
+
 /// Whether a refusal is a usage or rate limit of the model's provider:
 /// Gemini's 429 (gemini-dialect.ts), OpenCode's `provider.quota` and
 /// `provider.rate-limit` (opencode-dialect.ts `promptFailure`).

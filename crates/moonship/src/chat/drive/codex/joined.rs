@@ -23,6 +23,7 @@ use crate::chat::drive::join::{AGAIN, AWAY, Elsewhere, JOIN, NEWEST, Outbox, Rea
 use crate::chat::drive::socket::Socket;
 use crate::chat::drive::watch::{Told, Watch};
 use crate::chat::drive::{Driver, Event, Message, open};
+use crate::chat::failed::{self, Limit};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use crate::codex::apart::Apart;
@@ -880,9 +881,20 @@ impl Joined {
 
     fn note(&mut self, id: &str, tone: &str, text: &str) {
         let note = J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text);
-        // One in the secondary ink, as a plan used up, stands in sight after
-        // its turn rather than in its fold, which keeps only what failed.
+        // One in the secondary ink stands in sight after its turn rather than
+        // in its fold, which keeps only what failed.
         self.set(if tone == "plain" { note.with("turn", J::Null) } else { note });
+    }
+
+    /// Why turn `id` failed, of what Codex told of it. A plan used up stands
+    /// in sight after its turn: it waits for the reset, and has not failed.
+    fn failure(&self, id: &str, turn: &J) -> J {
+        let limit = crate::usage::codex::stopped_by_plan(turn).then(|| {
+            let told = |key: &str| self.limit.as_ref().and_then(|limit| limit.num(key));
+            Limit { until: told("until"), span: told("span"), ..Limit::default() }
+        });
+        let note = failed::codex(turn.get("error").unwrap_or(&J::Null), limit.as_ref()).on(J::obj().with("id", format!("note-{id}")));
+        if limit.is_some() { note.with("turn", J::Null) } else { note }
     }
 
     fn set(&mut self, item: J) {
@@ -892,7 +904,7 @@ impl Joined {
     /// Tells what was said until now, from its `entries`, the last first.
     fn history(&mut self, turns: &[J], entries: Vec<J>) {
         let turns: HashMap<&str, &J> = turns.iter().filter_map(|turn| Some((turn.str("id")?, turn))).collect();
-        let mut failed: Option<(String, String, &'static str)> = None;
+        let mut failed: Option<J> = None;
         // What goes on in the background past its turn.
         let behind = entries.iter().any(|e| e.get("item").is_some_and(|i| i.str("status") == Some("inProgress")));
         let behind: Vec<String> = match behind {
@@ -917,24 +929,28 @@ impl Joined {
                 continue;
             }
             if self.turn.as_ref().is_none_or(|turn| turn.id != id) {
-                if let Some((turn, why, tone)) = failed.take() {
-                    self.note(&turn, tone, &why);
+                if let Some(why) = failed.take() {
+                    self.set(why);
                 }
                 let turn = turns.get(id).copied().cloned().unwrap_or_default();
                 let runs = self.active && turn.str("status") == Some("inProgress");
                 let began = item.num("startedAtMs").or_else(|| entry.num("startedAtMs")).or_else(|| Some(turn.num("startedAt")? * 1000.0)).unwrap_or_else(js::now_ms);
                 let mut how = None;
                 if !runs {
-                    let (end, why) = match items::ended(&turn) {
+                    let end = match items::ended(&turn) {
+                        _ if turn.str("status").is_none_or(|s| s == "inProgress") => "unknown",
                         // Nobody stopped one that ran when the server went:
                         // Codex keeps no end for it.
-                        ("stopped", _) if turn.num("completedAt").is_none() => ("failed", Some(CUT.to_owned())),
-                        ended => ended,
+                        "stopped" if turn.num("completedAt").is_none() => {
+                            failed = Some(J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", "bad").with("text", CUT));
+                            "failed"
+                        }
+                        "failed" => {
+                            failed = Some(self.failure(id, &turn));
+                            "failed"
+                        }
+                        end => end,
                     };
-                    let end = if turn.str("status").is_none_or(|s| s == "inProgress") { "unknown" } else { end };
-                    // Stopped by its plan, it waits for the reset: no failure.
-                    let tone = if crate::usage::codex::stopped_by_plan(&turn) { "plain" } else { "bad" };
-                    failed = why.filter(|_| end == "failed").map(|why| (id.to_owned(), why, tone));
                     // Codex does not time one cut short: it lasted until the server went.
                     let went = self.away.map(|(since, _)| js::now_ms() - since.elapsed().as_millis() as f64);
                     let cut = went.filter(|_| self.here.as_deref() == Some(id)).map(|went| (went - began).max(0.0));
@@ -968,8 +984,8 @@ impl Joined {
                 }
             }
         }
-        if let Some((turn, why, tone)) = failed {
-            self.note(&turn, tone, &why);
+        if let Some(why) = failed {
+            self.set(why);
         }
         self.events.extend(closes.map(Event::Set));
         if self.turn.as_ref().is_some_and(|turn| turn.ended.is_some()) {
@@ -1348,7 +1364,7 @@ impl Joined {
 
     fn completed(&mut self, turn: J) {
         let id = turn.str("id").unwrap_or_default().to_owned();
-        let (how, why) = items::ended(&turn);
+        let how = items::ended(&turn);
         self.active = false;
         self.steered = None;
         self.compacting = false;
@@ -1389,10 +1405,9 @@ impl Joined {
         } else if how == "done" {
             self.tell_limit(None);
         }
-        // Codex's words of a plan used up, in the secondary ink: it waits
-        // for the reset, and has not failed.
-        if let Some(why) = why {
-            self.note(&id, if by_plan { "plain" } else { "bad" }, &why);
+        if how == "failed" {
+            let why = self.failure(&id, &turn);
+            self.set(why);
         }
         let now = self.turn.take();
         let began = now.map_or_else(js::now_ms, |now| now.began);

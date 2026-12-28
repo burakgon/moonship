@@ -7,6 +7,7 @@
 
 use super::{CUT, For, GONE, Joined, items, named};
 use crate::chat::drive::Event;
+use crate::chat::failed;
 use crate::chat::js::{self, J};
 use std::time::Instant;
 
@@ -154,7 +155,7 @@ impl Joined {
                     self.helper_works(thread, turn.str("id").unwrap_or_default(), js::now_ms());
                 }
             }
-            ("turn/completed", Some(turn)) => self.helper_ended(thread, turn, items::ended(turn)),
+            ("turn/completed", Some(turn)) => self.helper_ended(thread, turn, how_ended(turn)),
             ("item/completed", _) => {
                 let said = params.get("item").filter(|item| item.str("type") == Some("agentMessage")).and_then(|item| item.str("text")).filter(|text| !text.trim().is_empty());
                 if let (Some(said), Some(helper)) = (said, self.helping.get_mut(thread)) {
@@ -295,7 +296,7 @@ impl Joined {
         } else if turn.as_deref() == Some(id) {
             // Its server went in the middle of it: Codex keeps no end.
             let cut = last.str("status") == Some("interrupted") && last.num("completedAt").is_none() && !matches!(stopped, Some(Ok(())));
-            self.helper_ended(&thread, &last, if cut { ("failed", Some(CUT.to_owned())) } else { items::ended(&last) });
+            self.helper_ended(&thread, &last, if cut { ("failed", Some(CUT.to_owned())) } else { how_ended(&last) });
         } else {
             self.helper_over(&thread, (if id.is_empty() { "stopped" } else { "done" }, None), None);
         }
@@ -313,6 +314,12 @@ impl Joined {
         self.ask_helper(&thread, What::Last { on: true, stopped: None });
         Ok(())
     }
+}
+
+/// How a sub-agent's turn ended, and why it failed.
+fn how_ended(turn: &J) -> (&'static str, Option<String>) {
+    let how = items::ended(turn);
+    (how, (how == "failed").then(|| failed::codex(turn.get("error").unwrap_or(&J::Null), None).whole()))
 }
 
 #[cfg(test)]

@@ -3,15 +3,15 @@
 //! that sends what a person would have to write. A long conversation that
 //! was left for an hour has one, too: by then Claude keeps nothing of it at
 //! hand, and what comes next is quicker and costs less once it is compacted.
+//! A failure told with its kind (`chat/failed.rs`, 0.51) brings what helps
+//! along: that is offered until something is said since, and no longer.
 
 use super::{Duration, Instant, J, Talk, js};
+use crate::chat::failed::{COMPACT, Failed, GO, Kind};
 
-/// The button, by its id, and what a press on it sends: what was under way
-/// may have been done all the same.
-const GO: &str = "carry-on";
+/// What a press on Continue sends: what was under way may have been done all
+/// the same.
 const WORDS: &str = "Go on where you left off. Check first whether your last step was done, so that it is not done twice.";
-/// The button where the conversation is too long to be sent once more.
-const COMPACT: &str = "compact";
 /// The note of a turn that ended without a word, and what it is of.
 const CUT: &str = "The turn was cut off before it ended.";
 const OF: &str = "cut-off";
@@ -36,6 +36,7 @@ impl Talk {
                 Some(item) if matches!(item.str("of"), Some(OF | COLD)) => self.remove(&[id]),
                 Some(mut item) if offers(&item) => {
                     item.remove("action");
+                    item.remove("actions");
                     self.put(item);
                 }
                 _ => {}
@@ -47,18 +48,29 @@ impl Talk {
             None => J::obj().with("id", self.new_id()).with("kind", "note").with("turn", turn).with("tone", "plain").with("of", OF).with("text", CUT),
         };
         self.carries = item.str("id").map(str::to_owned);
-        if item.get("action").is_none() {
+        if item.get("failure").is_some() {
+            // It has what helps already, but for what this agent cannot do.
+            if !self.compacts()
+                && let Some(item) = without_compact(item)
+            {
+                self.put(item);
+            }
+        } else if item.get("action").is_none() {
             let full = item.str("text").is_some_and(|text| text.to_lowercase().contains("prompt is too long"));
             let (id, name) = if full { (COMPACT, "Compact") } else { (GO, "Continue") };
             self.put(item.with("action", J::obj().with("id", id).with("name", name)));
         }
     }
 
+    /// Whether its agent compacts the conversation when it is asked to.
+    fn compacts(&self) -> bool {
+        self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"))
+    }
+
     /// The note of a conversation that is long and was left for a while,
     /// where Claude is its agent.
     fn gone_cold(&mut self) -> Option<(String, Option<String>)> {
-        let compacts = self.told.arr("can").iter().any(|can| can.as_str() == Some("compact"));
-        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !compacts || self.head.str("agent") != Some("claude") {
+        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() || !self.compacts() || self.head.str("agent") != Some("claude") {
             return None;
         }
         let holds = self.told.get("context")?.num("used").filter(|used| *used >= MUCH)?;
@@ -81,12 +93,14 @@ impl Talk {
 
     /// The last turn, where it came to no good end and nothing was said
     /// since, and the note that says why. None where that has a way out of
-    /// its own, as signing in, or where its plan stopped it.
+    /// its own, as signing in, or where its plan stopped it, unless the note
+    /// tells its kind: what helps then is taken away with the rest.
     fn cut_off(&self) -> Option<(String, Option<String>)> {
-        if self.helper || self.running.is_some() || self.phase() != "quiet" || !self.lined().is_empty() {
+        if self.helper || self.running.is_some() {
             return None;
         }
-        let mut why = None;
+        let quiet = self.phase() == "quiet" && self.lined().is_empty();
+        let (mut why, mut told) = (None, false);
         for entry in self.entries.iter().rev() {
             match entry.kind.as_str() {
                 "note" if why.is_none() => {
@@ -94,15 +108,17 @@ impl Talk {
                     if !matches!(item.str("tone"), Some("warn" | "bad")) && item.str("of") != Some(OF) {
                         continue;
                     }
+                    told = item.get("failure").is_some();
                     if item.get("action").is_some() && !offers(&item) {
                         return None;
                     }
                     why = Some(entry.id.clone());
                 }
-                "user" if entry.turn.is_none() => return None,
+                // One that waits was not said yet.
+                "user" if entry.turn.is_none() && self.item(&entry.id).is_none_or(|item| item.str("state") != Some("waiting")) => return None,
                 "turn" => {
                     let item = self.item(&entry.id)?;
-                    let bad = matches!(item.str("end"), Some("failed" | "unknown")) && item.str("by") != Some("plan");
+                    let bad = matches!(item.str("end"), Some("failed" | "unknown")) && (told || quiet && item.str("by") != Some("plan"));
                     return bad.then(|| (entry.id.clone(), why));
                 }
                 _ => {}
@@ -129,9 +145,28 @@ impl Talk {
     }
 }
 
-/// Whether a note has the button of ours.
+/// The note of a failure without Compact, where it has that; in its place, if
+/// nothing else is left, another agent, which begins with the conversation
+/// summed up.
+fn without_compact(mut item: J) -> Option<J> {
+    let actions = item.arr("actions").to_vec();
+    let mut left: Vec<J> = actions.iter().filter(|action| action.str("id") != Some(COMPACT)).cloned().collect();
+    if left.len() == actions.len() {
+        return None;
+    }
+    if left.is_empty() {
+        left = Failed::new(Kind::Limit, "").on(J::obj()).arr("actions").to_vec();
+    }
+    item.set("action", left[0].clone());
+    item.set("actions", J::Arr(left));
+    Some(item)
+}
+
+/// Whether a note has a button of ours, or tells why a turn failed with what
+/// helps.
 fn offers(item: &J) -> bool {
-    item.get("action").and_then(|action| action.str("id")).is_some_and(|id| [GO, COMPACT].contains(&id))
+    let action = item.get("action").and_then(|action| action.str("id"));
+    action.is_some_and(|id| item.get("failure").is_some() || [GO, COMPACT].contains(&id))
 }
 
 #[cfg(test)]
@@ -172,6 +207,48 @@ mod tests {
         assert_eq!(note(&t).unwrap().1, "none");
         // Pressed on another client meanwhile.
         assert!(t.request(&person(), &press("k3"), &mut d).contains("It went on already."));
+        assert_eq!(d.sent, [WORDS]);
+    }
+
+    /// The buttons of the last note, by their ids.
+    fn offered(t: &Talk) -> Vec<String> {
+        let item = t.recent(9).into_iter().rfind(|item| item.str("kind") == Some("note")).unwrap();
+        item.arr("actions").iter().filter_map(|action| action.str("id").map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn what_helps_a_failure_is_offered_until_something_is_said_and_not_after() {
+        let failed = |kind: Kind| Failed::new(kind, "It failed.").on(J::obj().with("id", "n1")).text();
+        let begun = |end: &'static str, kind: Kind, can: &str| {
+            let (mut t, mut d) = (talk("helps"), Taker::default());
+            d.turns = true;
+            t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"Mend it"}"#), &mut d);
+            t.apply(Event::Set(request(&failed(kind))), &mut d);
+            t.told.set("can", J::Arr(can.split(' ').map(J::from).collect()));
+            t.apply(Event::Ended(end), &mut d);
+            t.publish_state();
+            (t, d)
+        };
+        let (mut t, mut d) = begun("failed", Kind::SignIn, "compact");
+        assert_eq!(offered(&t), ["sign-in", "other-account"]);
+        // A message that waits takes nothing of it away.
+        t.request(&person(), &request(r#"{"key":"k2","do":"send","text":"And the tests","when":"after"}"#), &mut d);
+        t.publish_state();
+        assert_eq!(offered(&t), ["sign-in", "other-account"]);
+        // What a client does, sent here by one that does not know it.
+        assert!(t.request(&person(), &request(r#"{"key":"k3","do":"act","id":"n1","action":"sign-in"}"#), &mut d).contains("in a Terminal, then send again."));
+        t.request(&person(), &request(r#"{"key":"k4","do":"send","text":"Once more"}"#), &mut d);
+        t.publish_state();
+        let (note, all) = (t.item("n1").unwrap(), t.recent(9));
+        assert!(note.get("actions").is_none() && note.get("action").is_none() && note.get("failure").is_some(), "{all:?}");
+        // One the agent got over by itself.
+        assert!(offered(&begun("done", Kind::Busy, "compact").0).is_empty());
+        // Compact only where its agent can; Continue goes as it did.
+        assert_eq!(offered(&begun("failed", Kind::Long, "compact").0), ["compact"]);
+        assert_eq!(offered(&begun("failed", Kind::Long, "queue").0), ["other-account"]);
+        let (mut t, mut d) = begun("failed", Kind::Server, "compact");
+        d.sent.clear();
+        assert!(t.request(&person(), &request(r#"{"key":"k2","do":"act","id":"n1","action":"carry-on"}"#), &mut d).contains(r#""ok":true"#));
         assert_eq!(d.sent, [WORDS]);
     }
 

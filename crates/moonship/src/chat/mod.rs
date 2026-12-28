@@ -36,6 +36,7 @@ pub(crate) use drive::socket::Socket;
 mod holds;
 mod host;
 pub use host::session_of;
+pub mod failed;
 pub(crate) mod journal;
 pub mod js;
 pub mod pictures;

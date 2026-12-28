@@ -1504,6 +1504,14 @@ sub turn {
         out({ type => 'assistant', parent_tool_use_id => undef, error => 'authentication_failed', message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => 'Invalid API key · Please run /login' }] }, common() });
         return finish($uuid, is_error => JSON::PP::true, result => 'Invalid API key · Please run /login');
     }
+    # A turn that fails as 2.1.358 tells it, typed, once by the assistant and
+    # once by its result: `fails busy`, `fails server`.
+    if ($word eq 'fails') {
+        my %how = $text =~ /busy/ ? (api_error_status => 529, api_error_type => 'overloaded_error', api_error_params => { server_message => 'Overloaded' }) : (api_error_status => 500, api_error_type => 'api_error', api_error_params => { server_message => 'The service failed. Key sk-0123456789abcdef0123' });
+        my $said = "API Error: $how{api_error_status} $how{api_error_params}{server_message}";
+        out({ type => 'assistant', parent_tool_use_id => undef, error => 'server_error', is_api_error_message => JSON::PP::true, %how, message => { id => $msg, model => '<synthetic>', content => [{ type => 'text', text => $said }] }, common() });
+        return finish($uuid, subtype => 'success', is_error => JSON::PP::true, terminal_reason => 'api_error', %how, result => $said);
+    }
     if ($text eq '/compact') {
         system_('status', status => 'compacting');
         select(undef, undef, undef, 0.3);

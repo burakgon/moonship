@@ -169,7 +169,10 @@ impl Acp {
                 match why {
                     "cancelled" => self.helper_over(id, "stopped", None),
                     "error" => self.helper_over(id, "failed", Some(state.get("error").and_then(|e| e.str("message")).unwrap_or("The agent does not say why."))),
-                    "max_tokens" | "max_turn_requests" | "refusal" => self.helper_over(id, "failed", Some(reason(why))),
+                    "max_tokens" | "max_turn_requests" | "refusal" => {
+                        let why = reason(why, self.who.title()).text;
+                        self.helper_over(id, "failed", Some(&why));
+                    }
                     _ => self.helper_over(id, "done", None),
                 }
             }

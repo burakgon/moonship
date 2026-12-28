@@ -562,18 +562,45 @@ fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     send(&mut client, "limit");
     let limit = quiet(&mut client);
     assert!(limit.contains(r#""limit":{"until":"#) && limit.contains(r#""name":"5-hour limit""#), "{limit}");
-    assert!(limit.contains("Your usage limit is used up until ") && limit.contains(r#""action":{"id":"continue-at-reset","name":"Go On at "#), "{limit}");
+    assert!(limit.contains("Your 5-hour limit is used up until ") && limit.contains(r#""action":{"id":"continue-at-reset","name":"Go On at "#), "{limit}");
+    assert!(limit.contains(r#""failure":{"kind":"limit","#) && limit.contains(r#""actions":[{"id":"go-on","name":"Go On at "#), "{limit}");
     assert!(limit.contains(r#""end":"failed""#) && !limit.contains(r#""held""#), "{limit}");
     client.ask(r#"{"do":"go"}"#);
     send(&mut client, "signin");
     let signin = quiet(&mut client);
     assert!(signin.contains("Claude Code is not signed in on this computer.") && signin.contains(r#""signin":true"#), "{signin}");
-    assert!(signin.contains("Invalid API key · Please run /login."), "{signin}");
+    // Said once, though the turn tells it twice, with Claude's own words.
+    assert_eq!(signin.matches(r#""more":"Invalid API key · Please run /login""#).count(), 1, "{signin}");
+    assert!(signin.contains(r#""failure":{"kind":"signin"},"action":{"id":"sign-in","name":"Sign In"}"#), "{signin}");
     client.ask(r#"{"do":"go"}"#);
     assert!(client.ask(r#"{"do":"compact"}"#).contains(r#""ok":true"#));
     let compacted = quiet(&mut client);
     assert!(compacted.contains("Context compacted: 812,000 → 41,000 tokens."), "{compacted}");
     assert!(compacted.contains(r#""phase":"compacting""#), "{compacted}");
+}
+
+/// A turn that failed says it once, in plain words, with what helps; the
+/// row of the list and the bell say the same, and no key goes along.
+#[test]
+fn a_failed_turn_says_why_in_plain_words_and_goes_on_with_a_press() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "fails busy");
+    let busy = quiet(&mut client);
+    let note = r#""tone":"bad","text":"Claude is overloaded at the moment.","failure":{"kind":"busy","status":529},"action":{"id":"carry-on","name":"Continue"},"actions":[{"id":"carry-on","name":"Continue"},{"id":"other-model","name":"Choose Model…"}]"#;
+    assert_eq!(busy.matches(note).count(), 1, "{busy}");
+    assert_eq!(busy.matches(r#""tone":"bad""#).count(), 1, "{busy}");
+    wait_for_status(&ms, &id, "error");
+    let bell = ms.ok(&["list", "notifications", "--json"]);
+    assert!(bell.contains("Claude is overloaded at the moment."), "{bell}");
+    let note = busy.split(r#""id":"note-"#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    let went = client.ask_lines(&format!(r#"{{"do":"act","id":"note-{note}","action":"carry-on"}}"#)).join("\n");
+    let went = went + &client.until(|l| l.contains("You said: Go on where you left off.")).join("\n");
+    // What helped is over: nothing is left to press.
+    assert!(went.contains(r#""failure":{"kind":"busy","status":529}}"#), "{went}");
+    quiet(&mut client);
+    send(&mut client, "fails server");
+    let server = quiet(&mut client);
+    assert!(server.contains(r#""text":"Claude’s service failed (500).","more":"The service failed. Key [hidden]""#) && !server.contains("sk-0123"), "{server}");
 }
 
 #[test]

@@ -29,6 +29,7 @@ use super::process::Process;
 use super::{Driver, Event, Message};
 use crate::agents::Agent;
 use crate::agents::folders::Folders;
+use crate::chat::failed::Failed;
 use crate::chat::js::J;
 use crate::chat::talk::Back;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -171,8 +172,10 @@ pub struct Pi {
     turn: bool,
     working: bool,
     stopping: bool,
-    /// How the turn ends, as its last answer said.
+    /// How the turn ends, as its last answer said, and why where it failed:
+    /// told once the turn ends so, since Pi may try again.
     end: Option<&'static str>,
+    why: Option<Failed>,
     /// The message that began the turn, until Pi took it.
     first: Option<String>,
     /// Messages given while it worked that it has not read yet, in order:
@@ -248,6 +251,7 @@ impl Pi {
             working: false,
             stopping: false,
             end: None,
+            why: None,
             first: None,
             given: VecDeque::new(),
             steers: HashMap::new(),
@@ -583,7 +587,7 @@ impl Pi {
                         self.events.push(Event::NotSent(item));
                     }
                     let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
-                    self.note("bad", &file::failed(&error, provider.as_deref()));
+                    self.why = Some(file::failed(&error, provider.as_deref()));
                     if file::signed_out(&error) {
                         self.events.push(Event::State(J::obj().with("signin", true)));
                     }
@@ -811,7 +815,7 @@ impl Pi {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
                         let signin = file::signed_out(said);
-                        self.note("bad", &file::failed(said, message.str("provider")));
+                        self.why = Some(file::failed(said, message.str("provider")));
                         if signin {
                             self.events.push(Event::State(J::obj().with("signin", true)));
                         }
@@ -917,12 +921,13 @@ impl Pi {
                     _ => String::new(),
                 };
                 let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                self.why = None;
                 self.note("plain", &format!("It tries again{tries}: {}", file::sentence(said, provider.as_deref())));
             }
             "auto_retry_end" if !record.flag("success") => {
                 let said = record.str("finalError").unwrap_or("It gave up trying again.");
                 let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
-                self.note("bad", &file::failed(said, provider.as_deref()));
+                self.why = Some(file::failed(said, provider.as_deref()));
             }
             "extension_error" => {
                 let error = record.str("error").unwrap_or_default();
@@ -1068,6 +1073,11 @@ impl Pi {
         // What it was given and did not read stays unsure.
         for (item, _) in std::mem::take(&mut self.given) {
             self.events.push(Event::Unsure(item));
+        }
+        if let Some(why) = self.why.take().filter(|_| how == "failed") {
+            self.notes += 1;
+            let id = format!("note-{}-{}", self.nonce, self.notes);
+            self.events.push(Event::Set(why.on(J::obj().with("id", id))));
         }
         self.events.push(Event::Ended(how));
     }
