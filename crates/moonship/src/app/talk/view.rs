@@ -6,6 +6,7 @@ use super::feed::{self, Act, Body, Built, Row};
 use super::line::{Heard, Line};
 use super::model::{Changed, Conversation};
 use super::pictures::Source;
+use super::printed;
 use super::text::{self, Ink};
 use crate::app::{
     card::{Paint, tint},
@@ -1344,7 +1345,7 @@ impl Talk {
             self.ask(J::obj().with("do", "item").with("id", id));
             return;
         }
-        let out = item.str("out").to_owned();
+        let out = crate::chat::printed::words(item.str("out"));
         self.copy(format!("{id}/out"), out);
     }
 
@@ -2806,7 +2807,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 }
                 p.marks.push(Mark::Clip(Some(clip)));
             } else {
-                p.fill(r, 11., tint(c.label, 0x0d));
+                p.fill(r, 11., tint(c.label, printed::BOX));
                 let whole = matches!(hovered, Some(Act::Whole(id)) if *id == row.id);
                 let row = |y: i32| Rect { x: r.x + px(13.), y, width: r.width - px(26.), height: px(18.) };
                 let mut ly = r.y + px(10.);
@@ -2835,7 +2836,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 }
                 for line in &lines[ran..] {
                     if ly + px(18.) > clip.y && ly < clip.y + clip.height {
-                        p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary);
+                        match line.look.is_empty() {
+                            true => p.text(row(ly), &line.text, Style::Mono, Align::Start, c.secondary),
+                            false => printed::paint(p, t, &line.look, c.secondary, row(ly)),
+                        }
                     }
                     ly += px(18.);
                 }

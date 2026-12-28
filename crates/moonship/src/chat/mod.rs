@@ -41,6 +41,8 @@ pub mod js;
 pub mod pictures;
 pub(crate) mod paths;
 mod play;
+/// What a program printed, in its colours and without a code (0.51).
+pub(crate) mod printed;
 pub(crate) mod ran;
 pub(crate) mod several;
 mod show;
@@ -1679,7 +1681,7 @@ fn read(id: &str, as_json: bool) -> Result<(), String> {
             let _ = writeln!(out, "{}", item.text());
         } else if let Some(text) = show::render(item) {
             // Into a file or a pipe, without the marks of a terminal.
-            let text = if plain { strip(&text) } else { text };
+            let text = if plain { printed::words(&text) } else { text };
             let _ = writeln!(out, "{text}");
         }
     }
@@ -1688,26 +1690,6 @@ fn read(id: &str, as_json: bool) -> Result<(), String> {
         let _ = writeln!(out, "\n{held} `moonship chat resume {id}` sends what waits.");
     }
     Ok(())
-}
-
-/// Text without its terminal escapes.
-fn strip(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            if chars.next() == Some('[') {
-                for c in chars.by_ref() {
-                    if ('@'..='~').contains(&c) {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// What became of words given for the agent of a Terminal's conversation

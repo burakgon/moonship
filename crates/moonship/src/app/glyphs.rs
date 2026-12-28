@@ -144,6 +144,9 @@ pub enum Style {
     Italic,
     StrongItalic,
     Mono,
+    /// What a command printed in bold, and in italics.
+    MonoStrong,
+    MonoItalic,
     Fold,
     Figure,
     Cell,
@@ -262,6 +265,10 @@ impl Style {
         match self {
             Style::Letter => Font::letter(size).ok(),
             Style::Code | Style::Diff | Style::Mono => Font::monospaced(size).ok(),
+            Style::MonoStrong | Style::MonoItalic => {
+                let plain = Font::monospaced(size).ok()?;
+                plain.styled(self == Style::MonoStrong, self == Style::MonoItalic).or(Some(plain))
+            }
             Style::Pill | Style::Count | Style::Age | Style::Figure | Style::Fold => Font::figures(size, weight).ok(),
             Style::Italic | Style::StrongItalic => Font::system(size, weight).ok()?.styled(self == Style::StrongItalic, true),
             _ => Font::system(size, weight).ok(),
@@ -365,7 +372,7 @@ impl Style {
             Style::Quiet => (13.0, 0.0),
             Style::Italic => (14., 0.0),
             Style::StrongItalic => (14., 0.32),
-            Style::Mono => (12.0, 0.0),
+            Style::Mono | Style::MonoStrong | Style::MonoItalic => (12.0, 0.0),
             Style::Fold => (12.5, 0.1),
             Style::Figure => (12.0, 0.0),
             Style::Cell => (13.5, 0.0),

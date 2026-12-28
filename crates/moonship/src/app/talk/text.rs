@@ -320,29 +320,43 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
     } else {
         toned.push((&line, Ink::Label));
     }
-    let indent = wide(style, "  ");
+    wrap_pieces(toned, Ink::Label, style, width, usize::MAX)
+}
+
+/// A line of pieces, each with its look, in rows at most `width` points
+/// wide, `most` of them: a row that goes on starts two characters in, which
+/// look `plain`, and at a word where there is one near. A character named by
+/// `as_is` is not broken.
+pub fn wrap_pieces<'a, L: Copy + PartialEq>(pieces: impl IntoIterator<Item = (&'a str, L)>, plain: L, style: Style, width: f64, most: usize) -> Vec<Vec<(String, L)>> {
+    // Letters that are all as wide as each other are measured once.
+    let cell = matches!(style, Style::Mono | Style::MonoStrong | Style::MonoItalic | Style::Diff | Style::Code).then(|| wide(style, "0000000000") / 10.);
+    let wide = |text: &str| cell.filter(|_| text.is_ascii()).map_or_else(|| wide(style, text), |cell| cell * text.len() as f64);
+    let indent = wide("  ");
     let mut rows = vec![];
-    let mut row: Pieces = vec![];
+    let mut row: Vec<(String, L)> = vec![];
     let mut used = 0.;
-    for (piece, ink) in toned {
+    for (piece, look) in pieces {
         let mut rest = piece;
         while let Some(c) = rest.chars().next() {
-            let unit = match rest.find('›') {
-                Some(end) if c == '‹' => &rest[..end + '›'.len_utf8()],
-                _ => &rest[..c.len_utf8()],
+            let unit = match rest.find('›').filter(|_| c == '‹') {
+                Some(end) => &rest[..end + '›'.len_utf8()],
+                None => &rest[..c.len_utf8()],
             };
             rest = &rest[unit.len()..];
-            let w = wide(style, unit);
+            let w = wide(unit);
             if used + w > width && used > indent + 0.1 {
-                let word = last_word(&mut row, if rows.is_empty() { 0 } else { 2 }, style, width);
+                let word = last_word(&mut row, if rows.is_empty() { 0 } else { 2 }, wide, width);
                 rows.push(std::mem::take(&mut row));
-                row.push(("  ".to_owned(), Ink::Label));
-                used = indent + word.iter().map(|(text, _)| wide(style, text)).sum::<f64>();
+                if rows.len() == most {
+                    return rows;
+                }
+                row.push(("  ".to_owned(), plain));
+                used = indent + word.iter().map(|(text, _)| wide(text)).sum::<f64>();
                 row.extend(word);
             }
             match row.last_mut() {
-                Some((text, last)) if *last == ink => text.push_str(unit),
-                _ => row.push((unit.to_owned(), ink)),
+                Some((text, last)) if *last == look => text.push_str(unit),
+                _ => row.push((unit.to_owned(), look)),
             }
             used += w;
         }
@@ -353,16 +367,16 @@ pub fn file_rows(line: &str, path: &str, style: Style, width: f64) -> Vec<Pieces
 
 /// Takes off what stands after the row's last space, where that leaves it
 /// two thirds full. `from` is where the row's own words begin.
-fn last_word(row: &mut Pieces, from: usize, style: Style, width: f64) -> Pieces {
+fn last_word<L: Copy>(row: &mut Vec<(String, L)>, from: usize, wide: impl Fn(&str) -> f64, width: f64) -> Vec<(String, L)> {
     let whole: String = row.iter().map(|(text, _)| text.as_str()).collect();
-    let cut = whole[from..].rfind(' ').map(|at| from + at + 1).filter(|&at| at < whole.len() && wide(style, &whole[..at]) >= width * 2. / 3.);
+    let cut = whole[from..].rfind(' ').map(|at| from + at + 1).filter(|&at| at < whole.len() && wide(&whole[..at]) >= width * 2. / 3.);
     let Some(cut) = cut else { return vec![] };
     let (mut word, mut at) = (vec![], 0);
-    row.retain_mut(|(text, ink)| {
+    row.retain_mut(|(text, look)| {
         let start = at;
         at += text.len();
         if at > cut {
-            word.push((text.split_off(cut.saturating_sub(start)), *ink));
+            word.push((text.split_off(cut.saturating_sub(start)), *look));
         }
         !text.is_empty()
     });

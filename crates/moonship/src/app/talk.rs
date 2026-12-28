@@ -40,6 +40,7 @@ mod plan_lines;
 mod plan_notes;
 mod planning;
 mod preview;
+mod printed;
 mod question;
 mod ran;
 mod reading;

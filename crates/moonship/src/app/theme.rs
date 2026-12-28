@@ -333,6 +333,32 @@ pub fn chrome_for(background: Rgb, foreground: Rgb) -> Chrome {
     }
 }
 
+/// How light a color is to the eye, from 0 to 1, as WCAG counts it.
+pub fn luminance(rgb: Rgb) -> f64 {
+    let [r, g, b] = rgb.map(|n| {
+        let x = f64::from(n) / 255.;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    });
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// How well one color stands out from another, from 1 to 21.
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The color `t` of the way from one to another.
+pub fn between(from: Rgb, to: Rgb, t: f64) -> Rgb {
+    std::array::from_fn(|i| (f64::from(from[i]) + t * (f64::from(to[i]) - f64::from(from[i]))).round() as u8)
+}
+
+/// `ink`, or as little of the way from it to `strong` as it takes to be
+/// read on `ground`: a contrast of `least`, where `strong` has it.
+pub fn readable(ink: Rgb, ground: Rgb, strong: Rgb, least: f64) -> Rgb {
+    (0..=20).map(|step| between(ink, strong, f64::from(step) / 20.)).find(|ink| contrast(*ink, ground) >= least).unwrap_or(strong)
+}
+
 /// Whether a background color is darker than gray.
 fn is_dark_background(background: Rgb) -> bool {
     background.iter().map(|&c| u32::from(c)).sum::<u32>() < 3 * 128
@@ -827,10 +853,6 @@ mod tests {
             let over = [r, g, b];
             std::array::from_fn(|i| ((u32::from(under[i]) * (255 - u32::from(alpha)) + u32::from(over[i]) * u32::from(alpha)) / 255) as u8)
         };
-        let contrast = |a: Rgb, b: Rgb| {
-            let (a, b) = (luminance(a), luminance(b));
-            (a.max(b) + 0.05) / (a.min(b) + 0.05)
-        };
         for theme in THEMES {
             let c = &theme.chrome;
             for paper in [c.window, on(c.window, c.focus), on(c.window, c.hover), theme.background, on(theme.background, c.tab), c.card] {
@@ -858,14 +880,6 @@ mod tests {
         }
     }
 
-    fn luminance(rgb: Rgb) -> f64 {
-        let [r, g, b] = rgb.map(|n| {
-            let x = f64::from(n) / 255.;
-            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
-        });
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-
     #[test]
     fn small_status_labels_contrast_with_plain_selected_and_tinted_cards() {
         for theme in THEMES {
@@ -880,10 +894,8 @@ mod tests {
                 .into_iter()
                 .enumerate()
             {
-                let ink = luminance(theme.status_label(status));
                 for paper in [c.card, tint(1, 33), tint(index, 25)] {
-                    let background = luminance(paper);
-                    let contrast = (background.max(ink) + 0.05) / (background.min(ink) + 0.05);
+                    let contrast = contrast(theme.status_label(status), paper);
                     assert!(
                         contrast >= 4.5,
                         "{} {status} on {paper:?} at {contrast}",

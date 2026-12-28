@@ -762,7 +762,10 @@ has no `turn`; a message sent into a running turn has it.
             by its whole path has the way there from the chat's folder instead, where that is shorter:
             `cd "/…/server" && npm test` is `cd ../server && npm test`. A step that is opened or copied gives `what`, or
             `short` where `what` ends with it. `diff` is unified, at most 64 KB; `out` at most 4 KB of the end here,
-            `cut` how much is missing; {"do":"item"} gives up to 1 MB.
+            `cut` how much is missing; {"do":"item"} gives up to 1 MB. It is what a Terminal would show of what was printed
+            (0.51): a line that redraws itself, as a bar of progress does, is the one it was at last, and of the codes of a
+            terminal only those of colours and looks are left in it (`ESC[…m`), never one cut in two. A client draws them or
+            takes them out; what it copies has none. What still comes by `grow` is as it was printed.
             `about` (0.48) is what the agent runs a command for, in its own words and on one line, at most 200
             characters: "Run the tests of the parser", from what it says beside the command or in a comment over it. A
             client shows it as the step's line in the place of title and command, whatever language it is in, and the

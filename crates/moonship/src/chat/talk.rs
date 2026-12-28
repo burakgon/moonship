@@ -1122,8 +1122,12 @@ impl Talk {
         if item.str("kind") == Some("ask") && item.str("state") != Some("open") {
             unshown(&mut item);
         }
-        // An output is kept as its last megabyte, as one that grows is: what
-        // `item` gives, and no more on the disk.
+        // What a program printed is kept as a Terminal shows it, its colours
+        // the only codes in it (0.51), and as its last megabyte, as one that
+        // grows is: what `item` gives, and no more on the disk.
+        if let Some(settled) = item.str("out").and_then(super::printed::settled) {
+            item.set("out", settled);
+        }
         if let Some(out) = item.str("out").filter(|out| out.len() > OUT_KEPT).map(str::to_owned) {
             let (kept, dropped) = tail(&out, OUT_KEPT);
             let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
@@ -1841,7 +1845,7 @@ impl Talk {
         if field == "out" && after.len() > OUT_KEPT {
             let (kept, dropped) = tail(&after, OUT_KEPT);
             let cut = item.num("cut").unwrap_or(0.0) + dropped as f64;
-            after = kept.to_owned();
+            after = kept;
             item.set("cut", cut);
         }
         item.set(field, after);
@@ -3203,13 +3207,19 @@ fn bounded(mut item: J, max: usize) -> J {
 }
 
 /// The last `max` bytes of `text`, from a whole character on, and how many
-/// bytes are left out.
-fn tail(text: &str, max: usize) -> (&str, usize) {
+/// bytes are left out. Of one in colours, in those that held where it begins.
+fn tail(text: &str, max: usize) -> (String, usize) {
+    if text.len() > max && text.contains('\x1b') {
+        let mut printed = super::printed::Printed::new(max);
+        printed.add(text);
+        let left = printed.left_out();
+        return (printed.into_text(), left);
+    }
     let mut start = text.len().saturating_sub(max);
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    (&text[start..], start)
+    (text[start..].to_owned(), start)
 }
 
 pub fn valid_key(key: &str) -> bool {
@@ -4580,6 +4590,25 @@ mod tests {
         assert_eq!(step.str("out").map(str::len), Some(OUT_KEPT));
         assert!(step.str("out").unwrap().ends_with("end"));
         assert_eq!(step.num("cut"), Some(3.0));
+    }
+
+    /// A bar that redraws itself is one line for every client, and what is
+    /// sent of a long output begins with a line, in the colours it has there.
+    #[test]
+    fn an_output_is_told_as_a_terminal_shows_it() {
+        let mut t = talk("colours");
+        let step = |out: &str| J::obj().with("id", "s1").with("kind", "step").with("verb", "run").with("title", "Ran").with("what", "npm install").with("state", "done").with("out", out);
+        t.put(step("\u{1b}[?25l⠋ working\r\u{1b}[K 10%\r100%\r\n\u{1b}]0;npm\u{7}\u{1b}[32madded\u{1b}[39m 3 packages\r\n"));
+        assert_eq!(t.item("s1").unwrap().str("out"), Some("100%\n\u{1b}[32madded\u{1b}[39m 3 packages\n"));
+        t.take_out();
+        t.put(step(&format!("\u{1b}[31m{}", "one more line\n".repeat(600))));
+        let out = t.take_out();
+        let line = J::parse(out.last().unwrap()).unwrap();
+        let item = &line.arr("set")[0];
+        let sent = item.str("out").unwrap();
+        assert!(sent.starts_with("\u{1b}[0;31mone more line\n") && sent.len() <= OUT_SHOWN + 7, "{:?}", &sent[..30]);
+        assert_eq!(item.num("cut"), Some(600. * 14. - (sent.len() - 7) as f64));
+        assert_eq!(t.item("s1").unwrap().str("out").unwrap().len(), 600 * 14 + 5);
     }
 
     #[test]

@@ -372,7 +372,7 @@ fn ruled(source: Option<&str>, rule: Option<String>) -> String {
 /// Words of Claude Code's or a hook's for a card: without a terminal's signs,
 /// and not without end.
 fn short(words: &str) -> String {
-    let words = crate::chat::strip(words);
+    let words = crate::chat::printed::words(words);
     let words = words.trim();
     match words.char_indices().nth(LONG) {
         Some((end, _)) => format!("{}…", words[..end].trim_end()),

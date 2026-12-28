@@ -13,6 +13,7 @@ use crate::settings::Steps;
 use super::markdown::{self, ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::plan_lines::{self, Room, Strip};
+use super::printed;
 use super::ran::{self, Sign};
 use super::several;
 use super::text::{self, Ink, Laid, Line, Run};
@@ -327,10 +328,12 @@ pub(super) fn reach(chips: &[Chip]) -> (f64, f64) {
 }
 
 /// A line of a box: a diff's, a command's output, what was found.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BoxLine {
     pub number: String,
     pub text: String,
+    /// Of what a command printed, the same in its colours.
+    pub look: printed::Row,
     /// +1 added, -1 removed, 0 neither; `RAN` what a step ran, over what
     /// came of it, and `CUT` how much of that is left out.
     pub sign: i8,
@@ -391,12 +394,11 @@ const FOLDED_SAID: f64 = 300.;
 const LONG_TEXT: f64 = 1100.;
 const FOLDED_TEXT: f64 = 620.;
 
-/// The last lines of what a command printed, as a terminal shows them: a
-/// line rewritten with a carriage return as its last writing.
-pub fn tail(out: &str, most: usize) -> Vec<String> {
-    let lines: Vec<&str> = out.trim_end_matches(['\n', '\r']).split('\n').collect();
-    let from = lines.len().saturating_sub(most);
-    lines.get(from..).unwrap_or_default().iter().map(|line| line.trim_end_matches('\r').rsplit('\r').next().unwrap_or_default().to_owned()).collect()
+/// What a command printed as it stands in a box `room` points wide: a line
+/// longer than that goes on in the next.
+fn printed_lines(out: &str, room: f64) -> Vec<BoxLine> {
+    let rows = printed::lines(out).into_iter().flat_map(|line| printed::wrap(&line, room - 26., usize::MAX));
+    rows.map(|look| BoxLine { text: printed::words(&look), look, ..BoxLine::default() }).collect()
 }
 
 /// Whether a step or a thought is over and went well: what Hide What
@@ -1670,7 +1672,7 @@ impl<'a> Builder<'a> {
                             (lines, height, item.str("what").lines().next().unwrap_or_default().to_owned())
                         }
                         None => {
-                            let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
+                            let lines: Vec<BoxLine> = text::wrap_code(&text::as_is(whole), Style::Mono, room - 26.).into_iter().map(|text| BoxLine { text, ..BoxLine::default() }).collect();
                             let height = 20. + lines.len() as f64 * 18.;
                             (lines, height, String::new())
                         }
@@ -1859,7 +1861,8 @@ impl<'a> Builder<'a> {
         // A command that runs writes as it runs: its last lines are under
         // it, until it ends or is opened.
         if spins && verb == "run" && !open && has("out") {
-            let lines: Vec<BoxLine> = tail(item.str("out"), LIVE).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
+            let mut lines = printed_lines(item.str("out"), width - indent - 25.);
+            lines.drain(..lines.len().saturating_sub(LIVE));
             let height = 20. + lines.len() as f64 * 18.;
             self.y += 4.;
             self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, framed: false, path: String::new(), out: None }, Some(Act::Step(item.id.clone())));
@@ -1889,21 +1892,25 @@ impl<'a> Builder<'a> {
                     if cut {
                         ran.truncate(FIT);
                     }
-                    lines.extend(ran.into_iter().map(|text| BoxLine { number: String::new(), text, sign: RAN }));
+                    lines.extend(ran.into_iter().map(|text| BoxLine { text, sign: RAN, ..BoxLine::default() }));
                     if cut {
-                        lines.push(BoxLine { number: String::new(), text: format!("{more} more lines"), sign: CUT });
+                        lines.push(BoxLine { text: format!("{more} more lines"), sign: CUT, ..BoxLine::default() });
                     }
                 }
                 let (mut more, mut act, mut side) = (None, None, None);
                 let mut gap = 0.;
                 if has("out") && !kids.iter().any(|k| k.kind == "text") {
                     gap = if cut { RAN_GAP } else { 0. };
-                    let all: Vec<&str> = item.str("out").trim_end_matches('\n').split('\n').collect();
+                    let mut all = printed_lines(item.str("out"), room);
                     let dropped = j.num("cut").unwrap_or(0.) as u64;
                     let skipped = all.len().saturating_sub(self.opened.out.get(&item.id).copied().unwrap_or(FIT));
                     let of = if verb == "run" { Side::End } else { Side::Beginning };
-                    let shown = if of == Side::End { &all[skipped..] } else { &all[..all.len() - skipped] };
-                    lines.extend(shown.iter().map(|l| BoxLine { number: String::new(), text: (*l).to_owned(), sign: 0 }));
+                    if of == Side::End {
+                        all.drain(..skipped);
+                    } else {
+                        all.truncate(all.len() - skipped);
+                    }
+                    lines.extend(all);
                     // What the program left out comes with a press, too;
                     // beyond what it keeps there is no more.
                     let asks = dropped > 0 && item.str("out").len() <= SENT;
@@ -2175,7 +2182,7 @@ pub fn diff_lines(diff: &str, most: usize) -> (Vec<BoxLine>, Option<String>) {
             '-' => (-1, "−"),
             _ => (0, " "),
         };
-        out.push(BoxLine { number: number.to_string(), text: format!("{sign_char}   {text}"), sign });
+        out.push(BoxLine { number: number.to_string(), text: format!("{sign_char}   {text}"), sign, ..BoxLine::default() });
     }
     let more = total.saturating_sub(most);
     (out, (more > 0).then(|| format!("{more} more line{}", if more == 1 { "" } else { "s" })))
@@ -3005,6 +3012,32 @@ mod tests {
         assert_eq!(said(&step("run", r#","cut":90000"#), &opened)[0], format!("{} earlier", crate::app::attached::bytes(90000)));
         opened.out.insert("s0".into(), FIT + FIT_MORE);
         assert_eq!(said(&ran, &opened).len(), 30);
+    }
+
+    /// A bar that redraws itself is one line, no code stands there as
+    /// letters, and the colours are the program's: at work and once opened.
+    #[test]
+    fn what_a_command_printed_stands_there_as_a_terminal_shows_it() {
+        let out = r"\u001b[32m   Compiling\u001b[0m orbit\r\n 10%\r 60%\r100% done\n\u001b[?25l\u001b[1;31merror\u001b[0m: no `main`\n";
+        let step = |state: &str| format!(r#""verb":"run","title":"Ran","what":"cargo run","state":"{state}","out":"{out}""#);
+        let boxes = |step: &str, opened: &Opened, end: &str| {
+            let built = build(&conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0{end}}},{{"id":"s0","kind":"step","turn":"t","at":2,{step}}}]}}"#)]), &mut Cache::default(), opened, 600., 0.);
+            built.rows.iter().filter_map(|row| if let Body::Box { lines, .. } = &row.body { Some(lines.clone()) } else { None }).next().expect("a box")
+        };
+        let mut opened = Opened::default();
+        opened.turns.insert("t".into());
+        let live = boxes(&step("doing"), &opened, "");
+        opened.steps.insert("s0".into());
+        for lines in [live, boxes(&step("done"), &opened, r#","ms":72000,"end":"done""#)] {
+            assert_eq!(lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["   Compiling orbit", "100% done", "error: no `main`"]);
+            let error = &lines[2].look[0];
+            assert!(error.0 == "error" && error.1.bold && error.1.ink == Some(crate::chat::printed::Tint::Named(1)), "{error:?}");
+        }
+        // A line longer than the box goes on in the next row.
+        let long = format!(r#""verb":"run","title":"Ran","what":"make","state":"done","out":"{}""#, "word ".repeat(60));
+        let lines = boxes(&long, &opened, r#","ms":72000,"end":"done""#);
+        assert!(lines.len() > 3 && lines.iter().all(|line| text::wide(Style::Mono, line.text.trim_end()) <= 600. - 25. - 26.), "{lines:?}");
+        assert_eq!(lines.iter().map(|line| line.text.trim_start()).collect::<String>(), "word ".repeat(60));
     }
 
     #[test]
