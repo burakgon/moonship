@@ -9,6 +9,30 @@ use super::*;
 /// in sight under it while they work.
 const GROUP: usize = 3;
 const SEEN: usize = 5;
+/// The part of the first of them that the line over them is.
+const ALL: u8 = 12;
+
+/// What a Stop in `row` ends, as `Act::Halt` has it: its step, or all of the
+/// sub-agents the row is the line over.
+pub fn halts(row: &Row) -> String {
+    if row.part == ALL { format!("{}/agents", row.id) } else { row.id.clone() }
+}
+
+impl Built {
+    /// The steps that `row` tells of.
+    pub fn told_by<'b>(&'b self, row: &'b Row) -> Vec<&'b str> {
+        match self.groups.get(&row.id).filter(|_| row.part == ALL) {
+            Some(group) => group.iter().map(String::as_str).collect(),
+            None if matches!(row.body, Body::Step { .. }) => vec![&row.id],
+            None => Vec::new(),
+        }
+    }
+
+    /// The steps that a Stop ends, by what `halts` calls it.
+    pub fn halted(&self, id: &str) -> Vec<String> {
+        id.strip_suffix("/agents").and_then(|first| self.groups.get(first)).map_or_else(|| vec![id.to_owned()], Vec::clone)
+    }
+}
 
 /// The step of a sub-agent.
 pub(super) fn is_agent(item: &Item) -> bool {
@@ -83,8 +107,12 @@ impl<'a> Builder<'a> {
             right.insert(0, ("asks you".into(), Ink::Amber));
         }
         let verb = format!("{} sub-agents", group.len());
-        let body = Body::Step { icon, ink, verb, told: false, what: states(group), letters: letters("agent"), right, depth: 0, opens: true, open, spins: works, stop: false };
-        self.push(first, 12, Kind::Step, 28., 0., self.width, body, Some(Act::Run(key)));
+        // Where two or more can be stopped, all of them with one press.
+        let stop = group.iter().filter(|agent| doing(agent) && agent.j.flag("stop")).count() > 1;
+        fit(self.width, &verb, &mut right, stop);
+        let body = Body::Step { icon, ink, verb, told: false, what: states(group), letters: letters("agent"), right, depth: 0, opens: true, open, spins: works, stop };
+        self.push(first, ALL, Kind::Step, 28., 0., self.width, body, Some(Act::Run(key)));
+        self.groups.insert(first.id.clone(), group.iter().map(|agent| agent.id.clone()).collect());
         // Of many, those that say most: one that asks, those at work, then
         // the rest; each stays where it began.
         let mut seen: Vec<usize> = (0..group.len()).collect();
@@ -244,6 +272,32 @@ mod tests {
             let said: Vec<String> = built.rows.iter().filter(|row| matches!(row.body, Body::Step { .. })).map(words).collect();
             assert!(said.len() == rows && said[0].starts_with("Check the build ") && said[0].contains(" asks you"), "{inner}: {said:?}");
         }
+    }
+
+    /// The line over several tells of all of them, and its Stop ends all of
+    /// those that can be stopped alone; the row of one, and its Stop, only
+    /// that.
+    #[test]
+    fn the_line_over_several_tells_of_all_and_stops_all() {
+        let step = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t","at":3,"verb":"agent","what":"Look at {id}",{more}}}"#);
+        let told = |stops: [bool; 4]| {
+            let agents: Vec<String> = ["a", "b", "c", "d"].iter().zip(stops).map(|(id, stops)| step(id, if stops { r#""state":"doing","stop":true"# } else { r#""state":"done""# })).collect();
+            let c = conversation(&[&format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{}]}}"#, agents.join(","))]);
+            build(&c, &mut Cache::default(), &Opened::default(), 600., 0.)
+        };
+        let stop = |row: &Row| matches!(row.body, Body::Step { stop: true, .. });
+        let built = told([true, false, true, true]);
+        let rows: Vec<&Row> = built.rows.iter().filter(|row| matches!(row.body, Body::Step { .. })).collect();
+        assert_eq!(rows.iter().map(|row| (built.told_by(row), built.halted(&halts(row)), stop(row))).collect::<Vec<_>>(), [
+            (vec!["a", "b", "c", "d"], ["a", "b", "c", "d"].map(str::to_owned).to_vec(), true),
+            (vec!["a"], vec!["a".to_owned()], true),
+            (vec!["b"], vec!["b".to_owned()], false),
+            (vec!["c"], vec!["c".to_owned()], true),
+            (vec!["d"], vec!["d".to_owned()], true),
+        ]);
+        // One alone is stopped at its own row.
+        let built = told([false, false, true, false]);
+        assert_eq!(built.rows.iter().filter(|row| stop(row)).map(|row| halts(row)).collect::<Vec<_>>(), ["c"]);
     }
 
     #[test]

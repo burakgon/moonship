@@ -562,6 +562,16 @@ impl Talk {
         self.conv.ended |= self.reading.about.is_some();
     }
 
+    /// Stops a step alone, or all at work of the sub-agents a line stands
+    /// over, by what the row of either calls it.
+    pub(super) fn halt(&mut self, id: &str) {
+        let ends = self.built.as_ref().map_or_else(|| vec![id.to_owned()], |(_, built)| built.halted(id));
+        let stops = |step: &String| step == id || self.conv.get(step).is_some_and(|step| step.str("state") == "doing" && step.j.flag("stop"));
+        for step in ends.into_iter().filter(stops).collect::<Vec<_>>() {
+            self.ask(J::obj().with("do", "act").with("id", step.as_str()).with("action", "stop"));
+        }
+    }
+
     /// Does what a press on a spot does.
     pub(super) fn read_press(&mut self, spot: &Spot) {
         match spot {
@@ -593,14 +603,10 @@ impl Talk {
                 self.opened.rev += 1;
                 self.reading.bring = Some(id.clone());
             }
-            Spot::Halt(id) => {
-                self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
-            }
+            Spot::Halt(id) => self.halt(id),
             Spot::HaltAll => {
                 let ids: Vec<String> = self.reading.works.iter().filter(|w| w.stop).map(|w| w.id.clone()).collect();
-                for id in ids {
-                    self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
-                }
+                ids.iter().for_each(|id| self.halt(id));
             }
             Spot::Rename => self.start_renaming(),
             Spot::Open(url) => self.wants.push(Want::Open(self.terminal, url.clone())),

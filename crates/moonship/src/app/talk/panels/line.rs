@@ -5,8 +5,10 @@
 //! waits for them, and since when; "npm start 3 h", "2 commands in the
 //! background"); and at its right while the conversation is still read,
 //! that it is. What the agent does now is the last line of the
-//! conversation, never here. When there is nothing there is no line. It has
-//! its own height in the chat: it never lies over an answer.
+//! conversation, never here, nor is what goes on while the rows that say so
+//! are in sight: its chips stand in their place again once one of them is
+//! not. When there is nothing there is no line. It has its own height in the
+//! chat: it never lies over an answer.
 
 use super::super::reading::{Read, Work};
 use super::super::todos::State;
@@ -18,6 +20,7 @@ use crate::app::icons::Icon;
 use crate::app::renderer::{Align, Mark};
 use crate::app::sidebar::Rect;
 use crate::app::theme::Theme;
+use std::collections::HashSet;
 
 /// How high a chip or a button is, in points, in the line's row.
 const HIGH: f64 = 26.;
@@ -36,6 +39,8 @@ const WORDS: f64 = 180.;
 const NAME: usize = 32;
 /// The least room between the chips and the words at the right.
 const APART: f64 = 16.;
+/// How much of a row's air may lie outside the view while its words are read.
+const CUT: f64 = 6.;
 /// What the line says while the conversation is still read.
 const READING: &str = "Reading the conversation…";
 /// How far over the field's edge the line stands.
@@ -214,6 +219,18 @@ impl Talk {
         work_words(works, narrow).into_iter().map(chip).collect()
     }
 
+    /// Whether rows of the conversation in sight say all that goes on by
+    /// itself. That the agent waits for it only the line says, and its list
+    /// stands over the chip that opened it.
+    fn told_in_sight(&self, frame: &Frame) -> bool {
+        let Some((_, built)) = self.built.as_ref().filter(|_| !self.reading.listed && self.conv.waits().is_none()) else { return false };
+        let (over, foot) = (self.under_card(frame) - self.begins(), frame.height() - self.begins());
+        let first = built.rows.partition_point(|row| row.y + row.height <= over);
+        let sight = built.rows[first..].iter().take_while(|row| row.y < foot).filter(|row| row.y >= over - CUT && row.y + row.height <= foot + CUT);
+        let told: HashSet<&str> = sight.flat_map(|row| built.told_by(row)).collect();
+        self.reading.works.iter().all(|work| told.contains(work.id.as_str()))
+    }
+
     /// Where the line's parts go, in the strip's place: never past its end.
     pub(in crate::app::talk) fn lay_line(&self, frame: &Frame) -> Laid {
         let mut laid = Laid { parts: vec![], reading: None };
@@ -247,6 +264,11 @@ impl Talk {
             }
             laid.parts.push((chip, Rect { x: at, width, ..row }));
             x = at + width + px(CHIP_GAP);
+        }
+        // What the conversation says in sight is not said here once more. Its
+        // place is kept, so that nothing moves as it comes and goes.
+        if self.told_in_sight(frame) {
+            laid.parts.retain(|(chip, _)| chip.part != Part::Work);
         }
         // At the right, while the conversation is still read.
         if !self.conv.ready {

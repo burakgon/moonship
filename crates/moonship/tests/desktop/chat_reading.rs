@@ -161,6 +161,45 @@ fn sub_agents_that_began_long_ago_are_counted_as_the_chat_opens_and_can_be_gone_
     assert!(app.scene().contains("Look at all of it"), "{}", app.scene());
 }
 
+/// What goes on by itself is said once: by its rows in the conversation, and
+/// over the field while one of them is out of sight. Nothing moves as that
+/// comes and goes.
+#[test]
+fn the_line_over_the_field_says_what_goes_on_while_its_rows_are_out_of_sight() {
+    let host = Client::new();
+    let step = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","turn":"t1","state":"doing","background":true,"stop":true,{more}}}"#);
+    let mut set = vec![r#"{"id":"u1","kind":"user","text":"Look at all of it","files":[],"state":"sent"},{"id":"t1","kind":"turn","began":-5000}"#.to_owned()];
+    set.push(format!(r#"{{"id":"x1","kind":"text","turn":"t1","text":"{}"}}"#, (1..=60).map(|k| format!("Point {k} of what I found.")).collect::<Vec<_>>().join("\\n\\n")));
+    set.extend((1..=3).map(|k| step(&format!("a{k}"), &format!(r#""verb":"agent","title":"Asking a sub-agent","what":"Look at part {k}""#))));
+    set.push(step("c1", r#""verb":"run","title":"Running","what":"npm run dev""#));
+    let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
+    let mut app = open(&host);
+    see(&mut app, "Look at part 3");
+    see(&mut app, "\ntalk-step c1 ");
+    let scene = app.scene();
+    assert!(!scene.contains("\ntalk-line-work "), "{scene}");
+    let stood = ["talk-feed ", "talk-composer "].map(|part| rect_of(&scene, part));
+    let wheel = |app: &mut App, lines: i32| app.ask(&format!("wheel {} {} {lines}", stood[0][0] + stood[0][2] / 2, stood[0][1] + stood[0][3] / 2));
+    wheel(&mut app, 60);
+    let line = format!("talk-line-work {id} ");
+    let chips = |scene: &str| scene.lines().filter_map(|l| l.strip_prefix(&line)).map(|l| l.splitn(5, ' ').nth(4).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    until(|| chips(&app.scene()).len() == 2);
+    let scene = app.scene();
+    let said = chips(&scene);
+    assert!(said[0] == "3 sub-agents working" && said[1].starts_with("npm run dev"), "{said:?}");
+    assert_eq!(["talk-feed ", "talk-composer "].map(|part| rect_of(&scene, part)), stood, "{scene}");
+    // Its list stands over it until it is shut, whatever comes into sight.
+    app.click(&format!("talk-line-work {id}"));
+    see(&mut app, "\ntalk-works ");
+    wheel(&mut app, -200);
+    see(&mut app, "\ntalk-step c1 ");
+    assert!(app.scene().contains("\ntalk-line-work ") && app.scene().contains("\ntalk-works "), "{}", app.scene());
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\ntalk-works ") && !app.scene().contains("\ntalk-line-work "));
+    let scene = app.scene();
+    assert_eq!(["talk-feed ", "talk-composer "].map(|part| rect_of(&scene, part)), stood, "{scene}");
+}
+
 /// It has room of its own between the chat and its line, which stays where it
 /// is, and goes when that is pressed again or with Escape; not as one of its
 /// rows, or the chat, is pressed.
@@ -173,6 +212,8 @@ fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ende
     set.push(agent("e2", r#""state":"failed","ms":3000,"why":"You’ve hit your weekly limit""#));
     set.extend((1..=10).map(|k| agent(&format!("a{k}"), r#""state":"doing""#)));
     set.push(r#"{"id":"s1","kind":"step","turn":"t1","in":"a1","verb":"run","title":"Running","what":"make test","about":"Run the tests","state":"doing"}"#.into());
+    // Its rows are out of sight, else the line does not say it.
+    set.push(format!(r#"{{"id":"x1","kind":"text","turn":"t1","text":"{}"}}"#, vec!["More of what I found."; 40].join("\\n\\n")));
     let id = play(&host, &format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", set.join(",")));
     let mut app = open(&host);
     see(&mut app, "10 sub-agents working");
@@ -198,5 +239,8 @@ fn the_list_over_the_field_says_what_each_sub_agent_does_now_and_how_others_ende
     assert!(app.scene().contains("\ntalk-work e1 "), "{}", app.scene());
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     until(|| !app.scene().contains("\ntalk-works "));
+    // Away from its rows the line says it again, where it stood.
+    app.ask(&format!("wheel {} {} -200", feed[0] + feed[2] / 2, feed[1] + 40));
+    see(&mut app, "\ntalk-line-work ");
     assert_eq!(rect_of(&app.scene(), "talk-line-work "), stood);
 }

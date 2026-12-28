@@ -1312,8 +1312,9 @@ fn over_the_field_stands_one_row_at_most_and_none_while_the_chat_rests() {
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-line-todos ");
-    see(&mut app, "\ntalk-line-work ");
+    see(&mut app, "\ntalk-step i4 ");
     let scene = app.scene();
+    assert!(!scene.contains("\ntalk-line-work "), "its rows in sight say what goes on: {scene}");
     let (rows, field) = (over(&scene), rect_of(&scene, "talk-composer "));
     assert!(rows.iter().all(|(name, r)| name.starts_with("talk-line-") && r[1] == rows[0].1[1] && r[1] + r[3] <= field[1]), "{rows:?}\n{scene}");
     // At rest, once its conversation is read, nothing.

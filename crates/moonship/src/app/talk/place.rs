@@ -332,6 +332,11 @@ impl Talk {
         self.place.ended = self.follow.then(|| self.place.ended.unwrap_or_else(Instant::now));
     }
 
+    /// Where the first row begins, from the feed's top.
+    pub(super) fn begins(&self) -> f64 {
+        self.place.begins
+    }
+
     /// Whether another page of older items is asked for by itself, the view
     /// being at the first of those held or, where it is `filled`, not.
     pub(super) fn another_page(&mut self, filled: bool) -> bool {

@@ -1811,9 +1811,7 @@ impl Talk {
                         let path = self.conv.get(id).map_or("", |item| item.str("log")).to_owned();
                         self.copy(format!("{id}/log"), path);
                     }
-                    Act::Halt(id) => {
-                        self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
-                    }
+                    Act::Halt(id) => self.halt(id),
                     Act::Under(item, action) => super::under::press(self, item, action),
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
@@ -2766,7 +2764,7 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     if let Body::Step { stop: true, .. } = &row.body
         && x >= row.width - feed::STOP
     {
-        return Some(Hit::Act(Act::Halt(row.id.clone())));
+        return Some(Hit::Act(Act::Halt(feed::halts(row))));
     }
     for (act, left, top, width) in action_places(row) {
         if (left..=left + width).contains(&x) && (top..=top + feed::FOOT).contains(&y) {
@@ -3127,7 +3125,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let _ = (opens, open);
             // Its own Stop, at its end.
             if *stop {
-                let lit = matches!(hovered, Some(Act::Halt(id)) if *id == row.id);
+                let lit = matches!(hovered, Some(Act::Halt(id)) if *id == feed::halts(row));
                 let b = Rect { x: x + w - px(feed::STOP), y: y + (h - px(feed::STOP_HIGH)) / 2, width: px(feed::STOP), height: px(feed::STOP_HIGH) };
                 p.fill(b, 7., tint(c.label, if lit { 0x26 } else { 0x14 }));
                 p.text(b, "Stop", Style::Note, Align::Center, c.label);

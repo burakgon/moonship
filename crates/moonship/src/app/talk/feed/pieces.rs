@@ -224,13 +224,14 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     pieces.going = std::mem::take(&mut b.going);
     let used = std::mem::take(&mut b.used);
     let (rows, height, newest) = (std::mem::take(&mut b.rows), b.y, b.newest.map(str::to_owned));
+    let groups = std::mem::take(&mut b.groups);
     cache.keep(&used);
     if c.running().is_none() {
         cache.calm.clear();
         cache.latest.clear();
     }
     let begun = crate::app::talk::anew::lines(c).last().map(|line| (*line).to_owned());
-    let mut built = Built { rows, height, newest, ticks: pieces.tick(), gap: 0., begun, foot: 0., pieces, line: None, near: 0..0, fresh: 0..0 };
+    let mut built = Built { rows, height, newest, ticks: pieces.tick(), gap: 0., groups, begun, foot: 0., pieces, line: None, near: 0..0, fresh: 0..0 };
     built.compacts(c, width, now);
     built
 }
@@ -239,7 +240,7 @@ impl<'a> Builder<'a> {
     fn new(c: &'a Conversation, cache: &'a mut Cache, opened: &'a Opened, width: f64, now: f64) -> Builder<'a> {
         let (signature, (asked, waits), newest) = (crate::app::talk::line::signed(), asked_steps(c, opened.front.as_deref()), newest(c));
         let asking = c.state.arr("asks").iter().filter_map(|id| c.get(id.as_str()?)?.inside.as_deref()).collect();
-        Builder { c, cache, opened, width, now, signature, rows: Vec::new(), used: HashSet::new(), y: 0., last: None, children: HashMap::new(), asked, waits, asking, grouped: false, wrong: HashSet::new(), newest, lines: Default::default(), going: Vec::new() }
+        Builder { c, cache, opened, width, now, signature, rows: Vec::new(), used: HashSet::new(), y: 0., last: None, children: HashMap::new(), asked, waits, asking, grouped: false, wrong: HashSet::new(), newest, lines: Default::default(), going: Vec::new(), groups: HashMap::new() }
     }
 
     fn piece(&mut self, n: usize, piece: &mut Piece) {
@@ -429,6 +430,7 @@ impl Built {
             self.height += down;
         }
         self.ticks = pieces.tick();
+        self.groups.extend(b.groups);
         self.compacts(c, width, now);
     }
 

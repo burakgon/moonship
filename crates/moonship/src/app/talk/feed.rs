@@ -8,6 +8,7 @@ mod output;
 mod stretch;
 mod turn;
 
+pub use agents::halts;
 pub use output::{Tops, in_box, lacks, said};
 pub use stretch::{lines_near, row_of};
 pub use turn::together;
@@ -966,6 +967,8 @@ pub struct Built {
     /// those built since it was looked at: the words of the rest are let go.
     pub near: std::ops::Range<usize>,
     pub fresh: std::ops::Range<usize>,
+    /// The sub-agents each line over several of them stands for, by the first.
+    pub groups: HashMap<String, Vec<String>>,
 }
 
 struct Builder<'a> {
@@ -1000,6 +1003,8 @@ struct Builder<'a> {
     /// The lines under which another conversation began, once one is drawn.
     lines: std::cell::OnceCell<Vec<&'a str>>,
     going: Vec<pieces::Going>,
+    /// See `Built`.
+    groups: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
