@@ -1,5 +1,98 @@
 # Moonship release notes
 
+## 0.51.0 · 2026-12-28
+
+### Reading
+
+- An answer comes in evenly and softly, never more than a third of a second late. Where your system asks for less motion all of it is there at once.
+- What an agent sets apart stands apart: “> [!NOTE]”, “> [!WARNING]” and the others as on GitHub, and the ★ Insight of Claude Code, each with a sign and its word in a colour of your theme. What it folds away opens with a press on its title.
+- A page can be part of an answer where a picture says more than words: a chart, a table that sorts, a mock-up of a screen. It stands in the chat by its name, and Open shows it large in the browser beside the conversation, in the colours of your theme. Claude Code draws one by itself; Codex, Antigravity, Pi and every other agent can with “moonship chat show”. A page reads none of your files and nothing of other pages. Settings › Chat has Pages in answers, which turns it off.
+- The head of a long block of code stays in sight while you read it. A button there keeps wide lines whole or wraps them, Markdown given as code shows as it reads with Show Preview, and a double-click takes a whole piece of code in a line.
+- Run in Terminal puts a command the agent wrote at the prompt of a new terminal in the chat’s folder. You read it, change it and press Return: nothing runs by itself.
+- A footnote in an answer is a small raised number: point at it to read the note, press it to go there. Rest the pointer on a link to see its address. Small HTML reads as it is meant: keys, raised and lowered letters, marked and underlined words.
+- A file an agent names only in part is a link too, in words and in code: “feed.rs”, “chat/talk.rs:7”. It leads to the one its turn worked on, else to the one of that name in the project. Where several are called so, a press asks which.
+- The pull request an answer opened stands under it, with its checks (“3 of 5”), its lines and the one step that is next: Resolve and Fix write the task into your field, Merge asks first. The chat says once when checks passed or failed, and when it was merged or closed. The number of a pull request or an issue in an answer is a link: rest on it for its title and how its checks go.
+- A conversation of thousands of messages is as quick as one of ten. With 5,000 steps each word had taken a fiftieth of a second to draw, and the window felt heavy.
+- Page Up and Page Down move the chat while you write, Home and End go to its beginning and its end while the field is empty. Settings › Chat says whether sending takes you to the end or leaves you where you read.
+
+### What was done
+
+- The chat of a Claude Code Terminal shows what Claude says and does in the order it did it, while it works and ever after. A step or a thought could stand behind what came after it, for good.
+- A message typed in that Terminal stands in the chat with its Return, and its turn runs under it from then on. After New Work the page had stayed empty for one to two seconds.
+- What an agent did between two things it said is one line, “Edited 3 files, ran 6 commands”, while it works and later. A press opens the steps, and what goes on right now stands under it.
+- An edit shows all of its lines where it stands in the chat, with their numbers and colours, and what differs within a line is marked. You no longer leave the chat to read one. A file edited several times in a row is one row with the sum.
+- A command is shown in colours, a script inside it in those of its own language, and what it printed keeps its own. A progress bar that redraws itself is the one line it was at last.
+- When a command or a test fails, the lines that say why stand in sight: the error, what was expected and what came. It is red only until the same goes well.
+- Sub-agents go by what each was given, with what it does now and then what came of it. The list of those at work has room of its own over the field and covers nothing any more.
+- When a sub-agent or a command left running comes back and Claude goes on by itself, that belongs to the turn it began in: one “Worked for…” over all of it, and the answer it had already given stays. Before, each return stood apart, with a large empty gap above it.
+- What Claude says to you between two steps is an answer like any other. It had been hidden in the thoughts.
+- A message sent into a turn parts what is folded: under it stands “Continued for 2 m · 14 steps”, which opens what followed it alone.
+- A file that could not be read says “Tried to read”, no longer “Read”, and the same for one that could not be changed, searched, listed or fetched, in every agent.
+
+### Writing
+
+- What you send while Claude works cuts nothing off any more: it is read at the next step, or once the answer that is being written is whole. A command or a sub-agent it waits for goes on in the background meanwhile, so a message never waits for a long build. Stop takes back what was not read yet and lets it wait for your word.
+- A message sent while a picture or file is still on its way waits in the field and goes by itself once it is there. A file that did not get there is tried again with one press.
+- “/clear” and New Conversation wait for your next message: until then everything is as it was, and Bring Back over the field takes it back. Once you send, the new conversation has the chat to itself, with what was said before above it, and the list, the tab and the heading go by the new one.
+- “/” lists every command and skill that fits, the nearest first. It finds a part of a name and what a command does, says whether it is the project’s, yours or a plugin’s, and names a skill in the middle of a message too.
+- Lists go on by themselves where you write to an agent: Return makes the next item with its number, Tab sets it in and Shift+Tab out. Behind three ticks Return makes a block of code; ⌘Return sends. The field grows with a long message, up to half of the chat.
+- Send All Now makes one message of all that waits, so that the agent answers it once. Return in the empty field sends what was held back, or goes on with a turn that broke off.
+- ⌥⌘Return (Ctrl+Alt+Return on Linux) sends and takes you to the next agent that waits for you. Settings › Chat has a third way for Return: it sends a message of one line and makes a new line in a longer one.
+- Fast Mode of Claude Code and Codex, and Claude’s Ultracode, are switches beside the model, for one conversation. Where Fast Mode was asked for and not given, the chat says why.
+- In a chat of its own, too, Claude’s guess of your next message stands in the empty field, and Tab takes it. Words that begin with the path of a file are words, not a command.
+
+### Talking instead of typing
+
+- Talk wherever you write: the key for talking works in the message of a commit, a pull request, its comments and its review, in a note on a line and in Find as well.
+- What you say belongs to what stood in front as you began. A question or an approval that comes while you talk is not answered by it, Send and Answer wait for your last words, and a model that takes a while to load loses nothing of what you said.
+- Look at something else while you talk: a small sign over the page says whose conversation hears you, leads back there and has a square to stop.
+- Moonship learns what your words are misheard as: write “Moonship = mun şip, moon ship” under Your words in Settings › Voice, one a line. A project has words of its own, under Projects › Name and Mark.
+- Say it in Turkish and have it stand in English: Translate to English in Settings › Voice, off until you turn it on.
+- Several microphones: the one you chose last hears you while it is connected, then the one before it.
+
+### When something is asked
+
+- The card of a permission says in its own words what will be done, whole and in colours, with the agent’s reason right under the question and the name of the sub-agent that asks. Its answers are short: Allow Once, Always for npm test, Don’t Allow. What you did not allow stays in sight in the conversation.
+- A question of an agent has no choice lit before you go to one: the first had looked chosen. Several questions on one card have their short names under it, to go back and forth between, until one button sends them all. A choice takes a note, and both go in one answer.
+- Where several cards wait, each says which it is, “2 of 3”, and ← and → lead from one to another: you answer them in any order. A step that waits for you says so, and a press brings its card.
+- What an MCP server asks stands on a card as well: yes or no, or a page to sign in at, which opens once you have read its address.
+
+### When something fails
+
+- When a turn fails, the chat says why in one plain sentence, with one button that helps and the rest behind three dots: Continue, Compact, Sign In, another account or another model. Sign In opens the agent’s own page for it, and the turn goes on by itself once you are signed in. What the agent itself said stands small under it, with keys and tokens taken out.
+- A plan that is used up is no failure any more: a row over the field says which limit it was, until when by your clock and what your other account has left, with Go On at 14:00, another model, another account, or the conversation put away until then.
+- An agent that does not hear Stop says so over the field, with what else would end with it, and End It ends it. In its Terminal the same conversation opens again.
+- What an agent had at work in the background is told by name when its program ends: after a restart of the computer, a crash or a closed Terminal, with Continue beside it.
+- A failure is red in the list only until you have looked at it.
+
+### Conversations
+
+- After Done or Snooze the next conversation opens: the one that waits for you first, on any computer, else the next below in the list. Settings › General turns that off.
+- A chat that is done, snoozed or put away says so over its field, with why and until when, and one button brings it back.
+- Mark as Unread, in the menu of a row and with ⇧⌘U on a Mac: a conversation waits as an answer you did not read yet, on every device. Never Mark as Done by Itself, in the same menu, keeps one in the list also after its pull request was merged.
+- A row of the list says what goes on in a chat that is not in front: a small pencil where words of yours wait unsent, and how many of its sub-agents are at work.
+- Resume a Conversation lists the conversations of all connected computers in one list, each with its branch. The words you type are looked for in all of them, and beside the list stands what the chosen one was about before you open it. Delete… takes an old one to the Trash.
+- Files, pictures and words dropped on the row of a conversation open it with them in its field. Nothing is sent. Copy Conversation, in its menu, copies its ID, the command that resumes it in any terminal, or the path of its record.
+- ⌥⌘Return on the page of new work (Ctrl+Alt+Return on Linux) starts it in the background: the page stays, empty for the next piece.
+- Recent Conversations, in the Go menu, goes back to one of the last eight you were in, over all computers.
+
+### Also
+
+- Find in a chat kept the computer busy for as long as it was open with nothing typed in it; on Linux the window drew nothing more meanwhile and seemed to hang.
+- A page of the built-in browser that an agent used in the moment in which the link to your computer was made anew was told as away. What is asked then waits for the next link.
+- Some of how a chat reads and is written in is as T3 Code or Orca do it, written anew here with the cases their tests have. Both are under the MIT License, and their notices go with every package.
+
+### On your phone (iPhone 162, Android 60)
+
+- What you send goes to the top of the chat, and the answer is read from its beginning under it. Nothing moves while you read; the arrow at the foot leads to the end and follows it from there.
+- A conversation stands there the moment you open it, also right after the app was started and while its computer is away: the phone keeps its own copy, and says since when it is (“As of 10:32”). What you press there is never done later, once the conversation has gone on. Before, an empty page turned until the computer had answered.
+- Talk instead of typing: the microphone in the field writes what you say while you say it, to be read, changed and sent. The phone hears by itself, Turkish and English among others, so nothing you say leaves it. On Android one of your own computers can write it out too.
+- A step opens to what it holds: the lines that were read, an edit with its numbers and colours, a command with what it printed. The files a turn changed are named under its answer.
+- Several questions of an agent on one card are answered in any order, each with what you answered beside it. A choice takes a note and files. A card says which sub-agent asks, and a press goes to its step.
+- What an MCP server asks can be answered on the phone: a form, a yes or no, or a page to sign in at, which opens in your own browser once you have read its address.
+- A turn that fails says why in one sentence, with what helps beside it. When a plan is used up, the card says which limit it is and until when, and from there the agent can go on then by itself.
+- With two chats side by side on an iPad, ⌘Return in the right one allowed what the agent in the left one asked. It is for the chat you are in now.
+
 ## 0.50.2 · 2026-12-28
 
 - All that is in a project stands one step in under its name, so that a project and a conversation can be told apart at a glance. Since the agents’ marks are back before the names, they had stood in one column with the projects’ tiles. A press in the room left of a row opens it.
