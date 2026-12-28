@@ -93,7 +93,7 @@ internal class ReadingScenes(private val ui: AndroidComposeTestRule<*, Component
     private fun shows(name: String, title: String) = "::moonship-visual{file=\"$name.html\" title=\"$title\"}"
 
     /** A chat whose computer has [page] for every page it is asked for, or none. */
-    private fun drawing(activity: ComponentActivity, page: String?) = ToldChat(activity, version = "0.51.0").apply {
+    private fun drawing(activity: ComponentActivity, page: String?) = ToldChat(activity, version = "0.52.0").apply {
         knows["visual"] = { if (page == null) JSONObject().put("visual", JSONObject().put("file", it.getString("file")).put("why", "gone")) else DrawnPages.told(it.getString("file"), page) }
     }
 

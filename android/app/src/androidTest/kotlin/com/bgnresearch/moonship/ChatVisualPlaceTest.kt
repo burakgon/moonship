@@ -60,7 +60,7 @@ internal class ChatVisualPlaceTest {
     }
 
     /** A chat whose computer has these [pages], by their names; it is slow to give them where it [waits]. */
-    private fun show(pages: Map<String, String>, vararg set: JSONObject, more: JSONObject = mode("full"), version: String = "0.51.0", waits: Boolean = false, runs: Boolean = false) {
+    private fun show(pages: Map<String, String>, vararg set: JSONObject, more: JSONObject = mode("full"), version: String = "0.52.0", waits: Boolean = false, runs: Boolean = false) {
         ui.runOnUiThread {
             chat = ToldChat(ui.activity, version = version).apply {
                 knows["visual"] = { asks ->
@@ -314,7 +314,7 @@ internal class ChatVisualPlaceTest {
     }
 
     @Test fun whatAnOlderComputerCanNotGive() {
-        show(emptyMap(), answer("w1", line("one")), version = "0.50.0")
+        show(emptyMap(), answer("w1", line("one")), version = "0.51.0")
         until("it says so") { words(ui.activity.getString(R.string.page_older, chat.host.profile.name)) != null }
         assertEquals(0, chat.heard("visual").size)
     }
