@@ -230,13 +230,13 @@ internal class HomeListFlowTest : Tour() {
 
     @Test fun theListStaysWhereThePersonLooks() {
         scene()
-        val orbit = heading("orbit")
-        val atlas = heading("atlas")
         // At its top it stays there: a project that comes before the first one is seen.
-        see(orbit)
-        val top = place(orbit).y
-        main { host.perform(Request.pin(host.projects.listing.workspaces.first { it.project == "atlas" }.terminals.first(), true)) }
-        ui.waitUntil(12_000) { exists(atlas) && abs(place(atlas).y - top) <= 1f }
+        val all = projects()
+        val last = heading(all.last())
+        see(heading(all.first()))
+        val top = place(heading(all.first())).y
+        main { host.perform(Request.pin(host.projects.listing.workspaces.first { it.project == all.last() }.terminals.first(), true)) }
+        ui.waitUntil(12_000) { exists(last) && abs(place(last).y - top) <= 1f }
         // Once a search is over the list is where it was.
         val limits = agent("Limits for four routes")
         see(space("Flaky test"))
@@ -380,7 +380,7 @@ internal class HomeListFlowTest : Tour() {
         assertEquals(1, ui.onAllNodes(isSelected() and hasAnyAncestor(hasTestTag("workspace-list"))).fetchSemanticsNodes().size)
     }
 
-    /** The tile shuts a project's drawer; its sign then leads to the one that waits, or to new work that did not start, and its name opens the drawer again. */
+    /** The tile shuts a project's drawer; its sign then leads to the one that waits, or to new work that did not start, and its name opens the drawer again, as new work there does. */
     @Test fun aShutProjectsSignLeadsToWhoeverWantsThePerson() {
         scene()
         val orbit = heading("orbit")
@@ -404,10 +404,14 @@ internal class HomeListFlowTest : Tour() {
         if (!exists("wide")) back()
         see(orbit)
         assertTrue(isOpen("orbit"))
-        // Where nobody else wants the person it is of the start that failed.
+        // New work brings its project to the top at once, open. Shut again its sign is of the start that failed, where nobody else wants the person.
         see(heading("atlas"))
         tap("fold-atlas")
         val start = failed("Say why", "No room.", "atlas")
+        ui.waitUntil(8_000) { projects().first() == "atlas" }
+        see(heading("atlas"))
+        assertTrue(isOpen("atlas"))
+        tap("fold-atlas")
         ui.waitUntil(8_000) { exists("sign-atlas") && words(R.string.home_go_to, "Say why") in node("sign-atlas").fetchSemanticsNode().config[SemanticsProperties.ContentDescription] }
         tap("sign-atlas")
         waitFor("its page, with its words") { (fleet.panel as? NewWork)?.draft === start.draft }

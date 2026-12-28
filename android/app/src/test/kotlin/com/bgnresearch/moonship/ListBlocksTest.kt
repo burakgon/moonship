@@ -44,12 +44,12 @@ class ListBlocksTest {
 
     /** What a computer with these rows has for the list. Each agent is at rest but those in [states]; [wrote] says how long ago a person wrote to them. */
     private fun stock(rows: List<String>, states: Map<Int, String> = emptyMap(), pins: Set<Int> = emptySet(), wrote: Map<Int, Long> = emptyMap(), id: String = "", name: String = "",
-        here: Boolean = true, lost: Boolean = false, marks: Map<ListRow, ListMark> = emptyMap(), keeper: String? = null): Stock {
+        here: Boolean = true, lost: Boolean = false, marks: Map<ListRow, ListMark> = emptyMap(), accounts: Map<Int, Int> = emptyMap(), keeper: String? = null): Stock {
         val listing = listing(rows)
         val ids = listing.workspaces.flatMap { it.terminals }.sorted()
         val times = if (wrote.isEmpty()) null else WroteTimes(emptyMap(), wrote.mapValues { (_, ago) -> Wrote(now - ago, now - ago) }, emptyMap())
         return Stock(listing.workspaces, Sidebar(ids.map { Pane.Terminal(it) }, pins = pins, list = ListMarks(marks = marks, wrote = times)),
-            ids.associateWith { Tab.of(Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said")) }, id, name, here, lost, keeper = keeper)
+            ids.associateWith { Tab.of(Facts(it, title = "Agent $it", program = "claude", app = "claude-code", status = states[it] ?: "idle", message = "Said")) }, id, name, here, lost, accounts = accounts, keeper = keeper)
     }
 
     /** Orbit with a task, Atlas, Lumen with two agents, and Kite. */
@@ -292,7 +292,7 @@ class ListBlocksTest {
         val rows = listOf(row("orbit", null, listOf(1, 2), "\"color\":\"mauve\",\"mark\":\"🛰\""), row("orbit", "Flaky test", listOf(3), "\"named\":true"), row("orbit", "Old", listOf(4)),
             row("notes", null, listOf(5)), row("lumen"))
         val told = stock(rows, states = mapOf(1 to "blocked", 3 to "working"), pins = setOf(2), wrote = mapOf(1 to 60, 2 to 7200, 3 to 600, 4 to 30, 5 to 90_000), id = "a", name = "Studio",
-            marks = mapOf(ListRow(workspace = "id-Old") to ListMark(ListMark.Put.Done, 0, 0, ListMark.Why.Person)), keeper = "k1")
+            marks = mapOf(ListRow(workspace = "id-Old") to ListMark(ListMark.Put.Done, 0, 0, ListMark.Why.Person)), accounts = mapOf(2 to 3), keeper = "k1")
         val kept = StockKeeping.read(StockKeeping.write(told, now), "a")!!
         fun shown(stock: Stock) = Order().take(now, told(stock.blocks(), now)).let { shown -> listRows(stock.blocks(), shown, now).filter { it !is AwayRow } }
         fun asked(keeper: String?, lost: Boolean = true) = kept.now(keeper, "Studio", "No Project", here = false, lost, emptyList(), front = null)
@@ -303,6 +303,8 @@ class ListBlocksTest {
         assertEquals(before.words(), after.words())
         assertTrue(after.all { it.signal == Signal.None })
         assertEquals(listOf<Long?>(now - 7200, now - 60), after.filterIsInstance<AgentRow>().map { it.since })
+        // Whose account each is in is told by the colour of its mark.
+        assertEquals(listOf(RowMark.Talk("claude", 3), RowMark.Talk("claude")), after.filterIsInstance<AgentRow>().map { it.mark })
         assertEquals(before.filterIsInstance<ProjectRow>().map { listOf(it.block.hue, it.block.workspace?.mark, it.open, it.since) },
             after.filterIsInstance<ProjectRow>().map { listOf(it.block.hue, it.block.workspace?.mark, it.open, it.since) })
         // Another start of its Moonship has other Terminals: the projects and the work in them stand where they stood, and a press leads to no tab.

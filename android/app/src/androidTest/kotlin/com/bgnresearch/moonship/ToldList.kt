@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
+import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.Endpoint
@@ -49,9 +50,9 @@ internal class ToldList(private val activity: ComponentActivity) {
 }
 
 /** A tab of a computer that is told, with how long ago a person last [wrote] there or [looked] at it and [since] when it goes as it does, all in seconds. An agent of [maker] holds the
- * conversation [title]; without one it is a shell, or a program by that name. */
+ * conversation [title], in the account of [profile] where that is not the agent's own; without one it is a shell, or a program by that name. */
 internal class ToldTab(val id: Int, val title: String, val status: String = "idle", val says: String = "", val wrote: Long? = null, val looked: Long? = wrote, val since: Long? = null,
-    val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null)
+    val maker: AgentProgram? = AgentProgram.Claude, val kind: String = "", val name: String = "", val unseen: Boolean = status == "done", val under: Int? = null, val profile: String? = null)
 
 /** A piece of work in a folder of its own with its [tabs], or one that shares the project's. */
 internal class ToldWork(val name: String, vararg val tabs: ToldTab, val branch: String = "work", val apart: Boolean = true, val named: Boolean = false, val wrote: Long? = null,
@@ -64,6 +65,8 @@ internal class ToldComputer(val host: Computer) {
     private val temps = ArrayList<Folder>()
     private val coming = ArrayList<Coming>()
     private val comes = ArrayList<ToldTab>()
+    /** The accounts its agents can run in; new work starts with the first. */
+    var profiles: List<AgentProfile>? = null
     /** What it was asked in the words of its commands, once it is on a [wire]. */
     val heard: MutableList<String> = Collections.synchronizedList(ArrayList())
     /** What it refuses with which words, by the first of those it was asked in. */
@@ -133,11 +136,11 @@ internal class ToldComputer(val host: Computer) {
         val all = projects + temps
         host.now("sidebar", Sidebar(tabs.filter { it.under == null }.map { Pane.Terminal(it.id) }, unseen = tabs.filter { it.unseen }.map { it.id }.toSet(),
             parents = tabs.mapNotNull { tab -> tab.under?.let { tab.id to it } }.toMap(), since = tabs.mapNotNull { tab -> tab.since?.let { tab.id to now - it } }.toMap(),
-            list = ListMarks(all.flatMap { folder -> folder.tabs.map { it.id to folder.info.id } }.toMap(),
+            profiles = tabs.mapNotNull { tab -> tab.profile?.let { tab.id to it } }.toMap(), list = ListMarks(all.flatMap { folder -> folder.tabs.map { it.id to folder.info.id } }.toMap(),
                 all.mapNotNull { folder -> folder.put?.let { ListRow(workspace = folder.info.id) to it } }.toMap(),
                 wrote = WroteTimes(all.associate { it.info.id to it.time() }, tabs.associate { it.id to it.time() },
                     projects.groupBy { it.info.root }.mapValues { (_, those) -> those.map { it.time() }.last() } + ("" to temps.map { it.time() }.last())))))
-        if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, workspaceTasks = true, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
+        if (host.profile.isBridge) host.projects.take(ProjectListing(projects.map { it.info }, sharedWorkspaces = true, workspaceTasks = true, profiles = profiles, shelves = true, temps = temps.map { it.info }, coming = coming, tellsTemps = true))
     }
 
     private fun now() = System.currentTimeMillis() / 1000

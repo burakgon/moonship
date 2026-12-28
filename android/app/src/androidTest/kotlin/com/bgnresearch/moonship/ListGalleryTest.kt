@@ -31,6 +31,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Coming
 import com.bgnresearch.moonship.bridge.ListMark
@@ -107,8 +108,9 @@ internal class ListGalleryTest(private val look: Look) {
         },
         "many" to {
             computer("Studio") {
+                profiles = listOf(AgentProfile("claude", "claude"), AgentProfile("claude@work", "claude", "Claude Code · Work", colour = "teal"), AgentProfile("codex", "codex"))
                 project("orbit", ToldTab(11, "Keep the list still", "done", "Nothing moves under a finger any more.", since = minutes(5), wrote = minutes(20)),
-                    ToldTab(12, "Say why a build failed", wrote = hours(2), maker = AgentProgram.Codex), mark = "O", color = 2)
+                    ToldTab(12, "Say why a build failed", wrote = hours(2), maker = AgentProgram.Codex), ToldTab(18, "Count the open files", wrote = hours(6), profile = "claude@work"), mark = "O", color = 2)
                 project("coastal-tide-tables", works = listOf(
                     ToldWork("w1", ToldTab(13, "Retry the last upload", "working", since = minutes(3), wrote = minutes(48)), branch = "retry-uploads"),
                     ToldWork("w2", ToldTab(14, "Read the tiles once", wrote = hours(3)), ToldTab(15, "Draw the coast again", "working", since = minutes(8), wrote = hours(4), maker = AgentProgram.Codex),
@@ -122,7 +124,7 @@ internal class ListGalleryTest(private val look: Look) {
             computer("workbench") {
                 project("station-log-reader", ToldTab(1, "Name the stations", wrote = hours(30)), color = 3)
                 project("orbit", ToldTab(2, "Measure the slow frames", wrote = days(3)), ToldTab(3, "Count the threads", wrote = days(4)), mark = "O", color = 2)
-                project("photo-names", ToldTab(4, "Name them by their day", wrote = days(6)), color = 5)
+                project("photo-names", ToldTab(4, "Name them by their day", wrote = days(6)), color = 5, branch = "sort-by-the-day-they-were-taken")
             }
             computer("render-node") {
                 project("atlas", ToldTab(1, "Render the coast", wrote = hours(40)), color = 3)
@@ -291,7 +293,7 @@ internal class ListGalleryTest(private val look: Look) {
             val row = one.tag.substringAfter('-')
             for ((words, place) in texts("project-$row").filter { it.second.right > start }) if (one.place.deflate(1f).overlaps(place)) wrong += "$at: ${one.tag} lies on “$words”"
         }
-        if (name != "long" && size == PHONE && look.text == "1.0") for (words in ui.cutIn("workspace-list")) if (words !in SAID) wrong += "$at: “$words” is cut"
+        if (name != "long" && size == PHONE && look.text == "1.0") for (words in ui.cutIn("workspace-list")) if (words !in SHORTENED) wrong += "$at: “$words” is cut"
         // One word that is longer than any line there has to go on in the next.
         for (words in ui.brokenIn("workspace-list")) if (words.any { it == ' ' || it == '-' }) wrong += "$at: “$words” ends a line in a word"
     }
@@ -309,8 +311,8 @@ internal class ListGalleryTest(private val look: Look) {
             }
 
     private val ROWS = listOf("project-", "coming-", "workspace-w", "agent-row-", "helper-", "folder-", "start-row", "shell-row-", "older-")
-    /** What an agent said has one line, whatever its length. */
-    private val SAID = listOf("Should a file of more than 2 GB be tried again from its start?", "The log of the last build is read from its end now, and the first error stands over it.")
+    /** What an agent said has one line, whatever its length, and a branch the room that the names leave it. */
+    private val SHORTENED = listOf("Should a file of more than 2 GB be tried again from its start?", "The log of the last build is read from its end now, and the first error stands over it.", "sort-by-the-day-they-were-taken")
 
     private fun shot(name: String) {
         if (InstrumentationRegistry.getArguments().getString("capture") != "yes") return
