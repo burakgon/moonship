@@ -49,6 +49,8 @@ struct NetLine: View {
 
     let state: State
     let text: Text
+    /// Said under it, smaller.
+    var note: Text?
     /// What the tests find the words by.
     var textID: String?
     var actionTitle: Text?
@@ -58,11 +60,12 @@ struct NetLine: View {
     @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     init(
-        _ state: State, text: Text, textID: String? = nil, actionTitle: Text? = nil, actionID: String? = nil,
-        action: (() -> Void)? = nil
+        _ state: State, text: Text, note: Text? = nil, textID: String? = nil, actionTitle: Text? = nil,
+        actionID: String? = nil, action: (() -> Void)? = nil
     ) {
         self.state = state
         self.text = text
+        self.note = note
         self.textID = textID
         self.actionTitle = actionTitle
         self.actionID = actionID
@@ -77,8 +80,7 @@ struct NetLine: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: Measure.gap) {
                         first
-                        text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                            .identified(textID)
+                        words
                     }
                     button.padding(.leading, side + Measure.gap)
                 }
@@ -87,9 +89,7 @@ struct NetLine: View {
             } else {
                 HStack(alignment: size.isAccessibilitySize ? .firstTextBaseline : .center, spacing: Measure.gap) {
                     first
-                    // What went wrong is told whole, in as many lines as it takes.
-                    text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 6).identified(textID)
+                    words.padding(.vertical, 6)
                     Spacer(minLength: 6)
                     button
                 }
@@ -97,6 +97,14 @@ struct NetLine: View {
         }
         .padding(.horizontal, Measure.inset).frame(minHeight: Measure.line)
         .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
+    }
+
+    /// What went wrong is told whole, in as many lines as it takes.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true).identified(textID)
+            note?.font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var button: some View {

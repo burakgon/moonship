@@ -7,10 +7,12 @@ struct ComputerLine: View {
     let id: String
     /// The page waits for the computer itself: it stays in front.
     var stays = false
+    /// Said under it, smaller.
+    var note: Text?
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        NetLine(host, name: fleet.computerName(host), id: id) {
+        NetLine(host, name: fleet.computerName(host), note: note, id: id) {
             if stays { fleet.reconnect(host) } else { fleet.connect(host) }
         }
     }
@@ -23,7 +25,8 @@ extension NetLine {
     /// has. What stopped one is told by its own page, which the way on opens.
     /// One that is reached is looked at again, as the app comes back.
     @MainActor init(
-        _ host: Computer, name: String, named: Bool = false, id: String, connect: @escaping () -> Void
+        _ host: Computer, name: String, named: Bool = false, note: Text? = nil, id: String,
+        connect: @escaping () -> Void
     ) {
         let stand = ComputerStand(host)
         // What is asked for one that waits for another is asked by that one.
@@ -40,6 +43,7 @@ extension NetLine {
             case .verify: (.needsYou, named ? Text("Is \(asks) your computer?") : Text("Is this your computer?"))
             case .review: (.needsYou, named ? Text("Moonship restarted on \(asks)") : Text("Moonship restarted"))
             }
-        self.init(state, text: text, actionTitle: stand.need.title.map { Text($0) }, actionID: id, action: connect)
+        self.init(
+            state, text: text, note: note, actionTitle: stand.need.title.map { Text($0) }, actionID: id, action: connect)
     }
 }

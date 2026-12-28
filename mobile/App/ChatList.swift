@@ -134,7 +134,13 @@ extension EnvironmentValues {
     }
 
     /// There is none of theirs to open at, or something is asked at the end.
-    func opensAtEnd() { opens = false }
+    func opensAtEnd() {
+        if opens, top != nil { goesToEnd() }
+        opens = false
+    }
+
+    /// What this device kept of the chat opened there. Its computer may tell of a later one.
+    func opensAgain() { opens = true }
 
     /// Its row lies there on the screen as its turn folded: the words that are read stayed where they were.
     func lies(at y: CGFloat) { top?.y = y }
@@ -761,6 +767,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         stopped = true
         opening?.cancel()
         rise?.stop()
+        feed.isScrolled = false
         control.toEnd = nil
         if feed.stand.leaves(self) { feed.hide(.list, true) }
         for one in away { NotificationCenter.default.removeObserver(one) }
@@ -786,6 +793,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         feed.stand.stands(stands ? .infinity : end - collection.contentOffset.y)
         keepPlace()
         report()
+        fades()
         if !stands { follow() }
     }
 
@@ -813,6 +821,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.floor
             _ = feed.ready
             _ = feed.newAfter
+            _ = feed.keeping.isPale
             // What waits at the end: a message being changed, or kept on this phone.
             _ = feed.editing
             _ = feed.outbox
@@ -866,8 +875,10 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private func update() {
         guard !stopped, collection.bounds.width > 0 else { return }
         // While rows are measured over several frames the feed is read once.
-        let next = made ?? read()
-        made = next
+        let all = made ?? read()
+        made = all
+        let next = shown.isEmpty ? begins(with: all) : all
+        isPart = next.ids.count < all.ids.count
         // The running turn grows in its own cell meanwhile.
         if let run = next.ids.last(where: { $0.hasPrefix(ChatRowStore.running) }), shown.contains(run) {
             store.live = next.live
@@ -884,6 +895,38 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // What was said out of sight lays nothing out.
         report()
         nears(anew: true)
+        fades()
+        if isPart { schedule() }
+    }
+
+    /// Only the last rows are in the list yet.
+    private var isPart = false
+    /// So many of them fill any screen, and more than that over it.
+    private static let sight = 40
+
+    /// A long conversation is there as soon as what is in sight of it was measured: what is over that goes
+    /// in once it is. From the row that it opens at on, and a few before that.
+    private func begins(with made: Made) -> Made {
+        guard feed.sought == nil else { return made }
+        var from = made.ids.count - Self.sight
+        if let place = feed.stand.place {
+            let row = held(place, in: made).flatMap { back in made.ids.firstIndex(of: back.row) } ?? 0
+            from = min(from, row - Self.sight)
+        } else if feed.stand.opens, let own = feed.items.last(where: \.own)?.id {
+            from = min(from, (made.ids.firstIndex(of: own) ?? made.ids.count) - 1)
+        }
+        guard from > Self.sight else { return made }
+        var made = made
+        made.ids = Array(made.ids[from...])
+        return made
+    }
+
+    /// What the device kept is paler until its computer has told what is new, but not while words of it are
+    /// being marked.
+    private func fades() {
+        let alpha: CGFloat = feed.keeping.isPale && !marks.stands ? 0.76 : 1
+        guard collection.alpha != alpha else { return }
+        UIView.animate(withDuration: 0.2) { [collection] in collection.alpha = alpha }
     }
 
     /// The files that the answers in sight name, and those a screen from it, are asked
@@ -1220,11 +1263,16 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     /// The chat was opened, and stands at the last message of its person where they chose that, once all
     /// that came is here; at its end where something is asked there, or none is theirs.
     private func opens(in made: Made) {
-        guard feed.stand.opens, feed.ready else { return }
+        let isCopy = feed.keeping.isCopy
+        guard feed.stand.opens, feed.ready || isCopy else { return }
         guard feed.asked == nil else { return feed.stand.opensAtEnd() }
-        guard let own = feed.items.last(where: \.own), !feed.far(own.id) else { return feed.bringsOwn() }
+        guard let own = feed.items.last(where: \.own), !feed.far(own.id) else {
+            if !isCopy { feed.bringsOwn() }
+            return
+        }
         store.watched = own.id
         if made.ids.contains(own.id) { rises(own.id) } else { lies() }
+        if isCopy { feed.stand.opensAgain() }
     }
 
     /// It has its row, at the end, and goes to the top from there: what answers it is read from its
@@ -1589,7 +1637,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // Older items load before the top is reached, or the place that they come to
         // under rows from long before: within one and a half screens of it, and once the
         // page before has gone in.
-        guard made == nil, !queued else { return }
+        guard made == nil, !queued, !isPart else { return }
         let top = layout.minY(of: ChatFeed.Row.gap) ?? 0
         guard collection.contentOffset.y < top + collection.bounds.height * 1.5 else {
             pages = 0
@@ -1626,13 +1674,19 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         collection.glides = nil
         marking.scrolls()
         feed.stays()
+        feed.isScrolled = true
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate goesOn: Bool) {
-        if !goesOn { marking.rests() }
+        if !goesOn { rests() }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { marking.rests() }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { rests() }
+
+    private func rests() {
+        marking.rests()
+        feed.isScrolled = false
+    }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         collection.glides = nil

@@ -204,6 +204,13 @@ read it from its beginning; the arrow at the foot leads to the end and follows
 that. With **Open at Your Last Message**, in **About**, a chat stands so as you
 open it, too.
 
+What was said is kept on the phone too, sealed, and to be read on this device
+alone. So a chat you open is there at once, also after a restart and while its
+computer is away: paler until that has told what is new, with how old it is
+over the field, such as “As of 10:32”. It is the end of each, for the sixty of
+a computer that you looked at last, and all of it goes as you remove that
+computer.
+
 Where an agent asks several things at once, their short names stand over the
 card, each with what you answered: tap one to go there, in any order. **Next**
 leads to the next one without an answer, and **Answer** sends them all. What

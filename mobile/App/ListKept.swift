@@ -50,10 +50,13 @@ struct KeptList: Codable, Equatable {
     /// By how many seconds its clock was ahead of this device's.
     let ahead: TimeInterval
     let drawers: [Drawer]
+    /// The tabs whose chats are kept, too.
+    private(set) var tabs: [KeptTab]?
 
     /// Without what the person put away there, and without what is only on its
     /// way.
-    init(_ drawers: [ListDrawer]) {
+    init(_ drawers: [ListDrawer], tabs: [KeptTab] = []) {
+        self.tabs = tabs.isEmpty ? nil : tabs
         ahead = drawers.first?.ahead ?? 0
         self.drawers = drawers.filter { $0.kind == .project || $0.kind == .loose }.map { drawer in
             let shown = drawer.blocks.filter { $0.put == nil || drawer.archived }.flatMap(\.rows)

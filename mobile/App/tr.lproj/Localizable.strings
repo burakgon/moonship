@@ -757,6 +757,8 @@
 "Chats Show" = "Sohbetlerde Görünen";
 "Open at Your Last Message" = "Son Mesajınızda Aç";
 "Your last message is at the top then, and what answers it under it." = "Son mesajınız üstte, ona verilen yanıt altında durur.";
+"Catching up…" = "Güncelleniyor…";
+"As of %@" = "%@ itibarıyla";
 "Version, account, model, folder and what is left" = "Sürüm, hesap, model, klasör ve kalan kullanım";
 "MCP servers, their tools, and turning one off" = "MCP sunucuları, araçları ve birini kapatma";
 "The to-do list of this conversation" = "Bu konuşmanın yapılacaklar listesi";
@@ -1625,6 +1627,7 @@
 "The file wasn’t saved. Save it again." = "Dosya kaydedilemedi. Yeniden kaydedin.";
 "A file can be saved up to 512 KB. Shorten it first." = "En fazla 512 KB boyutundaki dosyalar kaydedilebilir. Önce dosyayı kısaltın.";
 "Drafts of its files couldn’t be deleted from this device." = "Dosyalarının taslakları bu aygıttan silinemedi.";
+"What was kept of its chats couldn’t be deleted from this device." = "Sohbetlerinden saklananlar bu aygıttan silinemedi.";
 "Answered while you wrote" = "Siz yazarken yanıt geldi";
 "Asked while you wrote" = "Siz yazarken soru geldi";
 "Use My Words" = "Yazdığımı Kullan";

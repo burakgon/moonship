@@ -216,6 +216,13 @@ final class ChatFeed {
     /// can't show is answered there.
     @ObservationIgnored var showTerminal: () -> Void = {}
 
+    /// The copy of it that this phone keeps, and whether that is what stands here.
+    @ObservationIgnored let keeping = ChatKeeping()
+    /// Its computer is there to open the chat on.
+    var reaches: Bool { bridge != nil }
+    /// A finger moves its list, or that glides on from one.
+    @ObservationIgnored var isScrolled = false
+
     /// The pictures of the conversation, as far as they are on this phone.
     @ObservationIgnored let shelf: ChatShelf
     /// The one that was pressed, until it is shown.
@@ -289,13 +296,24 @@ final class ChatFeed {
             // A computer that is disconnected by hand ends no stream first.
             session.disconnect()
             ready = false
+            keeping.told(self)
             return
         }
+        guard let reading = keeping.reading else { return open(on: bridge) }
+        // Only what changed since is asked for then.
+        Task { [weak self] in
+            await reading.value
+            if let self, bridge === self.bridge { open(on: bridge) }
+        }
+    }
+
+    private func open(on bridge: Bridge) {
         do {
             try session.connect(bridge)
             problem = nil
             gone = false
             denied = 0
+            if !ready { keeping.waits(for: self) }
         } catch { lost(error) }
     }
 
@@ -534,9 +552,14 @@ final class ChatFeed {
         held = told
         stand.heard(told)
         grown += 1
+        keeping.told(self)
     }
 
     private func sync() {
+        if keeping.holds(self) {
+            if ready { ready = false }
+            return keeping.told(self)
+        }
         // The ids of another conversation may be those of this one, and its
         // agent and its folder others.
         if let hello, session.hello?.chat != hello.chat {
@@ -557,7 +580,7 @@ final class ChatFeed {
         if named != self.named { self.named = named }
         if going != nil || session.state?["going"]?.string != nil { changed = .now }
         if let queue = state?.queue, !queue.isEmpty, queue != session.state?.queue { queueMoved = .now }
-        state = session.state
+        state = keeping.isCopy && !session.ready ? session.state?.atRest : session.state
         let phase = state?.phase ?? ""
         if phase != self.phase { self.phase = phase }
         // One that went, or that is changed in the field, is closed when it is there again.
@@ -595,6 +618,7 @@ final class ChatFeed {
         }
         stands()
         complete()
+        keeping.told(self)
     }
 
     /// What is shown apart from the conversation, each told on only where it is another.
@@ -627,6 +651,7 @@ final class ChatFeed {
         if hides {
             hidden.insert(by)
             leftOff.leaves(items, sleeps: by == .app)
+            keeping.leaves(self, sleeps: by == .app)
         } else {
             hidden.remove(by)
             if hidden.isEmpty { leftOff.comes() }
@@ -649,8 +674,11 @@ final class ChatFeed {
     // MARK: Since when something goes on
 
     /// The time at `date` by the clock of the chat's computer, which what it tells is
-    /// counted by (0.48).
-    func clock(_ date: Date = .now) -> Date { date.addingTimeInterval((hello?.ahead ?? 0) / 1000) }
+    /// counted by (0.48). It stands while nothing is told: how long something goes on is
+    /// known only up to then.
+    func clock(_ date: Date = .now) -> Date {
+        (keeping.asOf.map { min(date, $0) } ?? date).addingTimeInterval((hello?.ahead ?? 0) / 1000)
+    }
 
     /// Since when a step goes on, by that clock; none where nobody knows.
     func since(_ step: ChatItem) -> Double? {

@@ -332,6 +332,7 @@ extension ChatFeed {
     /// before it, are words here.
     func goOn(with chat: String?) {
         guard let chat else { return }
+        keeping.goes(on: self, with: chat)
         guard chat != writing.chat else { return takeUpQuestions(chat: chat) }
         // What Undo has is of the one before.
         taken.forget()

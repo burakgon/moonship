@@ -228,7 +228,7 @@ extension Fleet {
 
 /// The app stays awake for what it has begun, should it be left meanwhile:
 /// until `end`, or as long as the system lets it.
-@MainActor private final class Awake {
+@MainActor final class Awake {
     private var task = UIBackgroundTaskIdentifier.invalid
 
     init() { task = UIApplication.shared.beginBackgroundTask { self.end() } }

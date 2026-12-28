@@ -128,6 +128,8 @@ final class ChatShelf {
     @ObservationIgnored private var tileOrder: [String] = []
     @ObservationIgnored private var fileOrder: [(id: String, bytes: Int)] = []
     @ObservationIgnored private let folder: URL
+    /// The conversation they are of, with whose words they are kept on this device.
+    @ObservationIgnored var kept: (chat: String, home: UUID)?
 
     init(ask: @escaping (ChatPicture, Int) async throws -> Part) {
         self.ask = ask
@@ -193,9 +195,13 @@ final class ChatShelf {
         let id = picture.id
         var found: (url: URL, bytes: Int, tile: UIImage?)?
         var words: String?
+        let kept = kept
+        var isKept = false
         do {
             if let url = files[id] {
                 found = (url, 0, await Darkroom.shared.tile(url, of: picture.size))
+            } else if let own = await keeps(picture) {
+                (found, isKept) = ((own.url, 0, own.tile), true)
             } else {
                 var data = parts.removeValue(forKey: id) ?? Data()
                 var type = ""
@@ -213,6 +219,9 @@ final class ChatShelf {
                 }
                 let own = place.appendingPathComponent(UUID().uuidString, isDirectory: true)
                 found = try await Darkroom.shared.keep(data, as: picture, type: type, in: own)
+                if let kept, let file = found?.url, found?.tile != nil, data.count <= Self.heavy {
+                    await KeptChats.shared.keep(file, of: id, in: kept.chat, on: kept.home)
+                }
             }
         } catch ChatFailure.refused(let why) {
             words = why
@@ -223,7 +232,8 @@ final class ChatShelf {
         under.remove(id)
         wanted.removeAll { $0.id == id }
         if let found {
-            if files.updateValue(found.url, forKey: id) == nil { fileOrder.append((id, found.bytes)) }
+            // What is kept goes by the rules of that, and not with these.
+            if files.updateValue(found.url, forKey: id) == nil, !isKept { fileOrder.append((id, found.bytes)) }
             if let tile = found.tile {
                 tiles[id] = tile
                 tileOrder.removeAll { $0 == id }
@@ -234,6 +244,14 @@ final class ChatShelf {
             lost[id] = words
         }
         go()
+    }
+
+    /// One that this device keeps with the conversation, where it can still be read.
+    private func keeps(_ picture: ChatPicture) async -> (url: URL, tile: UIImage)? {
+        guard let kept, let url = KeptChats.shared.file(of: picture.id, in: kept.chat, on: kept.home),
+            let tile = await Darkroom.shared.tile(url, of: picture.size)
+        else { return nil }
+        return (url, tile)
     }
 
     /// The oldest go once there are too many: they come again when seen.

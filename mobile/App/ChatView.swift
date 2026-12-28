@@ -40,7 +40,7 @@ struct ChatView: View {
     /// moment, 0.31), then the list of what the agent does and what works by
     /// itself. What it does now is the conversation's last line.
     private var layer: ChatPlaneLayer? {
-        if !host.online { return .net }
+        if !host.online || feed.keeping.isLate && feed.problem == nil && !feed.items.isEmpty { return .net }
         if asked != nil || feed.lingering != nil { return .card }
         if ChatBlocked.block(host: host, terminal: terminal, feed: feed) != nil { return .card }
         return ChatOverField.shows(feed) ? .work : nil
@@ -225,7 +225,7 @@ struct ChatView: View {
     @ViewBuilder private var claim: some View {
         switch layer {
         // The chat reads what it has, and what is written waits on this phone.
-        case .net?: ComputerLine(host: host, id: "chat-connect")
+        case .net?: ChatNetLine(host: host, feed: feed)
         case .card?: card
         // A keyboard of keys takes no room of the list's.
         case .work?:

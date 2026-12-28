@@ -44,7 +44,7 @@ extension Fleet {
     /// again or another window does.
     func keepLists() {
         for host in computers where host.hasTold {
-            KeptLists.keep(KeptList(drawers(of: host)), of: host.id)
+            KeptLists.keep(KeptList(drawers(of: host), tabs: host.keptTabs), of: host.id)
         }
     }
 

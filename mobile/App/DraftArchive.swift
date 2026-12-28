@@ -60,11 +60,6 @@ actor DraftArchive {
     private let keyName: String
     private var revisions = [UUID: UInt64]()
     private var forgotten = Set<UUID>()
-    private struct Key: Codable {
-        let id: UUID
-        let material: Data
-    }
-
     init(folder: URL, keyName: String = "draft-key.v1") {
         self.file = folder.appending(path: "messages.v1")
         self.keyName = keyName
@@ -85,17 +80,7 @@ actor DraftArchive {
         return .applicationSupportDirectory.appending(path: "LocalDrafts", directoryHint: .isDirectory)
     }
 
-    /// The key is made with the first words kept. What was sealed with one
-    /// that is gone, as on a device set up from a backup, stays closed.
-    private func key(making: Bool = false) throws -> SymmetricKey? {
-        if let record = try Vault.read(Key.self, keyName), record.material.count == 32 {
-            return SymmetricKey(data: record.material)
-        }
-        guard making else { return nil }
-        let key = SymmetricKey(size: .bits256)
-        try Vault.save(Key(id: UUID(), material: key.withUnsafeBytes { Data($0) }), keyName)
-        return key
-    }
+    private func key(making: Bool = false) throws -> SymmetricKey? { try Vault.seal(keyName, making: making) }
 
     /// A file that cannot be opened holds nothing any more, and what is
     /// written next takes its place. One that cannot be read is an error: the
@@ -173,5 +158,24 @@ actor DraftArchive {
         forgotten.insert(computer)
         guard let key = try key() else { return }
         try write(try read(key).filter { $0.scope.host != computer && fresh($0) }, key)
+    }
+}
+
+extension Vault {
+    private struct Key: Codable {
+        let id: UUID
+        let material: Data
+    }
+
+    /// What is written on this device is sealed with a key of its own, made with the first of it. What was
+    /// sealed with one that is gone, as on a device set up from a backup, stays closed.
+    static func seal(_ name: String, making: Bool = false) throws -> SymmetricKey? {
+        if let record = try read(Key.self, name), record.material.count == 32 {
+            return SymmetricKey(data: record.material)
+        }
+        guard making else { return nil }
+        let key = SymmetricKey(size: .bits256)
+        try save(Key(id: UUID(), material: key.withUnsafeBytes { Data($0) }), name)
+        return key
     }
 }

@@ -480,6 +480,9 @@ extension Fleet {
         KeptLists.forget(id)
         Computer.forget(id)
         Task {
+            do { try await KeptChats.shared.forget(id) } catch {
+                notice = String(localized: "What was kept of its chats couldn’t be deleted from this device.")
+            }
             do { try await DraftArchive.shared.forget(id) } catch {
                 notice = String(localized: "Drafts of its Terminals couldn’t be deleted from this device.")
             }

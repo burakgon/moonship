@@ -423,8 +423,9 @@ import Testing
         host.terminals[5] = terminal
     }
 
-    /// The chat comes into sight, as its tab is chosen; `field`: with the field to write in.
-    func appear(field: Bool = true) async throws {
+    /// The chat comes into sight, as its tab is chosen; `field`: with the field to write in; `ready`: once its
+    /// computer has told all of it.
+    func appear(field: Bool = true, ready: Bool = true) async throws {
         host.select(5)
         let scene = try await scene()
         if window == nil {
@@ -438,7 +439,7 @@ import Testing
                     .environment(fleet).environment(Preferences.shared).environment(\.theme, theme))
         }
         window?.makeKeyAndVisible()
-        try await until { (self.field != nil || !field) && self.feed.ready }
+        try await until { (self.field != nil || !field) && (self.feed.ready || !ready) }
         try await Task.sleep(for: .milliseconds(100))
     }
 

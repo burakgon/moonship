@@ -419,6 +419,7 @@ final class Fleet {
             let profiles = try other?.computers.map(\.profile) ?? Vault.read([Profile].self, "profiles") ?? []
             for p in profiles {
                 let host = add(p)
+                host.stands(with: KeptLists.of(host.id)?.tabs ?? [])
                 if !p.automatic, p.ways.isEmpty, p.activeDirect == nil, !p.lapsed,
                     try Vault.read(Credential.self, p.key) == nil
                 {
@@ -438,6 +439,7 @@ final class Fleet {
             let last = UserDefaults.standard.string(forKey: "last-computer")
             let requested = computers.first { target?.resolves($0.profile) == true }
             requested?.selected = target?.terminal
+            if let requested, let tab = requested.selected { requested.enterTalk(tab) }
             focused = requested?.id ?? computers.first { $0.id.uuidString == last }?.id ?? computers.first?.id
             for host in computers {
                 host.showing = host.id == focused && showsDetail

@@ -165,6 +165,24 @@ public struct ChatHello: Sendable, Equatable {
     /// Whether it finds words in all of the conversation (0.49).
     public var find = false
 
+    init(told line: [String: ChatValue]) {
+        self.init(
+            chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "", agent: line["agent"]?.string ?? "",
+            name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
+            version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool,
+            ahead: Self.ahead(line["clock"]?.number), paths: line["paths"]?.bool ?? false,
+            find: line["find"]?.bool ?? false)
+    }
+
+    init(
+        chat: String, epoch: String, agent: String, name: String, folder: String, version: String,
+        from: ChatFrom? = nil, git: Bool? = nil, ahead: Double = 0, paths: Bool = false, find: Bool = false
+    ) {
+        (self.chat, self.epoch, self.agent, self.name) = (chat, epoch, agent, name)
+        (self.folder, self.version, self.from, self.git) = (folder, version, from, git)
+        (self.ahead, self.paths, self.find) = (ahead, paths, find)
+    }
+
     static func ahead(_ clock: Double?, at now: Date = .now) -> Double {
         guard let clock, clock.isFinite, clock > 0 else { return 0 }
         let ahead = clock - now.timeIntervalSince1970 * 1000
@@ -506,6 +524,8 @@ public final class ChatSession {
     private var passed = Set<String>()
     /// The first part of this epoch is still coming: the next `ready` ends it.
     private var beginning = true
+    /// What its program said hello with, as it said it.
+    private var greeting: [String: ChatValue] = [:]
 
     public init(terminal: TerminalID, app: String, by: String, last: Int = 40) {
         self.terminal = terminal
@@ -553,6 +573,37 @@ public final class ChatSession {
         write(hello)
         for key in order { if let request = requests[key] { write(request.line) } }
         went = Set(order)
+    }
+
+    /// What is here now, to be kept on this device: with `at`, when all of it was. None before the
+    /// first part is here.
+    public func kept(at: Date) -> ChatKept? {
+        guard let hello, epoch != nil, !beginning, !items.isEmpty else { return nil }
+        return ChatKept(
+            at: at, hello: greeting, state: state?.fields, n: n, ahead: hello.ahead, floor: floor, more: more,
+            folds: folds, left: left, items: items)
+    }
+
+    /// What this device kept stands here until its program says what changed since. False where something
+    /// was told already, which is newer.
+    public func begin(with kept: ChatKept) -> Bool {
+        guard epoch == nil, stream == nil else { return false }
+        (greeting, epoch, n) = (kept.hello, kept.hello["epoch"]?.string, kept.n)
+        var hello = ChatHello(told: kept.hello)
+        hello.ahead = kept.ahead
+        self.hello = hello
+        (items, state) = (kept.items, kept.state.map(ChatState.init(fields:)))
+        (floor, more, left, folds, beginning) = (kept.floor, kept.more, kept.left, kept.folds, false)
+        onChange?()
+        return true
+    }
+
+    /// What stands here is of another conversation than the one that is to be opened.
+    public func forget() {
+        (hello, greeting, epoch, n) = (nil, [:], nil, 0)
+        (items, state, draft) = ([], nil, nil)
+        (floor, more, left, folds, beginning) = (nil, true, [:], false, true)
+        onChange?()
     }
 
     public func disconnect() {
@@ -730,13 +781,8 @@ public final class ChatSession {
             return
         }
         if line["hello"] != nil {
-            let hello = ChatHello(
-                chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
-                agent: line["agent"]?.string ?? "",
-                name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
-                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]), git: line["git"]?.bool,
-                ahead: ChatHello.ahead(line["clock"]?.number), paths: line["paths"]?.bool ?? false,
-                find: line["find"]?.bool ?? false)
+            greeting = line.filter { $0.key != "part" }
+            let hello = ChatHello(told: line)
             // Another epoch: another numbering; what was held goes.
             if hello.epoch != epoch {
                 items = []

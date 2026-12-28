@@ -215,6 +215,14 @@ Gönderdiğiniz mesaj en üste çıkar, yanıtı altına yazılır: böylece onu
 okursunuz. Alttaki ok sona götürür ve oradan sonrasını izler. **Hakkında**’daki
 **Son Mesajınızda Aç** ile bir sohbet açılırken de böyle durur.
 
+Konuşulanlar telefonda da, yalnızca bu aygıtta açılabilecek biçimde şifreli
+saklanır. Bu yüzden açtığınız bir sohbet, uygulama yeniden başlamış ya da
+bilgisayarına ulaşılamıyor olsa da hemen karşınızdadır: yeni olan gelene dek
+daha soluk durur, ne kadar eski olduğu da alanın üstünde yazar (“10:32
+itibarıyla”). Saklanan, her sohbetin son bölümüdür; bir bilgisayarın en son
+baktığınız altmış sohbeti için geçerlidir ve bilgisayarı kaldırdığınızda hepsi
+silinir.
+
 Ajan bir kerede birkaç şey sorduğunda kısa adları kartın üstünde, her biri
 yanıtınızla birlikte durur: birine dokununca, sırası gelmeden de, ona
 gidersiniz. **Sonraki** henüz yanıtlanmamış olana götürür, **Yanıtla** hepsini
