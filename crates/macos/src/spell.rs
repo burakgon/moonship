@@ -14,6 +14,8 @@ methods! {
     fn guesses_for(word: NSRange, text: Id, language: Id, document: isize) -> Id = Instance c"NSSpellChecker" c"guessesForWordRange:inString:language:inSpellDocumentWithTag:";
     fn language_for(word: NSRange, text: Id, orthography: Id) -> Id = Instance c"NSSpellChecker" c"languageForWordRange:inString:orthography:";
     fn learn_word(word: Id) = Instance c"NSSpellChecker" c"learnWord:";
+    fn replacements() -> Id = Instance c"NSSpellChecker" c"userReplacementsDictionary";
+    fn object_for_key(key: Id) -> Id = Instance c"NSDictionary" c"objectForKey:";
     fn array_count() -> usize = Instance c"NSArray" c"count";
     fn array_object_at(index: usize) -> Id = Instance c"NSArray" c"objectAtIndex:";
     fn result_range() -> NSRange = Instance c"NSTextCheckingResult" c"range";
@@ -94,6 +96,19 @@ pub fn learn(word: &str) {
         // SAFETY: a live string.
         unsafe { learn_word(checker, word.as_id()) };
     }
+}
+
+/// What the person's account has `word` stand for, as they wrote it in the
+/// system's settings.
+pub fn replacement(word: &str) -> Option<String> {
+    autoreleasepool(|| {
+        let (checker, word) = (checker()?, cf::string(word).ok()?);
+        // SAFETY: a live dictionary of strings, or nil, which answers nil; what
+        // it gives lives as long as the pool.
+        let with = unsafe { object_for_key(replacements(checker), word.as_id()) };
+        // SAFETY: a live string.
+        (!with.is_null()).then(|| unsafe { cf::text(with) })
+    })
 }
 
 #[cfg(test)]

@@ -100,6 +100,7 @@ mod ran;
 mod return_key;
 mod rising;
 mod reading;
+mod replacing;
 mod secret;
 mod rich;
 pub(crate) mod under;
@@ -1320,6 +1321,9 @@ impl Talks {
                 files if !files.is_empty() && !talk.writes_apart() => talk.attach(&files),
                 _ => talk.paste_of(text, view.pasteboard_html().as_deref()),
             },
+                if self.spells {
+                    talk.replaces(text);
+                }
             Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
                 line.composing = text.clone();
                 line.composing_cursor = *selected;

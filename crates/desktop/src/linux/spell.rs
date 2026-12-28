@@ -12,3 +12,7 @@ pub fn guesses(_text: &str, _word: Range<usize>) -> Vec<String> {
 }
 
 pub fn learn(_word: &str) {}
+
+pub fn replacement(_word: &str) -> Option<String> {
+    None
+}
