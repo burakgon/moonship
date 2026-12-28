@@ -504,6 +504,8 @@ fn a_picture_and_a_quote_have_their_place_in_the_words() {
     app.click("file code");
     app.ask("select-all");
     app.ask("command 160");
+    // The field it went to is lit for a moment.
+    see(&mut app, "\ntalk-landed field ");
     app.click(&format!("tab {id}"));
     until(|| things(&mut app).last().is_some_and(|thing| thing == "quote README.md, lines 1 to 2 | [README.md, lines 1 to 2]"));
     see(&mut app, " README.md:1-2 | 2 lines, in the words");

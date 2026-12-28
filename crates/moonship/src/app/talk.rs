@@ -1728,7 +1728,13 @@ impl Talks {
             return;
         }
         match self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) {
-            Some(talk) => talk.fill(&fill),
+            Some(talk) => {
+                talk.fill(&fill);
+                // What one chose in the chat itself is looked at already.
+                if talk.selection.is_none() {
+                    talk.land_in_field();
+                }
+            }
             None => {
                 // At most a few wait, the newest kept.
                 if self.fills.len() >= 8 {

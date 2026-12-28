@@ -460,6 +460,7 @@ impl Talk {
             self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused && caret_here, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked })
         };
         self.dock = dock;
+        self.ring_field(self.dock.card, p, t);
         self.dock_hits = hits;
         // Stop where Send was: a second press there right after is not meant
         // for it (`not_meant`).

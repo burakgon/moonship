@@ -1,5 +1,6 @@
 //! Where a jump landed (0.48): a ring around the message or the step it led
-//! to, which fades after a moment, for the eye to find it.
+//! to, which fades after a moment, for the eye to find it; and since 0.53 around
+//! the field, where words were put into it from elsewhere.
 
 use super::feed::{Body, Row};
 use super::view::Talk;
@@ -19,7 +20,21 @@ fn strength(since: Duration) -> u8 {
     (left.min(1.) * 255.).round() as u8
 }
 
+/// What the ring is around, where that is the field: no item is called so.
+const FIELD: &str = "field";
+
 impl Talk {
+    /// Something was put into the field from another part of the window.
+    pub(super) fn land_in_field(&mut self) {
+        self.land(FIELD.to_owned());
+    }
+
+    /// The ring around the field, whose card is `card`.
+    pub(super) fn ring_field(&self, card: Rect, p: &mut Paint<'_, '_>, t: &Theme) {
+        let Some((_, at)) = self.landed.as_ref().filter(|(id, _)| id == FIELD && card.height > 0) else { return };
+        p.marks.push(Mark::Edge { x: card.x, y: card.y, width: card.width as u16, height: card.height as u16, radius: p.px(18.) as u16, line: p.px(2.) as u16, color: tint(t.accent(), strength(at.elapsed())) });
+    }
+
     /// A jump led to item `id`.
     pub(super) fn land(&mut self, id: String) {
         (self.landed, self.landed_at) = (Some((id, Instant::now())), None);
