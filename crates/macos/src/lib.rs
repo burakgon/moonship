@@ -26,6 +26,7 @@ pub mod keychain;
 pub mod metal;
 pub mod notify;
 pub mod objc;
+mod pasted;
 pub mod plist;
 pub mod pdf;
 pub mod png;
@@ -53,6 +54,7 @@ pub fn signatures() -> impl Iterator<Item = &'static objc::Signature> {
         appkit::CALLBACKS,
         appkit::DELEGATE_CALLBACKS,
         notify::SIGNATURES,
+        pasted::SIGNATURES,
         reader::SIGNATURES,
         notify::DELEGATE_CALLBACKS,
         aloud::SIGNATURES,

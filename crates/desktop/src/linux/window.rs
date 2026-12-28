@@ -1166,6 +1166,14 @@ impl View {
     pub fn pasteboard_files(self) -> Vec<String> {
         Vec::new()
     }
+    /// None: the clipboard is asked for its words alone, and what lies
+    /// beside them is not told with them.
+    pub fn pasteboard_attached(self, _: usize) -> Vec<String> {
+        Vec::new()
+    }
+    pub fn pasteboard_picture(self) -> Option<String> {
+        None
+    }
     pub fn paste_file(self, _: &str) -> Result<(), String> {
         Err("files come as text here".into())
     }

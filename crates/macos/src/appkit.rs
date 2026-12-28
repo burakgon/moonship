@@ -1834,27 +1834,53 @@ impl View {
         })
     }
 
+    /// The bytes of one kind the pasteboard Paste uses holds.
+    fn pasteboard_data(self, kind: &str) -> Option<Vec<u8>> {
+        let pasteboard = self.pasteboard().ok()?;
+        let kind = cf::string(kind).ok()?;
+        let os = crate::frameworks::os().ok()?;
+        objc::autoreleasepool(|| {
+            // SAFETY: a live pasteboard; the data it returns is
+            // autoreleased, copied within the pool.
+            unsafe {
+                let data = data_for_type(pasteboard, kind.as_id());
+                if data.is_null() {
+                    return None;
+                }
+                let (bytes, length) = ((os.cf.CFDataGetBytePtr)(data.cast()), (os.cf.CFDataGetLength)(data.cast()));
+                (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes, length as usize).to_vec())
+            }
+        })
+    }
+
+    /// The pictures attached to the words on the pasteboard Paste uses, `most`
+    /// of them at most, in the words' order: each written to a file of its own
+    /// in a private folder, by its path.
+    pub fn pasteboard_attached(self, most: usize) -> Vec<String> {
+        let Some(rtfd) = self.pasteboard_data("com.apple.flat-rtfd") else { return Vec::new() };
+        let written = |(kind, bytes): (String, Vec<u8>)| {
+            let path = picture_path()?;
+            if matches!(kind.as_str(), "tiff" | "tif" | "heic") {
+                crate::png::convert(&bytes, &path).ok()?;
+                return Some(path.display().to_string());
+            }
+            let path = path.with_extension(kind);
+            std::fs::write(&path, bytes).ok()?;
+            Some(path.display().to_string())
+        };
+        crate::pasted::pictures(&rtfd).into_iter().take(most).filter_map(written).collect()
+    }
+
+    /// The one picture that lies on the pasteboard beside its words.
+    pub fn pasteboard_picture(self) -> Option<String> {
+        self.pasted_picture()
+    }
+
     /// The picture on the pasteboard Paste uses, written to a PNG file of
     /// its own in a private folder: a PNG as it is, a TIFF, as a screenshot
     /// to the clipboard may be, made a PNG. Its path; none without one.
     fn pasted_picture(self) -> Option<String> {
-        let pasteboard = self.pasteboard().ok()?;
-        let read = |kind: &str| -> Option<Vec<u8>> {
-            let kind = cf::string(kind).ok()?;
-            let os = crate::frameworks::os().ok()?;
-            objc::autoreleasepool(|| {
-                // SAFETY: a live pasteboard; the data it returns is
-                // autoreleased, copied within the pool.
-                unsafe {
-                    let data = data_for_type(pasteboard, kind.as_id());
-                    if data.is_null() {
-                        return None;
-                    }
-                    let (bytes, length) = ((os.cf.CFDataGetBytePtr)(data.cast()), (os.cf.CFDataGetLength)(data.cast()));
-                    (!bytes.is_null() && length > 0).then(|| std::slice::from_raw_parts(bytes, length as usize).to_vec())
-                }
-            })
-        };
+        let read = |kind: &str| self.pasteboard_data(kind);
         let path = picture_path()?;
         match (read("public.png"), read("public.tiff")) {
             (Some(png), _) => std::fs::write(&path, png).ok()?,

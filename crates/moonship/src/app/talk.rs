@@ -86,6 +86,7 @@ mod parts;
 mod packed;
 mod pasted_links;
 mod paths;
+mod pasted_pictures;
 mod pace;
 pub(crate) mod pills;
 mod place;
@@ -1320,10 +1321,15 @@ impl Talks {
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
                 files if !files.is_empty() && !talk.writes_apart() => talk.attach(&files),
-                _ => talk.paste_of(text, view.pasteboard_html().as_deref()),
-            },
-                if self.spells {
-                    talk.replaces(text);
+                _ => {
+                    let page = view.pasteboard_html();
+                    talk.paste_of(text, page.as_deref());
+                    if talk.takes_pictures_beside() {
+                        let pictures = pasted_pictures::beside(view, page.as_deref());
+                        if !pictures.is_empty() {
+                            talk.attach(&pictures);
+                        }
+                    }
                 }
             Event::Marked { text, selected } if let Some(line) = talk.line_written() => {
                 line.composing = text.clone();

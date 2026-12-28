@@ -318,6 +318,12 @@ impl Composer {
 }
 
 impl Talk {
+    /// Whether what lies in pasted words can go along with them: they went
+    /// into the message itself, and not into code or a command there.
+    pub(super) fn takes_pictures_beside(&mut self) -> bool {
+        !self.writes_apart() && !self.helper() && !self.composer.editor.in_code() && !self.composer.bang && self.line_written().is_none()
+    }
+
     /// Words pasted that `page` says the links of.
     pub fn paste_of(&mut self, text: &str, page: Option<&str>) {
         let plain = self.writes_apart() || self.composer.editor.in_code() || self.composer.bang || self.line_written().is_some();
