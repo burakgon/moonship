@@ -6,7 +6,7 @@ use super::*;
 impl Viewer {
     pub(super) fn does_not_fit(&mut self, view: View, command: Command) {
         // A chat in front answers its own commands, once it has opened.
-        let opening = self.bar.as_ref().is_some_and(|bar| !bar.file_replaces_terminal() && self.talks.typing(&self.connection, bar));
+        let opening = self.starting.card.is_none() && self.bar.as_ref().is_some_and(|bar| !bar.file_replaces_terminal() && self.talks.typing(&self.connection, bar));
         let lineless = self.changes.is_none() && self.lineless();
         let of_chats = matches!(
             command,

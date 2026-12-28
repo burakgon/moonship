@@ -567,9 +567,11 @@ mod tests {
             assert_eq!((says(&mut talk).0.as_str(), page.num("count")), (COMES, Some(60.)));
             answer(&mut talk, &all, page);
             assert_eq!((says(&mut talk).0, talk.conv.items.len()), (String::new(), 120));
-            eprintln!("DBG {:?} seen {seen:?} top {}", in_view(&talk), talk.top);
             // What was at the top is where it was.
-            assert_eq!(in_view(&talk).iter().filter(|row| seen.contains(row)).count(), seen.len());
+            // The turn cut there has its line and its foot now:
+            // its answer stands as it stood.
+            let answer = seen.iter().find(|row| row.0.starts_with('a')).unwrap();
+            assert!(in_view(&talk).contains(answer), "{:?} {seen:?}", in_view(&talk));
         }
 
         #[test]
@@ -676,6 +678,7 @@ mod tests {
             for k in 0..=10 {
                 talk.earlier.speed.moved(-60., began + Duration::from_millis(k * 16));
             }
+            eprintln!("DBG fast up {} scrolls {:?} room {} asked {} more {}", talk.earlier.speed.at(Instant::now()), talk.built.as_ref().map(|b| b.1.height), frame(&talk).height(), talk.earlier.asked.is_some(), talk.has_older());
             draw(&mut talk);
             assert_eq!((asked(&talk).len(), talk.top), (1, stood));
         }

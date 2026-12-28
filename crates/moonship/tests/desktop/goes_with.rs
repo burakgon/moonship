@@ -62,6 +62,8 @@ fn a_waiting_message_goes_with_what_was_chosen_while_it_was_in_the_field() {
     assert_eq!((composer(&mut app).as_str(), chips(&mut app).as_str()), ("", had));
     assert_eq!(app.scene().matches("\ntalk-waiting-with ").count(), 1, "{}", app.scene());
     maybe_save_frame(&mut app, &host.0, "goes-with-waits");
+    // Where Send was, Stop takes no press for a moment.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
     // Stopped, they go one after the other as their person has them go on.
     app.click("talk-dock stop");
     see(&mut app, "Paused since you stopped it.");

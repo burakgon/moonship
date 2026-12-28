@@ -154,6 +154,9 @@ fn lines_contrast_and_code_of_the_chats_are_set_beside_the_texts_size() {
     let high = |app: &mut App, name: &str| rect_of(&app.scene(), &format!("{name} "))[3];
     let (words, code) = (high(&mut app, "talk-text i5"), high(&mut app, "talk-box i4"));
     app.ask("settings chat");
+    see(&mut app, "\nsetting-row text-size ");
+    let list = rect_of(&app.scene(), "setting-row text-size ");
+    app.ask(&format!("wheel {} {} -40", list[0] + list[2] / 2, list[1]));
     for (name, value) in [("chat-line-height", "1.6"), ("chat-contrast", "100%"), ("chat-code-size", "12.5")] {
         see(&mut app, &format!("\nsetting-row {} ", name.trim_start_matches("chat-")));
         assert!(app.scene().contains(value), "{value} of {name} in {}", app.scene());
@@ -214,8 +217,11 @@ fn a_press_falls_on_the_word_drawn_there_at_any_size() {
         let y = field[1] + field[3] / 2;
         app.at_once(&[1, 2].map(|n| [format!("mouse down 0 {} {y} {n}", field[0] + 4), format!("mouse up 0 {} {y} {n}", field[0] + 4)]).concat());
         assert_eq!(app.ask("copy").trim(), "ok alpha", "at {size}");
-        // The turn's steps open by a press on its line.
-        app.click("talk-fold i2");
+        // The turn's steps open by a press on its line, where what was found
+        // in them has not opened it already.
+        if app.scene().contains("\ntalk-fold i2 ") {
+            app.click("talk-fold i2");
+        }
         see(&mut app, "\ntalk-step i4 ");
     }
 }

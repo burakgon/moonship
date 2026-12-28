@@ -60,6 +60,8 @@ fn a_helper_is_answered_in_the_chat_that_began_it_and_the_message_stays() {
     types(&mut app, "ue");
     until(|| written(&mut app, &receipt, "Blue"));
     press(&mut app, RETURN, 0, ["\r"; 3]);
+    // Its card is there until the answer was taken.
+    until(|| host.run(&["answer", &receipt]).status.success());
     assert_eq!(host.ok(&["answer", &receipt]), "Painted it.\n");
     until(|| {
         let scene = app.scene();

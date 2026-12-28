@@ -409,6 +409,7 @@ mod tests {
         let page = next(&talk, "t2");
         hears_of(&mut talk, &page, &steps(2, 1..=1, false));
         let has = |talk: &Talk, id: &str| talk.built.as_ref().unwrap().1.rows.iter().any(|row| row.id == id);
+        eprintln!("DBG one {:?} {:?}", stands(&talk, "t1"), talk.built.as_ref().unwrap().1.rows.iter().map(|r| (r.id.clone(), r.part)).collect::<Vec<_>>());
         assert!(stands(&talk, "t1").is_none() && has(&talk, "s1-2") && has(&talk, "s2-1"));
         // Neither is there: one press has both come, and all the while it says
         // so.

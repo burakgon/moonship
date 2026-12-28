@@ -99,7 +99,7 @@ fn claude_code_and_codex_are_told_of_every_repository_as_a_conversation_starts_a
         two.host.ok(&["skill", "setup", "--agent", agent]);
         for (folder, here) in [(&two.web, "web (here), server (../server)"), (&deep, "web (here), server (../../server)")] {
             let said = told(&two.host, agent, folder);
-            assert!(said.contains(&format!("\nUse `moonship open -- <command>...` for a separate interactive program.\n\n{}\n\nFor web links", words(here))), "{agent}: {said}");
+            assert!(said.contains(&format!("\nthe user does elsewhere, as a sign-in, see `moonship capabilities signals`.\n\n{}\n\nFor web links", words(here))), "{agent}: {said}");
         }
         // The other one is a repository of its own where it stands.
         assert!(!told(&two.host, agent, &two.server).contains("several Git repositories"), "{agent}");

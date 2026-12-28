@@ -30,10 +30,10 @@ const THEIRS: &[(&str, usize)] = &[
     ("src/chat/host/opening/tests.rs", 1),
     // How long a word is waited for, as its caller says.
     ("src/chat/spoken.rs", 1),
-    ("src/chat/talk.rs", 1),
+    ("src/chat/talk.rs", 3),
     // The clock of what is told of agents, and of a message that waits.
     ("src/chat/talk/agents.rs", 1),
-    ("src/chat/talk/goes_with.rs", 1),
+    ("src/chat/talk/goes_with.rs", 3),
     ("src/chat/talk/within.rs", 1),
     ("tests/asleep/drive.rs", 1),
     ("tests/bridges.rs", 2),

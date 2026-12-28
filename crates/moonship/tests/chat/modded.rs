@@ -658,7 +658,7 @@ fn who_comes_after_it_was_asked_has_all_of_it() {
     boxed(&ms, &id);
     records(&ms, "three", &[THREE.to_owned()]);
     ms.ok(&["write", &id, "ask three\r"]);
-    let until = Instant::now() + PATIENCE;
+    let until = patience();
     while !ms.ok(&["agents", "--json"]).contains(r#""kind":"question""#) {
         assert!(Instant::now() < until, "{}", ms.ok(&["agents", "--json"]));
         std::thread::sleep(Duration::from_millis(50));
@@ -885,7 +885,7 @@ fn who_comes_after_leave_was_asked_for_has_all_of_it_too() {
         let id = claude_terminal(&ms);
         boxed(&ms, &id);
         asks_leave(&ms, &id, "toolu_1", 39);
-        let until = Instant::now() + PATIENCE;
+        let until = patience();
         while !ms.ok(&["agents", "--json"]).contains(r#""kind":"permission""#) {
             assert!(Instant::now() < until, "{}", ms.ok(&["agents", "--json"]));
             std::thread::sleep(Duration::from_millis(50));

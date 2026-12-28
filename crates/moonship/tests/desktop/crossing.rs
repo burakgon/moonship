@@ -14,7 +14,10 @@ fn claude_on(host: &Client) {
     signed_in(host);
     std::fs::write(host.0.join("own-folders"), "").unwrap();
     let home = host.0.canonicalize().unwrap();
-    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}},"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, home.display(), home.join("Orbit").display())).unwrap();
+    std::fs::write(host.0.join(".claude.json"), {
+        let trusted = [home.clone(), home.join("Orbit"), home.join("Developer/Orbit")].map(|folder| format!(r#""{}":{{"hasTrustDialogAccepted":true}}"#, folder.display()));
+        format!(r#"{{"projects":{{{}}}}}"#, trusted.join(","))
+    }).unwrap();
 }
 
 /// A chat on this computer in a repository of which no server has anything and
@@ -122,10 +125,15 @@ fn it_waits_for_the_turn_that_runs_and_stays_where_its_person_has_it_stay() {
         app.click("crossing carry");
         until(|| over_the_field(app).as_deref() == Some("Continues on studio when this turn ends. A message keeps it here."));
     };
+    // The turn ends once what it asks is answered.
+    let answered = |app: &mut App| {
+        let ask = app.scene().lines().find_map(|line| line.strip_prefix("talk-ask ")).and_then(|line| line.split(' ').next()).expect("a card").to_owned();
+        pair.here.ok(&["chat", "answer", &id, &ask, "deny"]);
+    };
     begins(&mut app);
     app.click("talk-dock stays");
     until(|| over_the_field(&mut app).is_none());
-    pair.here.ok(&["chat", "stop", &id]);
+    answered(&mut app);
     until(|| !app.scene().contains("\ntalk-ask "));
     says(&mut app, "still here", "You said: still here");
     assert_eq!((tabs(&pair.there).len(), over_the_field(&mut app)), (0, None));
@@ -137,7 +145,7 @@ fn it_waits_for_the_turn_that_runs_and_stays_where_its_person_has_it_stay() {
     let blocked = pair.there.0.join("state/restore.projects.carries");
     let _ = std::fs::remove_dir_all(&blocked);
     std::fs::write(&blocked, "in the way").unwrap();
-    pair.here.ok(&["chat", "stop", &id]);
+    answered(&mut app);
     until(|| over_the_field(&mut app).is_some_and(|line| line.starts_with("It could not continue on studio. ")));
     std::fs::remove_file(&blocked).unwrap();
     std::fs::rename(program.with_extension("away"), &program).unwrap();

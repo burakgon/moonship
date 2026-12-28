@@ -15,7 +15,11 @@ fn computer() -> Host {
     let host = Host::new();
     claude(&host.0);
     fs::write(host.0.join("own-folders"), "").unwrap();
-    fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{:?}:{{"hasTrustDialogAccepted":true}},{:?}:{{"hasTrustDialogAccepted":true}}}}}}"#, host.0.to_str().unwrap(), host.0.join("Orbit").to_str().unwrap())).unwrap();
+    fs::write(host.0.join(".claude.json"), {
+        // Where it stands here, and where it is made there.
+        let trusted = ["", "Orbit", "Developer/Orbit"].map(|folder| format!(r#"{:?}:{{"hasTrustDialogAccepted":true}}"#, host.0.join(folder).to_str().unwrap().trim_end_matches('/')));
+        format!(r#"{{"projects":{{{}}}}}"#, trusted.join(","))
+    }).unwrap();
     host
 }
 
