@@ -71,6 +71,7 @@ In a folder with a Git repository, the chat shows under each turn what it change
 | See the agent's panels | **Agent** in the **…** of the chat's head: **Status**, **Context**, **MCP Servers** and the others it has |
 | See its MCP servers, turn one off or sign in to one | `/mcp`, or **MCP Servers** among its panels, in the chat of every agent. **Edit…** and **Add a Server…** there lead to [your list](#mcp-servers-for-every-agent) |
 | Fork, ask on the side, go on with another agent or in a terminal | **…** in the chat's head |
+| Go on with all of it under another account | **Continue as Work…** in the **…** of the chat's head, or in the line that says the plan is used up. [What goes along](#a-conversation-under-another-account) |
 | Find something said | ⌘F, or Ctrl+Shift+F on Linux. It looks through the whole conversation, however long, and opens the turn, step or thought that has the words |
 | Read further up while you write | **Page Up** and **Page Down** move the conversation while the field has the keys, once what you write has no more lines that way, and **Home** and **End** do while nothing is written. Sending takes you to the end, to see the answer come. **After you send** in Settings › Chat leaves you where you read instead |
 | Go back to something you said | The marks at the right, one for each message you wrote: point at them to read those around that place, turn the wheel for the ones before, and press one to go there |
@@ -163,6 +164,16 @@ A value that may be a key shows as dots until you press its eye, and its × asks
 From then on it stands beside the first wherever you choose an agent, each with its own plan, so you see which account has room before you start. Point at a row in the list or at a tab, and it says which account its agent runs in. **Colour** on the profile’s page marks both. **Resume a Conversation…** lists the conversations of both, and each goes on in its own.
 
 Moonship holds no key of your agents’ accounts and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Check Again** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
+
+#### A conversation under another account
+
+A conversation belongs to the account it began under. When that one's plan runs out, or whenever the agent rests, all of it can go on under another account of the same agent. **Continue as Work…** stands in the **…** of the chat's head, with what that account has left beside it; with more than two accounts the row is **Continue as** and lists them. Where the plan stopped the chat and the profile names what starts in its place, the line over the field has the same.
+
+A question comes first: whose account it is and what it has left, that the whole conversation is read once more and about how many tokens that is, and what runs in the background and stays. **Continue** makes a copy of the whole conversation and opens it in a tab of its own, in the same folder and with the same model, effort and permissions. It knows all that was said and done. The turn that was cut off goes on there with “continue” where you leave that ticked. **Start with a Summary** begins a new chat that is told what was said instead: it reads less, and knows less.
+
+The one you leave stays as it is, with its row, its files and what it runs in the background. Over its field stands “Goes on as Work.”, with **Open**. It does not go on by itself at the reset any more, and before the first thing you send there Moonship asks whether you mean the other one. Messages that waited there go along: they stand in the copy as not sent, to send again or dismiss.
+
+This works with Claude Code, as a chat and in a terminal. Codex seals what it thought for the account it thought under, so with Codex, as with another agent, **Continue with Another Agent…** starts a chat that is told what was said. Nothing of an account goes along: no sign-in, no settings, no memory of the project.
 
 #### The same accounts on another computer
 

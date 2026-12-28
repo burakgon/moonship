@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 pub(super) mod around;
 mod takeback;
 mod begins;
+mod carrying;
 mod files;
 mod opening;
 mod held;
@@ -292,6 +293,8 @@ pub struct Host {
     stands: stands::Teller,
     /// What the Core knows of it, and is told of it.
     around: around::Around,
+    /// It goes on under another account.
+    carrying: carrying::Carrying,
     /// Turns in a row that waited for no time and found nothing to do; and
     /// whether the loop's turn so far took in or told anything.
     idle: u32,
@@ -328,6 +331,7 @@ impl Host {
             turning: turning::Turning::default(),
             stands: stands::Teller::default(),
             around: around::Around::of(&path),
+            carrying: carrying::Carrying::default(),
             talk,
             driver,
             show,
@@ -398,7 +402,7 @@ impl Host {
             let stays = self.driver.over() && self.taking.writes();
             // What ran in the last turn waits for its files, a while at most.
             let ran = self.talk.ran_owed().then(|| Instant::now() + Duration::from_millis(500));
-            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("soon", soon), ("later", later), ("ran", ran)];
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake().filter(|_| !stays)), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("opens", self.opens.wake()), ("turning", self.turning.wake()), ("carrying", self.carrying.wake()), ("soon", soon), ("later", later), ("ran", ran)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
@@ -460,6 +464,7 @@ impl Host {
             self.forms(now);
             self.begins();
             self.turns(now);
+            self.carries();
             self.settle();
             // Never while files are being taken back: they are put back as
             // they were first, and whoever asked is told.
@@ -929,6 +934,7 @@ impl Host {
             // come by the same number.
             let waits: Vec<String> = self.later.extract_if(|_, asker| *asker == fd).map(|(key, _)| key).collect();
             self.talk.askers_left(&waits);
+            self.carrying.left(fd);
             let _ = self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_DELETE, 0);
             drop(client);
         }
@@ -1026,6 +1032,7 @@ impl Host {
                     answer
                 } else if let Some(answer) = self.waited(&value, &who).or_else(|| self.answers_helper(&value, &who)) {
                     answer
+                } else if let Some(answer) = self.carrying(fd, &value, &who) {
                 } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     Some(self.form(&value))
                 } else {

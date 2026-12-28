@@ -153,6 +153,9 @@ impl Viewer {
         let Some(from) = self.bar.as_ref().and_then(|bar| bar.profile_of(id)).cloned() else { return };
         let to = new_tab::fallback_for(&profiles, &from.id, |id| connection.reading(id), new_tab::now());
         match to.and_then(|to| profiles.iter().find(|profile| profile.id == to)) {
+            // Another account of the same agent goes on with all of it, where
+            // the turn that was stopped stood.
+            Some(to) if self.carries_to(id, to) => self.ask_carry(view, id, &to.id, true, None),
             Some(to) => {
                 let chat = self.offers_of(&connection).chats(to.agent);
                 let start = Start { profile: to.id.clone(), title: to.title.clone(), argv: new_tab::start_words(to, chat, &to.model, &to.effort) };

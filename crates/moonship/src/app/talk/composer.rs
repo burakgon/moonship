@@ -1005,6 +1005,8 @@ pub enum Press {
     Helper(String),
     /// A button of the bar of what is read aloud (0.51).
     Aloud(super::aloud::Bar),
+    /// To where the conversation goes on (0.51).
+    Carried,
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.

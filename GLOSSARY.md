@@ -319,8 +319,12 @@ A **Fork** opened beside its **Chat**, with Ask on the Side, `/btw` or `/side`, 
 _Avoid_: aside, btw (for the whole)
 
 **Continuation**:
-A new **Chat** in which another Agent, or a plan's **Fallback**, goes on from a conversation, given what was said: Continue with Another Agent… Not a **Resume**, which is the same conversation coming back.
+A new **Chat** in which another Agent, or a plan's **Fallback**, goes on from a conversation, given what was said: Continue with Another Agent… Not a **Resume**, which is the same conversation coming back, nor what **goes on elsewhere**, which knows all of it.
 _Avoid_: handoff (the Core's), transfer
+
+**Goes on elsewhere**:
+All of a conversation as a copy under another account of the same Agent, in a tab of its own: Continue as Work… (ADR-0083). The one it left stays, says over its field where it goes on, and is asked about once before something is sent there.
+_Avoid_: moved, transferred, switched account
 
 **Agent Client Protocol** (ACP):
 The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Chat**, as Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid are.

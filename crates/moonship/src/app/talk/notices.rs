@@ -55,6 +55,7 @@ enum Of {
     /// What the person is to do elsewhere, counted from the field.
     Waits(usize),
     Aloud,
+    Carried,
 }
 
 impl Of {
@@ -77,6 +78,7 @@ impl Of {
             Of::Helper => "helper",
             Of::Waits(_) => "waits",
             Of::Aloud => "aloud",
+            Of::Carried => "carried",
         }
     }
 }
@@ -160,6 +162,9 @@ impl Talk {
         }
         if self.going_shown() {
             of.push(Of::Going);
+        }
+        if self.carried_line().is_some() {
+            of.push(Of::Carried);
         }
         if self.conv.held().is_some() && !self.queued().is_empty() {
             of.push(Of::Held);
@@ -362,6 +367,15 @@ impl Talk {
                     let lit = Lit::hover((self.dock_hover == Some(Press::Unsent)).then_some(Part::NoticeButton(0)));
                     page::notice(p, &laid, &n, lit, t, &mut page::quiet);
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Unsent, b)));
+                    said.push((of, r, words));
+                }
+                Of::Carried => {
+                    let (words, button) = self.carried_line().unwrap_or_default();
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Fork), words: &words, buttons: button.as_slice(), boxed: true };
+                    let laid = page::notice_at(r, &n, scale);
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Carried)).then_some(Part::NoticeButton(0)));
+                    page::notice(p, &laid, &n, lit, t, &mut page::quiet);
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Carried, b)));
                     said.push((of, r, words));
                 }
                 Of::Undo => {

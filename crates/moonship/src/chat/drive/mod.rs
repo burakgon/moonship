@@ -777,6 +777,14 @@ pub trait Driver {
     fn home(&self) -> Option<std::path::PathBuf> {
         None
     }
+    /// The profile that program was started through, by its id, or empty where
+    /// through none (0.51): none where it does not run.
+    fn profile(&self) -> Option<String> {
+        None
+    }
+    /// The conversation goes on elsewhere (0.51): what its agent was to do
+    /// here by itself, once its plan starts anew, it does not do any more.
+    fn goes_on_elsewhere(&mut self) {}
     /// Whether what a client asks for the conversation with `session` is for
     /// this one: what a Terminal shows may have changed by the time it comes.
     fn serves(&mut self, _session: &str) -> bool {

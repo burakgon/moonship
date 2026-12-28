@@ -379,6 +379,13 @@ pub fn access(screen: &Screen) -> Option<&'static str> {
     first.map(|(_, mode)| mode).or_else(|| said.trim_start().starts_with("? for shortcuts").then_some("default"))
 }
 
+/// Whether Claude Code says under its line that it goes on by itself once its
+/// plan starts anew, and that Esc keeps it from that (2.1.358).
+pub fn goes_on_by_itself(screen: &Screen) -> bool {
+    let said = rules(screen).map(|(_, below)| under(screen, below)).unwrap_or_default();
+    said.find("Continuing ").is_some_and(|at| said[at..].contains("esc to cancel"))
+}
+
 /// How hard it thinks now, as it stands over the line, `◐ medium · /effort`;
 /// none where a notice stands in its place.
 pub fn effort(screen: &Screen) -> Option<String> {
@@ -743,6 +750,18 @@ mod tests {
         assert_eq!(there(&["  Select model", "  ❯ 1.  Haiku 5.5 ✔"]), Stands::Other);
         // One that did not ask for a paste's marks would take them as keys.
         assert_eq!(stands(&screen(&[&rule, "❯ ", &rule])), Stands::Other);
+    }
+
+    #[test]
+    fn that_it_goes_on_by_itself_is_read_under_the_line_alone() {
+        let rule = format!("\x1b[37m{RULE}");
+        let there = |under: &[&str]| goes_on_by_itself(&screen(&[&["∷ Usage limit reached · set to continue automatically at 11:28am", &rule, "❯ ", &rule], under].concat()));
+        let mode = "  ⏵⏵ accept edits on (shift+tab to cycle)";
+        assert!(there(&["  ⚠ Usage limit reached · limit resets 11:28am", "    Continuing automatically at 11:28am · esc to cancel", mode]));
+        assert!(there(&["    Continuing shortly · esc to cancel", mode]));
+        assert!(!there(&[mode]));
+        assert!(!there(&["  ⚠ Usage limit reached · limit resets 11:28am", mode]));
+        assert!(!there(&["  esc to interrupt"]));
     }
 
     #[test]

@@ -656,6 +656,16 @@ impl Driver for Asleep {
         self.inner()?.home()
     }
 
+    fn profile(&self) -> Option<String> {
+        self.inner()?.profile()
+    }
+
+    fn goes_on_elsewhere(&mut self) {
+        if let Some(inner) = self.inner_mut() {
+            inner.goes_on_elsewhere();
+        }
+    }
+
     fn busy(&self) -> bool {
         self.inner().is_some_and(|inner| inner.busy())
     }

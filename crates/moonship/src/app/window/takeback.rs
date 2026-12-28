@@ -37,6 +37,8 @@ pub(super) struct Taking {
     /// Copies whose chats' programs are asked whether they can begin, to be
     /// opened once they say so.
     checking: Vec<Checking>,
+    /// Copies of all of a chat that go on under another account, asked for.
+    pub(super) carrying: Vec<super::carried::Asked>,
 }
 
 /// A copy asked about: of the chat of `terminal` on `route`, after `at`,
@@ -66,11 +68,12 @@ impl Taking {
     /// agent picker does not go: it closed.
     pub(super) fn part(&mut self, route: &Connection, goes: &Goes) -> Taking {
         let checking = self.checking.extract_if(.., |one| one.route.same(route) && goes.has(one.terminal)).collect();
-        Taking { continuing: None, checking }
+        Taking { continuing: None, checking, carrying: Vec::new() }
     }
 
     pub(super) fn join(&mut self, part: Taking) {
-        let Taking { continuing: _, checking } = part;
+        // A copy of all of one opens behind where that went.
+        let Taking { continuing: _, checking, carrying: _ } = part;
         self.checking.extend(checking);
     }
 }
@@ -293,8 +296,20 @@ impl Viewer {
             }
         };
         self.close_agent_picker(view);
-        self.launch_from(view, id, argv, None, Way::Continue, None);
+        // Another account of the same agent goes on with all of it; the new
+        // chat that is told what was said is the other answer.
+        if let Some(to) = profile.filter(|to| self.carries_to(id, to)) {
+            self.ask_carry(view, id, &to.id, false, Some(argv));
+        } else {
+            self.continue_with(view, id, argv);
+        }
         true
+    }
+
+    /// A new chat that `argv` starts goes on from the chat of `id`: it is told
+    /// what was said there.
+    pub(super) fn continue_with(&mut self, view: View, id: u32, argv: Vec<String>) {
+        self.launch_from(view, id, argv, None, Way::Continue, None);
     }
 
     /// Says in the chat of `terminal` why no copy of it begins. The question
@@ -408,6 +423,7 @@ impl Viewer {
                         self.tend_shipping(view);
                     }
                 }
+                Answered::Carried(there, session) => self.carried_there(view, &route, terminal, there, &session),
             }
         }
         // Those that open behind: one that does not is told of in the chat
@@ -489,7 +505,7 @@ impl Begin {
 }
 
 /// Words cut to `most` characters, with an ellipsis where they were.
-fn short(words: &str, most: usize) -> String {
+pub(super) fn short(words: &str, most: usize) -> String {
     if words.chars().count() <= most {
         return words.to_owned();
     }

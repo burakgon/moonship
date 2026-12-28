@@ -66,6 +66,13 @@ pub(super) enum Matter {
     TakeOut(String),
     /// A conversation nobody has open goes for good.
     DeleteConversation(Connection, crate::app::conversations::Conversation),
+    /// All of the chat of a Terminal goes on as another account of its agent,
+    /// `to`, called `name`; or, where `short`, the new chat `brief` starts, which
+    /// is told what was said (0.51).
+    Carry { route: Connection, terminal: u32, to: String, name: String, brief: Vec<String>, short: bool },
+    /// What is written in the chat of a Terminal that goes on elsewhere is to
+    /// be sent there all the same; or the `other` one is to be opened.
+    SendHere { route: Connection, terminal: u32, after: bool, other: bool },
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -302,6 +309,9 @@ impl Viewer {
         if let Some(Asked { matter: Matter::Rewind { files, .. }, question }) = &mut self.confirmation {
             *files = matches!(question.check, Some((_, true)));
         }
+        if let Some(Asked { matter: Matter::Carry { short: other, .. } | Matter::SendHere { other, .. }, .. }) = &mut self.confirmation {
+            *other = answer == Part::Other;
+        }
         if let Some(asked) = self.confirmation.take() {
             if let Matter::Mcp(of) = asked.matter {
                 // Its button says no, and that is kept. Esc says nothing.
@@ -352,6 +362,13 @@ impl Viewer {
             Matter::Sleep { route, id, lost } => self.put_to_sleep_knowing(view, route, id, lost),
             Matter::TakeOut(computer) => self.take_moonship_out(view, computer, matches!(question.check, Some((_, true)))),
             Matter::DeleteConversation(route, conversation) => self.delete_conversation(view, route, conversation),
+            Matter::Carry { route, terminal, brief, short: true, .. } => {
+                if route.same(&self.connection) {
+                    self.continue_with(view, terminal, brief);
+                }
+            }
+            Matter::Carry { route, terminal, to, name, .. } => self.carry_now(view, (route, terminal), &to, name, matches!(question.check, Some((_, true)))),
+            Matter::SendHere { route, terminal, after, other } => self.send_here_answered(view, &route, terminal, after, other),
             // Of the MCP Servers page the answers are its own.
             Matter::Mcp(_) | Matter::Told => {}
         }

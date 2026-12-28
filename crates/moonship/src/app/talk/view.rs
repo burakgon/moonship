@@ -305,6 +305,9 @@ pub struct Talk {
     /// (`renews`).
     stays: bool,
     rests: Option<Instant>,
+    /// When it went on elsewhere, where the person said since to send here all
+    /// the same.
+    pub(super) here: Option<f64>,
     /// The session of one that is followed, as its computer tells of it now:
     /// what is asked is meant for it, and for none shown there later.
     pub session: Option<String>,
@@ -660,6 +663,8 @@ pub enum Want {
     /// What reads aloud is to do so another way, or from somewhere else
     /// (0.51).
     Aloud(super::aloud::Asks),
+    /// What one that goes on elsewhere asks (0.51).
+    Carried(super::carried::Ask),
 }
 
 impl Talk {
@@ -683,6 +688,7 @@ impl Talk {
             followed,
             stays: false,
             rests: None,
+            here: None,
             session: name.filter(|_| followed).map(str::to_owned),
             route: route.clone(),
             line: None,

@@ -425,7 +425,7 @@ impl Host {
         self.answers(going.client, &answer(&going.key, Err(why.to_owned())));
     }
 
-    fn answers(&mut self, client: Option<RawFd>, line: &str) {
+    pub(super) fn answers(&mut self, client: Option<RawFd>, line: &str) {
         let Some(fd) = client else { return };
         if let Some(client) = self.clients.get_mut(&fd) {
             client.outbox.extend_from_slice(line.as_bytes());

@@ -69,7 +69,13 @@ impl Viewer {
         if chat {
             args.push("chat".into());
         }
-        let tx = self.begin_opening(view, conversation.title.clone(), false);
+        self.resume_by(view, route, args, conversation.title, chat)
+    }
+
+    /// Asks its computer to go on with a conversation as `args` say, and goes
+    /// there: whether it was asked.
+    pub(super) fn resume_by(&mut self, view: View, route: Connection, args: Vec<String>, title: String, chat: bool) -> bool {
+        let tx = self.begin_opening(view, title, false);
         self.opening_chat(chat);
         let waker = view.waker();
         let resuming = std::thread::Builder::new().name("resume".into()).spawn(move || {

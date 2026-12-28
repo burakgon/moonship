@@ -216,6 +216,15 @@ pub enum Answered {
     /// The files were taken back, or put back by an Undo: Changes is read
     /// again, as at a turn's end.
     Files,
+    /// All of it goes on in this Terminal, under another account (0.51).
+    Carried(u32, String),
+}
+
+impl Kept {
+    /// Has the window asked for what `answered` says.
+    pub(super) fn answer(&mut self, answered: Answered) {
+        self.answered.push(answered);
+    }
 }
 
 /// When the field's words were put aside just now in its project's list:
@@ -311,6 +320,7 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             }
             Some(true)
         }
+        "carry" => Some(super::carried::answered(talk, answer)),
         _ => None,
     }
 }
@@ -389,7 +399,7 @@ impl super::Talks {
         turns
     }
 
-    fn talk_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Option<std::cell::Ref<'_, Talk>> {
+    pub(super) fn talk_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Option<std::cell::Ref<'_, Talk>> {
         std::cell::Ref::filter_map(self.talks.borrow(), |talks| talks.iter().find(|t| t.terminal == terminal && t.route.same(route))).ok()
     }
 

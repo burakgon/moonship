@@ -185,6 +185,12 @@ impl Forms {
         }
     }
 
+    /// A conversation shown as a chat goes on in the copy `session`, which
+    /// shows as one, too.
+    pub fn goes_on(&mut self, route: &Connection, session: &str) {
+        self.chosen(route.name(), session, true, false);
+    }
+
     fn chosen(&mut self, name: &str, session: &str, chat: bool, helper: bool) {
         self.catch_up();
         let held = self.0.entry(name.to_owned()).or_insert_with(|| Held::of(name));

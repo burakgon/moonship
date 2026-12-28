@@ -20,6 +20,7 @@ mod back;
 mod before;
 mod beside;
 mod carry_on;
+mod carried;
 mod find;
 pub use back::{ACCESS, BEGAN, Back, CARRY, CHECKPOINT, Copied, Files, Mark, NO_FILES, RAN, RECORD, Stay, anew, begins, up_to};
 pub use ran::width;
@@ -35,6 +36,7 @@ pub use moved::{LEFT, ON_ITS_WAY, files_then};
 mod not_sent;
 #[cfg(test)]
 pub use going_on::reset_came;
+pub use going_on::WORDS;
 pub mod now;
 mod pulls;
 mod ran;
@@ -356,6 +358,8 @@ pub struct Talk {
     /// one it went to is where it stays since that was asked last.
     leaving: Option<moved::Leaving>,
     settled: bool,
+    /// It goes on under another account, or went ([`carried`]).
+    onward: carried::Onward,
     /// The turns that ended and were not looked at yet for what was made in
     /// them ([`Talk::take_ended`]).
     ended: Vec<String>,
@@ -585,6 +589,7 @@ impl Talk {
             changing: None,
             leaving: None,
             settled: false,
+            onward: carried::Onward::default(),
             ended: Vec::new(),
             since: f64::NEG_INFINITY,
             times: None,
@@ -2181,6 +2186,7 @@ impl Talk {
             state.set("helper", true);
         }
         state.set("form", self.told.str("form").unwrap_or("chat"));
+        self.tell_onward(&mut state);
         state
     }
 

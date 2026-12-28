@@ -411,6 +411,8 @@ Use sleep ID,ID, sleep quiet or wake ID,ID.
 A request needs a key: 1 to 96 letters, digits, dots, dashes or underscores.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back.
 Take it back in a window or on a phone.
+Moonship cannot tell a person from a program inside a Terminal, so nothing there can have a conversation go on under another account.
+Do it in a window or on a phone.
 Name %s alone, or with --model, --effort, --mode, --resume and --first and the first words.
 %s takes a value
 %s is no chat: one is 32 hexadecimal digits

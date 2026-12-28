@@ -607,6 +607,7 @@ impl Talk {
                 Press::WaitDone(id) => format!("wait-done-{id}"),
                 Press::Helper(id) => format!("helper-{id}"),
                 Press::Aloud(bar) => format!("aloud-{}", bar.name()),
+                Press::Carried => "carried".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
@@ -1097,6 +1098,9 @@ impl Talk {
             return false;
         }
         self.settle_level(true);
+        if self.composer.editing.is_none() && self.asks_where(after) {
+            return false;
+        }
         let text = self.composer.message();
         // An agent's own command never goes into a turn that runs: it is a
         // turn of its own and waits for it, as both peers have it.
@@ -2538,6 +2542,7 @@ impl Talk {
                 let under = self.hit_place(&Press::Aloud(bar));
                 self.read_bar(bar, under);
             }
+            Press::Carried => self.wants.push(Want::Carried(super::carried::Ask::Open(self.terminal))),
         }
     }
 

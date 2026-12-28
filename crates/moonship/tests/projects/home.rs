@@ -18,7 +18,7 @@ fn trusted(host: &Host) {
 }
 
 /// What the list calls Terminal `id`: its name, or else its title.
-fn called(host: &Host, id: &str) -> String {
+pub(super) fn called(host: &Host, id: &str) -> String {
     let mut child = host.command(&["sidebar"]).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok);
     let line = lines.find(|line| line.starts_with(&format!("terminal {id}\t"))).unwrap();

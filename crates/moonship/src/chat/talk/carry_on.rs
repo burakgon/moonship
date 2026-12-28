@@ -55,7 +55,10 @@ impl Talk {
             // It has what helps already, but for what this agent cannot do,
             // once it said what it can: in a chat that is opened again some
             // say so with the next message only.
-            if self.told.get("can").is_some()
+            // Another account's may go on under this one (`carried`).
+            if let Some(item) = self.may_do(&item) {
+                self.put(item);
+            } else if self.told.get("can").is_some()
                 && !self.compacts()
                 && let Some(item) = without_compact(item)
             {

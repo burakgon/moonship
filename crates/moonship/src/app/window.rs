@@ -72,6 +72,7 @@ mod slash;
 mod mcp_more;
 mod parity;
 mod takeback;
+mod carried;
 mod shortcut_card;
 mod notes_menu;
 mod carry_on;
@@ -2269,6 +2270,7 @@ impl Viewer {
                 super::talk::Want::EndsSaying => self.ends_saying(view, 0),
                 super::talk::Want::Page(id, page) => self.open_drawn(view, id, &page),
                 super::talk::Want::Aloud(asks) => self.aloud_asked(view, asks),
+                super::talk::Want::Carried(ask) => self.carried_asks(view, ask),
             }
         }
         self.aloud_folds();

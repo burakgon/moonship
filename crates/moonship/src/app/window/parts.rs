@@ -185,7 +185,7 @@ impl Viewer {
         let about = match matter {
             Matter::Paste { terminal: id, .. } | Matter::Form { id, .. } => here && goes.has(*id),
             Matter::Close { route: of, ids, .. } => of.same(route) && ids.iter().any(|&id| goes.has(id)),
-            Matter::Rewind { route: of, terminal, .. } | Matter::SetUp { route: of, terminal } | Matter::Sleep { route: of, id: terminal, .. } => of.same(route) && goes.has(*terminal),
+            Matter::Rewind { route: of, terminal, .. } | Matter::SetUp { route: of, terminal } | Matter::Carry { route: of, terminal, .. } | Matter::SendHere { route: of, terminal, .. } | Matter::Sleep { route: of, id: terminal, .. } => of.same(route) && goes.has(*terminal),
             Matter::Delete(deletion) => deletion.goes(route, goes),
             Matter::Ship(asking) => asking.connection.same(route) && goes.workspace(&asking.id),
             Matter::Quit | Matter::RemoveProject(_) | Matter::Remove(_) | Matter::Update { .. } | Matter::Browser(_) | Matter::ForgetKey(_) | Matter::RemovePhone(_) | Matter::ResetKeys | Matter::Again(_) | Matter::Mcp(_) | Matter::TakeOut(_) | Matter::DeleteConversation(..) | Matter::Told => false,

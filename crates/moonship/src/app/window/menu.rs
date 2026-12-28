@@ -217,6 +217,9 @@ pub(super) enum Offer {
     NotesTo(u32, Option<std::path::PathBuf>, super::handing::NotesTo),
     /// A choice of the "…" of a project's page, by its word (0.31).
     ProjectMore(&'static str),
+    /// All of the chat of a Terminal is to go on as another account of its
+    /// agent, by that profile's id (0.51).
+    CarryAs(u32, String),
 }
 
 /// What a chat's menu does.
@@ -1314,6 +1317,7 @@ impl Viewer {
             Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Takeback(id, command) => self.takeback_for(view, id, command),
+            Offer::CarryAs(id, to) => self.ask_carry(view, id, &to, false, None),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),
             Offer::Voice(writes) => {

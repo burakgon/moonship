@@ -224,6 +224,59 @@ fn another_accounts_conversations_are_listed_with_their_profile_and_go_on_throug
     assert_eq!(profile(again), None);
 }
 
+/// The copy of a conversation that goes on as another account opens beside it,
+/// as it was there: in the same workspace, with its name, its model, its effort
+/// and what it may do. Asked again, as where the answer was lost, it is the
+/// same Terminal, and nothing but what is one of those is started.
+#[test]
+fn a_copy_as_another_account_opens_once_beside_the_conversation_it_is_of() {
+    let host = Host::new();
+    claude(&host.0);
+    let (orbit, ..) = made_up(&host);
+    let work = host.0.join("work/.claude");
+    claude_conversation(&host.0.join("work"), &orbit, TWO, "Mine", "Mine", 1_797_000_300_000);
+    assert_eq!(host.ok(&["profiles", "add", "claude", "Work", "home", work.to_str().unwrap()]), "claude@work");
+    let one = integer(&host.ok(&["projects", "resume", "claude", ONE]), "terminal");
+    host.ok(&["rename", &one.to_string(), "The parser"]);
+    let layout = || host.ok(&["layout"]);
+    let terminals = || layout().lines().filter(|line| line.starts_with("tab ")).count();
+    let before = terminals();
+    let beside = one.to_string();
+    let carried = |form: &str, how: [&str; 6]| {
+        let told = host.worker(&[&["carried", "claude", TWO, orbit.as_str(), form][..], &how].concat()).read();
+        String::from_utf8_lossy(&told).into_owned()
+    };
+    // Beside no Terminal, as its own account, as none and as another agent's,
+    // and with words that are no model, no effort, no mode or no message.
+    assert_eq!(host.ok(&["profiles", "add", "codex", "Work"]), "codex@work");
+    for (how, why) in [
+        (["claude@work", "999", "", "", "", ""], "Unknown Projects command."),
+        (["claude", &beside, "", "", "", ""], "It goes on as Claude Code already."),
+        (["claude@gone", &beside, "", "", "", ""], "There is no profile called claude@gone on this computer."),
+        (["codex@work", &beside, "", "", "", ""], "There is no profile called codex@work on this computer."),
+        (["claude@work", &beside, "haiku; rm", "", "", ""], "Unknown Projects command."),
+        (["claude@work", &beside, "haiku", "--high", "", ""], "Unknown Projects command."),
+        (["claude@work", &beside, "haiku", "low", "--dangerously-skip-permissions", ""], "Unknown Projects command."),
+        (["claude@work", &beside, "haiku", "low", "plan", "--print"], "Unknown Projects command."),
+    ] {
+        let told = carried("terminal", how);
+        assert!(told.contains(why), "{how:?}: {told}");
+    }
+    assert_eq!(terminals(), before);
+    let told = carried("terminal", ["claude@work", &beside, "haiku", "low", "acceptEdits", "continue"]);
+    let there = integer(&told[told.find('{').unwrap()..], "terminal");
+    until(|| started(&host.0).contains(&format!("claude --resume {TWO} --model haiku --effort low --permission-mode acceptEdits continue in {orbit}\n")));
+    assert_eq!(carried("terminal", ["claude@work", &beside, "haiku", "low", "acceptEdits", "continue"]), told);
+    let layout = layout();
+    assert_eq!((layout.lines().filter(|line| line.starts_with("tab ")).count(), started(&host.0).matches(TWO).count()), (before + 1, 1), "{layout}");
+    assert!(layout.lines().any(|line| line == format!("profile {there} claude@work")), "{layout}");
+    let of = |terminal: u64| host.ok(&["projects", "list"]).split(r#"{"id":"#).find(|workspace| workspace.contains(r#""terminals":["#) && workspace.split(r#""terminals":["#).nth(1).unwrap().split(']').next().unwrap().split(',').any(|id| id == terminal.to_string())).map(|workspace| workspace.split(',').next().unwrap().to_owned());
+    assert!(of(one).is_some() && of(one) == of(there), "{}", host.ok(&["projects", "list"]));
+    assert_eq!([one, there].map(|id| super::home::called(&host, &id.to_string())), ["The parser"; 2]);
+    // Asked for again by its own name, it is where it was opened.
+    assert_eq!(integer(&host.ok(&["projects", "resume", "claude", TWO]), "terminal"), there);
+}
+
 #[test]
 fn a_conversation_that_cannot_be_resumed_says_why_in_plain_words() {
     let host = Host::new();
@@ -238,7 +291,7 @@ fn a_conversation_that_cannot_be_resumed_says_why_in_plain_words() {
     assert_eq!(refused(&["gemini", ONE]), "Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.");
     assert_eq!(refused(&["codex", &codex]), "Codex is not installed on this computer.");
     // Asked only of its own Core, by this program.
-    for internal in [&["projects", "holding"][..], &["projects", "resumed", "claude", ONE, orbit.as_str()]] {
+    for internal in [&["projects", "holding"][..], &["projects", "resumed", "claude", ONE, orbit.as_str()], &["projects", "carried", "claude", ONE, orbit.as_str(), "terminal", "claude", "1", "", "", "", ""]] {
         assert_eq!(host.fails(internal), "moonship: Unknown Projects command.\n");
     }
     // A conversation a Claude Code outside Moonship has: one that runs, as

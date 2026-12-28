@@ -1121,6 +1121,18 @@ impl Driver for Follow {
         crate::claude::home_of(self.told.pid)
     }
 
+    fn profile(&self) -> Option<String> {
+        crate::sys::process(self.told.pid)?;
+        let given = crate::sys::variable(self.told.pid, crate::profiles::VARIABLE);
+        Some(given.map(|id| id.to_string_lossy().into_owned()).unwrap_or_default())
+    }
+
+    fn goes_on_elsewhere(&mut self) {
+        if self.screen().is_ok_and(|screen| prompt::goes_on_by_itself(&screen)) {
+            let _ = self.write(b"\x1b");
+        }
+    }
+
     /// Every session it went on in since it was first followed. One begun a
     /// moment ago is known to the client before it is here.
     fn serves(&mut self, session: &str) -> bool {

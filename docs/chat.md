@@ -1334,7 +1334,9 @@ its Terminal where it has one, and opens it anew where that was closed, since a 
   field's words stand in both.
 - **Its going on at the reset is taken off**, as with "Don't Go On", also where Claude Code would do it by itself in its
   Terminal.
-- The copy tells nothing of a plan's stop until a turn of its own: that was the first account's.
+- The copy tells nothing of a plan's stop until a turn of its own: that was the first account's. The note of a failure
+  that was that account's, a plan used up or a sign-in, has Continue (`carry-on`) there for what would have helped the
+  first one.
 
 ### What ran in a turn
 

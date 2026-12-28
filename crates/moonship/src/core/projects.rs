@@ -37,6 +37,17 @@ pub(super) fn keep_names(projects: &mut crate::projects::Catalog, layout: &mut L
     }
 }
 
+/// How a conversation is opened again.
+#[derive(Default)]
+struct Again<'a> {
+    chat: bool,
+    /// The profile whose own folder keeps it, where one does.
+    through: Option<&'a str>,
+    /// The Terminal of the conversation it is a copy of, and how it goes on.
+    beside: Option<u32>,
+    how: crate::chat::CarriedAs,
+}
+
 impl Core {
     pub(super) fn project_request(&mut self, client: RawFd, call: Call) -> Reply {
         // A provider's own Ask is never permission to read or administer
@@ -174,7 +185,14 @@ impl Core {
             ["holding"] => Ok(Reply::Text { text: self.holding() }),
             ["resumed", agent, id, folder, how @ ..] if matches!(how, [] | ["chat"] | ["through", _] | ["chat", "through", _]) => {
                 let through = how.last().filter(|_| how.len() >= 2).copied();
-                self.resume_conversation(agent, id, folder, how.first() == Some(&"chat"), through)
+                self.resume_conversation(agent, id, folder, &Again { chat: how.first() == Some(&"chat"), through, ..Again::default() })
+            }
+            // The copy of a conversation in Terminal `beside`, which goes on
+            // through another profile as it did there (0.51).
+            ["carried", agent, id, folder, form @ ("chat" | "terminal"), profile, beside, model, effort, mode, first] => {
+                let of = |word: &&str| (*word).to_owned();
+                let how = crate::chat::CarriedAs { model: of(model), effort: of(effort), mode: of(mode), first: of(first) };
+                self.carry_conversation(agent, id, folder, &Again { chat: *form == "chat", through: Some(profile), beside: beside.parse().ok(), how })
             }
             ["resumed", agent, chat, folder, "journal", through @ ..] if matches!(through, [] | ["through", _]) => self.open_chat_again(agent, chat, folder, through.last().copied()),
             ["temp", folder] => startup("", "", None, &Default::default()).and_then(|program| self.temp_project(client, folder, program)),
@@ -480,11 +498,27 @@ impl Core {
         held.or_else(coming).or_else(chat)
     }
 
+    /// The copy of a conversation, which its own program made, opened beside
+    /// that one. Asked twice, as where the answer was lost, it is the one
+    /// Terminal.
+    fn carry_conversation(&mut self, agent: &str, id: &str, folder: &str, again: &Again) -> Result<Reply, String> {
+        let Some(beside) = again.beside.filter(|beside| self.live(*beside) && again.how.told()) else { return Err(crate::projects::UNKNOWN.into()) };
+        // The Core alone knows it of an agent that sleeps.
+        let own = Some(self.layout.profile(beside)).filter(|own| !own.is_empty()).map_or_else(|| agent.to_owned(), str::to_owned);
+        if let Some(profile) = again.through.filter(|to| *to == own).and_then(|to| crate::profiles::read().known(to)) {
+            return Err(crate::chat::carried_already(&profile));
+        }
+        if let Some(terminal) = self.open_elsewhere(0, agent, id) {
+            return Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) });
+        }
+        self.resume_conversation(agent, id, folder, again)
+    }
+
     /// A conversation the worker found closed, resumed in a new Terminal in
     /// its own folder, of the workspace there or without a project: by the
-    /// command ADR 0006 knows, or as a chat. `through` is the profile whose
-    /// own folder keeps it, where one does.
-    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, chat: bool, through: Option<&str>) -> Result<Reply, String> {
+    /// command ADR 0006 knows, or as a chat.
+    fn resume_conversation(&mut self, agent: &str, id: &str, folder: &str, again: &Again) -> Result<Reply, String> {
+        let &Again { chat, through, beside, ref how } = again;
         let (Some(trusted), Some(agent)) = (crate::conversations::command(agent, id), crate::conversations::named(agent)) else {
             return Err(crate::conversations::GONE.into());
         };
@@ -499,20 +533,24 @@ impl Core {
         let profiles = crate::profiles::read();
         let of = crate::agents::Agent::offered(agent);
         let profile = match through {
-            Some(named) => Some(profiles.of(named).filter(|profile| Some(profile.agent) == of).cloned().ok_or_else(|| format!("There is no profile called {named} on this computer."))?),
+            Some(named) => Some(profiles.known(named).filter(|profile| Some(profile.agent) == of).ok_or_else(|| format!("There is no profile called {named} on this computer."))?),
             None => of.and_then(|agent| profiles.alone(agent, "")).filter(|profile| profile.keeps().is_none()).cloned(),
         };
         let theirs: Vec<String> = profile.iter().filter(|_| !chat).flat_map(crate::profiles::Profile::environment).map(|(name, _)| name).collect();
         let argv = match chat {
             true if crate::chat::resumes_as_chat(agent) => {
                 let slug = profile.as_ref().filter(|_| through.is_some()).map(|profile| profile.slug.as_str()).filter(|slug| !slug.is_empty());
-                vec![slug.map_or_else(|| format!("chat:{agent}"), |slug| format!("chat:{agent}@{slug}")), "--resume".into(), id.to_owned()]
+                let word = slug.map_or_else(|| format!("chat:{agent}"), |slug| format!("chat:{agent}@{slug}"));
+                [vec![word], how.chat_words(id)].concat()
             }
             true => return Err(crate::conversations::not_as_chat(agent)),
-            false => self.resumed(trusted, &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
+            false => self.resumed([trusted, how.words()].concat(), &shell, &env, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?,
         };
         let through = profile.filter(|_| !chat).map(|profile| profile.id());
-        let workspace = self.projects.at(folder)?;
+        let workspace = match beside.and_then(|beside| self.layout.workspaces.get(&beside)).cloned() {
+            Some(its) => its,
+            None => self.projects.at(folder)?,
+        };
         let opened = self.open_in(&argv, folder, &env, None, Some(&workspace), through.as_deref().map(crate::profiles::Through::plain));
         let terminal = opened.inspect_err(|_| self.leave_empty()).map_err(|e| match e.kind() {
             std::io::ErrorKind::Other => e.to_string(),
@@ -522,6 +560,10 @@ impl Core {
         // The name of the lasting program, as for one brought back.
         if let Some(name) = shell.first().and_then(|s| Path::new(s).file_name()).filter(|_| !chat) {
             self.layout.set_program(terminal, name.to_string_lossy().into_owned());
+        }
+        // Whatever its person called it, it is called that there as well.
+        if let Some(name) = beside.map(|beside| self.layout.name(beside).to_owned()).filter(|name| !name.is_empty()) {
+            let _ = self.layout.rename(terminal, &name);
         }
         self.keep_layout_now();
         Ok(Reply::Text { text: format!(r#"{{"version":1,"terminal":{terminal}}}"#) })

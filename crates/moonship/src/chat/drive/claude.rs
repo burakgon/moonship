@@ -2732,10 +2732,15 @@ pub fn lost_turn(session: &str, key: &str, known: &[J], folder: &str) -> Option<
 /// `session`, as its transcript tells them: what a conversation that changes
 /// its form keeps.
 pub fn as_it_was(session: &str) -> [Option<String>; 3] {
+    transcript(session).map(|record| as_it_was_in(&record)).unwrap_or_default()
+}
+
+/// The same of the conversation in `record`.
+pub fn as_it_was_in(record: &std::path::Path) -> [Option<String>; 3] {
     use std::io::{Read, Seek, SeekFrom};
     const TAIL: u64 = 8 << 20;
     let [mut model, mut effort, mut mode] = [None, None, None];
-    let Some(mut file) = transcript(session).and_then(|p| std::fs::File::open(p).ok()) else { return [model, effort, mode] };
+    let Ok(mut file) = std::fs::File::open(record) else { return [model, effort, mode] };
     let mut bytes = Vec::new();
     let end = file.metadata().map_or(0, |m| m.len());
     if file.seek(SeekFrom::Start(end.saturating_sub(TAIL))).and_then(|_| file.take(TAIL).read_to_end(&mut bytes)).is_err() {

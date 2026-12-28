@@ -2,7 +2,9 @@
 //! happened since: which limit, until when, and what can be done about it.
 //! Go On at the reset sends "continue" then, once, unless somebody writes
 //! first; Continue With starts another profile beside it now, handed what
-//! was said here, in its field to send. What is rarer is behind its dots:
+//! was said here, in its field to send; where that one is another account of
+//! the same agent, all of the chat goes on there instead (`carried`). What is
+//! rarer is behind its dots:
 //! the conversation put away until then, what its agent said, its Terminal.
 //! As T3 Code's usage-limit banner
 //! (`apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx`) and
@@ -46,6 +48,9 @@ pub struct Plan {
     pub fallback: Option<String>,
     /// How much that one's plan has left, in percent, where it was read.
     pub left: Option<u32>,
+    /// That one is another account of the same agent: all of the chat goes on
+    /// there, where its program can.
+    pub same: bool,
     /// Now, in seconds since 1970, and the clock's offset.
     pub now: u64,
     pub offset: i64,
@@ -98,11 +103,12 @@ pub(super) fn plan_of(route: &Connection, bar: &Bar, id: u32) -> Option<Plan> {
     let now = new_tab::now();
     let to = new_tab::fallback_for(profiles, &profile.id, |id| route.reading(id), now).and_then(|to| profiles.iter().find(|listed| listed.id == to));
     let left = to.and_then(|to| new_tab::least_left(&route.reading(&to.id)?, now));
-    let fallback = to.map(|to| if to.agent == profile.agent { to.called().to_owned() } else { to.title.clone() });
+    let same = to.is_some_and(|to| to.agent == profile.agent);
+    let fallback = to.map(|to| if same { to.called().to_owned() } else { to.title.clone() });
     let told = route.reading(&profile.id);
     let used_up = told.as_ref().and_then(|told| new_tab::used_up(told, now));
     let limit = told.as_ref().and_then(|told| new_tab::used_up_limit(told, now));
-    Some(Plan { id: profile.id.clone(), name: profile.called().to_owned(), fallback, left, now, offset: new_tab::offset(), used_up, limit })
+    Some(Plan { id: profile.id.clone(), name: profile.called().to_owned(), fallback, left, same, now, offset: new_tab::offset(), used_up, limit })
 }
 
 impl Talk {
@@ -142,7 +148,9 @@ impl Talk {
     /// Whether the notice stands over the field: its plan stopped it, or is
     /// used up, and nothing runs or asks.
     pub(super) fn going_shown(&self) -> bool {
-        !self.conv.at_work() && (self.going_at().is_some() || self.limit().is_some() || self.used_up_read().is_some())
+        // One that goes on elsewhere has nothing more to do about it here.
+        let quiet = !self.conv.at_work() && !self.goes_on_elsewhere();
+        quiet && (self.going_at().is_some() || self.limit().is_some() || self.used_up_read().is_some())
     }
 
     /// The plan's stop as it stands: told by its agent, or read.
@@ -159,7 +167,8 @@ impl Talk {
         let clock = |at: u64| crate::usage::when(at, plan.now, plan.offset);
         // Read, not told: nothing was stopped that could go on at the reset.
         let can = self.used_up_read().is_none() && self.can("go-on");
-        let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue with {to}")));
+        let way = if self.carries(&plan) { "as" } else { "with" };
+        let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue {way} {to}")));
         let Some(stop) = self.going_stop() else { return (vec![String::new()], false, vec![carry]) };
         let now = plan.now;
         let case = stop.case_at(now);
@@ -328,6 +337,12 @@ impl Talk {
         words
     }
 
+    /// Whether all of it goes on under what starts in its profile's place,
+    /// rather than a new chat that is told what was said.
+    fn carries(&self, plan: &Plan) -> bool {
+        plan.same && self.can(super::carried::ACCOUNT)
+    }
+
     /// The notice in words, for the description.
     pub(super) fn describe_going(&self, out: &mut String) {
         use std::fmt::Write as _;
@@ -389,7 +404,11 @@ impl Talk {
             Press::Carry => match &plan.fallback {
                 Some(to) => {
                     let left = plan.left.map(|left| format!(" It has {left}% left.")).unwrap_or_default();
-                    format!("Starts {to} beside it, with what was said here in its field, to go on now.{left}")
+                    if self.carries(&plan) {
+                        format!("All of it goes on as {to}, from where it was stopped. It asks first.{left}")
+                    } else {
+                        format!("Starts {to} beside it, with what was said here in its field, to go on now.{left}")
+                    }
                 }
                 None => "Choose a profile to start beside it, with what was said here in its field, to go on now.".to_owned(),
             },

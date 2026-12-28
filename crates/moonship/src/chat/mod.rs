@@ -74,6 +74,9 @@ mod unsent;
 pub(crate) mod visuals;
 mod went;
 mod brief;
+mod carry;
+/// How a conversation goes on where the Core opens a copy of it (0.51).
+pub(crate) use carry::{As as CarriedAs, already as carried_already};
 mod copy;
 /// What a message, and a draft's words or quotes, may say (0.29: the
 /// window holds quotes to it).

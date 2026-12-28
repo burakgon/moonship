@@ -192,6 +192,11 @@ pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
 }
 
 impl Profile {
+    /// `agent` as it is installed, with nothing said of it.
+    pub fn plainly(agent: Agent) -> Profile {
+        Profile::new(agent, "")
+    }
+
     fn new(agent: Agent, slug: &str) -> Profile {
         Profile {
             agent,

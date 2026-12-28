@@ -1211,6 +1211,26 @@ fn the_copy_keeps_the_files_of_the_turns_it_has() {
     assert_eq!((lab.read("src/first.rs"), lab.read("src/a.rs").as_deref()), (None, Some("fn a() { by the turn }\n")), "the files stayed as they were with the first going back");
 }
 
+/// A copy that goes on as another account has what is kept of the files of its
+/// turns, and goes back in them for itself, also once this one is gone.
+#[test]
+fn a_copy_of_all_of_it_has_the_files_of_its_turns_too() {
+    let lab = Lab::new("there-carried");
+    let (here, there) = (name("carried-here"), name("carried-there"));
+    let mut first = with_files(&lab, &here);
+    first.host.files_go_to(&there);
+    first.files_done();
+    let times = |session: &str| kept::read("codex", session).stretches.iter().map(|stretch| (stretch.from, stretch.to)).collect::<Vec<_>>();
+    assert_eq!((times(&here).len(), times(&there)), (3, times(&here)));
+    drop(first);
+    Repo::of(&lab.dir).unwrap().forget(&kept::name("codex", &here).unwrap()).unwrap();
+    let mut copy = read(&there, lab.dir.to_str().unwrap(), &SAID);
+    assert_eq!((card(&copy, "t-1"), card(&copy, "t-2"), card(&copy, "t-3")), (Some(1.0), Some(1.0), None));
+    copy.ask(rewind("u-2").with("files", true));
+    copy.files_done();
+    assert_eq!((lab.read("src/first.rs").as_deref(), lab.read("src/a.rs").as_deref()), (Some("fn first() {}\n"), Some("fn a() {}\n")));
+}
+
 /// Stopped once the files had gone back: the next reader puts them back.
 #[test]
 fn files_gone_back_with_no_conversation_after_them_are_put_back_by_the_next_reader() {

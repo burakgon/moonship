@@ -340,6 +340,15 @@ impl Host {
         }
     }
 
+    /// Conversation `to` is a copy of all of the one shown (0.51): what is kept
+    /// of the files of its turns is kept for that too.
+    pub(super) fn files_go_to(&mut self, to: &str) {
+        let stay = self.talk.times_there();
+        if let (Some(there), Some(from)) = (self.taking.there.as_mut(), self.talk.head.str("session")) {
+            there.goes_on(from, to, stay);
+        }
+    }
+
     /// The conversation shown now is a copy of `from`, gone back in: what is
     /// kept of the files of the turns it has is kept for it too.
     pub(super) fn files_go_on(&mut self, from: &str) {

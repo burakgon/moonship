@@ -2566,3 +2566,17 @@ Claude Code could not check what this would delete, so it was refused, as your s
 %1$s asks: %2$s	%1$s soruyor: %2$s
 %s asks:	%s soruyor:
 A Helper	Bir yardımcı
+It waited to be sent when the conversation went on here.	Konuşma burada sürmeye başladığında gönderilmeyi bekliyordu.
+This conversation has no name to keep it by.	Bu konuşmanın saklanabileceği bir adı yok.
+%1$s cannot take up a conversation with %2$s.	%1$s, %2$s ile yapılan bir konuşmayı devralamaz.
+It can go on from what was said: Continue with Another Agent.	Söylenenlerden yola çıkarak sürebilir: Başka Bir Ajanla Sürdür.
+It goes on as %s already.	Zaten %s olarak sürüyor.
+%s has nothing of this conversation on this computer’s disk yet.	%s bu konuşmadan bu bilgisayarın diskine henüz bir şey yazmadı.
+Send a message first.	Önce bir mesaj gönderin.
+%s keeps this conversation where Moonship cannot copy it.	%s bu konuşmayı Moonship’in kopyalayamadığı bir yerde tutuyor.
+Moonship cannot tell where %s keeps its conversations.	Moonship, %s konuşmalarının nerede tutulduğunu bilemiyor.
+The conversation could not be copied (%s).	Konuşma kopyalanamadı (%s).
+It goes on elsewhere already: a moment.	Başka yerde sürdürülmesi zaten hazırlanıyor: biraz bekleyin.
+This conversation cannot go on as a whole under another account.	Bu konuşma bütün olarak başka bir hesapla sürdürülemez.
+Continue with Another Agent goes on from what was said.	Başka Bir Ajanla Sürdür, söylenenlerden yola çıkar.
+This chat is in no Terminal, so there is none to open the other one beside.	Bu sohbet bir Terminal’de değil; ötekinin yanında açılacağı bir Terminal yok.
