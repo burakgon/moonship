@@ -159,7 +159,7 @@ pub struct News {
 }
 
 /// What the state says that no row of what was said shows.
-const APART: [&str; 19] = ["turn", "now", "compacting", "todos", "options", "queue", "held", "context", "limit", "usage", "usedUp", "background", "unsent", "proposes", "signin", "wants", "then", "status", "memory"];
+const APART: [&str; 20] = ["turn", "now", "compacting", "todos", "options", "queue", "held", "context", "limit", "usage", "usedUp", "background", "unsent", "proposes", "signin", "wants", "then", "status", "memory", "goal"];
 
 #[derive(Debug, Default)]
 pub struct Conversation {

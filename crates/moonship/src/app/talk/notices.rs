@@ -67,6 +67,8 @@ enum Of {
     Carried,
     /// How much memory its agent uses, where the computer is short of it.
     Memory,
+    /// What it works on until that holds.
+    Goal,
     /// What the agent, or what works in it, says of itself.
     Says,
 }
@@ -95,6 +97,7 @@ impl Of {
             Of::Aloud => "aloud",
             Of::Carried => "carried",
             Of::Memory => "memory",
+            Of::Goal => "goal",
             Of::Says => "says",
         }
     }
@@ -226,6 +229,9 @@ impl Talk {
         if self.memory_words().is_some() {
             of.push(Of::Memory);
         }
+        if self.goal_words().is_some() {
+            of.push(Of::Goal);
+        }
         if self.has_helper_line() {
             of.push(Of::Helper);
         }
@@ -259,6 +265,7 @@ impl Talk {
             Of::Waits(n) => self.waits_lines(*n, r, scale) - 1,
             Of::Carried => self.said_carried(r, scale).1.len() - 1,
             Of::Memory => self.said_memory(r, scale).1.len() - 1,
+            Of::Goal => self.said_goal(r, scale).1.len() - 1,
             Of::Says => self.said_itself(r, scale).1.len() - 1,
             _ => 0,
         };
@@ -510,6 +517,16 @@ impl Talk {
                     let laid = paint_lines(p, t, self.said_memory(r, scale), &n, lit, |r| self.said_memory(r, scale));
                     y = laid.rect.y;
                     self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Sleep, b)));
+                    said.push((of, laid.rect, words));
+                }
+                Of::Goal => {
+                    let words = self.goal_words().unwrap_or_default();
+                    let icon = if self.goal_met() { Icon::Check } else { Icon::Refresh };
+                    let n = Notice { tone: Tone::Plain, icon: Some(icon), words: &words, buttons: self.goal_button(), boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::EndGoal)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, self.said_goal(r, scale), &n, lit, |r| self.said_goal(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::EndGoal, b)));
                     said.push((of, laid.rect, words));
                 }
                 Of::Says => {

@@ -657,7 +657,8 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     // Claude has lost its record of the conversation it had.
     std::fs::remove_dir_all(ms.dir.join("home/.claude/projects/stand-in")).unwrap();
     send(&mut client, "still there?");
-    logged(&ms, "turn still there?");
+    // What was said goes before it: Claude is given all of it once.
+    logged(&ms, "turn You are taking over a conversation");
     let turn = quiet(&mut client);
     assert!(turn.contains("Claude Code has no record of this conversation") && turn.contains("You said: still there?"), "{turn}");
     // The message it was given again is known to have arrived.

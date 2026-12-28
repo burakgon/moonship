@@ -5,6 +5,7 @@
 //! request's; so a frame heard twice changes the same item.
 
 mod asking;
+mod awaited;
 pub mod cut;
 mod forms;
 mod guess;
@@ -243,6 +244,8 @@ pub struct Claude {
     guess: guess::Guess,
     /// Fast Mode and Ultracode.
     switches: switches::Switches,
+    /// The goal it works for, and whether its answer comes.
+    awaited: awaited::Awaited,
     /// The pages that MCP servers asked to be opened.
     pages: Vec<forms::Page>,
     /// What the chat's panels asked and what they show (0.29).
@@ -335,6 +338,7 @@ impl Claude {
             steered: Default::default(),
             guess: Default::default(),
             switches: Default::default(),
+            awaited: Default::default(),
             pages: Vec::new(),
             parity: Default::default(),
             told: Default::default(),
@@ -889,6 +893,7 @@ impl Claude {
     }
 
     fn user(&mut self, frame: &J) {
+        self.heard_of_goal(frame);
         if frame.flag("isReplay") {
             let uuid = frame.str("uuid").unwrap_or_default().to_owned();
             if let Some((item, started)) = self.sent.get_mut(&uuid)
@@ -1726,6 +1731,7 @@ impl Claude {
         self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
         self.events.push(Event::Ended(how));
         self.called();
+        self.goal_at_the_end();
         self.servers_are_due();
     }
 
@@ -1858,6 +1864,9 @@ impl Driver for Claude {
 
     fn clients(&mut self, count: usize) {
         self.is_seen(count > 0);
+        if count > 0 {
+            self.goal_of_before();
+        }
     }
 
     fn sub_agents(&mut self) -> Option<super::nested::All> {
@@ -2078,6 +2087,7 @@ impl Driver for Claude {
                     self.before_plan = Some(self.current_mode.clone());
                 }
                 if live {
+                    let before = (self.mode.clone(), self.current_mode.clone());
                     self.control("set_permission_mode", J::obj().with("mode", value.as_str()));
                 }
                 self.current_mode = value.clone();

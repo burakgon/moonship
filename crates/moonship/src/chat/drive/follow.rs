@@ -16,6 +16,7 @@
 //! its own.
 use super::asks::{self, Asks};
 use super::asleep::FELL_ASLEEP;
+use super::goal;
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
 use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, SEEN, Told, Watch, Wrote, not_sent, worked};
@@ -1035,7 +1036,7 @@ impl Follow {
 
     fn tell_state(&mut self) {
         // Stop only while Claude Code works there.
-        let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side", super::open::BACK, "clear", "compact"].map(J::from).to_vec();
+        let mut can: Vec<J> = ["images", "queue", "steer", "fork", "side", super::open::BACK, "clear", "compact", "goal"].map(J::from).to_vec();
         if self.line.can("context") {
             can.push(J::from("context"));
         }
@@ -1063,6 +1064,7 @@ impl Follow {
         // None takes away what was told before.
         state.set("back", self.never_back().map_or(J::Null, |why| why.json()));
         state.set("context", self.room().unwrap_or_default());
+        state.set("goal", self.reader.goal.as_ref().map_or(J::Null, goal::Goal::state));
         for (name, said) in self.left_state(phase).into_iter().chain(self.retries_state()) {
             state.set(name, said);
         }

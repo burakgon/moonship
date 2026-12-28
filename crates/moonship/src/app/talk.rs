@@ -40,6 +40,7 @@ mod found;
 mod forms;
 mod from_web;
 pub(crate) mod glance;
+mod goal;
 mod goes_with;
 mod given;
 mod going_on;

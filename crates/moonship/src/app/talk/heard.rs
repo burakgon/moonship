@@ -362,6 +362,7 @@ impl Talk {
             Press::BranchStays => super::notices::BRANCH[0].to_owned(),
             Press::Sleep => "Put to Sleep".to_owned(),
             Press::Says => self.says_itself(),
+            Press::EndGoal => "End Goal".to_owned(),
             Press::Aloud(bar) => format!("Read aloud: {}", bar.name()),
             Press::Carried(does) => in_one(&does.named().replace('-', " ")),
             Press::Field | Press::Menu(_) | Press::Said => String::new(),

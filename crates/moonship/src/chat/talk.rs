@@ -2348,7 +2348,7 @@ impl Talk {
         // Of a conversation that goes on in its Terminal: why its program
         // cannot go back here, what it is asked to show now, and what stands
         // in its own prompt.
-        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits", "helpers", "status", "memory"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage", "back", "going", "unsent", "proposes", "clone", "wants", "then", "waits", "helpers", "status", "memory", "goal"] {
             // What comes next is asked once nothing runs: a turn that begins
             // shows no guess of the one before.
             if let Some(value) = self.told.get(key).filter(|_| key != "proposes" || self.running.is_none()) {
@@ -2625,6 +2625,13 @@ impl Talk {
             match what {
                 "send" if request.flag("anew") => self.send_anew(who, &key, request, driver),
                 "send" => self.send_instead(who, &key, request, driver),
+                // Set, or ended by an empty one: a message as its person would
+                // type it (0.53).
+                "goal" if self.told.arr("can").iter().any(|can| can.as_str() == Some("goal")) => {
+                    let asks = J::obj().with("text", super::drive::goal::message(request.str("text").unwrap_or_default())).with("files", J::Arr(vec![]));
+                    self.send(who, &key, &asks, driver)
+                }
+                "goal" => Err("This agent takes no goal here.".into()),
                 // A scheduled run that stops its own turn at its time limit
                 // leaves the queue to go on, as an ended turn does.
                 "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),

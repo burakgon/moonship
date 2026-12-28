@@ -283,6 +283,7 @@ impl Claude {
         self.tried_resume = false;
         self.used = 0.0;
         self.forgets_what_ran();
+        self.no_goal();
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", "no".into()));
         // The copy it was to go on in after a going back is not of this one.
@@ -316,6 +317,7 @@ impl Claude {
         self.tried_resume = false;
         self.used = 0.0;
         self.forgets_what_ran();
+        self.no_goal();
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", if self.begun { "yes" } else { "no" }.into()));
         self.events.push(Event::State(J::obj().with("context", J::Null)));

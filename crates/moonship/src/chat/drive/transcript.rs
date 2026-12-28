@@ -4,6 +4,7 @@
 //! Claude writes each block of its answer as a record of its own once the
 //! block is whole, a tool's result once it ran, and the end of a turn.
 use super::Event;
+use super::goal;
 use super::claude::{answered_card, filler, iso_ms, output_of, says, step_end, told_mode, tools};
 use super::live::Runs;
 use crate::chat::given::GIVEN;
@@ -407,7 +408,7 @@ impl Transcript {
             return [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|kind| rest.starts_with(kind));
         }
         if let Some(at) = find(head, b"\"attachment\":{\"type\":\"") {
-            return [&b"queued_command\""[..], b"plan_mode\"", b"task_status\""].iter().any(|kind| head[at + 22..].starts_with(kind));
+            return [&b"queued_command\""[..], b"plan_mode\"", b"task_status\"", b"goal_status\""].iter().any(|kind| head[at + 22..].starts_with(kind));
         }
         side || find(head, b"\"isSidechain\":true").is_none()
     }
@@ -443,7 +444,7 @@ impl Transcript {
             Some("assistant") => self.assistant(&record, when),
             Some("system") => self.system(&record, when),
             Some("queue-operation") => self.queue(&record, when),
-            Some("attachment") => self.attachment(&record),
+            Some("attachment") => self.attachment(&record, when),
             _ => {}
         }
         // The message that begins a turn tells the mode of that one.
@@ -795,6 +796,7 @@ impl Transcript {
         self.set(self.stood(turn.item()));
         self.turn = Some(turn);
         self.ended = None;
+        self.goal = self.goal.take().filter(|goal| !goal.is_met());
         self.flow.starts(when);
     }
 
@@ -893,7 +895,10 @@ impl Transcript {
             && let Some(said) = says::feedback(&words)
         {
             self.next(record);
-            self.sent_back(&uuid, &said, when);
+            match self.goal.as_ref().filter(|goal| !goal.is_met()).and_then(|goal| goal.not_yet(&words)) {
+                Some(goal) => self.goes_on(&uuid, &goal, None, when),
+                None => self.sent_back(&uuid, &said, when),
+            }
             return;
         }
         if words.starts_with("<bash-") {
@@ -1608,6 +1613,9 @@ impl Transcript {
 
     fn attachment(&mut self, record: &J) {
         let attachment = record.get("attachment").cloned().unwrap_or_default();
+        if goal::heard(&mut self.goal, &attachment, when) {
+            return;
+        }
         if attachment.str("type") == Some("plan_mode") && !attachment.flag("isSubAgent") {
             self.plan = attachment.str("planFilePath").map(std::path::PathBuf::from);
             return;

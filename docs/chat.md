@@ -749,6 +749,11 @@ STATE:
                                           three that use the most (0.53): told once for each time it is short, and gone
                                           when a turn begins, the agent sleeps, or there was enough for a minute. Looked
                                           for every ten seconds, only while a client is there
+     "goal":{"text":"all tests pass","since"?:MS,"checks"?:2,"why"?:"Two of them fail.","met"?:true}?,   what Claude
+                                          Code works on until it holds (0.53, its `/goal`), in a chat of its own and in a
+                                          followed one: how often it looked whether it does, and why it did not. `met`: it
+                                          holds, told until the next turn begins. Gone once it was ended. It goes on with
+                                          its conversation, also past a restart. `can` has "goal" where one can be set
      "title":"Mend the parser"?,          what the conversation is called (0.52): as its person named it, else as its agent
                                           does. Not told of a Helper
      "came":{"side":2,"fork":1,"rev":7}?, how many conversations began from this one (0.52), by how they did ("side", "fork",
@@ -2339,6 +2344,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      reset (0.29). The note action
                                                                      continue-at-reset does the same. The “continue” it
                                                                      sends has "by":"Moonship at the reset"
+    {"key","do":"goal","text":"all tests pass"}                      what the agent is to work on until it holds (0.53),
+                                                                     where `can` has "goal"; an empty `text` ends the one
+                                                                     that stands. It goes as a message, as if typed
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has

@@ -1009,6 +1009,8 @@ pub enum Press {
     /// says of itself, whole or as one line.
     Sleep,
     Says,
+    /// End Goal, beside what the agent works on until it holds.
+    EndGoal,
     /// The button beside what is said of a conversation put out of the list:
     /// it brings its row back.
     BringBack,

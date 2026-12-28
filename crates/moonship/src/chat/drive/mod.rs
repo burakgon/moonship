@@ -17,6 +17,7 @@ pub mod fields;
 pub mod process;
 pub(in crate::chat) mod flows;
 pub mod follow;
+pub mod goal;
 pub mod helper;
 pub mod join;
 pub mod joins;
