@@ -43,8 +43,9 @@ pub(super) struct Serving {
 
 /// Whose servers are looked for.
 struct Whose {
-    /// The agent's program, or what started it.
+    /// The agent's program, or this one, which started that.
     root: Pid,
+    starts: bool,
     terminal: String,
     session: String,
     folder: String,
@@ -80,9 +81,19 @@ fn servers(listen: &[(Pid, u16)], whose: &Whose, asked: &Asked) -> Vec<Server> {
         {
             chain.push((last.parent, above));
         }
-        let top = chain.last().unwrap();
         let shell = |process: &Process| SHELLS.contains(&process.name.trim_start_matches('-'));
-        let under = top.1.parent == whose.root;
+        let under = chain.last().is_some_and(|(_, top)| top.parent == whose.root);
+        let runs = |(at, process): &(Pid, Process)| if shell(process) { step_of(&(asked.arguments)(*at), whose) } else { None };
+        if under && whose.starts {
+            // Up to the shell of the agent's own: under this program is what
+            // guards the agent, and the agent under that. An agent that is
+            // begun by another program has the shell with the command.
+            let agent = chain.iter().rposition(|(_, process)| !process.name.starts_with("moonship"));
+            let below = agent.and_then(|agent| agent.checked_sub(1)).filter(|below| shell(&chain[*below].1));
+            let Some(top) = below.or_else(|| chain.iter().rposition(|one| runs(one).is_some())) else { continue };
+            chain.truncate(top + 1);
+        }
+        let top = chain.last().unwrap();
         // A command of an agent's runs in a shell; a server of tools of its own
         // does not, and is none of the conversation's.
         if under && !shell(&top.1) {
@@ -91,15 +102,21 @@ fn servers(listen: &[(Pid, u16)], whose: &Whose, asked: &Asked) -> Vec<Server> {
         if !under && !stays(&chain, whose, asked) {
             continue;
         }
-        let step = under.then(|| (asked.arguments)(top.0).join(" ")).and_then(|line| whose.steps.iter().find(|(_, command)| !command.is_empty() && line.contains(command.as_str())));
+        let step = if under { runs(top) } else { None };
         // What took it up as its command ended is none of it.
         let of_it = |at: Pid| if under { at != top.0 } else { marked(at, whose, asked) };
         let ends = chain.iter().filter(|(at, process)| *at == pid || of_it(*at) && !shell(process)).map(|(at, process)| (*at, process.started));
         let name = called(&own.name, &(asked.arguments)(pid));
-        all.push((own.started, Server { port, name, left: !under, step: step.map(|(id, _)| id.clone()), ends: ends.collect() }));
+        all.push((own.started, Server { port, name, left: !under, step: step.cloned(), ends: ends.collect() }));
     }
     all.sort_by_key(|(started, server)| (std::cmp::Reverse(*started), server.port));
     all.into_iter().map(|(_, server)| server).take(MOST).collect()
+}
+
+/// The step whose command a shell of these arguments runs.
+fn step_of<'w>(arguments: &[String], whose: &'w Whose) -> Option<&'w String> {
+    let line = arguments.join(" ");
+    whose.steps.iter().find(|(_, command)| !command.is_empty() && line.contains(command.as_str())).map(|(id, _)| id)
 }
 
 /// Whether what the agent does not run any more was started by a command of
@@ -230,9 +247,10 @@ impl Talk {
         let (runs, ran): (Vec<&J>, Vec<&J>) = self.commands().take(60).partition(|item| item.str("state") == Some("doing"));
         // Of an agent in a Terminal its program is known; every other one was
         // started by this program.
-        let root = driver.given().pid.filter(|_| self.told.flag("follows")).unwrap_or_else(|| std::process::id() as Pid);
+        let follows = driver.given().pid.filter(|_| self.told.flag("follows"));
         Whose {
-            root,
+            root: follows.unwrap_or_else(|| std::process::id() as Pid),
+            starts: follows.is_none(),
             terminal: self.secrets.terminal.trim_start_matches("Terminal ").to_owned(),
             session: self.head.str("session").unwrap_or_default().to_owned(),
             folder: std::fs::canonicalize(self.head.str("folder").unwrap_or_default()).map(|folder| folder.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -277,6 +295,10 @@ mod tests {
     type Row = (Pid, &'static str, Pid, &'static str, Option<(&'static str, &'static str)>, &'static str);
 
     fn found(rows: &[Row], listen: &[(Pid, u16)]) -> Vec<Server> {
+        found_under(10, false, rows, listen)
+    }
+
+    fn found_under(root: Pid, starts: bool, rows: &[Row], listen: &[(Pid, u16)]) -> Vec<Server> {
         let all: HashMap<Pid, &Row> = rows.iter().map(|row| (row.0, row)).collect();
         let process = |pid: Pid| {
             all.get(&pid).map(|row| Process { name: row.1.into(), parent: row.2, foreground: 0, started: 1000 + pid as u64, tty: None, group: pid, stopped: false })
@@ -284,7 +306,7 @@ mod tests {
         let arguments = |pid: Pid| all.get(&pid).map(|row| row.3.split('|').map(str::to_owned).collect()).unwrap_or_default();
         let variable = |pid: Pid, name: &str| all.get(&pid).and_then(|row| row.4).map(|(terminal, session)| if name == SESSION { session } else { terminal }).map(str::to_owned);
         let folder = |pid: Pid| all.get(&pid).map(|row| row.5.to_owned());
-        let whose = Whose { root: 10, terminal: "7".into(), session: "s1".into(), folder: "/work/orbit".into(), since: 1000, steps: vec![("c1".into(), "npm run dev".into())] };
+        let whose = Whose { root, starts, terminal: "7".into(), session: "s1".into(), folder: "/work/orbit".into(), since: 1000, steps: vec![("c1".into(), "npm run dev".into())] };
         servers(listen, &whose, &Asked { process: &process, arguments: &arguments, variable: &variable, folder: &folder })
     }
 
@@ -319,6 +341,33 @@ mod tests {
         // agent or the shell its other commands run in.
         assert_eq!(found[1].ends, [(22, 1022), (21, 1021)]);
         assert_eq!(found[0].ends, [(40, 1040)]);
+    }
+
+    /// In a chat of its own this program started the agent, by its guard or
+    /// not, and the same servers are the conversation's.
+    #[test]
+    fn so_are_those_of_an_agent_that_this_program_started() {
+        let rows: Vec<Row> = vec![
+            (5, "moonship", 1, "moonship|chat", None, HERE),
+            (9, "moonship", 5, "moonship|guard", None, HERE),
+            (10, "claude", 9, "claude|-p", None, HERE),
+            (20, "zsh", 10, "zsh|-c|eval 'npm run dev'", None, HERE),
+            (21, "npm", 20, "npm|run|dev", None, HERE),
+            (22, "node", 21, "node|/work/orbit/node_modules/.bin/vite", None, HERE),
+            (30, "node", 10, "node|tools.js", None, HERE),
+            // Tools that a program of the shell's begins.
+            (31, "npm", 10, "npm|exec|tools", None, HERE),
+            (32, "sh", 31, "sh|-c|tools", None, HERE),
+            (33, "node", 32, "node|tools", None, HERE),
+            // An agent that another program begins, and its command.
+            (40, "node", 5, "node|agent.js", None, HERE),
+            (41, "agent", 40, "agent", None, HERE),
+            (42, "bash", 41, "bash|-lc|npm run dev", None, HERE),
+            (43, "node", 42, "node|b.js", None, HERE),
+        ];
+        let found = found_under(5, true, &rows, &[(22, 5173), (30, 4000), (33, 4001), (43, 5174)]);
+        let told: Vec<_> = found.iter().map(|server| (server.port, server.step.as_deref(), server.ends.clone())).collect();
+        assert_eq!(told, [(5174, Some("c1"), vec![(43, 1043)]), (5173, Some("c1"), vec![(22, 1022), (21, 1021)])]);
     }
 
     #[test]
